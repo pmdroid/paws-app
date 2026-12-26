@@ -29,7 +29,7 @@ import {
   markRunSteps,
   openPawsStore,
   prepareShutdown,
-  PUBLICATION_RECOVERY_JOB,
+  PUBLISH_BUNDLE_JOB,
   putWorkspaceUser,
   recordLinearInstallation,
   recoverOnStartup,
@@ -663,8 +663,8 @@ test("a takeover of expired work with a pending publication replays Closeout pro
           ...{ createdAt: at, readyAt: at, outcome: { stopReason: "end_turn" } },
         }),
     );
-    const jobKey = `${PUBLICATION_RECOVERY_JOB}:${f.run.id}:1`;
-    await enqueueJob(f.db, { queue: PUBLICATION_RECOVERY_JOB, jobKey, payload: {} });
+    const jobKey = `${PUBLISH_BUNDLE_JOB}:${f.run.id}:1`;
+    await enqueueJob(f.db, { queue: PUBLISH_BUNDLE_JOB, jobKey, payload: {} });
     const restored: string[] = [];
     const resumed = f.services.backend.forItem(f.item.id)({
       ...f.checks(new AbortController().signal),

@@ -45,11 +45,10 @@ import {
 import { attachOrchestrator } from "../src/loop";
 import {
   createRemoteAgentRunner,
-  PUBLICATION_RECOVERY_JOB,
-  publicationRecoveryHandler,
+  publishBundleHandler,
   type PublishReceipt,
 } from "../src/runner-backend";
-import { createRunBundles } from "../src/runner-bundles";
+import { createRunBundles, PUBLISH_BUNDLE_JOB } from "../src/runner-bundles";
 import { createFakeRunFileObjects } from "../src/run-files";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -670,14 +669,18 @@ async function runRemoteFault(fault: Fault) {
     );
   const objects = createFakeRunFileObjects();
   const bundles = createRunBundles({ db, work, objects, key: randomBytes(32) });
-  const publish: PublishReceipt = async (stored, { ref, expected, beforePush }) => {
+  const publish: PublishReceipt = async (stored, { ref, allowed, beforePush }) => {
     runner.pushes++;
     if (fault === "sealed-outage" && runner.pushes <= 2)
       throw new Error("GitHub git push failed with status 502");
     const tip = await gitRef(`refs/heads/${ref}`);
     if (tip === stored.candidateSha) return;
-    if (tip !== expected) throw new BranchMovedError(ref, tip);
-    await beforePush({ git: (args) => git(["-C", source, ...args]) });
+    if (tip === null ? !allowed.absent : !allowed.heads.includes(tip))
+      throw new BranchMovedError(ref, tip);
+    await beforePush({
+      git: (args) => git(["-C", source, ...args]),
+      ...{ directory: source, tip, main: () => gitRef("refs/heads/main") },
+    });
     await git(["--git-dir", origin, "update-ref", `refs/heads/${ref}`, stored.candidateSha!]);
     runner.branchUpdates++;
     if (fault === "sealed-ack-lost" && runner.branchUpdates === 1)
@@ -693,7 +696,7 @@ async function runRemoteFault(fault: Fault) {
       subIssues: [],
     },
   ]);
-  const publishLost = publicationRecoveryHandler(
+  const publishLost = publishBundleHandler(
     db,
     publish,
     (q, id, ws) => work.scopeSteps(q, id, ws),
@@ -703,7 +706,10 @@ async function runRemoteFault(fault: Fault) {
     const submit = late;
     late = null;
     await submit?.();
-    return publishLost(job, context);
+    await publishLost(job, context);
+    await db.run((q) =>
+      q.exec(q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, job.id))),
+    );
   };
   const outbox = new OutboxDispatcher(db, systemClock);
   let reviews = 0;
@@ -803,7 +809,7 @@ async function runRemoteFault(fault: Fault) {
     });
 
     const jobs = new JobLoop(db, systemClock);
-    if (fault !== "sealed-restart") jobs.register(PUBLICATION_RECOVERY_JOB, recovery);
+    if (fault !== "sealed-restart") jobs.register(PUBLISH_BUNDLE_JOB, recovery);
     const orchestrator = attachOrchestrator({
       store: db,
       ...(fault === "sealed-restart" ? { instanceId } : {}),
@@ -1023,7 +1029,7 @@ async function runRemoteFault(fault: Fault) {
   let holdRecoveryUntil = 0;
   const restart = { stopped: false, recovering: false };
   async function stopFirstWorker() {
-    const recoveries = (await listJobs(db)).filter((j) => j.queue === PUBLICATION_RECOVERY_JOB);
+    const recoveries = (await listJobs(db)).filter((j) => j.queue === PUBLISH_BUNDLE_JOB);
     if (restart.stopped || recoveries.length === 0) return;
     restart.stopped = true;
     runner.stale = true;
@@ -1058,7 +1064,7 @@ async function runRemoteFault(fault: Fault) {
     if (restart.recovering || !runId) return;
     if ((await runnerReservationHolder(db, runId, Date.now())) !== worker.instanceId) return;
     restart.recovering = true;
-    worker.jobs.register(PUBLICATION_RECOVERY_JOB, recovery);
+    worker.jobs.register(PUBLISH_BUNDLE_JOB, recovery);
   }
   const loop = (async () => {
     while (!runner.stopped) {
@@ -1066,7 +1072,7 @@ async function runRemoteFault(fault: Fault) {
       if (fault === "sealed-restart") await stopFirstWorker();
       if (restart.stopped) await recoverAfterAttach();
       if (sealed && Date.now() >= holdRecoveryUntil && (!restart.stopped || restart.recovering))
-        await worker.jobs.tick([PUBLICATION_RECOVERY_JOB]);
+        await worker.jobs.tick([PUBLISH_BUNDLE_JOB]);
       if (unreachable && Date.now() - unreachable.since > 250) {
         const { command } = unreachable;
         unreachable = undefined;

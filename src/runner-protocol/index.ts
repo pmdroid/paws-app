@@ -134,9 +134,12 @@ export {
   RunBundleChunkSchema,
   RunBundleFinishSchema,
   RunBundleReceiptSchema,
+  RunPublicationSchema,
+  type PublicationRefusalReason,
   type RunBundleChunk,
-  type RunBundleFinish,
+  type RunBundleRunFinish,
   type RunBundleKind,
+  type RunPublication,
 } from "./bundles";
 
 export {

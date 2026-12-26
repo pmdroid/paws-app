@@ -26,7 +26,12 @@ import {
   RUN_BUNDLE_MAX_BYTES,
   RunBundleChunkSchema,
   RunBundleFinishSchema,
+  type RunPublication,
 } from "../runner-protocol";
+import {
+  authorizeRepositoryCommandSteps,
+  currentRepositoryCommandSteps,
+} from "../runner-repository-commands";
 import type { RunnerWork } from "../runner-work";
 
 export const RUN_BUNDLE_RESERVATION_MS = 10 * 60 * 1000;
@@ -37,7 +42,10 @@ export class RunBundleRefusedError extends Error {}
 export class RunBundleConflictError extends Error {}
 export class RunBundleCorruptError extends RunFileStorageError {}
 
-export type RunBundleAccess = { runnerId: string; runId: string; token: string };
+export type RunBundleAccess = { runnerId: string; token: string } & (
+  | { runId: string }
+  | { commandId: string }
+);
 export type RunBundleReceipt = Omit<RunBundleRow, "status" | "storedBytes" | Sealed> & {
   [field in Sealed]: NonNullable<RunBundleRow[field]>;
 };
@@ -55,6 +63,19 @@ function unavailable(): never {
 const receiptOf = ({ status: _s, storedBytes: _b, ...receipt }: RunBundleRow) =>
   receipt as RunBundleReceipt;
 
+type Addressed =
+  | { kind: "candidate" | "checkpoint" | "failed_run"; generation: number; sequence: number }
+  | { kind: "rebase"; sequence: number };
+function addressOf(access: RunBundleAccess, at: Addressed): RunBundleAddress {
+  const { kind, sequence } = at;
+  if (at.kind === "rebase")
+    return "commandId" in access
+      ? { kind: at.kind, commandId: access.commandId, sequence }
+      : refused();
+  if (!("runId" in access)) return refused();
+  return { kind: at.kind, runId: access.runId, generation: at.generation, sequence };
+}
+
 export function createRunBundles(options: {
   db: Db;
   work: RunnerWork;
@@ -68,7 +89,7 @@ export function createRunBundles(options: {
   const objectKey = (row: RunBundleRow, offset: number) =>
     `${S3_OBJECT_PREFIXES.runBundles}/${row.workspaceId}/${row.id}/${offset}`;
   const binding = (row: RunBundleRow, offset: number) => ({
-    ...{ runId: row.id, generation: row.generation, offset, sha256: "" },
+    ...{ runId: row.id, generation: row.generation ?? 0, offset, sha256: "" },
   });
   async function readChunk(row: RunBundleRow, offset: number) {
     let sealed: Uint8Array;
@@ -123,12 +144,21 @@ export function createRunBundles(options: {
     return digest;
   }
 
-  function* rowForSteps(q: Q, access: RunBundleAccess, address: RunBundleAddress, create = false) {
+  function* commandForSteps(q: Q, access: RunBundleAccess, address: RunBundleAddress) {
+    if (address.kind === "rebase") {
+      if (!("commandId" in access)) refused();
+      return yield* authorizeRepositoryCommandSteps(q, access, now());
+    }
+    if (!("runId" in access)) refused();
     const { generation } = address;
     const { command } = yield* work.authorizeSteps(q, { ...access, generation });
     if (command.type !== "run") refused();
     const identity = yield* work.identitySteps(q, access.runnerId);
     if (identity.workspaceId !== command.workspaceId) refused();
+    return command;
+  }
+  function* rowForSteps(q: Q, access: RunBundleAccess, address: RunBundleAddress, create = false) {
+    const command = yield* commandForSteps(q, access, address);
     if (create) {
       const { owner, repo } = command.repository;
       yield* insertRunBundleSteps(q, {
@@ -140,6 +170,12 @@ export function createRunBundles(options: {
     const row = yield* runBundleSteps(q, address, true);
     if (!row || row.status === "discarded" || row.commandId !== command.id) refused();
     return row;
+  }
+  function* currentCommandIdSteps(q: Q, address: RunBundleAddress) {
+    if (address.kind !== "rebase")
+      return (yield* work.currentSteps(q, address.runId, address.generation)).command.id;
+    const current = yield* currentRepositoryCommandSteps(q, address.commandId, now());
+    return current?.command.id ?? refused();
   }
 
   return {
@@ -156,8 +192,7 @@ export function createRunBundles(options: {
         end > RUN_BUNDLE_MAX_BYTES
       )
         refused();
-      const { generation, kind, sequence } = chunk;
-      const address = { runId: access.runId, generation, kind, sequence };
+      const address = addressOf(access, chunk);
       const duplicate = async (row: RunBundleRow) => {
         if (!(await readChunk(row, chunk.offset)).equals(bytes)) conflict();
         return { offset: end, duplicate: true };
@@ -192,10 +227,12 @@ export function createRunBundles(options: {
 
     async finish(access: RunBundleAccess, raw: unknown): Promise<RunBundleReceipt> {
       const finish = RunBundleFinishSchema.safeParse(raw).data ?? refused();
-      const { generation, kind, sequence, sizeBytes, ...sealed } = finish;
-      const address = { runId: access.runId, generation, kind, sequence };
+      const address = addressOf(access, finish);
+      const { sizeBytes, sha256, baseSha, candidateSha } = finish;
+      const outcome = finish.kind === "rebase" ? null : finish.outcome;
+      const sealed = { sha256, baseSha, candidateSha, outcome };
       const settled = (row: RunBundleRow) => {
-        if (finish.outcome && finish.outcome.commandId !== row.commandId) refused();
+        if (outcome && outcome.commandId !== row.commandId) refused();
         if (row.status === "ready") {
           const same = Object.entries({ sizeBytes, ...sealed }).every(([field, value]) =>
             Bun.deepEquals(row[field as keyof RunBundleRow] ?? null, value),
@@ -214,15 +251,26 @@ export function createRunBundles(options: {
        * sealing needs only that the command and generation are still current.
        */
       return db.transaction(function* (q) {
-        const { command } = yield* work.currentSteps(q, access.runId, generation);
+        const commandId = yield* currentCommandIdSteps(q, address);
         const stored = yield* runBundleSteps(q, address, true);
-        if (!stored || stored.status === "discarded" || stored.commandId !== command.id) refused();
+        if (!stored || stored.status === "discarded" || stored.commandId !== commandId) refused();
         const row = settled(stored);
         if (row.status === "ready") return receiptOf(row);
-        const ready = { ...sealed, status: "ready" as const, readyAt: now() };
+        const publication: RunPublication = { state: "waiting" };
+        const ready = { ...sealed, publication, status: "ready" as const, readyAt: now() };
         yield* updateRunBundleSteps(q, row.id, ready);
         return receiptOf({ ...row, ...ready });
       });
+    },
+
+    // Why: Bundles stored before Paws kept answers have none, and they wait like new ones.
+    async publication(access: RunBundleAccess, id: string): Promise<RunPublication> {
+      const row = await db.transaction(function* (q) {
+        const stored = (yield* runBundleSteps(q, { id })) ?? refused();
+        return yield* rowForSteps(q, access, addressOf(access, stored as Addressed));
+      });
+      if (row.id !== id || row.status !== "ready") refused();
+      return row.publication ?? { state: "waiting" };
     },
 
     async receipt(id: string, workspaceId: string): Promise<RunBundleReceipt | null> {

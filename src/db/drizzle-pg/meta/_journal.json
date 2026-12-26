@@ -1457,6 +1457,20 @@
       "when": 1798227686593,
       "tag": "0207_plugin_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 208,
+      "version": "7",
+      "when": 1798259252449,
+      "tag": "0208_publish_bundle",
+      "breakpoints": true
+    },
+    {
+      "idx": 209,
+      "version": "7",
+      "when": 1798259274182,
+      "tag": "0209_rename_publication_jobs",
+      "breakpoints": true
     }
   ]
 }

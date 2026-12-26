@@ -566,6 +566,7 @@ import {
   createLocalRunBundleObjects,
   createS3RunBundleObjects,
   loadRunBundleKey,
+  PUBLISH_BUNDLE_JOB,
   publishStoredBundle,
   type AllowedPositions,
   RUN_BUNDLE_KEY_FILE,
@@ -596,8 +597,7 @@ import {
   createConversationTurns,
   fetchRunnerCandidate,
   type GitHubCommits,
-  PUBLICATION_RECOVERY_JOB,
-  publicationRecoveryHandler,
+  publishBundleHandler,
   type PublishReceipt,
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
@@ -2946,23 +2946,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
         }),
       );
-      created.jobs.register(PUBLICATION_RECOVERY_JOB, async (job, context) => {
+      created.jobs.register(PUBLISH_BUNDLE_JOB, async (job, context) => {
         const authority = await runnerReady;
         const bundles = authority?.runBundles;
-        if (!authority || !bundles) throw new Error("The stored candidate bundle is unavailable.");
-        const publish: PublishReceipt = async (stored, { ref, expected, beforePush }) => {
+        if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
+        const publish: PublishReceipt = async (stored, publication) => {
           const receipt = await bundles.receipt(stored.id, stored.workspaceId);
-          if (!receipt) throw new Error("The stored candidate bundle is unavailable.");
-          await publishStoredBundle(receipt, {
-            bundles,
-            access: gitHubAccess,
-            repository: receipt.repository,
-            ref,
-            allowed: onlyAt(expected),
-            beforePush,
-          });
+          if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
+          await publishStoredBundle(receipt, { bundles, access: gitHubAccess, ...publication });
         };
-        await publicationRecoveryHandler(store, publish, (q, runId, workspaceId) =>
+        await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
           authority.work.scopeSteps(q, runId, workspaceId),
         )(job, context);
       });
