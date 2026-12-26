@@ -1461,7 +1461,7 @@ export function* completeMergedItemSteps(
   const pullUrl =
     fact.pullUrl ??
     `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`;
-  if (remaining?.length && current.linearIssueId === null) {
+  if (remaining?.length) {
     if (input.keepLeftForLater)
       yield* input.keepLeftForLater(
         q,
@@ -1473,22 +1473,6 @@ export function* completeMergedItemSteps(
         `item ${current.key} merged with ${remaining.length} parts left for later and nowhere to keep them`,
       );
   }
-  if (remaining?.length && current.linearIssueId !== null)
-    yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "linear.remaining_issues",
-      orderingKey: sessionId,
-      idempotencyKey: `remaining:${current.id}`,
-      payload: {
-        itemId: current.id,
-        issueId: current.linearIssueId,
-        identifier: current.linearIdentifier,
-        repository: `${fact.repositoryOwner}/${fact.repositoryName}`,
-        pullUrl,
-        parts: remaining,
-      },
-      now: input.now,
-    });
   yield* closeSplitParentSteps(q, current.linearIssueId ?? current.id, input.now);
   if (input.announce) yield* input.announce(q, current);
   const merged = yield* applyWorkItemEventSteps(q, current.id, "merge_accepted", {

@@ -110,27 +110,28 @@ async function followUps(kind: FollowUpKind = "plan") {
   };
 }
 
-test("a plan's steps are filed as issues in order, once, and keep their Paws keys", async () => {
+test("a plan keeps its steps and keys in Paws, once", async () => {
   const { ids, keys, save } = await followUps();
   await save();
   await deliver();
-  expect([...provider.filed.keys()]).toEqual(["plan:1"]);
-  const { request } = provider.filed.get("plan:1")!;
-  expect(request).toMatchObject({ externalId: "iss-1", kind: "plan", repository: null });
-  expect(request.drafts.map((draft) => [draft.title, draft.blockedBy])).toEqual([
-    ["Add the key", []],
-    ["Sort", [0]],
-  ]);
+  expect(provider.filed.size).toBe(0);
   const works = await Promise.all(ids.map((id) => getWorkItem(store.db, id)));
-  expect(works.map((work) => [work?.key, work?.issue?.key, work?.issue?.provider])).toEqual([
-    [keys[0], "FILED-1", "fake-issues"],
-    [keys[1], "FILED-2", "fake-issues"],
-  ]);
+  expect(works.map((work) => work?.title)).toEqual(DRAFTS.map((d) => d.title));
+  expect(works.map((work) => work?.key)).toEqual(keys);
+  expect(works.map((work) => work?.issue)).toEqual([null, null]);
   expect(works.map((work) => work?.state)).toEqual(["proposed", "proposed"]);
 });
 
+test("a source gets no new issues for work left after a merge", async () => {
+  const { ids, save } = await followUps("left_for_later");
+  await save();
+  await deliver();
+  expect(provider.filed.size).toBe(0);
+  for (const id of ids) expect((await getWorkItem(store.db, id))?.issue).toBeNull();
+});
+
 test("delegating a filed issue starts the work Paws already keeps for it", async () => {
-  const { ids } = await followUps();
+  const { ids } = await followUps("finding");
   await deliver();
   await delegate("filed-1");
   expect((await items()).length).toBe(3);
@@ -139,7 +140,7 @@ test("delegating a filed issue starts the work Paws already keeps for it", async
 });
 
 test("an issue delegated before Paws links it keeps its own work", async () => {
-  const { ids } = await followUps();
+  const { ids } = await followUps("finding");
   provider.addIssue({ externalId: "filed-1", key: "FILED-1", title: "Add the key" });
   await delegate("filed-1");
   await deliver();
@@ -148,7 +149,7 @@ test("an issue delegated before Paws links it keeps its own work", async () => {
 });
 
 test("closing a filed issue closes the work that waits in Paws", async () => {
-  const { ids } = await followUps();
+  const { ids } = await followUps("finding");
   await deliver();
   provider.record({ externalId: "filed-1", event: "issue_closed", outcome: "cancelled" });
   await wired.intake.pollOnce("fake");
@@ -174,7 +175,7 @@ test("a source that can't file issues leaves the follow-ups in Paws", async () =
   const waiting = await store.db.run((q) =>
     q.all(q.orm.select().from(q.t.outbox).where(eq(q.t.outbox.op, "follow_ups"))),
   );
-  expect(waiting.map((row) => row.status)).toEqual(["sent"]);
+  expect(waiting).toEqual([]);
 });
 
 test("Linear files plan steps as sub-issues and a finding as a related issue", async () => {

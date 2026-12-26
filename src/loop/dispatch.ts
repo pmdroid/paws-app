@@ -18,6 +18,7 @@ import {
   ensureLinearSessionSteps,
   latestOpenIssueSessionSteps,
   getEvidenceSteps,
+  getWorkItemSteps,
   getPlanProposalSteps,
   getIssueSplitSteps,
   markHootSplitSteps,
@@ -48,6 +49,7 @@ import {
   CLOSEOUT_KEEPALIVE_PREFIX,
 } from "./activity-policy";
 import { evidenceFileUrl, inlineEvidenceImage, PULL_REQUEST_PROOF_LIMIT } from "./artifacts";
+import { keepLeftForLaterSteps } from "./left-for-later";
 import { proofParagraph } from "./pull-request-response";
 import { planFiledResponse, planProjectResponse } from "./plan-proposal";
 import {
@@ -185,10 +187,20 @@ export async function deliverLinearOutbox(
     return fileSplit(payload, tracker, store, options);
   }
   if (message.op === "linear.remaining_issues") {
-    if (!tracker.createSubIssues) throw new Error("Linear sub-issue creation is unavailable");
-    const filed = await tracker.createSubIssues(remainingIssuesRequest(message, payload), options);
-    if (store) await startSubIssues(filed, readString(payload, "itemId"), tracker, store, options);
-    return;
+    const itemId = readString(payload, "itemId");
+    if (!store || !itemId) throw new Error("Missing origin for remaining work");
+    const request = remainingIssuesRequest(message, payload);
+    const parent = await tracker.loadEpic(request.parentIssueId);
+    const alreadyFiled = new Set(parent.subIssues.map((s) => s.linearIssueId));
+    const drafts = request.drafts.filter((_, i) => !alreadyFiled.has(subIssueId(request.key, i)));
+    if (!drafts.length) return;
+    return store.transaction(function* (q) {
+      if (fence && !(yield* fence(q))) throw new Error("Remaining work was superseded.");
+      const item = yield* getWorkItemSteps(q, itemId);
+      if (!item || item.linearIssueId !== request.parentIssueId || item.state !== "merged")
+        throw new Error("Missing merged origin for remaining work");
+      yield* keepLeftForLaterSteps(() => now)(q, item, drafts);
+    });
   }
   if (message.op === "activity") {
     const sessionId = readString(payload, "sessionId") ?? orderingKey ?? "";
@@ -261,6 +273,15 @@ export async function deliverLinearOutbox(
       const body = readString(shown, "body");
       if (body && proof.length) shown.body = proofParagraph(body, proof);
     }
+    if (
+      publicUrl &&
+      (key.startsWith("reply:remaining:") || key.startsWith("plan-filed:")) &&
+      typeof shown.body === "string"
+    )
+      shown.body = shown.body.replaceAll(
+        "](</dashboard/",
+        `](<${publicUrl.replace(/\/$/, "")}/dashboard/`,
+      );
     return postActivity(message, shown, tracker, gated);
   }
   if (message.op === "linear.evidence") {

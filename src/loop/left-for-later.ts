@@ -1,7 +1,20 @@
 import type { SubIssueDraft } from "../core";
+import { dashboardIssuePath } from "../dashboard-links";
+import { enqueueOutboxOnceSteps } from "../db";
 import type { Q, Steps, WorkItemRecord } from "../db";
-import { saveFollowUpsSteps } from "../follow-ups";
+import { saveFollowUpsSteps, type SaveFollowUpsResult } from "../follow-ups";
 import { journal } from "../journal";
+
+export function followUpSummary(saved: SaveFollowUpsResult, drafts: readonly SubIssueDraft[]) {
+  if (!saved.ok)
+    return [
+      saved.refusal.message,
+      ...drafts.map((d) => `- ${d.title}\n${d.description}\n${d.acceptanceCriteria.join("\n")}`),
+    ].join("\n");
+  return saved.items
+    .map((step) => `- [${step.identifier}](<${dashboardIssuePath(step.identifier)}>) ${step.title}`)
+    .join("\n");
+}
 
 export function keepLeftForLaterSteps(now: () => number) {
   return function* (q: Q, item: WorkItemRecord, drafts: SubIssueDraft[]): Steps<void> {
@@ -13,6 +26,20 @@ export function keepLeftForLaterSteps(now: () => number) {
       runId: item.currentRunId,
       now: now(),
     });
+    if (item.sessionKey)
+      yield* enqueueOutboxOnceSteps(q, {
+        target: "linear",
+        op: "activity",
+        orderingKey: item.sessionKey,
+        idempotencyKey: `reply:remaining:${item.id}`,
+        payload: {
+          sessionId: item.sessionKey,
+          itemId: item.id,
+          kind: "response",
+          body: "Left for later\n" + followUpSummary(saved, drafts),
+        },
+        now: now(),
+      });
     if (saved.ok)
       journal(
         `item ${item.key} kept ${saved.items.length} parts left for later as follow-up work: ${saved.items.map((part) => part.identifier).join(", ")}`,
