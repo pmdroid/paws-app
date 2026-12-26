@@ -1,3 +1,4 @@
+import { ok } from "node:assert/strict";
 import { expect, test } from "bun:test";
 import { createFakeGitReader } from "../closeout-spec/policy";
 import { createRepositoryVmReader } from "../repository-config";
@@ -36,6 +37,7 @@ items:
   const errors: unknown[] = [];
   const read = createRepositoryVmReader(git, (e) => errors.push(e));
   const file = await waitFor(() => read("mirror"));
+  ok(file, "the trusted VM configuration must be available");
   expect(errors).toEqual([]);
   expect(read.testNeed("mirror")).toEqual(need);
   expect(git.calls.filter((c) => c === "fetch mirror")).toHaveLength(1);
@@ -71,6 +73,7 @@ test.each(["absent", "invalid"])(
     const errors: unknown[] = [];
     const read = createRepositoryVmReader(git, (error) => errors.push(error));
     const file = await waitFor(() => read("mirror"));
+    ok(file, "the trusted VM configuration must be available");
     expect(errors).toEqual([]);
     expect(read.testNeed("mirror")).toBeUndefined();
     expect(resolveIssueVm(file, read.testNeed("mirror"))).toMatchObject({ vcpus: 8, memoryGb: 16 });
