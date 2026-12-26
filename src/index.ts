@@ -270,7 +270,6 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
-import { boundGitHubHost } from "./code-host";
 import type { IssueProviderInstance, IssueSource, PluginInstallation } from "./plugins";
 import {
   createPluginPackages,
@@ -1274,10 +1273,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const gitHubAccess = createGitHubRepositoryAccess({
     account: (repository, access) => authProvider(runtime, repository, access, resolveApp),
   });
-  const codeHost = (repository: RepositoryBinding, access: "read" | "write") => {
-    const binding = githubBinding(authProvider(runtime, repository, access, resolveApp));
-    return binding && boundGitHubHost(binding, gitHubAccess);
-  };
   repositoryAccess ??= runnerRepositoryAccess(runtime, resolveApp);
   repositoryAccess &&= {
     ...repositoryAccess,
@@ -3552,7 +3547,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         githubForRepository: (selected) =>
           githubBinding(authProvider(runtime, selected, "write", resolveApp), githubClient),
-        codeHostForRepository: (selected) => codeHost(selected, "write"),
         githubMirrors: false,
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,

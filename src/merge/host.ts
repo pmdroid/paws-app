@@ -11,6 +11,7 @@ import {
   type Readiness,
 } from "./readiness";
 import {
+  HostReadError,
   MergeCallError,
   type MergeLane,
   type PullFacts,
@@ -22,7 +23,7 @@ import {
 const STATE_READS = 3;
 const STATE_RETRY_MS = 10_000;
 const LOG_READ_MS = 30_000;
-const MERGES_UNKNOWN_RECHECK_MS = 60_000;
+export const MERGES_UNKNOWN_RECHECK_MS = 60_000;
 const UNKNOWN_RETRY_MS = [30_000, 120_000];
 const BASE_MODIFIED_RETRIES = 3;
 const BASE_MODIFIED_RETRY_MS = 30_000;
@@ -36,7 +37,13 @@ const LINEAR_WAIT = /Linear GraphQL: RATELIMITED|Linear publication freshness is
 const publishedAt = async (lane: StateLane, head: string) =>
   (await lane.publishedAt?.(head)) ?? null;
 
-export type LaneRead = { state: ChangeState | null; readiness: Readiness };
+type NoAnswer = { message: string; retryAt?: number };
+
+export type LaneRead = {
+  state: ChangeState | null;
+  readiness: Readiness;
+  noAnswer?: NoAnswer;
+};
 
 export function reviewOf({ review }: Pick<ChangeState, "review">): PullReview {
   return review.known ? review.value : "unreadable";
@@ -52,13 +59,18 @@ export async function readReview(
   return read.state.change.state === "open" ? reviewOf(read.state) : "none";
 }
 
-function unreadReason(read: ChangeStateResult): string {
-  if (read.outcome === "unknown") return read.message;
-  if (read.outcome !== "ready") return "";
+function noAnswerOf(read: ChangeStateResult): NoAnswer {
+  if (read.outcome === "unknown") return read;
+  if (read.outcome !== "ready") return { message: "" };
   const { checks, missingRuns, baseChecks, openThreads, rules } = read.state;
-  return [checks, missingRuns, baseChecks, openThreads, rules]
-    .map((part) => (part.known ? "" : part.reason))
-    .join("\n");
+  const unread = [checks, missingRuns, baseChecks, openThreads, rules].filter(
+    (part) => !part.known,
+  );
+  const retryAt = unread.flatMap((part) => part.retryAt ?? []);
+  return {
+    message: unread.map((part) => part.reason).join("\n"),
+    ...(retryAt.length > 0 ? { retryAt: Math.max(...retryAt) } : {}),
+  };
 }
 
 async function readOnce(lane: StateLane, head: string): Promise<LaneRead> {
@@ -69,7 +81,9 @@ async function readOnce(lane: StateLane, head: string): Promise<LaneRead> {
   const readiness = state
     ? readinessOf({ state, publishedAt: await publishedAt(lane, head), now: lane.now() })
     : UNREADABLE;
-  if (readiness === UNREADABLE && LINEAR_WAIT.test(unreadReason(read)))
+  if (readiness !== UNREADABLE) return { state, readiness };
+  const noAnswer = noAnswerOf(read);
+  if (LINEAR_WAIT.test(noAnswer.message))
     return {
       state: null,
       readiness: {
@@ -77,8 +91,11 @@ async function readOnce(lane: StateLane, head: string): Promise<LaneRead> {
         message: "Waiting for Linear's rate limit to reset before reading GitHub.",
       },
     };
-  return { state, readiness };
+  return { state, readiness, noAnswer };
 }
+
+const behindUnread = (state: ChangeState | null) =>
+  state?.change.state === "open" && !state.behindBase.known;
 
 /* Invariant: Every call reads the host again. A state is never kept for a later decision. */
 export async function readState(lane: StateLane, head: string): Promise<LaneRead> {
@@ -86,9 +103,24 @@ export async function readState(lane: StateLane, head: string): Promise<LaneRead
     if (await lane.isCancelled())
       return { state: null, readiness: { outcome: "blocked", message: "merge cancelled" } };
     const now = await readOnce(lane, head);
-    if (now.readiness !== UNREADABLE || read === STATE_READS) return now;
+    const unread = now.readiness === UNREADABLE || behindUnread(now.state);
+    if (!unread || now.noAnswer?.retryAt !== undefined || read === STATE_READS) return now;
     await lane.sleep(STATE_RETRY_MS);
   }
+}
+
+/* Why: Without an answer from the host, the merge waits for it. It isn't a failure that a person can fix. */
+async function readAnswered(lane: StateLane, head: string): Promise<LaneRead> {
+  const read = await readState(lane, head);
+  if (!read.noAnswer) return read;
+  const wait = (retryAt: number | undefined) =>
+    retryAt === undefined ? undefined : Math.max(0, retryAt - lane.now());
+  const { message, retryAt } = read.noAnswer;
+  if (retryAt !== undefined) throw new HostReadError(message, wait(retryAt));
+  if (read.state) return read;
+  const change = await lane.host.changes.read(lane.change, { signal: lane.signal });
+  if (change.state === "unavailable") throw new HostReadError(message, wait(change.retryAt));
+  return read;
 }
 
 export async function withLogs(
@@ -129,7 +161,7 @@ export async function readLaneFacts(lane: MergeLane): Promise<PullFactsRead> {
   if (await git.dirty()) return stopped("dirty", "worktree has uncommitted changes");
   if (await lane.isCancelled()) return stopped("blocked", "merge cancelled");
   const { base, head, containsMain } = await git.heads();
-  const read = await readState(lane, head);
+  const read = await readAnswered(lane, head);
   const overlap =
     lane.overlap && !containsMain ? await readOverlap(lane, read.state, { main: base, head }) : {};
   return {
@@ -160,7 +192,7 @@ async function readOverlap(
 }
 
 type Expected = { head: string; base: string };
-type Checked = { stopped: SerialMergeResult } | { ready: ReadyToMerge<"merge"> };
+type Checked = { stopped: SerialMergeResult } | { ready: ReadyToMerge<"merge">; onMain: boolean };
 
 /* Why: Main or CI can change while Paws reads, and an approval counts only for the commits that Paws checked. */
 async function checkAgain(lane: MergeLane, expected: Expected): Promise<Checked> {
@@ -169,13 +201,12 @@ async function checkAgain(lane: MergeLane, expected: Expected): Promise<Checked>
   const stop = (result: Omit<SerialMergeResult, "merged" | "branch">) => ({
     stopped: { merged: false, branch, head, ...result },
   });
-  const read = await readState(lane, head);
+  const read = await readAnswered(lane, head);
   const { state, readiness } = read;
-  if (state) {
+  if (state?.change.state === "open") {
     const target = state.change.base;
     const base = target.branch === PAWS_BASE_BRANCH ? target.commit : (await lane.git.heads()).base;
-    if (base !== expected.base)
-      return stop({ outcome: "sha_moved", base, message: "main moved before merge" });
+    if (base !== expected.base) return stop(mainMoved(base));
   }
   if (readiness.outcome !== "ready" || !state)
     return stop({
@@ -191,9 +222,12 @@ async function checkAgain(lane: MergeLane, expected: Expected): Promise<Checked>
     now: lane.now(),
   });
   return decision.outcome === "ready"
-    ? { ready: decision.ready }
+    ? { ready: decision.ready, onMain: state.change.base.branch === PAWS_BASE_BRANCH }
     : stop(refusal(decision, state, lane.now()));
 }
+
+const mainMoved = (base: string) =>
+  ({ outcome: "sha_moved", base, message: "main moved before merge" }) as const;
 
 function refusal(
   decision: Exclude<MergeDecision<"merge">, { outcome: "ready" }>,
@@ -269,9 +303,9 @@ async function sendMerge(
     if (sent.outcome !== "unknown")
       return attempt === 0 || sent.outcome === "merged" ? sent : unconfirmed;
     if (await lane.isCancelled()) return unconfirmed;
-    /* Why: GitHub refuses a request over its rate limit, so this one didn't merge. */
-    if (attempt === 0 && /rate limit/i.test(sent.message))
-      throw new MergeCallError(sent.message, await untilRateLimitReset(lane));
+    /* Why: A host that names a time to ask again didn't take this merge. */
+    if (sent.retryAt !== undefined)
+      throw new MergeCallError(sent.message, Math.max(0, sent.retryAt - lane.now()));
     if (delay === null) {
       if (await notMerged(lane)) throw new MergeCallError(sent.message);
       return unconfirmed;
@@ -282,13 +316,6 @@ async function sendMerge(
     ready = again.ready;
   }
   return unconfirmed;
-}
-
-async function untilRateLimitReset(lane: MergeLane): Promise<number | undefined> {
-  const read = await lane.host.changes.read(lane.change);
-  return read.state === "unavailable" && read.retryAt !== undefined
-    ? Math.max(0, read.retryAt - lane.now())
-    : undefined;
 }
 
 async function notMerged(lane: MergeLane): Promise<boolean> {
@@ -359,7 +386,9 @@ export async function mergeOnHost(
         base: expected.base,
         message: "GitHub kept refusing: main moved",
       });
-    if (sent.base === checked.ready.base) await lane.sleep(BASE_MODIFIED_RETRY_MS);
+    /* Why: One GitHub API can still show the old main when the other shows the new one. */
+    if (checked.onMain && sent.base !== checked.ready.base) return result(mainMoved(sent.base));
+    await lane.sleep(BASE_MODIFIED_RETRY_MS);
     checked = await check();
     if ("stopped" in checked) return checked.stopped;
   }

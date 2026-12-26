@@ -15,6 +15,21 @@ describe("GitHub merge queue", () => {
     expect(await read("release")).toBe(false);
   });
 
+  test("only GitHub's answer that the app may not look counts as no queue", async () => {
+    const read = (errors: object[]) =>
+      hasMergeQueue({
+        client: { request: async () => ({ status: 200, body: { data: null, errors } }) },
+        token: "t",
+        owner: "acme",
+        repo: "platform",
+        branch: "main",
+      });
+    const message = "Resource not accessible by integration";
+    expect(await read([{ type: "FORBIDDEN", message }])).toBe(false);
+    expect(await read([{ message: "Something went wrong" }])).toBeNull();
+    expect(await read([{ type: "FORBIDDEN", message }, { message: "Timeout" }])).toBeNull();
+  });
+
   test("classifies removal reasons", () => {
     expect(classifyRemoval("Merge conflict with main", null).cause).toBe("conflict");
     expect(classifyRemoval("MERGE_CONFLICT", null).cause).toBe("conflict");

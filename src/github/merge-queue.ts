@@ -97,6 +97,10 @@ const existsSchema = z.object({
   }),
 });
 
+const forbiddenSchema = z.object({
+  errors: z.array(z.object({ type: z.literal("FORBIDDEN") })).min(1),
+});
+
 const entryResponseSchema = z.object({
   errors: z.array(z.unknown()).optional(),
   data: z.object({
@@ -161,6 +165,8 @@ export async function hasMergeQueue(
       branch: input.branch,
     });
     const parsed = existsSchema.safeParse(response.body);
+    // Why: An app without the permission for merge queues still merges. Where a queue is required, GitHub refuses the merge and says so.
+    if (response.status === 200 && forbiddenSchema.safeParse(response.body).success) return false;
     if (response.status !== 200 || !parsed.success || parsed.data.errors?.length) return null;
     return parsed.data.data.repository?.mergeQueue != null;
   } catch (error) {

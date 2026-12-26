@@ -95,6 +95,17 @@ export type CiRerunClaims = {
   claimRerun(head: string): Promise<boolean>;
 };
 
+/* Why: The code host gave no answer about the pull request, so waiting helps and a person can't. */
+export class HostReadError extends Error {
+  override readonly name = "HostReadError";
+  constructor(
+    message: string,
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+  }
+}
+
 /* Invariant: The code host didn't take the merge, and Paws saw that the pull request isn't merged. */
 export class MergeCallError extends Error {
   override readonly name = "MergeCallError";

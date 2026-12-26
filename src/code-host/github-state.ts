@@ -4,6 +4,7 @@ import {
   compareOnGitHub,
   denialReason,
   GitHubHttpError,
+  githubRateLimitResetAt,
   hasMergeQueue,
   latestPerName,
   readBranchTip,
@@ -90,6 +91,18 @@ function pullChecks({ checks, gated }: PullReads): HostCheck[] | null {
   });
 }
 
+/* Why: GitHub takes a required check from any workflow. A workflow that didn't start matters only for a check that no other one reported. */
+function missingRuns({ checks, required, gated }: PullReads): string[] | null {
+  if (!gated || !required) return null;
+  const reported = new Set(gated.checks.map(({ name }) => name));
+  return gated.missing.filter((path) =>
+    checks.some(
+      ({ name, workflow }) =>
+        workflow?.path === path && required.includes(name) && !reported.has(name),
+    ),
+  );
+}
+
 function openThreads({ threads }: PullReads, change: Change): OpenThread[] | null {
   const open: OpenThread[] = [];
   for (const { id, isResolved, comments } of threads) {
@@ -164,7 +177,7 @@ export function gitHubState(
     const state: ChangeState = {
       change: current,
       checks: from("which checks count", pullChecks),
-      missingRuns: from("its workflow runs", (read) => read.gated?.missing ?? null),
+      missingRuns: from("its workflow runs", (read) => missingRuns(read)),
       baseChecks: from("the checks of the base branch", (read) => hostChecks(read.baseChecks)),
       headPushedAt: pushed?.pushedAt ?? null,
       review,
@@ -230,13 +243,7 @@ export function gitHubState(
         };
       } catch (error) {
         call?.signal?.throwIfAborted();
-        const failed = gitHubFailure(error, now());
-        const retry = failed.state === "unavailable" && failed.retryAt !== undefined;
-        return {
-          outcome: "unknown",
-          message: failed.message,
-          ...(retry ? { retryAt: failed.retryAt } : {}),
-        };
+        return noAnswer(error, now());
       }
     },
     async merge(input: MergeChange, call?: HostCall): Promise<MergeChangeResult> {
@@ -245,10 +252,23 @@ export function gitHubState(
       } catch (error) {
         call?.signal?.throwIfAborted();
         if (error instanceof GitHubHttpError) journalServerError(input, error);
-        return { outcome: "unknown", message: gitHubFailure(error, now()).message };
+        const { message } = gitHubFailure(error, now());
+        // Invariant: Only a rate limit proves that GitHub didn't merge. A 503 can name a time to retry too.
+        const retryAt = githubRateLimitResetAt(error, now());
+        return { outcome: "unknown", message, ...(retryAt === null ? {} : { retryAt }) };
       }
     },
   };
+}
+
+function noAnswer(error: unknown, now: number) {
+  const failed = gitHubFailure(error, now);
+  const retryAt = failed.state === "unavailable" ? failed.retryAt : undefined;
+  return {
+    outcome: "unknown",
+    message: failed.message,
+    ...(retryAt === undefined ? {} : { retryAt }),
+  } as const;
 }
 
 function journalServerError(
@@ -270,8 +290,10 @@ async function merge(
   if (change?.state !== "open")
     return { outcome: "refused", why: "other", message: "The change isn't open." };
   if (change.head.commit !== ready.head) return { outcome: "head_moved", head: change.head.commit };
-  const { base } = await atBaseTip(repo, change);
-  if (base.commit !== ready.base) return { outcome: "base_moved", base: base.commit };
+  const { branch } = change.base;
+  const tip = await readBranchTip({ ...repo, branch });
+  if (tip === null) return { outcome: "unknown", message: `GitHub doesn't show ${branch}.` };
+  if (tip !== ready.base) return { outcome: "base_moved", base: tip };
   const response = await repo.send("PUT", `/pulls/${ready.change.number}/merge`, {
     merge_method: "squash",
     sha: ready.head,
@@ -282,7 +304,7 @@ async function merge(
   if (response.status === 200 && body?.merged === true && typeof body.sha === "string")
     return { outcome: "merged", commit: body.sha };
   journalServerError({ ready, title, message }, response);
-  return refusal(repo, response, { ready, title, message }, base.branch);
+  return refusal(repo, response, { ready, title, message }, branch);
 }
 
 async function refusal(

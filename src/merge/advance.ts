@@ -180,9 +180,10 @@ async function reviewBeforePublish(
   const open = await caps.openPull?.(merge.item);
   if (!open) return null;
   const { order } = await caps.settings(merge.item, open.signal);
+  const entered = githubQueueWatch(payload)?.queued === true;
   const githubQueue = () => baseHasMergeQueue(merge.store, open, caps.now());
-  if (order !== "queue" && !(await githubQueue())) return null;
-  const enqueues = async () => githubQueueWatch(payload)?.queued !== true && (await githubQueue());
+  if (order !== "queue" && !entered && !(await githubQueue())) return null;
+  const enqueues = async () => !entered && (await githubQueue());
   return reviewBeforeGit(merge, open, enqueues);
 }
 
@@ -344,7 +345,9 @@ export async function advanceMerge(
   const { repository, pull } = published;
   const { voice } = caps;
   const mergeSettings = await caps.settings(item, published.signal);
-  if (!reviewOnly && (await baseHasMergeQueue(store, published, caps.now()))) {
+  // Invariant: Paws never rebases a pull request that is in GitHub's queue, also when it can't read the rules now.
+  const entered = githubQueueWatch(input.payload)?.queued === true;
+  if (!reviewOnly && (entered || (await baseHasMergeQueue(store, published, caps.now())))) {
     if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
     const refused = await githubQueuePolicy(merge, caps, published, input.payload);
     if (refused) return refused;

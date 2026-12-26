@@ -41,4 +41,4 @@ export {
 
 export { rerunItemCi } from "./ci-rerun";
 export { PULL_RUN_MISSING } from "./readiness";
-export { MergeCallError } from "./result";
+export { HostReadError, MergeCallError } from "./result";

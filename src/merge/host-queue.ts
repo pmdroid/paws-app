@@ -1,6 +1,6 @@
 import type { ChangeState, HostMergeQueue, QueueEntry } from "../plugins";
 import { decideMerge } from "./decide";
-import { readState, withLogs } from "./host";
+import { MERGES_UNKNOWN_RECHECK_MS, readState, withLogs } from "./host";
 import type { FailedCheck, Readiness, WaitingCiCheck } from "./readiness";
 import type { StateLane } from "./result";
 
@@ -12,7 +12,7 @@ export type QueueCache = {
 export type QueueMergeResult =
   | { outcome: "merged"; sha: string }
   | { outcome: "no_queue" | "review" | "conflict"; message: string }
-  | { outcome: "checks_pending"; message: string; checks?: WaitingCiCheck[] }
+  | { outcome: "checks_pending"; message: string; checks?: WaitingCiCheck[]; recheckAt?: number }
   | { outcome: "queued"; position: number | null }
   | { outcome: "ci_failed"; message: string; failedChecks: FailedCheck[]; readiness: Readiness }
   | { outcome: "removed"; removal: Extract<QueueEntry, { state: "removed" }> }
@@ -99,7 +99,12 @@ async function enter(
       return { outcome: why === "unreadable" ? "unreadable" : why, message };
     return { outcome: "blocked", message };
   }
-  if (decision.outcome !== "ready") return { outcome: "checks_pending", message: decision.message };
+  if (decision.outcome !== "ready")
+    return {
+      outcome: "checks_pending",
+      message: decision.message,
+      recheckAt: lane.now() + MERGES_UNKNOWN_RECHECK_MS,
+    };
   if (await lane.isCancelled()) return CANCELLED;
   await beforeEnqueue();
   if (await lane.isCancelled()) return CANCELLED;

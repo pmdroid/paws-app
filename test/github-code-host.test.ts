@@ -19,6 +19,7 @@ import {
   type FakeWorkflows,
   type GitHubClient,
   type GitHubResponse,
+  GitHubHttpError,
 } from "../src/github";
 import {
   createFakeCodeHost,
@@ -62,7 +63,7 @@ type Pull = {
 type Extra = {
   workflows?: FakeWorkflows;
   /* Why: Where a check comes from, for the rule that a pull request needs its own run. */
-  workflowRun?: { event: string; url: string; file: { path: string } };
+  workflowRun?: (check: number) => { event: string; url: string; file: { path: string } };
   threads?: ReturnType<
     typeof fakeMergeReadiness
   >["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"];
@@ -118,13 +119,16 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
   const contexts = () => ({
     pageInfo: { hasNextPage: scenario.fault === "page", endCursor: null },
     nodes: (scenario.checks ?? []).map(
-      (check) =>
+      (check, index) =>
         check && {
           ...(check.name === null ? {} : { name: check.name }),
           ...(STATES[check.state] ?? { status: "COMPLETED", conclusion: check.state }),
           detailsUrl: "https://github.com/acme/widgets/actions/runs/7/job/70",
           databaseId: 70,
-          checkSuite: { app: { slug: "github-actions" }, workflowRun: extra.workflowRun ?? null },
+          checkSuite: {
+            app: { slug: "github-actions" },
+            workflowRun: extra.workflowRun?.(index) ?? null,
+          },
         },
     ),
   });
@@ -390,11 +394,11 @@ describe("GitHub as a code host", () => {
     const { state } = await opened(
       { checks: [{ name: "test", state: "success" }], required: ["test"] },
       {
-        workflowRun: {
+        workflowRun: () => ({
           event: "push",
           url: "https://github.com/acme/widgets/actions/runs/7",
           file: { path },
-        },
+        }),
         workflows: {
           files: { [path]: "on: [push, pull_request]" },
           runs: [{ path, id: 7, event: "push", status: "completed", conclusion: "success" }],
@@ -404,6 +408,34 @@ describe("GitHub as a code host", () => {
     const { checks, missingRuns } = await state();
     expect(checks).toMatchObject({ known: true, value: [{ name: "test", state: "running" }] });
     expect(missingRuns).toEqual({ known: true, value: [path] });
+  });
+
+  test("a workflow that didn't start isn't missed when another one reported its check", async () => {
+    const paths = [".github/workflows/ci.yml", ".github/workflows/ci-skip.yml"];
+    const check = { name: "test", state: "success" };
+    const { state } = await opened(
+      { checks: [check, check], required: ["test"] },
+      {
+        workflowRun: (index) => ({
+          event: index === 0 ? "push" : "pull_request",
+          url: `https://github.com/acme/widgets/actions/runs/${7 + index}`,
+          file: { path: paths[index]! },
+        }),
+        workflows: {
+          files: Object.fromEntries(paths.map((path) => [path, "on: [push, pull_request]"])),
+          runs: paths.map((path, index) => ({
+            path,
+            id: 7 + index,
+            event: index === 0 ? "push" : "pull_request",
+            status: "completed",
+            conclusion: "success",
+          })),
+        },
+      },
+    );
+    const { checks, missingRuns } = await state();
+    expect(checks).toMatchObject({ known: true, value: [{ name: "test", state: "passed" }] });
+    expect(missingRuns).toEqual({ known: true, value: [] });
   });
 
   test("open threads name who wrote them, and a cut one is unknown", async () => {
@@ -510,6 +542,40 @@ describe("GitHub as a code host", () => {
       { answer: ({ method }) => (method === "PUT" ? response : null) },
     );
     expect(await merge()).toMatchObject(expected);
+  });
+
+  test("only a rate limit says when to send the merge again", async () => {
+    for (const [status, retryAt] of [
+      [403, NOW + 60_000],
+      [503, undefined],
+    ] as const) {
+      const { merge } = await opened(
+        {},
+        {
+          answer: ({ method }) => {
+            if (method !== "PUT") return null;
+            throw new GitHubHttpError({ status, body: {}, retryAfterMs: 60_000 });
+          },
+        },
+      );
+      const sent = await merge();
+      expect(sent).toMatchObject({ outcome: "unknown" });
+      expect("retryAt" in sent ? sent.retryAt : undefined).toBe(retryAt);
+    }
+  });
+
+  test("a base branch that GitHub doesn't show stops the merge before the call", async () => {
+    let hidden = false;
+    const { merge, remote } = await opened(
+      {},
+      {
+        answer: ({ path }) =>
+          hidden && path.includes("/git/ref/heads/main") ? refuse(404, "Not Found") : null,
+      },
+    );
+    hidden = true;
+    expect(await merge()).toMatchObject({ outcome: "unknown" });
+    expect(remote.requests.some(({ method }) => method === "PUT")).toBe(false);
   });
 
   test("a call without the app's key is refused, not empty", async () => {

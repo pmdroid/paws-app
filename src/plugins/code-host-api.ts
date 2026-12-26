@@ -303,8 +303,10 @@ export type MergeChangeResult =
       why: "queue_required" | "checks" | "behind" | "not_allowed" | "other";
       message: string;
     }>
-  /* Invariant: After `unknown` the request may have worked. Paws reads the change again before it tries once more. */
-  | Readonly<{ outcome: "unknown"; message: string }>;
+  /* Invariant: After `unknown` the request may have worked. Paws reads the change again before it tries once more.
+   * `retryAt` says that the host didn't take the request, and when to send it again.
+   */
+  | Readonly<{ outcome: "unknown"; message: string; retryAt?: number }>;
 
 /* Why: The steps tell a broken runner from broken code. */
 export type HostJob = Readonly<{

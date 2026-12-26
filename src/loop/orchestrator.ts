@@ -40,13 +40,7 @@ import {
 } from "../db";
 import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
-import {
-  PluginConfigError,
-  reviewStage,
-  type CodeHost,
-  type ImplementTask,
-  type PluginInputs,
-} from "../plugins";
+import { PluginConfigError, reviewStage, type ImplementTask, type PluginInputs } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
@@ -952,12 +946,13 @@ import {
   prepareIssueVm,
   type IssueVmPlacementState,
 } from "./issue-vm-placement";
-import { boundRepositoryHost, mergePublication, mergePull } from "./merge-host";
+import { mergePublication, mergePull } from "./merge-host";
 import { PULL_REVIEW_POLL_MS, handlePullReview, type PullReviewCapabilities } from "./pull-reviews";
 import {
   rerunItemCi,
   MERGE_REVIEW_REASON,
   REBASE_CONFLICT_INSTRUCTION,
+  HostReadError,
   MergeCallError,
   advanceMerge,
   ciFixHandoff,
@@ -1226,7 +1221,6 @@ export type OrchestratorOptions = {
     access: "read" | "write",
   ) => Promise<string>;
   githubForRepository?: (repository: RepositoryBinding) => GitHubBinding | null;
-  codeHostForRepository?: (repository: RepositoryBinding) => CodeHost | null;
   appLogin?: (repository: string) => string | null;
   commentFilter?: PullCommentFilter;
   githubMirrors?: boolean;
@@ -1356,6 +1350,11 @@ const LINEAR_ACCESS_CHANGED: IntakeDecision = {
 };
 
 type RunCheckout = { agent: string[]; checks: string[] };
+
+/* Why: A host that names a time to ask again isn't held here. The merge waits until then. */
+const hostGaveNoAnswer = (error: unknown) =>
+  (error instanceof MergeCallError || error instanceof HostReadError) &&
+  error.retryAfterMs === undefined;
 
 export class Orchestrator {
   readonly bus = new CommandBus();
@@ -2904,7 +2903,7 @@ export class Orchestrator {
           (await context.isCurrent()) &&
           ((await this.holdForMissingInstallation(job, error)) ||
             (await this.holdForPushOutage(job, error)) ||
-            (isGitHubWorkspaceFault(error) &&
+            ((isGitHubWorkspaceFault(error) || hostGaveNoAnswer(error)) &&
               (await this.parkGitHubWorkspaceFault(job, error, "merge"))))
         )
           return;
@@ -3331,8 +3330,10 @@ export class Orchestrator {
     error: unknown,
     context: JobContext,
   ): Promise<boolean> {
-    if (!(error instanceof GitHubHttpError) || error.status < 500 || !(await context.isCurrent()))
-      return false;
+    const serverError =
+      (error instanceof MergeCallError && error.retryAfterMs === undefined) ||
+      (error instanceof GitHubHttpError && error.status >= 500);
+    if (!serverError || !(await context.isCurrent())) return false;
     const itemId = readString(payload, "itemId");
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
     const pull = item ? await this.store.run((q) => getItemPullRequestSteps(q, item.id)) : null;
@@ -9650,7 +9651,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private rateLimitResetAt(error: unknown): number | null {
-    if (error instanceof MergeCallError)
+    if (error instanceof MergeCallError || error instanceof HostReadError)
       return error.retryAfterMs === undefined ? null : this.now() + error.retryAfterMs;
     return githubRateLimitResetAt(error, this.now());
   }
@@ -17015,12 +17016,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private githubForRepository(repository: RepositoryBinding): GitHubBinding | null {
     return this.options.githubForRepository?.(repository) ?? null;
-  }
-
-  private codeHost(repository: RepositoryBinding): CodeHost | null {
-    if (this.options.codeHostForRepository) return this.options.codeHostForRepository(repository);
-    const github = this.githubForRepository(repository);
-    return github && boundRepositoryHost(repository, github);
   }
 
   private launchAgent: AgentLaunch = (input) => {

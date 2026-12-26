@@ -49,10 +49,11 @@ export async function baseHasMergeQueue(
   const key = branchKey(published, PAWS_BASE_BRANCH);
   const cached = fresh(cache, key, now);
   if (cached !== undefined) return cached;
-  const read = await host.state(change, head, { signal });
+  let read = await host.state(change, head, { signal });
+  if (read.outcome === "head_moved") read = await host.state(change, read.head, { signal });
   if (read.outcome !== "ready" || !read.state.rules.known) return false;
   const found = read.state.rules.value.queue;
-  cache.set(key, { found, at: now });
+  cache.set(branchKey(published, read.state.change.base.branch), { found, at: now });
   return found;
 }
 

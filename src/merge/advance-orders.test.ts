@@ -1074,7 +1074,8 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
     expect(await h.pass("ENG-1")).toMatchObject({
       kind: "wait",
       reason: "ahead",
-      githubQueue: { queued: true, line: queuedLine },
+      // Why: The dashboard shows the queue only with all four.
+      githubQueue: { queued: true, position: 2, state: "queued", line: queuedLine },
     });
     queue.move(1, 1, "AWAITING_CHECKS");
     expect(await h.pass("ENG-1")).toMatchObject({
@@ -1091,6 +1092,20 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
       `Added https://github.com/acme/app/pull/1 to the GitHub merge queue. ${queuedLine}`,
       movedLine,
     ]);
+  });
+
+  test("a queued pull request isn't rebased or merged while Paws can't read the rest of it", async () => {
+    const { h, queue } = await githubQueue();
+    await h.pass("ENG-1");
+    const head = await h.remoteHead("ENG-1");
+    await h.moveMain("side.txt", "side\n");
+    h.state.ci = () => [null];
+    h.clock.advance(11 * 60_000);
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", githubQueue: { queued: true } });
+    expect(await h.remoteHead("ENG-1")).toBe(head);
+    expect(h.github.merged).toEqual([]);
+    queue.merge(1);
+    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
   });
 
   test("a removal for a failing check goes back to the agent, and the fix is queued again", async () => {

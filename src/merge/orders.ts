@@ -658,6 +658,9 @@ export async function mergeThroughGitHubQueue(
         reason: "ci",
         githubQueue: watch,
         ...(result.outcome === "checks_pending" && result.checks ? { checks: result.checks } : {}),
+        ...(result.outcome === "checks_pending" && result.recheckAt !== undefined
+          ? { recheckAt: result.recheckAt }
+          : {}),
       };
     case "queued": {
       const line = githubQueueLine(name, result.position);
@@ -680,7 +683,7 @@ export async function mergeThroughGitHubQueue(
         message: line,
         head,
         reason: (result.position ?? 1) > 1 ? "ahead" : "ci",
-        githubQueue: { queued: true, position: result.position, line },
+        githubQueue: { queued: true, position: result.position, state: "queued", line },
       };
     }
     case "merged":
