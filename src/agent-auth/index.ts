@@ -101,7 +101,8 @@ export function createAgentAuth(options: {
     delete state.lock;
     delete state.lockUntil;
     return await store.transaction(function* (q) {
-      const previous = yield* readAgentCredentialSteps(q, secretsDir, id);
+      // Invariant: Usage and browser sign-ins also lock the credential before the auth setting.
+      const previous = yield* readAgentCredentialSteps(q, secretsDir, id, true);
       if (tokens && state.version !== undefined && previous?.version !== state.version) {
         // Invariant: A late refresh must never flag a newer credential as expired.
         state.state = "expired";
@@ -360,6 +361,7 @@ export function createAgentAuth(options: {
   };
 }
 export { createAccountUsage } from "./account-usage";
+export { createSignInPolicy } from "./sign-in-policy";
 export {
   checkApiKey,
   fakeApiKeyProvider,

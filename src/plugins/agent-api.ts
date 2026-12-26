@@ -7,6 +7,13 @@ export type AgentCredential = Readonly<{
   expiresAt: number;
 }>;
 
+type ReviewProgram = {
+  version: string;
+  integrity: string;
+  packages: { name: string; version: string; integrity: string }[];
+  program: { package: string; command: string };
+};
+
 export interface AgentProvider {
   definition: Omit<PluginDefinition, "kind"> & Readonly<{ kind: "agent-provider" }>;
   label: string;
@@ -17,10 +24,11 @@ export interface AgentProvider {
     version: string;
     integrity: string;
     nativeVersion: null;
+    review?: Partial<Record<"linux-x64" | "linux-arm64", ReviewProgram>>;
     packages: { name: string; version: string; integrity: string }[];
     program: {
       package: string;
-      command: string;
+      command: string | Record<"linux-x64" | "linux-arm64", string>;
       args: string[];
       limitPhrases: string[];
       restoresSessions: boolean;
@@ -70,6 +78,7 @@ export type AgentDeviceResult =
 
 export interface AgentBrowserSignIn extends AgentRenewal {
   kind: "browser";
+  quotaRecheckMs?: number;
   id: string;
   billing: "subscription";
   /* Invariant: An admin must accept this before a member can use the sign-in. */
@@ -92,6 +101,10 @@ export interface AgentTokenSignIn {
   id: string;
   billing: "subscription";
   help: string;
+  tokenHealth?(
+    credential: AgentCredential,
+    now: number,
+  ): { expiresAt: number; health: "healthy" | "expiring" } | null;
   check(token: string): Promise<AgentCredential | null>;
   /* Invariant: The access a runner gets. Core sets a short `expiresAt` and asks again while work runs. */
   runnerFiles(credential: AgentCredential): readonly AgentCredentialFile[];

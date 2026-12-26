@@ -527,24 +527,21 @@ describe("postgres", () => {
             syncSteps(() => {
               seen.push(current.state);
             }),
-          keepLeftForLater: (_q, current) =>
+          keepLeftForLater: (_q, current, drafts) =>
             syncSteps(() => {
-              kept.push(current.id);
+              kept.push(current.id, drafts[0]!.description);
             }),
         }),
       );
       expect(merged).toMatchObject({ state: "merged" });
       expect(seen).toEqual(["merge_queue"]);
-      expect(kept).toEqual([]);
+      expect(kept).toEqual(["m", expect.stringContaining("https://github.com/o/r/pull/5")]);
       expect((await db.run((q) => getRunSteps(q, "m-run")))?.status).toBe("ended");
       expect((await jobs(db))[0]).toMatchObject({ status: "cancelled", lastError: "merged" });
       const rows = await outbox(db);
-      expect(rows.map((row) => row.idempotencyKey)).toEqual(["merged:m:0", "remaining:m"]);
+      expect(rows.map((row) => row.idempotencyKey)).toEqual(["merged:m:0"]);
       expect(rows[0]!.payload.body).toBe("Merged #5 into main at sha. m is Done.");
-      expect(rows[1]!.payload).toMatchObject({
-        repository: "o/r",
-        pullUrl: "https://github.com/o/r/pull/5",
-      });
+      expect(kept[1]).toStartWith("s\n");
 
       expect(
         await db.transaction((q) => completeMergedItemSteps(q, { itemId: "m", now: 9 })),

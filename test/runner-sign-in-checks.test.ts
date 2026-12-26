@@ -599,4 +599,20 @@ test("checks rotate across an agent's enabled accounts on the runner before a di
   }
   expect(new Set(picked).size).toBe(2);
   expect(picked).not.toContain(first!.id);
+  const paused = bindings.find((binding) => binding.id === picked[0])!;
+  await seed(f.db, (q) =>
+    q.orm.insert(q.t.agentAccountCredential).values({
+      accountId: paused.accountId,
+      agent: "codex",
+      version: 1,
+      updatedAt: f.now(),
+      ciphertext: "test",
+      refreshLease: { id: "lease", runnerId, commandId: "old", version: 1, expiresAt: f.now() - 1 },
+    }),
+  );
+  await f.seen(runnerId);
+  await f.health.refresh();
+  const checks = await f.checks(runnerId);
+  expect(checks).toHaveLength(3);
+  expect(checks.at(-1)?.account?.bindingId).toBe(picked[1]);
 });
