@@ -50,7 +50,19 @@ function fixture(
       }),
       "runner",
     );
-  return { minted, request };
+  const add = (body: Record<string, unknown>) =>
+    endpoint(
+      new Request("https://paws.invalid/v1/runs/run/repository", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${"t".repeat(43)}`,
+        },
+        body: JSON.stringify({ generation: 1, ...body }),
+      }),
+      "runner",
+    );
+  return { minted, request, add };
 }
 
 test("an added repository gets a read token only when granted, at most five per run", async () => {
@@ -76,6 +88,21 @@ test("an added repository gets a read token only when granted, at most five per 
     expect((await refused.request({ repository: "acme/lib" }))!.status).toBe(403);
     expect(refused.minted).toEqual([]);
   }
+});
+
+test("adding a repository names its commit without a token, and counts toward the five of a run", async () => {
+  const { minted, request, add } = fixture(async () => ({ commit }));
+  const added = (await add({ repository: "acme/lib" }))!;
+  expect([added.status, await added.json()]).toEqual([200, { commit }]);
+  for (const body of [{}, { repository: "acme" }, { repository: "acme/lib", access: "read" }])
+    expect((await add(body))!.status).toBe(403);
+  expect((await add({ repository: "fixture/repository" }))!.status).toBe(403);
+  for (const name of ["two", "three", "four"])
+    expect((await add({ repository: `acme/${name}` }))!.status).toBe(200);
+  expect(minted).toEqual([]);
+  expect((await request({ repository: "acme/five" }))!.status).toBe(200);
+  expect((await add({ repository: "acme/six" }))!.status).toBe(403);
+  expect((await fixture(async () => null).add({ repository: "acme/lib" }))!.status).toBe(403);
 });
 
 test("a request without repository is served for the run's own repository", async () => {
