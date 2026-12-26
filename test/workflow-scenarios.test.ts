@@ -49,6 +49,7 @@ import {
   factsOf,
   unexpectedViolations,
 } from "./workflow-world";
+import { repositoryBinding } from "./repository-binding";
 
 async function itemJobs(w: World, id: string): Promise<Job[]> {
   return (await listJobs(w.db)).filter((job) => (job.payload as { itemId?: string }).itemId === id);
@@ -400,13 +401,8 @@ async function runnerWorld() {
     observedAtMs: w.now,
   });
   await bindLinearSessionTask(w.db, "session", item.delegationId, { actorId: "owner" });
-  const repository = {
-    owner: "fixture",
-    repo: "repository",
-    remoteUrl: "https://github.com/fixture/repository.git",
-    baseSha: "a".repeat(40),
-  };
-  await bindWorkItemRepository(w.db, item.id, repository);
+  const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+  await bindWorkItemRepository(w.db, item.id, repositoryBinding(repository));
   const command: Extract<RunnerCommand, { type: "run" }> = {
     id: "work-1",
     type: "run",

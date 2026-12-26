@@ -148,12 +148,7 @@ esac
         model: "review-model",
         ...(input.effort ? { effort: input.effort } : {}),
       },
-      repository: {
-        owner: "acme",
-        repo: "repo",
-        remoteUrl: "https://github.com/acme/repo.git",
-        baseSha: head,
-      },
+      repository: { id: "acme/repo", baseSha: head },
       prompt: "Review the change with the agent's review command.",
       ...(input.withRuntime ? { runtimes: [{ tool: "bun", version: "1.4.4" }] } : {}),
       reviewCommand: {

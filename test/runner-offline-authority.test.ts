@@ -41,18 +41,14 @@ import { createRunnerWork, runnerFailureStatus } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { copyMigratedPglite } from "./pglite";
+import { repositoryBinding } from "./repository-binding";
 
 const MINUTE = 60_000;
 const STEP = 15_000;
 const linuxUser =
   process.platform === "linux" && process.getuid!() !== 0 && process.getgid!() !== 0;
 
-const repository = {
-  owner: "fixture",
-  repo: "repository",
-  remoteUrl: "https://github.com/fixture/repository.git",
-  baseSha: "a".repeat(40),
-};
+const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
 
 async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-offline-authority-"));
@@ -122,7 +118,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     observedAtMs: pawsNow(),
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-  await bindWorkItemRepository(db, item.id, repository);
+  await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   const start = async () =>
     await registerInstance(db, {
       role: "all",
@@ -306,9 +302,6 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
           }
           throw error;
         }
-      },
-      async repositoryCredential() {
-        throw new Error("Repository-free task");
       },
       async renewCertificate() {
         return paired;

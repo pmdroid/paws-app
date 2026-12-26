@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { and, count, eq, gt, isNull } from "drizzle-orm";
+import { and, count, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { mirrorPath, providerFor, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { useGitReader } from "../src/closeout-spec";
 import { JOB_KIND, systemClock } from "../src/core";
@@ -790,7 +790,11 @@ async function runRemoteFault(fault: Fault) {
             fetch: async () => new Response("", { status: 503 }),
           }).query("query { viewer { id } }");
         }
-        return { appId: "1", login: "paws[bot]", id: 1 };
+        return {
+          login: "paws[bot]",
+          name: "Paws",
+          email: "1+paws[bot]@users.noreply.github.com",
+        };
       },
     });
 
@@ -1016,8 +1020,11 @@ async function runRemoteFault(fault: Fault) {
   let holdRecoveryUntil = 0;
   const restart = { stopped: false, recovering: false };
   async function stopFirstWorker() {
-    const recoveries = (await listJobs(db)).filter((j) => j.queue === PUBLISH_BUNDLE_JOB);
-    if (restart.stopped || recoveries.length === 0) return;
+    if (restart.stopped) return;
+    const lost = await db.run((q) =>
+      q.all(q.orm.select().from(q.t.runnerWork).where(isNotNull(q.t.runnerWork.lostAt))),
+    );
+    if (lost.length === 0) return;
     restart.stopped = true;
     runner.stale = true;
     await worker.orchestrator.shutdown().catch(() => undefined);
@@ -1058,7 +1065,11 @@ async function runRemoteFault(fault: Fault) {
       await recover();
       if (fault === "sealed-restart") await stopFirstWorker();
       if (restart.stopped) await recoverAfterAttach();
-      if (sealed && Date.now() >= holdRecoveryUntil && (!restart.stopped || restart.recovering))
+      if (
+        sealed &&
+        Date.now() >= holdRecoveryUntil &&
+        (fault !== "sealed-restart" || restart.recovering)
+      )
         await worker.jobs.tick([PUBLISH_BUNDLE_JOB]);
       if (unreachable && Date.now() - unreachable.since > 250) {
         const { command } = unreachable;
@@ -1199,7 +1210,7 @@ async function runRemoteFault(fault: Fault) {
           await bundles.upload(access, { ...at, offset: 0, sha256, data });
           await bundles.finish(access, {
             ...{ ...at, sizeBytes: bytes.length, sha256, baseSha: command.repository.baseSha },
-            ...{ candidateSha, expectedHead: null },
+            ...{ candidateSha },
             outcome,
           });
           if (fault === "sealed-late-result")
@@ -1262,7 +1273,7 @@ async function runRemoteFault(fault: Fault) {
             });
             await bundles.finish(access, {
               ...{ ...at, sizeBytes: bytes.length, sha256, baseSha, candidateSha: sha },
-              ...{ expectedHead: null, outcome: null },
+              ...{ outcome: null },
             });
           });
           await waitFor(

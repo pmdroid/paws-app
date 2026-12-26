@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import { ulid } from "../core";
 import {
   deleteRunBundleSteps,
+  emitJobReady,
   discardStaleRunBundlesSteps,
   insertRunBundleSteps,
   latestReadyRunBundleSteps,
+  publishRunBundleSteps,
   reclaimableRunBundlesSteps,
   runBundleSteps,
   updateRunBundleSteps,
@@ -160,9 +162,10 @@ export function createRunBundles(options: {
   function* rowForSteps(q: Q, access: RunBundleAccess, address: RunBundleAddress, create = false) {
     const command = yield* commandForSteps(q, access, address);
     if (create) {
-      const { owner, repo } = command.repository;
+      const repository =
+        typeof command.repository === "string" ? command.repository : command.repository.id;
       yield* insertRunBundleSteps(q, {
-        ...{ id: ulid(), workspaceId: command.workspaceId, repository: `${owner}/${repo}` },
+        ...{ id: ulid(), workspaceId: command.workspaceId, repository },
         ...{ itemId: command.itemId, commandId: command.id },
         ...{ ...address, createdAt: now(), reservedAt: now() },
       });
@@ -250,7 +253,7 @@ export function createRunBundles(options: {
       /* Invariant: The grant authorized this finish above and may expire during a slow read-back;
        * sealing needs only that the command and generation are still current.
        */
-      return db.transaction(function* (q) {
+      const receipt = await db.transaction(function* (q) {
         const commandId = yield* currentCommandIdSteps(q, address);
         const stored = yield* runBundleSteps(q, address, true);
         if (!stored || stored.status === "discarded" || stored.commandId !== commandId) refused();
@@ -259,18 +262,25 @@ export function createRunBundles(options: {
         const publication: RunPublication = { state: "waiting" };
         const ready = { ...sealed, publication, status: "ready" as const, readyAt: now() };
         yield* updateRunBundleSteps(q, row.id, ready);
+        yield* publishRunBundleSteps(q, { ...row, ...ready }, now());
         return receiptOf({ ...row, ...ready });
       });
+      emitJobReady(db);
+      return receipt;
     },
 
     // Why: Bundles stored before Paws kept answers have none, and they wait like new ones.
     async publication(access: RunBundleAccess, id: string): Promise<RunPublication> {
-      const row = await db.transaction(function* (q) {
+      const { publication, armed } = await db.transaction(function* (q) {
         const stored = (yield* runBundleSteps(q, { id })) ?? refused();
-        return yield* rowForSteps(q, access, addressOf(access, stored as Addressed));
+        const row = yield* rowForSteps(q, access, addressOf(access, stored as Addressed));
+        if (row.id !== id || row.status !== "ready") refused();
+        const answer: RunPublication = row.publication ?? { state: "waiting" };
+        if (answer.state !== "waiting") return { publication: answer, armed: false };
+        return { publication: answer, armed: (yield* publishRunBundleSteps(q, row, now())).armed };
       });
-      if (row.id !== id || row.status !== "ready") refused();
-      return row.publication ?? { state: "waiting" };
+      if (armed) emitJobReady(db);
+      return publication;
     },
 
     async receipt(id: string, workspaceId: string): Promise<RunBundleReceipt | null> {

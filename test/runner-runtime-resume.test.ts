@@ -88,9 +88,6 @@ test("a worker that dies without a result is resumed at most twice", async () =>
       async postResult() {
         return { duplicate: false };
       },
-      async repositoryCredential() {
-        throw new Error("unused");
-      },
       async renewCertificate() {
         return paired;
       },
@@ -225,9 +222,6 @@ test("a cancel during a crashed worker's resume confirms termination only after 
       },
       async postResult() {
         return { duplicate: false };
-      },
-      async repositoryCredential() {
-        throw new Error("unused");
       },
       async renewCertificate() {
         return paired;

@@ -463,7 +463,7 @@ try {
         "x-paws-csrf": memberSession.session.csrfToken,
       };
       const healthPath = `/api/runners/${claimed.body.runnerId}/health`;
-      for (const path of ["repository-credential", "artifacts", "transcript/chunks"]) {
+      for (const path of ["artifacts", "transcript/chunks"]) {
         assert.equal(
           (
             await call(

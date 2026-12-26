@@ -7,7 +7,11 @@ import type { Proof } from "./harness";
 
 const WORKSPACE = "01JZSTANDALONECREDIT00000W";
 const ADA = "01JZSTANDALONECREDIT00000U";
-const BOT = { appId: "99", id: 88, login: "paws-test[bot]" };
+const BOT = {
+  login: "paws-test[bot]",
+  name: "Paws",
+  email: "88+paws-test[bot]@users.noreply.github.com",
+};
 const COAUTHOR = "Co-authored-by: Ada Lovelace <7+ada@users.noreply.github.com>";
 
 export default {

@@ -1,16 +1,19 @@
 import { journal as journalLine, journalCaught, journalRejection } from "../journal";
-import { closeSync, constants, fsyncSync, openSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { totalmem } from "node:os";
 import { prepareRepositorySnapshot } from "../acp";
-import {
-  isPermanentGitFailure,
-  isPushOutage,
-  PUBLICATION_STAGING_FAILURE,
-  pushOutageProbeDelayMs,
-  runGitHubGit,
-} from "../git";
+import { isPermanentGitFailure, runGitHubGit } from "../git";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { RUNNER_ARTIFACT_CHUNK_BYTES } from "../runner-artifacts";
@@ -58,8 +61,8 @@ import {
 } from "../runner-answers";
 import {
   CandidateRebaseConflict,
-  checkpointRef,
   createRunnerRepositories,
+  type RunnerHandOver,
 } from "../runner-repositories";
 import {
   PLUGIN_SIGN_IN,
@@ -74,7 +77,6 @@ import {
   GITHUB_READ_FAILURES,
   RUNNER_HELPER_REPOSITORIES,
   RunnerResultSchema,
-  RUN_BUNDLE_CHUNK_BYTES,
   filesystemAlmostFull,
   type GitHubReadFailure,
   type RunnerRepositoryCommand,
@@ -85,8 +87,15 @@ import {
   openExecutionJournal,
   readRunnerToolRequests,
   type Execution,
+  type HandOver,
   type TerminalExecution,
 } from "../runner-journal";
+import {
+  handOver,
+  publicationAnswer,
+  type HandOverChannel,
+  type PublicationAnswer,
+} from "./hand-over";
 import { openRunnerRuntimeInventory } from "./runtimes";
 export {
   openRunnerAgents,
@@ -101,7 +110,7 @@ export { openRunnerRuntimeInventory, RUNNER_RUNTIME_INVENTORY_LIMIT } from "./ru
 
 class RemoteFailure extends Error {}
 class GitHubFailure extends RemoteFailure {}
-const GITHUB_UNAVAILABLE = "GitHub git operation failed";
+const GITHUB_UNAVAILABLE = "Reading the repository through Paws failed";
 const snapshotEnv = (home: string) => ({
   PATH: "/usr/bin:/bin",
   HOME: home,
@@ -110,9 +119,9 @@ const snapshotEnv = (home: string) => ({
   GIT_TERMINAL_PROMPT: "0",
 });
 
-const CANDIDATE_PUSH_RETRY_MS = [0, 60_000, 120_000, 240_000, 480_000];
-const PERMANENT_PUSH_REJECTION =
-  /\[remote rejected\]|protected branch|\bGH0\d\d\b|Permission to \S+ denied|Repository not found|pre-receive hook declined/i;
+const CANDIDATE_REBASES = 3;
+const REBASE_HAND_OVERS = 3;
+const CHECKPOINT_WAIT_MS = 60_000;
 
 async function remote<T>(
   operation: () => Promise<T>,
@@ -143,13 +152,11 @@ const workerResult = z.object({
     commandId: true,
     candidateSha: true,
     reviewText: true,
-    pushFailure: true,
   }).strip(),
   candidateSha: RunnerResultSchema.shape.candidateSha,
   reviewText: RunnerResultSchema.shape.reviewText,
 });
 type AuthorizedRequest = <T>(operation: (token: string) => Promise<T>) => Promise<T>;
-type PushFailure = NonNullable<RunnerResult["pushFailure"]>;
 type FailureReason = NonNullable<RunnerResult["failureReason"]>;
 class WorkerOutOfMemory extends Error {}
 class WorkerStalled extends Error {}
@@ -160,7 +167,6 @@ type Active = {
   interruption?: {
     reason: string;
     notify: boolean;
-    pushFailure?: PushFailure;
     recover?: boolean;
     failureReason?: FailureReason;
   };
@@ -192,15 +198,8 @@ type Active = {
   cleanupSince?: number;
   quiesced?: Promise<void>;
   resuming?: Promise<void>;
-  publicationBranch?: string;
   followUps?: number;
   restarts?: number;
-  pushTries?: number;
-  pushAt?: number;
-  /* Invariant: Candidate pushes GitHub refused in a push outage; they never count toward
-   * `pushTries`.
-   */
-  outageTries?: number;
   repositories?: {
     offset: number;
     requested: Set<string>;
@@ -210,11 +209,8 @@ type Active = {
   sessionTries?: number;
   handover?: { pending?: number; sent: number };
   checkpoints?: { asked: number; sent: number };
-  checkpointSha?: string;
-  handoff?: { sha256: string; offset: number; sealed: boolean };
+  handedOver?: { sequence: number; offset: number };
   checkpointsPublished?: number;
-  checkpointUpload?: Promise<void>;
-  checkpointWait?: () => void;
   code?: ReturnType<GitRelay["open"]>;
   githubRead?: {
     sent: number;
@@ -260,7 +256,6 @@ export async function openRunnerRuntime(options: {
     | "sendEvent"
     | "answers"
     | "postResult"
-    | "repositoryCredential"
     | "gitRelay"
     | "renewCertificate"
     | "uploadArtifact"
@@ -268,6 +263,7 @@ export async function openRunnerRuntime(options: {
     | "finishTranscript"
     | "uploadBundle"
     | "finishBundle"
+    | "bundlePublication"
   > &
     Partial<
       Pick<
@@ -278,7 +274,6 @@ export async function openRunnerRuntime(options: {
         | "finishSession"
         | "readSession"
         | "repositoryCommandGrant"
-        | "repositoryCommandCredential"
         | "postRepositoryCommandResult"
         | "githubReadCredential"
         | "addedRepository"
@@ -625,50 +620,99 @@ export async function openRunnerRuntime(options: {
       return await remote(() => request(renewed));
     }
   }
-  async function handOffCandidate(entry: Active, result: RunnerResult, bundle: Buffer) {
-    const command = entry.execution.command;
-    if (command.type !== "run" || !result.candidateSha) throw new Error("Unsafe candidate handoff");
-    const { runId } = command;
-    const at = { generation: command.generation, kind: "candidate" as const, sequence: 0 };
-    const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-    const sha256 = digest(bundle);
-    if (entry.handoff?.sha256 !== sha256) entry.handoff = { sha256, offset: 0, sealed: false };
-    const handoff = entry.handoff;
-    if (handoff.sealed) return;
+  function runChannel(entry: Active, runId: string): HandOverChannel {
+    const { daemon } = options;
     const send = async <T>(request: (token: string) => Promise<T>) => {
-      try {
-        return await withGrant(entry, request);
-      } catch (error) {
+      const answer = await withGrant(entry, request).catch((error: unknown) => {
+        // Why: Only a Paws without this route answers 404. The commits wait until it has one.
         if (!(error instanceof RunnerRequestError) || error.status !== 404) throw error;
-        throw new RemoteFailure("Paws does not accept run bundles yet", { cause: error });
-      } finally {
-        check(entry);
-      }
+        throw new RemoteFailure("Paws can't take commits from this runner yet", { cause: error });
+      });
+      check(entry);
+      return answer;
     };
-    while (handoff.offset < bundle.length) {
-      const offset = handoff.offset;
-      const part = bundle.subarray(offset, offset + RUN_BUNDLE_CHUNK_BYTES);
-      const data = Buffer.from(part).toString("base64");
-      const chunk = { ...at, offset, sha256: digest(part), data };
-      handoff.offset = (
-        await send((token) => options.daemon.uploadBundle(runId, chunk, token))
-      ).offset;
+    return {
+      upload: (chunk) => send((token) => daemon.uploadBundle({ runId }, chunk, token)),
+      finish: (finish) => send((token) => daemon.finishBundle({ runId }, finish, token)),
+      publication: (id) => send((token) => daemon.bundlePublication({ runId }, id, token)),
+      signal: entry.abort.signal,
+    };
+  }
+  const rebasedBundle = (id: string) => join(options.root, `rebased-${id}.bundle`);
+  const flushToDisk = (path: string) => {
+    const fd = openSync(path, "r");
+    try {
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
     }
-    const {
-      candidateSha,
-      reviewText: _r,
-      pushFailure: _p,
-      missingObjects: _m,
-      ...outcome
-    } = result;
+  };
+  // Why: The journal names this file next, so after a power cut it has to be there in full.
+  function saveBundle(path: string, bundle: Buffer) {
+    writeFileSync(`${path}.new`, bundle, { mode: 0o600 });
+    flushToDisk(`${path}.new`);
+    renameSync(`${path}.new`, path);
+    flushToDisk(options.root);
+  }
+  /* Invariant: The journal holds every step before the next one starts, so a restarted runner asks
+   * for the same receipt again instead of handing the commits over twice.
+   */
+  async function publishCandidate(
+    entry: Active,
+    result: RunnerResult,
+    earlier: HandOver | undefined,
+  ): Promise<{ head: string } | { failure: string }> {
+    const { id, command } = entry.execution;
+    const { candidateSha, reviewText: _r, missingObjects: _m, ...outcome } = result;
+    if (command.type !== "run" || !candidateSha) throw new Error("Unsafe candidate handoff");
+    const { runId, generation } = command;
+    const { baseSha } = command.repository;
     const account = command.account ?? result.account;
-    const finish = {
-      ...{ ...at, sizeBytes: bundle.length, sha256, baseSha: command.repository.baseSha },
-      ...{ candidateSha, expectedHead: null, outcome: { ...outcome, ...(account && { account }) } },
-    };
-    await send((token) => options.daemon.finishBundle(runId, finish, token));
-    handoff.sealed = true;
-    journalLine(`candidate handed off item=${command.itemId} run=${runId} sha=${candidateSha}`);
+    const channel = runChannel(entry, runId);
+    const worked = () => readRunnerResultFile(options.results, id, "candidate.bundle");
+    let next: HandOver = earlier ?? { sequence: 0, sha: candidateSha };
+    for (;;) {
+      const { sequence, sha } = next;
+      if (!next.receiptId) {
+        if (entry.handedOver?.sequence !== sequence) entry.handedOver = { sequence, offset: 0 };
+        const receiptId = await handOver(
+          channel,
+          {
+            ...{ kind: "candidate", generation, sequence, baseSha, candidateSha: sha },
+            outcome: { ...outcome, ...(account && { account }) },
+          },
+          sequence ? readFileSync(rebasedBundle(id)) : worked(),
+          entry.handedOver,
+        );
+        next = { sequence, sha, receiptId };
+        journal.handedOver(id, next);
+        journalLine(`candidate handed off item=${command.itemId} run=${runId} sha=${sha}`);
+      }
+      const answer = await publicationAnswer(channel, next.receiptId!);
+      if (answer!.state === "published") return { head: answer!.head };
+      if (answer!.state === "refused")
+        return { failure: `Paws refused to publish the candidate: ${answer!.message}` };
+      const onto = answer!.head;
+      if (!onto) return { failure: "the branch of the candidate no longer exists" };
+      if (sequence >= CANDIDATE_REBASES)
+        return { failure: `the branch moved ${sequence + 1} times while Paws published to it` };
+      const original = { bundle: worked(), sha: candidateSha, onto };
+      let rebased: RunnerHandOver;
+      try {
+        rebased = await repositories.rebaseCandidate(command, original, entry.abort.signal);
+      } catch (error) {
+        if (!(error instanceof CandidateRebaseConflict)) throw error;
+        journalCaught(error, "runner-runtime.publishCandidate.rebase", command.itemId);
+        const files = error.files.length ? ` in ${error.files.join(", ")}` : "";
+        return {
+          failure: `the branch moved, and rebasing the candidate onto it conflicted${files}`,
+        };
+      }
+      check(entry);
+      saveBundle(rebasedBundle(id), rebased.bundle);
+      next = { sequence: sequence + 1, sha: rebased.sha };
+      journal.handedOver(id, next);
+    }
   }
   function workerFile(
     id: string,
@@ -688,9 +732,16 @@ export async function openRunnerRuntime(options: {
     const { command } = entry.execution;
     if (!command.repository) throw new Error("Runner work has no repository");
     const { runId, generation } = command;
-    const repository = `${command.repository.owner}/${command.repository.repo}`;
-    entry.code ??= options.daemon.gitRelay.open({ kind: "run", runId, generation, repository });
-    return (await entry.code).url;
+    const repository = command.repository.id;
+    const opening = (entry.code ??= remote(() =>
+      options.daemon.gitRelay.open({ kind: "run", runId, generation, repository }),
+    ));
+    try {
+      return (await opening).url;
+    } catch (error) {
+      if (entry.code === opening) entry.code = undefined;
+      throw error;
+    }
   }
   async function closeCode(entry: Active) {
     const { code } = entry;
@@ -718,6 +769,7 @@ export async function openRunnerRuntime(options: {
     )
       return;
     try {
+      rmSync(rebasedBundle(execution.id), { force: true });
       removeRunnerJob(options.spool, execution.id);
       broker.discard?.(execution.id);
     } catch (error) {
@@ -862,7 +914,6 @@ export async function openRunnerRuntime(options: {
     entry: Active,
     reason: string,
     notify = false,
-    pushFailure?: PushFailure,
     recover = false,
     failureReason?: FailureReason,
   ) {
@@ -880,7 +931,7 @@ export async function openRunnerRuntime(options: {
           `Runner interrupted execution ${entry.execution.id} for run ${entry.execution.command.runId}: ${reason}`,
         ),
       );
-    entry.interruption ??= { reason, notify, pushFailure, recover, failureReason };
+    entry.interruption ??= { reason, notify, recover, failureReason };
     entry.cleanupSince ??= monotonic();
     journal.phase(entry.execution.id, "cleaning");
     entry.execution.phase = "cleaning";
@@ -888,7 +939,7 @@ export async function openRunnerRuntime(options: {
       await quiesce(entry);
       const intent = entry.interruption!;
       const publication =
-        !intent.recover && !intent.pushFailure && !journal.hasResult(entry.execution.id)
+        !intent.recover && !journal.hasResult(entry.execution.id)
           ? journal.publication(entry.execution.id)
           : undefined;
       if (publication && closed) {
@@ -905,8 +956,7 @@ export async function openRunnerRuntime(options: {
             `Runner kept the finished turn of execution ${entry.execution.id} for run ${entry.execution.command.runId} without delivering it: ${intent.reason}`,
           ),
         );
-      } else if (intent.notify)
-        await fail(entry.execution, intent.reason, intent.pushFailure, intent.failureReason);
+      } else if (intent.notify) await fail(entry.execution, intent.reason, intent.failureReason);
       journal.phase(entry.execution.id, "interrupted");
       entry.execution.phase = "interrupted";
       entry.teardownConfirmed = true;
@@ -916,12 +966,7 @@ export async function openRunnerRuntime(options: {
     });
     await entry.stopped;
   }
-  async function fail(
-    execution: Execution,
-    reason: string,
-    pushFailure?: PushFailure,
-    failureReason?: FailureReason,
-  ) {
+  async function fail(execution: Execution, reason: string, failureReason?: FailureReason) {
     const { command } = execution;
     if (journal.hasResult(execution.id)) return deliverResult(execution);
     if (
@@ -968,7 +1013,6 @@ export async function openRunnerRuntime(options: {
             16_384,
           ),
         ...(candidateSha ? { candidateSha } : {}),
-        ...(pushFailure ? { pushFailure } : {}),
         ...(failureReason ? { failureReason } : {}),
       }),
       true,
@@ -1019,12 +1063,7 @@ export async function openRunnerRuntime(options: {
       );
       const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
       if (!missing || failureReason) {
-        await fail(
-          execution,
-          "the runner restarted without a valid worker result",
-          undefined,
-          failureReason,
-        );
+        await fail(execution, "the runner restarted without a valid worker result", failureReason);
         return;
       }
     }
@@ -1134,18 +1173,10 @@ export async function openRunnerRuntime(options: {
         }
         if (bundle !== undefined) {
           publishing = true;
-          const { branch, token: writeToken } = await request((sent) =>
-            options.daemon.repositoryCredential(command.runId, command.generation, "write", sent),
-          );
-          if (!branch) throw new Error("Runner publication branch is missing");
-          await repositories.publish(
-            command,
-            { bundle, sha, branch },
-            closing.signal,
-            undefined,
-            writeToken,
-          );
+          const head = await publishFailedRun(command, { bundle, sha }, request);
           publishing = false;
+          const { candidateSha: _sha, ...withoutCandidate } = result;
+          publishedResult = head ? { ...withoutCandidate, candidateSha: head } : withoutCandidate;
         }
       }
       posting = true;
@@ -1208,6 +1239,50 @@ export async function openRunnerRuntime(options: {
       }
     }
     releaseJob(execution);
+  }
+  // Why: The result of a failed run matters more than its commits, so a refusal does not hold it.
+  async function publishFailedRun(
+    command: Extract<Execution["command"], { type: "run" }>,
+    { bundle, sha }: RunnerHandOver,
+    request: AuthorizedRequest,
+  ): Promise<string | undefined> {
+    const { runId, generation } = command;
+    const { baseSha } = command.repository;
+    const { daemon } = options;
+    const channel: HandOverChannel = {
+      upload: (chunk) => request((token) => daemon.uploadBundle({ runId }, chunk, token)),
+      finish: (finish) => request((token) => daemon.finishBundle({ runId }, finish, token)),
+      publication: (id) => request((token) => daemon.bundlePublication({ runId }, id, token)),
+      signal: closing.signal,
+    };
+    const commits = { kind: "failed_run", generation, sequence: 0, baseSha } as const;
+    let refused: unknown;
+    try {
+      const receipt = await handOver(
+        channel,
+        { ...commits, candidateSha: sha, outcome: null },
+        bundle,
+      );
+      const answer = (await publicationAnswer(channel, receipt))!;
+      if (answer.state === "published") return answer.head;
+      refused = new Error(
+        answer.state === "moved" ? "The branch moved" : `Paws refused them: ${answer.message}`,
+      );
+    } catch (error) {
+      const transient =
+        !(error instanceof RunnerRequestError) ||
+        error.status >= 500 ||
+        [408, 429].includes(error.status);
+      if (transient || fencedRefusal(error)) throw error;
+      refused = error;
+    }
+    journalCaught(
+      refused,
+      "runner-runtime.publishFailedRun",
+      command.itemId,
+      "the commits of the failed run were not published; posting its result without them",
+    );
+    return undefined;
   }
   async function prepareFailure(
     execution: Execution,
@@ -1418,25 +1493,50 @@ export async function openRunnerRuntime(options: {
     networkGit: (input) =>
       remote(() => (options.networkGit ?? runGitHubGit)(input), GITHUB_UNAVAILABLE),
     readUrl: (command) => codeAddress(activeEntry(command)),
-    async writeToken(command) {
-      const entry = activeEntry(command);
-      check(entry);
-      const credential = await withGrant(entry, (token) =>
-        options.daemon.repositoryCredential(command.runId, command.generation, "write", token),
-      );
-      check(entry);
-      if (credential.branch !== entry.publicationBranch)
-        throw new Error("Runner publication branch changed");
-      return credential.token;
-    },
   });
+  async function publishRebase(
+    command: RunnerRepositoryCommand,
+    { bundle, sha }: RunnerHandOver,
+    issue: (id: string) => Promise<RunnerGrant>,
+  ): Promise<PublicationAnswer> {
+    const { daemon } = options;
+    const owner = { commandId: command.id };
+    let held: { token: string; renewAt: number } | undefined;
+    const send = <T>(request: (token: string) => Promise<T>) =>
+      remote(async () => {
+        const at = now();
+        if (!held || at >= held.renewAt) {
+          const issued = await issue(command.id);
+          held = { token: issued.token, renewAt: at + (issued.expiresAt - at) / 2 };
+        }
+        return request(held.token);
+      });
+    const channel: HandOverChannel = {
+      upload: (chunk) => send((token) => daemon.uploadBundle(owner, chunk, token)),
+      finish: (finish) => send((token) => daemon.finishBundle(owner, finish, token)),
+      publication: (id) => send((token) => daemon.bundlePublication(owner, id, token)),
+      signal: closing.signal,
+    };
+    const commits = { kind: "rebase", baseSha: command.main, candidateSha: sha } as const;
+    for (let sequence = 0; ; sequence++)
+      try {
+        const receipt = await handOver(channel, { ...commits, sequence }, bundle);
+        return (await publicationAnswer(channel, receipt))!;
+      } catch (error) {
+        /* Why: A runner that restarted rebases again, and Paws keeps the other bytes that it got
+         * before under the earlier number.
+         */
+        if (!(error instanceof RunnerRequestError) || sequence + 1 >= REBASE_HAND_OVERS)
+          throw error;
+        journalCaught(error, "runner-runtime.publishRebase", command.itemId);
+        held = undefined;
+      }
+  }
   const repositoryCommands = new Map<string, Promise<void>>();
   const repositoryResults = new Map<string, RunnerRepositoryCommandResult>();
   async function runRepositoryCommand(command: RunnerRepositoryCommand) {
-    const { repositoryCommandGrant, repositoryCommandCredential, postRepositoryCommandResult } =
-      options.daemon;
-    if (!repositoryCommandGrant || !repositoryCommandCredential || !postRepositoryCommandResult)
-      return;
+    const { repositoryCommandGrant, postRepositoryCommandResult } = options.daemon;
+    if (!repositoryCommandGrant || !postRepositoryCommandResult) return;
     if (command.expiresAt <= now()) {
       repositoryResults.delete(command.id);
       await options.daemon.acknowledgeCommand(command.id);
@@ -1452,11 +1552,7 @@ export async function openRunnerRuntime(options: {
         result = await repositories.rebase(
           command,
           code.url,
-          async () => {
-            const issued = await remote(() => repositoryCommandGrant(command.id));
-            return (await remote(() => repositoryCommandCredential(command.id, issued.token)))
-              .token;
-          },
+          (rebased) => publishRebase(command, rebased, repositoryCommandGrant),
           closing.signal,
         );
       } catch (error) {
@@ -1708,11 +1804,14 @@ export async function openRunnerRuntime(options: {
       if (command.type === "task") {
         if (command.repository) {
           const repository = command.repository;
+          const [owner = repository.id, repo = owner] = repository.id.split("/");
           const env = snapshotEnv(options.home);
           const remoteUrl = await codeAddress(entry);
           snapshotWorkspace = join(options.repositoryRoot, `task-${entry.execution.id}`);
           const prepared = await prepareRepositorySnapshot({
             ...repository,
+            owner,
+            repo,
             remoteUrl,
             workspace: snapshotWorkspace,
             commit: repository.baseSha,
@@ -1983,15 +2082,13 @@ export async function openRunnerRuntime(options: {
           };
         }
       }
-      let checkpoint: { sha: string; bundle: Buffer } | undefined;
       if (
         delivery.event.type === "checkpoint" &&
         delivery.event.sha &&
         delivery.event.dropped === undefined
       ) {
         try {
-          const sha = delivery.event.sha;
-          checkpoint = { sha, bundle: await publishCheckpoint(entry, sha) };
+          await publishCheckpoint(entry, delivery.sequence, delivery.event.sha);
         } catch (error) {
           if (
             entry.abort.signal.aborted ||
@@ -2027,7 +2124,6 @@ export async function openRunnerRuntime(options: {
       check(entry);
       journal.sent(entry.execution.id, delivery.sequence);
       entry.lastEventAt = monotonic();
-      if (checkpoint) uploadCheckpoint(entry, delivery.sequence, checkpoint.sha, checkpoint.bundle);
     }
     if (entry.execution.command.type === "checks") return;
     const answers = await withGrant(entry, (token) =>
@@ -2067,100 +2163,36 @@ export async function openRunnerRuntime(options: {
       entry.followUps = followUp.sequence;
     }
   }
-  async function publishCheckpoint(entry: Active, sha: string) {
-    const command = entry.execution.command;
+  // Why: The journal sequence only grows in a generation, so no checkpoint replaces an earlier one.
+  async function publishCheckpoint(entry: Active, sequence: number, sha: string) {
+    const { id, command } = entry.execution;
     if (command.type !== "run") throw new Error("Only a run can publish a checkpoint");
-    await checkpointUploaded(entry);
-    const credential = await withGrant(entry, (token) =>
-      options.daemon.repositoryCredential(command.runId, command.generation, "write", token),
-    );
-    check(entry);
-    if (!credential.branch) throw new Error("Runner publication branch is missing");
-    entry.publicationBranch = credential.branch;
-    const bundle = readRunnerResultFile(
-      options.results,
-      entry.execution.id,
-      `checkpoint-${sha}.bundle`,
-    );
-    await repositories.publish(
-      command,
+    const { runId, generation } = command;
+    const channel = runChannel(entry, runId);
+    const receipt = await handOver(
+      channel,
       {
-        bundle,
-        sha,
-        branch: credential.branch,
-        ref: checkpointRef(credential.branch),
+        ...{ kind: "checkpoint", generation, sequence, outcome: null },
+        ...{ baseSha: command.repository.baseSha, candidateSha: sha },
       },
-      entry.abort.signal,
-      entry.checkpointSha,
+      readRunnerResultFile(options.results, id, `checkpoint-${sha}.bundle`),
     );
-    check(entry);
-    entry.checkpointSha = sha;
+    journalLine(
+      `checkpoint handed off item=${command.itemId} run=${runId} sequence=${sequence} sha=${sha} receipt=${receipt}`,
+    );
+    const answer = await publicationAnswer(channel, receipt, CHECKPOINT_WAIT_MS);
+    if (!answer) throw new Error("Paws has not published the checkpoint yet");
+    if (answer.state !== "published")
+      throw new Error(
+        answer.state === "moved"
+          ? "The checkpoint's ref moved"
+          : `Paws refused the checkpoint: ${answer.message}`,
+      );
     entry.checkpointsPublished = (entry.checkpointsPublished ?? 0) + 1;
-    publishRunnerAnswer(options.spool, entry.execution.id, {
+    publishRunnerAnswer(options.spool, id, {
       requestId: runnerCheckpointPublishedId(entry.checkpointsPublished),
       answer: sha,
     });
-    return bundle;
-  }
-  async function checkpointUploaded(entry: Active) {
-    const upload = entry.checkpointUpload;
-    if (!upload || checkpointStopping(entry)) return;
-    const stop = new Promise<void>((resolve) => {
-      entry.checkpointWait = resolve;
-      entry.abort.signal.addEventListener("abort", () => resolve(), { once: true });
-    });
-    await Promise.race([upload, stop]);
-    entry.checkpointWait = undefined;
-  }
-  function checkpointStopping(entry: Active) {
-    return (
-      closed ||
-      entry.abort.signal.aborted ||
-      entry.handover !== undefined ||
-      (entry.checkpoints?.asked ?? 0) > 0
-    );
-  }
-  /* Why: Uploads a pushed checkpoint's bundle under its journal sequence, which only increases
-   * for a generation, so an earlier ready receipt is never replaced. A failure is journaled: the
-   * checkpoint stays on GitHub, just without a receipt.
-   */
-  function uploadCheckpoint(entry: Active, sequence: number, sha: string, bundle: Buffer) {
-    const command = entry.execution.command;
-    if (command.type !== "run" || checkpointStopping(entry)) return;
-    const { runId } = command;
-    const at = { generation: command.generation, kind: "checkpoint" as const, sequence };
-    const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-    // Why: Checked inside the callback, so a renewal or retry cannot start a request after a stop.
-    const send = <T>(request: (token: string) => Promise<T>) =>
-      withGrant(entry, (token) => {
-        if (checkpointStopping(entry)) throw new Error("Runner is stopping the run");
-        return request(token);
-      });
-    const upload = (async () => {
-      for (let offset = 0; offset < bundle.length;) {
-        const part = bundle.subarray(offset, offset + RUN_BUNDLE_CHUNK_BYTES);
-        const data = Buffer.from(part).toString("base64");
-        const chunk = { ...at, offset, sha256: digest(part), data };
-        const next = (await send((token) => options.daemon.uploadBundle(runId, chunk, token)))
-          .offset;
-        if (next <= offset) throw new Error("Paws did not advance the checkpoint upload");
-        offset = next;
-      }
-      const finish = {
-        ...{ ...at, sizeBytes: bundle.length, sha256: digest(bundle) },
-        ...{ baseSha: command.repository.baseSha, candidateSha: sha },
-        ...{ expectedHead: null, outcome: null },
-      };
-      const receipt = await send((token) => options.daemon.finishBundle(runId, finish, token));
-      journalLine(
-        `checkpoint handed off item=${command.itemId} run=${runId} sequence=${sequence} sha=${sha} receipt=${receipt.id}`,
-      );
-    })()
-      .catch((error) => journalCaught(error, "runner-runtime.uploadCheckpoint", command.itemId))
-      .finally(() => {
-        if (entry.checkpointUpload === upload) entry.checkpointUpload = undefined;
-      });
-    entry.checkpointUpload = upload;
   }
   async function resumeIfCrashed(entry: Active): Promise<boolean> {
     const id = entry.execution.id;
@@ -2274,10 +2306,6 @@ export async function openRunnerRuntime(options: {
     collectRuntimes(entry);
     check(entry);
     await deliver(entry);
-    /* Why: The result ends the assignment and its grants, so a normal end lets the upload finish
-     * first.
-     */
-    if (entry.checkpointUpload && !checkpointStopping(entry)) return;
     const publication =
       journal.publication(entry.execution.id) ??
       (await journal.beginPublication(entry.execution.id, {
@@ -2317,77 +2345,10 @@ export async function openRunnerRuntime(options: {
     ) {
       if (entry.execution.command.type !== "run" || result.cancelled || !result.agentExited)
         throw new Error("Unsafe runner candidate result");
-      if ((entry.pushAt ?? 0) > monotonic()) return;
-      const bundle = readRunnerResultFile(options.results, entry.execution.id, "candidate.bundle");
-      await handOffCandidate(entry, result, bundle);
-      const credential = await withGrant(entry, (token) =>
-        options.daemon.repositoryCredential(
-          entry.execution.command.runId,
-          entry.execution.command.generation,
-          "write",
-          token,
-        ),
-      );
-      check(entry);
-      if (!credential.branch) throw new Error("Runner publication branch is missing");
-      entry.publicationBranch = credential.branch;
-      try {
-        result.candidateSha = await repositories.publish(
-          entry.execution.command,
-          {
-            bundle,
-            sha: result.candidateSha,
-            branch: credential.branch,
-            rebase: true,
-          },
-          entry.abort.signal,
-          publication.lease,
-        );
-        journal.published(entry.execution.id, result.candidateSha);
-      } catch (error) {
-        if (error instanceof CandidateRebaseConflict) {
-          journalCaught(error, "runner-runtime.complete.rebase", entry.execution.command.itemId);
-          const reason = `${credential.branch} moved on GitHub, and rebasing the candidate onto it conflicted${error.files.length ? ` in ${error.files.join(", ")}` : ""}`;
-          await interrupt(entry, reason, true, {
-            branch: credential.branch,
-            error: reason.slice(0, 4096),
-            conflicts: error.files.slice(0, 100).map((file) => file.slice(0, 4096)),
-          });
-          return;
-        }
-        if (!(error instanceof GitHubFailure)) throw error;
-        journalCaught(error, "runner-runtime.complete.publish", entry.execution.command.itemId);
-        if (isPushOutage(error.message)) {
-          const waited = entry.outageTries ?? 0;
-          entry.outageTries = waited + 1;
-          entry.pushAt = monotonic() + pushOutageProbeDelayMs(waited);
-          throw error;
-        }
-        const tries = (entry.pushTries ?? 0) + 1;
-        entry.pushTries = tries;
-        const staging = error.message.indexOf(PUBLICATION_STAGING_FAILURE);
-        const permanent = staging >= 0 || PERMANENT_PUSH_REJECTION.test(error.message);
-        if (!permanent && tries <= CANDIDATE_PUSH_RETRY_MS.length) {
-          entry.pushAt = monotonic() + CANDIDATE_PUSH_RETRY_MS[tries - 1]!;
-          throw error;
-        }
-        const failure = {
-          branch: credential.branch,
-          error: (staging >= 0 ? error.message.slice(staging) : error.message).slice(0, 4096),
-        };
-        await interrupt(
-          entry,
-          staging >= 0
-            ? `the candidate for ${failure.branch} could not be staged for the push: ${failure.error}`
-            : permanent
-              ? `GitHub rejected the candidate push to ${failure.branch}: ${failure.error}`
-              : `the candidate push to ${failure.branch} failed ${tries} times: ${failure.error}`,
-          true,
-          failure,
-        );
-        return;
-      }
-      check(entry);
+      const published = await publishCandidate(entry, result, publication.handOver);
+      if ("failure" in published) return void (await interrupt(entry, published.failure, true));
+      result.candidateSha = published.head;
+      journal.published(entry.execution.id, published.head);
     }
     await drainTranscript(entry, true);
     returnCredentials(entry.execution);
@@ -2453,7 +2414,6 @@ export async function openRunnerRuntime(options: {
         if (entry?.execution.command.type === "run" && !entry.abort.signal.aborted) {
           entry.handover ??= { sent: 0 };
           entry.handover.pending = command.expiresAt;
-          entry.checkpointWait?.();
         } else
           report(new Error(`Runner has no running session of run ${command.runId} to hand over`));
       }
@@ -2464,7 +2424,6 @@ export async function openRunnerRuntime(options: {
       ) {
         entry.checkpoints ??= { asked: 0, sent: 0 };
         entry.checkpoints.asked++;
-        entry.checkpointWait?.();
       }
       await options.daemon.acknowledgeCommand(command.id);
     }
@@ -2673,7 +2632,6 @@ export async function openRunnerRuntime(options: {
     } catch (error) {
       journalCaught(error, "runner-runtime.advance.deliver", entry.execution.command.itemId);
       const checks = entry.execution.command.type === "checks";
-      if (error instanceof GitHubFailure) return checks ? undefined : report(error);
       if (error instanceof RemoteFailure) {
         const tries = (entry.deliveryRetry?.tries ?? 0) + 1;
         entry.deliveryRetry = {
@@ -2692,7 +2650,6 @@ export async function openRunnerRuntime(options: {
             ? error.message
             : "runner error",
         !refused,
-        undefined,
         false,
         error instanceof WorkerOutOfMemory
           ? "out_of_memory"
@@ -2723,7 +2680,6 @@ export async function openRunnerRuntime(options: {
       entry,
       "the runner restarted; stopping its worker",
       false,
-      undefined,
       !refused,
       broker.alive?.(execution.id) === false ? "worker_stalled" : undefined,
     ).catch(journalRejection("runner-runtime.recover.interrupt", report, execution.command.itemId));

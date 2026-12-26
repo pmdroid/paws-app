@@ -163,7 +163,11 @@ async function runItem(
       throw new Error("This fixture does not return a candidate");
     },
     async checkpointBot() {
-      return { appId: "1", login: "paws[bot]", id: 1 };
+      return {
+        login: "paws[bot]",
+        name: "Paws",
+        email: "1+paws[bot]@users.noreply.github.com",
+      };
     },
   });
   const tracker = createFakeTracker([

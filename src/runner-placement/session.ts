@@ -114,13 +114,15 @@ export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null
     Buffer.from((JSON.parse(row.envelope) as { payload: string }).payload, "base64url").toString(
       "utf8",
     ),
-  ) as { repository?: { owner?: string; repo?: string } };
+  ) as { repository?: { id?: string; owner?: string; repo?: string } };
   const current = runId ? yield* runPlacementCommandSteps(q, runId) : undefined;
   if (current && current.runnerId !== row.runnerId) return null;
 
   const repository = command.repository;
   return {
     from: row.runnerId,
+    ...(repository?.id ? { repository: repository.id } : {}),
+    // Why: Commands stored before runners read through Paws name the owner and the repository.
     ...(repository?.owner && repository.repo
       ? { repository: `${repository.owner}/${repository.repo}` }
       : {}),

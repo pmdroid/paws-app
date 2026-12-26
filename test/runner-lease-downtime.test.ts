@@ -1,3 +1,4 @@
+import { answeredCandidate } from "./published-candidate";
 import { expect, test } from "bun:test";
 import { CONTROL_PLANE_PROTOCOL_LEVEL, MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { generateKeyPairSync } from "node:crypto";
@@ -40,16 +41,12 @@ import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { json, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { repositoryBinding } from "./repository-binding";
 
 const MINUTE = 60_000;
 const BUDGET = 30 * MINUTE;
 
-const repository = {
-  owner: "fixture",
-  repo: "repository",
-  remoteUrl: "https://github.com/fixture/repository.git",
-  baseSha: "a".repeat(40),
-};
+const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
 
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "paws-lease-downtime-"));
@@ -115,7 +112,7 @@ async function fixture() {
     observedAtMs: now(),
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-  await bindWorkItemRepository(db, item.id, repository);
+  await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   const keys = generateKeyPairSync("ed25519");
   const open = () => {
     const work = createRunnerWork({
@@ -163,8 +160,10 @@ async function fixture() {
       agentExited: true,
       candidateSha: "b".repeat(40),
     };
-    const submit = () =>
-      services.results.submit({ runnerId, runId: run.id, generation: 1, token, result });
+    const submit = async () => {
+      await answeredCandidate(db, { runId: run.id, generation: 1 }, result.candidateSha!);
+      return services.results.submit({ runnerId, runId: run.id, generation: 1, token, result });
+    };
     return { command, submit };
   }
   return {

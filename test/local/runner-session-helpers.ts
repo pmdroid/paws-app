@@ -25,6 +25,7 @@ import { request as https } from "node:https";
 import { RUNNER_AUTHORITY, RUNNER_IDENTITIES, SERVER_TLS } from "../fixtures/runner-identity";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
+import { repositoryBinding } from "../repository-binding";
 
 const write = (db: Db, query: (q: Q) => PromiseLike<unknown>) => db.run((q) => q.exec(query(q)));
 
@@ -252,13 +253,8 @@ export async function probeRunnerSessionHelpers(
     const item = await insertQueuedItem(db, { id: "task", sessionKey: "session", now });
     const { run } = await beginImplementRun(db, item.id, now);
     await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-    const repository = {
-      owner: "acme",
-      repo: "app",
-      remoteUrl: "https://github.com/acme/app.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, item.id, repository);
+    const repository = { id: "acme/app", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     await write(db, (q) =>
       q.orm
         .insert(q.t.workspaceRepository)

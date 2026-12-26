@@ -242,6 +242,12 @@ For daemon errors, inspect its journal on the VM:
 sudo journalctl -u paws-runner.service -n 100 --no-pager
 ```
 
+## How a runner reads and hands over code
+
+A runner clones and fetches repositories through Paws, and hands its commits to Paws, which checks and publishes them. The runner has no token that can write to a repository and needs no connection to GitHub for this. If the branch got other commits in the meantime, the runner rebases onto them and hands over again, up to three times.
+
+Let running work finish, then update Paws and every runner together: an older runner can't deliver its result or take work from this version of Paws, and this runner can't work with an older Paws.
+
 ## The agent's read-only GitHub token
 
 During an implementation or fix turn, the agent can use the bundled GitHub CLI to read the task repository's issues, pull requests and Actions logs. Its token is read-only, limited to that repository and revoked when the turn ends. Code running during the turn can read it.
@@ -261,7 +267,7 @@ To host issue VMs on the machine instead, use **Workspace › Issue VMs** while 
 
 ## Working through a Paws outage
 
-Runners keep working during a short Paws outage and retain events and results until the service returns. The offline work budget is at most 30 minutes and is also bounded by the command's expiry. Keep the runner online so it can reconnect.
+Runners keep working during a short Paws outage and retain events and results until the service returns. The offline work budget is at most 30 minutes and is also bounded by the command's expiry. A turn that needs to read code or hand over commits waits for Paws within that budget. Keep the runner online so it can reconnect.
 
 ## Restarting a runner
 

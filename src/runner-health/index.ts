@@ -38,7 +38,7 @@ import type { WorkspacePrincipal } from "../workspace";
 import type { RunnerWork } from "../runner-work";
 import {
   runnerFailureStatus,
-  RunnerCommandSchema,
+  StoredRunnerCommandSchema,
   RUNNER_RESULT_BODY_LIMIT,
   RunnerHealthResultSchema,
   RunnerProfileSchema,
@@ -111,7 +111,7 @@ export function createRunnerHealth(options: { store: Db; work: RunnerWork; now?:
     const envelopeJson = yield* healthCommandEnvelopeSteps(q, commandId, runnerId);
     if (envelopeJson === null) throw new Error("Runner health command is unavailable");
     const envelope = JSON.parse(envelopeJson) as { payload: string };
-    const value = RunnerCommandSchema.parse(
+    const value = StoredRunnerCommandSchema.parse(
       JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
     );
     if (

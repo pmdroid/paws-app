@@ -1,6 +1,7 @@
 import { RunnerAgentCredentialSchema } from "./agent-credentials";
 import { RUNNER_ARTIFACT_LIMITS } from "./artifacts";
 import { z } from "zod";
+import { storedCommitBot, storedCommitPolicy } from "../core";
 import { RunnerAgentIdSchema } from "./agents";
 import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
@@ -61,24 +62,14 @@ export const RunnerCheckoutExclusionsSchema = z
   .max(128)
   .refine((folders) => Buffer.byteLength(JSON.stringify(folders)) <= 32768);
 
-export const RunnerRepositorySchema = z
-  .strictObject({
-    owner,
-    repo,
-    checkoutExclusions: RunnerCheckoutExclusionsSchema.optional(),
-    remoteUrl: z.string().max(512),
-    baseSha: z.string().regex(/^[a-f0-9]{40}$/),
-    mainSha: z
-      .string()
-      .regex(/^[a-f0-9]{40}$/)
-      .optional(),
-  })
-  .refine(
-    (repository) =>
-      repository.remoteUrl === `https://github.com/${repository.owner}/${repository.repo}.git`,
-  );
-
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
+
+export const RunnerRepositorySchema = z.strictObject({
+  id: RunnerRepositoryIdSchema,
+  checkoutExclusions: RunnerCheckoutExclusionsSchema.optional(),
+  baseSha: sha,
+  mainSha: sha.optional(),
+});
 
 export const RunnerRepositoryBranchSchema = z
   .string()
@@ -103,24 +94,28 @@ export const RunnerRepositoryCommandResultSchema = z.discriminatedUnion("outcome
   z.strictObject({ outcome: z.literal("failed"), reason: z.string().min(1).max(4096) }),
 ]);
 
-export const RunnerCheckpointBotSchema = z.strictObject({
-  appId: z.string().regex(/^[1-9][0-9]*$/),
-  login: z
+const oneLine = (max: number) =>
+  z
     .string()
-    .regex(/^[a-z0-9-]+\[bot\]$/)
-    .max(128),
-  id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    .min(1)
+    .max(max)
+    .refine((value) => !/[\0\r\n]/.test(value));
+
+// Why: Not z.email(), because it refuses the "[bot]" in a GitHub App's address.
+const commitEmail = z
+  .string()
+  .max(256)
+  .regex(/^[^\s<>@\p{Cc}]+@[^\s<>@\p{Cc}]+$/u);
+
+export const RunnerCommitBotSchema = z.strictObject({
+  login: z.string().min(1).max(128),
+  name: oneLine(256),
+  email: commitEmail,
 });
 
-const coauthor = z.strictObject({
-  id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  login: z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/),
-  name: z.string().min(1).max(256),
-  email: z.string().email().max(256),
-});
 export const RunnerCommitPolicySchema = z.strictObject({
-  bot: RunnerCheckpointBotSchema,
-  credit: coauthor.nullable(),
+  bot: RunnerCommitBotSchema,
+  credit: RunnerCommitBotSchema.nullable(),
 });
 
 export const RunnerProfileSchema = z.strictObject({
@@ -129,13 +124,6 @@ export const RunnerProfileSchema = z.strictObject({
   effort: z.string().trim().min(1).max(64).optional(),
   fast: z.boolean().optional(),
 });
-
-const oneLine = (max: number) =>
-  z
-    .string()
-    .min(1)
-    .max(max)
-    .refine((value) => !/[\0\r\n]/.test(value));
 
 export const PullRequestLabelsSchema = z
   .array(oneLine(50))
@@ -244,6 +232,17 @@ const closeoutFields = {
     .optional(),
 };
 
+const RunnerRebaseFields = {
+  type: z.literal("rebase"),
+  itemId: id,
+  repository: RunnerRepositoryIdSchema,
+  branch: RunnerRepositoryBranchSchema,
+  head: sha,
+  main: sha,
+  bot: RunnerCommitBotSchema,
+  title: oneLine(256).optional(),
+};
+
 export const RUNNER_TOOL_LIMITS = {
   toolBytes: 200 * 1024 * 1024,
   outputBytes: RUNNER_ARTIFACT_LIMITS.file,
@@ -276,7 +275,7 @@ export const RunnerCommandSchema = z
       provider: ProviderLaunchRefSchema.optional(),
       skillsInputId: z.number().int().min(0).max(20).optional(),
       hooks: z.array(RunnerHookSchema).max(20).optional(),
-      checkpointBot: RunnerCheckpointBotSchema.optional(),
+      checkpointBot: RunnerCommitBotSchema.optional(),
       commitPolicy: RunnerCommitPolicySchema.optional(),
       checkpoint: z.literal(false).optional(),
       restoreCheckpoint: z
@@ -455,20 +454,7 @@ export const RunnerCommandSchema = z
     z.strictObject({ ...common, type: z.literal("checkpoint"), runId: id, generation }),
     z.strictObject({
       ...common,
-      type: z.literal("rebase"),
-      itemId: id,
-      repository: z
-        .strictObject({ owner, repo, remoteUrl: z.string().max(512) })
-        .refine(
-          (repository) =>
-            repository.remoteUrl ===
-            `https://github.com/${repository.owner}/${repository.repo}.git`,
-        ),
-      branch: RunnerRepositoryBranchSchema,
-      head: sha,
-      main: sha,
-      bot: RunnerCheckpointBotSchema,
-      title: oneLine(256).optional(),
+      ...RunnerRebaseFields,
     }),
     z.strictObject({
       ...common,
@@ -493,9 +479,9 @@ export const RunnerCommandSchema = z
       command.type !== "run" ||
       !command.commitPolicy ||
       !command.checkpointBot ||
-      (command.commitPolicy.bot.appId === command.checkpointBot.appId &&
-        command.commitPolicy.bot.id === command.checkpointBot.id &&
-        command.commitPolicy.bot.login === command.checkpointBot.login),
+      (command.commitPolicy.bot.login === command.checkpointBot.login &&
+        command.commitPolicy.bot.name === command.checkpointBot.name &&
+        command.commitPolicy.bot.email === command.checkpointBot.email),
   )
   .refine(
     (command) =>
@@ -567,6 +553,34 @@ export const RunnerCommandSchema = z
       command.repositories === undefined,
     { path: ["repositories"], message: "only consult carries repositories" },
   );
+
+// Why: Paws and runners keep commands from before runners read code through Paws.
+export const StoredRunnerCommandSchema = z.preprocess(currentCommand, RunnerCommandSchema);
+
+const StoredRepositorySchema = z.object({ owner, repo, remoteUrl: z.string() }).loose();
+const StoredBotSchema = z.strictObject({ appId: z.string(), login: z.string(), id: z.number() });
+const StoredPolicySchema = z.object({
+  bot: StoredBotSchema,
+  credit: RunnerCommitBotSchema.extend({ id: z.number() }).nullable(),
+});
+
+function currentCommand(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const command: Record<string, unknown> = { ...value };
+  const repository = StoredRepositorySchema.safeParse(command.repository);
+  if (repository.success) {
+    const { owner: first, repo: second, remoteUrl: _host, ...rest } = repository.data;
+    const name = `${first}/${second}`;
+    command.repository = command.type === "rebase" ? name : { id: name, ...rest };
+  }
+  for (const key of ["bot", "checkpointBot"]) {
+    const bot = StoredBotSchema.safeParse(command[key]);
+    if (bot.success) command[key] = storedCommitBot(bot.data);
+  }
+  const policy = StoredPolicySchema.safeParse(command.commitPolicy);
+  if (policy.success) command.commitPolicy = storedCommitPolicy(policy.data);
+  return command;
+}
 
 type HelperPurpose =
   | "classify"

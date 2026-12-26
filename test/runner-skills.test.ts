@@ -76,15 +76,14 @@ test("paired runner consumes snapshotted external skills without committing the 
         expiresAt: Date.now() + 60_000,
         profile: { agent: "claude", model: "fixture-model" },
         account: RUNNER_ACCOUNT,
-        repository: {
-          owner: "acme",
-          repo: "repo",
-          remoteUrl: "https://github.com/acme/repo.git",
-          baseSha,
-        },
+        repository: { id: "acme/repo", baseSha },
         prompt: "Implement",
         skillsInputId: 20,
-        checkpointBot: { appId: "99", login: "paws-test[bot]", id: 88 },
+        checkpointBot: {
+          login: "paws-test[bot]",
+          name: "Paws",
+          email: "88+paws-test[bot]@users.noreply.github.com",
+        },
         inputFiles: [
           ...attachments.map((bytes, id) => ({
             id,

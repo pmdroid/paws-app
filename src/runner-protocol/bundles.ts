@@ -15,7 +15,7 @@ const runKind = z.enum(["candidate", "checkpoint", "failed_run"]);
 const rebaseKind = z.literal("rebase");
 
 const RunBundleOutcomeSchema = RunnerResultSchema.omit({
-  ...{ candidateSha: true, reviewText: true, pushFailure: true, missingObjects: true },
+  ...{ candidateSha: true, reviewText: true, missingObjects: true },
 });
 
 const chunk = {
@@ -34,17 +34,15 @@ const finished = {
   baseSha: commit,
   candidateSha: commit,
 };
-// Why: Today's runners still send it. Paws ignores it.
-const ignored = { expectedHead: commit.nullable().optional() };
 export const RunBundleFinishSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("candidate"),
-    ...{ ...runAddress, ...finished, ...ignored },
+    ...{ ...runAddress, ...finished },
     outcome: RunBundleOutcomeSchema,
   }),
   z.strictObject({
     kind: runKind.exclude(["candidate"]),
-    ...{ ...runAddress, ...finished, ...ignored },
+    ...{ ...runAddress, ...finished },
     outcome: RunBundleOutcomeSchema.nullable(),
   }),
   z.strictObject({ kind: rebaseKind, sequence, ...finished }),

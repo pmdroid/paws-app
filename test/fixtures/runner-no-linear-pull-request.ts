@@ -1,5 +1,5 @@
 import { pinFixtureModel } from "../choose-fixture-agent";
-import { acceptedBundles } from "../run-bundle-fake";
+import { acceptedBundles, publishingTo } from "../run-bundle-fake";
 import { bindFixtureAccounts, offerFixtureModels, seed } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
 import { migratedHome } from "../helpers";
@@ -351,9 +351,7 @@ const runtime = await openRunnerRuntime({
   onError: (e) => errors.push(e.message),
   networkGit: async (input) => {
     if (input.operation === "clone") await git(["clone", "--bare", origin, input.dest!]);
-    else if (input.operation === "fetch")
-      await git(["-C", input.dest!, "fetch", origin, "+refs/heads/*:refs/heads/*"]);
-    else await git(["-C", input.cwd, "push", origin, input.refspec!]);
+    else await git(["-C", input.dest!, "fetch", origin, "+refs/heads/*:refs/heads/*"]);
   },
   broker: {
     async start(id) {
@@ -373,7 +371,7 @@ const runtime = await openRunnerRuntime({
     alive: (id) => !finished.has(id) && !stopped.has(id),
   },
   daemon: {
-    ...acceptedBundles(),
+    ...acceptedBundles(publishingTo(origin, "refs/heads/paws/paws-1")),
     status: () => paired,
     async heartbeat(skills, runtimes, agents, live) {
       await services.work.heartbeat(
@@ -426,15 +424,6 @@ const runtime = await openRunnerRuntime({
     },
     async postResult(runId, generation, value, token) {
       return await services.results.submit({ runnerId, runId, generation, result: value, token });
-    },
-    async repositoryCredential(runId) {
-      const item = (await listWorkItems(paws.store)).find((i) => i.currentRunId === runId)!;
-      return {
-        token: "fixture",
-        expiresAt: Date.now() + 60_000,
-        remoteUrl,
-        branch: item.branchName,
-      };
     },
     async renewCertificate() {
       return paired;

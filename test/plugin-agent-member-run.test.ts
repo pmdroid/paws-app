@@ -69,6 +69,7 @@ import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
+import { repositoryBinding } from "./repository-binding";
 
 const linux = process.platform === "linux" && process.getuid!() !== 0;
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -373,13 +374,8 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
           observedAtMs: time,
         });
         await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "ada" });
-        const repository = {
-          owner: "fixture",
-          repo: "repository",
-          remoteUrl: "https://github.com/fixture/repository.git",
-          baseSha,
-        };
-        await bindWorkItemRepository(db, item.id, repository);
+        const repository = { id: "fixture/repository", baseSha };
+        await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
         await seed(db, (q) =>
           q.orm
             .update(q.t.workItem)

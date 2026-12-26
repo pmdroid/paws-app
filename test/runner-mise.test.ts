@@ -361,9 +361,7 @@ async function runPathTask(
       type: "run",
       checkpoint: false,
       repository: {
-        owner: "fixture",
-        repo: "repo",
-        remoteUrl: "https://github.com/fixture/repo.git",
+        id: "fixture/repo",
         baseSha: spawnSync("git", ["-C", worktree, "rev-parse", "HEAD"], {
           encoding: "utf8",
         }).stdout.trim(),

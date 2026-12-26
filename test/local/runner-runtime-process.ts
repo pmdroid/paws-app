@@ -1,6 +1,10 @@
+import { RUNNER_OFFLINE_BUDGET_MS } from "../../src/runner-protocol";
+import { encodePolicyChunk } from "../../src/closeout-spec";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import {
   beginImplementRun,
   bindLinearSessionTask,
@@ -12,23 +16,30 @@ import {
   recordLinearInstallation,
 } from "../../src/db";
 import { openDatabase } from "../../src/runner-journal";
-import { createFakeGitHub } from "../../src/github";
 import { createLocalRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
 import { RunnerRequestError, openRunnerDaemon } from "../../src/runner-daemon";
 import {
+  executionAccount,
+  markRunnerAccountSignedIn,
+  openRunnerAccountHome,
   readRunnerJob,
   readRunnerJobInputs,
   readRunnerResultFile,
+  runnerRepositoryBlobsPath,
   runnerRepositoryBundlePath,
 } from "../../src/runner-execution";
-import { readRunnerAnswer } from "../../src/runner-answers";
+import { RUNNER_CODE_ADDRESS_ID, readRunnerAnswer } from "../../src/runner-answers";
 import { openRunnerRuntime } from "../../src/runner-runtime";
 import { executeRunnerCommand } from "../../src/runner-worker";
 import type { WorkCommand } from "../../src/runner-journal";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { copyMigratedPglite } from "../pglite";
 import { writeRunnerFacts } from "./runner-facts";
+import { boundAccountSteps } from "../bound-runner-account";
+import { bindFixtureAccounts } from "../pglite-fixtures";
+import { repositoryBinding } from "../repository-binding";
+import { localRunBundles, publishHandedOver, serveGitHost } from "./paws-git";
 
 const mode = process.argv[2]!;
 const root = process.argv[3]!;
@@ -49,6 +60,11 @@ const daemonOptions = (config: Fixture) => ({
   runnerApiUrl: `https://127.0.0.1:${config.runnerPort}`,
   serverCa: readFileSync(join(root, "server.pem"), "utf8"),
   allowedRepositories: ["fixture/repository"],
+  accountBindings: () =>
+    config.commands
+      .slice(0, 1)
+      .flatMap((command) => executionAccount(command) ?? [])
+      .map(({ account, agent }) => ({ bindingId: account.bindingId, agent })),
 });
 function git(args: string[], cwd = root) {
   const child = Bun.spawnSync(["/usr/bin/git", "-c", "safe.directory=*", ...args], {
@@ -69,9 +85,13 @@ const transcripts = {
   objects: createLocalRunnerTranscriptObjects(join(server, "objects")),
   key: Buffer.alloc(32, 7),
 };
-const repositoryAccess = {
-  github: createFakeGitHub(),
-  installationForRepository: async () => "fixture-installation",
+const noTokens = {
+  github: {
+    async mintInstallationToken(): Promise<never> {
+      throw new Error("A runner gets no repository token");
+    },
+  },
+  installationForRepository: async () => null,
 };
 if (mode === "prepare") {
   mkdirSync(server, { recursive: true, mode: 0o700 });
@@ -92,7 +112,10 @@ if (mode === "prepare") {
     join(root, "origin"),
   );
   const base = git(["rev-parse", "HEAD"], join(root, "origin"));
-  git(["clone", "--bare", "origin", "origin.git"]);
+  mkdirSync(join(root, "host"), { mode: 0o700 });
+  git(["clone", "--bare", "origin", "host/origin.git"]);
+  for (const allowed of ["allowFilter", "allowAnySHA1InWant"])
+    git(["--git-dir", "host/origin.git", "config", `uploadpack.${allowed}`, "true"]);
   await initializeRunnerCoordinator(join(server, "identity"));
   const certificate = Bun.spawnSync(
     [
@@ -153,7 +176,7 @@ if (mode === "prepare") {
     tls: tls(),
     hostname: "127.0.0.1",
     port: 0,
-    repositoryAccess,
+    repositoryAccess: noTokens,
     transcripts,
     onError: () => {},
   });
@@ -188,6 +211,13 @@ if (mode === "prepare") {
         }),
       ),
     );
+    const { runnerId } = paired;
+    await db.run(function* (q) {
+      yield* q.exec(q.orm.insert(q.t.runnerCapacity).values({ runnerId, capacity: 4 }));
+      yield* q.exec(q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent: "claude" }));
+    });
+    await bindFixtureAccounts(db);
+    const { accountId, bindingId } = await db.run((q) => boundAccountSteps(q, paired.runnerId));
     for (const [index, type] of ["run", "review", "run", "run"].entries()) {
       const session = `session-${index}`;
       const item = await insertQueuedItem(db, { id: `item-${index}`, now, sessionKey: session });
@@ -201,13 +231,8 @@ if (mode === "prepare") {
         observedAtMs: now,
       });
       await bindLinearSessionTask(db, session, item.delegationId, { actorId: "owner" });
-      const repository = {
-        owner: "fixture",
-        repo: "repository",
-        remoteUrl: "https://github.com/fixture/repository.git",
-        baseSha: base,
-      };
-      await bindWorkItemRepository(db, item.id, repository);
+      const repository = { id: "fixture/repository", baseSha: base };
+      await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
       const command: Extract<WorkCommand, { type: "run" | "review" }> = {
         type: type as "run" | "review",
         id: workspaceId(),
@@ -219,6 +244,7 @@ if (mode === "prepare") {
         itemId: item.id,
         generation: 1,
         repository,
+        account: { accountId, bindingId },
         profile: { agent: "claude", model: index < 2 ? "fixture-model" : "hold" },
         prompt: "Execute the assigned fixture",
       };
@@ -241,6 +267,7 @@ if (mode === "prepare") {
 } else if (mode === "coordinator") {
   const config = configuration();
   const { store: db, close } = await openPawsStore({ url: null, pgliteDir });
+  const host = serveGitHost(join(root, "host"), server);
   const coordinator = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),
     db,
@@ -248,16 +275,28 @@ if (mode === "prepare") {
     tls: tls(),
     hostname: "127.0.0.1",
     port: config.runnerPort,
-    repositoryAccess,
+    repositoryAccess: { ...noTokens, host: host.access },
+    runBundles: localRunBundles(join(server, "bundles")),
     transcripts,
     onError: () => process.exit(2),
   });
-  const answered = new Set<string>();
+  const answered = new Map<string, number>();
+  const opened: unknown[] = [];
+  let answering = false;
   const timer = setInterval(async () => {
+    if (answering) return;
+    answering = true;
     for (const command of config.commands.slice(0, 2)) {
-      for (const { sequence, event } of await coordinator.results.events(command.runId, 1, 0)) {
-        const key = `${command.id}:${sequence}`;
-        if (answered.has(key) || (event.type !== "question" && event.type !== "artifact")) continue;
+      const after = answered.get(command.id) ?? 0;
+      for (const { sequence, event } of await coordinator.results.events(command.runId, 1, after)) {
+        answered.set(command.id, sequence);
+        opened.push(event);
+        if (
+          event.type !== "question" &&
+          event.type !== "artifact" &&
+          event.type !== "closeout_policy"
+        )
+          continue;
         if (event.type === "artifact") {
           assert.equal(
             Buffer.from(
@@ -275,11 +314,19 @@ if (mode === "prepare") {
           answer:
             event.type === "question"
               ? "Yes"
-              : JSON.stringify({ url: `https://linear.app/artifact/${event.artifact.id}` }),
+              : event.type === "closeout_policy"
+                ? encodePolicyChunk({ ok: true, absent: true }, event.offset ?? 0, event.hash)
+                : JSON.stringify({ url: `https://linear.app/artifact/${event.artifact.id}` }),
         });
-        answered.add(key);
       }
     }
+    answering = false;
+  }, 20);
+  let publishing: Promise<void> | undefined;
+  const publisher = setInterval(() => {
+    publishing ??= publishHandedOver(db, coordinator, host.access).finally(() => {
+      publishing = undefined;
+    });
   }, 20);
   process.once(
     "SIGTERM",
@@ -288,11 +335,25 @@ if (mode === "prepare") {
         .stop()
         .then(async () => {
           clearInterval(timer);
+          clearInterval(publisher);
+          await publishing;
+          await host.stop();
           await writeRunnerFacts(
             db,
             join(server, "facts.json"),
             config.commands.map((command) => command.id),
           );
+          writeFileSync(join(server, "events.json"), JSON.stringify(opened));
+          const { transcripts: sealed } = JSON.parse(
+            readFileSync(join(server, "facts.json"), "utf8"),
+          ) as { transcripts: [string, number][] };
+          for (const command of config.commands)
+            for (const [executionId] of sealed) {
+              const bytes = await coordinator.transcripts
+                ?.download(command.runId, 1, executionId)
+                .catch(() => null);
+              if (bytes) writeFileSync(join(server, `${executionId}.jsonl`), bytes);
+            }
           return close();
         })
         .then(() => process.exit(0)),
@@ -354,10 +415,15 @@ if (mode === "prepare") {
   const inputOptions = { inputs: readRunnerJobInputs(spool, id) };
   assert.deepEqual(Buffer.from(inputOptions.inputs.inputFiles[0]!.bytes), inputBytes);
   assert.equal(inputOptions.inputs.prompt, fullPrompt);
+  const { account, agent } = executionAccount(job.command)!;
+  const home = openRunnerAccountHome(join(root, "agent"), account, agent, { signIn: true });
+  markRunnerAccountSignedIn(home, account, agent);
   const result = await executeRunnerCommand({
     ...inputOptions,
     job,
     repositoryBundle: runnerRepositoryBundlePath(spool, id),
+    repositoryBlobs: runnerRepositoryBlobsPath(spool, id),
+    codeAddress: () => readRunnerAnswer(spool, id, RUNNER_CODE_ADDRESS_ID)?.answer,
     outputDirectory: join(root, "results", id),
     workRoot: join(root, "agent", "work"),
     home: join(root, "agent"),
@@ -414,7 +480,7 @@ if (mode === "prepare") {
   });
   const lost = { event: false, artifact: false, result: false, chunk: false, seal: false };
   const failureCase = readFileSync(join(root, "failure-case"), "utf8");
-  const failed = { grant: false, credential: false, push: false };
+  const failed = { grant: false, read: false, "hand-over": false };
   const sealed = new Set<string>();
   const runtime = await openRunnerRuntime({
     root: join(root, "runtime"),
@@ -429,15 +495,23 @@ if (mode === "prepare") {
         }
         return value;
       },
-      async repositoryCredential(...input) {
-        const value = await daemon.repositoryCredential(...input);
-        if (
-          ["all", "credential"].includes(failureCase) &&
-          input[2] === "write" &&
-          !failed.credential
-        ) {
-          failed.credential = true;
-          console.error("Injected real write credential receipt loss");
+      gitRelay: {
+        async open(target) {
+          if (["all", "read"].includes(failureCase) && !failed.read) {
+            failed.read = true;
+            console.error("Injected lost relay");
+            throw new RunnerRequestError(503);
+          }
+          const relay = await daemon.gitRelay.open(target);
+          assert.match(relay.url, /^http:\/\/paws:[\w-]{43}@127\.0\.0\.1:\d+\/git$/);
+          return relay;
+        },
+      },
+      async finishBundle(...input) {
+        const value = await daemon.finishBundle(...input);
+        if (["all", "hand-over"].includes(failureCase) && !failed["hand-over"]) {
+          failed["hand-over"] = true;
+          console.error("Injected real hand-over receipt loss");
           throw new RunnerRequestError(503);
         }
         return value;
@@ -500,40 +574,14 @@ if (mode === "prepare") {
     repositoryRoot: join(root, "repositories"),
     home: join(root, "daemon"),
     broker: {
-      start: () => Promise.reject(new Error("Runner broker is unavailable")),
-      stop: () => Promise.reject(new Error("Runner broker is unavailable")),
+      start: (executionId) => askBroker({ operation: "start", executionId }),
+      stop: async (executionId) => void (await askBroker({ operation: "stop", executionId })),
     },
     monotonic: () => performance.now() + offset,
     onError: (error) => console.error(error.message),
-    async networkGit(input) {
-      assert.equal(input.remoteUrl, "https://github.com/fixture/repository.git");
-      assert.equal(input.token, "fake-installation-token");
-      if (input.operation === "clone")
-        git(["clone", "--bare", join(root, "origin.git"), input.dest!], input.cwd);
-      else if (input.operation === "fetch")
-        git(
-          [
-            "--git-dir",
-            input.dest!,
-            "fetch",
-            join(root, "origin.git"),
-            "refs/heads/*:refs/heads/*",
-          ],
-          input.cwd,
-        );
-      else {
-        assert.match(input.refspec!, /^[a-f0-9]{40}:refs\/heads\/paws\//);
-        git(["push", join(root, "origin.git"), input.refspec!], input.cwd);
-        if (["all", "push"].includes(failureCase) && !failed.push) {
-          failed.push = true;
-          console.error("Injected real candidate push receipt loss");
-          throw new Error("Fixture Git connection lost after push");
-        }
-      }
-    },
   });
   if (mode === "first") {
-    const deadline = Date.now() + 25_000;
+    const deadline = Date.now() + 80_000;
     while (runtime.status().active?.commandId !== config.commands[2]!.id) {
       assert(Date.now() < deadline, JSON.stringify(runtime.status()));
       await runtime.tick();
@@ -543,12 +591,17 @@ if (mode === "prepare") {
       await Bun.sleep(20);
     assert.deepEqual(lost, { event: true, artifact: true, result: true, chunk: true, seal: true });
     outage = true;
-    offset = 60_001;
+    // Why: A runner keeps its work through a short outage; only the offline budget ends it.
+    offset = 2 * RUNNER_OFFLINE_BUDGET_MS;
     const hung = runtime.tick();
-    await Bun.sleep(600);
+    const lapsed = runtime.status().active!;
+    while (["running", "cleaning"].includes(runtime.status().active?.phase ?? "interrupted")) {
+      assert(Date.now() < deadline, "The lapsed worker still runs during the outage");
+      await Bun.sleep(20);
+    }
     writeFileSync(
       join(root, "runtime", "lease-expired.json"),
-      JSON.stringify(runtime.status().active),
+      JSON.stringify(runtime.status().active ?? { ...lapsed, phase: "interrupted" }),
     );
     release!();
     outage = false;
@@ -583,6 +636,13 @@ if (mode === "prepare") {
     "interrupted",
   ]);
   console.log(JSON.stringify({ phases, recovered: true }));
+}
+async function askBroker(request: { operation: "start" | "stop"; executionId: string }) {
+  const socket = connect(join(root, "broker.sock"));
+  socket.end(JSON.stringify(request) + "\n");
+  const answer = JSON.parse(await text(socket)) as { ok: boolean; alreadyAdmitted?: boolean };
+  assert(answer.ok, `Fixture broker refused to ${request.operation}`);
+  return { alreadyAdmitted: answer.alreadyAdmitted ?? false };
 }
 function readable(path: string) {
   try {

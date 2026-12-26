@@ -18,6 +18,7 @@ import {
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { repositoryBinding } from "./repository-binding";
 
 type Live = { runId: string; generation: number }[];
 
@@ -65,13 +66,8 @@ async function fixture() {
     observedAtMs: clock.now,
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-  const repository = {
-    owner: "fixture",
-    repo: "repository",
-    remoteUrl: "https://github.com/fixture/repository.git",
-    baseSha: "a".repeat(40),
-  };
-  await bindWorkItemRepository(db, item.id, repository);
+  const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+  await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   const keys = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,

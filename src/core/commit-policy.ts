@@ -1,31 +1,40 @@
 import { journalCaught } from "./journal";
-import {
-  appBotCommitIdentity,
-  commitIdentityEnv,
-  type AppBotIdentity,
-  type GitCommitIdentity,
-} from "./commit-identity";
+import { appCommitBot, commitIdentityEnv, type AppBotIdentity } from "./commit-identity";
+import type { CommitBot } from "./repository-access";
 
-export type VerifiedGitHubCoauthor = GitCommitIdentity & { id: number; login: string };
+export type VerifiedGitHubCoauthor = CommitBot & { id: number };
 export type GitCommitPolicy = {
-  bot: AppBotIdentity;
-  credit: VerifiedGitHubCoauthor | null;
+  bot: CommitBot;
+  credit: CommitBot | null;
+};
+export type StoredGitCommitPolicy = {
+  bot: CommitBot | AppBotIdentity;
+  credit: CommitBot | VerifiedGitHubCoauthor | null;
 };
 
-export function policyCoauthors(policy: GitCommitPolicy): VerifiedGitHubCoauthor[] {
-  appBotCommitIdentity(policy.bot);
+// Why: Runs and commands stored before runners read through Paws name the bot by its GitHub IDs.
+export function storedCommitPolicy({ bot, credit }: StoredGitCommitPolicy): GitCommitPolicy {
+  return {
+    bot: storedCommitBot(bot),
+    credit: credit && { login: credit.login, name: credit.name, email: credit.email },
+  };
+}
+
+export function storedCommitBot(bot: CommitBot | AppBotIdentity): CommitBot {
+  return "appId" in bot ? appCommitBot(bot) : bot;
+}
+
+const COMMIT_EMAIL = /^[^\s<>@]+@[^\s<>@]+$/;
+
+export function policyCoauthors(policy: GitCommitPolicy): CommitBot[] {
+  commitIdentityEnv(policy.bot);
+  if (!COMMIT_EMAIL.test(policy.bot.email)) throw new Error("Invalid commit bot email");
   const human = policy.credit;
   if (human === null) return [];
-  if (
-    !human ||
-    !Number.isSafeInteger(human.id) ||
-    human.id <= 0 ||
-    !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(human.login)
-  )
+  if (!human || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(human.login))
     throw new Error("Invalid verified GitHub coauthor identity.");
   commitIdentityEnv(human);
-  if (!/^[^\s<>@]+@[^\s<>@]+$/.test(human.email))
-    throw new Error("Invalid verified GitHub coauthor email");
+  if (!COMMIT_EMAIL.test(human.email)) throw new Error("Invalid verified GitHub coauthor email");
   return [human];
 }
 
@@ -54,11 +63,10 @@ function commitIdentityViolation(
   metadata: readonly (string | undefined)[],
   commit = "",
 ): CommitIdentityViolation | null {
-  const identity = appBotCommitIdentity(policy.bot);
-  const names = [identity.name, policy.bot.login];
+  const names = [policy.bot.name, policy.bot.login];
   const [author = "", authorEmail = "", committer = "", committerEmail = ""] = metadata;
   const bot = (name: string, email: string) =>
-    metadata.length === 4 && names.includes(name) && email === identity.email;
+    metadata.length === 4 && names.includes(name) && email === policy.bot.email;
   const failed = [
     ...(bot(author, authorEmail) ? [] : ["author" as const]),
     ...(bot(committer, committerEmail) ? [] : ["committer" as const]),

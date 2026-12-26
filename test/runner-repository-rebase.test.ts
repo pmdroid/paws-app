@@ -1,4 +1,4 @@
-import { acceptedBundles } from "./run-bundle-fake";
+import { acceptedBundles, landBundle } from "./run-bundle-fake";
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -12,10 +12,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateCandidateAttribution } from "../src/acp";
-import { appBotCommitIdentity, commitIdentityEnv, type GitCommitPolicy } from "../src/core";
+import { commitIdentityEnv, type GitCommitPolicy } from "../src/core";
 import { runGitHubGit } from "../src/git";
 import type { RunnerCommand, RunnerRepositoryCommand } from "../src/runner-protocol";
-import { createRunnerRepositories } from "../src/runner-repositories";
+import { createRunnerRepositories, type RunnerHandOver } from "../src/runner-repositories";
 import { openRunnerRuntime } from "../src/runner-runtime";
 
 const roots: string[] = [];
@@ -32,8 +32,13 @@ const env = {
   GIT_COMMITTER_NAME: "Author",
   GIT_COMMITTER_EMAIL: "author@example.invalid",
 };
-const bot = { appId: "99", login: "paws-test[bot]", id: 88 };
+const bot = {
+  login: "paws-test[bot]",
+  name: "Paws",
+  email: "88+paws-test[bot]@users.noreply.github.com",
+};
 const branch = "paws/item-1";
+const relayed = "http://127.0.0.1:1/relayed.git";
 
 function git(args: string[], cwd: string, stdin?: string, identity?: Record<string, string>) {
   const child = Bun.spawnSync(["git", ...args], {
@@ -93,26 +98,26 @@ function fixture(options: { conflict?: boolean; shape?: "three" | "single" } = {
     issuedAt: Date.now(),
     expiresAt: Date.now() + 600_000,
     itemId: "item",
-    repository: {
-      owner: "acme",
-      repo: "widgets",
-      remoteUrl: "https://github.com/acme/widgets.git",
-    },
+    repository: "acme/widgets",
     branch,
     head,
     main,
     bot,
     title: TITLE,
   };
-  const calls: { operation: string; token: string | null; lease?: string }[] = [];
+  const calls: string[] = [];
   const networkGit = async (input: Parameters<typeof runGitHubGit>[0]) => {
-    calls.push({
-      operation: input.operation,
-      token: input.token,
-      ...(input.lease ? { lease: input.lease } : {}),
-    });
+    expect(input).toMatchObject({ remoteUrl: relayed, token: null });
+    calls.push(input.operation);
     if (input.operation === "clone") git(["clone", "-q", "--bare", origin, input.dest!], root);
     else await runGitHubGit({ ...input, remoteUrl: origin });
+  };
+  const tip = () => git(["rev-parse", `refs/heads/${branch}`], origin);
+  // Why: Paws replaces the branch only while it is where the command found it.
+  const publish = async ({ bundle, sha }: RunnerHandOver, expected: string) => {
+    if (tip() !== expected) return { state: "moved" as const, head: tip() };
+    await landBundle(origin, bundle, sha, `refs/heads/${branch}`);
+    return { state: "published" as const, head: sha };
   };
   const cache = join(root, "cache");
   const repositories = createRunnerRepositories({
@@ -122,12 +127,8 @@ function fixture(options: { conflict?: boolean; shape?: "three" | "single" } = {
     readUrl: async () => {
       throw new Error("A rebase reads through its own address");
     },
-    writeToken: async () => {
-      throw new Error("A rebase uses its own credential");
-    },
     networkGit,
   });
-  const credentials: string[] = [];
   return {
     root,
     source,
@@ -137,14 +138,11 @@ function fixture(options: { conflict?: boolean; shape?: "three" | "single" } = {
     base,
     command,
     calls,
-    credentials,
     networkGit,
+    publish,
     rebase: (input = command) =>
-      repositories.rebase(input, input.repository.remoteUrl, async () => {
-        credentials.push(input.id);
-        return "synthetic-write-token";
-      }),
-    tip: () => git(["rev-parse", `refs/heads/${branch}`], origin),
+      repositories.rebase(input, relayed, (rebased) => publish(rebased, input.head)),
+    tip,
     clean() {
       expect(readdirSync(cache).filter((name) => !name.endsWith(".git"))).toEqual([]);
       const mirror = join(
@@ -159,7 +157,7 @@ function fixture(options: { conflict?: boolean; shape?: "three" | "single" } = {
   };
 }
 
-test("a clean rebase pushes a head on main with the branch's own patches, under the lease", async () => {
+test("a clean rebase hands over a head on main with the branch's own patches", async () => {
   const f = fixture();
   const result = await f.rebase();
   if (result.outcome !== "rebased") throw new Error(JSON.stringify(result));
@@ -172,26 +170,19 @@ test("a clean rebase pushes a head on main with the branch's own patches, under 
   expect(git(["log", "-1", "--format=%an <%ae>|%ce", result.head], f.origin)).toBe(
     "Author <author@example.invalid>|88+paws-test[bot]@users.noreply.github.com",
   );
-  expect(f.credentials).toEqual([f.command.id]);
-  expect(f.calls.map((call) => call.operation)).toEqual(["clone", "push"]);
-  expect(
-    f.calls.every(
-      (call) => call.token === (call.operation === "push" ? "synthetic-write-token" : null),
-    ),
-  ).toBe(true);
-  expect(f.calls.at(-1)!.lease).toBe(f.command.head);
+  expect(f.calls).toEqual(["clone"]);
   f.clean();
   const again = await f.rebase({ ...f.command, head: result.head });
   expect(again).toEqual({ outcome: "rebased", head: result.head });
-  expect(f.calls.map((call) => call.operation).slice(2)).toEqual(["fetch", "push"]);
+  expect(f.calls.slice(1)).toEqual(["fetch"]);
   f.clean();
 });
 
-test("a conflict returns the files, pushes nothing and leaves no worktree", async () => {
+test("a conflict returns the files, hands over nothing and leaves no worktree", async () => {
   const f = fixture({ conflict: true });
   expect(await f.rebase()).toEqual({ outcome: "conflict", files: ["main.txt"] });
   expect(f.tip()).toBe(f.command.head);
-  expect(f.calls.map((call) => call.operation)).toEqual(["clone"]);
+  expect(f.calls).toEqual(["clone"]);
   f.clean();
 });
 
@@ -213,7 +204,6 @@ test("a 3-commit branch on a moved main becomes one commit titled for the pull r
   expect(git(["log", "-1", "--format=%an <%ae>|%ce", result.head], f.origin)).toBe(
     "First <first@acme.dev>|88+paws-test[bot]@users.noreply.github.com",
   );
-  expect(f.calls.at(-1)!.lease).toBe(f.command.head);
   f.clean();
 });
 
@@ -221,7 +211,7 @@ test("a 3-commit branch that conflicts reports the conflicting files", async () 
   const f = fixture({ shape: "three", conflict: true });
   expect(await f.rebase()).toEqual({ outcome: "conflict", files: ["main.txt"] });
   expect(f.tip()).toBe(f.command.head);
-  expect(f.calls.map((call) => call.operation)).toEqual(["clone"]);
+  expect(f.calls).toEqual(["clone"]);
   f.clean();
 });
 
@@ -236,17 +226,16 @@ test("a single-commit branch keeps its message", async () => {
   f.clean();
 });
 
-test("a candidate pushed to a moved branch lands on its tip as one commit", async () => {
+test("a candidate for a moved branch lands on its tip as one commit", async () => {
   const f = fixture();
-  const human = { id: 7, login: "ada", name: "Ada", email: "ada@acme.dev" };
+  const human = { login: "ada", name: "Ada", email: "ada@acme.dev" };
   const policy: GitCommitPolicy = { bot, credit: human };
-  const identity = commitIdentityEnv(appBotCommitIdentity(bot)) as Record<string, string>;
+  const identity = commitIdentityEnv(bot) as Record<string, string>;
   const repositories = createRunnerRepositories({
     root: join(f.root, "publish-cache"),
     home: f.root,
     agentHome: f.agentHome,
-    readUrl: async (read) => read.repository.remoteUrl,
-    writeToken: async () => "synthetic-write-token",
+    readUrl: async () => relayed,
     networkGit: f.networkGit,
   });
   const run = {
@@ -260,12 +249,7 @@ test("a candidate pushed to a moved branch lands on its tip as one commit", asyn
     issuedAt: 1,
     expiresAt: Date.now() + 60_000,
     profile: { agent: "claude", model: "fixture-model" },
-    repository: {
-      owner: "acme",
-      repo: "widgets",
-      remoteUrl: "https://github.com/acme/widgets.git",
-      baseSha: f.base,
-    },
+    repository: { id: "acme/widgets", baseSha: f.base },
     prompt: "Implement the request",
     pullRequestDraft: { title: TITLE, body: "Body" },
     commitPolicy: policy,
@@ -280,13 +264,13 @@ test("a candidate pushed to a moved branch lands on its tip as one commit", asyn
   const sha = git(["rev-parse", "HEAD"], f.source);
   const path = join(f.root, "candidate.bundle");
   git(["bundle", "create", "-q", path, "HEAD"], f.source);
-  const published = await repositories.publish(run, {
+  const rebased = await repositories.rebaseCandidate(run, {
     bundle: readFileSync(path),
     sha,
-    branch,
-    rebase: true,
+    onto: f.command.head,
   });
-  expect(f.tip()).toBe(published);
+  const published = rebased.sha;
+  expect(await f.publish(rebased, f.command.head)).toMatchObject({ state: "published" });
   expect(git(["rev-parse", `${published}^`], f.origin)).toBe(f.command.head);
   expect(git(["log", "-1", "--format=%B", published], f.origin)).toBe(
     `${TITLE}\n\ncandidate c1\ncandidate c2\n\n${ADA}`,
@@ -298,7 +282,7 @@ test("a candidate pushed to a moved branch lands on its tip as one commit", asyn
   });
 });
 
-test("a branch that moved fails the lease and keeps what is on GitHub", async () => {
+test("a rebase of a branch that moved fails and keeps what is on GitHub", async () => {
   const f = fixture();
   git(["checkout", "-q", branch], f.source);
   writeFileSync(join(f.source, "late.txt"), "late\n");
@@ -320,7 +304,7 @@ test("a head or main GitHub does not have fails without a worktree", async () =>
   const missing = "0".repeat(40);
   expect(await f.rebase({ ...f.command, main: missing })).toEqual({
     outcome: "failed",
-    reason: `The main commit ${missing} is not on GitHub.`,
+    reason: `The main commit ${missing} is not in the repository.`,
   });
   expect(f.tip()).toBe(f.command.head);
   f.clean();
@@ -333,12 +317,11 @@ test("a rebase refuses a repository cache under the agent's home", async () => {
     home: f.root,
     agentHome: f.agentHome,
     readUrl: async () => "unused",
-    writeToken: async () => "unused",
     networkGit: f.networkGit,
   });
-  await expect(repositories.rebase(f.command, "unused", async () => "unused")).rejects.toThrow(
-    "under the agent's home",
-  );
+  await expect(
+    repositories.rebase(f.command, "unused", async () => ({ state: "moved", head: null })),
+  ).rejects.toThrow("under the agent's home");
   expect(f.calls).toEqual([]);
 });
 
@@ -367,6 +350,16 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
   };
   let pending: RunnerCommand[] = [f.command];
   const requests: string[] = [];
+  const bundles = acceptedBundles(async ({ candidateSha }, bundle) => {
+    requests.push("hand over");
+    return f.publish({ bundle, sha: candidateSha }, f.command.head);
+  });
+  bundles.gitRelay = {
+    async open(target) {
+      requests.push(`open ${target.kind}`);
+      return { url: relayed, close: async () => void requests.push("close") };
+    },
+  };
   const posted: unknown[] = [];
   const runtime = await openRunnerRuntime({
     root: mkdirSync(join(f.root, "runtime"), { recursive: true, mode: 0o700 })!,
@@ -384,7 +377,7 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
       alive: () => false,
     },
     daemon: {
-      ...acceptedBundles(),
+      ...bundles,
       status: () => paired,
       heartbeat: async () => ({ leases: [], fenced: [] }),
       pollCommands: async () => ({ commands: pending, rejected: [], deniedRepositories: [] }),
@@ -399,9 +392,6 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
       sendEvent: async () => ({ duplicate: false }),
       answers: async () => ({ answers: [] }),
       postResult: async () => ({ duplicate: false }),
-      async repositoryCredential() {
-        throw new Error("A rebase takes no run credential");
-      },
       renewCertificate: async () => paired,
       uploadArtifact: async () => ({ ok: true }),
       uploadTranscript: async (_runId, chunk) => ({ offset: chunk.offset, duplicate: false }),
@@ -409,15 +399,6 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
       async repositoryCommandGrant(id) {
         requests.push(`grant ${id}`);
         return { token: "g".repeat(43), expiresAt: Date.now() + 60_000 };
-      },
-      async repositoryCommandCredential(id, token) {
-        requests.push(`credential ${id} ${token === "g".repeat(43)}`);
-        return {
-          token: "synthetic-write-token",
-          expiresAt: Date.now() + 600_000,
-          remoteUrl: f.command.repository.remoteUrl,
-          branch,
-        };
       },
       async postRepositoryCommandResult(id, result) {
         requests.push(`result ${id}`);
@@ -436,78 +417,52 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
     await runtime.stop();
   }
   const id = f.command.id;
-  expect(requests).toEqual([`grant ${id}`, `credential ${id} true`, `result ${id}`, `ack ${id}`]);
+  expect(requests).toEqual([
+    ...["open repository_command", `grant ${id}`, "hand over", "close"],
+    ...[`result ${id}`, `ack ${id}`],
+  ]);
   expect(posted).toEqual([{ outcome: "rebased", head: f.tip() }]);
   git(["merge-base", "--is-ancestor", f.command.main, f.tip()], f.origin);
 }, 30_000);
 
-test("publication fetches main and leaves its commits out of attribution, and fails closed without it", async () => {
+test("a candidate that went on from a newer main lands on the moved branch without main's commits", async () => {
   const f = fixture();
-  const policy: GitCommitPolicy = { bot, credit: null };
-  const identity = commitIdentityEnv(appBotCommitIdentity(bot)) as Record<string, string>;
-  const publish = async (target: string, build: () => void, fetchMain = true, onMain = false) => {
-    const repositories = createRunnerRepositories({
-      root: join(f.root, `cache-${target}`),
-      home: f.root,
-      agentHome: f.agentHome,
-      readUrl: async (read) => read.repository.remoteUrl,
-      writeToken: async () => "synthetic-token",
-      networkGit: async (input) => {
-        if (!fetchMain && input.refspec?.startsWith("+refs/heads/main:"))
-          throw new Error("GitHub is unavailable");
-        await f.networkGit(input);
-      },
-    });
-    const run = {
-      id: "01J00000000000000000PUBLISH",
-      type: "run",
-      runnerId: "runner",
-      workspaceId: "workspace",
-      runId: "01J000000000000000000RUN01",
-      itemId: "item",
-      generation: 1,
-      issuedAt: 1,
-      expiresAt: Date.now() + 60_000,
-      profile: { agent: "claude", model: "fixture-model" },
-      repository: { ...f.command.repository, baseSha: f.base },
-      prompt: "Implement the request",
-      commitPolicy: policy,
-    } as Extract<RunnerCommand, { type: "run" }>;
-    await repositories.prepare(run);
-    git(["checkout", "-q", "-B", target, onMain ? f.command.main : f.base], f.source);
-    writeFileSync(join(f.source, `${target}.txt`), "work\n");
-    git(["add", "."], f.source);
-    git(["commit", "-q", "-m", "Agent work"], f.source, undefined, identity);
-    build();
-    const sha = git(["rev-parse", "HEAD"], f.source);
-    const path = join(f.root, `${target}.bundle`);
-    git(["bundle", "create", "-q", path, "HEAD"], f.source);
-    return repositories.publish(run, {
-      bundle: readFileSync(path),
-      sha,
-      branch: onMain ? branch : `paws/${target}`,
-      ...(onMain ? { rebase: true } : {}),
-    });
-  };
-  const mergeMain = () =>
-    git(
-      ["merge", "-q", "--no-ff", "-m", "Merge main", f.command.main],
-      f.source,
-      undefined,
-      identity,
-    );
-  expect(await publish("merged", mergeMain)).toBe(
-    git(["rev-parse", "refs/heads/paws/merged"], f.origin),
-  );
-  await expect(publish("offline", mergeMain, false)).rejects.toThrow("attribution rejected");
-  const replayed = await publish("rebased", () => {}, true, true);
-  expect(git(["rev-parse", `${replayed}^`], f.origin)).toBe(f.command.head);
-  expect(git(["show", `${replayed}:main.txt`], f.origin)).toBe("base");
-  await expect(
-    publish("person", () => {
-      writeFileSync(join(f.source, "person.txt"), "person\n");
-      git(["add", "."], f.source);
-      git(["commit", "-q", "-m", "A person's commit only on the branch"], f.source);
-    }),
-  ).rejects.toThrow("attribution rejected");
+  const repositories = createRunnerRepositories({
+    root: join(f.root, "publish-cache"),
+    home: f.root,
+    agentHome: f.agentHome,
+    readUrl: async () => relayed,
+    networkGit: f.networkGit,
+  });
+  const run = {
+    id: "01J00000000000000000PUBLISH",
+    type: "run",
+    runnerId: "runner",
+    workspaceId: "workspace",
+    runId: "01J000000000000000000RUN01",
+    itemId: "item",
+    generation: 1,
+    issuedAt: 1,
+    expiresAt: Date.now() + 60_000,
+    profile: { agent: "claude", model: "fixture-model" },
+    repository: { id: "acme/widgets", baseSha: f.base },
+    prompt: "Implement the request",
+    commitPolicy: { bot, credit: null },
+  } as Extract<RunnerCommand, { type: "run" }>;
+  git(["checkout", "-q", "-b", "candidate", f.command.main], f.source);
+  writeFileSync(join(f.source, "work.txt"), "work\n");
+  git(["add", "."], f.source);
+  const identity = commitIdentityEnv(bot) as Record<string, string>;
+  git(["commit", "-q", "-m", "Agent work"], f.source, undefined, identity);
+  const sha = git(["rev-parse", "HEAD"], f.source);
+  const path = join(f.root, "candidate.bundle");
+  git(["bundle", "create", "-q", path, "HEAD"], f.source);
+  const onto = f.command.head;
+  const rebased = await repositories.rebaseCandidate(run, {
+    ...{ bundle: readFileSync(path), sha, onto },
+  });
+  await f.publish(rebased, onto);
+  expect(git(["rev-parse", `${rebased.sha}^`], f.origin)).toBe(onto);
+  expect(git(["show", `${rebased.sha}:main.txt`], f.origin)).toBe("base");
+  expect(git(["show", `${rebased.sha}:work.txt`], f.origin)).toBe("work");
 });

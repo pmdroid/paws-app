@@ -594,12 +594,7 @@ test("plugin sign-in stays sealed until preparation, refetches after restart and
         profile: { agent: plugin.providerId, model: null },
         prompt: "Test",
         provider: { ...plugin, settingsSnapshotId: "a".repeat(64) },
-        repository: {
-          owner: "fixture",
-          repo: "repository",
-          remoteUrl: "https://github.com/fixture/repository.git",
-          baseSha: "a".repeat(40),
-        },
+        repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
       };
       plane.commands = () => [run];
       at = plane.now;

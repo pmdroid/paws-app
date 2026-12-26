@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runAgent, type RunAgentResult } from "../src/acp";
-import { JOB_KIND, RunnerCapacityWait, type Clock } from "../src/core";
+import { JOB_KIND, repositoryIdOf, RunnerCapacityWait, type Clock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -291,7 +291,7 @@ test("queued assignment commits placement.startedSteps before dispatched without
               },
             }
           : {}),
-        repository: { ...repository, baseSha: "a".repeat(40) },
+        repository: { id: repositoryIdOf(repository), baseSha: "a".repeat(40) },
         prompt: "Implement",
       },
       true,
@@ -377,7 +377,7 @@ test("a placement race during queued assignment rolls back runner work and leave
                 },
               }
             : {}),
-          repository: { ...repository, baseSha: "b".repeat(40) },
+          repository: { id: repositoryIdOf(repository), baseSha: "b".repeat(40) },
           prompt: "Implement",
         },
         true,

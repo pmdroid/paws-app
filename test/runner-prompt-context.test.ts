@@ -41,9 +41,7 @@ test("context descriptor is bounded independently and only permitted on signed r
     promptContext: context,
   };
   const repository = {
-    owner: "fixture",
-    repo: "repo",
-    remoteUrl: "https://github.com/fixture/repo.git",
+    id: "fixture/repo",
     baseSha: "b".repeat(40),
   };
   for (const type of ["run", "review"])
