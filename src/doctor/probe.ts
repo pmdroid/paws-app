@@ -22,6 +22,7 @@ import {
   issueSourceInstallsSteps,
   latestGitHubDeliverySteps,
   oldestWorkspaceNameSteps,
+  storedSignInSteps,
   storedWorkspaceModeSteps,
   type Db,
 } from "../db";
@@ -116,10 +117,15 @@ export async function realProbeFacts(
     );
     return { client, webhook, error };
   });
+  // Invariant: Without the public dashboard nobody signs in, so nothing says yet that this Paws runs without Linear.
+  const signIn =
+    signInModeOf(env) ??
+    (await readPawsDb(store, (db) => db.run(storedSignInSteps))) ??
+    (env.PAWS_PUBLIC_DASHBOARD === "1" ? "github" : null);
   return {
     configError: runtime.configError,
     linearConnected:
-      signInModeOf(env) !== "github" ||
+      signIn !== "github" ||
       linearInstalled ||
       runtime.linearClientId !== null ||
       (linearClient?.client ?? "unset") !== "unset",

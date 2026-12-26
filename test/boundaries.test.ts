@@ -455,11 +455,9 @@ const LINEAR_IMPORTERS = [
   "source-wiring/adopt-linear.ts",
   "source-wiring/wiring.ts",
   "workspace/access.ts",
-  "workspace/administration.ts",
   "workspace/eligibility.ts",
   "workspace/linear-actions.ts",
   "workspace/member-sync.ts",
-  "workspace/runtime.ts",
 ];
 
 function importsLinear(file: string, source: string): boolean {

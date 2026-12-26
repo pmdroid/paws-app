@@ -21,6 +21,7 @@ export type { RateLimiter, RateLimitRule } from "./rate-limit";
 export { startWorkspaceAccess } from "./runtime";
 export { checkLocalRequest, refuseLocalRequest, startLocalWorkspaceAccess } from "./local-access";
 export type { LocalRequestFacts } from "./local-access";
+export { defaultSignIn } from "./sign-in-choice";
 export { decideWorkspaceMode } from "./mode";
 export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 
@@ -31,7 +32,6 @@ export { delegatorCommitCredit, delegatorPullRequestToken } from "./commit-attri
 export { readWorkspaceJson } from "./administration";
 
 export { beginWorkspaceOAuth, completeWorkspaceOAuth } from "./oauth";
-export type { LinearBrowserIdentity } from "./oauth";
 
 export { canAct, canStartWork, isWorkspaceAdmin } from "./eligibility";
 export type { ActionActor } from "./eligibility";

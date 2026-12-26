@@ -69,6 +69,7 @@ const paws = await startPaws({
   PAWS_PORT: String(port),
   PAWS_PUBLIC_URL: origin,
   PAWS_PUBLIC_DASHBOARD: "1",
+  PAWS_SIGN_IN: "linear",
   PAWS_TLS_KEY_PATH: keyPath,
   PAWS_TLS_CERT_PATH: certPath,
   PAWS_RUNNER_HOST: "127.0.0.1",

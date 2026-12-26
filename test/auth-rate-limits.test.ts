@@ -12,6 +12,7 @@ import {
   startWorkspaceAccess,
   type WorkspaceAccess,
 } from "../src/workspace";
+import { withLinearSignIn } from "./linear-browser-sign-in";
 import { pgliteDb } from "./pglite";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -38,7 +39,7 @@ async function requests(db: Db) {
 }
 
 function options(db: Db) {
-  return {
+  return withLinearSignIn({
     store: db,
     publicUrl: origin,
     clientId: "fixture-client",
@@ -51,7 +52,7 @@ function options(db: Db) {
         throw new Error("Unexpected membership read");
       },
     },
-  };
+  });
 }
 
 test("production access keeps one visitor's failed callbacks separate from another's", async () => {
@@ -119,7 +120,7 @@ test("OAuth state stays bounded across instances and admits starts after expirat
   const { db, another } = await fixture();
   const start = (connection: Db, now = 1_000) =>
     beginWorkspaceOAuth(connection, {
-      clientId: "fixture-client",
+      signIn: withLinearSignIn({ clientId: "fixture-client" }).signIn,
       origin,
       bootstrap: null,
       now,

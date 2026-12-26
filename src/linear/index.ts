@@ -186,6 +186,7 @@ export { createFakeLinearAccessReads } from "./fake-access";
 export type { LinearAccessReads, LinearSessionInstallation } from "./access";
 
 export { createLinearIssueContextReads, type LinearIssueContext } from "./issue-context";
+export { createLinearBrowserSignIn } from "./sign-in";
 export { cacheLinearMemberships, createLinearMembershipReads } from "./membership";
 export type {
   LinearMemberIdentity,

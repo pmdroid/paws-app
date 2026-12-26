@@ -19,10 +19,13 @@ export const workspaceMode = pgTable(
   {
     id: integer().primaryKey().default(1),
     mode: text().$type<"local" | "connected">().notNull(),
+    /* Invariant: Set once Paws found that people sign in with Linear. Null means GitHub, the default. */
+    signIn: text("sign_in").$type<"linear">(),
   },
   () => [
     check("workspace_mode_one_row", sql`id = 1`),
     check("workspace_mode_value", sql`mode IN ('local','connected')`),
+    check("workspace_mode_sign_in", sql`sign_in = 'linear'`),
   ],
 );
 
