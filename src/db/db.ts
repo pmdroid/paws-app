@@ -15,9 +15,12 @@ type Body<T> = (q: Q) => Steps<T>;
 type AgentProviders = () => ReadonlyMap<string, string> | undefined;
 export type Q = {
   readonly agentProviders?: AgentProviders;
-  readonly workspaceAgents?: (
-    workspaceId: string,
-  ) => readonly { id: string; label: string; version: string }[];
+  readonly workspaceAgents?: (workspaceId: string) => readonly {
+    id: string;
+    label: string;
+    version: string;
+    program?: { id: string; version: string } | null;
+  }[];
   readonly vmProviders?: readonly VmProviderCatalogue[];
   readonly signInPolicy?: (
     agent: string,
