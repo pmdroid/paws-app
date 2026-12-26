@@ -223,6 +223,43 @@ test("a Paws without bundled agents asks for one, then for a restart, and then i
   expect(pluginSetup(empty, [], "agent-provider")).toBe("ready");
 });
 
+test("an upgrade lacking a promised VM operation leaves the working version in place", async () => {
+  const { db, start, versions } = await fixture();
+  for (const [offset, version] of ["1.0.0", "2.0.0"].entries()) {
+    const code = `export default () => ({
+      definition:{kind:"vm-provider",name:"acme-cloud",apiVersion:1,implementationVersion:"${version}",needs:[],configSchema:{type:"object"}},
+      secret:{name:"acme",label:"Acme"}, capabilities:{sleep:true,exec:false,snapshot:false},
+      adapter:{create(){},status(){},delete(){},sleep(){},${offset === 0 ? "wake(){}" : ""}},
+      runnerBootstrap:null,catalogue:{pricesCheckedOn:null,billedWhile:"awake",sizes:()=>[],smallest:()=>null,price:()=>null}
+    });`;
+    await store(db, code, { kind: "vm-provider", id: "acme-cloud", version }, NOW + offset);
+  }
+  const installed = await start();
+  expect(pluginState(installed, NAME, "2.0.0")).toMatchObject({
+    state: "failed",
+    problem: expect.stringContaining("lacks wake()"),
+  });
+  expect(installed.vmProviders.map((p) => p.definition.implementationVersion)).toEqual(["1.0.0"]);
+  expect(await versions()).toEqual([`${NAME}@1.0.0`, `${NAME}@2.0.0`]);
+});
+
+test("a connected app starts under its installed identity and requires a handler", async () => {
+  const { db, start } = await fixture();
+  const code = tracker("1.0.0")
+    .replace("issue-provider", "connected-app")
+    .replace("provider()", "handle()");
+  await store(db, code, { kind: "connected-app" });
+  const started = await start();
+  expect(started.connectedApps?.[0]?.id).toBe("acme-tracker");
+  expect(await started.connectedApps?.[0]?.current()).toBe(true);
+  expect((await start({ off: true })).connectedApps).toEqual([]);
+  const bad = tracker("1.0.0", "", "other").replace("issue-provider", "connected-app");
+  await store(db, bad, { package: "other", kind: "connected-app", id: "other" });
+  const checked = await start();
+  expect(checked.connectedApps).toHaveLength(1);
+  expect(pluginState(checked, "other", "1.0.0").problem).toContain("handle");
+});
+
 test("installed VM cards explain unsupported billing and missing inbound checks", async () => {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
@@ -265,21 +302,4 @@ test("installed VM cards explain unsupported billing and missing inbound checks"
   } finally {
     await paws.stop();
   }
-});
-
-test("a connected app starts under its installed identity and requires a handler", async () => {
-  const { db, start } = await fixture();
-  const code = tracker("1.0.0")
-    .replace("issue-provider", "connected-app")
-    .replace("provider()", "handle()");
-  await store(db, code, { kind: "connected-app" });
-  const started = await start();
-  expect(started.connectedApps?.[0]?.id).toBe("acme-tracker");
-  expect(await started.connectedApps?.[0]?.current()).toBe(true);
-  expect((await start({ off: true })).connectedApps).toEqual([]);
-  const bad = tracker("1.0.0", "", "other").replace("issue-provider", "connected-app");
-  await store(db, bad, { package: "other", kind: "connected-app", id: "other" });
-  const checked = await start();
-  expect(checked.connectedApps).toHaveLength(1);
-  expect(pluginState(checked, "other", "1.0.0").problem).toContain("handle");
 });

@@ -25,36 +25,15 @@ import {
   storedWorkspaceModeSteps,
   type Db,
 } from "../db";
-import { createFetchGitHubClient, mintInstallationToken, signAppJwt } from "../github";
 import { resolveLinearClient, type LinearClientResolution } from "../onboarding";
 import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { doctorAgentProfiles } from "./agents";
-
-export const GITHUB_RATE_HEADROOM = 100;
-
-export const GITHUB_APP_EVENTS = [
-  "check_run",
-  "check_suite",
-  "status",
-  "pull_request",
-  "pull_request_review",
-  "pull_request_review_comment",
-  "issue_comment",
-  "merge_group",
-  "push",
-  "release",
-] as const;
+import type { DoctorCheck } from "./doctor";
 
 export type GitHubDoctorFacts = {
   appId: string | null;
-  installationId: string | null;
   privateKeyPath: string | null;
   privateKeyReadable?: boolean;
-  installation: { ok: boolean; detail: string };
-  push: { ok: boolean; detail: string };
-  rate: { ok: boolean; detail: string };
-  events: { ok: boolean; detail: string };
-  issues?: { ok: boolean; detail: string };
 };
 
 export type ProbeFacts = {
@@ -68,6 +47,8 @@ export type ProbeFacts = {
   };
   agentProfiles?: AgentProfiles[];
   githubDoctor: GitHubDoctorFacts;
+  /* Invariant: The code host's own health rows. null when Paws has no code host. */
+  codeHost: readonly DoctorCheck[] | null;
   webhooks: boolean;
   workspace?: string | null;
   githubDelivery?: { event: string; receivedAt: number } | null;
@@ -98,21 +79,26 @@ export function linearConnected(facts: ProbeFacts): boolean {
   return facts.linearInstalled === true;
 }
 
+/* Invariant: Gets the repositories that this Paws works on. */
+export type CodeHostHealth = (
+  repositories: readonly string[],
+) => Promise<readonly DoctorCheck[] | null>;
+
 export async function realProbeFacts(
   env: EnvSource,
   store: Db,
   git?: GitReader,
+  codeHost: CodeHostHealth = async () => null,
 ): Promise<ProbeFacts> {
   const runtime = loadRuntime(env);
   const repos = await chosenRepositories(runtime, store);
-  const repo = splitRepo(repos[0] ?? null);
   const agentProfiles = doctorAgentProfiles(runtime.file);
   const agents = new Set(
     agentProfiles.flatMap((profile) => [profile.implementer.agent, profile.reviewer.agent]),
   );
   const unused = { ok: true, detail: "not required by configured agent profiles" };
-  const [githubDoctor, pawsConfig] = await Promise.all([
-    githubDoctorFact(runtime, repo, env),
+  const [codeHostRows, pawsConfig] = await Promise.all([
+    codeHost(repos),
     pawsConfigFact(runtime.env.home, repos, git),
   ]);
   const linearInstalled =
@@ -138,7 +124,12 @@ export async function realProbeFacts(
       runtime.linearClientId !== null ||
       (linearClient?.client ?? "unset") !== "unset",
     agentProfiles,
-    githubDoctor,
+    githubDoctor: {
+      appId: runtime.env.githubAppId,
+      privateKeyPath: runtime.env.githubAppPrivateKeyPath,
+      privateKeyReadable: Boolean(loadGitHubAppCredentials(runtime.env.home, env)?.privateKeyPem),
+    },
+    codeHost: codeHostRows,
     webhooks: runtime.webhooks,
     githubWebhookSecret: gitHubWebhookSecret(runtime.env.home, env) !== null,
     githubDelivery: await readPawsDb(store, (db) => db.run(latestGitHubDeliverySteps)),
@@ -241,165 +232,4 @@ function splitRepo(value: string | null): { owner: string; repo: string } | null
   const repo = value.slice(slash + 1);
   if (!/^[A-Za-z0-9._-]+$/.test(owner) || !/^[A-Za-z0-9._-]+$/.test(repo)) return null;
   return { owner, repo };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function githubDoctorFact(
-  runtime: RuntimeConfig,
-  repo: { owner: string; repo: string } | null,
-  source: EnvSource,
-): Promise<GitHubDoctorFacts> {
-  const env = runtime.env;
-  const saved = loadGitHubAppCredentials(env.home, source);
-  const name = repo === null ? null : `${repo.owner}/${repo.repo}`;
-  const facts: GitHubDoctorFacts = {
-    appId: env.githubAppId,
-    installationId: env.githubAppInstallationId,
-    privateKeyPath: env.githubAppPrivateKeyPath,
-    privateKeyReadable: Boolean(saved?.privateKeyPem),
-    installation: { ok: false, detail: "GitHub App credentials are missing" },
-    push: { ok: false, detail: "GitHub App installation was not checked" },
-    rate: { ok: false, detail: "rate limit was not read" },
-    events: { ok: false, detail: "GitHub App events were not read" },
-  };
-  const appId = env.githubAppId;
-  if (appId === null || saved === null) return facts;
-  if (repo === null || name === null) {
-    facts.installation = { ok: false, detail: "no repository is chosen" };
-    return facts;
-  }
-  const privateKeyPem = saved.privateKeyPem;
-  if (!privateKeyPem) {
-    facts.installation = { ok: false, detail: "GitHub App private key could not be read" };
-    return facts;
-  }
-  try {
-    const client = createFetchGitHubClient((input, init) =>
-      fetch(input, { ...init, signal: AbortSignal.timeout(8_000) }),
-    );
-    const jwt = signAppJwt(appId, privateKeyPem);
-    const app = await client.request({ method: "GET", path: "/app", token: jwt });
-    facts.events = appEventsFact(app.status, app.body);
-    const installed = await client.request({
-      method: "GET",
-      path: `/repos/${repo.owner}/${repo.repo}/installation`,
-      token: jwt,
-    });
-    const body = isRecord(installed.body) ? installed.body : {};
-    if (installed.status !== 200 || typeof body["id"] !== "number") {
-      facts.installation = { ok: false, detail: `the GitHub App is not installed on ${name}` };
-      return facts;
-    }
-    const permissions = body["permissions"];
-    const issuesWrite = isRecord(permissions) && permissions["issues"] === "write";
-    const issuesEvent = Array.isArray(body["events"]) && body["events"].includes("issues");
-    const missing = [
-      ...(!issuesWrite ? ["Issues read and write access"] : []),
-      ...(!issuesEvent ? ["Issues events"] : []),
-    ];
-    facts.issues = {
-      ok: !missing.length,
-      detail: missing.length
-        ? "GitHub Issues intake needs " + missing.join(" and ")
-        : "Issues write access and events available",
-    };
-    const installationId = String(body["id"]);
-    if (body["suspended_at"] != null) {
-      facts.installation = { ok: false, detail: `installation ${installationId} is suspended` };
-      return facts;
-    }
-    if (env.githubAppInstallationId !== null && env.githubAppInstallationId !== installationId) {
-      facts.installation = {
-        ok: false,
-        detail: `GITHUB_APP_INSTALLATION_ID ${env.githubAppInstallationId} does not match installation ${installationId} on ${name}`,
-      };
-      return facts;
-    }
-    facts.installation = { ok: true, detail: `installation ${installationId} on ${name}` };
-    facts.push = { ok: false, detail: `no push access to ${name}` };
-    const minted = await mintInstallationToken({
-      client,
-      appId,
-      installationId,
-      privateKeyPem,
-      owner: repo.owner,
-      repo: repo.repo,
-      access: "write",
-    });
-    facts.push = { ok: true, detail: `push access to ${name}` };
-    const rate = await githubGet(minted.token, "/rate_limit");
-    const remaining = coreRemaining(rate.body);
-    if (!rate.ok || remaining === null) {
-      facts.rate = { ok: false, detail: "rate limit was not read" };
-    } else if (remaining < GITHUB_RATE_HEADROOM) {
-      facts.rate = { ok: false, detail: `${remaining} remaining` };
-    } else {
-      facts.rate = { ok: true, detail: `${remaining} remaining` };
-    }
-  } catch (error) {
-    journalCaught(error, "probe.githubDoctorFact.createFetchGitHubClient", null);
-    const message = error instanceof Error ? error.message : "GitHub could not be reached";
-    if (!facts.installation.ok) facts.installation = { ok: false, detail: message };
-    else if (!facts.push.ok) facts.push = { ok: false, detail: `${facts.push.detail}: ${message}` };
-  }
-  return facts;
-}
-
-export function appEventsFact(status: number, body: unknown): { ok: boolean; detail: string } {
-  const events = isRecord(body) && Array.isArray(body["events"]) ? body["events"] : null;
-  if (status !== 200 || events === null)
-    return { ok: false, detail: "GitHub App events could not be read" };
-  const missing = GITHUB_APP_EVENTS.filter((event) => !events.includes(event));
-  return missing.length === 0
-    ? { ok: true, detail: `subscribed to ${GITHUB_APP_EVENTS.length} events Paws uses` }
-    : { ok: false, detail: `not subscribed to ${missing.join(", ")}` };
-}
-
-type GitHubGet = {
-  ok: boolean;
-  status: number;
-  body: Record<string, unknown>;
-  header(name: string): string | null;
-};
-
-async function githubGet(token: string, path: string): Promise<GitHubGet> {
-  const response = await fetch(`https://api.github.com${path}`, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "User-Agent": "paws",
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-    signal: AbortSignal.timeout(8_000),
-  });
-  const text = await response.text();
-  let parsed: unknown = {};
-  if (text.length > 0) {
-    try {
-      parsed = JSON.parse(text);
-    } catch (caughtError3) {
-      journalCaught(caughtError3, "probe.githubGet.parse", null);
-      parsed = {};
-    }
-  }
-  const body = isRecord(parsed) ? parsed : {};
-  return {
-    ok: response.ok,
-    status: response.status,
-    body,
-    header(name: string) {
-      return response.headers.get(name);
-    },
-  };
-}
-
-function coreRemaining(body: Record<string, unknown>): number | null {
-  const resources = isRecord(body["resources"]) ? body["resources"] : null;
-  const core = resources !== null && isRecord(resources["core"]) ? resources["core"] : null;
-  if (core === null) return null;
-  const remaining = core["remaining"];
-  return typeof remaining === "number" && Number.isFinite(remaining) ? remaining : null;
 }

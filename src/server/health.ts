@@ -32,7 +32,7 @@ type Check = {
 export type HealthOptions = {
   store?: Db;
   linearWebhook: boolean | (() => Promise<boolean>);
-  githubWebhook: boolean;
+  githubWebhook: boolean | (() => Promise<boolean>);
   now?: () => number;
   jobLoop?: () => JobLoopLiveness | null;
   disk?: { paths: Readonly<Record<string, string>>; statfs?: StatFs };

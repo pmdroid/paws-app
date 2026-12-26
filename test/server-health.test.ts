@@ -15,6 +15,7 @@ import { createLinearWebhookRoute, type LinearUsage } from "../src/linear";
 import { RUNNER_ONLINE_MS } from "../src/runner-placement";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { startServer, type HealthReport } from "../src/server";
+import { gitHubHost } from "./github-host";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -113,7 +114,7 @@ async function probe(
     hostname: "127.0.0.1",
     webhooks: options.webhooks ?? true,
     linearWebhookSecret: "test-linear",
-    githubWebhookSecret: "test-github",
+    codeHost: gitHubHost("test-github"),
     healthNow: () => options.now ?? NOW,
     ...(options.disk ? { healthDisk: fakeDisk(options.disk) } : {}),
   });
@@ -436,7 +437,7 @@ describe("server health", () => {
       port: 0,
       hostname: "127.0.0.1",
       webhooks: true,
-      githubWebhookSecret: "test-github",
+      codeHost: gitHubHost("test-github"),
       healthNow: () => NOW,
     });
     try {

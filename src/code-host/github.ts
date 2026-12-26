@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   createFetchGitHubClient,
   createGitHubRepositoryAccess,
+  GitHubTokenError,
   listAppRepositories,
   readBranchTip,
   readCommitChecks,
@@ -10,11 +11,13 @@ import {
   type GitHubClient,
 } from "../github";
 import { definePlugin, PLUGIN_API_VERSION, type CodeHostPlugin } from "../plugins";
-import { answered, gitHubAccount, knownOr } from "./github-api";
+import { answered, gitHubAccount, knownOr, Refusal } from "./github-api";
 import { gitHubChanges } from "./github-changes";
+import { gitHubHealth } from "./github-health";
 import { gitHubParts } from "./github-parts";
 import { gitHubRuns } from "./github-runs";
 import { gitHubState, hostChecks } from "./github-state";
+import { gitHubWebhook } from "./github-webhook";
 
 const definition = definePlugin({
   kind: "code-host",
@@ -30,13 +33,19 @@ const blobSchema = z.object({ content: z.string(), encoding: z.literal("base64")
 
 /* Invariant: Calls Paws' own GitHub code and changes none of its rules. */
 export function createGitHubCodeHost(
-  options: { client?: GitHubClient; sleep?: (ms: number) => Promise<void> } = {},
+  options: {
+    client?: GitHubClient;
+    sleep?: (ms: number) => Promise<void>;
+    /* Invariant: Answers GitHub's setup pages and callbacks, null for every other address. */
+    setup?: (request: Request) => Promise<Response | null>;
+  } = {},
 ): CodeHostPlugin {
-  const client = options.client ?? createFetchGitHubClient();
+  const client = options.client ?? createFetchGitHubClient((url, init) => fetch(url, init));
   return {
     definition,
     label: "GitHub",
-    connect: async () => null,
+    connect: async (_context, request) => (await options.setup?.(request)) ?? null,
+    webhook: gitHubWebhook,
     disconnect: (context, connection) => context.connections.remove(connection.id),
     host(context, connection) {
       const now = () => context.now();
@@ -55,10 +64,12 @@ export function createGitHubCodeHost(
         ...access,
         repositories: (call) =>
           answered(now, call, async () => {
-            const listed = await listAppRepositories({
-              ...(await account.app()),
-              now: new Date(now()),
-              ...call,
+            const app = { ...(await account.app()), now: new Date(now()), ...call };
+            const listed = await listAppRepositories(app).catch((error: unknown) => {
+              // Why: The app was removed from the account, so only connecting it again helps.
+              if (error instanceof GitHubTokenError && error.status === 404)
+                throw new Refusal("The GitHub App isn't installed on this account any more.");
+              throw error;
             });
             return listed.map((repository) => ({
               id: `${repository.owner}/${repository.repo}`,
@@ -108,6 +119,10 @@ export function createGitHubCodeHost(
         ...gitHubState(account, now, options.sleep),
         ...gitHubParts(account, now, options.sleep),
         ...gitHubRuns(account, now),
+        health: (call) => {
+          const [repository] = connection.repositories;
+          return gitHubHealth(account, client, { repository, now: new Date(now()) }, call);
+        },
       };
     },
   };

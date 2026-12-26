@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
-import { createWorkspaceGitHubActivation } from "../src/auth";
+import { createCodeHostContext, createWorkspaceGitHubActivation } from "../src/auth";
 import {
   ensureLinearSession,
   recordLinearInstallation,
@@ -167,12 +167,13 @@ test("app installations come from the workspace GitHub connections", async () =>
   try {
     mkdirSync(join(home, "secrets"), { recursive: true, mode: 0o700 });
     const activation = createWorkspaceGitHubActivation(db, home, {});
+    const { connections } = createCodeHostContext({ db, home, env: {} });
     await seed(db, (q) =>
       q.orm
         .insert(q.t.workspace)
         .values({ id: "ws", linearOrganizationId: "org", name: "Workspace", createdAt: 0 }),
     );
-    expect(await activation.installations()).toEqual([]);
+    expect(await connections.list()).toEqual([]);
     activation.save("secret-1", {
       appId: "1",
       clientId: "client",
@@ -189,8 +190,12 @@ test("app installations come from the workspace GitHub connections", async () =>
         installationId: "42",
       }),
     );
-    expect(await activation.installations()).toEqual([
-      expect.objectContaining({ appId: "1", installationId: "42", generation: 3 }),
+    expect(await connections.list()).toEqual([
+      expect.objectContaining({
+        id: "ws",
+        details: { appId: "1", installationId: "42" },
+        generation: 3,
+      }),
     ]);
   } finally {
     await close();

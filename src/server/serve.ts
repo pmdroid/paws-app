@@ -28,7 +28,7 @@ import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
 import { journal, journalCaught } from "../journal";
-import { envelopeSubkey, refreshStoredSecrets } from "../credentials";
+import { envelopeSubkey } from "../credentials";
 import {
   createLiveAttachmentStore,
   createLiveRuntimeReader,
@@ -49,35 +49,23 @@ import {
   MCP_CONNECTIONS_API_PATH,
   type McpEndpoint,
 } from "../mcp-oauth";
-import { throttleWebhookSecretRefresh } from "./webhook-secret-refresh";
+import { connectCodeHost } from "./code-host-connect";
+import { handleCodeHostWebhook, type ServerCodeHost } from "./code-host-webhook";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
 import type { createCostsHandler } from "../costs";
 import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
-import { createGitHubRepositorySetup } from "./github-repository-setup";
-import { createHostedGitHubConnect } from "./github-connect";
-import { createGitHubStatusCache, type GitHubStatusCache } from "./github-status-cache";
-import {
-  createInstallationRepositoryCache,
-  refreshingInstallations,
-  type InstallationRepositoryCache,
-} from "./github-installation-cache";
 import type { PublicTls } from "../deployment";
-import { createGitHubInstallationCheck, createWorkspaceGitHubActivation } from "../auth";
 import {
   DEFAULT_HOST,
   DEFAULT_PORT,
-  gitHubWebhookSecret,
-  gitHubWebhookSecrets,
-  loadEnv,
   loadRuntime,
   loadSettings,
   resolveAgentProfiles,
   pawsPaths,
 } from "../config";
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
-import { handleGitHubWebhook, hasGitHubSignatureFormat, type GitHubWebhook } from "../github";
 import { webhookChecksNeeded, type LinearUsage } from "../linear";
 import {
   FINDING_ISSUE_PATH,
@@ -320,8 +308,7 @@ export type ServerOptions = {
   hostname?: string;
   port?: number;
   linearWebhookSecret?: string | null | (() => Promise<string | null>);
-  githubWebhookSecret?: string | null;
-  githubWebhook?: GitHubWebhook;
+  codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<
@@ -398,7 +385,6 @@ export type TlsServer = Bun.Server<undefined> & {
 type ServerState = {
   live: () => Bun.Server<undefined>;
   draining: Set<Bun.Server<undefined>>;
-  cancel: () => void;
 };
 const serverStates = new WeakMap<Bun.Server<undefined>, ServerState>();
 
@@ -426,11 +412,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   const linearSecret = options.linearWebhookSecret ?? null;
   const linearWebhookSecret =
     typeof linearSecret === "function" ? linearSecret : async () => linearSecret;
-  const installations = createInstallationRepositoryCache();
-  const sweep = setInterval(() => void installations.sweep(), 60_000);
-  sweep.unref();
-  const githubWebhook = refreshingInstallations(installations, options.githubWebhook);
-  const githubWebhookSecret = options.githubWebhookSecret ?? null;
+  const codeHost = options.codeHost;
   const webhooks = options.webhooks ?? webhookChecksNeeded();
   const db = options.db;
   const store = serverStore(options);
@@ -444,14 +426,13 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           return null;
         }),
       ),
-    githubWebhook:
+    githubWebhook: async () =>
       webhooks &&
       Boolean(
-        githubWebhookSecret ??
-        gitHubWebhookSecret(
-          loadRuntime(options.statusEnv ?? process.env).env.home,
-          options.statusEnv ?? process.env,
-        ),
+        await codeHost?.context.shared.secret("webhook-secret").catch((error: unknown) => {
+          journalCaught(error, "serve.health.codeHostWebhookSecret", null);
+          return null;
+        }),
       ),
     now: options.healthNow,
     ...(options.jobLoop === undefined ? {} : { jobLoop: options.jobLoop }),
@@ -460,7 +441,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     ...(options.role === undefined ? {} : { role: options.role }),
   });
   const statusEnv = options.statusEnv;
-  const githubStatus = createGitHubStatusCache();
   const closeoutHome = options.closeoutHome;
   const evidenceRoot = options.evidenceRoot;
   const csrfToken = crypto.randomUUID();
@@ -558,8 +538,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         route(request, {
           health,
           linearWebhookSecret,
-          githubWebhook,
-          githubWebhookSecret,
+          ...(codeHost ? { codeHost } : {}),
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           linearUsage: options.linearUsage,
@@ -613,8 +592,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(db ? { db } : {}),
           ...(store ? { store } : {}),
           ...(statusEnv ? { statusEnv } : {}),
-          githubStatus,
-          installations,
           ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
           ...(closeoutHome ? { closeoutHome } : {}),
           readAgentTranscript: options.readAgentTranscript,
@@ -637,10 +614,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     },
   };
   const inherited = options.server === undefined ? undefined : serverStates.get(options.server);
-  if (inherited) {
-    inherited.cancel();
-    serverStates.delete(options.server!);
-  }
+  if (inherited) serverStates.delete(options.server!);
   const server = inherited?.live() ?? options.server ?? Bun.serve(serveOptions);
   if (options.server) server.reload(serveOptions);
   const fixedOrigin = { protocol: server.protocol, hostname: server.hostname, port: server.port };
@@ -684,7 +658,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   };
   server.stop = async (closeActiveConnections) => {
     stopping = true;
-    clearInterval(sweep);
     await Promise.allSettled(
       [current, ...draining].map((target) => stopServer(target, closeActiveConnections)),
     );
@@ -693,7 +666,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   serverStates.set(server, {
     live: () => current,
     draining,
-    cancel: () => clearInterval(sweep),
   });
   return withReloadTls(server, reloadTls);
 }
@@ -743,8 +715,7 @@ type Secrets = {
   needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
   linearWebhookSecret: () => Promise<string | null>;
-  githubWebhookSecret: string | null;
-  githubWebhook: GitHubWebhook | undefined;
+  codeHost?: ServerCodeHost;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: ServerOptions["issueSources"];
   linearUsage?: (() => Promise<LinearUsage>) | undefined;
@@ -764,8 +735,6 @@ type Secrets = {
   db?: Db;
   store?: Db;
   statusEnv?: Record<string, string | undefined>;
-  githubStatus?: GitHubStatusCache;
-  installations?: InstallationRepositoryCache;
   closeoutHome?: string;
   readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
@@ -776,11 +745,6 @@ type Secrets = {
   workFiles?: WorkFileStorage;
   visualReviewChanges?: VisualReviewChanges;
 };
-
-const refreshWebhookSecrets = throttleWebhookSecretRefresh(
-  () => performance.now(),
-  refreshStoredSecrets,
-);
 
 async function route(request: Request, secrets: Secrets): Promise<Response> {
   const path = new URL(request.url).pathname;
@@ -837,25 +801,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         journalCaught(caughtError1, "serve.route.authenticate", null);
         return Response.json({ error: "Workspace access could not be verified." }, { status: 503 });
       }
-      const env = secrets.statusEnv ?? process.env;
-      const runtime = loadRuntime(env);
-      const setup = await createGitHubRepositorySetup({
-        store: secrets.store,
-        home: runtime.env.home,
-        env,
-        origin: workspace.origin,
-        teams: (setupRequest, signal) => workspace.repositoryTeams(setupRequest, signal),
-        cache: secrets.githubStatus,
-        installations: secrets.installations,
-      })(request, signedIn);
-      if (setup) return setup;
-      return (await createHostedGitHubConnect({
-        store: secrets.store,
-        home: runtime.env.home,
-        env,
-        origin: workspace.origin,
-        cache: secrets.githubStatus,
-      })(request, signedIn))!;
+      return connectCodeHost(request, secrets.store, workspace.origin, signedIn, secrets.codeHost);
     }
     if (path.startsWith("/api/")) {
       let access;
@@ -951,21 +897,15 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
       }
       if (path === "/api/workspaces/github-integration" && secrets.db) {
-        const env = secrets.statusEnv ?? process.env;
-        const runtime = loadRuntime(env);
-        const activation = createWorkspaceGitHubActivation(store, runtime.env.home, env);
-        const check = createGitHubInstallationCheck({
-          home: runtime.env.home,
-          env,
-          resolve: (repository) => activation.resolve(repository),
-        });
+        const { codeHost } = secrets;
         return (await handleWorkspaceGitHubIntegration(request, {
           store: secrets.db,
           principal: access.principal,
           session: access.session,
           origin: workspace.origin,
           now: Date.now,
-          check: (repository, signal) => check(repository, "write", signal),
+          check: async (repository, signal) =>
+            (await codeHost?.check(repository, "write", signal)) ?? false,
         }))!;
       }
       csrfToken = access.session.csrfToken;
@@ -1749,33 +1689,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
     if (request.method === "POST" && path === "/webhooks/github") {
-      const source = secrets.statusEnv ?? process.env;
-      const env = loadEnv(source);
-      const configured = secrets.githubWebhookSecret ?? env.githubWebhookSecret;
-      const readStored = () => gitHubWebhookSecrets(env.home, source);
-      let secret = configured ?? readStored();
-      let refreshSecrets =
-        configured === null
-          ? async () => {
-              await refreshWebhookSecrets();
-              return readStored();
-            }
-          : undefined;
-      if (
-        !secret.length &&
-        refreshSecrets &&
-        hasGitHubSignatureFormat(request.headers.get("x-hub-signature-256"))
-      ) {
-        try {
-          secret = await refreshSecrets();
-        } catch (error) {
-          journalCaught(error, "serve.route.refreshStoredSecrets", null);
-          return Response.json({ ok: false, reason: "missing_secret" }, { status: 401 });
-        }
-        refreshSecrets = undefined;
-      }
-      if (!secrets.webhooks && !secret.length) return new Response("not found", { status: 404 });
-      return handleGitHubWebhook(request, secret, secrets.githubWebhook, refreshSecrets);
+      if (!secrets.codeHost) return new Response("not found", { status: 404 });
+      return handleCodeHostWebhook(request, secrets.codeHost, { enabled: secrets.webhooks });
     }
     const issueInstance = issueWebhookInstance(path);
     if (request.method === "POST" && issueInstance !== null && secrets.issueIntake) {
