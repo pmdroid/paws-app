@@ -22,7 +22,7 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { defaultGitExec } from "../src/git";
+import { defaultGitExec, type GitHubResponse } from "../src/git";
 import {
   createFakeCiRuns,
   createFakeGitHub,
@@ -30,7 +30,6 @@ import {
   fakePull,
   type FakeCheckContext,
   type FakeCiRun,
-  type GitHubResponse,
 } from "../src/github";
 import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";

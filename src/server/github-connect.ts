@@ -1,3 +1,4 @@
+import { GitHubHttpError } from "../git";
 import {
   workspaceMemberUsable,
   advanceGithubConnectionSteps,
@@ -52,7 +53,7 @@ import {
   savedGitHubWebhookSecrets,
 } from "../config";
 import { refreshStoredSecrets, saveSecret, storedSecrets } from "../credentials";
-import { GITHUB_APP_EVENTS, GitHubHttpError, INSTALLATION_PERMISSIONS } from "../github";
+import { GITHUB_APP_EVENTS, INSTALLATION_PERMISSIONS } from "../github";
 import { readWorkspaceJson } from "../workspace";
 import { dashboardUrl } from "../dashboard-links";
 

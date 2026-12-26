@@ -26,7 +26,7 @@ import {
   type WorkItemRecord,
   syncSteps,
 } from "../../src/db";
-import { defaultGitExec, type GitExec } from "../../src/git";
+import { defaultGitExec, type GitExec, type GitHubResponse } from "../../src/git";
 import {
   createFakeGitHub,
   fakeMergeReadiness,
@@ -38,7 +38,6 @@ import {
   type FakeWorkflows,
   type GitHubBinding,
   type GitHubClient,
-  type GitHubResponse,
 } from "../../src/github";
 import {
   advanceMerge,

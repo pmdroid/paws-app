@@ -1,12 +1,8 @@
+import type { GitHubResponse } from "../../src/git";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { FakeClock } from "../../src/core";
-import {
-  type GitHubBinding,
-  type GitHubClient,
-  type GitHubResponse,
-  type SerialMergeInput,
-} from "../../src/github";
+import { type GitHubBinding, type GitHubClient, type SerialMergeInput } from "../../src/github";
 import { boundRepositoryHost, mergePublication, mergePull } from "../../src/loop/merge-host";
 import { mergeOnHost, readLaneFacts, type MergeCalls } from "../../src/merge/host";
 import type { MergeLane } from "../../src/merge/result";

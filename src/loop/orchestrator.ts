@@ -514,6 +514,7 @@ import {
   type CandidateRepository,
   type RepositorySuggestion,
   type IntakeDecision,
+  cachedRepositoryPermission,
 } from "../core";
 import {
   listWaitingProfileRunsSteps,
@@ -679,7 +680,13 @@ import {
   wakeReviewerWaitsSteps,
   type PlacementRefusalCode,
 } from "../db";
-import { incrementCounter, recordDuration } from "../metrics";
+import {
+  incrementCounter,
+  recordDuration,
+  countReadinessRead,
+  trackReadinessReads,
+  githubCaller,
+} from "../metrics";
 import {
   BranchMovedError,
   createRepositoryReader,
@@ -688,6 +695,14 @@ import {
   type GitExec,
   type RepositorySource,
   isMissingWorkingFolder,
+  GITHUB_WORKSPACE_RETRY_MS,
+  gitHubReadFault,
+  isGitHubWorkspaceFault,
+  UPSTREAM_MAIN_REF,
+  GitHubHttpError,
+  GitHubNetworkError,
+  GitHubTokenError,
+  githubRateLimitResetAt,
 } from "../git";
 import {
   addPullRequestLabels,
@@ -703,16 +718,10 @@ import {
   fetchUpstreamMain,
   leaveGitHubMergeQueue,
   readPullMergeable,
-  GITHUB_WORKSPACE_RETRY_MS,
-  gitHubReadFault,
-  isGitHubWorkspaceFault,
   readHeadCheckRuns,
   readReviewThreads,
-  cachedRepositoryPermission,
   readCollaboratorPermission,
   readPullCi,
-  countReadinessRead,
-  trackReadinessReads,
   type CiRerunTarget,
   reactToComment,
   mergedPullHeads,
@@ -725,17 +734,11 @@ import {
   readBranchTip,
   readCommit,
   readBranchWork,
-  UPSTREAM_MAIN_REF,
-  GitHubHttpError,
-  GitHubNetworkError,
-  GitHubTokenError,
   mintInstallationToken,
-  githubRateLimitResetAt,
   type GitHubBinding,
   type GitHubTokenProvider,
   type PullMergeable,
   type PullCi,
-  githubCaller,
 } from "../github";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
 import {

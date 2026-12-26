@@ -1,4 +1,5 @@
-import type { FakeCheckContext, GitHubClient, GitHubResponse } from "../../src/github";
+import type { GitHubResponse } from "../../src/git";
+import type { FakeCheckContext, GitHubClient } from "../../src/github";
 import { fakeMergeReadiness } from "../../src/github";
 import { boundRepositoryHost } from "../../src/loop/merge-host";
 import { readState, withLogs } from "../../src/merge/host";

@@ -1,7 +1,8 @@
+import type { GitHubResponse } from "../src/git";
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { createGitHubCodeHost } from "../src/code-host";
-import { GITHUB_APP_EVENTS, type GitHubClient, type GitHubResponse } from "../src/github";
+import { GITHUB_APP_EVENTS, type GitHubClient } from "../src/github";
 import {
   createFakeCodeHost,
   fakeCodeHostContext,

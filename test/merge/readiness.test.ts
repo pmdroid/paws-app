@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../../src/git";
 import { expect, spyOn, test } from "bun:test";
 import { setJournalSink } from "../../src/journal";
 import {
@@ -7,7 +8,6 @@ import {
   fakeWorkflowReads,
   type FakeCheckContext,
   type FakeWorkflows,
-  type GitHubResponse,
 } from "../../src/github";
 import type { CiCheckState } from "../../src/merge/readiness";
 import {

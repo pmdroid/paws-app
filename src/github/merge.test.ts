@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { rm } from "node:fs/promises";
-import { fixesLine, pullRequestBody } from "../core";
-import { squashCommitMessage, branchForIssue } from "./branch";
+import { fixesLine, pullRequestBody, squashCommitMessage, branchForIssue } from "../core";
 import {
   PushOutageError,
   isPushOutage,

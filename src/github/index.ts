@@ -46,13 +46,11 @@ export {
 } from "./token";
 export { listAppRepositories } from "./repository-catalog";
 export type { CatalogRepository } from "./repository-catalog";
-export { createFetchGitHubClient, githubRateLimitResetAt, repoApiPath } from "./client";
+export { createFetchGitHubClient, repoApiPath } from "./client";
 export { readTree, repositoryGet, TreeTooLargeError } from "./compare";
 export { compareOnGitHub } from "./merge-reads";
-export { githubCaller } from "./call-metrics";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
-export { branchForIssue, githubHttpsUrl, squashCommitMessage } from "./branch";
 export { openPullRequest, pushBranch } from "./pulls";
 export { addPullRequestLabels, removePullRequestLabels } from "./pull-labels";
 export { createFakePullRequestArtifacts, publishPullRequestArtifact } from "./pull-artifacts";
@@ -80,24 +78,13 @@ export { readPullMergeable, type PullMergeable } from "./pull-mergeable";
 export { readPullReview } from "./review";
 export type { PullReview } from "./review";
 export { readReviewThreads } from "./review-threads";
-export {
-  cachedRepositoryPermission,
-  readCollaboratorAccess,
-  readCollaboratorPermission,
-  type RepositoryPermission,
-} from "./collaborator-permission";
+export { readCollaboratorAccess, readCollaboratorPermission } from "./collaborator-permission";
 export { createFakeReviewReplies, reactToComment, resolveReviewThread } from "./review-replies";
 export type { ReviewThread } from "./review-threads";
 export { readMergedPull, readMergedPullsSince, readPullComments } from "./pull-comments";
 export { readRecentPullFeedback } from "./pull-comments";
 export type { MergedPull } from "./pull-comments";
 export type { SerialMergeInput } from "./merge";
-export {
-  GITHUB_WORKSPACE_RETRY_MS,
-  GitHubWorkspaceFault,
-  gitHubReadFault,
-  isGitHubWorkspaceFault,
-} from "./workspace-fault";
 export {
   headContains,
   latestPerName,
@@ -111,7 +98,7 @@ export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./
 export type { CiRerunRequest, CiRerunTarget } from "./ci-rerun";
 export { classifyCiFailure, failedRunJobs } from "./ci-result";
 export { cancelSupersededCiRuns } from "./ci-cancel";
-export { countReadinessRead, readinessClient, trackReadinessReads } from "./readiness";
+export { readinessClient } from "./readiness";
 export type { GitHubCheck, HeadChecks, PassedCheck, PullCi, PullReads } from "./readiness";
 export {
   acquireOperationToken,
@@ -119,19 +106,10 @@ export {
   createGitHubRepositoryAccess,
   failedAnswer,
   gitHubAppBot,
-  parseGitHubRemote,
 } from "./auth";
 export type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./auth";
-export {
-  GitHubTokenError,
-  GitHubHttpError,
-  GitHubNetworkError,
-  INSTALLATION_PERMISSIONS,
-  MAX_TOKEN_TTL_MS,
-  TOKEN_TTL_SKEW_MS,
-  UPSTREAM_MAIN_REF,
-} from "./types";
-export type { GitHubClient, GitHubResponse, CiCheckState } from "./types";
+export { INSTALLATION_PERMISSIONS, MAX_TOKEN_TTL_MS, TOKEN_TTL_SKEW_MS } from "./types";
+export type { GitHubClient, CiCheckState } from "./types";
 export type { GitHubDelivery } from "./webhook";
 export type { GitHubBinding } from "./binding";
 

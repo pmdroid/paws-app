@@ -1,3 +1,4 @@
+import type { RepositoryPermission } from "../src/core";
 import { eq } from "drizzle-orm";
 import {
   beginGitHubAttribution,
@@ -9,7 +10,6 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import type { RepositoryPermission } from "../src/github";
 import { issueWorkspaceSession } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 

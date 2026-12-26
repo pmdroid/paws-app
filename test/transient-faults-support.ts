@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../src/git";
 import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { generateKeyPairSync } from "node:crypto";
 
@@ -45,7 +46,7 @@ import {
   parseAgentEvent,
 } from "../src/linear";
 
-import { createFakeGitHub, type GitHubClient, type GitHubResponse } from "../src/github";
+import { createFakeGitHub, type GitHubClient } from "../src/github";
 
 import { LinearTaskAccess } from "../src/loop";
 

@@ -1,3 +1,4 @@
+import { GitHubHttpError } from "../git";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,7 +20,7 @@ import {
   recordRebaseReturn,
   syncSteps,
 } from "../db";
-import { GitHubHttpError, type GitHubClient } from "../github";
+import { type GitHubClient } from "../github";
 import { HostReadError, MergeCallError, REBASE_CONFLICT_INSTRUCTION } from "../merge";
 import { findOpenQuestion } from "../questions";
 import { Orchestrator } from "./orchestrator";

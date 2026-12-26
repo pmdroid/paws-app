@@ -1,3 +1,4 @@
+import { GitHubTokenError } from "../git";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { signAppJwt } from "./jwt";
@@ -7,7 +8,6 @@ import {
   ACTIONS_RERUN_PERMISSIONS,
   AGENT_READ_PERMISSIONS,
   INSTALLATION_PERMISSIONS,
-  GitHubTokenError,
   type GitHubClient,
 } from "./types";
 

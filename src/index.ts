@@ -164,6 +164,9 @@ import {
   type IntakeDecision,
   repositoryIdOf,
   storedCommitPolicy,
+  githubHttpsUrl,
+  parseGitHubRemote,
+  cachedRepositoryPermission,
 } from "./core";
 import {
   workspaceMemberUsable,
@@ -333,13 +336,10 @@ import {
   checkRepositoryWriteAccess,
   checkRepositoryReadAccess,
   createRunnerReleaseLookup,
-  githubHttpsUrl,
   branchContains,
   githubSourceRepository,
-  parseGitHubRemote,
   readRef,
   readCommit,
-  cachedRepositoryPermission,
   readCollaboratorPermission,
 } from "./github";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";

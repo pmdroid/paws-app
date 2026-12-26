@@ -1,11 +1,11 @@
-import { isTransient } from "../core";
-import { GITHUB_WORKSPACE_RETRY_MS } from "./workspace-fault";
 import {
+  GITHUB_WORKSPACE_RETRY_MS,
   GitHubHttpError,
   GitHubNetworkError,
-  type GitHubClient,
   type GitHubResponse,
-} from "./types";
+} from "../git";
+import { isTransient } from "../core";
+import { type GitHubClient } from "./types";
 import { journalCaught } from "../journal";
 import { defaultRecorder, type MetricsRecorder } from "../metrics";
 import { githubCallerFor, observeGitHubCall, observeGitHubRemaining } from "./call-metrics";
@@ -112,18 +112,6 @@ function limitsOf(response: Response): Pick<GitHubResponse, "retryAfterMs" | "ra
     ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     ...(spent && /^\d+$/.test(reset) ? { rateLimitResetAt: Number(reset) * 1000 } : {}),
   };
-}
-
-export function githubRateLimitResetAt(error: unknown, now: number, depth = 0): number | null {
-  if (typeof error !== "object" || error === null || depth > 3) return null;
-  if (error instanceof GitHubHttpError && (error.status === 403 || error.status === 429)) {
-    const deadlines = [
-      error.rateLimitResetAt,
-      error.retryAfterMs === undefined ? undefined : now + error.retryAfterMs,
-    ].filter((at): at is number => at !== undefined);
-    if (deadlines.length > 0) return Math.max(...deadlines);
-  }
-  return githubRateLimitResetAt((error as { cause?: unknown }).cause, now, depth + 1);
 }
 
 /* Why: A GET whose body is text. A redirect (Actions log downloads go to signed storage URLs) is

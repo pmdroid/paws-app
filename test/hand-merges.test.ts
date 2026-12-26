@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../src/git";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +12,6 @@ import {
   getWorkItem,
   listOutbox,
 } from "../src/db";
-import type { GitHubResponse } from "../src/github";
 import { Orchestrator } from "../src/loop";
 import { mergeHarnessPg } from "./merge/advance-harness";
 import { findOpenQuestion, getQuestion } from "../src/questions";

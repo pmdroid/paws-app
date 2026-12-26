@@ -1,5 +1,6 @@
+import { GitHubHttpError } from "../git";
 import { z } from "zod";
-import { GitHubHttpError, repoApiPath, rerunFailedCi, splitRepository } from "../github";
+import { repoApiPath, rerunFailedCi, splitRepository } from "../github";
 import type { CheckRun, CodeHost, HostCall, HostCheckRuns, HostJob, HostRun } from "../plugins";
 import { answered, knownOr, parsed, Refusal, type GitHubAccount } from "./github-api";
 import { checkState, time } from "./github-state";

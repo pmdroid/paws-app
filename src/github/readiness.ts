@@ -1,7 +1,7 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { githubRateLimitResetAt, GitHubHttpError } from "../git";
 import { logTail } from "../core";
 import { journalCaught } from "../journal";
-import { incrementCounter } from "../metrics";
+import { githubCaller, countReadinessRead } from "../metrics";
 import { parse } from "yaml";
 import { z } from "zod";
 import {
@@ -9,11 +9,10 @@ import {
   type GitHubCredentialInput,
   type GitHubTokenProvider,
 } from "./auth";
-import { githubCaller } from "./call-metrics";
-import { githubRateLimitResetAt, repoApiPath } from "./client";
+import { repoApiPath } from "./client";
 import { compareOnGitHub } from "./merge-reads";
 import { readUpToDateRule } from "./overlap";
-import { GitHubHttpError, type CiCheck, type CiCheckState, type GitHubClient } from "./types";
+import { type CiCheck, type CiCheckState, type GitHubClient } from "./types";
 
 const pageInfoSchema = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
 
@@ -231,8 +230,6 @@ export type GitHubCheck = {
 };
 
 export type OwnComment = (comment: { author: string | null; body: string }) => boolean;
-type ReadinessRead = (head: string) => "wake" | "backstop" | "reread";
-const readinessReads = new AsyncLocalStorage<ReadinessRead>();
 const readinessClients = new WeakMap<GitHubClient, GitHubClient>();
 
 export function readinessClient(
@@ -242,10 +239,6 @@ export function readinessClient(
   const wrapped = { request };
   readinessClients.set(wrapped, readinessClients.get(client) ?? client);
   return wrapped;
-}
-
-export function trackReadinessReads<T>(read: ReadinessRead, run: () => T): T {
-  return readinessReads.run(read, run);
 }
 
 type ReadinessInput = {
@@ -276,12 +269,6 @@ function onlyOwnComments(
   return comments.nodes.every((comment) =>
     own({ author: comment.author?.login ?? null, body: comment.body }),
   );
-}
-
-export function countReadinessRead<T>(head: string, read: () => T): T {
-  const reason = readinessReads.getStore()?.(head) ?? "reread";
-  incrementCounter("github.readiness_read", { reason });
-  return githubCaller("checks", read);
 }
 
 export function readMergeReadiness(input: ReadinessInput): Promise<Readiness> {

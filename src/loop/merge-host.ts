@@ -1,10 +1,9 @@
 import { boundGitHubHost } from "../code-host";
-import type { RepositoryBinding } from "../core";
+import { type RepositoryBinding, branchForIssue, squashCommitMessage } from "../core";
 import type { GitExec } from "../git";
 import {
   acquireOperationToken,
   adoptRunnerRebase,
-  branchForIssue,
   classifyCiFailure,
   failedRunJobs,
   mergeCheckoutDirty,
@@ -12,7 +11,6 @@ import {
   readSharedFiles,
   rebaseOntoMain,
   rerunFailedCi,
-  squashCommitMessage,
   type GitHubBinding,
 } from "../github";
 import type { MergePublication, MergePull } from "../merge";

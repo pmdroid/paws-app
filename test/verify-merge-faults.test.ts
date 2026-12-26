@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import * as closeoutCommands from "../src/closeout-spec/run/exec";
 import { JOB_KIND, systemClock } from "../src/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { JobLoop, OutboxDispatcher, listJobs } from "../src/db";
-import { createFakeGitHub, type GitHubResponse } from "../src/github";
+import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {

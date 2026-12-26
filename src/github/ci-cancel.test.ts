@@ -1,8 +1,8 @@
+import { GitHubTokenError } from "../git";
 import { expect, test } from "bun:test";
 import type { TokenPurpose } from "./auth";
 import { cancelSupersededCiRuns } from "./ci-cancel";
 import { createFakeCiRuns, type FakeCiRun } from "./fake";
-import { GitHubTokenError } from "./types";
 
 const branch = "paws-ci/pas-1";
 const newer = "d".repeat(40);

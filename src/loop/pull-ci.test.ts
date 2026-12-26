@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../git";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -35,7 +36,6 @@ import {
   type FakeReviewThread,
   type GitHubBinding,
   type GitHubClient,
-  type GitHubResponse,
 } from "../github";
 import { advanceMerge, type MergeCapabilities, type MergeStep } from "../merge";
 import { askSteps as rawAsk, findOpenQuestion } from "../questions";

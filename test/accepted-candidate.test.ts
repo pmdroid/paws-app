@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -14,7 +15,7 @@ import {
   listWorkItems,
   markRun,
 } from "../src/db";
-import { createFakeGitHub, type GitHubResponse } from "../src/github";
+import { createFakeGitHub } from "../src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";

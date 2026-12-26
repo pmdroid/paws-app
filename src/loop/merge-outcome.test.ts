@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../git";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +14,6 @@ import {
   mergeCallInFlight,
   recordItemPullRequest,
 } from "../db";
-import type { GitHubResponse } from "../github";
 import { Orchestrator } from "./orchestrator";
 import { tempStore } from "../../test/pglite";
 
