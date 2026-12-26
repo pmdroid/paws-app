@@ -278,6 +278,7 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
 import type {
+  AgentProvider,
   CodeHostPlugin,
   IssueProviderInstance,
   IssueSource,
@@ -657,6 +658,8 @@ export type StartOptions = {
     Parameters<typeof import("./plugins").createAgentProviderRegistry>[0],
     "experimental" | "allowed"
   >;
+  /* Invariant: The agents that ship with Paws. An empty list is a Paws whose admin installs the first one. */
+  bundledAgents?: readonly AgentProvider[];
   issueProviders?: readonly IssueProviderInstance[];
   /* Invariant: The code hosts to use. An empty list is Paws without a code host. */
   codeHosts?: readonly CodeHostPlugin[];
@@ -897,7 +900,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const pluginAgent = (agent: string) =>
     experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
-  const bundledAgents = (await import("./plugins")).builtinAgentProviders();
+  const bundledAgents =
+    options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
   const providersStore = postgresDb(
     database.store.orm,
     agentProviders
@@ -2613,7 +2617,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
         return {
-          agent: pluginSetup(installedPlugins, stored, "agent-provider"),
+          agent: pluginSetup(
+            installedPlugins,
+            stored,
+            "agent-provider",
+            bundledAgents.map(({ definition }) => definition),
+          ),
           place: pluginSetup(installedPlugins, stored, "vm-provider"),
         };
       },

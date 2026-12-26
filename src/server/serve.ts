@@ -172,6 +172,7 @@ import {
   workspaceSessionIdsSteps,
   storedWorkspaceModeSteps,
   viewerSetupFactsSteps,
+  hasRunWorkSteps,
   viewerAccountNeedsSteps,
   workspacePayerSteps,
   type Db,
@@ -924,8 +925,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             role: admin ? "admin" : "member",
             ...facts,
             ...((yield* storedWorkspaceModeSteps(q)) === "local" ? { local: true } : {}),
-            // Why: A Paws that has already run work keeps its plugins through the Plugins page, not the first steps.
-            ...(plugins && !facts.delegated ? { plugins } : {}),
+            // Why: Work that only waits for the first agent still needs the first steps. A Paws that has already run work keeps its plugins through the Plugins page, not the first steps.
+            ...(plugins && !(yield* hasRunWorkSteps(q)) ? { plugins } : {}),
             ...((yield* workspacePayerSteps(q, workspaceId)) === "workspace"
               ? { workspacePays: true }
               : yield* viewerAccountNeedsSteps(q, workspaceId, userId)),
