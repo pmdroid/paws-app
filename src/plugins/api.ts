@@ -258,21 +258,6 @@ export type IssueProviderHealthRow = Readonly<{
 
 export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
 
-export type IssueFollowUps = Readonly<{
-  key: string;
-  externalId: string;
-  kind: "plan" | "finding" | "left_for_later";
-  repository: string | null;
-  drafts: readonly Readonly<{
-    title: string;
-    description: string;
-    acceptanceCriteria: readonly string[];
-    blockedBy: readonly number[];
-  }>[];
-}>;
-
-export type FiledFollowUp = Readonly<{ externalId: string; key: string; url: string | null }>;
-
 export interface IssueProvider {
   /* Invariant: Verify a delivery, then normalise it. Never returns events for an unverified body. */
   webhook(request: IssueWebhookRequest): Promise<IssueWebhookResult>;
@@ -332,10 +317,6 @@ export interface IssueProvider {
     pull: IssuePullRequestLink,
     options?: IssueRequestOptions,
   ): Promise<void>;
-  fileFollowUps?(
-    request: IssueFollowUps,
-    options?: IssueRequestOptions,
-  ): Promise<readonly FiledFollowUp[]>;
   closingKeyword(issue: Readonly<{ externalId: string; key: string }>): string;
   connection(): Promise<IssueProviderConnection>;
   health?(): Promise<readonly IssueProviderHealthRow[]>;

@@ -1420,7 +1420,7 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
           await wired.intake.stop();
         }
       }
-      expect([...provider.filed.keys()]).toEqual([]);
+      expect([...provider.issues.keys()]).toEqual([]);
       const visible = await workspaceSessionIds(f.db, "ws", "ada", "");
       const findings = await handleFindingsRequest(
         new Request("http://localhost/api/findings?status=all"),

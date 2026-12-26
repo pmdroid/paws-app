@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, notInArray } from "drizzle-orm";
-import { TERMINAL_WORK_ITEM_STATES, type IssueRef, type SubIssueDraft } from "../core";
+import { TERMINAL_WORK_ITEM_STATES, type IssueRef } from "../core";
 import type { Db, Q, Steps } from "./db";
 import { issuesClosedSinceSteps } from "./issue-provider-events";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -21,21 +21,13 @@ export type IssueSourceUpdate =
       number: number;
       url: string;
       state: IssuePullRequestState;
-    }
-  | {
-      kind: "follow_ups";
-      key: string;
-      from: "split" | "plan" | "finding" | "left_for_later";
-      repository: string | null;
-      drafts: readonly SubIssueDraft[];
-      itemIds: readonly string[];
     };
 
 export type IssueSourceDelivery = {
   itemId: string;
   instance: string;
   externalId: string;
-  update: IssueSourceUpdate;
+  update: IssueSourceUpdate | { kind: "follow_ups" };
 };
 
 export function* sourceIssueOfItemSteps(q: Q, itemId: string) {
@@ -93,27 +85,6 @@ function* enqueueSteps(
       now,
     });
   }
-}
-
-export function* unfiledFollowUpsSteps(
-  q: Q,
-  itemIds: readonly string[],
-  split = false,
-): Steps<string[]> {
-  const { workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: workItem.id })
-      .from(workItem)
-      .where(
-        and(
-          inArray(workItem.id, [...itemIds]),
-          split ? undefined : eq(workItem.state, "proposed"),
-          isNull(workItem.issueExternalId),
-        ),
-      ),
-  );
-  return rows.map((row) => row.id);
 }
 
 export function* linkFollowUpIssueSteps(
