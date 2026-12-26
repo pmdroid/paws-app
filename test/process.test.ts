@@ -5,7 +5,7 @@ import { CONFIG_FILE_RETIRED, ensureLayout, pawsPaths } from "../src/config";
 import { startPaws } from "../src/index";
 import { EXECUTION_TAG_ENV } from "../src/process";
 import { migratedHome, tempHome } from "./helpers";
-import { localEnv, openLocalPaws } from "./local-paws";
+import { localEnv, openLocalPaws, ownPage } from "./local-paws";
 
 describe("process", () => {
   test("startPaws migrates and serves health", async () => {
@@ -84,7 +84,10 @@ describe("process", () => {
       const status = await (await openLocalPaws(paws.server)).request("/api/issues");
       expect(status.status).toBe(200);
       expect(await status.json()).toMatchObject({ source: "live" });
-      const hidden = await fetch(`${base}/webhooks/linear`, { method: "POST" });
+      const hidden = await fetch(`${base}/webhooks/linear`, {
+        method: "POST",
+        headers: ownPage(base),
+      });
       expect(hidden.status).toBe(404);
     } finally {
       await paws.stop();
