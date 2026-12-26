@@ -1123,7 +1123,9 @@ async function reviewCommandTurn(input: {
     {
       async run(request) {
         // Security: The parser may shorten a line in the middle of a credential.
-        return input.redaction.record(await runner.run(request));
+        const output = await runner.run(request);
+        reviewCommandEnv(input.agent, input.env, input.redaction);
+        return input.redaction.record(output, true);
       },
     },
     {
@@ -2934,11 +2936,7 @@ export async function executeRunnerCommand(
           : await runner(current).finally(endTurn);
     rememberAccount();
     reviewText = redaction.text(reviewText);
-    const { usage: promptUsage, ...initialRun } = {
-      ...redaction.record(turn, true),
-      role: turn.role,
-      stopReason: turn.stopReason,
-    };
+    const { usage: promptUsage, ...initialRun } = redaction.turn(turn);
     let run = initialRun;
     if (
       temporary &&

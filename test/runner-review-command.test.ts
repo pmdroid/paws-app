@@ -106,7 +106,9 @@ esac
       `}));\n` +
       (input.failWithToken
         ? `require("node:fs").unlinkSync(process.env.HOME + "/.claude/paws-oauth.json");
-        console.error("provider failure " + "x".repeat(470) + process.env.CLAUDE_CODE_OAUTH_TOKEN);
+        const token = "sk-ant-oat01-synthetic-replacement";
+        require("node:fs").writeFileSync(process.env.HOME + "/.claude/paws-oauth.json", JSON.stringify({ kind: "oauth_token",token }));
+        console.error("provider failure " + process.env.CLAUDE_CODE_OAUTH_TOKEN + "x".repeat(455) + token);
         process.exit(1);
         `
         : "") +

@@ -275,7 +275,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   let bridge: AskTeamBridge | undefined;
   let emitQueue: Promise<void> = Promise.resolve();
   const emit: AcpEventListener = (raw) => {
-    const event = redaction.record(raw);
+    const event = { ...redaction.record(raw, true), type: raw.type } as typeof raw;
     const emitted = emitQueue.then(async () => {
       const record = { t: new Date().toISOString(), event };
       await appendFile(
@@ -784,7 +784,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       result.errorMessage = error instanceof Error ? error.message : String(error);
     }
   }
-  return { ...redaction.record(result, true), role: result.role, stopReason: result.stopReason };
+  return redaction.turn(result);
 }
 
 function endTurnAtPromptResponse(

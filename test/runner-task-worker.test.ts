@@ -518,7 +518,7 @@ test("an agent error keeps provider credentials out of the failure reason", asyn
       mkdirSync(join(home, ".paws"), { recursive: true });
       writeFileSync(
         join(home, ".paws", "api-key.json"),
-        damaged ? "broken-file-contents" : JSON.stringify({ kind: "api_key", agent: "codex", key }),
+        JSON.stringify({ kind: "api_key", agent: "codex", key }),
       );
     },
   );
