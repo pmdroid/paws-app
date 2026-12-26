@@ -28,29 +28,22 @@ export function keepLeftForLaterSteps(now: () => number) {
     });
     const body = "Left for later\n" + followUpSummary(saved, drafts);
     const sourceKey = `reply:remaining:${item.id}`;
+    const payload = {
+      sessionId: item.sessionKey ?? item.sessionId,
+      itemId: item.id,
+      kind: "response" as const,
+      body,
+    };
     if (item.sessionKey)
       yield* enqueueOutboxOnceSteps(q, {
         target: "linear",
         op: "activity",
         orderingKey: item.sessionKey,
         idempotencyKey: sourceKey,
-        payload: {
-          sessionId: item.sessionKey,
-          itemId: item.id,
-          kind: "response",
-          body,
-        },
+        payload,
         now: now(),
       });
-    else
-      yield* recordSessionActivitySteps(q, {
-        sessionId: item.sessionId,
-        itemId: item.id,
-        kind: "response",
-        sourceKey,
-        body,
-        now: now(),
-      });
+    else yield* recordSessionActivitySteps(q, { ...payload, sourceKey, now: now() });
     if (saved.ok)
       journal(
         `item ${item.key} kept ${saved.items.length} parts left for later as follow-up work: ${saved.items.map((part) => part.identifier).join(", ")}`,

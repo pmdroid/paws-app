@@ -872,7 +872,7 @@ describe("the Linear plugin in Paws", () => {
       userId: "user-2",
       role: "member",
       active: true,
-      teamIds: [],
+      teamIds: ["team"],
       now: NOW,
     });
   });
@@ -960,10 +960,23 @@ describe("the Linear plugin in Paws", () => {
           linearIdentifier: null,
           sessionKey: null,
           issueProvider: LINEAR_PROVIDER,
+          teamId: "team",
           issueExternalId: ISSUE.externalId,
           issueKey: ISSUE.key,
         })
         .where(eq(q.t.workItem.id, id)),
+    );
+    await seed(db, (q) =>
+      q.orm.insert(q.t.workStart).values({
+        itemId: id,
+        workspaceId: "ws",
+        idempotencyKey: id,
+        mode: "code",
+        proposedBy: "user-2",
+        proposedAt: NOW,
+        startedBy: "user-2",
+        startedAt: NOW,
+      }),
     );
     await beginImplementRun(db, id, NOW);
     return (await getWorkItem(db, id))!;
@@ -1091,18 +1104,6 @@ describe("the Linear plugin in Paws", () => {
           .set({ ownerUserId: "user-2" })
           .where(eq(q.t.workItem.id, item.id)),
       ),
-    );
-    await seed(db, (q) =>
-      q.orm.insert(q.t.workStart).values({
-        itemId: item.id,
-        workspaceId: "ws",
-        idempotencyKey: "start-1",
-        mode: "code",
-        proposedBy: "user-2",
-        proposedAt: NOW,
-        startedBy: "user-2",
-        startedAt: NOW,
-      }),
     );
     const shown = async (body: string) => {
       await says(item.id, "thought", body);

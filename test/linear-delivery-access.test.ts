@@ -71,15 +71,7 @@ async function fixture() {
     appUserId: "app",
     humanActorId: "human",
   });
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: item.linearIssueId!,
-      identifier: item.key,
-      title: "First",
-      description: "",
-      subIssues: [],
-    },
-  ]);
+  const tracker = createFakeTracker([]);
   const outbox = new OutboxDispatcher(db, systemClock);
   const gate = new LinearTaskAccess(db, {
     access: access.adapter,
@@ -383,22 +375,15 @@ test("a remaining row skips the part already filed before the update", async () 
     );
     await followUpMember(f.db, "human");
     const row = (await listOutbox(f.db)).find((m) => m.op === "linear.remaining_issues")!;
-    f.tracker.subIssues.set("different-parent", [
-      {
-        id: subIssueId("remaining:" + f.item.id, 0),
-        identifier: "OLD-1",
-        key: "old",
-        blockedBy: [],
-        url: "https://linear.app/test/issue/OLD-1",
-      },
-    ]);
+    const moved = subIssueId("remaining:" + f.item.id, 0);
+    f.tracker.existingIssueIds = async (ids) => new Set(ids.filter((id) => id === moved));
     for (let i = 0; i < 3; i++) {
       await f.outbox.tick();
       await f.outbox.idle();
     }
     expect(f.tracker.progress.at(-1)?.body).toContain("Part 3");
     expect(f.tracker.progress.at(-1)?.body).not.toContain("Part 2");
-    f.tracker.subIssues.clear();
+    f.tracker.existingIssueIds = async () => new Set();
     await deliverLinearOutbox(row, f.tracker, async () => {}, undefined, f.db);
     const links = await f.db.run((q) => itemFiledIssuesSteps(q, f.item.id));
     expect(links.map((link) => link.title)).toEqual(["Part 3"]);
