@@ -283,24 +283,31 @@ export function createFolderCopies(options: { root: string; uid?: number }) {
     throw new Error("The registered folder kept changing while Paws read it.");
   }
 
+  // Invariant: One thing at a time on a folder, so a reader never meets a half-written branch.
+  function inTurn<T>(id: LocalRepositoryId, work: () => Promise<T>): Promise<T> {
+    const next = (queues.get(id) ?? Promise.resolve()).then(work);
+    const settled = next
+      .catch(() => undefined)
+      .then(() => {
+        if (queues.get(id) === settled) queues.delete(id);
+      });
+    queues.set(id, settled);
+    return next;
+  }
+
   return {
     path: copyPath,
     exists: (id: RepositoryId) => existsSync(copyPath(id)),
     git,
     commitAt,
+    inTurn,
+    look,
     /* Security: Checks the folder again, then brings the branch's new commits into the copy. */
     read(folder: Folder, signal?: AbortSignal): Promise<FolderCheck> {
-      const before = queues.get(folder.id) ?? Promise.resolve();
-      const next = before.then(async () => {
+      const next = inTurn(folder.id, async () => {
         signal?.throwIfAborted();
         return read(folder, signal);
       });
-      const settled = next
-        .catch(() => undefined)
-        .then(() => {
-          if (queues.get(folder.id) === settled) queues.delete(folder.id);
-        });
-      queues.set(folder.id, settled);
       return unlessAborted(next, signal);
     },
     async discard(id: LocalRepositoryId): Promise<void> {

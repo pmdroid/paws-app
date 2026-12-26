@@ -8,7 +8,11 @@ import {
 import type { FolderCopies } from "./copies";
 import type { RepositorySource } from "./types";
 
-const PAWS_COMMIT_BOT: CommitBot = { login: "paws", name: "Paws", email: "paws@paws.invalid" };
+export const PAWS_COMMIT_BOT: CommitBot = {
+  login: "paws",
+  name: "Paws",
+  email: "paws@paws.invalid",
+};
 
 const NO_COPY = {
   state: "refused",

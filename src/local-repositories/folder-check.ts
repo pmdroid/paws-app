@@ -59,7 +59,7 @@ export function refused(reason: FolderRefusal): FolderCheck & { usable: false } 
   return { usable: false, reason, message: MESSAGES[reason] };
 }
 
-async function stats(path: string): Promise<Stats | null> {
+export async function stats(path: string): Promise<Stats | null> {
   try {
     return await lstat(path);
   } catch (error) {
@@ -78,7 +78,7 @@ class Refused extends Error {
 /* Security: The kind and size are those of the file that is open. Another file can stand there by
  * now, and one that is no plain file could keep Paws waiting.
  */
-async function plainFile(path: string, limit: number): Promise<Buffer | null> {
+export async function plainFile(path: string, limit: number): Promise<Buffer | null> {
   if (!(await stats(path))) return null;
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {

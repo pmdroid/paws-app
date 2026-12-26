@@ -3,9 +3,11 @@ import { journalCaught } from "../journal";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { validWorkspaceCsrf, type WorkspacePrincipal } from "../workspace";
 import type { LocalRepositories } from "./folders";
-import type { LocalRepository } from "./types";
+import { AcceptLocalChangeSchema, type LocalRepository } from "./types";
 
 export const LOCAL_REPOSITORIES_PATH = "/api/local-repositories";
+
+export const LOCAL_CHANGE_PATH = "/api/work/local-change";
 
 const MAX_BODY = 16 * 1024;
 
@@ -62,5 +64,46 @@ export async function handleLocalRepositoriesRequest(
   } catch (error) {
     journalCaught(error, "local-repositories.register", null);
     return jsonResponse({ error: "Paws couldn't read the folder. Try again." }, 500);
+  }
+}
+
+type ChangeOptions = {
+  folders: Pick<LocalRepositories, "accept" | "change"> | undefined;
+  principal: WorkspacePrincipal | undefined;
+  session?: WorkspaceSession | undefined;
+};
+
+/* Invariant: A refusal is an answer, not an error, so the page can say what stands in the way. */
+export async function handleLocalChangeRequest(
+  request: Request,
+  { folders, principal, session }: ChangeOptions,
+): Promise<Response> {
+  if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
+  const { method } = request;
+  if (method !== "GET" && method !== "POST")
+    return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
+  if (method === "POST" && session !== undefined && !validWorkspaceCsrf(request, session))
+    return jsonResponse({ error: "A valid CSRF token is required." }, 403);
+  if (principal.role !== "admin" || !folders)
+    return jsonResponse({ error: "Only the owner of a local Paws can see this change." }, 403);
+  const { workspaceId, userId } = principal;
+  try {
+    if (method === "GET") {
+      const itemId = new URL(request.url).searchParams.get("item") ?? "";
+      const change = await folders.change(workspaceId, itemId, request.signal);
+      return change
+        ? jsonResponse(change)
+        : jsonResponse({ error: "This work has no change to accept." }, 404);
+    }
+    const body = AcceptLocalChangeSchema.safeParse(
+      await readBoundedJson(request, MAX_BODY).catch(() => null),
+    );
+    if (body.success) return jsonResponse(await folders.accept({ workspaceId, userId }, body.data));
+    if (body.error.issues.every(({ path }) => path[0] === "newBranch"))
+      return jsonResponse({ outcome: "refused", reason: "bad_name" });
+    return jsonResponse({ error: "Send the change and a branch name as JSON." }, 400);
+  } catch (error) {
+    if (!request.signal.aborted) journalCaught(error, "local-repositories.change", null);
+    return jsonResponse({ error: "Paws couldn't finish this. Try again." }, 500);
   }
 }
