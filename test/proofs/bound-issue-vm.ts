@@ -21,7 +21,9 @@ import {
   setItemOwnerSteps,
   enqueueJob,
   ensureLinearSession,
+  advanceLinearSessionGeneration,
   getRunnerSetupHold,
+  getTaskMode,
   getWorkItem,
   getWorkItemRepository,
   listWorkItems,
@@ -367,6 +369,49 @@ export default {
           (await vms("missing-reviewer")).length === 0 &&
           reviewLines().length === 1,
         { reviewerHold, lines: reviewLines() },
+      );
+      await bind("question");
+      await seed(store, (q) =>
+        q.orm
+          .insert(q.t.workItemTask)
+          .values({ itemId: "question", mode: "answer" })
+          .onConflictDoUpdate({ target: q.t.workItemTask.itemId, set: { mode: "answer" } }),
+      );
+      await orchestrator.reconcileExecution();
+      proof.expect(
+        "A question asks for its VM with only the implementer signed in",
+        (await getRunnerSetupHold(store, "question")) === null &&
+          (await vms("question")).length === 1,
+        await getRunnerSetupHold(store, "question"),
+      );
+      await store.transaction((q) =>
+        cancelPendingItemJobsSteps(q, JOB_KIND.start, "question", now()),
+      );
+      await applyWorkItemEvent(store, "question", "dispatched");
+      await advanceLinearSessionGeneration(store, "session-question");
+      const request = "Now make the change you described.";
+      await enqueueJob(store, {
+        queue: JOB_KIND.resume,
+        payload: { itemId: "question", handoff: request },
+        now: now(),
+      });
+      await jobs.tick([JOB_KIND.resume]);
+      const codeHold = await getRunnerSetupHold(store, "question");
+      proof.expect(
+        "A question that becomes code work waits for the reviewer and keeps the request",
+        (await getTaskMode(store, "question")) === "code" &&
+          codeHold?.reason === "no-agent-account" &&
+          codeHold.agent === "codex" &&
+          (await getWorkItem(store, "question"))?.state === "queued" &&
+          (await listJobs(store)).some(({ status, payload }) => {
+            const { itemId, handoff } = payload as { itemId?: string; handoff?: string };
+            return itemId === "question" && status === "pending" && handoff === request;
+          }),
+        { codeHold, item: await getWorkItem(store, "question"), jobs: await listJobs(store) },
+      );
+      await applyWorkItemEvent(store, "question", "cancel");
+      await store.transaction((q) =>
+        cancelPendingItemJobsSteps(q, JOB_KIND.resume, "question", now()),
       );
       await jobs.tick([JOB_KIND.runnerSetupCheck]);
       const reviewer = await account("codex");

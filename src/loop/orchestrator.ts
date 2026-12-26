@@ -940,6 +940,7 @@ import {
   type RunnerWaitState,
 } from "./runner-waits";
 import {
+  heldForCodeAccounts,
   itemRunnersSteps,
   ownerHasRunnerSteps,
   placeAndReportIssueVmSteps,
@@ -3929,10 +3930,14 @@ export class Orchestrator {
     }
   }
 
-  private async holdForRunnerSetup(item: WorkItemRecord, need: RunnerSetupNeed): Promise<boolean> {
+  private async holdForRunnerSetup(
+    item: WorkItemRecord,
+    need: RunnerSetupNeed,
+    handoff?: string,
+  ): Promise<boolean> {
     const now = this.now();
     const held = await this.store.transaction((q) =>
-      this.holdForRunnerSetupSteps(q, item, need, now),
+      this.holdForRunnerSetupSteps(q, item, need, now, handoff),
     );
     if (held) emitJobReady(this.store);
     return held;
@@ -3995,6 +4000,7 @@ export class Orchestrator {
     item: WorkItemRecord,
     need: RunnerSetupNeed,
     now: number,
+    handoff = "Retry runner setup.",
   ): Steps<boolean> {
     const current = yield* getWorkItemSteps(q, item.id);
     if (
@@ -4008,7 +4014,7 @@ export class Orchestrator {
       if (run && (run.status === "active" || run.status === "provisioning"))
         yield* markRunSteps(q, run.id, "lost", now);
     }
-    yield* restartSteps(q, current, { reason: "follow_up", body: "Retry runner setup.", now });
+    yield* restartSteps(q, current, { reason: "follow_up", body: handoff, now });
     yield* this.recordRunnerSetupHoldSteps(q, current, need, now, current.currentRunId);
     return true;
   }
@@ -4561,6 +4567,12 @@ export class Orchestrator {
           await this.runResponse(item, { mode }, handoff, freshRun(item));
           return;
         }
+        if (
+          issueVm &&
+          isResponseTaskMode(taskMode) &&
+          (await heldForCodeAccounts(this.issueVmPlacementState(), item, handoff))
+        )
+          return;
       }
       if (item.state === "queued") {
         const repository = await this.repositoryBeforeSelection(item);
@@ -12334,6 +12346,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     itemIds: readonly string[],
     config: ReturnType<typeof loadSettings>,
     missingAccounts: ReadonlyMap<string, MissingAgentAccount>,
+    handoff?: string,
   ): Promise<void> {
     const now = this.now();
     for (const id of itemIds) {
@@ -12348,7 +12361,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         continue;
       }
       if (missing && item.state === "running") {
-        await this.holdForRunnerSetup(item, missing);
+        await this.holdForRunnerSetup(item, missing, handoff);
         continue;
       }
       if (item.state !== "queued") continue;
@@ -17022,7 +17035,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       now: () => this.now(),
       admissionProfilesSteps: (q, item, config) => this.admissionProfilesSteps(q, item, config),
       readRepositoryAdmission: (item) => this.readRepositoryAdmission(item),
-      noteRunnerSetup: (itemIds, config, missing) => this.noteRunnerSetup(itemIds, config, missing),
+      noteRunnerSetup: (itemIds, config, missing, handoff) =>
+        this.noteRunnerSetup(itemIds, config, missing, handoff),
     };
   }
 
