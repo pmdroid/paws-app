@@ -1,25 +1,30 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { hootItemState, reserveHootWrite, type Db } from "../db";
+import { openSecret } from "../credentials";
+import {
+  hootItemState,
+  wasHootIssue,
+  takeHootSignInsSteps,
+  readSetting,
+  claimSettingSteps,
+  deleteSettingSteps,
+  type Db,
+} from "../db";
 import {
   linearIssueLink,
   isHootIssueIdentifier,
-  HootLinearReconnect,
-  hootUserIssueId,
   type HootIssueActor,
-  type HootIssueScope,
-  type HootIssueTracker,
+  type LinearProjectScope,
+  type LinearProjectIssues,
 } from "../linear";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { createRateLimiter } from "../workspace";
 import {
   createHootLinks,
-  LINEAR_CALLBACK,
   LINK_APPROVE,
   LINK_EXCHANGE,
   LINK_REVOKE,
   LINK_START,
   type HootConfig,
-  type HootCreates,
 } from "./hoot-links";
 import { createHootWork, HOOT_WORK_PATH, hootWorkId, hootWorkInput } from "./hoot-work";
 
@@ -30,8 +35,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hex = /^[0-9a-f]{64}$/;
 const fail = (status: number, error: string) => jsonResponse({ error }, status);
 const unavailable = () => fail(503, "Paws could not verify or complete the request.");
-const browserPath = (path: string) =>
-  path === LINEAR_CALLBACK || path.startsWith(`${LINK_APPROVE}/`);
+const browserPath = (path: string) => path.startsWith(`${LINK_APPROVE}/`);
 const servicePath = (path: string) =>
   path === LINK_START || path === LINK_EXCHANGE || path === LINK_REVOKE;
 
@@ -53,7 +57,6 @@ function httpsUrl(value: string | undefined, path: string) {
 
 const workspaceIdPattern = /^[A-Za-z0-9_-]{1,64}$/;
 
-/* Invariant: Read the Hoot setup. With the Linear organization, team, project and client ID set, Hoot files Linear issues as before, or starts Paws work when `PAWS_HOOT_CREATES` is `paws_work`. With none of them set, Hoot starts Paws work in the one workspace `PAWS_HOOT_WORKSPACE_ID` names. */
 export function loadHootIntegration(env: Record<string, string | undefined>): HootConfig | null {
   const {
     PAWS_HOOT_TOKEN_SHA256,
@@ -79,7 +82,7 @@ export function loadHootIntegration(env: Record<string, string | undefined>): Ho
   const callback = httpsUrl(PAWS_HOOT_CALLBACK_URL, "/auth/paws/callback");
   const origin = httpsUrl(env.PAWS_PUBLIC_URL, "/")?.origin;
   if (creates !== undefined && creates !== "linear_issue" && creates !== "paws_work")
-    throw new Error("PAWS_HOOT_CREATES must be linear_issue or paws_work.");
+    throw new Error("Set PAWS_HOOT_CREATES to paws_work.");
   if (!organizationId && !teamId && !projectId && !clientId) {
     if (
       !PAWS_HOOT_TOKEN_SHA256 ||
@@ -91,7 +94,7 @@ export function loadHootIntegration(env: Record<string, string | undefined>): Ho
       !origin
     )
       throw new Error(
-        "Configure the Hoot verifier, Paws workspace ID, and exact HTTPS callback/origin together. Hoot files Linear issues only with the Linear values set.",
+        "Configure the Hoot verifier, Paws workspace ID, and exact HTTPS callback/origin together.",
       );
     return {
       digest: Buffer.from(PAWS_HOOT_TOKEN_SHA256, "hex"),
@@ -127,13 +130,13 @@ export function loadHootIntegration(env: Record<string, string | undefined>): Ho
     digest: Buffer.from(PAWS_HOOT_TOKEN_SHA256, "hex"),
     linear: { scope: { organizationId, teamId, projectId }, clientId },
     workspaceId: null,
-    creates: (creates ?? "linear_issue") as HootCreates,
+    creates: creates === "paws_work" ? creates : null,
     callback: callback.href,
     origin,
   };
 }
 
-/* Invariant: The verifier of the service bearer. With Linear set it binds the Linear scope as before, so choosing what Hoot creates keeps the same bearer. With no Linear values it binds the workspace. */
+// Security: Old service bearers bind these exact fields. Dropping one would widen their scope.
 function scopedTokenDigest(config: HootConfig, token: string) {
   const fields = config.linear
     ? [
@@ -149,51 +152,78 @@ function scopedTokenDigest(config: HootConfig, token: string) {
   return createHash("sha256").update(fields.join("\0")).digest();
 }
 
-function createInput(raw: unknown) {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  const value = raw as Record<string, unknown>;
-  const { request_id, title, description } = value;
-  if (
-    Object.keys(value).length !== 3 ||
-    typeof request_id !== "string" ||
-    !hex.test(request_id) ||
-    typeof title !== "string" ||
-    title.length > 256 ||
-    !title.trim() ||
-    /\p{Cc}/u.test(title) ||
-    typeof description !== "string" ||
-    description.length > 20_000 ||
-    !description.trim() ||
-    /[^\P{Cc}\n\r\t]/u.test(description)
-  )
-    return null;
-  return { requestId: request_id, title: title.trim(), description: description.trim() };
+const hootDisabled =
+  "Hoot no longer files Linear issues. Set PAWS_HOOT_CREATES=paws_work and restart Paws.";
+
+const revokeWarning = "integration.hoot.revokeFailed";
+
+export async function retireHootSignIns(store: Db, secretsDir: string, send = fetch) {
+  const { saved, claimed } = await store.transaction(function* (q) {
+    const signIns = yield* takeHootSignInsSteps(q);
+    // Why: If startup stops after local deletion, the next process must still report unconfirmed revocations.
+    const pending =
+      signIns.length > 0 && (yield* claimSettingSteps(q, revokeWarning, "true", Date.now()));
+    return { saved: signIns, claimed: pending };
+  });
+  if (!saved.length) return;
+  async function revoke(token: string, hint: string) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await send("https://api.linear.app/oauth/revoke", {
+        method: "POST",
+        redirect: "error",
+        body: new URLSearchParams({ token, token_type_hint: hint }),
+        signal: AbortSignal.timeout(2000),
+      }).catch(() => null);
+      void result?.body?.cancel().catch(() => undefined);
+      if (result?.ok) return true;
+    }
+    return false;
+  }
+  async function retire({ lineage, secret }: (typeof saved)[number]) {
+    try {
+      const { accessToken, refreshToken } = JSON.parse(
+        openSecret(secretsDir, `integration:hoot:${lineage}`, secret),
+      );
+      const refreshed = !refreshToken || (await revoke(refreshToken, "refresh_token"));
+      return (await revoke(accessToken, "access_token")) && refreshed;
+    } catch {
+      return false;
+    }
+  }
+  let ok = true;
+  for (let i = 0; i < saved.length; i += 4) {
+    if (!(await Promise.all(saved.slice(i, i + 4).map(retire))).every(Boolean)) ok = false;
+  }
+  if (claimed && ok) await store.transaction((q) => deleteSettingSteps(q, revokeWarning));
+}
+
+export async function hootChecks(store: Db, config: HootConfig | null) {
+  const rows = [];
+  if (config?.creates === null) rows.push({ name: "Hoot", ok: false, detail: hootDisabled });
+  if (await readSetting(store, revokeWarning))
+    rows.push({
+      name: "Hoot sign-ins",
+      ok: false,
+      detail:
+        "Paws deleted saved Hoot tokens but could not confirm every revocation. Remove Hoot from authorized apps in Linear.",
+    });
+  return rows;
 }
 
 export function createHootIntegration(options: {
   config: HootConfig;
-  tracker: HootIssueTracker | null;
+  tracker: LinearProjectIssues | null;
   store: Db;
-  secretsDir: string;
   enabled: () => Promise<boolean>;
   member: (
-    scope: HootIssueScope,
+    scope: LinearProjectScope,
     principal: { workspaceId: string; userId: string },
     signal: AbortSignal,
   ) => Promise<HootIssueActor | null>;
-  linear?: Parameters<typeof createHootLinks>[0]["linear"];
 }) {
   const { config, tracker, store } = options;
   const scope = config.linear?.scope ?? null;
-  const filesIssues = config.creates === "linear_issue";
-  const links = createHootLinks({
-    config,
-    store,
-    secretsDir: options.secretsDir,
-    member: options.member,
-    destination: async (destination, signal) => tracker?.destination(destination, signal) ?? null,
-    ...(options.linear ? { linear: options.linear } : {}),
-  });
+  const links = createHootLinks({ config, store, member: options.member });
   const work = createHootWork({
     store,
     origin: config.origin,
@@ -202,8 +232,8 @@ export function createHootIntegration(options: {
   const writes = createRateLimiter({ name: "hoot.issue.write", limit: 12, windowMs: 60_000 });
   const budgetKey = scope?.organizationId ?? `workspace:${config.workspaceId}`;
   let active = 0;
-  async function respond(row: Awaited<ReturnType<HootIssueTracker["status"]>>) {
-    if (row === null || scope === null)
+  async function respond(row: Awaited<ReturnType<LinearProjectIssues["status"]>>) {
+    if (row === null || scope === null || !(await wasHootIssue(store, row.id)))
       return fail(404, "Issue not found in the approved project.");
     if (!isHootIssueIdentifier(row.identifier) || !uuid.test(row.id)) return unavailable();
     const current = await hootItemState(store, { ...scope, id: row.id });
@@ -251,7 +281,14 @@ export function createHootIntegration(options: {
         return fail(401, "A Paws integration credential is required.");
       if (location.search) return fail(400, "Query parameters are not supported.");
     }
-    if ((filesIssues && tracker === null) || active >= 8) return unavailable();
+    if (path === HOOT_ISSUES_PATH && request.method === "POST")
+      return fail(409, "Hoot no longer files Linear issues. Use the work route.");
+    const key = path.startsWith(`${HOOT_ISSUES_PATH}/`)
+      ? path.slice(HOOT_ISSUES_PATH.length + 1)
+      : "";
+    const statusRead = request.method === "GET" && isHootIssueIdentifier(key);
+    if (!config.creates && !statusRead) return fail(409, hootDisabled);
+    if (active >= 8) return unavailable();
     active++;
     try {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
@@ -262,23 +299,14 @@ export function createHootIntegration(options: {
         if (request.method !== "GET") return fail(405, "Method not allowed.");
         const grant = await links.current(request, signal);
         if (!grant) return fail(401, "A linked Paws account is required.");
-        if (filesIssues) {
-          if (!grant.token) return fail(401, "Reconnect your Linear account.");
-          await links.linear!.verify(grant.token, scope!, grant.actor as HootIssueActor, signal);
-        }
         return (await grant.isCurrent())
           ? jsonResponse({ valid: true })
-          : fail(401, filesIssues ? "Reconnect your Linear account." : "Link Hoot to Paws again.");
+          : fail(401, "Link Hoot to Paws again.");
       }
       if (path === HOOT_CONNECTION_PATH && request.method === "GET") {
-        if (!filesIssues) return jsonResponse({ ok: true, creates: config.creates });
-        return (await tracker!.destination(scope!, signal))
-          ? jsonResponse({ ok: true, creates: config.creates })
-          : unavailable();
+        return jsonResponse({ ok: true, creates: config.creates });
       }
       if (path === HOOT_WORK_PATH && request.method === "POST") {
-        if (filesIssues)
-          return fail(409, "This Paws files Linear issues for Hoot. Use the issues route.");
         const linked = await links.current(request, signal);
         if (!linked) return fail(401, "A linked Paws account is required.");
         const raw = await readBoundedJson(request, 64 * 1024, 5_000).catch(() => null);
@@ -293,37 +321,6 @@ export function createHootIntegration(options: {
         if (!(await linked.isCurrent())) return fail(401, "Link Hoot to Paws again.");
         return await work.start(linked.actor, input);
       }
-      if (path === HOOT_ISSUES_PATH && request.method === "POST") {
-        if (!filesIssues)
-          return fail(409, "This Paws starts Paws work for Hoot. Use the work route.");
-        const linked = await links.current(request, signal);
-        if (!linked) return fail(401, "A linked Paws account is required.");
-        if (!linked.token) return fail(401, "Reconnect your Linear account.");
-        const raw = await readBoundedJson(request, 64 * 1024, 5_000).catch(() => null);
-        const input = createInput(raw);
-        if (!input) return fail(400, "Send request_id, title and description as JSON.");
-        const limited = overBudget();
-        if (limited) return limited;
-        const actor = linked.actor as HootIssueActor;
-        const digest = (value: unknown) =>
-          createHash("sha256").update(JSON.stringify(value)).digest("hex");
-        const key = hootUserIssueId(scope!, actor, input.requestId);
-        if (!(await reserveHootWrite(store, key, digest([input.title, input.description]))))
-          return fail(409, "That request_id was already used for different work.");
-        const delegate = await tracker!.destination(scope!, signal);
-        if (!delegate) return unavailable();
-        const issueId = await links.linear!.create(
-          linked.token,
-          scope!,
-          actor,
-          delegate,
-          input,
-          signal,
-          linked.isCurrent,
-        );
-        const accepted = await tracker!.status(scope!, issueId, signal);
-        return accepted ? await respond(accepted) : unavailable();
-      }
       const workId = path.startsWith(`${HOOT_WORK_PATH}/`)
         ? path.slice(HOOT_WORK_PATH.length + 1)
         : "";
@@ -331,13 +328,9 @@ export function createHootIntegration(options: {
         return request.method === "GET"
           ? await work.status(workId)
           : fail(405, "Method not allowed.");
-      const key = path.startsWith(`${HOOT_ISSUES_PATH}/`)
-        ? path.slice(HOOT_ISSUES_PATH.length + 1)
-        : "";
-      if (request.method === "GET" && isHootIssueIdentifier(key)) {
-        if (!filesIssues || tracker === null)
-          return fail(404, "Issue not found in the approved project.");
-        return await respond(await tracker.status(scope!, key, signal));
+      if (statusRead) {
+        if (!scope || !tracker) return fail(404, "Issue not found in the approved project.");
+        return await respond(await tracker.status(scope, key, signal));
       }
       if (
         path === HOOT_CONNECTION_PATH ||
@@ -347,11 +340,7 @@ export function createHootIntegration(options: {
       )
         return fail(405, "Method not allowed.");
       return fail(404, "Not found.");
-    } catch (error) {
-      if (error instanceof HootLinearReconnect) {
-        await links.invalidate(request).catch(() => false);
-        return fail(401, "Reconnect your Linear account.");
-      }
+    } catch {
       // Security: Do not expose provider response text or user credentials.
       return unavailable();
     } finally {

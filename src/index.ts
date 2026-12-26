@@ -355,7 +355,7 @@ import {
   type TrackerAdapter,
   webhookIssue,
   LinearIntakeRefusedError,
-  type HootIssueScope,
+  type LinearProjectScope,
   type LinearRunning,
 } from "./linear";
 import {
@@ -475,6 +475,8 @@ import {
 import { releaseVersionFromPath } from "./runner-protocol";
 import {
   createHootIntegration,
+  hootChecks,
+  retireHootSignIns,
   createIssueVmDebug,
   loadHootIntegration,
   parseIssueVmDebugScope,
@@ -2363,7 +2365,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       );
     });
   const verifyDelegatingMember = async (
-    scope: HootIssueScope,
+    scope: LinearProjectScope,
     principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
     signal: AbortSignal,
   ) => {
@@ -2463,6 +2465,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     async (id) => (await forWorkspace(id).current()).values["issue-provider:github-issues"],
   );
   linearSourcePlugin = linearSource;
+  if (components.web) await retireHootSignIns(store, paths.secretsDir);
   let server: TlsServer;
   try {
     server = startServer({
@@ -2470,11 +2473,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(intakeWebhooks ? { issueIntake: intakeWebhooks } : {}),
       ...(issueSources ? { issueSources } : {}),
       healthOnly: !components.web,
-      ...(issueVmDebugScope && linearConnection
+      ...(issueVmDebugScope && linearConnection && linearSource
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              tracker: linearConnection.hootIssues,
+              tracker: {
+                async status(scope, identifier, signal) {
+                  const install = linearSource?.install(issueVmDebugScope.workspaceId);
+                  if (!install || !(await install.connection()).connected) return null;
+                  return install.projectIssues.status(scope, identifier, signal);
+                },
+              },
               store,
               member: verifyDelegatingMember,
             }),
@@ -2486,7 +2495,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               config: hootConfig,
               tracker: linearConnection?.hootIssues ?? null,
               store,
-              secretsDir: paths.secretsDir,
               enabled: async () =>
                 hootConfig.linear === null ||
                 (!!workspace && !linearReconnect && !(await linearRevoked())),
@@ -2544,6 +2552,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             detail,
           })),
           ...linearAdoptionChecks(linearAdoption),
+          ...(await hootChecks(store, hootConfig)),
           ...movedChecks,
         ];
         return realProbe(envSource, store, githubGitReader).then(

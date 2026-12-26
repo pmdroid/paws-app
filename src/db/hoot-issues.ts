@@ -40,23 +40,23 @@ export function* takeHootStateSteps<T>(q: Q, kind: HootStateKind, id: string): S
   return row ? (JSON.parse(row.value) as T) : null;
 }
 
-export function* replaceHootGrantSteps(
-  q: Q,
-  id: string,
-  previous: unknown,
-  next: unknown,
-): Steps<boolean> {
+export function* takeHootSignInsSteps(q: Q) {
   const { setting } = q.t;
-  const row = yield* q.one(
+  const rows = yield* q.all(
     q.orm
-      .update(setting)
-      .set({ value: JSON.stringify(next) })
-      .where(
-        and(eq(setting.key, authKey("grant", id)), eq(setting.value, JSON.stringify(previous))),
-      )
-      .returning({ key: setting.key }),
+      .select()
+      .from(setting)
+      .where(or(like(setting.key, authKey("grant", "%")), like(setting.key, authKey("code", "%"))))
+      .for("update"),
   );
-  return row !== undefined;
+  const saved: { lineage: string; secret: string }[] = [];
+  for (const row of rows) {
+    const grant = JSON.parse(row.value) as { lineage: string; secret: string | null };
+    if (grant.secret === null) continue;
+    saved.push({ lineage: grant.lineage, secret: grant.secret });
+    yield* q.exec(q.orm.delete(setting).where(eq(setting.key, row.key)));
+  }
+  return saved;
 }
 
 export function* pruneHootStatesSteps(q: Q, now: number, grantMs: number, pendingMs: number) {
@@ -77,9 +77,13 @@ export function* pruneHootStatesSteps(q: Q, now: number, grantMs: number, pendin
 
 const hootWriteKey = (issueId: string) => `integration.hoot.write:${issueId}`;
 
-/* Invariant: Reserve the deterministic Linear issue ID before the write. This is also the
- * permanent review-only provenance, so never prune it with connection grants.
- */
+// Invariant: Reservations also mark earlier Linear issues as review-only. Never prune them with connection grants.
+export function wasHootIssue(store: Db, id: string) {
+  return store.run(function* (q) {
+    return (yield* readSettingSteps(q, hootWriteKey(id))) !== null;
+  });
+}
+
 export function reserveHootWrite(store: Db, id: string, digest: string) {
   const key = hootWriteKey(id);
   return store.transaction(function* (q) {

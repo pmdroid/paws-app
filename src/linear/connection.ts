@@ -4,7 +4,7 @@ import type { LinearLedger } from "./budget";
 import { createFindingIssueAdapter, type FindingIssueAdapter } from "./finding-group-issues";
 import { createLinearFindingIssueMethods } from "./finding-issues";
 import { callerClient, createLinearClient, defaultCallerClient } from "./graphql";
-import { createHootIssueTracker } from "./hoot-issues";
+import { createLinearProjectIssues } from "./hoot-issues";
 import { createLinearMembershipReads, type LinearMembershipReads } from "./membership";
 import {
   createLinearAuth,
@@ -18,7 +18,7 @@ import {
 export type LinearConnection = {
   memberships: LinearMembershipReads;
   access: LinearAccessReads;
-  hootIssues: ReturnType<typeof createHootIssueTracker>;
+  hootIssues: ReturnType<typeof createLinearProjectIssues>;
   findingIssues: FindingIssueAdapter;
   fileFindingIssue: ReturnType<typeof createLinearFindingIssueMethods>["fileFindingIssue"];
 };
@@ -61,7 +61,7 @@ export async function openLinearConnection(options: {
       callerClient(client, "task-access"),
       read ? async () => (await read()).clientId : settings.clientId,
     ),
-    hootIssues: createHootIssueTracker(defaultCallerClient(client, "hoot")),
+    hootIssues: createLinearProjectIssues(defaultCallerClient(client, "hoot")),
     findingIssues: createFindingIssueAdapter(defaultCallerClient(client, "finding-groups")),
     fileFindingIssue: createLinearFindingIssueMethods(defaultCallerClient(client, "finding-issue"))
       .fileFindingIssue,

@@ -9,8 +9,8 @@ import {
 import {
   linearIssueLink,
   isLinearTestIdentifier,
-  type createHootIssueTracker,
-  type HootIssueScope,
+  type LinearProjectIssues,
+  type LinearProjectScope,
 } from "../linear";
 import { json, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
@@ -18,7 +18,7 @@ import { itemIssueVmStatusSteps } from "../issue-vm";
 
 export const ISSUE_VM_DEBUG_PATH = "/api/settings/issue-vm/debug";
 
-type DebugScope = HootIssueScope & { workspaceId: string };
+type DebugScope = LinearProjectScope & { workspaceId: string };
 const SCOPE_KEYS = ["workspaceId", "organizationId", "teamId", "projectId"] as const;
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -50,7 +50,6 @@ export function parseIssueVmDebugScope(raw: string | undefined): DebugScope | nu
   return { workspaceId, organizationId, teamId, projectId };
 }
 
-type Tracker = Pick<ReturnType<typeof createHootIssueTracker>, "status">;
 type MemberCheck = (
   scope: DebugScope,
   principal: WorkspacePrincipal,
@@ -60,7 +59,7 @@ type Access = { principal: WorkspacePrincipal; origin: string; csrfToken: string
 
 export function createIssueVmDebug(options: {
   scope: DebugScope;
-  tracker: Tracker;
+  tracker: LinearProjectIssues;
   store: Db;
   member: MemberCheck;
 }) {
