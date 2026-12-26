@@ -235,3 +235,32 @@ test("recent results follow the requester, current state, visibility and latest 
     await close();
   }
 });
+
+test("a starter losing access to a private origin stops seeing its follow-up questions", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await workspace(db);
+    const parent = await item(db, "parent", "user-1", "private");
+    const child = await item(db, "child", "user-2", null);
+    await seed(db, (q) =>
+      q.orm
+        .insert(q.t.itemFiledIssue)
+        .values({
+          itemId: parent.itemId,
+          sourceKind: "item",
+          sourceRef: child.itemId,
+          identifier: "child",
+          title: "Private step",
+          started: true,
+          filedAt: NOW,
+        }),
+    );
+    await db.transaction((q) =>
+      askSteps(q, child, "agent", "Which colour?", { options: ["Red", "Blue"], now: NOW + 1 }),
+    );
+    expect((await list(db, "user-2", ["private", "item:child"])).body?.items).toHaveLength(1);
+    expect((await list(db, "user-2", ["unrelated"])).body?.items).toEqual([]);
+  } finally {
+    await close();
+  }
+});
