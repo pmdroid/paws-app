@@ -230,6 +230,17 @@ test("a team without Triage keeps a prior Linear issue and its link", async () =
   });
   expect(tracker.findingIssueRequests).toEqual([]);
   expect(await stored()).toHaveLength(1);
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.reviewFindingIssue)
+        .set({ itemId: null })
+        .where(eq(q.t.reviewFindingIssue.key, key)),
+    ),
+  );
+  const hidden = (await post(fileOld()))!;
+  expect(hidden.status).toBe(409);
+  expect(await hidden.text()).not.toContain("FAKE-1");
 });
 
 test("another visible review can reuse the link, but a member outside the original team cannot", async () => {

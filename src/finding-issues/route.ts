@@ -176,6 +176,7 @@ function* keepFindingSteps(
   yield* claimReviewFindingIssueSteps(q, claim);
   // Security: A finding key can recur in another team's review of the same repository.
   const stored = yield* getReviewFindingIssueSteps(q, kept.key);
+  if (stored && !stored.itemId) throw new NotKept("That finding is no longer available.");
   for (const id of new Set([item.id, stored?.itemId ?? item.id])) {
     const source = yield* getWorkItemSteps(q, id);
     const client = source?.sessionKey

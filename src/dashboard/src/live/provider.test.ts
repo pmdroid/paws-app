@@ -1671,6 +1671,9 @@ describe("live status provider", () => {
       pawsHome,
     });
     expect(JSON.stringify(await provider.issues())).not.toContain("token leaks");
+    const scoped = createLiveStatusProvider(db, { pawsHome, sessionIds: ["ses_11"] });
+    const detail = (await scoped.issue("ENG-11"))!;
+    expect(detail.verdicts[0]!.reviews![0]!.rounds[1]!.findings[1]!.filed).toBeUndefined();
     const [review] = (await provider.issue("ENG-11"))!.verdicts[0]!.reviews!;
     expect(review!.id).toBe("independent-review");
     const mark = (finding: {
