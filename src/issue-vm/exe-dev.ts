@@ -3,6 +3,7 @@ import { journal } from "../journal";
 import type { VmLifecycleReporter, VmRunnerBootstrap } from "../plugins";
 import {
   isProvisioningError,
+  enableIssueSwap,
   ProvisioningError,
   type ExeDevVmSize,
   type BootstrapClock,
@@ -176,7 +177,10 @@ export function createExeDevIssueVms({
       await exec(name, ISSUE_VM_SLEEP_CHECK, 60_000, "checking runner sign-in before pause");
       await adapter.sleep(name, reporter);
     },
-    wake: (name, reporter) => adapter.wake(name, reporter),
+    async wake(name, reporter) {
+      await adapter.wake(name, reporter);
+      await enableIssueSwap(name, (command) => adapter.exec(name, command, { timeoutMs: 10000 }));
+    },
     remove: (name, reporter) => adapter.delete(name, reporter),
   };
 }
