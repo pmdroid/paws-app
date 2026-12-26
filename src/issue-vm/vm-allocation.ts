@@ -115,6 +115,10 @@ export async function reserveIssueVmAllocation(
       return { ok: false, reason: "already_reserved" };
     if (input.settingsCurrent && !(yield* input.settingsCurrent(q)))
       return { ok: false, reason: "settings_changed" };
+    // Invariant: A later reservation may have obtained the budget lock first.
+    const open = yield* openVmAllocationsSteps(q, undefined, vm.workspaceId);
+    if (open.some((row) => row.startedAt > input.now))
+      return { ok: false, reason: "monthly_limit" };
     const spend = yield* issueVmSpendSteps(q, { workspaceId: vm.workspaceId, at: input.now });
     if (spend.spentUsd === null) return { ok: false, reason: "monthly_limit" };
     const remaining =

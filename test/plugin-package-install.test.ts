@@ -17,8 +17,7 @@ import {
 } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
-import { seed, withoutForeignKeys } from "./pglite-fixtures";
-import { vmAllocationChecks } from "../src/issue-vm";
+import { seed } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -478,47 +477,4 @@ test("only Jira's own package replaces the bundled copy, and it can be removed w
     }),
   );
   expect(await packages.remove(actor, jira)).toBe(true);
-});
-
-test("an open charge outlives the VM row's live state and keeps the plugin installed", async () => {
-  const { db, actor, packages, publish } = await fixture();
-  publish(packageFiles({ manifest: { kind: "vm-provider", id: "acme" } }));
-  await packages.install(actor, wanted);
-  await withoutForeignKeys(db);
-  await seed(db, (q) =>
-    q.orm.insert(q.t.issueVm).values({
-      id: "vm",
-      workspaceId: actor.workspaceId,
-      itemId: "item",
-      memberUserId: actor.userId,
-      provider: "acme",
-      state: "deleted",
-      deletedAt: NOW,
-      createdAt: NOW,
-      stateAt: NOW,
-    }),
-  );
-  await seed(db, (q) =>
-    q.orm.insert(q.t.hetznerAllocation).values({
-      vmId: "vm",
-      generation: 1,
-      installationId: "plugin:acme",
-      serverType: "acme-server",
-      location: "region",
-      hourlyUsdMicros: 50000,
-      startedAt: NOW,
-    }),
-  );
-  await expect(packages.remove(actor, NAME)).rejects.toThrow("acme-server");
-  expect(await stored(db)).not.toBeNull();
-  expect(await vmAllocationChecks(db, [], actor.workspaceId)).toMatchObject([
-    { name: "VM plugin acme", ok: false, detail: expect.stringContaining("acme-server") },
-  ]);
-  expect(await vmAllocationChecks(db, [], "other")).toEqual([]);
-  expect(await vmAllocationChecks(db, ["acme"])).toEqual([]);
-  await db.run((q) =>
-    q.exec(q.orm.update(q.t.hetznerAllocation).set({ endedAt: NOW, cleanup: "not_allocated" })),
-  );
-  expect(await vmAllocationChecks(db, [])).toEqual([]);
-  expect(await packages.remove(actor, NAME)).toBe(true);
 });

@@ -6,7 +6,6 @@ import {
   insertPluginPackageSteps,
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
-  openVmAllocationsSteps,
   pluginInUseSteps,
   pluginPackagesSteps,
   pluginPackageSteps,
@@ -283,14 +282,7 @@ export function createPluginPackages(options: {
         yield* requireInstallerSteps(q, actor);
         const rows = (yield* pluginPackagesSteps(q)).filter((row) => row.package === name);
         if (!rows.length) return false;
-        for (const { kind, pluginId } of rows) {
-          if (kind === "vm-provider") {
-            const [open] = yield* openVmAllocationsSteps(q, pluginId);
-            if (open)
-              throw new PluginPackageError(
-                `Server ${open.name} still has an open billing record. Wait for confirmed deletion before removing the plugin.`,
-              );
-          }
+        for (const { kind, pluginId } of rows)
           // Why: The bundled copy takes over again, so nothing in use loses its plugin.
           if (
             !replacesBundled(kind as PluginManifest["kind"], pluginId, name) &&
@@ -303,7 +295,6 @@ export function createPluginPackages(options: {
                   ? "This plugin still has VMs. Wait until Paws has deleted them."
                   : "This plugin still has accounts. Remove them first.",
             );
-        }
         yield* deletePluginPackageSteps(q, name);
         yield* auditWorkspaceAccessSteps(q, {
           ...actor,

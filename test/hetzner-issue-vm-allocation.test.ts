@@ -142,6 +142,10 @@ test("the next rounded server plus IPv4 hour must fit under the monthly limit", 
     ok: false,
     reason: "monthly_limit",
   });
+  expect(await reserve(db, "other", { installationId: "later", now: DEC - 1 })).toEqual({
+    ok: false,
+    reason: "monthly_limit",
+  });
   expect(await spent(DEC)).toBe(0.015);
 });
 

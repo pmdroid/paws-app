@@ -43,6 +43,7 @@ export function* openVmAllocationsSteps(q: Q, provider?: string, workspaceId?: s
         vmId: v.id,
         name: a.serverType,
         installation: a.installationId,
+        startedAt: a.startedAt,
       })
       .from(a)
       .innerJoin(v, eq(v.id, a.vmId))
