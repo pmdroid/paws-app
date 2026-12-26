@@ -22,13 +22,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-startup",
     "source-wiring",
   ],
-  linear: [
-    "linear-parity",
-    "linear-plugin-*",
-    "linear-session-mirror",
-    "linear-source",
-    "linear-switch",
-  ],
+  linear: ["linear-plugin-*", "linear-session-mirror", "linear-source", "linear-switch"],
   jira: ["issue-source-jira"],
   vm: [
     "hetzner-*",

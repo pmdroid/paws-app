@@ -143,7 +143,7 @@ try {
     const second = page.locator('[data-merge-item="ENG-105"]');
     await expect(first).toHaveAttribute("data-selected", "true");
     await expect(first.locator("[data-merge-step]")).toHaveCount(4);
-    if (width > 900) expect((await second.boundingBox())?.height).toBe(32);
+    if (width > 900) expect((await second.boundingBox())!.height).toBeGreaterThanOrEqual(60);
     await page.keyboard.press("j");
     await expect(second).toHaveAttribute("data-selected", "true");
     await page.keyboard.press("Enter");

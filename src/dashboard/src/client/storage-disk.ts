@@ -1,3 +1,11 @@
+import {
+  contextFacts,
+  contextMeter,
+  contextLink,
+  contextSection,
+  contextTotal,
+  workspaceContext,
+} from "./workspace-context";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { settingsStatus, settingsTable, settingsUsage } from "./settings-markup";
@@ -214,6 +222,23 @@ export function createStorageDisk() {
     if (!root) return;
     const now = Date.now();
     const runners = usage?.runners ?? [];
+    const homeDisk = usage?.live.home;
+    const used = homeDisk ? homeDisk.totalBytes - homeDisk.freeBytes : 0;
+    const summary = homeDisk
+      ? contextTotal(bytes(used), "of " + bytes(homeDisk.totalBytes)) +
+        contextMeter("Main disk", used, homeDisk.totalBytes) +
+        contextFacts([
+          ["Free space", bytes(homeDisk.freeBytes)],
+          ["Runners", runners.length],
+        ])
+      : "";
+    workspaceContext(
+      root,
+      contextSection(
+        "Main disk",
+        summary + contextLink("Browse evidence", { view: "evidence", id: null }),
+      ),
+    );
     renderMarkup(
       root,
       `<div>${settingsSection("Disk use")}${serverRows(now)}${runners.length ? settingsSection("Runners") + runners.map((runner) => runnerRows(runner, now)).join("") : ""}</div>`,

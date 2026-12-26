@@ -8,7 +8,7 @@ const observations: unknown[] = [];
 await probeRunnerTaskAuthority(
   root,
   (name, passed, observed) => observations.push({ name, passed, observed }),
-  true,
+  "inputs",
 );
 writeFileSync(join(root, "observations.json"), JSON.stringify({ observations }, null, 2));
 console.log(JSON.stringify({ root, observations }));

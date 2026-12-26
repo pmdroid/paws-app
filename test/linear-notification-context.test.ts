@@ -10,7 +10,7 @@ import {
 import { createFakeTracker } from "../src/linear";
 import { refreshLinearNotificationContext } from "../src/loop";
 import { intakeDelegatedIssue } from "../src/intake";
-import { tempHome, migratedHome } from "./helpers";
+import { tempHome } from "./helpers";
 import { copyMigratedPglite } from "./pglite";
 
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
@@ -99,37 +99,3 @@ test("child notifications refresh only their installation sessions and retain co
   expect(await getLinearSessionContext(reopened.store, "session")).toBe(original);
   await reopened.close();
 });
-
-test.each(["context", "github-auth"])(
-  "signed %s notification ingress retries failed context reads before deduplicating",
-  async (mode) => {
-    const proc = Bun.spawn(
-      [
-        process.execPath,
-        "test/fixtures/linear-notification-ingress.ts",
-        await migratedHome(),
-        mode,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-    const [output, errors, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    expect(code).toBe(0);
-    expect(errors).not.toContain("Unexpected offline request");
-    const result = JSON.parse(output.trim().split("\n").at(-1)!);
-    if (mode === "github-auth") expect(result.githubReads).toBe(0);
-    expect(result.pending).toBe(0);
-    expect(result.contextReads).toBe(3);
-    expect(result.workflowMutations).toBe(0);
-    expect(result.state).toBe("awaiting_input");
-    expect(result.context).toContain("Original comment");
-    expect(result.context).toContain("Latest user detail");
-    expect(result.context).toContain("thumbsup");
-    expect(result.context).toContain("eyes");
-    expect(result.restoredContext).toBe(result.context);
-  },
-  40_000,
-);

@@ -27,6 +27,7 @@ import {
 } from "./closeout";
 import { tickCloseoutTimes } from "./closeout-activity";
 import { readIssueViewMode, writeIssueViewMode } from "./issue-view-preference";
+import { reviewDecisionClick, holdReviewDecision } from "./review-decision-view";
 import { captureChat, restoreChat, registerChatFilters } from "./chat-view";
 import { toggleTranscriptFilter } from "./transcript-filter";
 import { viewToggle } from "./issue-layout";
@@ -88,7 +89,6 @@ import {
   rememberQuestionAnswerDraft,
   submitQuestionAnswer,
 } from "./question-answer-submit";
-import { questionShortcut } from "./question-shortcuts";
 import {
   discardSessionMessageClick,
   rememberSessionMessageDraft,
@@ -109,7 +109,7 @@ import {
   workspaceName,
   workspaceReader,
 } from "./workspace";
-import { aliasApiPath, parseAliasResponse } from "../aliases";
+import { issueAliasPath, issueAliasTarget } from "./issue-alias";
 
 const RUNNER_PRESENCE_POLL_MS = 60_000;
 
@@ -117,7 +117,6 @@ const shell = mountShell((key) =>
   currentRoute().view === "findings"
     ? (findingsPage.value?.key(key) ?? false)
     : issueShortcut(key) ||
-      questionsShortcut(key) ||
       mergeQueueShortcut(key, paint, () => void reload()) ||
       (runnerPage.value?.shortcut(key) ?? false),
 );
@@ -128,6 +127,18 @@ const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
+function updateRunnerSummary() {
+  const label = document.querySelector("#workspace-summary [data-online]");
+  if (label)
+    label.textContent = overviewRunners
+      ? `${overviewRunners.online} of ${overviewRunners.total} online`
+      : "View runner status";
+}
+const wideIssue = matchMedia("(min-width: 1051px)");
+function railDefault() {
+  return wideIssue.matches;
+}
+
 function refreshOverview() {
   if (workspaceReady && currentRoute().view === "overview" && page.overview) paint();
 }
@@ -140,15 +151,16 @@ const newWork = createNewWork(
     else refreshOverview();
   },
 );
-const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
+const findingsPage = lazyPage(async () => (await import("./findings")).createFindings(newWork));
 const needsInput = createNeedsInput((list) => {
   shell.setCounts({ issues: list?.count ?? 0 });
-  if (currentRoute().view === "questions" || currentRoute().view === "issues") paint();
+  if (currentRoute().view === "issues") paint();
 });
 let overviewRunners: RunnerPresence | null = null;
 const runnerPresence = createRunnerPresence((presence) => {
   overviewRunners = presence;
   shell.setRunners(presence);
+  updateRunnerSummary();
   refreshOverview();
 });
 livePoll(() => {
@@ -193,12 +205,14 @@ let shownSearch = router.state.location.search;
 const selectedIssueIds = new Set<string>();
 const bulkArchive = createBulkArchive({ selected: selectedIssueIds, reload: () => refresh() });
 let currentIssueId: string | undefined;
-let questionCursor: string | null = null;
 let temporaryIssueView: { issue: string; mode: "simple" | "detailed" } | null = null;
 let fullTranscriptIssue: string | null = null;
 let showAllDone = false;
 
 registerChatFilters(paint);
+wideIssue.addEventListener("change", () => {
+  if (openIssue(currentRoute())) paint();
+});
 document.addEventListener("click", onClick);
 document.addEventListener(
   "toggle",
@@ -245,7 +259,6 @@ router.subscribe((state) => {
   }
   selectedIssueIds.clear();
   currentIssueId = undefined;
-  questionCursor = null;
   fullTranscriptIssue = null;
   showAllDone = false;
   shownPath = state.location.pathname;
@@ -294,13 +307,15 @@ async function boot(): Promise<void> {
   }
   booted = true;
   phase = "loading";
-  paint();
   void runnerPresence.refresh();
+  if (followIssueRedirect()) return;
+  paint();
   await reload();
 }
 
 function routeChanged(): void {
   loader.navigate();
+  if (workspaceReady && followIssueRedirect()) return;
   const route = currentRoute();
   const resource = routeResource(route);
   const shown =
@@ -314,17 +329,12 @@ function routeChanged(): void {
             ? page.overview !== null
             : resource === "mergeQueue"
               ? page.mergeQueue !== null
-              : resource === "questions"
-                ? page.questions !== null
-                : resource === "question"
-                  ? page.question?.question.id === openQuestion(route) ||
-                    page.missingQuestion === openQuestion(route)
-                  : resource === "evidenceGallery"
-                    ? page.evidenceList !== null
-                    : resource === "evidence"
-                      ? page.evidence?.evidence.id === openEvidence(route) ||
-                        page.missingEvidence === openEvidence(route)
-                      : true;
+              : resource === "evidenceGallery"
+                ? page.evidenceList !== null
+                : resource === "evidence"
+                  ? page.evidence?.evidence.id === openEvidence(route) ||
+                    page.missingEvidence === openEvidence(route)
+                  : true;
   phase = shown ? "ready" : "loading";
   error = null;
   paint();
@@ -360,10 +370,6 @@ async function refresh(): Promise<boolean> {
   paint();
   schedule();
   return loaded === "applied";
-}
-
-function openQuestion(route: Route): string | null {
-  return route.view === "questions" ? route.id : null;
 }
 
 function openEvidence(route: Route): string | null {
@@ -414,23 +420,26 @@ async function followAlias(route: Extract<Route, { view: "alias" }>): Promise<vo
   const reader = workspaceReader();
   const stale = () => router.state.location.pathname !== shown || workspaceReader() !== reader;
   try {
-    const response = await fetch(aliasApiPath(route.kind, route.id), {
+    const response = await fetch(issueAliasPath(route), {
       headers: { Accept: "application/json" },
       cache: "no-store",
     });
     if (!(await signedIn(response))) return;
     if (stale()) return;
     if (response.status === 404) {
+      if (route.kind === "questions") {
+        void router.navigate("/issues", { replace: true });
+        return;
+      }
       phase = "ready";
       error = null;
     } else {
       if (!response.ok) throw new Error(await errorText(response));
-      const parsed = parseAliasResponse(await response.json());
-      if (!parsed.ok) throw new Error(parsed.error);
+      const target = issueAliasTarget(route, await response.json());
       if (stale()) return;
       const { search } = router.state.location;
       void router.navigate(
-        `${routePath({ view: "issues", id: parsed.response.issueId })}${search}${location.hash}`,
+        `${routePath({ view: "issues", id: target.issueId })}${search}${target.hash ?? location.hash}`,
         { replace: true },
       );
       return;
@@ -473,10 +482,7 @@ function detailAnchor() {
 
 function issueMode() {
   const id = openIssue(currentRoute());
-  if (
-    id !== null &&
-    (parseCheckHash(location.hash) || detailAnchor() || fullTranscriptIssue === id)
-  )
+  if (id !== null && (parseCheckHash(location.hash) || fullTranscriptIssue === id))
     return "detailed";
   return id !== null && temporaryIssueView?.issue === id
     ? temporaryIssueView.mode
@@ -492,8 +498,7 @@ function schedule(): void {
   const stopReload = livePoll(() => void reload(), PAGE_POLL_MS);
   const stopLiveIssue = openIssue(route)
     ? livePoll(() => {
-        if (issueMode() !== "detailed" || !openDetail({ route: currentRoute(), issue: page.issue }))
-          return;
+        if (!openDetail({ route: currentRoute(), issue: page.issue })) return;
         if (
           !page.issue?.verdicts.some((entry) =>
             attemptsOf(entry)
@@ -658,13 +663,11 @@ let issueListSearch = "";
 
 function setFullTranscript(issue: string, full: boolean): void {
   fullTranscriptIssue = full ? issue : null;
-  temporaryIssueView = { issue, mode: "detailed" };
   paint();
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 function transcriptEntryKey(key: string): boolean {
-  if (!document.querySelector('.issue-layout[data-issue-view="detailed"]')) return false;
   const entries = [
     ...document.querySelectorAll<HTMLElement>(".issue-layout .issue-transcript .issue-feed-entry"),
   ];
@@ -722,22 +725,6 @@ function issueShortcut(key: string): boolean {
   return false;
 }
 
-function questionsShortcut(key: string): boolean {
-  const route = currentRoute();
-  if (route.view !== "questions") return false;
-  return questionShortcut(key, {
-    open: route.id !== null,
-    select: (row) => {
-      questionCursor = row;
-      paint();
-    },
-    navigate: (href) => {
-      const path = appPath(href);
-      if (path !== null) void router.navigate(path, { replace: true });
-    },
-  });
-}
-
 async function navigateAdjacentIssue(id: string, direction: -1 | 1): Promise<void> {
   if (!visibleIssueIds.includes(id) && !page.issues)
     await loader.load({ view: "issues", id: null });
@@ -780,7 +767,6 @@ function lazyPage<T>(load: () => Promise<T>) {
 
 function paint(): void {
   if (!workspaceReady) return;
-  if (followIssueRedirect()) return;
   const route = currentRoute();
   const shownPage = shownSettingsPage(route);
   const lazy =
@@ -817,11 +803,6 @@ function paint(): void {
         .overviewOpen,
     mergeQueue: page.mergeQueue,
     mergeLanes: { ...mergeSearch(), ...mergeRows, userId: signedInUserId() },
-    questions: page.questions,
-    needsInput: needsInput.current(),
-    question: page.question,
-    missingQuestion: page.missingQuestion,
-    questionCursor,
     evidenceList: page.evidenceList,
     evidence: page.evidence,
     missingEvidence: page.missingEvidence,
@@ -830,7 +811,7 @@ function paint(): void {
     closeout,
     issueViewMode: issueMode(),
     issueFullTranscript: fullTranscript(),
-    issueRailDefault: matchMedia("(min-width: 851px)").matches,
+    issueRailDefault: railDefault(),
     mediaInfo: evidence?.info,
   };
   const CostsPage = costsPage.value;
@@ -920,6 +901,20 @@ function paint(): void {
     route.view === "evidence" && page.evidence?.evidence.id === route.id
       ? page.evidence.evidence
       : null;
+
+  if (route.view === "settings") {
+    const toggle = document.getElementById("issue-details-preference");
+    if (toggle) {
+      const key = "section\nissue-rail";
+      const open = () => closeout.open[key] ?? railDefault();
+      const sync = () => toggle.setAttribute("aria-checked", String(open()));
+      sync();
+      toggle.onclick = () => {
+        closeout.open[key] = !open();
+        sync();
+      };
+    }
+  }
   if (route.view === "overview" && page.overview !== null)
     shell.setCounts({ mergeQueue: page.overview.mergeQueueCount });
   else if (route.view === "mergeQueue" && page.mergeQueue !== null)
@@ -941,8 +936,7 @@ function paint(): void {
   );
   const access = document.querySelector<HTMLElement>("#workspace-access");
   if (access && access.dataset.loaded === "true")
-    access.hidden =
-      shownPage === null || ["agents", "agent-accounts", "merging", "limits"].includes(shownPage);
+    access.hidden = shownPage === null || ["agents", "merging", "limits"].includes(shownPage);
   showWorkspaceSettingsPage(shownPage);
   document.title = view.title;
   setHtml("#top", view.top);
@@ -973,6 +967,7 @@ function paint(): void {
   scrollToLinkedCard();
 
   settings?.mount(currentEngine());
+  if (route.view === "workspace") updateRunnerSummary();
   scrollToSettingsMatch(
     document.querySelector<HTMLElement>("#content"),
     `${location.pathname}${location.search}`,
@@ -992,7 +987,9 @@ function paint(): void {
       newWorkRoot,
       currentEngine(),
       source(),
-      model.route.view === "overview" || (model.route.view === "issues" && model.route.id === null),
+      model.route.view === "overview" ||
+        model.route.view === "findings" ||
+        (model.route.view === "issues" && model.route.id === null),
     );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
   if (executionRoot) {
@@ -1092,6 +1089,7 @@ function setHtml(selector: (typeof regions)[number], html: string | ReactElement
   const element = document.querySelector(selector);
   if (!element || painted.get(selector) === html) return;
   const focus = selector === "#page-content" ? captureFocus(element) : null;
+  const restoreReview = selector === "#page-content" ? holdReviewDecision(element) : null;
   const chat = selector === "#page-content" ? captureChat(element) : null;
   const logs = selector === "#page-content" ? captureLogs(element) : [];
   const scroll = selector === "#page-content" ? window.scrollY : 0;
@@ -1102,6 +1100,7 @@ function setHtml(selector: (typeof regions)[number], html: string | ReactElement
   window.scrollTo({ top: scroll, behavior: "instant" });
   restoreLogs(element, logs);
   restoreChat(element, chat);
+  restoreReview?.();
   restoreFocus(element, focus);
 }
 
@@ -1243,14 +1242,13 @@ function onClick(event: MouseEvent): void {
     if (value) void copyText(copy, value);
     return;
   }
-  const dismiss = target.closest<HTMLElement>("[data-dismiss-result]")?.dataset.dismissResult;
-  if (dismiss) return void needsInput.seen(currentEngine(), dismiss, readCsrfToken(document));
   if (clickVisualReviewAsk(event, drawsLocally(), reload)) return;
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;
   if (dismissClosedQuestionClick(event)) return;
   if (
     discardQuestionAnswerClick(event) ||
+    reviewDecisionClick(event) ||
     discardLinkAskClick(event) ||
     discardSessionMessageClick(event)
   )
@@ -1393,6 +1391,7 @@ function onClick(event: MouseEvent): void {
   if (action === "section-toggle") {
     // Why: A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
     if (holder instanceof HTMLElement && holder.tagName === "SUMMARY") event.preventDefault();
+    if (itemId.startsWith("time-cost:")) holder?.closest("dialog")?.close();
     closeout.open[`section\n${itemId}`] = holder?.getAttribute("data-open") !== "true";
     paint();
   }

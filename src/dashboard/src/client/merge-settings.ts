@@ -1,3 +1,4 @@
+import { contextFacts, contextLink, contextSection, workspaceContext } from "./workspace-context";
 import { journalCaught } from "../journal";
 import { MERGE_QUEUE_API_PATH, parseMergeQueueResponse } from "../contract";
 import { paintSaveBar, type SaveBarState } from "./settings-save-bar";
@@ -514,7 +515,22 @@ export function createMergeSettings(invalidate: () => void): {
   let engine: string | null = null;
   let generation = 0;
   let view: View = { data: null, busy: null, error: null, saved: false };
+  const lanes = () => {
+    if (!root) return;
+    const names = laneNames(view.queue ?? []);
+    const preview = names.length
+      ? contextFacts(names.slice(0, 8).map((name, index) => [String(index + 1), name]))
+      : "<p>No active lanes to preview.</p>";
+    workspaceContext(
+      root,
+      contextSection(
+        "Lane preview",
+        preview + contextLink("View merge queue", { view: "mergeQueue" }),
+      ),
+    );
+  };
   const paint = (preserveEdits = true) => {
+    lanes();
     if (!root) return;
     renderMarkup(root, renderMergeSettings(view), { preserveEdits });
     paintSaveBar("merge", mergeSaveBar(view));
@@ -589,6 +605,7 @@ export function createMergeSettings(invalidate: () => void): {
           void mergeQueueItems(engine!).then((queue) => {
             if (started !== generation || !queue) return;
             view.queue = queue;
+            lanes();
             const preview = root?.querySelector("#merge-lanes-preview");
             if (preview) preview.textContent = lanePreview(queue);
           });

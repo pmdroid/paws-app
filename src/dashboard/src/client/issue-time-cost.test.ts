@@ -488,14 +488,52 @@ describe("on the issue page", () => {
   test("the usage rail displays configured workspace references only for comparable totals", () => {
     const detail = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" }).issue!;
     detail.timeCost = model();
-    expect(issueUsage(detail, false)).not.toContain("<meter");
+    const usage = () =>
+      issueUsage(detail, {
+        mode: "simple",
+        costsOpen: false,
+        closeout: emptyCloseoutView(),
+        limits: "",
+      });
+    expect(usage()).not.toContain("<meter");
     detail.workspaceLimits = { turns: 40, spendUsd: 10 };
-    const html = issueUsage(detail, false);
+    const html = usage();
+    expect(html).toContain("$1.65 of $10");
+    expect(html).toContain("2 of 40");
     expect(html).toContain('max="40"');
     expect(html).toContain('max="10"');
     expect(html).toContain("Workspace default");
     detail.timeCost.issue.agent.amounts = [{ currency: "EUR", micros: 10000, estimatedMicros: 0 }];
-    expect(issueUsage(detail, false)).not.toContain('max="10"');
+    expect(usage()).not.toContain('max="10"');
+    expect(usage()).not.toContain("of $10");
+  });
+
+  test("Usage starts collapsed in Simple and open in Detailed, and toggles independently from the full cost table", () => {
+    for (const mode of ["simple", "detailed"] as const) {
+      const html = page(mode, undefined, model());
+      const rail = html.slice(html.indexOf('data-issue-slot="rail"'));
+      expect(rail).toContain("<h2>Progress</h2>");
+      expect(rail).toContain("<h2>Usage</h2>");
+      expect(rail).toContain(`data-item="time-cost:${mode}:ENG-102"`);
+      expect(rail).toContain(`data-item="issue-usage:${mode}:ENG-102"`);
+      expect(rail.includes('<details class="issue-rail-usage" open>')).toBe(mode === "detailed");
+      expect(rail.includes("<h2>Run details</h2>")).toBe(mode === "detailed");
+    }
+  });
+
+  test("a reader can keep Usage open across refreshes without opening it in another issue", () => {
+    const detail = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" }).issue!;
+    detail.timeCost = model();
+    const closeout = emptyCloseoutView();
+    closeout.open["section\nissue-usage:simple:ENG-102"] = true;
+    closeout.open["section\nissue-usage:detailed:ENG-102"] = false;
+    const usage = (mode: "simple" | "detailed") =>
+      issueUsage(detail, { mode, costsOpen: false, closeout, limits: "" });
+    const expanded = '<details class="issue-rail-usage" open>';
+    expect(usage("simple")).toContain(expanded);
+    expect(usage("detailed")).not.toContain(expanded);
+    detail.issue.id = "ENG-103";
+    expect(usage("simple")).not.toContain(expanded);
   });
 
   test("sits in the summary slot, before the stages, and replaces the older cost line", () => {

@@ -40,18 +40,23 @@ async function withCostsPage(
   }
 }
 
-const button = (window: Window, group: string, name: string) =>
-  [...window.document.querySelectorAll(`[aria-label="${group}"] button`)].find(
-    ({ textContent }) => textContent === name,
-  )!;
-
-const paidChip = ({ document }: Window) => document.querySelector(".ds-chip")!;
-
-const press = (window: Window, element: ReturnType<typeof button>) =>
+async function choose(window: Window, name: string) {
+  const select = window.document.querySelector("select")!;
+  const option = [...select.options].find((v) => v.textContent === name)!;
+  await act(async () => {
+    select.value = option.value;
+    select.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+}
+const paidChip = ({ document }: Window) =>
+  document.querySelector<HTMLInputElement>(".op-paid input")!;
+const press = (
+  window: Window,
+  element: NonNullable<ReturnType<Window["document"]["querySelector"]>>,
+) =>
   act(async () => {
     element.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
   });
-
 async function checkRows(
   group: string,
   name: string,
@@ -65,7 +70,7 @@ async function checkRows(
       return Response.json({ total, entries: params.get("group") === group ? entries : [] });
     },
     async (window) => {
-      await press(window, button(window, "Group by", name));
+      await choose(window, name);
       check(window.document.querySelectorAll('th[scope="row"]'));
     },
   );
@@ -120,7 +125,7 @@ test("the total and affected model show the combined amount and estimated portio
       }),
     async (window) => {
       const { document } = window;
-      await press(window, button(window, "Group by", "Agent"));
+      await choose(window, "Agent");
       const tooltip = "Includes $1.25 estimated from token counts and model prices";
       const [estimated, reported] = document.querySelectorAll("tbody tr");
       expect(estimated?.querySelector("td")?.textContent).toBe("$5.25 estimated");
@@ -128,7 +133,7 @@ test("the total and affected model show the combined amount and estimated portio
       expect(reported?.querySelector("td")?.textContent).toBe("$3.00");
       expect(reported?.querySelector("[title]")).toBeNull();
       const summary = document.querySelector('[aria-label="Cost totals"]');
-      expect(summary?.querySelector("dd")?.textContent).toBe("$8.25 estimated");
+      expect(summary?.querySelector("[data-agent-total]")?.textContent).toBe("$8.25 estimated");
       expect(summary?.querySelector(`[title="${tooltip}"]`)?.textContent).toBe("estimated");
     },
   );
@@ -148,24 +153,24 @@ test("the Costs page defaults to all usage and saves the paid-only filter in the
     async (window) => {
       const { document } = window;
       const paid = paidChip(window);
-      expect(paid.textContent).toBe("Paid usage only");
-      expect(paid.getAttribute("aria-pressed")).toBe("false");
-      expect(requests).toEqual([null]);
-      for (const selector of ['[aria-label="Cost totals"] dd', "tbody td"]) {
+      expect(paid.parentElement?.textContent).toBe("Paid usage only");
+      expect(paid.checked).toBe(false);
+      expect(requests).toEqual([null, null]);
+      for (const selector of ["[data-agent-total] .costs-amount", "tbody td"]) {
         const amount = document.querySelector(selector);
         expect(amount?.textContent).toContain("≈ $2.50 covered by subscription");
         expect(amount?.querySelector(unknown)?.textContent).toBe("billing unknown");
       }
 
       await press(window, paid);
-      expect(paid.getAttribute("aria-pressed")).toBe("true");
-      expect(requests).toEqual([null, "paid"]);
+      expect(paid.checked).toBe(true);
+      expect(requests).toEqual([null, null, "paid", "paid"]);
       expect(window.location.search).toBe("?view=costs&billing=paid");
-      expect(document.querySelector('[aria-label="Cost totals"] dd')?.textContent).toBe("$5.00");
+      expect(document.querySelector("[data-agent-total] .costs-amount")?.textContent).toBe("$5.00");
       expect(document.querySelector("tbody td")?.textContent).toBe("$5.00");
 
       await press(window, paid);
-      expect(requests).toEqual([null, "paid", null]);
+      expect(requests).toEqual([null, null, "paid", "paid", null, null]);
       expect(window.location.search).toBe("?view=costs");
       expect(document.querySelectorAll(unknown)).toHaveLength(2);
     },
@@ -182,8 +187,8 @@ test("a link to paid usage requests paid costs on mount", async () => {
       return Response.json({ total, entries: [] });
     },
     async (window) => {
-      expect(paidChip(window).getAttribute("aria-pressed")).toBe("true");
-      expect(requests).toEqual(["paid"]);
+      expect(paidChip(window).checked).toBe(true);
+      expect(requests).toEqual(["paid", "paid"]);
     },
     "?billing=paid",
   );
@@ -210,31 +215,32 @@ test("the total, the chart and the rows add agent, runner and VM cost", async ()
       }),
     async (window) => {
       const { document } = window;
-      expect(document.querySelector(".costs-sum")?.textContent).toBe("$13.50total");
+      expect(document.querySelector(".op-summary strong")?.textContent).toBe("$13.50");
       const label = new Intl.DateTimeFormat("en-US", {
         month: "short",
         day: "numeric",
         timeZone: "UTC",
       });
-      expect(document.querySelector(".costs-chart-head")?.textContent).toBe(
-        `Daily costsHighest $10.00 on ${label.format(today - 86_400_000)}`,
-      );
+      expect(
+        document.querySelector(".op-bars button:nth-last-child(2)")?.getAttribute("aria-label"),
+      ).toBe(`${label.format(today - 86_400_000)} · $10.00`);
       const rows = [...document.querySelectorAll("tbody tr")];
       expect(rows.map((row) => row.querySelector("td:last-child")?.textContent)).toEqual([
-        "$5.00",
         "$10.00",
+        "$5.00",
       ]);
-      expect(
-        rows.map((row) => row.querySelector(".costs-bar span")?.getAttribute("style")),
-      ).toEqual(["width: 50%;", "width: 100%;"]);
-      const bars = document.querySelectorAll(".costs-bars > div");
+      expect(rows.map((row) => row.querySelector(".op-meter i")?.getAttribute("style"))).toEqual([
+        "width: 100%;",
+        "width: 50%;",
+      ]);
+      const bars = document.querySelectorAll(".op-bars button");
       expect(bars).toHaveLength(30);
-      expect(document.querySelector(".costs-tip")).toBeNull();
+      expect(document.querySelector(".op-key b")).toBeNull();
       await act(async () => {
         bars[28]!.dispatchEvent(new window.PointerEvent("pointerover", { bubbles: true }));
       });
-      expect(document.querySelector(".costs-tip strong")?.textContent).toBe("$10.00");
-      expect(document.querySelector(".costs-tip dl")?.textContent).toBe(
+      expect(document.querySelector(".op-key b")?.textContent).toContain("$10.00");
+      expect(document.querySelector(".op-key")?.textContent.replaceAll(" ", "")).toContain(
         "Agent$8.50Runner$1.00VM$0.50",
       );
     },
@@ -252,7 +258,7 @@ test("the numbers stay on the page, dimmed, while another grouping loads", async
         : Response.json({ total, entries: [] }),
     async (window) => {
       const { document } = window;
-      await press(window, button(window, "Group by", "Model"));
+      await choose(window, "Model");
       expect(document.querySelector('[role="status"]')?.textContent).toBe("Loading costs…");
       expect(
         document.querySelector('[aria-busy="true"] [aria-label="Cost totals"]'),
@@ -288,7 +294,7 @@ test("members don't get the groupings that need an admin", async () => {
       admin,
       async () => Response.json({ total, entries: [] }),
       async ({ document }) => {
-        found = [...document.querySelectorAll('[aria-label="Group by"] button')].map(
+        found = [...document.querySelectorAll('[aria-label="Group by"] option')].map(
           ({ textContent }) => textContent,
         );
       },
@@ -325,9 +331,7 @@ const model = { agent: "codex", model: "gpt-6.2-sol" };
 const pricesPath = "/api/settings/model-prices";
 
 async function openSettings(window: Window) {
-  const tab = [...window.document.querySelectorAll('[role="tab"]')].find(
-    (element) => element.textContent === "Settings",
-  );
+  const tab = window.document.querySelector('[aria-label="Cost settings"]');
   await act(async () => tab!.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
   return window.document.querySelector('section[aria-label="Model prices"]');
 }
@@ -392,6 +396,35 @@ test("members see the read-only Model prices section without loading settings da
       expect(section?.textContent).toContain("Model prices are visible to workspace admins.");
       expect(section?.querySelector("input, button, form")).toBeNull();
       expect(urls.filter((url) => url.startsWith("/api/settings/"))).toEqual([]);
+    },
+  );
+});
+
+test("selecting a day narrows the group totals while keeping the entire chart", async () => {
+  const requests: URLSearchParams[] = [];
+  const today = new Date().toISOString().slice(0, 10);
+  await withCostsPage(
+    false,
+    async (url) => {
+      const params = new URL(url, "http://localhost").searchParams;
+      requests.push(params);
+      return Response.json({
+        total,
+        entries: [{ ...total, key: params.get("group") === "day" ? today : "acme/web" }],
+      });
+    },
+    async (window) => {
+      const { document } = window;
+      await press(window, document.querySelector(".op-bars button:last-child")!);
+      expect(requests.at(-1)?.get("group")).toBe("repository");
+      expect(requests.at(-1)?.get("from")).toBe(today);
+      expect(requests.at(-1)?.get("to")).toBe(today);
+      expect(document.querySelectorAll(".op-bars button")).toHaveLength(30);
+      await choose(window, "Model");
+      expect(requests.at(-1)?.get("group")).toBe("model");
+      expect(requests.at(-1)?.get("from")).toBe(today);
+      await press(window, document.querySelector(".op-clear")!);
+      expect(requests.at(-1)?.get("from")).not.toBe(today);
     },
   );
 });

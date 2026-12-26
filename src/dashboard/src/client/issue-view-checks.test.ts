@@ -33,10 +33,10 @@ function verdict(checks: StatusCheck[]): StatusVerdict {
   };
 }
 
-test("simple keeps the active checks and blocking reason visible without output drawers", () => {
+test("Simple includes the check rows and selection controls in the transcript", () => {
   const html = issueViewChecks(
     verdict([
-      check("test", { liveTail: "only in detailed" }),
+      check("test", { liveTail: "live test log" }),
       check("lint", { state: "passed" }),
       check("build", { state: "failed", detail: "Build crashed\nraw stack trace" }),
     ]),
@@ -48,9 +48,10 @@ test("simple keeps the active checks and blocking reason visible without output 
   expect(html).toContain("Build crashed");
   expect(html).toContain("Tests");
   expect(html).toContain("1 passed");
-  expect(html).not.toContain("raw stack trace");
-  expect(html).not.toContain("only in detailed");
-  expect(html).not.toContain("<details");
+  expect(html).toContain("raw stack trace");
+  expect(html).not.toContain("live test log");
+  expect(html).toContain('data-action="issue-check-select"');
+  expect(html).toContain("lint");
 });
 
 test("detailed keeps selected live output inline and does not expose raw markup or another check", () => {
@@ -174,22 +175,23 @@ test("both issue modes retain the real pull request and important decision UI", 
     expect(html).toContain(`data-issue-view="${issuesView}"`);
     expect(html).not.toContain("Every event");
     expect(html).toContain("Issue stages");
-    if (issuesView === "detailed") {
-      const main = String(html)
-        .split('data-issue-slot="main"')[1]!
-        .split('data-issue-slot="rail"')[0]!;
-      expect(main).toContain("Live log");
-      expect(main).toContain("checking session");
-      expect(main.indexOf('id="issue-closeout"')).toBeGreaterThan(
-        main.indexOf("issue-transcript-heading"),
-      );
-    }
+    const main = String(html)
+      .split('data-issue-slot="main"')[1]!
+      .split('data-issue-slot="rail"')[0]!;
+    expect(main).toContain("Live log");
+    expect(main).toContain("checking session");
+    expect(main.indexOf('id="issue-closeout"')).toBeGreaterThan(
+      main.indexOf("issue-transcript-heading"),
+    );
+    expect(String(html).split('data-issue-slot="rail"')[1]).not.toContain('id="issue-closeout"');
   }
 });
 
-test("simple leaves the checks group out when every check passed", () => {
+test("Simple folds successful checks while keeping the count and the logs accessible", () => {
   const passed = verdict([check("test", { state: "passed" }), check("lint", { state: "passed" })]);
-  expect(issueViewChecks(passed, emptyCloseoutView(), null, generatedAt, false)).toBe("");
+  const simple = issueViewChecks(passed, emptyCloseoutView(), null, generatedAt, false);
+  expect(simple).toContain("2 of 2 passed");
+  expect(simple).toContain('id="issue-closeout-body" hidden');
   expect(issueViewChecks(passed, emptyCloseoutView(), null, generatedAt, true)).toContain(
     "2 of 2 passed",
   );

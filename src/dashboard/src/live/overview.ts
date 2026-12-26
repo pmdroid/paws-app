@@ -31,11 +31,11 @@ import {
 } from "../../../db";
 import type {
   OverviewIssue,
-  OverviewQuestion,
   OverviewResponse,
   StatusCurrentPhase,
   StatusMergeQueue,
 } from "../contract";
+import { overviewQuestion } from "../contract";
 import { currentPhasesFor } from "./phases";
 import {
   blockersFrom,
@@ -87,20 +87,9 @@ export async function readOverview(
   });
   const rows = await outboxForRecords(store, listed);
   const openQuestions = await store.run(listOpenQuestionsSteps);
-  const questions: OverviewQuestion[] = (
-    await questionsFor(store, listed, rows, () => null, openQuestions)
-  ).map((question) => ({
-    id: question.id,
-    itemId: question.itemId,
-    title: question.title,
-    linkAsk: question.linkAsk
-      ? {
-          kind: question.linkAsk.kind,
-          title: question.linkAsk.title,
-          detail: question.linkAsk.detail,
-        }
-      : null,
-  }));
+  const questions = (await questionsFor(store, listed, rows, () => null, openQuestions)).map(
+    overviewQuestion,
+  );
   const asked = new Set(questions.map((question) => question.itemId));
   const finished = new Set(
     listed

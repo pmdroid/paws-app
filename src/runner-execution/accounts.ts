@@ -129,9 +129,13 @@ export class RunnerAccountHomeError extends Error {
 }
 
 // Security: Only the local worker resolves an integration. The credential relay must never treat a provider as its underlying agent.
+// Why: Plugin sign-ins reuse the pilot account layout. The executable is selected independently.
+function providerHomeAgent(_provider: ProviderCapability) {
+  return "codex" as const;
+}
 export function executionAccount(command: RunnerCommand) {
   if (command.type === "run" && command.provider && command.account)
-    return { account: command.account, agent: command.provider.runnerIntegrationId };
+    return { account: command.account, agent: providerHomeAgent(command.provider) };
   return runnerCommandAccount(command);
 }
 
@@ -184,7 +188,7 @@ export function markRunnerAccountSignedIn(
   provider?: ProviderCapability,
 ): void {
   const manifest = ManifestSchema.parse({ ...RunnerAccountSchema.parse(account), agent, provider });
-  if (provider && provider.runnerIntegrationId !== agent)
+  if (provider && providerHomeAgent(provider) !== agent)
     throw new RunnerAccountHomeError("Provider integration mismatch");
   const current = readManifest(home, false, owners);
   if (current) {
@@ -362,20 +366,20 @@ export function runnerAgentCredentials(
     writeProvider(account, policy, received, now) {
       const access = providerAccess(policy, received, now);
       const { provider } = policy;
-      const home = openRunnerAccountHome(agentHome, account, provider.runnerIntegrationId, {
+      const home = openRunnerAccountHome(agentHome, account, providerHomeAgent(provider), {
         provider,
         owners,
         signIn: true,
       });
       if (tmpfs && !onTmpfs(dirname(home)))
         throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");
-      markRunnerAccountSignedIn(home, account, provider.runnerIntegrationId, owners, provider);
+      markRunnerAccountSignedIn(home, account, providerHomeAgent(provider), owners, provider);
       const path = join(home, PROVIDER_ACCESS_FILE);
       credentialFolder(dirname(path), owners);
       writeSharedFile(path, JSON.stringify(access), owners);
     },
     removeProvider(account, provider) {
-      const home = openRunnerAccountHome(agentHome, account, provider.runnerIntegrationId, {
+      const home = openRunnerAccountHome(agentHome, account, providerHomeAgent(provider), {
         provider,
         owners,
         folders: false,
@@ -533,7 +537,7 @@ export function providerSignInReady(
   policy: ProviderAccessPolicy,
 ): boolean {
   try {
-    const home = openRunnerAccountHome(agentHome, account, policy.provider.runnerIntegrationId, {
+    const home = openRunnerAccountHome(agentHome, account, providerHomeAgent(policy.provider), {
       owners,
       provider: policy.provider,
       folders: false,

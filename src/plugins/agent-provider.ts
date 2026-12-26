@@ -11,7 +11,11 @@ export function validateAgentProvider(
     defaultSignIn,
   } = provider;
   if (
-    !Object.hasOwn(integrations, runnerIntegrationId) ||
+    (runnerIntegrationId === "plugin"
+      ? !provider.program ||
+        provider.program?.agent !== name ||
+        provider.program.program?.restoresSessions !== provider.restoresSessions
+      : !!provider.program || !Object.hasOwn(integrations, runnerIntegrationId)) ||
     !/^[a-z][a-z0-9-]*$/.test(runnerIntegrationId)
   )
     throw new Error(`Unknown runner integration for "${name}".`);

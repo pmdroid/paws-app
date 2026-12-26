@@ -1,3 +1,4 @@
+import { contextFacts, contextSection, workspaceContext } from "./workspace-context";
 import { readCsrfToken } from "./csrf";
 import { ago, esc } from "./format";
 import { settingsStatus } from "./settings-markup";
@@ -442,7 +443,29 @@ export function createTelemetrySettings() {
   };
   const paintBar = () =>
     paintSaveBar("telemetry", data && root.isConnected ? { busy, error: saveError, saved } : null);
+  const summary = () => {
+    const current = draft;
+    workspaceContext(
+      root,
+      current
+        ? contextSection(
+            "Export summary",
+            contextFacts([
+              ["Export", current.enabled ? "Enabled" : "Off"],
+              ["Protocol", current.protocol],
+              [
+                "Signals",
+                SIGNALS.filter(([signal]) => current[signal].enabled === true).length +
+                  " of " +
+                  SIGNALS.length,
+              ],
+            ]),
+          )
+        : "",
+    );
+  };
   const paint = () => {
+    summary();
     const retry = engine
       ? '<button class="btn compact" type="button" data-telemetry="retry">Try again</button>'
       : "";
@@ -478,6 +501,7 @@ export function createTelemetrySettings() {
           checked ?? (/^\d+$/.test(input.value) ? Number(input.value) : input.value);
       }
     }
+    summary();
   };
   const reset = (view: View) => {
     data = view;

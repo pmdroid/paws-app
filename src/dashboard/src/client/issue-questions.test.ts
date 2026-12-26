@@ -223,18 +223,19 @@ test("an agent question before the first commit has its choices, free text and n
     answerable: true,
   });
   snapshot.items.find((item) => item.id === "ENG-103")!.pr = null;
-  for (const mode of [undefined, "simple"] as const) {
+  for (const mode of [undefined, "simple", "detailed"] as const) {
     const html = page(snapshot, mode);
     expect(html).toContain('data-question-answer="Q-A1"');
     expect(html).toContain(
       '<h2 class="issue-ask-prompt" id="question-title-Q-A1">Which export format should the download use?</h2>',
     );
     expect(html).toContain(
-      '<label><input type="radio" name="option-Q-A1" value="CSV">CSV<small class="issue-ask-rec">Recommended</small></label>',
+      `<label><input type="radio" name="option-Q-A1" value="CSV"${mode ? ' checked=""' : ""}>CSV<small class="issue-ask-rec">Recommended</small></label>`,
     );
     expect(html).toContain('<input type="radio" name="option-Q-A1" value="JSON">');
+    expect(html).toContain('placeholder="Add context for the agent (optional)…"></textarea>');
     expect(html).toContain(
-      'placeholder="Add context for the agent (optional)…"></textarea><button class="btn primary" type="submit" disabled="">Reply and resume</button>',
+      mode ? 'type="submit">Submit answer' : 'type="submit" disabled="">Reply and resume</button>',
     );
     expect(html).toContain("The issue names CSV and JSON.");
     expect(html).not.toContain("Commit <span");
@@ -305,13 +306,13 @@ test("several pending questions share one form with a numbered fieldset each", (
   // Invariant: A question without choices in a group gets its own answer field.
   expect(html).toContain('<textarea name="answer-Q-M2" data-question-draft="Q-M2"');
   expect(html).not.toContain('data-question-answer="Q-M1"');
-  expect(html.match(/Reply and resume/g)).toHaveLength(1);
-  expect(html).toContain('type="submit" disabled="">Reply and resume</button>');
+  expect(html.match(/Submit answer/g)).toHaveLength(1);
+  expect(html).toContain('type="submit" disabled="">Submit answer');
   setQuestionChoice("Q-M1", "Ignore case");
   setQuestionAnswerDraft("Q-M2", "uploads");
   const ready = page(snapshot, "simple");
   expect(ready).toContain('value="Ignore case" checked=""');
-  expect(ready).toContain('<button class="btn primary" type="submit">Reply and resume</button>');
+  expect(ready).toContain('<button class="btn primary" type="submit">Submit answer');
   setQuestionChoice("Q-M1", null);
   setQuestionAnswerDraft("Q-M2", null);
 });
@@ -453,14 +454,17 @@ test("the detail response carries a question asked before the first commit, and 
   expect(third!.linkAsk!.rounds).toMatchObject({ split: true, recommendSplit: "Two modules." });
 });
 
-test("the issue layout puts Issue limits first in the rail, and the decision has no limits list", () => {
+test("both views show Issue limits once inside the Usage disclosure", () => {
   const spend = { ...SPEND, turns: { count: 20, limit: 20, step: 5 } };
   for (const mode of ["simple", "detailed"] as const) {
     const html = page(spendAsk("Q-RL1", spend), mode);
     const rail = html.slice(html.indexOf('data-issue-slot="rail"'));
     expect(rail.indexOf('<h2 id="issue-limits-heading">Issue limits</h2>')).toBeGreaterThan(-1);
-    expect(rail.indexOf("Issue limits")).toBeLessThan(rail.indexOf("<h2>Run details</h2>"));
-    const card = html.slice(html.indexOf('id="spend-budget"'), html.indexOf("</section>"));
+    const usage = rail.slice(rail.indexOf('<details class="issue-rail-usage"'));
+    expect(usage.slice(0, usage.indexOf("</details>"))).toContain("Issue limits");
+    const start = html.indexOf('id="spend-budget"');
+    expect(start).toBeGreaterThan(-1);
+    const card = html.slice(start, html.indexOf("</section>", start));
     expect(card).not.toContain("issue-limit");
     expect(html.match(/class="issue-limits"/g)).toHaveLength(1);
   }
@@ -528,5 +532,65 @@ test("recover only the matching draft", () => {
     clearAllTextDrafts();
     if (descriptor) Object.defineProperty(globalThis, "sessionStorage", descriptor);
     else Reflect.deleteProperty(globalThis, "sessionStorage");
+  }
+});
+
+test("both transcripts show the singular grant, findings and history with only offered actions", () => {
+  const snapshot = roundsAsk(
+    "Q-RLIMIT",
+    {
+      limit: 1,
+      rounds: [{ head: "dbcc3aa11", lines: 35, files: 1, findings: 1 }],
+      open: [
+        {
+          severity: "P1",
+          location: "src/a<b.ts:22",
+          bugClass: "unclassified",
+          sentence: "Keep <fn> callable.",
+        },
+      ],
+      bugClass: null,
+    },
+    { decisions: ["rethink", "continue"], link: "https://paws.example/r" },
+  );
+  const parsed = parseIssueDetailResponse(
+    JSON.parse(JSON.stringify(pageData(snapshot, ISSUE).issue)),
+  );
+  if (!parsed.ok) throw new Error(parsed.error);
+  const rounds = parsed.response.questions[0]!.linkAsk!.rounds!;
+  expect(rounds.rounds[0]).toMatchObject({ lines: 35, files: 1 });
+  expect(rounds.open[0]).toMatchObject({ sentence: "Keep <fn> callable." });
+  for (const mode of ["simple", "detailed"] as const) {
+    const html = page(snapshot, mode);
+    expect(html).toContain("How should I continue?");
+    expect(html).toContain("Allow 1 more round</button>");
+    expect(html).toContain("1 open finding<");
+    expect(html).toContain("1 review round<");
+    expect(html).toContain('data-review-dialog="rounds"');
+    expect(html).toContain("35 lines across 1 file · 1 finding");
+    expect(html).toContain('data-priority="P1"');
+    expect(html).toContain("<p>Keep &lt;fn&gt; callable.</p>");
+    expect(html).toContain("src/a&lt;b.ts:22");
+    expect(html).not.toContain("unclassified");
+    expect(html).toContain('data-review-choose="rethink"');
+    expect(html).not.toContain('data-review-choose="stop"');
+    expect(html).not.toContain('value="stop"');
+    expect(html).not.toContain('value="split"');
+  }
+});
+
+test("a recommended split leads the transcript and refused decisions retain the optional note", () => {
+  const snapshot = roundsAsk("Q-RSPLIT", { split: true, recommendSplit: "Two <modules>." });
+  const html = page(snapshot, "simple");
+  expect(html).toContain("Two &lt;modules&gt;.");
+  expect(html).toContain('class="btn primary" type="submit" name="decision" value="split"');
+  setLinkAskDraft("Q-RSPLIT", "Keep <this>.");
+  setLinkAskStatus("Q-RSPLIT", "Only the owner can decide.", false, "refused");
+  const locked = page(snapshot, "detailed");
+  expect(locked).toContain('data-review-panel="rethink"><textarea');
+  expect(locked).toContain("Keep &lt;this&gt;.</textarea>");
+  expect(locked).toContain("Only the owner can decide.");
+  for (const option of ["split", "continue", "stop", "rethink"]) {
+    expect(locked).toContain(`value="${option}" disabled`);
   }
 });

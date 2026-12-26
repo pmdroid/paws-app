@@ -1,3 +1,4 @@
+import { workspaceReader } from "./workspace-identity";
 import { journalCaught } from "../journal";
 import type { StatusEvidence } from "../contract";
 import {
@@ -53,6 +54,7 @@ export function createEvidenceMedia(changed: () => void): EvidenceMedia {
   let player: Shown | null = null;
   const lightbox = createLightbox(info);
   const evidenceList = createEvidenceList();
+  const checklist = createEvidenceChecklist();
 
   document.addEventListener("loadedmetadata", (event) => learn(event.target), true);
   document.addEventListener("load", (event) => learn(event.target), true);
@@ -112,6 +114,7 @@ export function createEvidenceMedia(changed: () => void): EvidenceMedia {
         player = null;
       }
       if (!stage || !evidence) return;
+      checklist(stage, evidence);
       player ??= showMedia(evidence, engineUrl);
       if (player.root.parentElement !== stage) stage.append(player.root);
     },
@@ -394,5 +397,56 @@ function createLightbox(info: ReadonlyMap<string, MediaInfo>): Lightbox {
       if (!dialog.open) dialog.showModal();
     },
     close,
+  };
+}
+
+function createEvidenceChecklist() {
+  let reader = "";
+  let item = "";
+  let filter = "all";
+  const reviewed = new Set<string>();
+  return (stage: HTMLElement, evidence: StatusEvidence) => {
+    const root = stage.closest<HTMLElement>("[data-proof-item]");
+    if (!root) return;
+    if (reader !== workspaceReader()) {
+      reader = workspaceReader();
+      reviewed.clear();
+      item = "";
+    }
+    if (item !== evidence.itemId || (filter !== "all" && filter !== evidence.kind)) {
+      item = evidence.itemId;
+      filter = "all";
+    }
+    const files = [...root.querySelectorAll<HTMLElement>("[data-proof-file]")];
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[data-proof-filter]")];
+    const button = root.querySelector<HTMLButtonElement>("[data-proof-review]")!;
+    const sync = () => {
+      let count = 0;
+      for (const file of files) {
+        file.hidden = filter !== "all" && file.dataset.kind !== filter;
+        const marked = reviewed.has(file.dataset.proofFile!);
+        file.querySelector<HTMLElement>("[data-mark]")!.hidden = !marked;
+        if (marked) count++;
+      }
+      for (const tab of tabs)
+        tab.setAttribute("aria-pressed", String(tab.dataset.proofFilter === filter));
+      root.querySelector("[data-review-count]")!.textContent =
+        `${count} of ${files.length} reviewed`;
+      const done = reviewed.has(evidence.id);
+      button.className = buttonVariants({ variant: done ? "outline" : "default" });
+      button.querySelector("span")!.textContent = done ? "Undo review" : "Mark reviewed";
+    };
+    button.onclick = () => {
+      if (!reviewed.delete(evidence.id)) reviewed.add(evidence.id);
+      sync();
+    };
+    for (const tab of tabs)
+      tab.onclick = () => {
+        filter = tab.dataset.proofFilter!;
+        if (filter !== "all" && filter !== evidence.kind)
+          files.find((f) => f.dataset.kind === filter)?.click();
+        else sync();
+      };
+    sync();
   };
 }

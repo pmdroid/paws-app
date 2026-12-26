@@ -81,9 +81,8 @@ describe("server", () => {
     const server = startServer({ port: 0, hostname: "127.0.0.1", webhooks: true });
     const base = `http://${server.hostname}:${server.port}`;
     try {
-      const missing = await fetch(`${base}/webhooks/linear`, { method: "POST" });
-      expect(missing.status).toBe(401);
-      expect(await missing.json()).toEqual({ ok: false, reason: "missing_signature" });
+      const noLinear = await fetch(`${base}/webhooks/linear`, { method: "POST" });
+      expect(noLinear.status).toBe(404);
 
       const unsigned = await fetch(`${base}/webhooks/github`, {
         method: "POST",

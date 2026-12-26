@@ -99,24 +99,26 @@ try {
       .locator("#default-order, #default-main, #merge-parallel")
       .evaluateAll((fields) => fields.map((field) => field.getBoundingClientRect().width));
     expect(new Set(widths).size).toBe(1);
-    if (width === 1440) expect(widths[0]).toBe(400);
+    if (width === 1440) {
+      const column = await page.locator(".ws-layout .settings-body").boundingBox();
+      expect(widths[0]).toBeCloseTo((column!.width - 20) * 0.55, 0);
+    }
     await page.screenshot({ path: join(directory, `merging-${width}.png`) });
 
-    await page.keyboard.press("/");
-    const search =
-      width === 1440
-        ? page.locator("[data-settings-search]:visible")
-        : page.getByRole("dialog").getByRole("searchbox", { name: "Search settings" });
-    await expect(search).toBeFocused();
     if (width === 390) {
-      await page.keyboard.press("Escape");
-      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByRole("combobox", { name: "Choose workspace section" })).toHaveValue(
+        "merging",
+      );
     } else {
+      await page.keyboard.press("/");
+      const search = page.locator("[data-settings-search]:visible");
+      await expect(search).toBeFocused();
       await main.selectOption("green");
       await page.locator("h1").click();
       await page.keyboard.press("/");
       await search.fill("merge order");
-      await expect(page).toHaveURL(/q=merge%20order/);
+      await expect(page.locator(".workspace-sections a[aria-current]")).toHaveText("Merging");
+      await expect(page.locator(".workspace-sections section a")).toHaveCount(1);
       await search.press("Escape");
       await expect(main).toHaveValue("green");
       await search.fill("");

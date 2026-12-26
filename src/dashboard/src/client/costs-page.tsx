@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { dashboardIssuePath } from "../../../dashboard-links";
 import { journalCaught } from "../journal";
 import { CostsSettings } from "./costs-settings";
@@ -14,9 +14,8 @@ import {
   type CostTotals,
 } from "./costs";
 import { Button } from "./ui/button";
-import { FilterChip, Toolbar } from "./ui/design";
+import { ArrowDown, ArrowUp, ArrowLeft, Download, Settings, X } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 
 const groups = [
   ["day", "Day"],
@@ -95,18 +94,17 @@ function currencies(rows: CostRow[]): string[] {
     .sort();
 }
 
-function sortedRows(rows: CostRow[], group: string) {
-  if (group === "day") return rows.toSorted((a, b) => (b.key ?? "").localeCompare(a.key ?? ""));
+function sortedRows(rows: CostRow[], descending: boolean) {
   const others = currencies(rows);
   const usd = (row: CostRow) => agentMicros(row, "USD") + row.runner.micros + row.vm.micros;
   return rows.toSorted((a, b) => {
     const systemLast = Number(a.key === "system") - Number(b.key === "system");
     if (systemLast) return systemLast;
     const difference = usd(b) - usd(a);
-    if (difference) return difference;
+    if (difference) return descending ? difference : -difference;
     for (const currency of others) {
       const byCurrency = agentMicros(b, currency) - agentMicros(a, currency);
-      if (byCurrency) return byCurrency;
+      if (byCurrency) return descending ? byCurrency : -byCurrency;
     }
     return (a.key ?? "").localeCompare(b.key ?? "");
   });
@@ -138,41 +136,46 @@ function costRowName(group: string, key: CostRow["key"], label: CostRow["label"]
 }
 
 function CostTable({
+  descending,
+  sort,
   rows,
   group,
   showBillingNotes,
 }: {
+  descending: boolean;
+  sort: () => void;
   rows: CostRow[];
   group: string;
   showBillingNotes: boolean;
 }) {
   const name = [...groups, ...adminGroups].find(([value]) => value === group)?.[1] ?? "Name";
-  const columns = [
-    name,
-    "Agent cost",
-    "Runner cost",
-    "VM cost",
-    "Tokens",
-    "Turns",
-    "Not reported",
-    "Total",
-  ];
+  const columns = [name, "Agent", "Runner", "VM", "Tokens", "Turns", "Total"];
   const sums = rows.map((row) => costSums(row));
   const barCurrency = sums.some(({ USD = 0 }) => USD > 0) ? "USD" : currencies(rows)[0];
   const max = Math.max(...sums.map((sum) => sum[barCurrency ?? "USD"] ?? 0));
   return (
-    <Table aria-label="Cost breakdown" className="costs-table">
+    <Table aria-label="Cost breakdown" className="op-table">
       <TableHeader>
         <TableRow>
-          {columns.map((column) => (
-            <TableHead key={column} scope="col">
-              {column}
+          {columns.map((column, i) => (
+            <TableHead
+              key={i + column}
+              aria-sort={column === "Total" ? (descending ? "descending" : "ascending") : undefined}
+              scope="col"
+            >
+              {column === "Total" ? (
+                <button className="line" onClick={sort}>
+                  Total {descending ? <ArrowDown /> : <ArrowUp />}
+                </button>
+              ) : (
+                column
+              )}
             </TableHead>
           ))}
         </TableRow>
       </TableHeader>
       <TableBody>
-        {sortedRows(rows, group).map((row) => {
+        {rows.map((row) => {
           const { key, label, scope, agent, runner, vm } = row;
           const unreported = allUnreported(agent);
           const sum = costSums(row);
@@ -180,9 +183,8 @@ function CostTable({
           const cells = [
             money(runner.micros),
             money(vm.micros),
-            unreported ? "Not reported" : formatCount(agent.totalTokens),
+            unreported ? "Not reported" : compactTokens(agent.totalTokens),
             formatCount(agent.turns),
-            formatCount(agent.unreported),
           ];
           return (
             <TableRow key={JSON.stringify([key, scope])}>
@@ -197,7 +199,7 @@ function CostTable({
                   )}
                 </div>
               </th>
-              <TableCell>
+              <TableCell data-label="Agent">
                 {agent.costs.length
                   ? agent.costs.map((cost) => (
                       <AgentAmount
@@ -211,20 +213,25 @@ function CostTable({
                     : money(0)}
               </TableCell>
               {cells.map((value, i) => (
-                <TableCell key={columns[i + 2]}>{value}</TableCell>
+                <TableCell data-label={columns[i + 2]} key={columns[i + 2]}>
+                  {value}
+                  {i === 3 && agent.unreported > 0 && (
+                    <small className="block">{formatCount(agent.unreported)} unreported</small>
+                  )}
+                </TableCell>
               ))}
               <TableCell>
-                <div className="costs-total">
-                  <span className="costs-bar" aria-hidden="true">
-                    <span style={{ width: `${share}%` }} />
+                <div className="line">
+                  <span className="op-meter" aria-hidden="true">
+                    <i style={{ width: `${share}%` }} />
                   </span>
-                  <span>
+                  <b>
                     {unreported && !Object.values(sum).some(Boolean)
                       ? "—"
                       : Object.entries(sum).map(([currency, micros]) => (
                           <span key={currency}>{money(micros, currency)}</span>
                         ))}
-                  </span>
+                  </b>
                 </div>
               </TableCell>
             </TableRow>
@@ -239,92 +246,203 @@ function DailyChart({
   rows,
   dates,
   currency,
-  named,
+  selected,
+  pin,
 }: {
   rows: CostRow[];
   dates: number[];
   currency: string;
-  named: boolean;
+  selected: string;
+  pin: (date: string) => void;
 }) {
-  const [shown, setShown] = useState<number | null>(null);
+  const [shown, setShown] = useState("");
   const byDay = new Map(rows.map((row) => [row.key, row]));
   const bars = dates.map((date) => {
-    const row = byDay.get(day(date));
-    return { date, row, micros: (row && costSums(row)[currency]) ?? 0 };
+    const key = day(date);
+    const row = byDay.get(key);
+    const agent = agentMicros(row, currency);
+    const runner = currency === "USD" ? (row?.runner.micros ?? 0) : 0;
+    const vm = currency === "USD" ? (row?.vm.micros ?? 0) : 0;
+    return { key, date, agent, runner, vm, total: agent + runner + vm };
   });
-  const highest = bars.reduce((best, bar) => (bar.micros > best.micros ? bar : best), bars[0]!);
-  const { top, ticks } = chartScale(highest.micros);
-  const labelEvery = Math.ceil(dates.length / 6);
-  const bar = shown === null ? undefined : bars[shown];
+  const { top, ticks } = chartScale(Math.max(...bars.map((v) => v.total)));
+  const current = bars.find((b) => b.key === (shown || selected));
+  const categories = (["agent", "runner", "vm"] as const).filter(
+    (v) => currency === "USD" || v === "agent",
+  );
+  const xLabels = Array.from({ length: 7 }, (_, i) => Math.round(((dates.length - 1) * i) / 6));
   return (
-    <section className="costs-chart" aria-label={`Daily costs in ${currency}`}>
-      <div className="costs-chart-head">
-        <h2>Daily costs</h2>
-        {named && <span>{currency}</span>}
-        {highest.micros > 0 && (
-          <span>
-            Highest {money(highest.micros, currency)} on {dateLabel.format(highest.date)}
-          </span>
-        )}
-      </div>
-      <div className="costs-plot" onPointerLeave={() => setShown(null)}>
-        {ticks.map((tick) => (
-          <div key={tick} className="costs-tick" style={{ bottom: `${(tick / top) * 100}%` }}>
-            <span>{money(tick, currency, tick % 1_000_000 ? 2 : 0)}</span>
-          </div>
-        ))}
-        <div
-          role="img"
-          aria-label={`Daily cost bars in ${currency}. The table lists exact values.`}
-          className="costs-bars"
-        >
-          {bars.map(({ date, micros }, index) => (
-            <div
-              key={date}
-              data-shown={index === shown || undefined}
-              onPointerEnter={() => setShown(index)}
-            >
-              <span style={{ height: `${(micros / top) * 100}%` }} />
-            </div>
+    <section className="op-chart" aria-label={"Daily costs in " + currency}>
+      <div className="line op-between">
+        <h2>Daily costs{currency === "USD" ? "" : " · " + currency}</h2>
+        <div className="op-key line">
+          {current && (
+            <b>
+              {dateLabel.format(current.date)} · {money(current.total, currency)}
+            </b>
+          )}
+          {categories.map((c) => (
+            <span className={"line op-" + c} key={c}>
+              <i />
+              {labels[c]} {current && money(current[c], currency)}
+            </span>
           ))}
         </div>
-        {bar && (
-          <div
-            className="costs-tip"
-            aria-hidden="true"
-            data-side={shown! < bars.length / 2 ? "right" : "left"}
-            style={{ "--at": (shown! + 0.5) / bars.length } as CSSProperties}
-          >
-            <p>
-              {weekday.format(bar.date)}, {dateLabel.format(bar.date)}
-            </p>
-            <strong>{money(bar.micros, currency)}</strong>
-            {currency === "USD" && (
-              <dl>
-                <dt>Agent</dt>
-                <dd>{money(agentMicros(bar.row, currency))}</dd>
-                <dt>Runner</dt>
-                <dd>{money(bar.row?.runner.micros ?? 0)}</dd>
-                <dt>VM</dt>
-                <dd>{money(bar.row?.vm.micros ?? 0)}</dd>
-              </dl>
-            )}
-          </div>
-        )}
       </div>
-      <div className="costs-days" aria-hidden="true">
-        {dates.map((date, index) => (
-          <span key={date}>
-            {(dates.length - 1 - index) % labelEvery === 0 && <span>{dateLabel.format(date)}</span>}
-          </span>
+      <div className="op-plot">
+        {ticks.map((tick) => (
+          <div key={tick} className="op-gridline" style={{ bottom: (tick / top) * 100 + "%" }}>
+            <small>{money(tick, currency, tick % 1_000_000 ? 2 : 0)}</small>
+          </div>
         ))}
+        <div className="op-bars" onPointerLeave={() => setShown("")}>
+          {bars.map((bar, index) => (
+            <button
+              key={bar.key}
+              aria-label={dateLabel.format(bar.date) + " · " + money(bar.total, currency)}
+              aria-pressed={selected === bar.key}
+              onPointerEnter={() => setShown(bar.key)}
+              onFocus={() => setShown(bar.key)}
+              onBlur={() => setShown("")}
+              onClick={() => pin(selected === bar.key ? "" : bar.key)}
+              data-dim={!!selected && selected !== bar.key}
+            >
+              <span className="op-stack" style={{ height: (bar.total / top) * 100 + "%" }}>
+                {categories.map((c) => (
+                  <i
+                    key={c}
+                    className={"op-" + c}
+                    style={{ height: (bar[c] / (bar.total || 1)) * 100 + "%" }}
+                  />
+                ))}
+              </span>
+              {xLabels.includes(index) && (
+                <small className="op-date" data-wide={xLabels.indexOf(index) % 3 !== 0}>
+                  {dateLabel.format(bar.date)}
+                </small>
+              )}
+            </button>
+          ))}
+        </div>
       </div>
     </section>
   );
 }
 
+function exportCosts(rows: CostRow[], group: string) {
+  const csv = [
+    [
+      "Group",
+      "Key",
+      "Label",
+      "Scope",
+      "Currency",
+      "Agent",
+      "Runner",
+      "VM",
+      "Total",
+      "Tokens",
+      "Turns",
+      "Unreported",
+    ],
+    ...rows.flatMap((row) =>
+      Object.entries(costSums(row)).map(([currency, total]) => [
+        group,
+        row.key ?? "",
+        row.label ?? "",
+        row.scope ?? "",
+        currency,
+        agentMicros(row, currency) / 1e6,
+        currency === "USD" ? row.runner.micros / 1e6 : "",
+        currency === "USD" ? row.vm.micros / 1e6 : "",
+        total / 1e6,
+        allUnreported(row.agent) ? "" : row.agent.totalTokens,
+        row.agent.turns,
+        row.agent.unreported,
+      ]),
+    ),
+  ];
+  // Security: Spreadsheet applications interpret formula prefixes even in quoted CSV cells.
+  const cell = (v: string | number) =>
+    '"' + (/^[\s]*[+=@-]/.test(String(v)) ? "'" : "") + String(v).replaceAll('"', '""') + '"';
+  const file = document.createElement("a");
+  const url = URL.createObjectURL(
+    new Blob([csv.map((row) => row.map(cell).join(",")).join("\r\n")], { type: "text/csv" }),
+  );
+  file.href = url;
+  file.download = "paws-costs-" + group + ".csv";
+  file.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function Summary({
+  total,
+  days,
+  paidOnly,
+  unused,
+  admin,
+}: {
+  total: CostTotals;
+  days: number;
+  paidOnly: boolean;
+  unused: number | null;
+  admin: boolean;
+}) {
+  const all = Object.entries(costSums(total));
+  const noUsage = allUnreported(total.agent);
+  return (
+    <dl className="op-summary" aria-label="Cost totals">
+      <div>
+        <dt>Total cost</dt>
+        <dd>
+          {all.map(([currency, n]) => (
+            <strong key={currency}>{money(n, currency)}</strong>
+          ))}
+          <small>{all.map(([currency, n]) => money(n / days, currency)).join(" / ")} per day</small>
+        </dd>
+      </div>
+      <div>
+        <dt>Agent cost</dt>
+        <dd data-agent-total="">
+          {total.agent.costs.length ? (
+            total.agent.costs.map((cost) => (
+              <AgentAmount key={cost.currency} {...cost} showBillingNotes={!paidOnly} />
+            ))
+          ) : (
+            <strong>{noUsage ? "Not reported" : money(0)}</strong>
+          )}
+          {paidOnly && <small>Excludes subscriptions</small>}
+        </dd>
+      </div>
+      <div>
+        <dt>Runner cost</dt>
+        <dd>
+          <strong>{money(total.runner.micros)}</strong>
+          <small>
+            {admin && unused !== null ? money(unused) + " unused runner time" : "Machine time"}
+          </small>
+        </dd>
+      </div>
+      <div>
+        <dt>VM cost</dt>
+        <dd>
+          <strong>{money(total.vm.micros)}</strong>
+          <small>Estimated usage</small>
+        </dd>
+      </div>
+      <div>
+        <dt>Total tokens</dt>
+        <dd title={noUsage ? undefined : formatCount(total.agent.totalTokens)}>
+          <strong>{noUsage ? "Not reported" : compactTokens(total.agent.totalTokens)}</strong>
+          <small>{formatCount(total.agent.turns)} agent turns</small>
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
 type LoadedCosts = Awaited<ReturnType<typeof fetchCosts>> & {
-  from: string;
+  daily: CostRow[];
   unused: number | null;
   group: string;
   days: number;
@@ -332,28 +450,30 @@ type LoadedCosts = Awaited<ReturnType<typeof fetchCosts>> & {
 };
 type Result = { key: string; data: LoadedCosts | null };
 
-function Choice({ active, ...props }: ComponentProps<"button"> & { active: boolean }) {
-  return <button className="ds-tab" type="button" aria-pressed={active} {...props} />;
-}
-
 export function CostsPage({ admin }: { admin: boolean }) {
   const [tab, setTab] = useState("overview");
   const [days, setDays] = useState(30);
-  const [group, setGroup] = useState("day");
+  const [group, setGroup] = useState("repository");
+  const [selected, pin] = useState("");
   const [paidOnly, setPaidOnly] = useState(
     () => new URLSearchParams(window.location.search).get("billing") === "paid",
   );
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
-  const key = JSON.stringify([group, days, paidOnly, admin, revision]);
+  const now = Date.now();
+  const from = day(now - (days - 1) * DAY_MS);
+  const to = day(now);
+  const key = JSON.stringify([group, from, to, selected, paidOnly, admin, revision]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const now = Date.now();
-    const from = day(now - (days - 1) * DAY_MS);
-    const to = day(now);
+
     const filters = { from, to, ...(paidOnly ? { billing: "paid" } : {}) };
-    const params = new URLSearchParams({ group, ...filters });
+    const params = new URLSearchParams({
+      group,
+      ...filters,
+      ...(selected ? { from: selected, to: selected } : {}),
+    });
     const unusedCost = admin
       ? fetchCosts(
           new URLSearchParams({
@@ -369,10 +489,26 @@ export function CostsPage({ admin }: { admin: boolean }) {
             return null;
           })
       : Promise.resolve(null);
-    void Promise.all([fetchCosts(params, signal), unusedCost])
-      .then(([response, unused]) => {
+    const daily = fetchCosts(new URLSearchParams({ group: "day", ...filters }), signal);
+    void Promise.all([
+      group === "day" && !selected ? daily : fetchCosts(params, signal),
+      unusedCost,
+      daily,
+    ])
+      .then(([response, unused, range]) => {
         if (!signal.aborted)
-          setResult({ key, data: { ...response, from, unused, group, days, paidOnly } });
+          setResult({
+            key,
+            data: {
+              ...response,
+              total: range.total,
+              daily: range.entries,
+              unused,
+              group,
+              days,
+              paidOnly,
+            },
+          });
       })
       .catch((cause) => {
         if (signal.aborted) return;
@@ -380,7 +516,7 @@ export function CostsPage({ admin }: { admin: boolean }) {
         setResult({ key, data: null });
       });
     return () => controller.abort();
-  }, [admin, days, group, key, paidOnly]);
+  }, [admin, days, group, key, paidOnly, selected, from, to]);
   const loading = result?.key !== key;
   const data = result?.data;
   const reload = () => setRevision((value) => value + 1);
@@ -391,153 +527,156 @@ export function CostsPage({ admin }: { admin: boolean }) {
     window.history.replaceState(window.history.state, "", url);
     setPaidOnly(!paidOnly);
   };
+  const [descending, sort] = useState(true);
+  const dates = Array.from({ length: days }, (_, i) => Date.parse(from) + i * DAY_MS);
+  const rows = data ? sortedRows(data.entries, descending) : [];
   return (
-    <Tabs
-      className="costs-page"
-      value={tab}
-      onValueChange={(next) => {
-        setTab(next);
-        if (next === "overview" && admin) reload();
-      }}
-    >
-      <Toolbar
-        title="Costs"
-        summary={
-          <>
-            {data && (
-              <p className="costs-sum" data-stale={loading || undefined}>
-                {Object.entries(costSums(data.total)).map(([currency, micros]) => (
-                  <b key={currency}>{money(micros, currency)}</b>
-                ))}
-                total
-              </p>
-            )}
-            <TabsList aria-label="Costs" className="ds-tabs">
-              <TabsTrigger value="overview" className="ds-tab">
-                Overview
-              </TabsTrigger>
-              <TabsTrigger value="settings" className="ds-tab">
-                Settings
-              </TabsTrigger>
-            </TabsList>
-          </>
-        }
-        filters={
-          tab === "overview" && (
-            <>
-              <div role="group" aria-label="Date range" className="ds-tabs">
-                {ranges.map((range) => (
-                  <Choice key={range} active={days === range} onClick={() => setDays(range)}>
-                    {range} days
-                  </Choice>
-                ))}
-              </div>
-              <FilterChip aria-pressed={paidOnly} onClick={togglePaid}>
-                Paid usage only
-              </FilterChip>
-            </>
-          )
-        }
-      />
-      <TabsContent value="overview" keepMounted className="costs-overview">
-        <div role="group" aria-label="Group by" className="ds-tabs costs-groups">
-          {(admin ? [...groups, ...adminGroups] : groups).map(([value, name]) => (
-            <Choice key={value} active={group === value} onClick={() => setGroup(value)}>
-              {name}
-            </Choice>
-          ))}
-        </div>
-        {loading && (
-          <p className={data ? "sr-only" : "costs-message"} role="status">
-            Loading costs…
-          </p>
-        )}
-        {!loading && data === null && (
-          <div className="costs-message" role="alert">
-            <p>Could not load costs.</p>
-            <Button variant="neutral" size="sm" onClick={reload}>
-              Retry
+    <div className="op-costs op-page">
+      <div className="extra-heading">
+        <div>
+          <div className="line">
+            <h1>Costs</h1>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={tab === "overview" ? "Cost settings" : "Cost overview"}
+              title={tab === "overview" ? "Cost settings" : "Cost overview"}
+              onClick={() => {
+                setTab(tab === "overview" ? "settings" : "overview");
+                if (tab === "settings" && admin) reload();
+              }}
+            >
+              {tab === "overview" ? <Settings /> : <ArrowLeft />}
             </Button>
           </div>
-        )}
-        {data && (
-          <div aria-busy={loading} data-stale={loading || undefined}>
-            <CostsOverview data={data} admin={admin} />
+          <p>
+            {tab === "overview"
+              ? dateLabel.format(Date.parse(from)) +
+                " – " +
+                dateLabel.format(Date.parse(to)) +
+                " · " +
+                (data ? Object.keys(costSums(data.total)).join(", ") : "USD") +
+                " · UTC"
+              : "Settings"}
+          </p>
+        </div>
+        {tab === "overview" && (
+          <div className="extra-buttons">
+            <div className="op-range" role="group" aria-label="Date range">
+              {ranges.map((range) => (
+                <button
+                  key={range}
+                  aria-pressed={days === range}
+                  onClick={() => {
+                    setDays(range);
+                    pin("");
+                  }}
+                >
+                  {range} days
+                </button>
+              ))}
+            </div>
+            <label className="line op-paid">
+              <input type="checkbox" checked={paidOnly} onChange={togglePaid} />
+              Paid usage only
+            </label>
           </div>
         )}
-      </TabsContent>
-      <TabsContent value="settings" className="costs-settings">
-        <CostsSettings admin={admin} />
-      </TabsContent>
-    </Tabs>
-  );
-}
-
-function CostsOverview({ data, admin }: { data: LoadedCosts; admin: boolean }) {
-  const { total, entries, unused, group, paidOnly } = data;
-  const noUsage = allUnreported(total.agent);
-  const dates = Array.from({ length: data.days }, (_, i) => Date.parse(data.from) + i * DAY_MS);
-  const others = currencies(entries);
-  return (
-    <>
-      <div className="costs-summary">
-        <dl aria-label="Cost totals">
-          <div>
-            <dt>Agent cost</dt>
-            {total.agent.costs.length ? (
-              total.agent.costs.map((cost) => (
-                <dd key={cost.currency}>
-                  <AgentAmount {...cost} showBillingNotes={!paidOnly} />
-                </dd>
-              ))
-            ) : (
-              <dd>{noUsage ? "Not reported" : money(0)}</dd>
-            )}
-          </div>
-          <div>
-            <dt>Runner cost</dt>
-            <dd>{money(total.runner.micros)}</dd>
-            {admin && (
-              <dd className="costs-note">
-                {unused === null
-                  ? "Unused runner time unavailable"
-                  : `${money(unused)} unused runner time`}
-              </dd>
-            )}
-          </div>
-          <div>
-            <dt>VM cost</dt>
-            <dd>{money(total.vm.micros)}</dd>
-          </div>
-          <div>
-            <dt>Total tokens</dt>
-            <dd title={noUsage ? undefined : formatCount(total.agent.totalTokens)}>
-              {noUsage ? "Not reported" : compactTokens(total.agent.totalTokens)}
-            </dd>
-          </div>
-        </dl>
-        <p className="costs-note">
-          Subscription usage is shown at what it would cost per token. Choose Paid usage only to see
-          extra usage and API keys.
-        </p>
       </div>
-      {entries.length === 0 ? (
-        <p className="costs-message">No costs for this date range.</p>
+      {tab === "settings" ? (
+        <div className="costs-settings">
+          <CostsSettings admin={admin} />
+        </div>
       ) : (
         <>
-          {group === "day" &&
-            ["USD", ...others].map((currency) => (
-              <DailyChart
-                key={currency}
-                rows={entries}
-                dates={dates}
-                currency={currency}
-                named={others.length > 0}
-              />
-            ))}
-          <CostTable rows={entries} group={group} showBillingNotes={!paidOnly} />
+          {loading && (
+            <p className={data ? "sr-only" : "costs-message"} role="status">
+              Loading costs…
+            </p>
+          )}
+          {!loading && data === null && (
+            <div className="costs-message" role="alert">
+              <p>Could not load costs.</p>
+              <Button variant="neutral" size="sm" onClick={reload}>
+                Retry
+              </Button>
+            </div>
+          )}
+          {data && (
+            <div aria-busy={loading} data-stale={loading || undefined}>
+              <Summary {...data} admin={admin} />
+              {data.daily.length > 0 &&
+                Object.keys(costSums(data.total)).map((currency) => (
+                  <DailyChart
+                    key={currency}
+                    rows={data.daily}
+                    dates={dates}
+                    currency={currency}
+                    selected={selected}
+                    pin={pin}
+                  />
+                ))}
+              <div className="line op-between op-tools">
+                <h2>Breakdown</h2>
+                {selected && (
+                  <button
+                    className="line op-clear"
+                    onClick={() => pin("")}
+                    aria-label="Clear selected day"
+                  >
+                    {dateLabel.format(Date.parse(selected))} <X />
+                  </button>
+                )}
+                <div className="line">
+                  <label>
+                    Group by{" "}
+                    <select
+                      aria-label="Group by"
+                      value={group}
+                      onChange={(e) => {
+                        setGroup(e.target.value);
+                        sort(true);
+                      }}
+                    >
+                      {(admin ? [...groups, ...adminGroups] : groups).map(([value, name]) => (
+                        <option key={value} value={value}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabled={loading || !rows.length}
+                    onClick={() => exportCosts(rows, data.group)}
+                  >
+                    <Download />
+                    Export CSV
+                  </Button>
+                </div>
+              </div>
+              {rows.length ? (
+                <CostTable
+                  rows={rows}
+                  group={data.group}
+                  showBillingNotes={!data.paidOnly}
+                  descending={descending}
+                  sort={() => sort(!descending)}
+                />
+              ) : (
+                <p className="costs-message">No costs for this date range.</p>
+              )}
+              <p className="op-note">
+                {data.paidOnly
+                  ? "Plan-covered tokens are excluded."
+                  : "Subscription usage is valued at the equivalent API price."}{" "}
+                Totals include the separate runner ledger.
+              </p>
+            </div>
+          )}
         </>
       )}
-    </>
+    </div>
   );
 }

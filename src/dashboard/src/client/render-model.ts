@@ -5,9 +5,6 @@ import type {
   IssueListResponse,
   MergeQueueResponse,
   OverviewResponse,
-  QuestionDetailResponse,
-  NeedsInputResponse,
-  QuestionListResponse,
   SetupResponse,
 } from "../contract";
 import type { CloseoutView } from "./closeout";
@@ -27,11 +24,6 @@ export interface RenderModel {
   mergeLanes?: MergeLanes;
   issues?: IssueListResponse | null;
   issue?: IssueDetailResponse | null;
-  questions?: QuestionListResponse | null;
-  needsInput?: NeedsInputResponse | null;
-  question?: QuestionDetailResponse | null;
-  missingQuestion?: string | null;
-  questionCursor?: string | null;
   evidenceList?: EvidenceListResponse | null;
   evidence?: EvidenceMetadataResponse | null;
   missingEvidence?: string | null;
@@ -69,17 +61,13 @@ export function renderBanner(model: RenderModel): string {
         ? model.overview
         : resource === "mergeQueue"
           ? model.mergeQueue
-          : resource === "questions"
-            ? model.questions
-            : resource === "question"
-              ? model.question
-              : resource === "evidenceGallery"
-                ? model.evidenceList
-                : resource === "evidence"
-                  ? model.evidence
-                  : resource === "issues"
-                    ? model.issues
-                    : resource === "issue" && openDetail(model);
+          : resource === "evidenceGallery"
+            ? model.evidenceList
+            : resource === "evidence"
+              ? model.evidence
+              : resource === "issues"
+                ? model.issues
+                : resource === "issue" && openDetail(model);
     if (!kept && resource !== null) return "";
     return errorBanner(
       kept ? `${PAGES[model.route.view].title} did not refresh.` : "This page did not load.",

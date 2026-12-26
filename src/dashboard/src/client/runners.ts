@@ -1,7 +1,23 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server.browser";
+import {
+  Server,
+  Search,
+  ArrowRight,
+  Clock3,
+  Plus,
+  Cpu,
+  MemoryStick,
+  HardDrive,
+  Pause,
+  Play,
+  X,
+} from "lucide-react";
+import { OVERVIEW_API_PATH, parseOverviewResponse, type OverviewIssue } from "../contract";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import type { ItemState } from "../contract";
-import { durationLabel, esc, skillVersionLabel, waitingLabel } from "./format";
+import { waitReason, durationLabel, esc, skillVersionLabel, waitingLabel } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { keyboardFooter, toolbar } from "./ui/design-markup";
 import { readCsrfToken } from "./csrf";
@@ -538,6 +554,7 @@ type AgentSignIn = { agent: string } & (
   | { state: "unavailable"; reason: string }
 );
 type RunnerListView = {
+  tab?: string;
   now: number;
   serverVersion: string | null;
   latestRunnerVersion?: string | null;
@@ -726,6 +743,109 @@ function noteMarkup([tone, text, href]: RowTag): string {
     : `<span class="${kind}">${esc(text)}</span>`;
 }
 
+const icons = {
+  Server,
+  Search,
+  ArrowRight,
+  Clock3,
+  Plus,
+  Cpu,
+  MemoryStick,
+  HardDrive,
+  Pause,
+  Play,
+  X,
+};
+const icon = (name: keyof typeof icons) =>
+  renderToStaticMarkup(createElement(icons[name], { "aria-hidden": true, size: 16 }));
+const states = {
+  idle: "Available",
+  running: "Busy",
+  offline: "Offline",
+  paused: "Paused",
+  draining: "Draining",
+  drained: "Drained",
+  revoked: "Revoked",
+};
+function stateName(line: RunnerLine) {
+  return line.glyph === "offline" && line.state[0]?.[1] !== "Offline"
+    ? "Unhealthy"
+    : states[line.glyph];
+}
+function statusDot(line: RunnerLine) {
+  const state = stateName(line);
+  return `<span class="line"><i data-state="${state}"></i>${state}</span>`;
+}
+function meter(value: number) {
+  return `<progress class="op-meter" aria-hidden="true" max="100" value="${Math.max(0, Math.min(100, value))}"></progress>`;
+}
+function currentTitle(line: RunnerLine, key: string, view: RunnerListView) {
+  return (
+    line.runner?.running?.find((r) => r.identifier === key)?.title ??
+    view.issueVms?.find((v) => v.identifier === key)?.title
+  );
+}
+function queueMarkup(items: OverviewIssue[] | null) {
+  if (!items?.length) return "";
+  return `<section class="op-queue"><h2>Queued work</h2>${items.map((w) => `<a href="${esc(routeHref({ view: "issues", id: w.id }))}" class="line">${icon("Clock3")}<code>${esc(w.id)}</code><span>${esc(w.title)}<small>${esc(waitReason(w) ?? "")}</small></span>${icon("ArrowRight")}</a>`).join("")}</section>`;
+}
+function matchesState(line: RunnerLine, filter: string) {
+  if (filter === "All" || stateName(line) === filter) return true;
+  return (
+    filter === "Available" &&
+    line.glyph === "running" &&
+    line.capacity !== null &&
+    line.capacity.used < line.capacity.total
+  );
+}
+function listFilters(lines: RunnerLine[], filter: string, query: string) {
+  const groups = [
+    "All",
+    "Busy",
+    "Available",
+    "Paused",
+    "Draining",
+    "Drained",
+    "Offline",
+    "Unhealthy",
+  ];
+  const counts = groups
+    .map((g) => ({
+      name: g,
+      count: lines.filter((l) => matchesState(l, g)).length,
+    }))
+    .filter((g) => g.count > 0 || g.name === filter || g.name === "All");
+  return `<div class="ov-top">
+ <div class="line ov-tabs" aria-label="Filter machines" role="group">${counts.map(({ name, count }) => `<button data-machine-filter="${name}" data-focus="filter:${name}" aria-pressed="${name === filter}">${name}<span>${count}</span></button>`).join("")}</div>
+ <label class="line op-search">${icon("Search")}<input type="search" placeholder="Find machine or issue" aria-label="Find machine or issue" value="${esc(query)}" data-focus="machine-search" data-machine-search></label></div>`;
+}
+function listSummary(lines: RunnerLine[], queued: OverviewIssue[] | null, now: number) {
+  const online = lines.filter(({ runner, host }) =>
+    host ? host.online : runner && runnerOnline(runner, now),
+  );
+  const busy = online.filter((l) => l.current.length || l.capacity?.used || l.glyph === "running");
+  const available = online.filter((l) => matchesState(l, "Available"));
+  return `<dl class="op-summary" aria-label="Machine activity">${[
+    ["Online", online.length, "Connected machines"],
+    ["Busy", busy.length, "Active sessions"],
+    ["Available", available.length, "Ready for new work"],
+    [
+      "Queued",
+      queued?.length ?? "—",
+      queued === null
+        ? "Queue unavailable"
+        : queued.some((w) => w.blockers.length || w.held?.reason === "blocked")
+          ? "Includes blocked work"
+          : "Waiting to start",
+    ],
+  ]
+    .map(
+      ([name, value, detail]) =>
+        `<div><dt>${name}</dt><dd><strong>${value}</strong><small>${detail}</small></dd></div>`,
+    )
+    .join("")}</dl>`;
+}
+
 function lineMarkup(line: RunnerLine, view: RunnerListView): string {
   const id = esc(line.id);
   const label = line.state.map(([, text]) => text).join(" · ");
@@ -745,7 +865,19 @@ function lineMarkup(line: RunnerLine, view: RunnerListView): string {
     : BLANK;
   const price = view.prices?.get(line.id) ?? null;
   const chosen = view.selected === line.id ? ' data-selected="true" aria-current="true"' : "";
-  return `<div class="ds-row runner-row" role="row" data-runner-row="${id}"${line.host ? ` data-vm-host="${id}"` : ""}${chosen}><span role="cell">${glyphMarkup(line.glyph, label)}</span><span class="runner-row-name" role="cell"><a href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="open:${id}">${esc(line.name)}</a><span class="runner-facts">${facts}</span>${line.notes.map(noteMarkup).join("")}</span><span role="cell"${line.capacity ? ` title="${esc(line.capacity.label)}"` : ""}>${line.capacity ? `${line.capacity.used}/${line.capacity.total} slots` : BLANK}</span><span class="runner-current" role="cell">${current}</span><span class="runner-seen" role="cell">${seen}</span><span class="runner-version" role="cell">${versionMarkup(line.runner, view)}</span>${view.prices ? `<span class="runner-price" role="cell">${price === null ? BLANK : esc(priceLabel(price))}</span>` : ""}</div>`;
+  const cpu = line.runner?.metrics?.cpuPercent;
+  const title = line.current.length === 1 ? currentTitle(line, line.current[0]!, view) : null;
+  const link = esc(routeHref({ view: "runners", id: line.id }));
+  const more = `<details data-details="row:${id}"><summary aria-label="Machine information for ${esc(line.name)}" data-focus="info:${id}"></summary><div><span class="runner-facts">${facts}</span>
+  <span role="cell"${line.capacity ? ` title="${esc(line.capacity.label)}"` : ""}>${line.capacity ? `${line.capacity.used}/${line.capacity.total} slots` : BLANK}</span>
+  Seen <span class="runner-seen" role="cell">${seen}</span>
+  Version <span class="runner-version" role="cell">${versionMarkup(line.runner, view)}</span>
+  ${view.prices ? `Price <span class="runner-price" role="cell">${price === null ? BLANK : esc(priceLabel(price))}</span>` : ""}</div></details>`;
+  return `<div class="op-machine" role="row" data-runner-row="${id}"${line.host ? ` data-vm-host="${id}"` : ""}${chosen}>
+  <span class="runner-row-name" role="cell"><span class="line">${icon("Server")}<a href="${link}" data-focus="open:${id}">${esc(line.name)}</a></span>${line.notes.map(noteMarkup).join("")}</span><span role="cell"><span class="line" title="${esc(label)}">${glyphMarkup(line.glyph, label)}${stateName(line)}</span></span>
+  <span class="runner-current" role="cell">${line.current.length ? `<code>${current}</code>${title ? `<small>${esc(title)}</small>` : ""}` : "<small>No active session</small>"}</span>
+  <span role="cell" class="op-usage">${cpu == null ? BLANK : `${Math.round(cpu)}%${meter(cpu)}`}</span>
+  ${more}</div>`;
 }
 
 export function runnerRowMarkup(runner: Runner, view: RunnerListView): string {
@@ -784,18 +916,17 @@ export function runnerTallyMarkup(
   return `<span class="runner-tally" role="group" aria-label="Runner summary"><span><b>${online}</b> online</span> <span><b>${sum("used")}</b>/${sum("total")} slots</span>${price}</span>`;
 }
 
-function columnHead(prices: boolean): string {
-  return `<div class="ds-row ds-column-head" role="row"><span role="columnheader"><span class="sr-only">Status</span></span><span role="columnheader">Runner</span><span role="columnheader">Capacity</span><span class="runner-current" role="columnheader">Current issue</span><span class="runner-seen" role="columnheader">Seen</span><span class="runner-version" role="columnheader">Version</span>${prices ? '<span class="runner-price" role="columnheader">Price</span>' : ""}</div>`;
+function columnHead() {
+  return `<div class="op-machine op-label" role="row">${["Machine", "Status", "Session", "CPU"].map((h) => `<span role="columnheader">${h}</span>`).join("")}</div>`;
 }
-
 function groupMarkup(
   key: string,
   name: string,
   rows: readonly string[],
-  view: { prices: boolean; aside?: string; empty?: string },
+  view: { aside?: string; empty?: string } = {},
 ): string {
   const body = rows.length
-    ? `<div role="table" aria-labelledby="${key}-heading">${columnHead(view.prices)}${rows.join("")}</div>`
+    ? `<div role="table" aria-labelledby="${key}-heading">${columnHead()}${rows.join("")}</div>`
     : (view.empty ?? "");
   return `<section aria-labelledby="${key}-heading" data-runners-section="${key}"><h2 class="ds-group" id="${key}-heading">${esc(name)}<span class="ds-count">${rows.length}</span>${view.aside ?? ""}</h2>${body}</section>`;
 }
@@ -806,7 +937,6 @@ export function yourRunnersMarkup(runners: readonly Runner[], view: RunnerListVi
     "yours",
     "Your runners",
     runners.map((runner) => runnerRowMarkup(runner, view)),
-    { prices: Boolean(view.prices) },
   );
 }
 
@@ -844,7 +974,6 @@ export function vmHostsMarkup(
       ),
     ),
     {
-      prices: Boolean(view.prices),
       aside:
         view.allowance === null
           ? ""
@@ -863,7 +992,6 @@ export function membersRunnersMarkup(runners: readonly Runner[], view: RunnerLis
     [...runners]
       .sort((left, right) => owner(left).localeCompare(owner(right)))
       .map((runner) => runnerRowMarkup(runner, view)),
-    { prices: Boolean(view.prices) },
   );
 }
 
@@ -932,14 +1060,70 @@ function lineRailMarkup(
   const size = host
     ? `<span>${host.vm.vcpus} vCPUs · ${host.vm.memoryGb} GB</span><span>${host.vm.diskGb} GB disk</span>${view.manages ? `<a class="muted" href="${esc(routeHref({ view: "workspace", page: "issue-vms" }))}" data-focus="vm-host-size:${id}">Set in Workspace › Issue VMs</a>` : ""}`
     : "";
-  const vm = reportedVmSizeMarkup(view.memberVms?.get(line.id));
+  const vmSize = reportedVmSizeMarkup(view.memberVms?.get(line.id));
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
   const notes = [
     ...(runner?.unhealthy ? [["bad", `Health check failed: ${runner.unhealthy}`] as RowTag] : []),
     ...line.notes,
   ];
-  const controls = controlsMarkup(runner ?? line, view);
-  return `<aside class="runner-rail" aria-labelledby="runner-rail-name" data-runner-rail="${id}"><div class="runner-rail-head"><h2 class="mono" id="runner-rail-name">${esc(line.name)}</h2><button class="btn" data-variant="ghost" data-runner-rail-close data-focus="rail-close" aria-label="Close ${esc(line.name)}"><svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m3.5 3.5 7 7m0-7-7 7"/></svg></button></div>${glyphMarkup(line.glyph)}<p class="runner-rail-status">${status}</p>${notes.map(noteMarkup).join("")}<dl>${fact("Capacity", line.capacity ? `${line.capacity.used} of ${line.capacity.total} slots in use` : "")}${view.prices ? fact("Price", priceMarkup(view.prices.get(line.id) ?? null)) : ""}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${fact("VM", vm)}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Agents", lines(agents))}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${controls}${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Settings, skills and history</a>` : ""}</aside>`;
+  const target = runner ?? line;
+  const canPause = view.pauses && line.status !== "revoked";
+  const controls = `<div class="row runner-actions">${canPause ? `<span class="op-toggle">${icon(target.status === "active" ? "Pause" : "Play")}${pauseMarkup(target, { manages: view.pauses, busy: view.busy })}</span>` : ""}${view.manages && target.status === "active" ? `<button class="btn" data-runner-status="draining" data-runner="${id}" data-focus="status:${id}:draining"${view.busy ? " disabled" : ""}>Drain</button>` : ""}</div>`;
+  const advanced = `<div class="row runner-actions">${copyMarkup(line.id)}${view.manages ? removeMarkup(line.id, "Disconnect this runner and stop accepting its work.", view.busy) : ""}</div>`;
+  const tabs = ["Resources", "Software", "Access"];
+  const active = view.tab ?? "Resources";
+  const panels = tabs
+    .map(
+      (name) =>
+        `<button aria-pressed="${active === name}" data-machine-panel="${name}" data-focus="panel:${name}">${name}</button>`,
+    )
+    .join("");
+  const sessionCards = line.current
+    .map((key) => {
+      const session = sessions.find((r) => r.identifier === key);
+      const vm = view.issueVms?.find((v) => v.identifier === key);
+      const title = currentTitle(line, key, view);
+      const phase = session
+        ? { working: "Working", closeout: "Closeout", fixing: "Fixing checks", merging: "Merging" }[
+            session.phase
+          ]
+        : vm
+          ? issueVmStatus(vm)[1]
+          : "";
+      const at = session?.startedAt ?? vm?.stateSince;
+      return `<a class="op-session" href="${esc(routeHref({ view: "issues", id: key }))}"><span class="line"><code>${esc(key)}</code><small>${at ? esc(agoLabel(at, view.now)) : ""}</small>${icon("ArrowRight")}</span><b>${esc(title ?? "")}</b><small>${esc(phase)}</small></a>`;
+    })
+    .join("");
+  const usage = metrics
+    ? metricsGauges(metrics)
+        .slice(0, 3)
+        .map(({ label, value, detail, fill, high }, index) => {
+          const name = (["Cpu", "MemoryStick", "HardDrive"] as const)[index]!;
+          return `<div class="op-resource"><div class="line">${icon(name)}${esc(label)}<small>${esc(index === 0 && metrics.cpuCount ? `${metrics.cpuCount} vCPUs` : (detail ?? ""))}</small><b${high ? ' class="err"' : ""}>${esc(value)}</b></div>${fill === undefined ? "" : meter(fill)}</div>`;
+        })
+        .join("")
+    : '<p class="op-note">Machine metrics have not been reported.</p>';
+  const runtime = (runner?.runtimes ?? [])
+    .map((r) => fact(esc(r.tool), esc(r.version + " · " + r.status)))
+    .join("");
+  const slots = line.capacity ? `${line.capacity.used} of ${line.capacity.total} slots in use` : "";
+  const facts = [
+    os,
+    host ? "VM host" : runner?.isolation === "issue_vm" ? "Issue VM" : "",
+    slots,
+  ].filter(Boolean);
+  const access = runner?.repositories
+    ? runnerRepositoriesMarkup(runner, { manages: false, busy: view.busy, workspace: [] })
+    : "";
+  return `<aside class="op-inspect" aria-labelledby="runner-rail-name" data-runner-rail="${id}">
+ <div class="line op-between"><h2 id="runner-rail-name">${esc(line.name)}</h2><div class="line">${statusDot(line)}<button data-runner-rail-close data-focus="rail-close" aria-label="Close ${esc(line.name)}">${icon("X")}</button></div></div>
+ <small>${esc(facts.join(" · "))}</small>${notes.map(noteMarkup).join("")}
+ ${controls}${sessionCards}
+ <div class="line ov-tabs" role="group" aria-label="Machine details">${panels}</div>
+ <div${active === "Resources" ? "" : " hidden"}>${usage}<p class="runner-rail-status">${status}</p></div>
+ <div${active === "Software" ? "" : " hidden"}><dl>${fact("Agents", lines(agents) || "Not reported")}${runtime}</dl></div>
+ <div${active === "Access" ? "" : " hidden"}><dl>${fact("Owner", esc(runner?.ownerName ?? ""))}${fact("Capacity", slots)}${view.prices ? fact("Price", priceMarkup(view.prices.get(line.id) ?? null)) : ""}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${fact("VM", vmSize)}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${access}${advanced}</div>
+ ${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Settings, skills and history</a>` : ""}</aside>`;
 }
 
 export function runnerRailMarkup(
@@ -1254,6 +1438,11 @@ export function runnerMetricsMarkup(metrics: Runner["metrics"], now: number): st
   if (!metrics)
     return '<section class="runner-host" aria-label="Runner metrics"><p class="muted">This runner has not reported runner metrics yet.</p></section>';
   const stale = now - metrics.reportedAt > RUNNER_STALE_MS;
+  const gauges = metricsGauges(metrics);
+  return `<section class="runner-host" aria-label="Runner metrics"${stale ? ' data-stale=""' : ""}><dl class="runner-gauges${stale ? " stale" : ""}">${gauges.map(gaugeMarkup).join("")}</dl></section>`;
+}
+
+function metricsGauges(metrics: NonNullable<Runner["metrics"]>) {
   const missing = (label: string): Gauge => ({ label, value: "Not reported", high: false });
   const share = (label: string, total: number | null, free: number | null, detail: string) => {
     if (total === null || free === null || total <= 0) return missing(label);
@@ -1308,7 +1497,7 @@ export function runnerMetricsMarkup(metrics: Runner["metrics"], now: number): st
             high: false,
           },
   ];
-  return `<section class="runner-host" aria-label="Runner metrics"${stale ? ' data-stale=""' : ""}><dl class="runner-gauges${stale ? " stale" : ""}">${gauges.map(gaugeMarkup).join("")}</dl></section>`;
+  return gauges;
 }
 
 export function runnerAgentsMarkup(
@@ -1551,7 +1740,12 @@ export function createRunners() {
   let stopPolling: (() => void) | null = null;
   let prices: ReadonlyMap<string, number | null> | null = null;
   let highlighted: string | null = null;
-  let railOpen = false;
+  let railOpen = true;
+  let tab = "Resources";
+  let query = "";
+  let filter = "All";
+  let queued: OverviewIssue[] | null = null;
+  let confirmingStatus: { id: string; status: "paused" | "draining" } | null = null;
 
   function manages() {
     return session !== null && session.role === "admin";
@@ -1560,7 +1754,12 @@ export function createRunners() {
     session = null;
     prices = null;
     highlighted = null;
-    railOpen = false;
+    railOpen = true;
+    tab = "Resources";
+    query = "";
+    filter = "All";
+    queued = null;
+    confirmingStatus = null;
     loaded = false;
     runners = [];
     serverVersion = null;
@@ -1671,7 +1870,7 @@ export function createRunners() {
               return null;
             })
           : null;
-      const [identity, activity, hostListing, limits] = await Promise.all([
+      const [identity, activity, hostListing, limits, queue] = await Promise.all([
         api<Session>("/api/auth/session"),
         target === null
           ? { usage: [] }
@@ -1686,6 +1885,19 @@ export function createRunners() {
           journalCaught(caught, "runners.load.allowance", null);
           return null;
         }),
+        target === null
+          ? api<unknown>(OVERVIEW_API_PATH)
+              .then((input) => {
+                const data = parseOverviewResponse(input);
+                return data.ok
+                  ? data.response.issues.filter((w) => w.state === "queued" && !w.workState)
+                  : null;
+              })
+              .catch((cause) => {
+                journalCaught(cause, "runners.load.queue", null);
+                return null;
+              })
+          : null,
       ]);
       const issueVmListing = await listedIssueVms;
       if (current !== generation) return;
@@ -1755,6 +1967,7 @@ export function createRunners() {
         agentUpdates = null;
         agentUpdateDraft = null;
       }
+      queued = queue;
       runners = listedRunners(list.runners);
       loaded = true;
       serverVersion = list.serverVersion ?? null;
@@ -1829,7 +2042,6 @@ export function createRunners() {
       !memberVms.some((vm) => vm.runnerId === runner.id)
     );
   }
-  /* Why: Too narrow for the side panel, so a row opens the runner's page. */
   function narrow(): boolean {
     return window.matchMedia?.("(max-width: 1023px)").matches ?? false;
   }
@@ -1837,8 +2049,7 @@ export function createRunners() {
     const alert = error ? `<p role="alert" class="err">${esc(error)}</p>` : "";
     const adding = addsHosts() && addingHost;
     const dialog = adding ? addDialog(now, disabled, alert) : "";
-    const add =
-      '<button class="btn" data-runner-add aria-haspopup="dialog" data-focus="add">Add a machine</button>';
+    const add = `<button class="btn primary" data-runner-add aria-haspopup="dialog" data-focus="add">${icon("Plus")}Add a machine</button>`;
     const old = runners.filter(personal);
     const current = runners.filter((runner) => !old.includes(runner));
     const listed = runners.length > 0 || Boolean(issueVms?.length);
@@ -1872,25 +2083,77 @@ export function createRunners() {
       memberVms: vmsByRunner,
       issueVms,
       prices,
+      tab,
       selected: highlighted,
     };
     const hostIds = new Set(vmHosts.map((host) => host.id));
     const shown = current.filter(
-      (runner) => runner.isolation !== "issue_vm" && !hostIds.has(runner.id),
+      (runner) =>
+        !hostIds.has(runner.id) &&
+        runner.isolation !== "issue_vm" &&
+        (manages() || runner.ownerUserId === session?.userId),
     );
-    const own = shown.filter((runner) => runner.ownerUserId === session?.userId);
-    const others = shown.filter((runner) => runner.ownerUserId !== session?.userId);
+    const lines = [
+      ...vmHosts.map((h) =>
+        hostLine(
+          h,
+          current.find((r) => r.id === h.id),
+          rows,
+        ),
+      ),
+      ...shown.map((r) => runnerLine(r, rows)),
+    ];
+    const visible = lines.filter(
+      (l) =>
+        matchesState(l, filter) &&
+        [l.name, ...l.current, ...l.current.map((k) => currentTitle(l, k, rows))]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.toLowerCase().trim()),
+    );
+    const ids = new Set(visible.map((l) => l.id));
+    const own = shown.filter(
+      (runner) => ids.has(runner.id) && runner.ownerUserId === session?.userId,
+    );
+    const others = shown.filter(
+      (runner) => ids.has(runner.id) && runner.ownerUserId !== session?.userId,
+    );
+    const hosts = vmHosts.filter((h) => ids.has(h.id));
     const issueVmRows = issueVmsMarkup(issueVms, issueVmsNeedSetup, now, (runnerId) => {
       const runner = runners.find((entry) => entry.id === runnerId);
       return runner ? runnerAgentNotes(runner).map(noteMarkup).join("") : "";
     });
+    const chosen = railOpen
+      ? (
+          visible.find((l) => l.id === highlighted) ??
+          visible.find((l) => l.current.length) ??
+          visible[0]
+        )?.id
+      : null;
+    rows.selected = chosen ?? null;
+    const groups =
+      vmHostsMarkup(hosts, {
+        ...rows,
+        runners,
+        allowance: hosts.length || !lines.length ? allowance : null,
+      }) +
+      yourRunnersMarkup(own, rows) +
+      membersRunnersMarkup(others, rows);
+    const noMatch =
+      lines.length && !visible.length
+        ? '<div class="op-empty"><h2>No matching machines</h2><button class="btn" data-machine-reset>Clear filters</button></div>'
+        : "";
+    const filters = lines.length ? listFilters(lines, filter, query) : "";
     const sections = !loaded
       ? ""
-      : !listed && !vmHosts.length && empty
-        ? issueVmRows
-        : `${vmHostsMarkup(vmHosts, { ...rows, runners, allowance })}${issueVmRows}${yourRunnersMarkup(own, rows)}${manages() ? membersRunnersMarkup(others, rows) : ""}${personalRunnersMarkup(old, { now, manages: manages(), busy })}`;
+      : filters +
+        groups +
+        noMatch +
+        queueMarkup(queued) +
+        issueVmRows +
+        personalRunnersMarkup(old, { now, manages: manages(), busy });
+    const summary = loaded && lines.length ? listSummary(lines, queued, now) : "";
     const tally = loaded ? runnerTallyMarkup(shown, vmHosts, rows) : "";
-    const chosen = railOpen ? highlighted : null;
     const host = vmHosts.find((entry) => entry.id === chosen);
     const runner = runners.find((entry) => entry.id === chosen);
     const target = runner ?? host;
@@ -1905,9 +2168,20 @@ export function createRunners() {
       : runner
         ? runnerRailMarkup(runner, controls)
         : "";
+    const pending = confirmingStatus && lines.find((l) => l.id === confirmingStatus?.id);
+    const verb = confirmingStatus?.status === "paused" ? "Pause" : "Drain";
+    const confirm = pending
+      ? `<dialog id="machine-confirm" aria-labelledby="machine-confirm-label"><div class="dialog-body"><h2 id="machine-confirm-label">${verb} ${esc(pending.name)}?</h2><p>${verb === "Pause" ? "Stop assigning new work until you resume this machine." : "Stop assigning new work and mark this machine as drained once all sessions finish."} Existing sessions can finish.</p>
+    <div class="line"><button data-machine-cancel class="btn">Cancel</button><button class="btn primary" data-machine-confirm>${verb} machine</button></div></div></dialog>`
+      : "";
     const settings = manages() ? agentUpdatesMarkup(agentUpdates, agentUpdateDraft, busy, now) : "";
     const keys = shown.length || vmHosts.length ? ROW_SHORTCUTS : [];
-    return `<div class="runner-page"${prices ? " data-prices" : ""}${rail ? " data-rail" : ""}>${toolbar("Runners", "", `${agents}${adds}`, tally)}<div class="runner-list"><div class="runner-notices">${adding || showingAgents ? "" : alert + status}</div>${vmSection}${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}</div>${rail}${keyboardFooter({ shortcuts: [...keys, ["?", "all shortcuts"]] })}${showingAgents && agents ? agentCatalogMarkup(agentCatalog, current, now, { manages: manages(), busy, behind, notice: alert + status, settings }) : ""}${dialog}${deleteDialog()}</div>`;
+    return `<div class="op-page op-runners">
+    <div class="extra-heading"><div><h1>Runners</h1><p>Workspace machines and active sessions</p></div><div class="extra-buttons">${agents}${adds}</div></div>
+    <div class="runner-notices">${adding || showingAgents ? "" : alert + status}</div>${summary}
+    <div class="op-fleet"${rail ? "" : " data-closed"}><div>${vmSection}${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${tally}</div>${rail}</div>
+    ${keyboardFooter({ shortcuts: [...keys, ["?", "all shortcuts"]] })}
+    ${showingAgents && agents ? agentCatalogMarkup(agentCatalog, current, now, { manages: manages(), busy, behind, notice: alert + status, settings }) : ""}${dialog}${deleteDialog()}${confirm}</div>`;
   }
   function detailView(id: string, now: number, notices: string): string {
     const list = routeHref({ view: "runners", id: null });
@@ -1999,9 +2273,11 @@ export function createRunners() {
   }
   function show(id: string, focus = false) {
     highlighted = id;
+    tab = "Resources";
     railOpen = true;
     if (focus) refocus(`open:${id}`);
     paint();
+    if (narrow()) root?.querySelector("[data-runner-rail]")?.scrollIntoView({ block: "nearest" });
   }
   function closeRail() {
     railOpen = false;
@@ -2019,8 +2295,10 @@ export function createRunners() {
     if (!rows.length) return false;
     const at = rows.findIndex((row) => row.dataset.runnerRow === highlighted);
     if (key === "j" || key === "k") {
+      railOpen = true;
       const next = at < 0 ? 0 : Math.min(rows.length - 1, Math.max(0, at + (key === "j" ? 1 : -1)));
       highlighted = rows[next]!.dataset.runnerRow!;
+      tab = "Resources";
       refocus(`open:${highlighted}`);
       paint();
       root
@@ -2052,6 +2330,36 @@ export function createRunners() {
     });
   }
   function bind() {
+    const search = root!.querySelector<HTMLInputElement>("[data-machine-search]");
+    search?.addEventListener("input", () => {
+      const pos = search.selectionStart;
+      query = search.value;
+      railOpen = true;
+      paint();
+      root?.querySelector<HTMLInputElement>("[data-machine-search]")?.setSelectionRange(pos, pos);
+    });
+    root!.querySelector("[data-machine-reset]")?.addEventListener("click", () => {
+      query = "";
+      filter = "All";
+      railOpen = true;
+      if (search) search.value = "";
+      refocus("machine-search");
+      paint();
+    });
+    for (const button of root!.querySelectorAll<HTMLElement>("[data-machine-filter]")) {
+      button.addEventListener("click", () => {
+        filter = button.dataset.machineFilter!;
+        railOpen = true;
+        paint();
+      });
+    }
+    for (const button of root!.querySelectorAll<HTMLElement>("[data-machine-panel]")) {
+      button.addEventListener("click", () => {
+        tab = button.dataset.machinePanel!;
+        paint();
+      });
+    }
+
     for (const row of root!.querySelectorAll<HTMLElement>("[data-runner-row]"))
       row.addEventListener("click", (event) => {
         const id = row.dataset.runnerRow!;
@@ -2060,12 +2368,10 @@ export function createRunners() {
         if (control && control !== link) return;
         const open = railOpen && highlighted === id;
         if (control) {
-          if (open || narrow() || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-            return;
+          if (open || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           show(id, true);
-        } else if (narrow()) link?.click();
-        else if (open) closeRail();
+        } else if (open) closeRail();
         else show(id);
       });
     root!.querySelector("[data-runner-rail-close]")?.addEventListener("click", closeRail);
@@ -2302,10 +2608,33 @@ export function createRunners() {
             : "Every runner already runs or is installing the newest eligible versions.";
         }),
     );
+    const confirmation = root!.querySelector<HTMLDialogElement>("#machine-confirm");
+    if (confirmation) {
+      confirmation.showModal();
+      confirmation.addEventListener("close", () => {
+        if (confirmation.isConnected) {
+          confirmingStatus = null;
+          paint();
+        }
+      });
+      confirmation
+        .querySelector("[data-machine-cancel]")
+        ?.addEventListener("click", () => confirmation.close());
+      confirmation.querySelector("[data-machine-confirm]")?.addEventListener("click", () => {
+        const pending = confirmingStatus;
+        confirmingStatus = null;
+        if (pending) setStatus(pending.id, pending.status);
+      });
+    }
     for (const button of root!.querySelectorAll<HTMLElement>("[data-runner-status]"))
-      button.addEventListener("click", () =>
-        setStatus(button.dataset.runner!, button.dataset.runnerStatus!),
-      );
+      button.addEventListener("click", () => {
+        const status = button.dataset.runnerStatus!;
+        const id = button.dataset.runner!;
+        if (button.closest(".op-inspect") && (status === "paused" || status === "draining")) {
+          confirmingStatus = { id, status };
+          paint();
+        } else setStatus(id, status);
+      });
   }
   function poll() {
     if (!root?.isConnected) {
@@ -2326,6 +2655,7 @@ export function createRunners() {
       const moved = selected !== runnerId;
       selected = runnerId;
       if (moved) {
+        confirmingStatus = null;
         feedback = "";
         error = "";
       }

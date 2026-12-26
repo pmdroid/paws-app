@@ -13,7 +13,7 @@ export function toggleMergeRow(button: Element): void {
 export function mergeQueueShortcut(key: string, paint: () => void, refresh: () => void): boolean {
   const rows = [...document.querySelectorAll<HTMLElement>("[data-merge-row]")];
   const selected = rows.find((row) => row.dataset.selected === "true");
-  if (key === "r" && document.querySelector(".merge-queue")) {
+  if (key === "r" && document.querySelector("[data-merge-queue]")) {
     refresh();
     return true;
   }

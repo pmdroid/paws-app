@@ -1,18 +1,14 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { startPaws } from "../src/index";
-import { setJournalSink } from "../src/journal";
 import {
   TIMESTAMP_WINDOW_MS,
   handleLinearWebhook,
   isPawsStop,
-  openLinear,
   sessionCreatedKey,
   type InboxStore,
 } from "../src/linear";
 import { createInboxStore } from "../src/linear";
-import { resolveLinearClient } from "../src/onboarding";
-import { startServer } from "../src/server";
 import { migratedHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -20,95 +16,6 @@ import { waitFor } from "./wait-for";
 const SECRET = "webhook-secret";
 
 describe("linear webhooks", () => {
-  test("client resolution retries after a database failure", async () => {
-    const { db, close } = await tempStore();
-    let unavailable = true;
-    const store: typeof db = {
-      ...db,
-      run: (steps) => (unavailable ? Promise.reject(new Error("injected outage")) : db.run(steps)),
-    };
-    const client = () => resolveLinearClient(store, "", { LINEAR_WEBHOOK_SECRET: SECRET });
-    const linear = await openLinear({
-      db,
-      store: db,
-      secretsDir: "",
-      env: {},
-      isAuthorized: async () => (await client()).webhookSecret === SECRET,
-    });
-    const lines: string[] = [];
-    const restore = setJournalSink((line) => lines.push(line));
-    const unhandled: unknown[] = [];
-    const onUnhandled = (error: unknown) => unhandled.push(error);
-    process.on("unhandledRejection", onUnhandled);
-    const server = startServer({
-      port: 0,
-      webhooks: true,
-      linearWebhook: linear.webhook,
-      linearWebhookSecret: async () => (await client()).webhookSecret,
-    });
-    const url = new URL("/webhooks/linear", server.url);
-    const body = agentBody(Date.now(), "outage-session", "outage-issue");
-    const deliver = () => fetch(url, signedInit(body, SECRET, "outage"));
-    try {
-      const running = await linear.start();
-      expect((await deliver()).status).toBe(503);
-      expect(await linear.webhook.store.get(sessionCreatedKey("outage-session"))).toBeNull();
-      unavailable = false;
-      expect((await deliver()).status).toBe(200);
-      await running.pollDue();
-      await running.stop();
-      expect(lines.filter((line) => line.includes("injected outage"))).toEqual([
-        "catch item=none operation=runtime.startRunning.accessAllowed error=injected outage",
-        "catch item=none operation=serve.route.linearWebhook error=injected outage",
-      ]);
-      expect(unhandled).toEqual([]);
-    } finally {
-      process.off("unhandledRejection", onUnhandled);
-      restore();
-      await server.stop(true);
-      await close();
-    }
-  });
-
-  test("the HTTP route resolves a secret only after the signature header passes validation", async () => {
-    const { db, close } = await tempStore();
-    const store = createInboxStore(db);
-    let reads = 0;
-    const server = startServer({
-      port: 0,
-      webhooks: true,
-      linearWebhook: { store },
-      async linearWebhookSecret() {
-        reads += 1;
-        return SECRET;
-      },
-    });
-    try {
-      const url = `http://127.0.0.1:${server.port}/webhooks/linear`;
-      const body = agentBody(Date.now(), "session-secret-lookup", "issue-secret-lookup");
-      for (const [signature, reason] of [
-        [null, "missing_signature"],
-        ["bad", "bad_signature"],
-      ] as const) {
-        const init = signedInit(body, SECRET, "delivery-secret-lookup");
-        const headers = new Headers(init.headers);
-        if (signature === null) headers.delete("linear-signature");
-        else headers.set("linear-signature", signature);
-        const response = await fetch(url, { ...init, headers });
-        expect(response.status).toBe(401);
-        expect(await response.json()).toEqual({ ok: false, reason });
-        expect(reads).toBe(0);
-      }
-      const response = await fetch(url, signedInit(body, SECRET, "delivery-secret-lookup"));
-      expect(response.status).toBe(200);
-      expect(reads).toBe(1);
-      expect(await store.get(sessionCreatedKey("session-secret-lookup"))).not.toBeNull();
-    } finally {
-      await server.stop(true);
-      await close();
-    }
-  });
-
   test.each([
     ["missing_signature", ""],
     ["missing_secret", undefined],
@@ -254,7 +161,7 @@ describe("linear webhooks", () => {
     }
   });
 
-  test("startPaws persists a signed webhook when PAWS_WEBHOOKS is on", async () => {
+  test("startPaws answers a signed webhook with 503 until the Linear plugin is connected", async () => {
     const home = await migratedHome();
     const paws = await startPaws({
       PAWS_HOME: home,
@@ -267,16 +174,14 @@ describe("linear webhooks", () => {
       const now = Date.now();
       const body = agentBody(now, "ses_http", "iss_http");
       const base = `http://${paws.server.hostname}:${paws.server.port}`;
-      const ok = await fetch(`${base}/webhooks/linear`, signedInit(body, SECRET, "del-http"));
-      expect(ok.status).toBe(200);
+      const waiting = await fetch(`${base}/webhooks/linear`, signedInit(body, SECRET, "del-http"));
+      expect(waiting.status).toBe(503);
       const bad = await fetch(
         `${base}/webhooks/linear`,
         signedInit(body, "other-secret", "del-bad"),
       );
       expect(bad.status).toBe(401);
-      expect(await paws.store.run((q) => q.all(q.orm.select().from(q.t.inboxEvent)))).toHaveLength(
-        1,
-      );
+      expect(await paws.store.run((q) => q.all(q.orm.select().from(q.t.inboxEvent)))).toEqual([]);
     } finally {
       await paws.stop();
     }

@@ -1,4 +1,4 @@
-import type { OverviewIssue, OverviewResponse, SetupResponse } from "../contract";
+import type { OverviewIssue, OverviewQuestion, OverviewResponse, SetupResponse } from "../contract";
 import { phaseLine, phaseTiming } from "./current-phase";
 import { doingLabel } from "./doing";
 import { itemLabel, queueLine, safeHref, waitReason } from "./format";
@@ -18,34 +18,35 @@ type NeedsYou = {
   itemId: string;
   title: string;
   reason: string;
+  searchDetail?: string;
   action: string;
   href: string;
 };
+
+function questionNeed(question: OverviewQuestion, title: string): NeedsYou {
+  const { itemId, linkAsk } = question;
+  const review = linkAsk?.kind === "rounds" ? linkAsk.review : undefined;
+  const reason = review?.failedRounds
+    ? `${review.failedRounds} review round${review.failedRounds === 1 ? "" : "s"} failed · ${review.openFindings} open finding${review.openFindings === 1 ? "" : "s"}`
+    : linkAsk?.kind === "rounds"
+      ? linkAsk.title || question.title
+      : linkAsk?.detail || linkAsk?.title || question.title;
+  const anchor = linkAsk ? LINK_ASK_ANCHORS[linkAsk.kind] : "issue-questions";
+  return {
+    itemId,
+    title,
+    reason,
+    searchDetail: linkAsk?.detail,
+    action: linkAsk ? LINK_ASK_ACTIONS[linkAsk.kind] : "Answer question",
+    href: `${routeHref({ view: "issues", id: itemId })}#${anchor}`,
+  };
+}
 
 function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
   const attention = overview.issues.flatMap((item): NeedsYou[] => {
     const run = item.run;
     const question = overview.questions.find((entry) => entry.itemId === item.id);
-    if (question?.linkAsk)
-      return [
-        {
-          itemId: item.id,
-          title: item.title,
-          reason: question.linkAsk.detail || question.linkAsk.title,
-          action: LINK_ASK_ACTIONS[question.linkAsk.kind],
-          href: `${routeHref({ view: "issues", id: item.id })}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}`,
-        },
-      ];
-    if (question)
-      return [
-        {
-          itemId: item.id,
-          title: item.title,
-          reason: question.title,
-          action: "Answer question",
-          href: `${routeHref({ view: "issues", id: question.itemId })}#issue-questions`,
-        },
-      ];
+    if (question) return [questionNeed(question, item.title)];
     const href = routeHref({ view: "issues", id: item.id });
     if (item.workState === "paused") {
       const actor = item.timeline?.findLast(
@@ -112,15 +113,7 @@ function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
   const visible = new Set(overview.issues.map((item) => item.id));
   for (const question of overview.questions) {
     if (visible.has(question.itemId) || needs.has(question.itemId)) continue;
-    needs.set(question.itemId, {
-      itemId: question.itemId,
-      title: question.title,
-      reason: question.linkAsk?.detail || question.title,
-      action: question.linkAsk ? LINK_ASK_ACTIONS[question.linkAsk.kind] : "Answer question",
-      href: question.linkAsk
-        ? `${routeHref({ view: "issues", id: question.itemId })}#${LINK_ASK_ANCHORS[question.linkAsk.kind]}`
-        : `${routeHref({ view: "issues", id: question.itemId })}#issue-questions`,
-    });
+    needs.set(question.itemId, questionNeed(question, question.title));
   }
   return needs;
 }
@@ -282,6 +275,7 @@ function OverviewWork({
       item?.currentPhase?.text,
       need?.title,
       need?.reason,
+      need?.searchDetail,
       item && statusDetail(item),
     ]
       .join(" ")
@@ -554,7 +548,7 @@ function overviewRow(
             data-overview-answer={answer ? "" : undefined}
           >
             {action}
-            {answer && need.href.endsWith("#issue-questions") && <ArrowRight size={14} />}
+            {answer && <ArrowRight size={14} aria-hidden="true" />}
           </a>
         ) : (
           <a

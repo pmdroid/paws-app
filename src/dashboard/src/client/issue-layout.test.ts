@@ -75,11 +75,13 @@ test("the intro reads code, title, then status with its start time and the item'
   );
 });
 
-test("Simple shows its short heading and line; Detailed and full transcript hide them", () => {
+test("Both views put working updates in the transcript without a duplicate heading", () => {
   const simple = page("ENG-102", "simple");
   expect(simple).toContain(
-    '<section data-issue-slot="simple" class="issue-simple"><h2>Implementing</h2><p class="issue-next" data-issue-next="working"><strong>No action needed.</strong>',
+    '<section data-issue-slot="simple" class="issue-simple" hidden></section>',
   );
+  expect(simple).toContain(" is working…");
+  expect(page("ENG-100", "simple")).not.toContain(" is working…");
   expect(page("ENG-102", "detailed")).toContain(
     '<section data-issue-slot="simple" class="issue-simple" hidden></section>',
   );
@@ -135,7 +137,7 @@ test("working, paused, stopped, unavailable and completed each read differently"
       "stopped",
       (item) => void (item.state = "stopped" as ItemState),
       "Stopped.",
-      ">Stopped</span>",
+      ">Agent stopped</span>",
     ],
     [
       "unavailable",
@@ -153,7 +155,8 @@ test("working, paused, stopped, unavailable and completed each read differently"
   for (const [kind, change, lead, marker] of states) {
     const html = page("ENG-102", "simple", change);
     expect(statusOf(html)).toBe(kind);
-    expect(html).toContain(`data-issue-next="${kind}"`);
+    if (kind === "working") expect(html).toContain("Agent transcript");
+    else expect(html).toContain(`data-issue-next="${kind}"`);
     expect(html).toContain(lead);
     expect(html).toContain(marker);
   }
@@ -181,8 +184,9 @@ test("Detailed keeps the checks and recent activity in the main column", () => {
     html.slice(html.indexOf('data-issue-slot="main"'), html.indexOf('data-issue-slot="rail"'));
   expect(rail(detailed)).not.toContain('id="issue-closeout"');
   expect(main(detailed)).toContain('id="issue-closeout"');
-  expect(rail(simple)).toContain("Run details");
-  expect(main(simple)).not.toContain("Recent activity");
+  expect(rail(simple)).toContain("Issue details");
+  expect(rail(simple)).not.toContain("Run details");
+  expect(main(simple)).toContain("Agent transcript");
   expect(main(detailed)).toContain("Recent activity");
 });
 
@@ -211,8 +215,10 @@ function transcriptOf(html: string): string {
   return start < 0 ? "" : html.slice(start, html.indexOf("</section>", start) + 10);
 }
 
-test("Detailed shows the bounded agent transcript and Simple leaves it out", () => {
-  expect(transcriptOf(page("ENG-102", "simple"))).toBe("");
+test("Both views show matching bounded transcripts and share filter choices", () => {
+  expect(transcriptOf(page("ENG-102", "simple"))).toEqual(
+    transcriptOf(page("ENG-102", "detailed")),
+  );
   const detailed = transcriptOf(page("ENG-102", "detailed"));
   expect(detailed).toContain("<span>Agent transcript</span>");
   expect(detailed).toContain('data-action="issue-full" data-full="true"><svg');
@@ -323,18 +329,21 @@ test("a queued item with no run yet still offers its controls, in both views", (
   }
 });
 
-test("Detailed shows pending decisions once, in the transcript even with messages filtered out", () => {
-  setTranscriptFilters(["tools"]);
-  try {
-    const html = page("ENG-100", "detailed");
-    expect(transcriptOf(html)).toContain('id="issue-questions"');
-    expect(html.match(/id="issue-questions"/g)).toHaveLength(1);
-    expect(html).not.toContain("Review request");
-    expect(html.indexOf('id="issue-questions"')).toBeLessThan(html.indexOf("Recent activity"));
-  } finally {
-    setTranscriptFilters(["messages"]);
-  }
-});
+test.each(["simple", "detailed"] as const)(
+  "%s shows pending decisions once, even with messages filtered out",
+  (mode) => {
+    setTranscriptFilters(["tools"]);
+    try {
+      const html = page("ENG-100", mode);
+      expect(transcriptOf(html)).toContain('id="issue-questions"');
+      expect(html.match(/id="issue-questions"/g)).toHaveLength(1);
+      expect(html).not.toContain("Review request");
+      expect(html.indexOf('id="issue-questions"')).toBeLessThan(html.indexOf("Recent activity"));
+    } finally {
+      setTranscriptFilters(["messages"]);
+    }
+  },
+);
 
 test("description starts folded and the details panel closes independently across polls", () => {
   const data = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" });
@@ -361,4 +370,31 @@ test("description starts folded and the details panel closes independently acros
   expect(changed).toContain('<div id="issue-details" hidden>');
   expect(changed).toContain('aria-expanded="false" aria-controls="issue-details"');
   expect(changed).toContain("Agent transcript");
+});
+
+test("Detailed folds finished setup checks into the transcript, Simple keeps just Closeout", () => {
+  function checked(_item: StatusItem, data: Data) {
+    data.issue!.agentChecks = [
+      {
+        id: "lint",
+        state: "passed",
+        attempt: 1,
+        startedAt: "2026-10-09T21:42:00Z",
+        finishedAt: "2026-10-09T21:42:05Z",
+        detail: null,
+      },
+    ];
+  }
+  const detailed = page("ENG-102", "detailed", checked);
+  expect(detailed).toContain('<details class="issue-setup">');
+  expect(detailed).toContain("Setup and agent checks<small>1 of 1 passed");
+  expect(detailed.indexOf('class="issue-chat"')).toBeLessThan(
+    detailed.indexOf('class="issue-setup"'),
+  );
+  expect(detailed.indexOf('class="issue-setup"')).toBeLessThan(
+    detailed.indexOf('id="issue-closeout"'),
+  );
+  const simple = page("ENG-102", "simple", checked);
+  expect(simple).not.toContain("Setup and agent checks");
+  expect(simple).toContain('id="issue-closeout"');
 });

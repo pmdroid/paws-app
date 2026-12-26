@@ -157,9 +157,20 @@ describe("intake queue and Linear budget on the overview", () => {
     };
     const html = overview(snapshot);
     expect(html).toContain('role="alert" aria-label="Linear and intake alerts"');
+    expect(html).toContain('<details id="overview-webhook"><summary>');
+    expect(html).toContain("Linear webhooks are delayed.</summary>");
     expect(html).toContain(
-      "<p>Linear may have disabled the Paws webhook: the catch-up poll found events no webhook delivered. Last verified delivery 40 min ago. In Linear, open Settings &gt; API &gt; Applications &gt; Paws, re-enable its webhook.</p>",
+      "<p>Linear may have disabled the Paws webhook: the catch-up poll found events no webhook delivered. Last confirmed delivery was 40m ago. In Linear, open Settings &gt; API &gt; Applications &gt; Paws, re-enable its webhook.",
     );
+    expect(html).toContain('<a href="/workspace/integrations">Open integrations</a>');
+    snapshot.linearWebhook.warning =
+      "Linear session webhooks aren't arriving; Paws is polling every minute";
+    snapshot.linearWebhook.lastVerifiedAt = at(481 * 60);
+    const delayed = overview(snapshot);
+    expect(delayed).toContain(
+      "Linear webhooks are delayed. Paws is polling every minute.</summary>",
+    );
+    expect(delayed).toContain("<p>Last confirmed delivery was 8h 1m ago.");
     expect(overviewOf(snapshot).linearWebhook).toEqual(snapshot.linearWebhook!);
     expect(overview(fullStatusFixture())).not.toContain('role="alert"');
   });

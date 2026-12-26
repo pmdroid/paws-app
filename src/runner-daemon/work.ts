@@ -25,7 +25,7 @@ export const RunnerHeartbeatSchema = z.strictObject({
   fenced: z.array(assignment),
   concurrency: z.number().int().min(1).max(16).optional(),
   skills: RunnerSkillManifestSchema.optional(),
-  agents: RunnerAgentTargetsSchema.optional(),
+  agents: RunnerAgentTargetsSchema.optional().catch(undefined),
   packages: RunnerPackageRequestsSchema.optional(),
   offlineBudgetMs: z.number().int().positive().max(RUNNER_OFFLINE_BUDGET_MS).optional(),
   aliveAt: timestamp.optional(),

@@ -102,7 +102,6 @@ const SLEEPING_TESTS = new Set([
   "linear-question-reread.test.ts",
   "linear-quiet-poll.test.ts",
   "linear-repository-routing.test.ts",
-  "linear-revoked-classifier-ingress.test.ts",
   "linear-shared-budget.test.ts",
   "linear-stale-session.test.ts",
   "linear-start-budget.test.ts",

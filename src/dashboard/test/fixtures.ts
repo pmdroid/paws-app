@@ -1,6 +1,7 @@
 import {
   issueListItem,
   parseOverviewResponse,
+  overviewQuestion,
   type OverviewResponse,
   type QuestionCard,
   type QuestionDetailResponse,
@@ -733,13 +734,8 @@ export function pageData(
   issues: IssueListResponse;
   issue: IssueDetailResponse | null;
   overview: OverviewResponse;
-  questions: QuestionListResponse;
-  question: QuestionDetailResponse | null;
-  missingQuestion: string | null;
   mergeQueue: MergeQueueResponse | null;
 } {
-  const readers = questionReaders(full);
-  const asked = route.view === "questions" ? route.id : null;
   const issue = route.view === "issues" && route.id !== null ? route.id : undefined;
   const known = issue !== undefined && full.items.some((entry) => entry.id === issue);
   return {
@@ -747,9 +743,6 @@ export function pageData(
     issues: issueList(full),
     issue: known ? issueResource(full, issue) : null,
     overview: overviewOf(full),
-    questions: readers.questions(),
-    question: asked === null ? null : readers.question(asked),
-    missingQuestion: asked !== null && readers.question(asked) === null ? asked : null,
     mergeQueue: route.view === "mergeQueue" ? mergeQueueOf(full) : null,
   };
 }
@@ -853,10 +846,7 @@ export function overviewOf(full: FullStatus): OverviewResponse {
               : null,
           };
         }),
-        questions: full.questions.map((question) => ({
-          ...question,
-          linkAsk: question.linkAsk ?? null,
-        })),
+        questions: full.questions.map(overviewQuestion),
         mergedTimes: full.mergedTimes ?? null,
         intake: full.intake ?? [],
         linearBudget: full.linearBudget ?? null,

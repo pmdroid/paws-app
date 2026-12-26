@@ -43,6 +43,7 @@ export type RunnerCommandVerifier = {
   now: number;
   allowedRepositories?: readonly string[];
   accountBindings?: ReadonlySet<string>;
+  installedPrograms?: readonly import("./agents").RunnerInstalledAgent[];
   providerBindings?: RunnerAccountCapability["bindings"];
   claimCommand: (id: string, expiresAt: number) => boolean;
 };
@@ -163,13 +164,26 @@ export function verifyRunnerCommand(
     if (
       command.type !== "run" ||
       !command.provider ||
-      (opened.credential && !opened.credential.sealed) ||
-      !context.providerBindings?.some(
-        (binding) =>
-          binding.agent === agent &&
-          binding.bindingId === command.account?.bindingId &&
-          sameProvider(binding.provider, command.provider),
-      )
+      !command.account ||
+      !context.providerBindings ||
+      (opened.credential && !opened.credential.sealed)
+    )
+      return { ok: false, reason: "unknown_agent" };
+    const held = context.providerBindings.find((b) => b.bindingId === command.account?.bindingId);
+    const program = command.provider.program;
+    if (
+      (held && (held.agent !== agent || !sameProvider(held.provider, command.provider))) ||
+      (command.provider.runnerIntegrationId === "plugin"
+        ? !opened.credential?.sealed ||
+          program?.agent !== agent ||
+          !context.installedPrograms?.some(
+            (a) =>
+              a.agent === agent &&
+              a.status === "current" &&
+              a.version === program.version &&
+              a.target === program.id,
+          )
+        : !held || program)
     )
       return { ok: false, reason: "unknown_agent" };
   }

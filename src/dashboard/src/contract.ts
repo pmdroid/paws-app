@@ -473,8 +473,8 @@ export interface StatusBypassCheck {
 }
 
 export interface StatusReviewRounds {
-  rounds: { head: string; findings: number }[];
-  open: { severity: string; location: string; bugClass: string }[];
+  rounds: { head: string; findings: number; lines?: number; files?: number }[];
+  open: { severity: string; location: string; bugClass: string; sentence?: string }[];
   bugClass: string | null;
   limit: number | null;
   split?: boolean;
@@ -1407,7 +1407,30 @@ export interface OverviewQuestion {
   id: string;
   itemId: string;
   title: string;
-  linkAsk: Pick<StatusLinkAsk, "kind" | "title" | "detail"> | null;
+  linkAsk:
+    | (Pick<StatusLinkAsk, "kind" | "title" | "detail"> & {
+        review?: { failedRounds: number; openFindings: number };
+      })
+    | null;
+}
+
+export function overviewQuestion({ id, itemId, title, linkAsk }: StatusQuestion): OverviewQuestion {
+  const rounds = linkAsk?.kind === "rounds" ? linkAsk.rounds : undefined;
+  return {
+    id,
+    itemId,
+    title,
+    linkAsk: linkAsk
+      ? {
+          kind: linkAsk.kind,
+          title: linkAsk.title,
+          detail: linkAsk.detail,
+          ...(rounds
+            ? { review: { failedRounds: rounds.rounds.length, openFindings: rounds.open.length } }
+            : {}),
+        }
+      : null,
+  };
 }
 
 export interface OverviewResponse {
@@ -1607,6 +1630,8 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
 function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
   const body = object(input, path);
   const ask = body.linkAsk === null ? null : object(body.linkAsk, `${path}.linkAsk`);
+  const reviewPath = `${path}.linkAsk.review`;
+  const review = ask?.review === undefined ? null : object(ask.review, reviewPath);
   return {
     id: text(body, "id", path),
     itemId: text(body, "itemId", path),
@@ -1622,6 +1647,14 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
             ),
             title: string(ask, "title", `${path}.linkAsk`),
             detail: string(ask, "detail", `${path}.linkAsk`),
+            ...(review
+              ? {
+                  review: {
+                    failedRounds: count(review, "failedRounds", reviewPath),
+                    openFindings: count(review, "openFindings", reviewPath),
+                  },
+                }
+              : {}),
           },
   };
 }
@@ -2983,6 +3016,12 @@ function readReviewRounds(input: unknown, path: string): StatusReviewRounds {
       return {
         head: text(round, "head", `${path}.rounds[${index}]`),
         findings: count(round, "findings", `${path}.rounds[${index}]`),
+        ...(typeof round.lines === "number"
+          ? { lines: count(round, "lines", `${path}.rounds[${index}]`) }
+          : {}),
+        ...(typeof round.files === "number"
+          ? { files: count(round, "files", `${path}.rounds[${index}]`) }
+          : {}),
       };
     }),
     open: array(body, "open", path).map((entry, index) => {
@@ -2992,6 +3031,7 @@ function readReviewRounds(input: unknown, path: string): StatusReviewRounds {
         severity: text(finding, "severity", at),
         location: text(finding, "location", at),
         bugClass: text(finding, "bugClass", at),
+        ...(typeof finding.sentence === "string" ? { sentence: finding.sentence } : {}),
       };
     }),
     bugClass: body.bugClass === null ? null : text(body, "bugClass", path),

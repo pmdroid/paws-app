@@ -199,7 +199,7 @@ const detailed = async (page: Page) => {
   await page.locator(".issue-meter[open]").waitFor();
 };
 
-const METER = ".issue-meter";
+const METER = ".issue-layout[data-issue-view]";
 const widths = [1440, 390];
 
 export default [
@@ -209,6 +209,13 @@ export default [
     api: running,
     widths,
     ready: METER,
+    act: async (page: Page) => {
+      await showIssueView(page, "simple");
+      const toggle = page.locator('#issue-rail-toggle[aria-expanded="false"]');
+      if (await toggle.isVisible()) await toggle.click();
+      const usage = page.locator(".issue-rail-usage > summary");
+      if (await usage.isVisible()) await usage.click();
+    },
   },
   {
     name: "issue-meter-running-detailed",

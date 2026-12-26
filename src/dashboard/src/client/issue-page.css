@@ -4,6 +4,7 @@
  * dashboard styles. Each part of the page keeps its rules in its own file.
  */
 @import "./issue-page-shell.css";
+@import "./issue-rail.css";
 @import "./issue-page-transcript.css";
 @import "./issue-page-decision.css";
 @import "./issue-page-closeout.css";

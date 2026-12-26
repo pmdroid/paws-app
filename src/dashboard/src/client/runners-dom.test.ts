@@ -60,6 +60,19 @@ beforeEach(() => {
     requests.push({ url: path, init });
     if (path === "/api/runners") return Response.json({ runners: [runner], serverVersion: null });
     if (path === "/api/auth/session") return Response.json({ userId: "owner", role: "member" });
+    if (path === "/api/overview")
+      return Response.json({
+        source: "live",
+        generatedAt: new Date().toISOString(),
+        issues: [],
+        questions: [],
+        mergedTimes: null,
+        intake: [],
+        linearBudget: null,
+        linearWebhook: null,
+        pushOutages: [],
+        mergeQueueCount: 0,
+      });
     if (path === "/api/runners/usage") return Response.json({ usage: [] });
     if (path === "/api/runners/agent-accounts")
       return Response.json({ accounts: [{ agent: "claude", credential: {}, usage: null }] });
@@ -596,7 +609,7 @@ test("a VM host's side panel shows its VM size, who added it and its controls", 
 
 test("a row opens the side panel, and the panel's link opens the runner's page", async () => {
   const root = await mountSections("admin", { runners: [runner, othersRunner] });
-  expect(root.querySelector("[data-runner-rail]")).toBeNull();
+  expect(root.querySelector("[data-runner-rail]")?.getAttribute("data-runner-rail")).toBe(HOST);
   openRow(root, RUNNER);
   const rail = () => root.querySelector<HTMLElement>("[data-runner-rail]");
   expect(rail()?.dataset.runnerRail).toBe(RUNNER);
@@ -615,27 +628,22 @@ test("a row opens the side panel, and the panel's link opens the runner's page",
   expect(rail()).toBeNull();
 });
 
-test("a narrow window opens the runner's page instead of the side panel", async () => {
+test("narrow windows show the selected runner below the list with a separate details link", async () => {
   const original = window.matchMedia;
   window.matchMedia = ((query: string) => ({
     matches: query === "(max-width: 1023px)",
   })) as unknown as typeof window.matchMedia;
   try {
     const root = await mountSections("admin", { runners: [runner] });
-    const link = root.querySelector<HTMLElement>(`[data-focus="open:${RUNNER}"]`)!;
-    let followed = 0;
-    link.addEventListener("click", (event) => {
-      followed += Number(!event.defaultPrevented);
-      event.preventDefault();
-    });
     openRow(root, RUNNER);
-    expect(followed).toBe(1);
-    expect(root.querySelector("[data-runner-rail]")).toBeNull();
+    expect(root.querySelector("[data-runner-rail]")?.getAttribute("data-runner-rail")).toBe(RUNNER);
+    expect(root.querySelector(".runner-rail-open")?.getAttribute("href")).toBe(
+      "/dashboard/runners/" + RUNNER,
+    );
   } finally {
     window.matchMedia = original;
   }
 });
-
 test("j and k move through the rows, enter opens one, p pauses it and escape closes it", async () => {
   const root = window.document.createElement("div") as unknown as HTMLElement;
   serveSections("admin", { runners: [runner, hostRunner, othersRunner] });
@@ -656,7 +664,7 @@ test("j and k move through the rows, enter opens one, p pauses it and escape clo
   page.shortcut("j");
   page.shortcut("j");
   expect(chosen()).toBe(othersRunner.id);
-  expect(rail()).toBeUndefined();
+  expect(rail()).toBe(othersRunner.id);
   (document.activeElement as HTMLElement | null)?.blur();
   expect(page.shortcut("Enter")).toBe(true);
   expect(rail()).toBe(othersRunner.id);
@@ -972,4 +980,31 @@ test("a waiting agent row shows the session count", async () => {
   await settle();
   const block = root.querySelector(`section[aria-labelledby="runner-${RUNNER}-agents"]`)!;
   expect(block.textContent).toContain("Update to 2.1.0 waiting for 2 sessions to end");
+});
+
+test("machine filters keep the inspector in sync and only confirmed changes are sent", async () => {
+  const root = await mountSections("admin", { runners: [runner, hostRunner, othersRunner] });
+  const click = (selector: string) => root.querySelector<HTMLElement>(selector)!.click();
+  const input = root.querySelector<HTMLInputElement>("[data-machine-search]")!;
+  input.value = "dana";
+  input.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  expect(root.querySelectorAll("[data-runner-row]")).toHaveLength(1);
+  expect(root.querySelector("[data-runner-rail]")?.getAttribute("data-runner-rail")).toBe(
+    othersRunner.id,
+  );
+  click('[data-machine-panel="Software"]');
+  expect(root.querySelector('[data-machine-panel="Software"]')?.getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  click('[data-machine-filter="Busy"]');
+  expect(root.querySelectorAll("[data-runner-row]")).toHaveLength(0);
+  click("[data-machine-reset]");
+  expect(root.querySelectorAll("[data-runner-row]")).toHaveLength(3);
+  openRow(root, HOST);
+  click('[data-runner-status="draining"]');
+  const path = "/api/runners/" + HOST + "/status";
+  expect(posted(path)).toEqual([]);
+  click("[data-machine-confirm]");
+  await waitFor(() => posted(path).length === 1);
+  expect(posted(path)).toEqual([{ status: "draining" }]);
 });

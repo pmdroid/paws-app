@@ -86,7 +86,6 @@ function summary(glyph: string, text: string, end: string): string {
   return `${glyph}<span class="issue-fold-label">${esc(text)}</span><small>${end}</small>`;
 }
 
-/* Invariant: The shown Closeout attempt's checks as folds: each check's state and time, with the open check's latest output inline. Simple keeps only what fails or still runs, without output. */
 export function issueViewChecks(
   verdict: StatusVerdict,
   view: CloseoutView,
@@ -103,17 +102,10 @@ export function issueViewChecks(
   const active = checks.filter((check) => check.state === "running" || check.state === "pending");
   const failed = checks.filter(checkFailed);
   const ordered = orderChecks(all);
-  const visible = detailed
-    ? ordered
-    : ordered.filter(
-        ({ check, progress }) =>
-          ["failed", "inconclusive", "running", "pending"].includes(progress.kind) ||
-          checkFailed(check),
-      );
   const selectedKey = `${verdict.itemId}\n${attempt.number}`;
   const chosen = view.issueCheck?.[selectedKey];
   const selected =
-    !detailed || chosen === ""
+    chosen === ""
       ? undefined
       : (checks.find((check) => check.id === chosen) ??
         checks.find(
@@ -126,7 +118,7 @@ export function issueViewChecks(
     selected?.state === "running" && selected.liveTail
       ? foldOutput(verdict, attempt, selected, view, engineUrl, context.evidence)
       : "";
-  const rows = visible
+  const rows = ordered
     .map(({ check, progress }) => {
       const live = check.state === "running" || check.state === "pending";
       const meta = [
@@ -154,8 +146,6 @@ export function issueViewChecks(
         `${lead}${meta ? `<p class="issue-fold-note">${meta}</p>` : ""}${guidance ? `<p class="issue-fold-note" data-check-guidance>${esc(guidance)}</p>` : ""}`;
       const head = summary(detailGlyph(GLYPHS[progress.kind]), label(check), end);
       const id = checkAnchor(attempt.number, check.id, verdict.itemId);
-      if (!detailed)
-        return `<div class="issue-fold-row" role="listitem" data-check-progress="${progress.kind}">${head}</div>${notes(detail)}`;
       const open = selected?.id === check.id;
       const output =
         open && !liveOutput
@@ -173,26 +163,29 @@ export function issueViewChecks(
           )
           .join("")}</div>`
       : "";
-  if (!detailed && !rows) return "";
   const commit = attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : "";
   const count = passCount(all.map(({ progress }) => progress.kind));
   const key = `closeout:${verdict.itemId}:${attempt.number}`;
-  const expanded = sectionOpen(view, key, true);
+  const expanded = sectionOpen(
+    view,
+    key,
+    !context.decisionHref && (active.length > 0 || failed.length > 0 || Boolean(chosen)),
+  );
   const state =
     !failed.length && active.some((check) => check.state === "running") ? "Running" : "";
-  const heading = detailed
-    ? checkHeading(
-        key,
-        expanded,
-        state || count,
-        `Attempt ${attempt.number} of ${verdict.maxAttempts}${commit ? " ·" + commit : ""}`,
-      )
-    : `Closeout checks${commit} <small data-check-count>${esc(count)}</small>`;
+  const heading = checkHeading(
+    key,
+    expanded,
+    context.decisionHref ? "Awaiting decision" : state || count,
+    detailed
+      ? `Attempt ${attempt.number} of ${verdict.maxAttempts}${commit ? " ·" + commit : ""}`
+      : "",
+  );
   const list = rows ? `<div role="list" class="issue-folds">${rows}</div>` : "";
   const body = liveOutput
     ? `<div class="issue-check-stream">${list}<div id="issue-live-output">${liveOutput}</div></div>`
     : list;
-  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2><div id="issue-closeout-body"${detailed && !expanded ? " hidden" : ""}>${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
+  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2><div id="issue-closeout-body"${!expanded ? " hidden" : ""}>${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
 }
 
 function checkHeading(key: string, expanded: boolean, status: string, revision = ""): string {
@@ -305,7 +298,6 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
       )
     : "";
   const group = (html: string) => (html ? `<div class="issue-checks">${html}</div>` : "");
-  if (!detailed) return { main: "", rail: group(closeout), agent: "" };
   const settled = item.state === "merged" || item.state === "completed";
   const blocked =
     !settled &&
@@ -320,11 +312,13 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
   const expanded = input.open(key, false);
   const pending =
     !closeout && ["running", "verifying", "awaiting_input"].includes(item.state)
-      ? `<section id="issue-closeout" class="issue-checks-group" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${checkHeading(key, expanded, "Pending")}</h2><div id="issue-closeout-body"${expanded ? "" : " hidden"}><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
+      ? `<section id="issue-closeout" class="issue-checks-group" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${checkHeading(key, expanded, item.state === "awaiting_input" ? "Awaiting decision" : "Pending")}</h2><div id="issue-closeout-body"${expanded ? "" : " hidden"}><p class="issue-fold-note">No Closeout checks have been reported yet.</p></div></section>`
       : "";
   return {
     main: group(closeout || pending),
     agent: group(agent),
-    rail: group(`${merge}${pullRequestRailSection(item, verdict)}${ciRunsRail(snapshot.ciRuns)}`),
+    rail: detailed
+      ? group(`${merge}${pullRequestRailSection(item, verdict)}${ciRunsRail(snapshot.ciRuns)}`)
+      : "",
   };
 }

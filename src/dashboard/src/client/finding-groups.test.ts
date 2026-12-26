@@ -73,7 +73,7 @@ test("Groups renders the shared fix, scope, severity, members, explicit actions 
     "acme/app",
   ])
     expect(closed).toContain(value);
-  expect(closed).not.toContain("File as one issue");
+  expect(closed).toContain('data-finding-preview="group-group"');
   const html = renderFindingGroups(data, opened);
   for (const value of [
     "src/auth and src/linear",

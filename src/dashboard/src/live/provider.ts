@@ -2678,7 +2678,7 @@ async function splitProps(
   visible: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Promise<{ split?: StatusSplit }> {
-  // Why: A child's questions come from the viewer's own question list, so the parent page shows no question the viewer could not open on the child's page or the questions page.
+  // Why: A child's questions come from the viewer's own question list, so the parent page shows no question the viewer could not open on the child's page.
   const split = await splitFor(store, record, visible, facts, async (itemIds) => {
     const wanted = new Set(itemIds);
     const byItem = new Map<string, StatusQuestion[]>();
