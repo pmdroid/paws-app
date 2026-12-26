@@ -24,8 +24,10 @@ type BrowserSession = {
   csrfToken: string;
   workspaces: { id: string; name: string; role: string }[];
   setup?: { complete: boolean };
-  /* Invariant: How people sign in: with Linear, or with GitHub when Paws runs without Linear. */
-  signIn?: "linear" | "github";
+  /* Invariant: A local Paws has one owner and no sign-in. The server stores it, so nothing here guesses it from a missing route. */
+  mode?: "local" | "connected";
+  /* Invariant: How people sign in: with Linear, or with GitHub when Paws runs without Linear. Null on a local Paws. */
+  signIn?: "linear" | "github" | null;
 };
 
 const SIGN_IN_RETURN = "paws.signInReturn";
@@ -96,19 +98,6 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       renderMarkup(root, errorBanner("Paws could not be reached.", "Reload to try again."));
     }
     return false;
-  }
-  if (response.status === 404) {
-    setWorkspaceReader("local");
-    setSettingsAdmin(true);
-    if (root) {
-      root.dataset.loaded = "true";
-      renderMarkup(
-        root,
-        `<div id="account-settings" data-settings-page="account"></div><section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">Configure workspace sign-in to manage service connections.</p></section>`,
-      );
-      initializeIssueViewPreference(root.querySelector<HTMLElement>("#account-settings")!);
-    }
-    return true;
   }
   if (response.status === 401 || response.status === 403) {
     clearAllTextDrafts();
@@ -190,7 +179,8 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     return false;
   }
   const session = (await response.json()) as BrowserSession;
-  const linear = session.signIn !== "github";
+  const local = session.mode === "local";
+  const linear = !local && session.signIn !== "github";
   setWorkspaceReader(
     JSON.stringify([session.userId ?? null, session.workspaceId, session.role]),
     !linear,
@@ -223,6 +213,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   root.dataset.loaded = "true";
   root.dataset.workspace = "true";
   root.className = "flex min-w-0 flex-col gap-8";
+  if (local) {
+    renderMarkup(
+      root,
+      `<div id="account-settings" data-settings-page="account"></div><section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">This Paws runs on this computer for one owner, so it can't connect Linear or GitHub.</p></section>`,
+    );
+    initializeIssueViewPreference(root.querySelector<HTMLElement>("#account-settings")!);
+    showWorkspaceSettingsPage(page());
+    return true;
+  }
   renderMarkup(
     root,
     `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(named) : ""}`,

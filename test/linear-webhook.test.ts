@@ -10,6 +10,7 @@ import {
 } from "../src/linear";
 import { createInboxStore } from "../src/linear";
 import { migratedHome } from "./helpers";
+import { localEnv } from "./local-paws";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -142,9 +143,7 @@ describe("linear webhooks", () => {
   test("startPaws leaves webhook routes off unless PAWS_WEBHOOKS is set", async () => {
     const home = await migratedHome();
     const paws = await startPaws({
-      PAWS_HOME: home,
-      PAWS_PORT: "0",
-      PAWS_HOST: "127.0.0.1",
+      ...localEnv(home),
       LINEAR_WEBHOOK_SECRET: SECRET,
     });
     try {
@@ -164,9 +163,7 @@ describe("linear webhooks", () => {
   test("startPaws answers a signed webhook with 503 until the Linear plugin is connected", async () => {
     const home = await migratedHome();
     const paws = await startPaws({
-      PAWS_HOME: home,
-      PAWS_PORT: "0",
-      PAWS_HOST: "127.0.0.1",
+      ...localEnv(home),
       LINEAR_WEBHOOK_SECRET: SECRET,
       PAWS_WEBHOOKS: "true",
     });

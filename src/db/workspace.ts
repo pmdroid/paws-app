@@ -1,7 +1,20 @@
-import { and, asc, desc, eq, exists, gt, isNull, lt, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  isNull,
+  lt,
+  notExists,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { endRevokedRunnerAuthoritySteps } from "./runner-lease";
 import type { workspaceSession } from "./schema-pg";
+import { claimWorkspaceModeSteps } from "./workspace-mode";
 
 export type WorkspaceRole = "admin" | "member";
 type WorkspaceRecord = {
@@ -16,7 +29,7 @@ export type WorkspaceMember = {
   name: string;
   email: string;
   role: WorkspaceRole;
-  source: "linear" | "manual" | "invite";
+  source: "linear" | "manual" | "invite" | "local";
   active: boolean;
   revokedAt: number | null;
   revokedBy: string | null;
@@ -29,8 +42,12 @@ export function standaloneTeamId(workspaceId: string): string {
   return workspaceId;
 }
 
+/* Invariant: The owner of a local Paws has no outside account to check again, so that membership never goes stale. */
 export function membershipFresh(member: WorkspaceMember, now: number): boolean {
-  return member.checkedAt <= now && now - member.checkedAt < MEMBERSHIP_BACKSTOP_MS;
+  return (
+    member.source === "local" ||
+    (member.checkedAt <= now && now - member.checkedAt < MEMBERSHIP_BACKSTOP_MS)
+  );
 }
 
 export type WorkspaceSession = typeof workspaceSession.$inferSelect;
@@ -84,8 +101,9 @@ export function* lockLinearOrganizationSteps(q: Q, organizationId: string) {
   );
 }
 
+/* Invariant: The workspace of a Paws where people sign in with GitHub and not Linear. Never the one of a local Paws, whose owner has no outside sign-in. */
 export function* standaloneWorkspaceSteps(q: Q) {
-  const { workspace } = q.t;
+  const { workspace, workspaceMember: member } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
@@ -94,7 +112,17 @@ export function* standaloneWorkspaceSteps(q: Q) {
         name: workspace.name,
       })
       .from(workspace)
-      .where(isNull(workspace.linearOrganizationId))
+      .where(
+        and(
+          isNull(workspace.linearOrganizationId),
+          notExists(
+            q.orm
+              .select({ one: sql`1` })
+              .from(member)
+              .where(and(eq(member.workspaceId, workspace.id), eq(member.source, "local"))),
+          ),
+        ),
+      )
       .orderBy(asc(workspace.createdAt))
       .limit(1),
   );
@@ -365,6 +393,8 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       ? yield* standaloneWorkspaceSteps(q)
       : yield* workspaceForOrganizationSteps(q, input.organizationId);
   if (existing !== null) throw new Error("This workspace already has an admin.");
+  if ((yield* claimWorkspaceModeSteps(q, "connected")).mode !== "connected")
+    throw new Error("This Paws is local. Nobody can sign in to it.");
   yield* q.exec(
     q.orm.insert(workspace).values({
       id: input.id,
