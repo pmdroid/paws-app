@@ -137,7 +137,12 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
       const name = issueVmName(id);
       const operationId = `paws-issue-vm-${id}-${call.generation}`;
       const token = workspaceSecret();
-      const { issuanceId, expiresAt, deadlineAt, size } = await store.transaction(function* (q) {
+      const {
+        issuanceId,
+        expiresAt,
+        deadlineAt,
+        size: selected,
+      } = await store.transaction(function* (q) {
         const vm = yield* current(q, id, call);
         const spec = vm.spec ?? DEFAULT_ISSUE_VM;
         const size = requireIssueVmSize(
@@ -189,7 +194,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
       });
       const progress = reporter(id, "create", call);
       call.signal.throwIfAborted();
-      const { vcpus, memoryGb, diskGb } = size;
+      const { vcpus, memoryGb, diskGb } = selected;
       await adapter.createFirstBoot(
         name,
         { cpu: vcpus, memoryGb, diskGb, startupData },
