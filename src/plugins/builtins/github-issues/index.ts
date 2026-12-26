@@ -5,6 +5,8 @@ import {
   type IssueProvider,
   type IssueProviderInstance,
   type IssueRequestOptions,
+  type RepositoryTracker,
+  type RepositoryTrackerOptions,
 } from "../../api";
 
 const defaults = {
@@ -68,25 +70,7 @@ const comment = z.object({
   performed_via_github_app: z.object({ id }).nullish(),
 });
 
-export type GitHubIssuesOptions = {
-  instance: string;
-  since?: number;
-  repository: string;
-  repositoryId: number;
-  installationId: number;
-  appId: number;
-  labels?: Partial<typeof defaults>;
-  verify: (body: Uint8Array, signature: string) => boolean;
-  binding: () => Promise<{ enabled: boolean; issuesWrite: boolean; issuesEvents: boolean } | null>;
-  request: (input: {
-    method: "GET" | "POST" | "DELETE" | "PATCH";
-    path: string;
-    body?: unknown;
-    signal?: AbortSignal;
-  }) => Promise<{ status: number; body: unknown }>;
-};
-
-export function createGitHubIssuesProvider(options: GitHubIssuesOptions): IssueProviderInstance {
+function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssueProviderInstance {
   const { instance, repository, repositoryId, installationId, appId } = options;
   const labels = { ...defaults, ...options.labels };
   const names = Object.values(labels);
@@ -325,3 +309,9 @@ export function createGitHubIssuesProvider(options: GitHubIssuesOptions): IssueP
   };
   return { instance, definition: githubIssuesDefinition, provider };
 }
+
+export const githubIssuesTracker: RepositoryTracker = {
+  definition: githubIssuesDefinition,
+  codeHost: "github",
+  create: createGitHubIssuesProvider,
+};

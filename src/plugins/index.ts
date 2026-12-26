@@ -372,8 +372,5 @@ export {
   type PluginInputs,
 } from "./configuration";
 
-export {
-  createGitHubIssuesProvider,
-  githubIssuesDefinition,
-  type GitHubIssuesOptions,
-} from "./builtins/github-issues";
+export { githubIssuesDefinition, githubIssuesTracker } from "./builtins/github-issues";
+export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";

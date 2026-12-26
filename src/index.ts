@@ -880,6 +880,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     off: pluginsOff,
     integrations: AGENT_PACKAGES,
     vmHost,
+    github: githubSignIn && options?.codeHosts?.length !== 0,
   })
     .then((started) => startSetupVms(started, vmHost))
     .catch(async (error: unknown) => {
@@ -1066,6 +1067,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     settingSectionsStore(store, SETTINGS_SECTIONS),
     startup.settings.env.defaults,
   );
+  const issueTracker =
+    installedPlugins.repositoryTracker ?? (await import("./plugins")).githubIssuesTracker;
   const vmPlugins = await Promise.try(async () => {
     const pluginModule = await import("./plugins");
     const registry = pluginModule.createPluginRegistry([
@@ -1091,7 +1094,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : [{ definition: provider.definition }];
       }) ?? []),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
-      ...(githubSignIn ? [{ definition: pluginModule.githubIssuesDefinition }] : []),
+      ...(githubSignIn ? [{ definition: issueTracker.definition }] : []),
     ];
     const experimental = experimentalSettings(paths.home).pluginSystem
       ? pluginModule.createPluginRegistry(installations)
@@ -2490,6 +2493,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           issueIntake,
           githubIssueCredentials(store, paths.home, envSource, resolveApp),
           bundled.issues(),
+          issueTracker,
         )
       : undefined;
   await githubIssues?.start(

@@ -19,6 +19,7 @@ import {
   type ConnectedApp,
   type Exporter,
   type IssueSource,
+  type RepositoryTracker,
   type VmPluginHost,
   type VmProviderPlugin,
 } from "../plugins";
@@ -38,6 +39,7 @@ export type InstalledPlugins = Readonly<{
     current(): Promise<boolean>;
   }[];
   issueSources: readonly IssueSource[];
+  repositoryTracker?: RepositoryTracker;
   agentProviders: readonly AgentProvider[];
   /* Why: The version of each agent that Paws brings itself. Work uses it, also when a package of the same agent is installed. */
   bundledAgents?: ReadonlyMap<string, string>;
@@ -64,6 +66,8 @@ export async function startInstalledPlugins(options: {
   off: boolean;
   integrations: Readonly<Record<string, unknown>>;
   vmHost?: (provider: string) => VmPluginHost;
+  /* Why: GitHub Issues works through GitHub, so without it the tracker says so and stays off. */
+  github?: boolean;
   timeoutMs?: number;
 }): Promise<InstalledPlugins> {
   const { store, folder, off, integrations, timeoutMs = LOAD_TIMEOUT_MS } = options;
@@ -73,7 +77,7 @@ export async function startInstalledPlugins(options: {
   const exporters: Exporter[] = [];
   const starts = new Map<string, PluginStart[]>();
   const connectedApps: NonNullable<InstalledPlugins["connectedApps"]>[number][] = [];
-  const result = {
+  const result: { -readonly [K in keyof InstalledPlugins]: InstalledPlugins[K] } = {
     off,
     connectedApps,
     issueSources,
@@ -130,8 +134,19 @@ export async function startInstalledPlugins(options: {
     try {
       const plugin = await start(name, version);
       const { kind } = plugin.definition;
-      if (kind === "issue-provider") issueSources.push(plugin as IssueSource);
-      else if (kind === "connected-app")
+      if (kind === "issue-provider" && plugin.definition.name === "github-issues") {
+        if (!("codeHost" in plugin && plugin.codeHost === "github"))
+          throw new PluginPackageError("The plugin doesn't work through GitHub's connection.");
+        if (!options.github)
+          throw new PluginPackageError(
+            "GitHub Issues needs GitHub. Set up GitHub and sign-in with GitHub, then restart Paws.",
+          );
+        result.repositoryTracker = plugin;
+      } else if (kind === "issue-provider") {
+        if ("codeHost" in plugin)
+          throw new PluginPackageError("Only GitHub Issues can work through GitHub's connection.");
+        issueSources.push(plugin as IssueSource);
+      } else if (kind === "connected-app")
         connectedApps.push({
           app: plugin as ConnectedApp,
           id: pluginId,
