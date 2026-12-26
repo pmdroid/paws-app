@@ -311,6 +311,7 @@ import {
 } from "./auth";
 import {
   activeCodeHost,
+  boundGitHubHost,
   createGitHubAccess,
   createGitHubCodeHost,
   createGitHubInstallationCheck,
@@ -1326,6 +1327,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const gitHubAccess = createGitHubRepositoryAccess({
     account: (repository, access) => gitHub.provider(repository, access),
   });
+  const hostFor = (repository: RepositoryBinding) =>
+    boundGitHubHost(gitHub.binding(repository, "write"), gitHubAccess);
   repositoryAccess ??= cacheRepositoryCredentials(gitHub.runners);
   repositoryAccess &&= {
     ...repositoryAccess,
@@ -3613,6 +3616,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return token;
         },
         githubForRepository: (selected) => gitHub.binding(selected, "write"),
+        codeHostForRepository: hostFor,
         githubMirrors: false,
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,

@@ -1,63 +1,44 @@
 import { git, GitError } from "../acp";
 import { GitCommandError, type GitExec } from "../git";
-import {
-  createAppTokenProvider,
-  PullRequestWithheldError,
-  readinessClient,
-  type GitHubBinding,
-  type GitHubClient,
-  type TokenPurpose,
-} from "../github";
-import type { RepositoryBinding } from "../core";
+import type { CodeHost, HostCall } from "../plugins";
 
-export function guardGitHubPublication(input: {
-  github: GitHubBinding;
-  repository: RepositoryBinding;
+export type PublicationPurpose = "push" | "pr" | "merge" | "ci_rerun" | "ci_read";
+
+export class PullRequestWithheldError extends Error {
+  override readonly name = "PullRequestWithheldError";
+  constructor(readonly pullNumber: number | null = null) {
+    super("Paws withheld the pull request text because access to a Connections read changed");
+  }
+}
+
+export type PublicationGuard = Readonly<{
+  current(fresh?: boolean): Promise<void>;
+  check(purpose?: PublicationPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
+  assertPublishable(pullNumber: number | null): Promise<void>;
+  within(signal?: AbortSignal): AbortSignal;
+  gitExec: GitExec;
+}>;
+
+export function publicationGuard(input: {
   signal: AbortSignal;
   gitExec?: GitExec;
   onCleanupFailure(): void | Promise<void>;
   isCurrent(fresh?: boolean): Promise<boolean>;
-  assert(purpose?: TokenPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
+  assert(purpose?: PublicationPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
   push?: { before(): Promise<void>; after(): Promise<void> };
   publishable?: () => Promise<boolean>;
-}): GitHubBinding & { gitExec: GitExec } {
+}): PublicationGuard {
   const current = async (fresh = false) => {
     input.signal.throwIfAborted();
     if (!(await input.isCurrent(fresh))) throw new Error("The publication was superseded.");
   };
-  const check = async (purpose?: TokenPurpose, merging = false, fresh = false) => {
+  const check: PublicationGuard["check"] = async (purpose, merging = false, fresh = false) => {
     await current(fresh);
     await input.assert(purpose, merging, fresh);
     await current(fresh);
   };
-  const guardedRequest = async (
-    request: Parameters<GitHubClient["request"]>[0],
-    mutation: boolean,
-  ) => {
-    if (request.method !== "GET") {
-      const merging = mergesPullRequest(request);
-      await check(merging ? "merge" : "pr", merging, mutation && !readsGraphQL(request));
-    }
-    await current();
-    const pullText = writesPullText(request);
-    if (pullText && input.publishable && !(await input.publishable().catch(() => false)))
-      throw new PullRequestWithheldError(pullText.number);
-    return input.github.client.request({
-      ...request,
-      signal: request.signal ? AbortSignal.any([input.signal, request.signal]) : input.signal,
-    });
-  };
-  const client = readinessClient(input.github.client, (request) => guardedRequest(request, true));
-  const provider =
-    input.github.tokenProvider ??
-    createAppTokenProvider({
-      client: { request: (request) => guardedRequest(request, false) },
-      appId: input.github.appId,
-      installationId: input.github.installationId,
-      privateKeyPem: input.github.privateKeyPem,
-      owner: input.repository.owner,
-      repo: input.repository.repo,
-    });
+  const within = (signal?: AbortSignal) =>
+    signal ? AbortSignal.any([input.signal, signal]) : input.signal;
   const ownedGitExec: GitExec =
     input.gitExec ??
     (async (args, options) => {
@@ -72,8 +53,13 @@ export function guardGitHubPublication(input: {
       }
     });
   return {
-    ...input.github,
-    client,
+    current,
+    check,
+    within,
+    async assertPublishable(pullNumber) {
+      if (input.publishable && !(await input.publishable().catch(() => false)))
+        throw new PullRequestWithheldError(pullNumber);
+    },
     async gitExec(args, options) {
       const pushing = args.includes("push");
       if (pushing) {
@@ -81,54 +67,60 @@ export function guardGitHubPublication(input: {
         await input.push?.before();
       }
       await current();
-      const result = await ownedGitExec(args, {
-        ...options,
-        signal: options.signal ? AbortSignal.any([input.signal, options.signal]) : input.signal,
-      });
+      const result = await ownedGitExec(args, { ...options, signal: within(options.signal) });
       if (pushing) await input.push?.after();
       return result;
-    },
-    tokenProvider: {
-      mode: provider.mode,
-      async tokenFor(purpose) {
-        await check(purpose);
-        await current();
-        const token = await provider.tokenFor(purpose);
-        await check(purpose, false, true);
-        await current();
-        return token;
-      },
     },
   };
 }
 
-function readsGraphQL(request: Parameters<GitHubClient["request"]>[0]): boolean {
-  const query = (request.body as { query?: unknown } | undefined)?.query;
-  return request.path === "/graphql" && typeof query === "string" && /^\s*query\b/.test(query);
-}
+export type PublishingHost = Pick<
+  CodeHost,
+  "changes" | "codeOwners" | "requestReviewers" | "attach"
+>;
 
-function mergesPullRequest(request: Parameters<GitHubClient["request"]>[0]): boolean {
-  if (request.method === "PUT") return request.path.endsWith("/merge");
-  const query = (request.body as { query?: unknown } | undefined)?.query;
-  return (
-    request.path === "/graphql" &&
-    typeof query === "string" &&
-    query.trimStart().startsWith("mutation EnqueuePullRequest")
-  );
-}
-
-function writesPullText(request: {
-  method: string;
-  path: string;
-}): { number: number | null } | null {
-  const path = request.path.split("?")[0] ?? "";
-  if (request.method === "POST" && /\/pulls$/.test(path)) return { number: null };
-  const edit = /\/pulls\/(\d+)$/.exec(path);
-  if (request.method === "PATCH" && edit) return { number: Number(edit[1]) };
-  const comment = /\/issues\/(\d+)\/comments$/.exec(path);
-  if (request.method === "POST" && comment) return { number: Number(comment[1]) };
-  const artifact = /\/pulls\/(\d+)\/artifacts\/[^/]+$/.exec(path);
-  if (request.method === "PUT" && artifact) return { number: Number(artifact[1]) };
-  if (request.method === "PATCH" && /\/issues\/comments\/\d+$/.test(path)) return { number: null };
-  return null;
+/* Invariant: Every write checks again that this publication may go on, and that its text may be shown. */
+export function guardCodeHost(host: PublishingHost, guard: PublicationGuard): PublishingHost {
+  type Run<T> = (call: HostCall) => Promise<T>;
+  const linked = (call?: HostCall) => ({ signal: guard.within(call?.signal) });
+  const read = async <T>(call: HostCall | undefined, run: Run<T>) => {
+    await guard.current();
+    return run(linked(call));
+  };
+  const write = async <T>(call: HostCall | undefined, run: Run<T>) => {
+    await guard.check("pr", false, true);
+    return read(call, run);
+  };
+  const writeText = async <T>(number: number | null, call: HostCall | undefined, run: Run<T>) => {
+    await guard.check("pr", false, true);
+    await guard.current();
+    await guard.assertPublishable(number);
+    return run(linked(call));
+  };
+  const { changes, codeOwners, requestReviewers, attach } = host;
+  return {
+    changes: {
+      read: (ref, call) => read(call, (on) => changes.read(ref, on)),
+      find: (repository, branch, call) => read(call, (on) => changes.find(repository, branch, on)),
+      open: (input, call) => writeText(null, call, (on) => changes.open(input, on)),
+      edit: (ref, text, call) => writeText(ref.number, call, (on) => changes.edit(ref, text, on)),
+      close: (ref, call) => writeText(ref.number, call, (on) => changes.close(ref, on)),
+      comments: (ref, call) => read(call, (on) => changes.comments(ref, on)),
+      comment: (ref, body, call) =>
+        writeText(ref.number, call, (on) => changes.comment(ref, body, on)),
+      editComment: (ref, id, body, call) =>
+        writeText(ref.number, call, (on) => changes.editComment(ref, id, body, on)),
+    },
+    ...(codeOwners && {
+      codeOwners: (repository, commit, paths, call) =>
+        read(call, (on) => codeOwners(repository, commit, paths, on)),
+    }),
+    ...(requestReviewers && {
+      requestReviewers: (ref, logins, call) =>
+        write(call, (on) => requestReviewers(ref, logins, on)),
+    }),
+    ...(attach && {
+      attach: (ref, file, call) => write(call, (on) => attach(ref, file, on)),
+    }),
+  };
 }

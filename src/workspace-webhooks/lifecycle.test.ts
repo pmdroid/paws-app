@@ -12,6 +12,7 @@ import {
   listOutbox,
   recordConfirmedRemoteMergeSteps,
   recordItemPullRequest,
+  recordItemFiledIssueSteps,
   type WebhookDelivery,
 } from "../db";
 import { manageWorkspaceWebhooks } from "./admin";
@@ -1038,6 +1039,54 @@ test("work with no issue sends all seven events named by the item and its own pr
     const after = await f.flush();
     expect(after.events).toEqual([]);
     expect(after.dropped).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test("workspace subscriptions cannot see follow-ups of a Linear team, even on retry", async () => {
+  const f = await fixture();
+  try {
+    await f.subscribe({ projectId: null, events: ALL_EVENTS });
+    await f.subscribe({ projectId: PROJECT, events: ALL_EVENTS });
+    const parent = await f.item({});
+    const native = () => f.item({ owner: OWNER, project: PROJECT });
+    const child = await native();
+    const nested = await native();
+    const local = await native();
+    const localChild = await native();
+    const queue = (item: typeof child) =>
+      f.db.transaction((q) =>
+        enqueueWorkspaceWebhookSteps(q, {
+          type: "question.opened",
+          itemId: item.id,
+          questionId: item.question,
+          now: 2,
+        }),
+      );
+    const link = (from: string, to: typeof child) =>
+      f.db.transaction((q) =>
+        recordItemFiledIssueSteps(q, {
+          itemId: from,
+          sourceKind: "item",
+          sourceRef: to.id,
+          identifier: to.key,
+          title: "Private",
+          url: null,
+          started: true,
+          runId: null,
+          filedAt: 2,
+        }),
+      );
+    await queue(child);
+    await link(parent.id, child);
+    await link(child.id, nested);
+    await link(local.id, localChild);
+    await queue(nested);
+    await queue(localChild);
+    const { events, dropped } = await f.flush();
+    expect(dropped).toHaveLength(2);
+    expect(events.map((entry) => entry.event.data.item_id)).toEqual([localChild.id, localChild.id]);
   } finally {
     await f.close();
   }

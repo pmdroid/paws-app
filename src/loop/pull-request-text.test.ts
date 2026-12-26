@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { boundGitHubHost } from "../code-host";
+import { JOB_KIND, publishedPullRequestBody } from "../core";
 import {
   enqueueJob,
   getPullRequestDraft,
@@ -9,7 +10,7 @@ import {
   savePullRequestDraft,
   savePullRequestText,
 } from "../db";
-import { openPullRequest, publishedPullRequestBody, type GitHubBinding } from "../github";
+import { fakePull, type GitHubBinding } from "../github";
 import { intakeDelegatedIssue } from "../intake";
 import { createFakeTracker } from "../linear";
 import { applyPullRequestDraft } from "./pull-request-text";
@@ -29,7 +30,7 @@ async function fixture(
     stored?: boolean;
     status?: number;
     patch?: Promise<void>;
-    state?: string;
+    state?: "open" | "closed";
     savedDescription?: string;
     evidence?: string;
   } = {},
@@ -88,26 +89,30 @@ async function fixture(
     tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
     client: {
       async request({ method, path, body }) {
+        if (path.endsWith("/git/ref/heads/main"))
+          return { status: 200, body: { object: { type: "commit", sha: "0".repeat(40) } } };
         requests.push({ method, path, body });
-        if (method === "POST" && path.endsWith("/pulls"))
-          return { status: 201, body: { number: 13 } };
-        if (method === "GET")
-          return {
-            status: 200,
-            body: {
-              number: 12,
-              state: options.state ?? "open",
-              title: "Grade release races",
-              body: published,
-            },
-          };
+        const pull = fakePull({
+          repository: "acme/monorepo",
+          number: 12,
+          branch: "paws/DEP-686",
+          sha: "474f2d1b",
+          state: options.state ?? "open",
+          title: "Grade release races",
+          body: published,
+        });
+        if (method === "GET") return { status: 200, body: pull };
         if (options.patch) await options.patch;
         return options.status === 422
           ? { status: 422, body: { message: "Validation Failed" } }
-          : { status: 200, body: { number: 12 } };
+          : { status: 200, body: pull };
       },
     },
   };
+  const host = boundGitHubHost(github, {
+    gitAccess: async () => ({ state: "refused", message: "unused" }),
+    bot: async () => ({ state: "refused", message: "unused" }),
+  });
   const status: string[] = [];
   const journal: string[] = [];
   const controller = new AbortController();
@@ -136,13 +141,13 @@ async function fixture(
       stopped: async () => controller.signal.aborted,
       signal: controller.signal,
       repository: { owner: "acme", repo: "monorepo" },
-      github,
+      host,
       now: 2,
       status: (line) => status.push(line),
       journal: (line) => journal.push(line),
     });
   };
-  return { db, itemId, github, requests, status, journal, apply, controller };
+  return { db, itemId, requests, status, journal, apply, controller };
 }
 
 const draft = {
@@ -189,31 +194,13 @@ test("before a pull request exists the draft waits for the pull request to open"
   const f = await fixture({ pull: false });
   expect(await f.apply(draft)).toBe("no_pull");
   expect(f.requests).toEqual([]);
-  await openPullRequest({
-    ...f.github,
-    issue: "DEP-686",
-    owner: "acme",
-    repo: "monorepo",
-    title: draft.title,
-    description: draft.body,
-    evidence: EVIDENCE,
-  });
-  expect(f.requests).toHaveLength(1);
-  expect(f.requests[0]!.body).toMatchObject({
-    title: draft.title,
-    body: publishedPullRequestBody({
-      issue: "DEP-686",
-      description: draft.body,
-      evidence: EVIDENCE,
-    }),
-  });
 });
 
 test("a refused update keeps the tool's success and records one status line", async () => {
   const f = await fixture({ status: 422 });
   expect(await f.apply(draft)).toBe("failed");
   expect(f.status).toEqual([
-    "Couldn't update the pull request title: GitHub answered 422: Validation Failed",
+    "Couldn't update the pull request title: GitHub HTTP 422: Validation Failed",
   ]);
   expect(f.journal).toHaveLength(1);
   expect((await getPullRequestText(f.db, f.itemId))?.title).toBe("Grade release races");

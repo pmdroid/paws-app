@@ -1,23 +1,12 @@
-import {
-  acquireOperationToken,
-  editPullRequestComment,
-  listPullRequestComments,
-  publishedPullRequestBody,
-  publishPullRequestArtifact,
-  updatePullRequestText,
-  uploadPullRequestArtifactAttachment,
-  type PublishPullRequestArtifactInput,
-} from "../github";
+import { hostPart } from "../code-host";
+import { publishedPullRequestBody } from "../core";
+import { readyValue } from "../git";
 import { journalCaught } from "../journal";
+import type { ChangeRef, CodeHost } from "../plugins";
 import type { AttachScreenshot } from "./pull-screenshots";
+import { publishedMarker } from "./publish-change";
 
-type PullTarget = PublishPullRequestArtifactInput extends infer T
-  ? T extends unknown
-    ? Omit<T, "name" | "body" | "commitOid">
-    : never
-  : never;
-
-const CLOSEOUT_ARTIFACT_NAME = "Paws Closeout";
+type ReportHost = Pick<CodeHost, "changes" | "attach">;
 
 export type CloseoutReport = Record<
   "closeout" | "visualReview" | "screenshots" | "credit" | "findings",
@@ -36,54 +25,38 @@ function shortCloseoutEvidence(shown: string, report: CloseoutReport, link: stri
 }
 
 async function writeLinkedComment(
-  pull: PullTarget,
+  { changes }: ReportHost,
+  ref: ChangeRef,
   head: string,
   body: string,
   link?: string,
 ): Promise<boolean> {
-  const marker = `<!-- paws:published:${head} -->`;
-  const edits = (await listPullRequestComments({ ...pull, prNumber: pull.number })).map((each) => ({
-    each,
-    next: each.body.includes(marker)
-      ? `${body.trim()}\n\n${marker}`
-      : link && each.body.includes("<!-- paws:published:")
-        ? each.body.replace(link, " · superseded by a later Closeout report")
-        : each.body,
-  }));
+  const marker = publishedMarker(head);
+  const edits = readyValue(await changes.comments(ref))
+    .filter(({ kind }) => kind === "conversation")
+    .map((each) => ({
+      each,
+      next: each.body.includes(marker)
+        ? `${body.trim()}\n\n${marker}`
+        : link && each.body.includes("<!-- paws:published:")
+          ? each.body.replace(link, " · superseded by a later Closeout report")
+          : each.body,
+    }));
   for (const { each, next } of edits)
-    if (next !== each.body)
-      await editPullRequestComment({ ...pull, commentId: each.id, body: next });
+    if (next !== each.body) readyValue(await changes.editComment(ref, each.id, next));
   return edits.some(({ each }) => each.body.includes(marker));
 }
 
-async function readRepositoryId(pull: PullTarget): Promise<number> {
-  const read = await pull.client.request({
-    method: "GET",
-    path: `/repos/${encodeURIComponent(pull.owner)}/${encodeURIComponent(pull.repo)}`,
-    token: await acquireOperationToken(pull, "pr"),
-    ...(pull.signal ? { signal: pull.signal } : {}),
-  });
-  const id = (read.body as { id?: unknown } | null)?.id;
-  if (read.status !== 200 || typeof id !== "number")
-    throw new Error(`Could not read ${pull.owner}/${pull.repo} (${read.status})`);
-  return id;
-}
-
-function attachTo(pull: PullTarget): AttachScreenshot {
-  let repositoryId: Promise<number> | undefined;
-  return async (file) => {
-    repositoryId ??= readRepositoryId(pull);
-    const uploaded = await uploadPullRequestArtifactAttachment({
-      ...pull,
-      ...file,
-      repositoryId: await repositoryId,
-    });
-    return uploaded.url;
-  };
+function attachTo(host: ReportHost, ref: ChangeRef): AttachScreenshot | null {
+  const attach = hostPart(host, "attach");
+  if ("state" in attach) return null;
+  return async (file) => readyValue(await attach(ref, file)).url;
 }
 
 export async function publishCloseoutArtifact(input: {
-  pull: PullTarget;
+  host: ReportHost;
+  pull: ChangeRef;
+  publishReport: (body: string) => Promise<{ url: string }>;
   itemId: string;
   issue: string;
 
@@ -95,10 +68,9 @@ export async function publishCloseoutArtifact(input: {
   report: CloseoutReport;
   attachments?: (attach: AttachScreenshot) => Promise<string>;
   shown: string;
-  publishable?: () => Promise<boolean>;
   journal?: (line: string) => void;
 }): Promise<string> {
-  const { pull, itemId, issue, head, title, description, report, shown, publishable } = input;
+  const { host, pull, itemId, issue, head, title, description, report, shown } = input;
   const bodyOf = (evidence: string) =>
     publishedPullRequestBody({
       issue,
@@ -115,30 +87,24 @@ export async function publishCloseoutArtifact(input: {
       input.journal,
     );
   try {
-    const screenshots = input.attachments
-      ? await input.attachments(attachTo(pull))
-      : report.screenshots;
-    const artifact = await publishPullRequestArtifact({
-      ...pull,
-      name: CLOSEOUT_ARTIFACT_NAME,
-      body: join([report.closeout, report.visualReview, screenshots, report.findings]),
-      commitOid: head,
-    });
+    const attach = attachTo(host, pull);
+    const screenshots =
+      input.attachments && attach ? await input.attachments(attach) : report.screenshots;
+    const artifact = await input.publishReport(
+      join([report.closeout, report.visualReview, screenshots, report.findings]),
+    );
     const link = ` · [Closeout report](<${artifact.url}>)`;
     const evidence = shortCloseoutEvidence(shown, report, link);
     if (evidence === null) return shown;
     if (input.linked)
-      return (await writeLinkedComment(pull, head, bodyOf(evidence), link)) ? evidence : shown;
-    await updatePullRequestText({
-      ...pull,
-      title,
-      body: bodyOf(evidence),
-      ...(publishable ? { publishable } : {}),
-    });
+      return (await writeLinkedComment(host, pull, head, bodyOf(evidence), link))
+        ? evidence
+        : shown;
+    readyValue(await host.changes.edit(pull, { title, body: bodyOf(evidence) }));
     return evidence;
   } catch (error) {
     caught(error);
-    if (input.linked) await writeLinkedComment(pull, head, bodyOf(shown)).catch(caught);
+    if (input.linked) await writeLinkedComment(host, pull, head, bodyOf(shown)).catch(caught);
     return shown;
   }
 }

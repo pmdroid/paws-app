@@ -6,7 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { runGitHubGit, defaultGitExec, type GitExec } from "../git";
 import { rebaseOntoMain, squashPull } from "./merge";
-import { publishAccepted, pushBranch } from "./pulls";
+import { openPullRequest, pushBranch } from "./pulls";
 import { fakeMergeReadiness, fakeRequiredChecks } from "./fake";
 import type { GitHubClient } from "./types";
 
@@ -185,19 +185,9 @@ test("clone, refresh, push, PR and serial rebase merge retain ordinary behavior"
       throw new Error("unexpected request");
     },
   };
-  const published = await publishAccepted({
-    expected: null,
-    accepted: true,
-    evidence: "synthetic accepted",
-    worktree: f.worktree,
-    issue: "ENG-38",
-    owner: "synthetic",
-    repo: "repo",
-    remoteUrl: f.remote,
-    tokenProvider,
-    client,
-  });
-  expect(published.published).toBe(true);
+  const target = { issue: "ENG-38", owner: "synthetic", repo: "repo", tokenProvider, client };
+  await pushBranch({ ...target, expected: null, worktree: f.worktree, remoteUrl: f.remote });
+  expect((await openPullRequest({ ...target, evidence: "synthetic accepted" })).number).toBe(38);
   await exec("git", ["clone", f.remote, path.join(f.root, "upstream")]);
   const upstream = path.join(f.root, "upstream");
   await exec("git", ["config", "user.name", "Synthetic User"], { cwd: upstream });
