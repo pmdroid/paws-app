@@ -13,11 +13,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountAgentEnv, agentAccessProfile, git, minimalAgentEnv } from "../src/acp";
+import { publishRunnerAnswer } from "../src/runner-answers";
 import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-execution";
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
 import { serverIdentity } from "./local/runner-daemon";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
+import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -238,13 +240,32 @@ async function turn(
   let run;
   if (options.package) {
     publishRunnerJob(spool, job, { repositoryBundle });
-    run = await runRunnerWorker({
+    let finished = false;
+    const running = runRunnerWorker({
       ...shared,
       executionId: EXECUTION,
       spool,
       results,
       pluginInstallation: { base: join(root, "opt"), status: join(root, "status.json") },
+    }).finally(() => {
+      finished = true;
     });
+    const events = join(results.root, EXECUTION, "events.jsonl");
+    const answered = new Set<string>();
+    await waitFor(
+      () => {
+        if (!existsSync(events)) return finished;
+        for (const line of readFileSync(events, "utf8").split("\n").slice(0, -1)) {
+          const { type, requestId } = JSON.parse(line);
+          if (type !== "closeout_policy" || answered.has(requestId)) continue;
+          publishRunnerAnswer(spool, EXECUTION, { requestId, answer: "{}" });
+          answered.add(requestId);
+        }
+        return finished;
+      },
+      { timeoutMs: 15_000 },
+    );
+    run = await running;
   } else {
     const outputDirectory = join(results.root, EXECUTION);
     mkdirSync(outputDirectory, { mode: 0o770 });
