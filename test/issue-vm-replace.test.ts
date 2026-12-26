@@ -14,6 +14,7 @@ import {
   type IssueVmProvider,
 } from "../src/db";
 import {
+  WakeCheckError,
   createFakeIssueVmDriver,
   createIssueVmLifecycle,
   createIssueVmReplacer,
@@ -50,7 +51,7 @@ const options = (w: World) => ({
   now: () => (w.t.now += 1),
 });
 
-async function failedVm(w: World) {
+async function failedVm(w: World, check?: string) {
   const id = await w.db.run((q) =>
     recordIssueVmSteps(q, {
       workspaceId: "acme",
@@ -63,6 +64,22 @@ async function failedVm(w: World) {
   await createIssueVmLifecycle(w.db, options(w)).sweep();
   const vm = (await rows(w.db))[0]!;
   expect(vm).toMatchObject({ id, state: "awake" });
+  if (check) {
+    await w.db.run((q) =>
+      q.exec(q.orm.update(q.t.issueVm).set({ state: "asleep" }).where(eq(q.t.issueVm.id, id))),
+    );
+    w.driver.aroundNext("wake", async (run) => {
+      run();
+      throw new WakeCheckError(check);
+    });
+    await createIssueVmLifecycle(w.db, options(w)).sweep();
+    expect((await rows(w.db))[0]).toMatchObject({
+      state: "failed",
+      operation: null,
+      failure: check,
+    });
+    return id;
+  }
   const set = { state: "failed" as const, failure: "The VM did not wake before its deadline" };
   await w.db.run((q) => moveIssueVmSteps(q, { id, generation: vm.generation, set, now: w.t.now }));
   return id;
@@ -243,6 +260,17 @@ describePglite((connect) => {
     expect(note).toContain("existing child sessions");
     expect(note).not.toContain("Moved");
   });
+  test.each(["network", "tmpfs"])(
+    "a failed %s check after resume replaces the VM",
+    async (check) => {
+      const w = await world(connect, "host");
+      const old = await failedVm(w, check);
+      expect(await createIssueVmReplacer(w.db, options(w)).sweep()).toMatchObject([
+        { failed: old, outcome: "replaced", oldDeleted: true },
+      ]);
+      expect((await rows(w.db))[1]).toMatchObject({ itemId: "item-1", state: "creating" });
+    },
+  );
   const agents: ("claude" | "opencode")[] = ["claude", "opencode"];
   test.each(agents)("a replaced VM keeps its %s session and deletes the old VM", async (agent) => {
     const sessionId = agent === "opencode" ? "ses_previous" : "session-1";

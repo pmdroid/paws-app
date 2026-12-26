@@ -22,7 +22,8 @@ export {
   ISSUE_VM_SPEND_PATH,
 } from "./http";
 export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
-export { BoatIssueVmError, createBoatIssueVms } from "./boat";
+export { BoatIssueVmError, WakeCheckError } from "./wake-error";
+export { createBoatIssueVms } from "./boat";
 export { BOAT_SNAPSHOT_EVERY_MS, BOAT_SNAPSHOT_JOB, createBoatSnapshots } from "./boat-snapshot";
 export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms } from "./boat";
 export { createIssueVmBootstrap } from "./bootstrap";

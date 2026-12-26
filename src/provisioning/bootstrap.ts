@@ -752,7 +752,7 @@ const CHECK_IMAGE_COMMAND = `sudo sh -c ${shellQuote(
   ].join("\n"),
 )}`;
 
-const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
+export const ACCOUNT_HOMES_TMPFS_COMMAND = `sudo sh -c ${shellQuote(
   [
     "set -eu",
     "homes=/var/lib/paws-agent/.paws-accounts",

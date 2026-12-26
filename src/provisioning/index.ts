@@ -3,6 +3,7 @@ export { isTailnetUrl } from "../config";
 import type { ExeDevTokenReader } from "./client";
 
 export {
+  ACCOUNT_HOMES_TMPFS_COMMAND,
   APT_DPKG_OPTIONS,
   BOOTSTRAP_AUTHKEY_FILE,
   BOOTSTRAP_EXEC_TIMEOUT_MS,
