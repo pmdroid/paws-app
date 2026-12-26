@@ -1,6 +1,7 @@
-import { and, asc, count, eq, isNull } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNull } from "drizzle-orm";
 import { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "../core";
 import type { Q, Steps } from "./db";
+import { outboxKeyExistsSteps } from "./outbox";
 import { jsonText } from "./json-text";
 
 export type IssueSplitStatus = "asked" | "approved" | "auto" | "rejected" | "edited";
@@ -91,13 +92,18 @@ export function* itemIssueSplitsSteps(q: Q, itemId: string): Steps<IssueSplit[]>
 
 export function* unfiledAutoSplitSteps(q: Q, itemId: string): Steps<IssueSplit | null> {
   const table = q.t.issueSplit;
-  return splitOf(
-    yield* q.one(
-      selectSplits(q).where(
-        and(eq(table.itemId, itemId), eq(table.status, "auto"), isNull(table.filedAt)),
-      ),
-    ),
+  const rows = yield* q.all(
+    selectSplits(q)
+      .where(and(eq(table.itemId, itemId), eq(table.status, "auto"), isNull(table.filedAt)))
+      .orderBy(desc(table.createdAt), desc(table.id)),
   );
+  // Invariant: A queued tracker operation owns reconciliation. A text-only reply is final.
+  for (const row of rows) {
+    if (yield* outboxKeyExistsSteps(q, `split:${row.id}`)) continue;
+    if (yield* outboxKeyExistsSteps(q, `split-filed:${row.id}`)) continue;
+    return splitOf(row);
+  }
+  return null;
 }
 
 export function* decideIssueSplitSteps(
