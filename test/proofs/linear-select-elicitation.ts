@@ -3,7 +3,11 @@ import { parseAgentEvent } from "../../src/linear";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/linear/events.ts", "src/linear/sessions.ts", "src/loop/dispatch.ts"],
+  covers: [
+    "packages/plugin-linear/src/linear/events.ts",
+    "packages/plugin-linear/src/linear/sessions.ts",
+    "src/loop/dispatch.ts",
+  ],
   summary: "Linear receives select options, and a reply keeps its author and signal.",
   agent: () => [],
   async run(proof) {

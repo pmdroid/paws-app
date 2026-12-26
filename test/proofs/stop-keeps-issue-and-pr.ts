@@ -6,7 +6,7 @@ export default {
     "src/db/commands.ts",
     "src/db/stop-response.ts",
     "src/execution-controls/**",
-    "src/linear/administration.ts",
+    "packages/plugin-linear/src/linear/administration.ts",
     "src/loop/orchestrator.ts",
   ],
   summary:

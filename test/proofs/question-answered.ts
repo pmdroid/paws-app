@@ -34,6 +34,7 @@ export default {
     "src/runner-worker/**",
     "src/runner-backend/**",
     "src/linear/**",
+    "packages/plugin-linear/src/linear/**",
   ],
   summary:
     "The implement turn asks a blocking question; the item waits for input with its slot freed, the answer in Linear resumes the run with the answer in its prompt, and the item merges.",

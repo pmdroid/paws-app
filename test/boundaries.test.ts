@@ -305,15 +305,18 @@ const GITHUB_EXCEPTIONS = [
 ];
 
 /* Why: Every relative path in the file counts, so a dynamic import and a require are found too. */
-function gitHubReferences(file: string, source: string): number {
+function packageReferences(name: string, file: string, source: string): number {
   const paths = [...source.matchAll(/["'`](\.[^"'`\n]+)["'`]/g)].filter(([, path]) =>
-    isWithin(GITHUB, resolve(dirname(file), path!)),
+    isWithin(join(PACKAGES, name), resolve(dirname(file), path!)),
   );
   const names = source.matchAll(
-    /(?:from|import|require)\s*\(?\s*["'`]@pmdroid\/paws-plugin-github\b/g,
+    new RegExp(`(?:from|import|require)\\s*\\(?\\s*["'\`]@pmdroid/paws-${name}\\b`, "g"),
   );
   return paths.length + [...names].length;
 }
+
+const gitHubReferences = (file: string, source: string): number =>
+  packageReferences("plugin-github", file, source);
 
 function gitHubImportViolations(
   sources: readonly { file: string; source: string }[],
@@ -428,13 +431,11 @@ describe("Linear package", () => {
   test("only src/linear imports it", () => {
     const importers = walk(SRC)
       .filter((file) => file.endsWith(".ts") && moduleOf(file) !== "linear")
-      .filter((file) =>
-        imports(readFileSync(file, "utf8")).some(
-          (spec) => spec.startsWith(".") && isWithin(LINEAR, resolve(dirname(file), spec)),
-        ),
-      )
+      .filter((file) => packageReferences("plugin-linear", file, readFileSync(file, "utf8")) > 0)
       .map((file) => relative(SRC, file));
     expect(importers).toEqual([]);
+    const loaded = 'await import("../../packages/plugin-linear/src/index.ts");';
+    expect(packageReferences("plugin-linear", join(SRC, "merge", "example.ts"), loaded)).toBe(1);
   });
 
   test("it imports only the plugin interface and its own files", () => {

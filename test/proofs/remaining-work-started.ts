@@ -40,6 +40,7 @@ export default {
     "src/loop/left-for-later.ts",
     "src/follow-ups/save.ts",
     "src/linear/**",
+    "packages/plugin-linear/src/linear/**",
     "src/db/items.ts",
   ],
   summary:

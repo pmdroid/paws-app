@@ -78,8 +78,8 @@ function sessionsById(tracker: ReturnType<typeof createFakeTracker>) {
 export function linearPluginProof(mirrorOn: boolean, file: string): Proof {
   return {
     covers: [
-      "src/linear/issue-provider.ts",
-      "src/linear/session-mirror.ts",
+      "packages/plugin-linear/src/linear/issue-provider.ts",
+      "packages/plugin-linear/src/linear/session-mirror.ts",
       "src/source-wiring/**",
       "src/session-mirror/**",
       "test/proofs/fixtures/linear-plugin.ts",
