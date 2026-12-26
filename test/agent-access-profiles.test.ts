@@ -158,7 +158,7 @@ async function turn(
   await git(["-C", source, "bundle", "create", repositoryBundle, "--all"]);
   chmodSync(repositoryBundle, 0o600);
   const skills = join(root, "skills");
-  for (const folder of [".claude/skills/deploy", ".agents/skills/deploy"]) {
+  for (const folder of [".claude/skills/deploy", ".codex/skills/deploy"]) {
     mkdirSync(join(skills, folder), { recursive: true });
     writeFileSync(join(skills, folder, "SKILL.md"), "Deploy");
   }
