@@ -61,6 +61,7 @@ import { numstatLines, routeScopeExceeded } from "./route-scope";
 import {
   bindWorkItemRepositorySteps,
   listPolicyOutagesSteps,
+  getPolicyOutageSteps,
   policyOutageBindingSteps,
   listRepositoryCandidates,
   reviewerFaultHolds,
@@ -347,6 +348,7 @@ import {
   experimentalSettings,
 } from "../config";
 import {
+  probesError,
   readMirrorRepositoryConfig,
   REPOSITORY_CONFIG_PATH,
   resolveRepositoryMergeSettings,
@@ -4922,8 +4924,9 @@ export class Orchestrator {
         : await this.readRepositoryFile(item.id, repository);
     if (file.kind === "unavailable")
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    const ready = await this.repositoryConfigReady(item, repository, file);
     this.policyReadRetries.delete(key);
-    if (!(await this.repositoryConfigReady(item, repository, file))) return false;
+    if (!ready) return false;
     this.repositoryAdmissions.set(item.id, {
       version: item.version,
       repository,
@@ -4941,27 +4944,21 @@ export class Orchestrator {
     if (file.kind === "unavailable") return true;
     // Why: The file of the commit that a folder's work started from never changes, so no wait helps.
     if ((await this.rulesCommit(item.id)) !== undefined) return true;
-    if (!file.missing && !file.error) {
-      try {
-        await this.pluginSettings(item.id).prepare(file, null);
-        resolvePipeline(this.options.pawsRoot, file, this.options.verifyStages);
-        const name = repositoryIdOf(repository);
-        await policyLoads(this.store, name, this.now(), REPOSITORY_CONFIG_PATH);
-        return true;
-      } catch (error) {
-        if (!(error instanceof PluginConfigError)) throw error;
-        file = { ...file, error: error.message };
-      }
+    const name = repositoryIdOf(repository);
+    const message = await this.settingsError(name, file, item.id);
+    if (message === null) {
+      await policyLoads(this.store, name, this.now(), REPOSITORY_CONFIG_PATH);
+      return true;
     }
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current?.state !== "queued" || current.version !== item.version || current.cancelRequested)
       return false;
     await holdForPolicyOutage(this.store, {
       item: current,
-      repository: repositoryIdOf(repository),
+      repository: name,
       unreadable: {
         path: REPOSITORY_CONFIG_PATH,
-        message: file.error ?? `\`${REPOSITORY_CONFIG_PATH}\` is missing on main`,
+        message,
         main: file.mainCommit ?? "",
         commit: null,
       },
@@ -11911,6 +11908,25 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     });
   }
 
+  private async settingsError(
+    repository: string,
+    file: RepositoryConfig,
+    itemId: string | null,
+  ): Promise<string | null> {
+    if (file.missing || file.error)
+      return file.error ?? `\`${REPOSITORY_CONFIG_PATH}\` is missing on main`;
+    try {
+      if (itemId !== null) await this.pluginSettings(itemId).prepare(file, null);
+      resolvePipeline(this.options.pawsRoot, file, this.options.verifyStages);
+    } catch (error) {
+      if (!(error instanceof PluginConfigError)) throw error;
+      return error.message;
+    }
+    // Why: A start reads the probes too and records their fault, so they need a second look only then.
+    if (!(await this.store.run((q) => getPolicyOutageSteps(q, repository)))) return null;
+    return (await probesError(file)) ?? null;
+  }
+
   async sweepHandMerges(): Promise<string[]> {
     return sweepHandMerges({
       store: this.store,
@@ -11947,7 +11963,16 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (path === REPOSITORY_CONFIG_PATH) {
           const [owner = "", repo = ""] = repository.split("/");
           const file = await this.readRepositoryFile(null, { owner, repo });
-          if (!file.missing && !file.error) {
+          if (file.kind === "unavailable")
+            throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, path);
+          const message = await this.settingsError(
+            repository,
+            file,
+            outage?.questionItemId ?? null,
+          );
+          // Why: Another fault needs a question of its own, which the next queued item asks.
+          const changed = message !== outage?.error && !file.missing && !file.error;
+          if (message === null || changed) {
             for (const [id, entry] of this.repositoryAdmissions) {
               const admitted = entry.repository;
               if (admitted && repositoryIdOf(admitted) === repository)
@@ -11955,8 +11980,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
             }
             this.policyReadRetries.delete(key);
             await policyLoads(this.store, repository, this.now(), path);
-          } else if (file.kind === "unavailable") {
-            throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, path);
           } else this.policyReadRetries.delete(key);
           continue;
         }
@@ -12263,14 +12286,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const retry = this.pendingPolicyRead(key);
       if (!retry || this.now() >= retry.at) {
         file = await this.readRepositoryFile(item.id, repository);
-        if (file.kind === "unavailable")
-          await this.recordPolicyReadFailure(
-            repository,
-            new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH),
-          );
-        else {
-          if (this.policyReadRetries.get(key) === retry) this.policyReadRetries.delete(key);
+        try {
+          if (file.kind === "unavailable")
+            throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
           await this.repositoryConfigReady(item, repository, file);
+          if (this.policyReadRetries.get(key) === retry) this.policyReadRetries.delete(key);
+        } catch (error) {
+          if (!(error instanceof PolicyReadUnavailable)) throw error;
+          await this.recordPolicyReadFailure(repository, error);
         }
       }
     }

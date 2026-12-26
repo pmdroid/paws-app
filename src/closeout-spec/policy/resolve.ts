@@ -85,7 +85,7 @@ export type TreePolicy = {
 export type TreeLoad =
   | { ok: true; absent: true }
   | { ok: true; absent: false; policy: TreePolicy }
-  | { ok: false; message: string };
+  | { ok: false; message: string; probes?: boolean };
 
 export function loadMemoryPolicy(files: ReadonlyMap<string, Uint8Array>): TreeLoad {
   return loadTree(memoryTree(files));
@@ -139,9 +139,9 @@ function loadTree(tree: PolicyTree): TreeLoad {
   for (const [index, raw] of (repository.probes ?? []).entries()) {
     const probe = parseProbe(raw, index, state.unknownKeys);
     if (typeof probe === "string")
-      return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${probe}` };
+      return { ok: false, message: `${REPOSITORY_CONFIG_PATH}: ${probe}`, probes: true };
     const rule = resolveRule(state, probe);
-    if (typeof rule === "string") return { ok: false, message: rule };
+    if (typeof rule === "string") return { ok: false, message: rule, probes: true };
     state.rules.push(rule);
   }
   const rerun = checkRerun(state) ?? checkReviewFirst(state);
