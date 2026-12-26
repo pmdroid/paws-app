@@ -1,0 +1,168 @@
+import { z } from "zod";
+import {
+  createAppTokenProvider,
+  failedAnswer,
+  gitHubAppBot,
+  GitHubHttpError,
+  GitHubTokenError,
+  githubRateLimitResetAt,
+  repoApiPath,
+  splitRepository,
+  TreeTooLargeError,
+  type GitHubClient,
+  type GitHubResponse,
+  type GitHubTokenProvider,
+} from "../github";
+import { journalCaught } from "../journal";
+import type {
+  CodeHostContext,
+  HostAnswer,
+  HostCall,
+  HostConnection,
+  Known,
+  RepositoryId,
+} from "../plugins";
+
+const settingsSchema = z.object({ appId: z.string().regex(/^\d+$/) });
+const detailsSchema = z.object({ installationId: z.string().regex(/^\d+$/) });
+const PAGE_SIZE = 100;
+const MAX_PAGES = 30;
+
+type Method = Parameters<GitHubClient["request"]>[0]["method"];
+
+/* Invariant: One repository, signed in once for one call. */
+export type SignedIn = {
+  client: GitHubClient;
+  owner: string;
+  repo: string;
+  token: string;
+  tokenProvider: GitHubTokenProvider;
+  signal?: AbortSignal;
+  send(method: Method, suffix: string, body?: unknown, as?: string): Promise<GitHubResponse>;
+  /* Invariant: Throws for every other status, so a refusal never reads as an empty answer. */
+  get<T>(suffix: string, schema: z.ZodType<T>): Promise<T>;
+  pages<T>(suffix: string, schema: z.ZodType<T>): Promise<T[]>;
+};
+
+export function parsed<T>(response: GitHubResponse, schema: z.ZodType<T>, what: string): T {
+  if (response.status !== 200 && response.status !== 201) throw new GitHubHttpError(response);
+  const read = schema.safeParse(response.body);
+  if (!read.success) throw new Error(`GitHub's answer for ${what} can't be read.`);
+  return read.data;
+}
+
+/* Why: The app's ID and key belong to the whole Paws, the installation to one connection. */
+export function gitHubAccount(
+  context: CodeHostContext,
+  connection: HostConnection,
+  client: GitHubClient,
+) {
+  const app = async () => {
+    const settings = settingsSchema.safeParse(await context.shared.settings());
+    const details = detailsSchema.safeParse(connection.details);
+    const privateKeyPem = await context.shared.secret("private-key");
+    if (!settings.success || !details.success || !privateKeyPem)
+      throw new GitHubTokenError("The GitHub App isn't connected.");
+    return { client, ...settings.data, ...details.data, privateKeyPem };
+  };
+  const provider = async (repository: { owner: string; repo: string }, access?: "read") =>
+    createAppTokenProvider({
+      ...(await app()),
+      owner: repository.owner,
+      repo: repository.repo,
+      now: () => new Date(context.now()),
+      ...(access ? { access } : {}),
+    });
+  return {
+    app,
+    provider,
+    bot: async (repository: { owner: string; repo: string }) => {
+      const { appId, privateKeyPem } = await app();
+      const token = await (await provider(repository, "read")).tokenFor("pr");
+      return gitHubAppBot({ client, appId, privateKeyPem, token });
+    },
+    async signIn(repository: RepositoryId, { signal }: HostCall = {}): Promise<SignedIn> {
+      signal?.throwIfAborted();
+      const { owner, repo } = splitRepository(repository);
+      const token = await (await provider({ owner, repo })).tokenFor("merge");
+      const send: SignedIn["send"] = (method, suffix, body, as = token) =>
+        client.request({
+          method,
+          path: repoApiPath(owner, repo, suffix),
+          token: as,
+          ...(body === undefined ? {} : { body }),
+          ...(signal ? { signal } : {}),
+        });
+      const get: SignedIn["get"] = async (suffix, schema) =>
+        parsed(await send("GET", suffix), schema, suffix);
+      return {
+        client,
+        owner,
+        repo,
+        token,
+        tokenProvider: { mode: "app", tokenFor: async () => token },
+        ...(signal ? { signal } : {}),
+        send,
+        get,
+        async pages(suffix, schema) {
+          const all: z.infer<typeof schema>[] = [];
+          for (let page = 1; page <= MAX_PAGES; page++) {
+            const separator = suffix.includes("?") ? "&" : "?";
+            const path = `${suffix}${separator}per_page=${PAGE_SIZE}&page=${page}`;
+            const entries = await get(path, z.array(schema));
+            all.push(...entries);
+            if (entries.length < PAGE_SIZE) return all;
+          }
+          throw new Error(`GitHub has more pages of ${suffix} than Paws reads.`);
+        },
+      };
+    },
+  };
+}
+export type GitHubAccount = ReturnType<typeof gitHubAccount>;
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+type Failed = Exclude<HostAnswer<never>, { state: "ready" }>;
+
+export function gitHubFailure(error: unknown, now: number): Failed {
+  const failed = failedAnswer(error, now);
+  if (failed) return failed;
+  if (error instanceof TreeTooLargeError) return { state: "refused", message: error.message };
+  journalCaught(error, "code-host.github", null);
+  return { state: "unavailable", message: errorText(error) };
+}
+
+export async function answered<T>(
+  now: () => number,
+  call: HostCall | undefined,
+  read: () => Promise<T>,
+): Promise<HostAnswer<T>> {
+  try {
+    return { state: "ready", value: await read() };
+  } catch (error) {
+    call?.signal?.throwIfAborted();
+    return gitHubFailure(error, now());
+  }
+}
+
+/* Invariant: No answer, a broken answer and `null` are all unknown. */
+export async function knownOr<T>(
+  now: () => number,
+  call: HostCall | undefined,
+  what: string,
+  read: () => Promise<T | null>,
+): Promise<Known<T>> {
+  try {
+    const value = await read();
+    return value === null ? unknown(`GitHub didn't show ${what}.`) : { known: true, value };
+  } catch (error) {
+    call?.signal?.throwIfAborted();
+    journalCaught(error, "code-host.github.read", null);
+    const retryAt = githubRateLimitResetAt(error, now());
+    const reason = `GitHub didn't show ${what}: ${errorText(error)}`;
+    return { known: false, reason, ...(retryAt === null ? {} : { retryAt }) };
+  }
+}
+
+export const unknown = (reason: string) => ({ known: false, reason }) as const;
