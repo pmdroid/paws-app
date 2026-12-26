@@ -13,7 +13,8 @@ import {
   type RepositoryVm,
 } from "./parse";
 
-export type RepositoryConfigReader = (repo: string) => Promise<RepositoryConfig>;
+// Invariant: Reads the file at the newest `main` unless a commit is given.
+export type RepositoryConfigReader = (repo: string, commit?: string) => Promise<RepositoryConfig>;
 
 export async function readRepositoryConfig(
   repo: string,
@@ -52,12 +53,14 @@ const reads = new Map<
 export async function readMirrorRepositoryConfig(
   mirror: string,
   remote?: Parameters<typeof trustedMainFile>[2],
+  commit?: string,
 ): Promise<RepositoryConfig> {
+  const key = commit === undefined ? mirror : `${mirror} ${commit}`;
   let pending = reads.get(remote);
   if (!pending) reads.set(remote, (pending = new Map()));
-  const existing = pending.get(mirror);
+  const existing = pending.get(key);
   if (existing) return existing;
-  const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote).then((file) => {
+  const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote, commit).then((file) => {
     let values: Record<string, unknown> | undefined;
     let entries: unknown;
     const config = repositoryConfigFrom(
@@ -77,11 +80,11 @@ export async function readMirrorRepositoryConfig(
     }
     return config;
   });
-  pending.set(mirror, read);
+  pending.set(key, read);
   try {
     return await read;
   } finally {
-    pending.delete(mirror);
+    pending.delete(key);
     if (pending.size === 0) reads.delete(remote);
   }
 }

@@ -8,6 +8,7 @@ import { MINIMUM_RUNNER_VERSION } from "../../../src/runner-protocol";
 import { chooseAgent } from "../../choose-fixture-agent";
 import { localEnv, openLocalPaws } from "../../local-paws";
 import { createRunnerCaFixture } from "../../local/runner-ca";
+import type { ProofContext } from "../harness";
 import { startVmHost, type AgentSteps, type PawsAddresses } from "./standalone-vms";
 
 const PACKAGES = "https://get.paws.boo/apt/";
@@ -54,6 +55,21 @@ export function filesHolding(root: string, text: string): string[] {
     .filter((path) => readFileSync(path).includes(text));
 }
 
+/* Why: Paws, its database and the VMs share one thread in a proof. A wait that asks all the time
+ * holds up the work it waits for.
+ */
+const PAUSE_MS = 250;
+
+export function waitCalmly(
+  proof: Pick<ProofContext, "waitFor">,
+  what: string,
+  done: () => Promise<boolean>,
+  timeoutMs = 120_000,
+) {
+  const look = async () => (await done()) || (await Bun.sleep(PAUSE_MS), false);
+  return proof.waitFor(what, look, timeoutMs);
+}
+
 export async function openPaws(env: Record<string, string>) {
   const paws = await startPaws(env);
   const { request, session } = await openLocalPaws(paws.server);
@@ -72,13 +88,13 @@ export async function openPaws(env: Record<string, string>) {
       return JSON.parse(text);
     },
     // Why: The scheduler looks every 30 seconds. The proof has it look now instead of waiting.
-    look: () =>
+    look: (queue: string = JOB_KIND.schedulerTick) =>
       paws.store.run((q) =>
         q.exec(
           q.orm
             .update(q.t.job)
             .set({ runAt: Date.now() })
-            .where(and(eq(q.t.job.queue, JOB_KIND.schedulerTick), eq(q.t.job.status, "pending"))),
+            .where(and(eq(q.t.job.queue, queue), eq(q.t.job.status, "pending"))),
         ),
       ),
   };

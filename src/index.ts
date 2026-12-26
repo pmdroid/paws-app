@@ -603,7 +603,9 @@ import {
   type AllowedPositions,
   RUN_BUNDLE_KEY_FILE,
   RunBundleCorruptError,
+  type RunBundleReceipt,
   type RunBundles,
+  type StoredBundlePublication,
 } from "./runner-bundles";
 import {
   loadRunnerTranscriptStores,
@@ -904,20 +906,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     : options?.agentProviders;
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
-  const pluginAgent = (agent: string) =>
-    experimentalSettings(paths.home).pluginSystem ? agentPlugins?.find(agent) : undefined;
+  const pluginAgent = (agent: string) => agentPlugins?.find(agent);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
   const bundledAgents =
     options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
-  const installedAgents = () => {
-    const enabled = experimentalSettings(paths.home).pluginSystem ? agentPlugins : undefined;
-    return [...bundledAgents, ...(enabled?.list().map(({ name }) => enabled.resolve(name)) ?? [])];
-  };
+  const installedAgents = () => [
+    ...bundledAgents,
+    ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
+  ];
   const providersStore = postgresDb(
     database.store.orm,
-    agentProviders
-      ? () => (experimentalSettings(paths.home).pluginSystem ? agentLabels : undefined)
-      : undefined,
+    agentProviders ? () => agentLabels : undefined,
     vmCatalogues,
     createSignInPolicy(pluginAgent),
     () =>
@@ -1073,7 +1072,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       { definition: pluginModule.boatVmDefinition },
       { definition: pluginModule.hetznerVmDefinition },
     ]);
-    if (experimentalSettings(paths.home).pluginSystem && agentProviders) {
+    if (agentProviders) {
       agentPlugins = pluginModule.createAgentProviderRegistry({
         ...agentProviders,
         integrations: AGENT_PACKAGES,
@@ -2028,7 +2027,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...(agentPlugins
       ? {
           providerPilot: {
-            home: paths.home,
             forWorkspace: () => agentPlugins,
             credentials: { refresh: (id: string) => agentAuth.refresh(id) },
           },
@@ -2336,6 +2334,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     absent: expected === null,
     heads: expected === null ? [] : [expected],
   });
+  // Security: A folder's commits stay in Paws' own copy. Only a host's repository gets a push.
+  const publishBundle = (
+    receipt: RunBundleReceipt,
+    input: Omit<StoredBundlePublication, "access" | "keep">,
+  ) =>
+    publishStoredBundle(receipt, {
+      ...input,
+      access: repositoryAccess,
+      ...(isLocalRepository(input.repository) && {
+        keep: (commits) => localRepositories.returned.keep(input.repository, commits),
+      }),
+    });
   const storedCheckpoint =
     (bundles: RunBundles) =>
     async (itemId: string, workspaceId: string, sha: string): Promise<StoredCheckpoint | null> => {
@@ -2344,9 +2354,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return {
         ...receipt,
         async publish(ref, expected, beforePush) {
-          return publishStoredBundle(receipt, {
+          return publishBundle(receipt, {
             bundles,
-            access: repositoryAccess,
             repository: receipt.repository,
             ref,
             allowed: onlyAt(expected),
@@ -3142,7 +3151,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const publish: PublishReceipt = async (stored, target) => {
           const receipt = await bundles.receipt(stored.id, stored.workspaceId);
           if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
-          await publishStoredBundle(receipt, { bundles, access: repositoryAccess, ...target });
+          await publishBundle(receipt, { bundles, ...target });
         };
         await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
           authority.work.scopeSteps(q, runId, workspaceId),
@@ -3214,8 +3223,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const attached = attachOrchestrator({
         verifyStages: vmPlugins.experimental ? options?.verifyStages : undefined,
         pluginHost:
-          vmPlugins.experimental && vmPlugins.installations.length
+          vmPlugins.experimental || agentPlugins
             ? {
+                agentsOnly: vmPlugins.experimental === null,
                 installations: vmPlugins.installations.filter(
                   ({ definition }) => definition.configuration,
                 ),
@@ -3239,7 +3249,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         commentFilter,
         remoteExecution,
-        readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, repositoryReader),
+        readRepositoryConfig: (mirror, commit) =>
+          readMirrorRepositoryConfig(mirror, repositoryReader, commit),
         readDescriptionConfig: readRepositoryConfig,
         repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {

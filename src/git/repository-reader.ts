@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isTransient, retryAfterMs } from "../core";
+import { isLocalRepository, isTransient, retryAfterMs } from "../core";
 import { journalCaught } from "../journal";
 import {
   isAbsentFromRepository,
@@ -88,17 +88,21 @@ export function createRepositoryReader(options: {
     await copy.readTrees([commit]);
     return keep(key, parseTree(await copy.git(["ls-tree", "-r", "-z", commit])));
   };
-  const loadBlobs = async (copy: RepositoryCopy, objects: readonly string[]) => {
+  const loadBlobs = async (
+    copy: RepositoryCopy,
+    objects: readonly string[],
+    cache: BlobCache | undefined,
+  ) => {
     const absent: string[] = [];
     for (const object of objects) {
-      const cached = await options.blobs?.get(object);
+      const cached = await cache?.get(object);
       if (cached) blobs.set(object, cached);
       else absent.push(object);
     }
     const read = await copy.readBlobs(absent);
     for (const [index, object] of absent.entries()) {
       blobs.set(object, read[index]!);
-      await options.blobs?.put(object, read[index]!);
+      await cache?.put(object, read[index]!);
     }
   };
   const unlocated = (repo: string): Failure => ({
@@ -149,7 +153,9 @@ export function createRepositoryReader(options: {
       try {
         await reading(source, async (copy) => {
           for (const commit of pending.trees) await treeAt(copy, repo, commit);
-          await loadBlobs(copy, [...pending.blobs]);
+          // Why: A folder's files are on this computer, so the database needs no second copy of them.
+          const cache = isLocalRepository(source.repository) ? undefined : options.blobs;
+          await loadBlobs(copy, [...pending.blobs], cache);
         });
         return true;
       } catch (caught) {

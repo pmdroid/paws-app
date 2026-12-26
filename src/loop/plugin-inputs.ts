@@ -13,6 +13,8 @@ import { isWorkspaceAdmin } from "../workspace";
 
 export type PluginHost = {
   installations: readonly PluginInstallation[];
+  /* Why: True when Paws started without the experimental switch. Other plugins then need a restart. */
+  agentsOnly?: boolean;
   granted?: (itemId: string, pluginId: string, slot: string, kind: string) => Promise<boolean>;
 };
 
@@ -33,8 +35,16 @@ export function pluginSettings(
     if (!id) throw new PluginConfigError("Plugin settings require a workspace");
     return "plugin-configuration.v1:" + id;
   }
-  const enabled = () => experimentalSettings(home).pluginSystem;
-  const registry = () => createPluginRegistry(host?.installations ?? []);
+  const enabled = () => !host?.agentsOnly && experimentalSettings(home).pluginSystem;
+  const isAgent = (id: string) => id.startsWith("agent-provider:");
+  /* Invariant: Installed agents work without the experimental switch. Every other plugin needs it. */
+  const available = () => {
+    const all = enabled();
+    return (host?.installations ?? []).filter(
+      ({ definition }) => all || definition.kind === "agent-provider",
+    );
+  };
+  const registry = () => createPluginRegistry(available());
   function admin(role: string) {
     if (!isWorkspaceAdmin(role) || !enabled())
       throw new PluginConfigError("Plugin settings unavailable");
@@ -60,7 +70,7 @@ export function pluginSettings(
       const kept = Object.fromEntries(
         Object.entries(parse(previous).values).filter(
           ([id]) =>
-            id.startsWith("agent-provider:") &&
+            isAgent(id) &&
             !installed.resolveInstalled("agent-provider", id.slice("agent-provider:".length))
               ?.configuration,
         ),
@@ -75,20 +85,28 @@ export function pluginSettings(
       return { revision: next.revision, values: copy };
     },
     async prepare(file?: RepositoryConfig, agent?: string | null) {
-      if (!enabled()) return;
-      const overrides = file && trustedPluginOverrides(file);
-      if (overrides && overrides.commit !== file?.mainCommit)
+      const all = enabled();
+      const installations = available();
+      if (!all && !installations.length) return;
+      const trusted = file && trustedPluginOverrides(file);
+      if (trusted && trusted.commit !== file?.mainCommit)
         throw new PluginConfigError("Plugin settings require matching main");
       // Invariant: Before selection validate explicit overrides. Only the chosen agent belongs to the run.
       const selected = (id: string) =>
-        !id.startsWith("agent-provider:") ||
-        agent === undefined ||
-        id === "agent-provider:" + agent;
-      const required = (id: string) => selected(id) || Object.hasOwn(overrides?.values ?? {}, id);
+        !isAgent(id) || agent === undefined || id === "agent-provider:" + agent;
+      // Why: Without the switch only the chosen agent's settings count, so no other plugin's can refuse the work.
+      const known = new Set(
+        installations
+          .map(({ definition }) => definition.kind + ":" + definition.name)
+          .filter(selected),
+      );
+      const running = (values: Record<string, unknown>) =>
+        all ? values : Object.fromEntries(Object.entries(values).filter(([id]) => known.has(id)));
+      const overrides = trusted && { ...trusted, values: running(trusted.values) };
+      const required = (id: string) =>
+        selected(id) || (all && Object.hasOwn(overrides?.values ?? {}, id));
       const installed = createPluginRegistry(
-        (host?.installations ?? []).filter(({ definition }) =>
-          required(definition.kind + ":" + definition.name),
-        ),
+        installations.filter(({ definition }) => required(definition.kind + ":" + definition.name)),
       );
       if (!installed.list().length) {
         if (overrides) resolvePluginInputs(installed, {}, { ...overrides, source: "trusted-main" });
@@ -97,7 +115,7 @@ export function pluginSettings(
       const settings = parse(await readSetting(store, await storageKey()));
       const inputs = resolvePluginInputs(
         installed,
-        Object.fromEntries(Object.entries(settings.values).filter(([id]) => required(id))),
+        Object.fromEntries(Object.entries(running(settings.values)).filter(([id]) => required(id))),
         overrides && { ...overrides, source: "trusted-main" },
       );
       const frozen = inputs.filter(({ pluginId }) => selected(pluginId));
@@ -105,7 +123,8 @@ export function pluginSettings(
     },
     async launch(itemId: string, inputs?: PluginInputs[]) {
       if (!inputs?.length) return;
-      if (!enabled()) throw new PluginConfigError("Plugin system disabled. Start a new attempt.");
+      if (!enabled() && inputs.some(({ pluginId }) => !isAgent(pluginId)))
+        throw new PluginConfigError("Plugin system disabled. Start a new attempt.");
       await checkPluginInputs(
         registry(),
         inputs,

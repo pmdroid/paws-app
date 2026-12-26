@@ -4,8 +4,10 @@ import { join } from "node:path";
 import type { FakeStep } from "../../../src/acp/testing/script";
 import { issueVmReconciler } from "../../../src/runner-cli/daemon";
 import {
+  createFakeIssueVmDiskHelper,
   createFakeIssueVmUnits,
   createRunnerHostSampler,
+  issueVmDisks,
   openRunnerDaemon,
 } from "../../../src/runner-daemon";
 import {
@@ -26,7 +28,10 @@ import { executeRunnerCommand } from "../../../src/runner-worker";
 export type PawsAddresses = { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
 export type AgentSteps = (command: RunnerCommand) => FakeStep[];
 
-const TICK_MS = 50;
+/* Why: A runner saves unfinished work every 20 minutes. A proof can't wait that long. */
+const CHECKPOINT_EVERY_MS = 2_000;
+
+const TICK_MS = 200;
 const fakeAgent = new URL("../../../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
 function every(work: () => Promise<unknown>, failed: (error: unknown) => void) {
@@ -132,6 +137,7 @@ async function startVm(input: {
         home,
         resultsGid: gid,
         owners,
+        checkpointIntervalMs: CHECKPOINT_EVERY_MS,
         signal: abort.signal,
         async answer(requestId, signal) {
           for (;;) {
@@ -233,7 +239,15 @@ export async function startVmHost(input: {
     },
   };
   let clock = 0;
-  const reconcile = issueVmReconciler(daemon, units, () => (clock += 60_000), tokens);
+  const reconcile = issueVmReconciler(
+    daemon,
+    units,
+    () => (clock += 60_000),
+    tokens,
+    issueVmDisks(
+      createFakeIssueVmDiskHelper({ poolBytes: 1024 ** 4, baseBytes: 1024 ** 3 }).helper,
+    ),
+  );
   const stopTicks = every(async () => {
     await daemon.heartbeat();
     await reconcile();

@@ -192,3 +192,15 @@ test("a candidate's range starts where it left main", async () => {
     commits: 2,
   });
 });
+
+test("a range that starts at a given commit counts from there, and refuses work that left it", async () => {
+  const remote = branch();
+  const start = remote.commit({ "a.ts": "1\n" }, person);
+  const head = remote.commit({ "b.ts": "2\n" }, paws);
+  expect(await readRemoteCandidateRange(remote.source, head, start)).toEqual({
+    ...{ head, base: start, commits: 1 },
+  });
+  await expect(readRemoteCandidateRange(remote.source, start, head)).rejects.toThrow(
+    `${start.slice(0, 7)} doesn't build on ${head.slice(0, 7)}`,
+  );
+});

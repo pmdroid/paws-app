@@ -13,7 +13,11 @@ import {
 } from "../src/git";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import { RUN_BUNDLE_CHUNK_BYTES as CHUNK, type RunBundleKind } from "../src/runner-protocol";
+import {
+  RUN_BUNDLE_CHUNK_BYTES as CHUNK,
+  RUN_BUNDLE_MAX_BYTES,
+  type RunBundleKind,
+} from "../src/runner-protocol";
 import * as bundles from "../src/runner-bundles";
 import * as recovery from "../src/runner-backend";
 import { createFakeRunFileObjects, RunFileStorageError, sealRunFileChunk } from "../src/run-files";
@@ -240,6 +244,14 @@ describe("run bundles", () => {
     const next = await assign(access.runId, access.itemId, access.runnerId, 2);
     await expect(b.finish(renewed, finishOf(at(renewed, "checkpoint"), MARKER))).rejects.toThrow();
     expect(await put(b, at(next, "checkpoint", 0, 2), MARKER)).toMatchObject({ generation: 2 });
+  });
+
+  test("commits past the size limit are refused with the limit in the message", async () => {
+    const access = await start("oversized");
+    const b = bundles.createRunBundles({ db, work, objects, key });
+    const past = chunk(at(access, "candidate"), RUN_BUNDLE_MAX_BYTES, MARKER);
+    await expect(b.upload(access, past)).rejects.toThrow("larger than the 1 GiB that Paws takes");
+    expect(objects.objects.size).toBe(0);
   });
 
   test("seals a 512 MiB bundle at 500 ms per read past the grant, and a retry joins the read-back", async () => {

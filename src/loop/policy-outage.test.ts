@@ -133,12 +133,14 @@ describe("an unreadable Closeout policy on main", () => {
         message: BROKEN.message,
         policy: { path: null, digest: null, absent: false },
         items: [],
+        warnings: [],
       } as never),
     ).toBe(true);
     expect(
       policyLoadFailed({
         decision: "blocked",
         message: "origin/main is unavailable",
+        warnings: [{ code: "policy-unread", message: "" }],
         policy: { path: null, digest: null, absent: false },
         items: [],
       } as never),
