@@ -204,11 +204,14 @@ export * from "./work-template";
 export * from "./work-schedules";
 export * from "./work-dependencies";
 export {
+  markPersonMergeSteps,
+  inheritPersonMergeSteps,
+  personMergeRequiredSteps,
+} from "./person-merge";
+export {
   hootItemState,
-  hootReviewOnlySteps,
   hootWorkSteps,
   markHootWorkSteps,
-  markHootSplitSteps,
   pluginIssueItemSteps,
   reserveHootWrite,
   takeHootSignInsSteps,
