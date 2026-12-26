@@ -1,7 +1,9 @@
 import { expect, type Page } from "@playwright/test";
+import { CODE_NEEDS_REPOSITORY } from "../../src/core";
+import { emptyOverview } from "../../src/dashboard/src/live/overview";
 import { WORK_FILE_TYPES_TEXT } from "../../src/work-files";
 import { issuesApi } from "./issues";
-import type { Screen } from "./screen";
+import { SCREEN_NOW, type Screen } from "./screen";
 
 const api = issuesApi();
 const megabyte = 1024 * 1024;
@@ -66,6 +68,36 @@ export default [
     },
   },
   { name: "new-work", path: "/issues", api, act: async (page) => await fillIn(page) },
+  {
+    name: "new-work-local",
+    path: "/",
+    widths: [1440, 390],
+    api: {
+      ...api,
+      "/api/setup": {
+        role: "admin",
+        linear: false,
+        local: true,
+        github: false,
+        issueVms: false,
+        issueVmAllowance: true,
+        agent: false,
+        delegated: false,
+        helperKey: false,
+      },
+      "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
+      "/api/work": {
+        canStart: true,
+        repositories: [],
+        modes: ["answer", "artifact", "plan"],
+        local: { codeRefusal: CODE_NEEDS_REPOSITORY, missing: ["agent", "machine"], empty: true },
+      },
+    },
+    act: async (page) => {
+      await expect(page.locator('#new-work [name="title"]')).toBeVisible();
+      await expect(page.locator('#new-work [name="mode"]')).toHaveValue("answer");
+    },
+  },
   {
     name: "new-work-proposals",
     path: "/issues",

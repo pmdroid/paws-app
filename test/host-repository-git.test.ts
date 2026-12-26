@@ -10,7 +10,7 @@ import {
   prepareRepositorySnapshot,
   runAgent,
 } from "../src/acp";
-import { createGitHubTokenProvider } from "../src/auth";
+import { createGitHubTokenProvider } from "./github-host";
 import {
   attachOrchestrator,
   createRepositoryGit,

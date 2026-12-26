@@ -24,6 +24,7 @@ export {
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
   definePlugin,
+  type ConnectedApp,
   type JsonValue,
   type PluginDefinition,
   type VmRunnerBootstrap,
@@ -289,6 +290,7 @@ export { hetznerCatalogue } from "./builtins/hetzner/catalogue";
 
 export {
   runVmProviderContract,
+  vmCapabilityProblem,
   type VmProviderContract,
   type VmProviderContractFixture,
 } from "./vm-provider-contract";

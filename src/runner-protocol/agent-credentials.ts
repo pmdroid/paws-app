@@ -194,11 +194,19 @@ export type RunnerAgentCredentialStore = {
     files: RunnerAgentCredentialFiles,
     replace?: boolean,
   ): void;
+  validate?(agent: RunnerCodingAgent, files: RunnerAgentCredentialFiles): void;
+  hasHome?(account: RunnerAccount): boolean;
   busy(account: RunnerAccount): boolean;
   readReturned?(account: RunnerAccount, executionId: string): Buffer | null;
   dropReturned?(account: RunnerAccount, executionId: string): void;
   remove(account: RunnerAccount, agent: RunnerCodingAgent): void;
 };
+
+export function fixedRunnerSignIn(files: RunnerAgentCredentialFiles) {
+  return files.some(
+    (file) => file.path === API_KEY_FILE || file.path === ".claude/paws-oauth.json",
+  );
+}
 
 export function agentCredentialDigest(files: RunnerAgentCredentialFiles): string {
   return createHash("sha256")
@@ -293,8 +301,7 @@ export function accessCredentialExpiry(files: RunnerAgentCredentialFiles): numbe
 }
 
 export function rotatingRunnerCredential(files: RunnerAgentCredentialFiles) {
-  if (files.some((file) => file.path === API_KEY_FILE || file.path === ".claude/paws-oauth.json"))
-    return null;
+  if (fixedRunnerSignIn(files)) return null;
   const file = files.find(
     (entry) => entry.path === ".claude/.credentials.json" || entry.path === ".codex/auth.json",
   );

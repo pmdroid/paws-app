@@ -1,1 +1,1 @@
-export default ["journal", "config", "github", "credentials", "core", "db"];
+export default ["journal", "config", "github", "credentials", "core", "db", "plugins"];

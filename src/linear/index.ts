@@ -133,7 +133,7 @@ export {
   linearIssueClosedEvent,
   linearSourceIssue,
 } from "./source-events";
-export { planProjectContent, type PlanProjectRequest } from "./plan-project";
+export { planProjectContent, planProjectIssueId, type PlanProjectRequest } from "./plan-project";
 export {
   findingIssueId,
   findingIssueState,

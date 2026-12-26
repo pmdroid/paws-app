@@ -17,8 +17,8 @@ import {
   type Q,
   type Steps,
 } from "../src/db";
-import { handleGitHubWebhook } from "../src/github";
 import { acceptGitHubDelivery, worktreeBranch, type PullCommentFilter } from "../src/loop";
+import { postGitHubWebhook } from "../test/github-host";
 import { pgliteServer, sqlRows } from "../test/pglite";
 
 const SECRET = "github-delivery-load-test";
@@ -275,7 +275,7 @@ async function runStep(
           };
         },
       });
-      return handleGitHubWebhook(request, SECRET, {
+      return postGitHubWebhook(request, SECRET, {
         accept: (delivery) => acceptGitHubDelivery(store, delivery, Date.now(), comments),
       });
     },
