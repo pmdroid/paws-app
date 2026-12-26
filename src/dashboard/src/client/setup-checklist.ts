@@ -66,6 +66,40 @@ const MEMBER_ISSUE_VM_STEP: Step = {
   result: () => "Ready",
 };
 
+const PLUGINS_ACTION = {
+  label: "Choose plugins",
+  href: routeHref({ view: "workspace", page: "plugins" }),
+};
+
+const RESTART = "It's installed. Restart Paws to start it.";
+
+function agentPluginStep(state: "restart" | "missing", admin: boolean): Step {
+  return {
+    title: "Add a coding agent",
+    hint: !admin
+      ? "An admin has to add a coding agent."
+      : state === "restart"
+        ? RESTART
+        : "Paws has no coding agent yet, so work waits. Install one first.",
+    done: () => false,
+    result: () => "",
+    ...(admin && state === "missing" ? { action: PLUGINS_ACTION } : {}),
+  };
+}
+
+function placePluginStep(state: "restart" | "missing"): Step {
+  return {
+    title: "Add a place to run work",
+    hint:
+      state === "restart"
+        ? RESTART
+        : "Install a cloud VM plugin. Your own Linux machine needs none: add it in Workspace › Issue VMs.",
+    done: (setup) => setup.issueVms,
+    result: () => "Ready",
+    ...(state === "missing" ? { action: PLUGINS_ACTION } : {}),
+  };
+}
+
 const FIRST_WORK_DONE = {
   done: (setup: SetupResponse) => setup.delegated,
   result: () => "Started",
@@ -137,6 +171,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
   if (!setup) return "";
   const admin = setup.role === "admin";
   const [all, own] = setup.linear ? [STEPS, AGENT_STEP] : [STANDALONE_STEPS, STANDALONE_AGENT_STEP];
+  const { agent: agentPlugin = "ready", place = "ready" } = setup.plugins ?? {};
   const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => ({
     ...own,
     title: "Connect " + (ACCOUNT_NAMES[agent] ?? agent),
@@ -147,11 +182,16 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
   if (setup.workspacePays && !admin)
     return setup.delegated
       ? ""
-      : `<section class="setup" aria-label="Agent accounts" data-setup-checklist><p class="setup-lede">Your workspace pays for agent work.${setup.issueVms ? "" : ` ${esc(memberVmHint(setup))}`}</p></section>`;
-  const asked = setup.workspacePays ? all.filter((step) => step !== own) : all;
-  const steps = (admin ? asked : [own, MEMBER_ISSUE_VM_STEP]).flatMap((step) =>
-    step === own && needs ? needs : [step],
-  );
+      : `<section class="setup" aria-label="Agent accounts" data-setup-checklist><p class="setup-lede">Your workspace pays for agent work.${agentPlugin === "ready" ? "" : " An admin has to add a coding agent."}${setup.issueVms ? "" : ` ${esc(memberVmHint(setup))}`}</p></section>`;
+  const steps = (admin ? all : [own, MEMBER_ISSUE_VM_STEP]).flatMap((step) => {
+    if (step === own) {
+      if (agentPlugin !== "ready") return [agentPluginStep(agentPlugin, admin)];
+      return setup.workspacePays ? [] : (needs ?? [step]);
+    }
+    if (step.title === ISSUE_VM_STEP.title && place !== "ready" && !setup.issueVms)
+      return [placePluginStep(place)];
+    return [step];
+  });
   const done = steps.map((step) => step.done(setup));
   const next = done.indexOf(false);
   if (next === -1) return "";

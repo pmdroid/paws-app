@@ -271,6 +271,7 @@ import {
   handlePluginPackages,
   installedPluginChecks,
   movedPluginChecks,
+  pluginSetup,
   runPluginCli,
   startInstalledPlugins,
 } from "./plugin-packages";
@@ -2566,6 +2567,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       costs: createCostsHandler(store),
       costExportStorage: s3,
       issueVmProviders,
+      pluginSetup: async () => {
+        const stored = await pluginPackages.list();
+        return {
+          agent: pluginSetup(installedPlugins, stored, "agent-provider"),
+          place: pluginSetup(installedPlugins, stored, "vm-provider"),
+        };
+      },
       doctor: async (scope) => {
         let sourceChecks: { name: string; ok: boolean; detail: string; fix?: string }[] = [];
         try {
@@ -2598,7 +2606,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 ...installedPluginChecks(installedPlugins),
               ]
             : installedPluginChecks(installedPlugins);
-        const movedChecks = movedPluginChecks(await pluginPackages.movedInUse());
+        const movedChecks = movedPluginChecks((await pluginPackages.moved()).inUse);
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
         );
