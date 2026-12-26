@@ -19,6 +19,7 @@ import {
   LINEAR_PROVIDER,
   delegationHasOpenWork,
   parentIssueIdSql,
+  type Delivery,
   type TaskMode,
   type WorkItemState,
 } from "../core";
@@ -35,6 +36,8 @@ export type DependencyItem = {
   state: WorkItemState;
   cancelRequested: number;
   mode: TaskMode | null;
+  delivery: Delivery;
+  deliveredHead: string | null;
   brief: string | null;
 };
 
@@ -64,6 +67,8 @@ export type ManagedBlockerItem = {
   mode: TaskMode | null;
   cancelRequested: number;
   mergeSha: string | null;
+  delivery: Delivery;
+  deliveredHead: string | null;
   repository?: string | null;
 };
 
@@ -112,6 +117,8 @@ export function* listDependencyScopesSteps(q: Q, itemIds: readonly string[]) {
         state: sql<WorkItemState>`i.state`,
         cancelRequested: sql<number>`i.cancel_requested`.mapWith(Number),
         mode: sql<TaskMode | null>`t.mode`,
+        delivery: sql<Delivery>`i.delivery`,
+        deliveredHead: sql<string | null>`i.delivered_head`,
         brief: sql<unknown>`i.brief`,
         delegationIssueId: sql<string>`${sql.raw(parentIssueIdSql("i"))}`,
         sessionId: sql<string>`s.session_id`,
@@ -173,6 +180,8 @@ export function* listPresentItemsOfDelegationsSteps(q: Q, delegationIds: readonl
         state: workItem.state,
         cancelRequested: workItem.cancelRequested,
         mode: workItemTask.mode,
+        delivery: workItem.delivery,
+        deliveredHead: workItem.deliveredHead,
         brief: workItem.brief,
       })
       .from(workItem)
@@ -382,6 +391,8 @@ export function* listManagedBlockerItemsSteps(
         mode: workItemTask.mode,
         cancelRequested: workItem.cancelRequested,
         mergeSha: remoteMergeFact.mergeSha,
+        delivery: workItem.delivery,
+        deliveredHead: workItem.deliveredHead,
         owner: workItemRepository.owner,
         repo: workItemRepository.repo,
       })
@@ -529,6 +540,8 @@ export type DependencyBlockerItem = {
   mode: TaskMode | null;
   cancelRequested: number;
   mergeSha: string | null;
+  delivery: Delivery;
+  deliveredHead: string | null;
   splitClosed: boolean;
 };
 
@@ -571,6 +584,8 @@ export function* listDependencyBlockerItemsSteps(
         mode: workItemTask.mode,
         cancelRequested: workItem.cancelRequested,
         mergeSha: remoteMergeFact.mergeSha,
+        delivery: workItem.delivery,
+        deliveredHead: workItem.deliveredHead,
         issueProvider: workItem.issueProvider,
         issueExternalId: workItem.issueExternalId,
       })

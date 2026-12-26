@@ -1,3 +1,4 @@
+import type { Delivery } from "./delivery";
 import { isResponseTaskMode, type TaskMode } from "./task";
 
 // Invariant: Work-item states. The `work_item.state` CHECK list must match this union.
@@ -72,14 +73,22 @@ export function isTerminalWorkItemState(state: WorkItemState): state is Terminal
   return state === "completed" || state === "merged" || state === "cancelled";
 }
 
-export function isBlockerSatisfied(blocker: {
+export type Blocker = Readonly<{
   state: WorkItemState;
   mode: TaskMode | null;
   mergeSha: string | null;
-}): boolean {
+  delivery: Delivery;
+  deliveredHead: string | null;
+}>;
+
+// Invariant: Local code work satisfies others only after the owner accepted it.
+export function isBlockerSatisfied(blocker: Blocker): boolean {
   return (
     (blocker.state === "merged" && !!blocker.mergeSha) ||
-    (blocker.state === "completed" && isResponseTaskMode(blocker.mode))
+    (blocker.state === "completed" && isResponseTaskMode(blocker.mode)) ||
+    (blocker.state === "completed" &&
+      blocker.delivery === "local_branch" &&
+      !!blocker.deliveredHead)
   );
 }
 

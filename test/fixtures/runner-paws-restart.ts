@@ -1,3 +1,4 @@
+import { pinFixtureModel } from "../choose-fixture-agent";
 import { acceptedBundles } from "../run-bundle-fake";
 import { bindFixtureAccounts } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
@@ -225,6 +226,7 @@ await seed(paws.store, (q) =>
     .insert(q.t.workspaceRepository)
     .values({ workspaceId: workspace.id, repository: "pmdroid/paws-demo", teamId: "team" }),
 );
+await pinFixtureModel(paws.store, workspace.id, userId, remoteUrl, origin);
 const issuer = join(root, "issuer");
 const control = createRunnerControl({
   store: paws.store,
@@ -531,7 +533,7 @@ async function addItem(id: string, answer = false) {
       repo: "paws-demo",
       remoteUrl,
     });
-  const { run } = await beginImplementRun(paws.store, id, Date.now());
+  const { run } = await beginImplementRun(paws.store, id, Date.now(), undefined, "claude");
   await enqueueJob(paws.store, {
     queue: JOB_KIND.resume,
     payload: { itemId: id, runId: run.id, freshSession: true },

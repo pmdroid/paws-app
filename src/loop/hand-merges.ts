@@ -1,15 +1,14 @@
-import { JOB_KIND } from "../core";
 import {
   activeItemQuestionsSteps,
   advanceLinearSessionGenerationSteps,
   applyWorkItemEventSteps,
   closeLinkAskSteps,
   emitJobReady,
-  enqueueJobOnceSteps,
   getWorkItemSteps,
   listHandMergeCandidatesSteps,
   lockWorkItemStateSteps,
   openLinkAsksSteps,
+  queueMergeSteps,
   recordConfirmedRemoteMergeSteps,
   getLinearSessionSteps,
   mergeStopRequestedSteps,
@@ -139,10 +138,10 @@ function* enterHandMergedSteps(
   }
   yield* recordConfirmedRemoteMergeSteps(q, { ...merge, itemId, confirmedAt: now });
   yield* applyWorkItemEventSteps(q, itemId, "closeout_accepted", { now });
-  yield* enqueueJobOnceSteps(q, {
-    queue: JOB_KIND.merge,
+  yield* queueMergeSteps(q, {
+    itemId,
     jobKey: `merge:${itemId}:hand-merged`,
-    payload: { itemId, summary: HAND_MERGE_NOTE },
+    payload: { summary: HAND_MERGE_NOTE },
     now,
   });
   return true;
