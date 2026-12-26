@@ -42,7 +42,7 @@ export type IssueExeDevVmAdapter = {
     },
     reporter?: VmLifecycleReporter,
   ): Promise<{ vm: CreatedVm; image: "yes" | "no" }>;
-  verifyInbound(name: string): Promise<void>;
+  verifyInbound?(name: string): Promise<void>;
   status(name: string): Promise<ProviderVm["state"] | "missing">;
   inspect(name: string): Promise<Pick<ProviderVm, "state" | "status"> | null>;
   exec(name: string, command: string, options: { timeoutMs: number }): ReturnType<ExeDev["execVm"]>;

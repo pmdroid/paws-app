@@ -177,11 +177,7 @@ export function createExeDevVmPlugin(
       createIssueVm,
       inspect,
       listVms: () => client.listVms(),
-      async verifyInbound(name: string) {
-        if (!client.verifyInbound)
-          throw new Error("exe.dev did not confirm private inbound access.");
-        await client.verifyInbound(name);
-      },
+      verifyInbound: client.verifyInbound?.bind(client),
     },
   };
   return plugin satisfies VmProviderPlugin;

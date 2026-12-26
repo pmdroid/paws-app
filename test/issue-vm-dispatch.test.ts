@@ -182,6 +182,11 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
       ...setup,
       installed: { providers: [p], bootstrap: async () => bootstrap },
     });
+  const unverified = createExeDevVmPlugin(
+    { ...setup.exeDev, verifyInbound: undefined },
+    () => false,
+  );
+  expect(issueVmDriverProblem(unverified)).toContain("inbound");
   const unsafe = { ...provider, adapter: plugin.adapter };
   expect(issueVmDriverProblem(unsafe)).toContain("inbound");
   expect(drivers(unsafe).fake).toBeUndefined();
