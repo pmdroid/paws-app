@@ -151,14 +151,14 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
         let size;
         if ("smallest" in source) {
           // Invariant: Provision the same catalogue choice used for admission, including custom disk sizes.
-          const selected = source.smallest({
+          const quote = source.smallest({
             cpu: spec.vcpus,
             memoryGb: spec.memoryGb,
             diskGb: spec.diskGb ?? 0,
           });
-          if (!selected) throw new Error("No matching first-boot VM size.");
-          const { cpu, memoryGb, diskGb } = selected;
-          if (confirmedIssueVmQuote(source, selected) === null)
+          if (!quote) throw new Error("No matching first-boot VM size.");
+          const { cpu, memoryGb, diskGb } = quote;
+          if (confirmedIssueVmQuote(source, quote) === null)
             throw new Error("Cannot confirm the price of this first-boot VM.");
           size = requireIssueVmSize([{ vcpus: cpu, memoryGb, diskGb }], spec);
         } else size = requireIssueVmSize("vcpus" in source ? [source] : source, spec);
