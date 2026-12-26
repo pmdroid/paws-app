@@ -181,8 +181,22 @@ describePglite((open) => {
         }),
     );
     expect(await db.run((q) => listIssueBlockerItemsSteps(q, "acme", "b"))).toEqual([
-      { state: "failed", mode: null, cancelRequested: 0, mergeSha: null },
-      { state: "merged", mode: "code", cancelRequested: 0, mergeSha: "sha" },
+      {
+        state: "failed",
+        mode: null,
+        cancelRequested: 0,
+        mergeSha: null,
+        delivery: "merge",
+        deliveredHead: null,
+      },
+      {
+        state: "merged",
+        mode: "code",
+        cancelRequested: 0,
+        mergeSha: "sha",
+        delivery: "merge",
+        deliveredHead: null,
+      },
     ]);
     expect(await db.run((q) => workspaceIssueHasOpenItemSteps(q, "acme", "b"))).toBe(true);
     await seed(db, item("old", { state: "cancelled" }));

@@ -230,7 +230,12 @@ function* readsSteps(q: Q, itemId: string) {
   for (const { blockerLinearIssueId: id } of edges) {
     const blocker = yield* q.one(
       q.orm
-        .select({ id: item.id, state: sql<WorkItemState>`${item.state}` })
+        .select({
+          id: item.id,
+          state: sql<WorkItemState>`${item.state}`,
+          delivery: item.delivery,
+          deliveredHead: item.deliveredHead,
+        })
         .from(item)
         .where(
           and(eq(item.linearIssueId, id), present(q), inArray(item.delegationId, delegationId)),

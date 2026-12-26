@@ -80,7 +80,8 @@ export {
   isBlockerSatisfied,
   isTerminalWorkItemState,
 } from "./states";
-export type { DelegationState, WorkItemEvent, WorkItemState } from "./states";
+export type { Blocker, DelegationState, WorkItemEvent, WorkItemState } from "./states";
+export { DELIVERIES, isLocalRepository, type Delivery } from "./delivery";
 export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./item-events";
 export { WORK_ITEM_EDGES, transition } from "./transition";
 export type { Checkpoint, Delegation, Run, RunKind, RunStatus } from "./types";

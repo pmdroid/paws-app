@@ -15,7 +15,7 @@ import { sql } from "drizzle-orm";
 import { question } from "./asks";
 import { workspace, workspaceUser } from "./workspace";
 import type { AcceptanceSnapshot } from "../acceptance";
-import { ulid } from "../../core";
+import { DELIVERIES, ulid } from "../../core";
 
 export const run = pgTable(
   "run",
@@ -426,6 +426,10 @@ export const workItem = pgTable(
     delegatedBy: text("delegated_by"),
     resumedAt: bigint("resumed_at", { mode: "number" }),
     acceptedHead: text("accepted_head"),
+    /* Invariant: Set when the item gets its repository, and never changed after that. */
+    delivery: text({ enum: DELIVERIES }).default("merge").notNull(),
+    /* Invariant: The commit the owner accepted. Null until then, and always null for `merge`. */
+    deliveredHead: text("delivered_head"),
     agentMs: bigint("agent_ms", { mode: "number" }).default(0).notNull(),
     closeoutMs: bigint("closeout_ms", { mode: "number" }).default(0).notNull(),
     waitingMs: bigint("waiting_ms", { mode: "number" }).default(0).notNull(),
@@ -467,6 +471,8 @@ export const workItem = pgTable(
       "work_item_check_1",
       sql`state IN ( 'planning', 'proposed', 'queued', 'running', 'paused', 'awaiting_input', 'recovering', 'verifying', 'failed', 'merge_queue', 'manual', 'completed', 'merged', 'cancelled' )`,
     ),
+    check("work_item_delivery", sql`delivery IN ('merge', 'local_branch')`),
+    check("work_item_delivered_head", sql`delivered_head IS NULL OR delivery = 'local_branch'`),
     check(
       "work_item_proposed_priority",
       sql`proposed_priority IS NULL OR proposed_priority IN ('high', 'normal', 'low')`,

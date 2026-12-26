@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import {
   delegationHasItemWithoutSnapshotSteps,
   delegationHasReconciliationWorkSteps,
@@ -14,6 +15,7 @@ import {
   type Db,
   type Q,
 } from "../src/db";
+import { managedBlockerSatisfiedSteps } from "../src/intake/blocker-policy";
 import {
   describePglite,
   json,
@@ -86,6 +88,8 @@ describePglite((connect) => {
         state: "queued",
         cancelRequested: 1,
         mode: "answer",
+        delivery: "merge",
+        deliveredHead: null,
         brief: null,
       },
       {
@@ -97,6 +101,8 @@ describePglite((connect) => {
         state: "queued",
         cancelRequested: 0,
         mode: null,
+        delivery: "merge",
+        deliveredHead: null,
         brief: '{"goal":"b"}',
       },
     ]);
@@ -229,9 +235,44 @@ describePglite((connect) => {
         listManagedBlockerItemsSteps(q, { workspaceId: "w1", issueId: "blocker", itemId: "mine" }),
       ),
     ).toEqual([
-      { state: "merged", mode: "code", cancelRequested: 0, mergeSha: "sha" },
-      { state: "completed", mode: null, cancelRequested: 0, mergeSha: null },
+      {
+        state: "merged",
+        mode: "code",
+        cancelRequested: 0,
+        mergeSha: "sha",
+        delivery: "merge",
+        deliveredHead: null,
+      },
+      {
+        state: "completed",
+        mode: null,
+        cancelRequested: 0,
+        mergeSha: null,
+        delivery: "merge",
+        deliveredHead: null,
+      },
     ]);
+    const met = (linearCompleted: boolean) =>
+      db.run((q) =>
+        managedBlockerSatisfiedSteps(
+          q,
+          { workspaceId: "w1", itemId: "mine" },
+          "blocker",
+          linearCompleted,
+        ),
+      );
+    const local = (deliveredHead: string | null) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ delivery: "local_branch", deliveredHead })
+          .where(eq(q.t.workItem.id, "new")),
+      );
+    expect([await met(false), await met(true)]).toEqual([false, true]);
+    await local(null);
+    expect([await met(false), await met(true)]).toEqual([false, false]);
+    await local("head");
+    expect([await met(false), await met(true)]).toEqual([true, true]);
   });
 
   test("the dependency scope reads cancel_requested as a number", async () => {
