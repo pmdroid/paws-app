@@ -1,3 +1,4 @@
+export { connectedAppRoutes } from "./connected-app";
 export { serverStore, startServer, type TlsServer } from "./serve";
 export type { ServerOptions } from "./serve";
 export {

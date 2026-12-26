@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ConnectedApp } from "../plugins";
+import { connectedAppRoutes } from "./connected-app";
 import { createHash } from "node:crypto";
 import {
+  syncWorkspaceMember,
   getWorkItemSteps,
   personMergeRequiredSteps,
   itemOwnerUserIdSteps,
@@ -416,4 +422,120 @@ test("with Linear connected, Hoot stays off until Paws work is explicitly select
   expect((await handle(service(`${HOOT_WORK_PATH}/${item_id}`))).status).toBe(200);
   expect((await filing(service(`${HOOT_WORK_PATH}/${item_id}`))).status).toBe(409);
   expect((await handle(service(HOOT_ISSUES_PATH, work("7".repeat(64)), grant!))).status).toBe(409);
+});
+
+test("a connected app can start and read only its own marked work with a current grant", async () => {
+  const secrets = await mkdtemp(join(tmpdir(), "app-test-"));
+  try {
+    let installed = true;
+    const make = (id: string) => {
+      const name = "@example/" + id;
+      const app: ConnectedApp = {
+        definition: {
+          kind: "connected-app",
+          name: id,
+          implementationVersion: "1.0.0",
+          apiVersion: 1,
+          configSchema: false,
+          needs: [],
+        },
+        async handle({ path, body }, host) {
+          if (!(await host.member())) return Response.json({}, { status: 403 });
+          if (path === "/work") return host.start(body);
+          if (path === "/save") {
+            await host.put("private sample value");
+            return Response.json({}, { headers: { "set-cookie": "unsafe=1" } });
+          }
+          if (path === "/take") return Response.json(await host.take());
+          return host.status(path.slice("/work/".length));
+        },
+      };
+      const prefix = "PAWS_APP_" + id.toUpperCase() + "_";
+      const routes = connectedAppRoutes(
+        store.db,
+        [{ app, id, package: name, current: async () => installed }],
+        {
+          PAWS_PUBLIC_URL: origin,
+          [prefix + "WORKSPACE_ID"]: workspaceId,
+          [prefix + "CALLBACK_URL"]: callback,
+          [prefix + "TOKEN_SHA256"]: sha(
+            ["paws-app-v1", name, id, workspaceId, callback, token].join("\0"),
+          ),
+        },
+        secrets,
+      );
+      return async (request: Request) =>
+        routes(new Request(request.url.replace("/hoot/", "/" + id + "/"), request))!;
+    };
+    const sample = make("sample");
+    for (let n = 0; n < 61; n++)
+      expect((await sample(new Request(origin + HOOT_WORK_PATH))).status).toBe(401);
+    const other = make("second");
+    const grant = (await link(sample)).grant!;
+    const otherGrant = (await link(other)).grant!;
+    expect((await link(sample, elsewhere)).grant).toBeNull();
+    expect((await sample(service(HOOT_WORK_PATH, work(), otherGrant))).status).toBe(401);
+    expect(
+      (await sample(service(HOOT_WORK_PATH, work(undefined, { userId: "eve" }), grant))).status,
+    ).toBe(400);
+    expect(
+      (await sample(service(HOOT_WORK_PATH, work(undefined, { autoMerge: true }), grant))).status,
+    ).toBe(400);
+    const start = () => sample(service(HOOT_WORK_PATH, work(), grant));
+    const first = await start();
+    expect(first.status).toBe(200);
+    const { item_id: id } = (await first.json()) as { item_id: string };
+    expect(await (await start()).json()).toMatchObject({ item_id: id });
+    expect(
+      await store.db.run(function* (q) {
+        const item = yield* getWorkItemSteps(q, id);
+        return yield* personMergeRequiredSteps(q, item!);
+      }),
+    ).toBe(true);
+    const read = (g: string) => service(HOOT_WORK_PATH + "/" + id, undefined, g);
+    expect((await sample(read(grant))).status).toBe(200);
+    installed = false;
+    expect((await sample(read(grant))).status).toBe(404);
+    installed = true;
+    expect((await other(read(otherGrant))).status).toBe(404);
+    expect((await route()(read(grant))).status).toBe(404);
+    const save = await sample(service(HOOT_WORK_PATH.replace("/work", "/save"), {}, grant));
+    expect(save.status).toBe(200);
+    expect(save.headers.has("set-cookie")).toBe(false);
+    const settings = await store.db.run((q) => q.all(q.orm.select().from(q.t.setting)));
+    expect(JSON.stringify(settings)).not.toContain("private sample value");
+    const take = () => sample(service(HOOT_WORK_PATH.replace("/work", "/take"), {}, grant));
+    expect(await (await take()).json()).toBe("private sample value");
+    expect(await (await take()).json()).toBeNull();
+    expect(
+      (
+        await connectedAppRoutes(
+          store.db,
+          [],
+          {},
+          secrets,
+        )(service("/api/integrations/sample/v1/work"))
+      )?.status,
+    ).toBe(404);
+    await syncWorkspaceMember(store.db, {
+      workspaceId,
+      userId: "ada",
+      role: "member",
+      active: false,
+      teamIds: [],
+      now: Date.now(),
+    });
+    expect((await start()).status).toBe(401);
+    expect((await sample(read(grant))).status).toBe(401);
+  } finally {
+    await syncWorkspaceMember(store.db, {
+      workspaceId,
+      userId: "ada",
+      role: "member",
+      active: true,
+      teamIds: [],
+      now: Date.now(),
+    });
+    await rm(secrets, { recursive: true, force: true });
+  }
 });

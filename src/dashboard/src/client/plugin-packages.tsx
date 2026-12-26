@@ -6,7 +6,7 @@ import { Button } from "./ui/button";
 import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 
-type Kind = "issue-provider" | "agent-provider" | "vm-provider" | "code-host" | "stage";
+type Kind = keyof typeof kinds;
 type Manifest = {
   package: string;
   version: string;
@@ -29,11 +29,12 @@ export type PluginListing = {
   available: Moved[];
 };
 
-const kinds: Record<Kind, string> = {
+const kinds = {
   "issue-provider": "Tracker",
   "agent-provider": "Coding agent",
   "vm-provider": "Cloud VMs",
   "code-host": "Code host",
+  "connected-app": "Connected app",
   stage: "Check",
 };
 const states = {
