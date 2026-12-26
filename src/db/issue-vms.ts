@@ -1,3 +1,4 @@
+import { lockVmAllocationBudgetSteps } from "./vm-allocations";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql } from "./item-key";
 import type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
@@ -876,6 +877,7 @@ export function* saveIssueVmSpendSettingsSteps(
     now: number;
   },
 ) {
+  yield* lockVmAllocationBudgetSteps(q, input.workspaceId);
   const set = { ...input.changes, updatedBy: input.updatedBy, updatedAt: input.now };
   yield* q.exec(
     q.orm

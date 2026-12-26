@@ -177,7 +177,7 @@ export function installedVmDriver(
           : null;
       const snapshot = chosen || prepared;
       const spec = typeof snapshot === "string" ? { ...configured, snapshot } : configured;
-      const confirm = await billing.reserve(name, spec, call);
+      const confirm = await billing.reserve(name, configured, call);
       const vm = await allocating(async () => {
         _image.beforeCreate();
         try {

@@ -1463,6 +1463,8 @@ test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async
     const before = (await spend(db)).spentUsd;
     expect(before).toBeGreaterThan(0);
     expect((await spend(upgraded)).spentUsd).toBe(before);
+    await db.run((q) => q.exec(q.orm.update(q.t.issueVmAwake).set({ hourlyUsd: null })));
+    expect((await spend(upgraded)).spentUsd).toBeNull();
   }
   await setState(db, "completed");
   const sweep = createIssueVmSweep(db, { drivers: drivers() });
@@ -2003,6 +2005,33 @@ test("a stale process cannot reserve with an uninstalled package", async () => {
   await queue();
   await db.run((q) => q.exec(q.orm.delete(q.t.pluginPackage)));
   await sweep();
+  expect(seen.created).toEqual([]);
+  expect(await rows()).toEqual([]);
+});
+
+test("a lifetime provider cannot create from a withdrawn workspace image", async () => {
+  const { db, plugin, seen, rows, queue, sweep } = await lifetimeVm();
+  plugin.capabilities = { ...plugin.capabilities, snapshot: true };
+  await queue();
+  await spendSettings(db, { snapshots: { fake: "previous" } });
+  const run = db.run;
+  let changed = false;
+  db.run = async (query) => {
+    const result = await run(query);
+    if (
+      result &&
+      typeof result === "object" &&
+      "snapshot" in result &&
+      result.snapshot === "previous"
+    ) {
+      changed = true;
+      db.run = run;
+      await spendSettings(db, { snapshots: { fake: null } });
+    }
+    return result;
+  };
+  await sweep();
+  expect(changed).toBe(true);
   expect(seen.created).toEqual([]);
   expect(await rows()).toEqual([]);
 });
