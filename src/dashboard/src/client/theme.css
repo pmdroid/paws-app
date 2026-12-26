@@ -4229,6 +4229,9 @@ div:has(> #page-chrome .notebook-status) {
   font-size: var(--t-body);
   line-height: 20px;
 }
+.acct-page > [data-no-agent] {
+  margin-top: var(--s-4);
+}
 .acct-item > .acct-message {
   margin: 0;
   padding-top: 0;

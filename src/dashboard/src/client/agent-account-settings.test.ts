@@ -146,10 +146,10 @@ const settle = async () => {
   for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
   await settleReactWork();
 };
-async function mount() {
+async function mount(page = createAgentAccountSettings()) {
   window.document.body.innerHTML = renderSettingsPage("agent-accounts");
   const root = window.document.querySelector("#agent-account-settings") as unknown as HTMLElement;
-  createAgentAccountSettings().mount(root, ENGINE);
+  page.mount(root, ENGINE);
   await settle();
   return root;
 }
@@ -952,6 +952,40 @@ test("with no agent installed, an admin gets a link to add one and a member read
   expect(members).not.toContain("Add a coding agent");
   const kept = renderView({ ...view, accounts: [account("A1", "Work")] });
   expect(kept).toContain('data-account-id="A1"');
+});
+
+test("an agent added since the last visit is offered on the next one", async () => {
+  agents = [];
+  const settings = createAgentAccountSettings();
+  const offered = async () =>
+    (await mount(settings)).querySelector("[data-account-add] select")?.textContent;
+  expect(await offered()).toBeUndefined();
+  agents = bundledAgents;
+  expect(await offered()).toContain("Codex");
+});
+
+test("a later visit keeps a choice made while the agents load, and clears an old load error", async () => {
+  agents = null;
+  const settings = createAgentAccountSettings();
+  await mount(settings);
+  agents = bundledAgents;
+  const root = await mount(settings);
+  expect(root.querySelector('[role="alert"]')).toBeNull();
+  const answer = globalThis.fetch;
+  const held = Promise.withResolvers<void>();
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (String(url).endsWith("/api/agents")) await held.promise;
+    return answer(url, init);
+  }) as typeof fetch;
+  agents = [...bundledAgents, sampleAgent];
+  const again = await mount(settings);
+  const pick = again.querySelector<HTMLSelectElement>('select[name="agent"]')!;
+  pick.value = "codex";
+  pick.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+  held.resolve();
+  await settle();
+  expect(again.querySelector<HTMLSelectElement>('select[name="agent"]')!.value).toBe("codex");
+  expect((await mount(settings)).textContent).toContain(sampleAgent.label);
 });
 
 test("when the agents cannot be loaded, accounts stay and are not called removed", async () => {

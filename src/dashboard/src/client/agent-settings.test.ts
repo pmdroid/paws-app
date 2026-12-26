@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { bundledAgents, sampleAgent } from "../../../../test/installed-agents-fixture";
 import { waitFor } from "../../../../test/wait-for";
 import type { AgentModelCatalog, AgentProfile, AgentSettings } from "../agent-settings";
 import { renderAgentSettings, settingsProblems, settingsRequest } from "./agent-settings";
@@ -8,6 +9,7 @@ import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { unmountReactRoots } from "./react-roots";
 
 beforeEach(() => setSettingsAdmin(true));
+const installedAgents = () => Response.json({ admin: true, agents: bundledAgents });
 
 function settings(): AgentSettings {
   return {
@@ -112,7 +114,7 @@ describe("agent settings", () => {
     expect(html).not.toContain("Where model choices come from");
     expect(html).not.toContain("Test connection");
     expect(html).not.toContain("API key");
-    expect(html).toContain('id="default-implementer" type="text" readonly value="Claude Code"');
+    expect(html).toContain('id="default-implementer" type="text" readonly value="Claude"');
     expect(html).toContain('id="default-implementer-model" type="text" readonly value="opus"');
     expect(html).toContain(
       'id="default-implementer-effort" type="text" readonly value="medium effort"',
@@ -155,7 +157,7 @@ describe("agent settings", () => {
     };
     const set = renderAgentSettings(view(data));
     expect(set).toContain(
-      'id="default-reviewerFallback" type="text" readonly value="Claude Code · Sonnet · High effort"',
+      'id="default-reviewerFallback" type="text" readonly value="Claude · Sonnet · High effort"',
     );
 
     expect(set).toContain("Set by <code>PAWS_DEFAULT_REVIEWER_FALLBACK_*</code> on the Paws host.");
@@ -401,6 +403,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     const methods: string[] = [];
     globalThis.fetch = (async (url, init) => {
       methods.push(init?.method ?? "GET");
+      if (String(url).endsWith("/api/agents")) return installedAgents();
       if (String(url).includes("/models")) return Response.json({ catalogs: view().catalogs });
       if (init?.method === "PUT") {
         body = JSON.parse(String(init.body));
@@ -421,7 +424,7 @@ test("preset rows render both roles, add, remove, save and show errors on the ro
     expect(root.querySelector<HTMLInputElement>("#preset-0-name")?.value).toBe("Opus");
     expect(root.querySelector('[data-preset-row="0"] h3')?.textContent).toBe("Opus");
     expect(root.querySelector('[data-preset-row="0"]')?.textContent).toContain(
-      "Implementer: Claude Code · Sonnet · High effort",
+      "Implementer: Claude · Sonnet · High effort",
     );
     const opened = () => [...root.querySelectorAll("details[open]")].map((details) => details.id);
     expect(opened()).toEqual([]);
@@ -510,6 +513,7 @@ test("a rejected save keeps the draft and shows the server's error in the save b
     let loads = 0;
     let saves = 0;
     globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/api/agents")) return installedAgents();
       if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
       if (init?.method !== "PUT") {
         loads++;
@@ -565,6 +569,7 @@ test("a save never sends the environment's reviewer fallback or helper", async (
     };
     let submitted: Record<string, unknown> | undefined;
     globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/api/agents")) return installedAgents();
       if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
       if (init?.method !== "PUT") return Response.json(data);
       submitted = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -591,7 +596,7 @@ test("a save never sends the environment's reviewer fallback or helper", async (
       expect(submitted).not.toHaveProperty("applyToWaiting");
       expect(saves).toBe(1);
       expect(root.querySelector<HTMLInputElement>("#default-reviewerFallback")?.value).toContain(
-        "Claude Code · Sonnet",
+        "Claude · Sonnet",
       );
     } finally {
       controller.mount(root, null);
@@ -629,6 +634,7 @@ test("a 409 on save shows the API's message and reloads the settings", async () 
     let data: AgentSettings = settings();
     const methods: string[] = [];
     globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/api/agents")) return installedAgents();
       if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
       methods.push(init?.method ?? "GET");
       if (init?.method !== "PUT") return Response.json(data);
@@ -793,7 +799,7 @@ test("workspace settings use installed agents and preserve missing names", () =>
   expect(none).toContain("Add a coding agent");
   expect(none).toContain("/workspace/plugins");
   expect(none).not.toContain("PAWS_DEFAULT_IMPLEMENTER");
-  expect(none).not.toContain("Claude Code");
+  expect(none).not.toContain("Claude");
   expect(renderChoice([choices[0]!], "sample-agent")).toContain('value="sample-agent" selected');
   const multiple = renderChoice(choices, null);
   expect(multiple).toContain("Choose a coding agent");
@@ -804,6 +810,60 @@ test("workspace settings use installed agents and preserve missing names", () =>
   expect(removed).not.toContain('value="retired"');
   expect(renderChoice([], "retired")).toContain("retired (not installed)");
   expect(renderChoice([{ ...choices[0]!, label: "<img>" }], null)).toContain("&lt;img&gt;");
+});
+
+test("an unreadable agent list is named, and a later visit reads it again", async () => {
+  await withSettingsDom(async (win) => {
+    const { createAgentSettings } = await import("./agent-settings");
+    const data = withPreset({ agent: "claude", model: null }, { agent: "codex", model: null });
+    let readable = false;
+    globalThis.fetch = (async (url) => {
+      if (String(url).endsWith("/api/agents"))
+        return readable ? installedAgents() : new Response(null, { status: 500 });
+      return Response.json(String(url).endsWith("/models") ? { catalogs: [] } : data);
+    }) as typeof fetch;
+    const controller = createAgentSettings(() => {});
+    const visit = () => {
+      win.document.body.innerHTML = '<div id="settings"></div>';
+      const root = document.querySelector<HTMLElement>("#settings")!;
+      controller.mount(root, "http://localhost:8787");
+      return () =>
+        [...root.querySelectorAll("#preset-0-implementer-agent option")].map((o) => o.textContent);
+    };
+    const failed = visit();
+    await waitFor(() => document.body.textContent?.includes("agents could not be loaded"));
+    expect(failed()).toEqual(["Claude"]);
+    readable = true;
+    const loaded = visit();
+    await waitFor(() => loaded().length === 3);
+    expect(document.body.textContent).not.toContain("agents could not be loaded");
+    controller.mount(document.querySelector<HTMLElement>("#settings")!, null);
+  });
+});
+
+test("presets offer only installed agents and keep a removed one under its name", () => {
+  const data = withPreset({ agent: "claude", model: "sonnet" }, { agent: "codex", model: null });
+  const page = (agents: typeof bundledAgents | null) =>
+    renderAgentSettings({ ...view(data), agents });
+  const offered = (html: string) =>
+    html
+      .match(/<select id="preset-0-implementer-agent"[^]*?<\/select>/)![0]
+      .match(/<option[^]*?<\/option>/g);
+  const claude = '<option value="claude" selected>Claude</option>';
+  const codex = '<option value="codex">Codex</option>';
+  const opencode = '<option value="opencode">OpenCode</option>';
+  expect(offered(page(bundledAgents))).toEqual([claude, codex, opencode]);
+  const missing = '<option value="claude" selected>Claude (not installed)</option>';
+  const one = page([bundledAgents[1]!, sampleAgent]);
+  expect(offered(one)).toEqual([missing, codex]);
+  expect(one).toContain("Implementer: Claude (not installed) · Sonnet");
+  expect(one).not.toContain("Add a coding agent");
+  const none = page([]);
+  expect(offered(none)).toEqual([missing]);
+  expect(none).toContain("/workspace/plugins");
+  expect(none).toContain("Add a coding agent");
+  expect(offered(page(null))).toEqual([claude]);
+  expect(page(null)).not.toContain("not installed");
 });
 
 test("saving a workspace choice uses its revision and refreshes stale choices before retry", async () => {
@@ -820,6 +880,7 @@ test("saving a workspace choice uses its revision and refreshes stale choices be
     };
     const writes: unknown[] = [];
     globalThis.fetch = (async (url, init) => {
+      if (String(url).endsWith("/api/agents")) return installedAgents();
       if (String(url).endsWith("/models")) return Response.json({ catalogs: [] });
       if (init?.method !== "PUT") return Response.json(data);
       const choice = data.workspaceChoice!;
@@ -894,6 +955,7 @@ test.each([false, true])(
       };
       const writes: unknown[] = [];
       globalThis.fetch = (async (url, init) => {
+        if (String(url).endsWith("/api/agents")) return installedAgents();
         if (String(url).endsWith("/models")) return Response.json({ catalogs: view().catalogs });
         if (init?.method !== "PUT") return Response.json(data);
         const body = JSON.parse(String(init.body));

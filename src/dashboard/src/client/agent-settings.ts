@@ -1,5 +1,5 @@
 import { contextLink, contextSection, workspaceContext } from "./workspace-context";
-import { SUPPORTED_AGENTS } from "../../../core";
+import type { InstalledAgent } from "../agents";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import type {
@@ -9,6 +9,7 @@ import type {
   AgentRole,
   AgentSettings,
 } from "../agent-settings";
+import { addAgentNotice, agentName, agentOptions, loadAgents, refreshAgents } from "./agents";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
 import { settingsStatus } from "./settings-markup";
@@ -41,7 +42,6 @@ const DEFAULTS = {
 };
 type DefaultRole = keyof typeof DEFAULTS;
 const PROFILE_FIELDS = ["agent", "model", "effort"] as const;
-const AGENTS = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
 const sameProfiles = ({ implementer, reviewer }: AgentPreset) =>
   implementer.agent === reviewer.agent && implementer.model === reviewer.model;
 
@@ -113,6 +113,7 @@ type SettingsView = {
   saved: boolean;
   warnings?: string[];
   denied?: boolean;
+  agents?: InstalledAgent[] | null;
   catalogs?: AgentModelCatalog[];
   catalogError?: string | null;
 };
@@ -135,7 +136,7 @@ export function renderAgentSettings(view: SettingsView): string {
           label: "Presets",
           hint: "A routing rule in a repository's .agents/paws.yaml names a preset to run matching changes with it. Linear label presets do not apply to GitHub issues.",
         },
-        `${rows.length ? "" : '<p class="settings-empty">No presets yet.</p>'}<button class="btn compact" id="add-preset" type="button" data-settings="add-preset">Add preset</button>`,
+        `${view.agents === null ? '<p role="alert">The installed agents could not be loaded. Reload to choose another agent.</p>' : ""}${view.agents?.length === 0 && !choice ? addAgentNotice(true) : ""}${rows.length ? "" : '<p class="settings-empty">No presets yet.</p>'}<button class="btn compact" id="add-preset" type="button" data-settings="add-preset">Add preset</button>`,
       )}${rows.map((row, index) => presetFold(view, row, index)).join("")}
     </fieldset></form>`;
 }
@@ -191,10 +192,11 @@ function configurationProblem(choice: Choice) {
 
 function implementation(choice: Choice): [string, ...string[]] {
   const { selected, agents } = choice;
-  if (configurationProblem(choice)) return [selected?.agent ?? "Coding agent", "Unavailable"];
+  if (configurationProblem(choice))
+    return [selected ? agentName([], selected.agent) : "Coding agent", "Unavailable"];
   if (!selected) return [agents.length ? "Choose a coding agent" : "Add a coding agent"];
   const provider = agents.find(({ id }) => id === selected.agent);
-  if (!provider) return [selected.agent, "Not installed"];
+  if (!provider) return [agentName([], selected.agent), "Not installed"];
   return [
     provider.label,
     selected.model ?? "Agent default model",
@@ -209,7 +211,7 @@ function workspaceImplementer(choice: Choice, pending?: string) {
   const installed = agents.some(({ id }) => id === current);
   const empty = installed
     ? ""
-    : `<option value="" disabled selected>${current ? esc(current) + (problem ? " (unavailable)" : " (not installed)") : "Choose a coding agent"}</option>`;
+    : `<option value="" disabled selected>${current ? esc(agentName([], current)) + (problem ? " (unavailable)" : " (not installed)") : "Choose a coding agent"}</option>`;
   const options = agents
     .map(
       ({ id, label }) =>
@@ -252,14 +254,14 @@ function defaultRow(view: SettingsView, role: DefaultRole): string {
   }
   const fields =
     profile && role !== "reviewerFallback"
-      ? `<div data-design-primitive><div class="ws-profile">${profileParts(profile, view.catalogs)
+      ? `<div data-design-primitive><div class="ws-profile">${profileParts(profile, view)
           .map((value, index) => {
             const fieldLabel = ["Agent", "Model", "Effort"][index]!;
             const field = index === 0 ? id : id + "-" + fieldLabel.toLowerCase();
             return `<div><label for="${field}">${fieldLabel}</label><input id="${field}" type="text" readonly value="${esc(value)}" aria-describedby="${id}-hint ${id}-source"></div>`;
           })
           .join("")}</div></div>`
-      : `<input id="${id}" type="text" readonly value="${esc(profile ? profileSummary(profile, view.catalogs) : empty)}" aria-describedby="${id}-hint ${id}-source">`;
+      : `<input id="${id}" type="text" readonly value="${esc(profile ? profileSummary(profile, view) : empty)}" aria-describedby="${id}-hint ${id}-source">`;
   return `<div data-default="${role}">${settingsRow(
     { label, controlId: id, hint },
     `${fields}<p class="ds-hint" id="${id}-source">${defaultSource(view, role)}</p>${problems.map((problem) => `<p class="settings-agents-error" role="alert">${esc(problem)}</p>`).join("")}${
@@ -280,16 +282,16 @@ function presetFold(view: SettingsView, row: PresetRow, index: number): string {
   const roleRow = (role: AgentRole, hint: string) =>
     settingsRow(
       { label: LABELS[role], hint },
-      `<div class="settings-agents-profile" role="group" aria-label="${LABELS[role]}">${profileFields(`${key}-${role}`, row.preset[role], view.catalogs)}</div>${role === "reviewer" ? message("reviewer") : ""}`,
+      `<div class="settings-agents-profile" role="group" aria-label="${LABELS[role]}">${profileFields(`${key}-${role}`, row.preset[role], view)}</div>${role === "reviewer" ? message("reviewer") : ""}`,
     );
   return `<section data-preset-row="${index}">${settingsFold(
     {
       id: `${key}-editor`,
       open: error !== null,
       label: row.name || "New preset",
-      value: ROLES.map(
-        (role) => `${LABELS[role]}: ${profileSummary(row.preset[role], view.catalogs)}`,
-      ).join("\n"),
+      value: ROLES.map((role) => `${LABELS[role]}: ${profileSummary(row.preset[role], view)}`).join(
+        "\n",
+      ),
     },
     `${settingsRow(
       {
@@ -308,16 +310,24 @@ function presetFold(view: SettingsView, row: PresetRow, index: number): string {
   )}</section>`;
 }
 
-function profileSummary(profile: AgentProfile, catalogs: AgentModelCatalog[] = []): string {
-  return profileParts(profile, catalogs).join(" · ");
+type Known = Pick<SettingsView, "agents" | "catalogs">;
+
+function shownAgent(id: string, { agents }: Known): string {
+  const missing = agents && !agents.some((agent) => agent.id === id);
+  return agentName(agents ?? [], id) + (missing ? " (not installed)" : "");
 }
-function profileParts(profile: AgentProfile, catalogs: AgentModelCatalog[] = []) {
+
+function profileSummary(profile: AgentProfile, known: Known): string {
+  return profileParts(profile, known).join(" · ");
+}
+function profileParts(profile: AgentProfile, known: Known) {
+  const { catalogs = [] } = known;
   const catalog = catalogs.find((value) => value.agent === profile.agent);
   const selected = catalog?.models.find((model) => model.id === profile.model);
   const efforts = (profile.model === null ? catalog?.efforts : selected?.efforts) ?? [];
   const effort = efforts.find((option) => option.id === profile.effort)?.name ?? profile.effort;
   return [
-    AGENTS[profile.agent] ?? profile.agent,
+    shownAgent(profile.agent, known),
     selected?.name ?? profile.model ?? "Agent default model",
     `${effort ?? "Agent default"} effort`,
   ] as const;
@@ -326,7 +336,7 @@ function profileParts(profile: AgentProfile, catalogs: AgentModelCatalog[] = [])
 function profileFields(
   key: string,
   profile: AgentProfile,
-  catalogs: AgentModelCatalog[] = [],
+  { agents = null, catalogs = [] }: Known,
 ): string {
   const catalog = catalogs.find((value) => value.agent === profile.agent);
   const selected = catalog?.models.find((model) => model.id === profile.model);
@@ -348,10 +358,7 @@ function profileFields(
     const hint = field === "model" && longContext ? ` aria-describedby="${key}-model-hint"` : "";
     return `<select id="${key}-${field}" name="${key}-${field}"${hint} ${options == null ? "disabled" : ""}><option value="" ${value ? "" : "selected"}>Agent default</option>${available.map((option) => `<option value="${esc(option.id)}" ${option.id === value ? "selected" : ""}>${esc(option.name)}</option>`).join("")}</select>`;
   };
-  return `<label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent">${SUPPORTED_AGENTS.map(
-    (id) =>
-      `<option value="${id}" ${id === profile.agent ? "selected" : ""}>${AGENTS[id]}</option>`,
-  ).join("")}</select>
+  return `<label for="${key}-agent">Agent</label><select id="${key}-agent" name="${key}-agent">${agentOptions(agents, profile.agent, "presets")}</select>
     <label for="${key}-model">Model</label>${choices("model", profile.model, catalog?.models)}${longContext ? `<small class="ds-hint" id="${key}-model-hint">1M context uses more of your Claude usage.</small>` : ""}
     <label for="${key}-effort">Effort</label>${choices("effort", profile.effort, efforts)}${catalog && efforts == null ? '<small class="ds-hint" role="status">Loading effort choices…</small>' : ""}`;
 }
@@ -441,7 +448,7 @@ export function createAgentSettings(
               const [agent, ...detail] =
                 role === "implementer" && choice
                   ? implementation(choice)
-                  : profileParts(defaults[role], view.catalogs);
+                  : profileParts(defaults[role], view);
               return `<div><i>${index + 1}</i><div><small>${LABELS[role]}</small><b>${esc(agent)}</b><span>${esc(detail.join(" · "))}</span></div></div>`;
             }).join("")}</div>`,
           )
@@ -554,7 +561,12 @@ export function createAgentSettings(
       const started = generation;
       let data: AgentSettings;
       try {
-        data = await settingsRequest<typeof data>(engine!, "GET");
+        const [settings, installed] = await Promise.all([
+          settingsRequest<AgentSettings>(engine!, "GET"),
+          loadAgents(engine!),
+        ]);
+        data = settings;
+        if (started === generation) view.agents = installed?.agents ?? view.agents ?? null;
       } catch (error) {
         journalCaught(error, "agent-settings.createAgentSettings.settingsRequest", null);
         if (started !== generation) return;
@@ -791,7 +803,16 @@ export function createAgentSettings(
         }
       } else {
         if (!view.data && !view.busy && !view.denied) void load();
-        else paint();
+        else {
+          paint();
+          const started = generation;
+          if (view.data)
+            void refreshAgents(engine, next, view.agents, (agents, repaint) => {
+              if (root !== next || started !== generation) return;
+              view.agents = agents;
+              if (repaint) paint();
+            });
+        }
         void loadCatalog();
       }
     },
