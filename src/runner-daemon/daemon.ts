@@ -28,6 +28,7 @@ import {
 } from "./commands-schema";
 import { describeRunnerCertificate } from "../runner-identity";
 import {
+  externalProvider,
   RUNNER_ACCOUNT_PROTOCOL,
   RUNNER_OPENCODE_MEMORY_PROTOCOL,
   RunnerAccountCapabilitySchema,
@@ -717,7 +718,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   async function prepareCredentials(commandId: string) {
     const stored = storedCommand(commandId);
     const command = stored && StoredRunnerCommandSchema.parse(JSON.parse(stored.payload));
-    if (command?.type === "run" && command.provider) return providers.prepare(command);
+    if (command?.type === "run" && externalProvider(command)) return providers.prepare(command);
     const row = heldCredential(commandId);
     const refresh = options.refreshAgentCredential;
     const credentials = options.agentCredentials;
@@ -1144,12 +1145,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           if (!(error instanceof CredentialUnavailable)) throw error;
           return { ok: false, reason: "account_unavailable" };
         });
-      if (
-        result.ok &&
-        result.command.type === "run" &&
-        result.command.provider &&
-        envelope.credential
-      )
+      if (result.ok && externalProvider(result.command) && envelope.credential)
         providers.receive(result.command.id, envelope.credential);
       if (!result.ok) rejected.push(result.reason);
       if (!result.ok && result.repository) deniedRepositories.add(result.repository);

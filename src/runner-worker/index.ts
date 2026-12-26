@@ -20,6 +20,7 @@ import {
   type LivePreviewSystem,
 } from "../live-preview";
 import {
+  externalProvider,
   redactAgentText,
   RunnerResultSchema,
   RunnerTestPermitAnswerSchema,
@@ -1277,7 +1278,7 @@ export async function executeRunnerCommand(
     (task && command.repository !== undefined) !== (options.repositorySnapshot !== undefined)
   )
     throw new Error("Invalid runner worker configuration");
-  const provider = command.type === "run" ? command.provider : undefined;
+  const provider = externalProvider(command);
   if (!checks && !provider) {
     const id = command.type === "login_check" ? command.agent : command.profile.agent;
     if (!legacyAgent(id))
@@ -3088,7 +3089,10 @@ export async function executeRunnerCommand(
       run.errorMessage = workerFailure(
         "agent",
         new Error(
-          pluginStopMessage(run.errorMessage ?? "", provider?.program?.program.limitPhrases),
+          pluginStopMessage(
+            run.errorMessage ?? "",
+            command.type === "run" ? command.provider?.program?.program.limitPhrases : undefined,
+          ),
         ),
         turnEnded(run, lifetime.signal.aborted && !options.signal?.aborted),
         agentKeys(agentEnv.HOME ?? home),
@@ -3554,11 +3558,14 @@ export async function runRunnerWorker(options: {
       : provider
         ? options.providerIntegration
         : undefined;
+  const missingSignIn = `No sign-in for ${binding?.agent} account ${binding?.account.accountId}: sign in under Settings › Agent accounts in Paws`;
   let signInError: string | undefined;
   if (provider) {
     if (!installed && provider.runnerIntegrationId === "plugin")
       signInError = `The installed ${provider.providerId} program is not ready, or asks for more than Paws allows.`;
-    else if (
+    else if (!externalProvider(job.command)) {
+      if (!job.credentials) signInError = missingSignIn;
+    } else if (
       !installed ||
       !sameProvider(provider, installed.provider) ||
       !isAbsolute(installed.command) ||
@@ -3577,7 +3584,7 @@ export async function runRunnerWorker(options: {
     )
       signInError = "Plugin agent sign-in unavailable. Sign in again.";
   } else if (binding && !job.credentials) {
-    signInError = `No sign-in for ${binding.agent} account ${binding.account.accountId}: sign in under Settings › Agent accounts in Paws`;
+    signInError = missingSignIn;
   }
   if (signInError && job.command.type !== "checks")
     return refuseSignIn(
