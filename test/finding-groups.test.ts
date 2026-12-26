@@ -7,6 +7,8 @@ import { expect, test } from "bun:test";
 import { eq, ne, sql } from "drizzle-orm";
 import {
   findingGroupSourcesSteps,
+  workspaceSessionIds,
+  nativeItemVisibilityKey,
   listOutboxSteps,
   insertQueuedItem,
   recordReviewFindings,
@@ -30,7 +32,7 @@ import {
   type GroupingInput,
 } from "../src/finding-groups";
 import { createFakeFindingIssueAdapter } from "../src/linear";
-import { handleFindingGroupsRequest } from "../src/dashboard";
+import { handleFindingsRequest, handleFindingGroupsRequest } from "../src/dashboard";
 import { createWorkspaceAccess, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { seed as write } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -496,7 +498,7 @@ test("a lost Linear reply keeps the action retryable and protects its members du
     expect((await listFindingGroups(f.db, "ws")).find((g) => g.id === group.id)?.action).toBe(
       "file",
     );
-    const { handleFindingsRequest } = await import("../src/dashboard");
+
     const dismiss = await handleFindingsRequest(
       new Request("http://localhost/api/findings", {
         method: "POST",
@@ -671,7 +673,6 @@ test("claimed Linear actions reconcile even after a review marks members gone", 
 });
 
 test("untouched groups follow individual dismissals immediately and locks are workspace-scoped", async () => {
-  const { handleFindingsRequest } = await import("../src/dashboard");
   const f = await seed();
   try {
     await f.grouping.run("ws", new AbortController().signal);
@@ -1273,13 +1274,19 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
     const proposed = await f.db.run((q) => {
       const w = q.t.workItem;
       return q.all(
-        q.orm.select({ title: w.title, brief: w.brief }).from(w).where(eq(w.state, "proposed")),
+        q.orm
+          .select({ title: w.title, brief: w.brief, id: w.id, key: w.pawsKey })
+          .from(w)
+          .where(eq(w.state, "proposed")),
       );
     });
     expect(proposed).toHaveLength(1);
     expect(JSON.stringify(proposed)).toContain("/dashboard/findings");
     expect(JSON.stringify(proposed)).not.toMatch(/Fix timing|comparison|timing leak/);
-    expect(followUps).toHaveLength(mixed ? 1 : 0);
+    expect(followUps).toHaveLength(0);
+    const proposalKey = nativeItemVisibilityKey(proposed[0]!.id);
+    expect(await workspaceSessionIds(f.db, "ws", "ada", "client")).toContain(proposalKey);
+    expect((await workspaceSessionIds(f.db, "ws", "ada", "")).includes(proposalKey)).toBe(!mixed);
     if (mixed) {
       const provider = createFakeIssueProvider({ instance: "fake" });
       const issueProviders = [
@@ -1289,20 +1296,26 @@ test.each([true, false])("file one proposal without Linear, mixed sources %s", a
       for (let retry = 0; retry < 2; retry++) {
         const wired = await wireSources(f.db, { issueProviders });
         try {
-          await wired.deliverIssueUpdate(followUps[0]!, context);
+          for (const op of followUps) await wired.deliverIssueUpdate(op, context);
         } finally {
           await wired.intake.stop();
         }
       }
-      expect([...provider.filed.keys()]).toEqual(["finding-group:" + group!.id]);
-      expect([...provider.filed.values()][0]?.request.drafts).toEqual([
-        {
-          title: "Address review findings",
-          description: "- plugin.ts: plugin comparison",
-          acceptanceCriteria: [],
-          blockedBy: [],
-        },
-      ]);
+      expect([...provider.filed.keys()]).toEqual([]);
+      const visible = await workspaceSessionIds(f.db, "ws", "ada", "");
+      const findings = await handleFindingsRequest(
+        new Request("http://localhost/api/findings?status=all"),
+        { store: f.db, principal: actor, sessionIds: visible },
+      );
+      const result = (await findings!.json()) as { findings: unknown[] };
+      expect(result.findings).toHaveLength(2);
+      expect(JSON.stringify(result)).not.toContain(proposed[0]!.key!);
+      const get = await handleFindingGroupsRequest(new Request(url), {
+        store: f.db,
+        principal: actor,
+        sessionIds: visible,
+      });
+      expect(await get?.json()).toMatchObject({ groups: [] });
     }
     await write(f.db, (q) => q.orm.update(q.t.workspaceMember).set({ role: "member" }));
     const get = await handleFindingGroupsRequest(new Request(url), {

@@ -12,6 +12,7 @@ import {
   firstWorkspaceId,
   reviewFindingsByIdsSteps,
   getFindingGroup,
+  hiddenFindingLinksSteps,
   lastFindingGroupRun,
   listFindingGroups,
   markReviewFindingFiledSteps,
@@ -115,11 +116,21 @@ export async function handleFindingGroupsRequest(
           groups.flatMap((g) => g.memberIds),
         ),
       );
+      const hidden = await store.run((q) =>
+        hiddenFindingLinksSteps(
+          q,
+          [...groups, ...snapshot.rows.values()].map((entry) => entry.filedIssue),
+          options.sessionIds,
+        ),
+      );
+      for (const row of snapshot.rows.values())
+        if (row.filedIssue && hidden.has(row.filedIssue)) row.filedIssue = null;
       const repositories =
         principal && !isAdmin
           ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, principal.userId))
           : null;
       data.groups = groups.flatMap((group) => {
+        if (group.filedIssue && hidden.has(group.filedIssue)) return [];
         if (repositories && !repositories.includes(group.repository)) return [];
         const accessible = members(group, snapshot, options.sessionIds);
         if (!accessible) return [];
