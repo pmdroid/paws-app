@@ -46,7 +46,8 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       state: critical ? "failed" : "creating",
       stateAt: recent,
       createdAt: now - 11 * minute,
-      setupAt: null,
+      operation: critical && index ? "create" : null,
+      setupAt: critical && index ? recent - minute : null,
       failure: "Install failed",
     })),
     stops:

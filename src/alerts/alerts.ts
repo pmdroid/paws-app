@@ -780,7 +780,11 @@ async function setupAndQuotaAlerts(
   });
   if (!facts) return [];
   const alerts: Alert[] = [];
-  for (const [provider, vms] of Map.groupBy(facts.vms, (vm) => vm.provider)) {
+  // Why: A new VM is paid for while it waits for its agent, so one that failed there has an awake time but never started.
+  const setups = facts.vms.map((vm) =>
+    vm.state === "failed" && vm.operation === "create" ? { ...vm, setupAt: null } : vm,
+  );
+  for (const [provider, vms] of Map.groupBy(setups, (vm) => vm.provider)) {
     const failed = vms.filter(
       (vm) => vm.state === "failed" && vm.stateAt >= hourAgo && vm.setupAt === null,
     );
