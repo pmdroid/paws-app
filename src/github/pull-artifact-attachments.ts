@@ -1,6 +1,6 @@
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
-import type { GitHubClient, GitHubResponse } from "./types";
+import { GitHubHttpError, type GitHubClient, type GitHubResponse } from "./types";
 
 const IMAGE_LIMIT_BYTES = 10 * 1024 * 1024;
 const VIDEO_LIMIT_BYTES = 100 * 1024 * 1024;
@@ -32,7 +32,8 @@ export type UploadPullRequestArtifactAttachmentInput = {
 export async function uploadPullRequestArtifactAttachment(
   input: UploadPullRequestArtifactAttachmentInput,
 ): Promise<{ url: string }> {
-  checkAttachment(input.name, input.contentType, input.bytes.byteLength);
+  const problem = attachmentProblem(input.name, input.contentType, input.bytes.byteLength);
+  if (problem) throw new Error(problem);
   input.signal?.throwIfAborted();
   const token = await acquireOperationToken(input, "pr");
   input.signal?.throwIfAborted();
@@ -62,15 +63,14 @@ export async function uploadPullRequestArtifactAttachment(
   return { url: answered(upload, "url", `uploading "${input.name}"`) };
 }
 
-function checkAttachment(name: string, contentType: string, size: number): void {
+export function attachmentProblem(name: string, contentType: string, size: number): string | null {
   const extension = /\.([^./]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
   const expected = ATTACHMENT_TYPES[extension];
   if (expected !== contentType)
-    throw new Error(`"${name}" (${contentType}) is not an image or video GitHub accepts`);
-  if (size === 0) throw new Error(`"${name}" is empty`);
+    return `"${name}" (${contentType}) is not an image or video GitHub accepts`;
+  if (size === 0) return `"${name}" is empty`;
   const limit = contentType.startsWith("video/") ? VIDEO_LIMIT_BYTES : IMAGE_LIMIT_BYTES;
-  if (size > limit)
-    throw new Error(`"${name}" is ${size} bytes, over GitHub's limit of ${limit} bytes`);
+  return size > limit ? `"${name}" is ${size} bytes, over GitHub's limit of ${limit} bytes` : null;
 }
 
 function answered(response: GitHubResponse, field: string, doing: string): string {
@@ -80,7 +80,7 @@ function answered(response: GitHubResponse, field: string, doing: string): strin
   >;
   const message = typeof body.message === "string" ? `: ${body.message}` : "";
   if (response.status !== 200 && response.status !== 201)
-    throw new Error(`GitHub answered ${response.status} ${doing}${message}`);
+    throw new GitHubHttpError(response, `GitHub answered ${response.status} ${doing}${message}`);
   const value = body[field];
   if (typeof value !== "string" || value === "")
     throw new Error(`GitHub answered ${response.status} without ${field} ${doing}${message}`);

@@ -35,7 +35,7 @@ const pullSchema = z.object({
   merge_commit_sha: z.string().nullish(),
   created_at: z.string(),
 });
-const commentSchema = z.object({
+export const commentSchema = z.object({
   id: z.number(),
   user: userSchema,
   body: z.string().nullish(),
@@ -63,7 +63,7 @@ function toChange(repository: string, pull: z.infer<typeof pullSchema>): Change 
   };
 }
 
-const toComment = (comment: z.infer<typeof commentSchema>, kind: ChangeComment["kind"]) => ({
+export const toComment = (comment: z.infer<typeof commentSchema>, kind: ChangeComment["kind"]) => ({
   id: String(comment.id),
   kind,
   author: comment.user,
