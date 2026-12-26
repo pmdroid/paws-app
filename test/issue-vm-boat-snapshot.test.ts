@@ -52,7 +52,12 @@ function setup(boatOptions: FakeBoatOptions = {}) {
       now += ms;
     },
   };
-  const state = { enabled: true, installKey: "a".repeat(64), version: "1.2.3" };
+  const state = {
+    enabled: true,
+    installKey: "a".repeat(64),
+    version: "1.2.3",
+    agents: null as string | null,
+  };
   const boat = createFakeBoat({ now: clock.now, ...boatOptions });
   const plugin = fakeBoatPlugin(boat);
   const { adapter } = plugin;
@@ -67,6 +72,7 @@ function setup(boatOptions: FakeBoatOptions = {}) {
       store: db,
       plugin,
       bootstrap: current,
+      agents: () => state.agents,
       readToken: () => "boat_fake-key",
       enabled: () => state.enabled,
       controlPlaneUrl,
@@ -140,6 +146,74 @@ test("Paws builds, checks and saves a snapshot, and new VMs start from it withou
 
   await w.run();
   expect(w.creates()).toHaveLength(3);
+});
+
+test("a snapshot holds the installed agents, and an older list is used until the new one is ready", async () => {
+  const w = setup();
+  await w.run();
+  const bare = (await w.snapshots.prepared.find())!;
+  const lists = ["agents 1", "agents 2"];
+  let before = bare;
+  for (const list of lists) {
+    w.state.agents = list;
+    expect(await w.snapshots.prepared.find()).toBe(before);
+    await w.run();
+    const next = (await w.snapshots.prepared.find())!;
+    expect(next).toMatch(new RegExp(`^${bare}-[0-9a-f]{8}$`));
+    expect(next).not.toBe(before);
+    const source = w.creates().at(-2)!.vm;
+    expect(w.steps(source).slice(-2)).toEqual(["installAgents", "sealImage"]);
+    before = next;
+  }
+  expect(w.bootstrap.agentRequests).toEqual(lists);
+  w.advance(1);
+  w.state.agents = lists[0]!;
+  const again = await w.snapshots.prepared.find();
+  expect(again).not.toBe(bare);
+  expect(again).not.toBe(before);
+
+  w.state.version = "1.2.4";
+  expect(await w.snapshots.prepared.find()).toBeNull();
+});
+
+test("agents that can't be installed save no snapshot, and new VMs keep the older one", async () => {
+  const w = setup();
+  await w.run();
+  const bare = await w.snapshots.prepared.find();
+  w.state.agents = "agents";
+  w.bootstrap.fail("installAgents", "npm did not answer");
+  await w.run();
+  expect(w.boat.sandboxes.size).toBe(0);
+  expect([...w.boat.snapshots.keys()]).toEqual([bare!]);
+  const built = w.creates().length;
+  w.advance(6 * HOUR - 1);
+  await w.run();
+  expect(w.creates()).toHaveLength(built);
+  await w.create("pas-1-vm");
+  expect(w.boat.sandboxes.get("pas-1-vm")?.from).toBe(bare);
+  w.advance(1);
+  await w.run();
+  expect(await w.snapshots.prepared.find()).not.toBe(bare);
+});
+
+test("with a new runner version, an agent that can't be installed leaves a snapshot without agents", async () => {
+  const w = setup();
+  w.state.agents = "agents";
+  w.bootstrap.fail("installAgents", "npm has no such package", 2);
+  await w.run();
+  expect(await w.snapshots.prepared.find()).toBeNull();
+  await w.run();
+  expect(await w.snapshots.prepared.find()).toMatch(/-aaaaaaaa$/);
+  const built = w.creates().length;
+  await w.run();
+  expect(w.creates()).toHaveLength(built);
+  w.advance(6 * HOUR);
+  await w.run();
+  await w.run();
+  expect(await w.snapshots.prepared.find()).toMatch(/-aaaaaaaa$/);
+  w.advance(6 * HOUR);
+  await w.run();
+  expect(await w.snapshots.prepared.find()).toMatch(/-aaaaaaaa-[0-9a-f]{8}$/);
 });
 
 test("the build never enrolls a runner and its VMs stop themselves", async () => {

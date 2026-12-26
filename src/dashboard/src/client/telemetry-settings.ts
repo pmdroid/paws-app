@@ -18,7 +18,7 @@ type Status = { error: string | null } & Record<
   "metrics" | "logs" | "traces",
   { lastExportAt: number | null; failuresLastHour: number }
 >;
-type View = Settings & { headerValue: "set" | "notSet"; status: Status };
+type View = Settings & { headerValue: "set" | "notSet"; available?: boolean; status: Status };
 
 const PRESETS = {
   grafana: ["Grafana Cloud", "Authorization", "cumulative", ""],
@@ -442,7 +442,12 @@ export function createTelemetrySettings() {
     return "";
   };
   const paintBar = () =>
-    paintSaveBar("telemetry", data && root.isConnected ? { busy, error: saveError, saved } : null);
+    paintSaveBar(
+      "telemetry",
+      data && data.available !== false && root.isConnected
+        ? { busy, error: saveError, saved }
+        : null,
+    );
   const summary = () => {
     const current = draft;
     workspaceContext(
@@ -464,6 +469,16 @@ export function createTelemetrySettings() {
         : "",
     );
   };
+  const stopped = (view: View) =>
+    settingsRow(
+      {
+        label: "Export OpenTelemetry",
+        hint: `${view.enabled ? "It has stopped because its plugin isn't running." : "Its plugin isn't running."} Install the OpenTelemetry plugin under Workspace › Plugins${view.enabled ? ", or turn the export off" : ""}. Your settings and credentials stay saved.`,
+      },
+      view.enabled
+        ? `<button class="btn compact" type="button" data-telemetry="off"${busy ? " disabled" : ""}>Turn off</button>${saveError ? `<div role="alert">${settingsStatus("bad", saveError)}</div>` : ""}`
+        : settingsStatus("off", "Off"),
+    );
   const paint = () => {
     summary();
     const retry = engine
@@ -472,7 +487,9 @@ export function createTelemetrySettings() {
     renderMarkup(
       root,
       draft && data
-        ? form(draft, data)
+        ? data.available === false
+          ? stopped(data)
+          : form(draft, data)
         : loadError
           ? `<div class="col items-start"><div role="alert">${settingsStatus("bad", loadError)}</div>${retry}</div>`
           : '<p class="settings-empty" role="status">Loading telemetry…</p>',
@@ -614,6 +631,10 @@ export function createTelemetrySettings() {
     }
     const action = target.closest<HTMLElement>("[data-telemetry]")?.dataset.telemetry;
     if (action === "retry") void run("reload");
+    if (action === "off" && draft) {
+      draft.enabled = false;
+      void run("save");
+    }
     if (action === "replace") {
       read();
       replacing = true;

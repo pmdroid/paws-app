@@ -1246,6 +1246,71 @@ test("sealing an image removes staged secrets and the tailnet identity, and refu
   }
 });
 
+test("agents for an image go through the runner's installer, and one that fails stops the build", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-agents-"));
+  try {
+    const at = (text: string) => text.replaceAll("/var/lib/", `${root}/`);
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const tool = (name: string, body: string) =>
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    tool("sudo", 'exec "$@"');
+    // Why: The test isn't root, so the fake keeps the paths and leaves out the owners.
+    tool(
+      "install",
+      'dir=; while [ $# -gt 0 ]; do case "$1" in -d) dir=1;; -o|-g|-m) shift;; *) set -- "$@"; break;; esac; shift; done\nif [ "$dir" ]; then mkdir -p "$@"; else cp "$1" "$2"; fi',
+    );
+    tool(
+      "systemctl",
+      `[ "$*" = "start paws-runner-agents.service" ] && cp ${root}/next-status.json ${root}/paws-runner-agents/status.json`,
+    );
+    mkdirSync(join(root, "paws-bootstrap"));
+    mkdirSync(join(root, "paws-runner-agents"));
+    const exe = setup();
+    const boot = createRunnerBootstrap({
+      ...options(exe),
+      provider: detaching({
+        ...exe,
+        execVm: async (_vm: string, command: string) => {
+          if (command === PROBE)
+            return {
+              exitCode: 0,
+              stdout: `Version=installed ${RUNNER_VERSION}\nConfig=${CONFIG_SHA}\nMise=${MISE_SHA}\n`,
+              stderr: "",
+            };
+          expect(command.length).toBeLessThan(64 * 1024);
+          const ran = Bun.spawnSync(["/bin/sh", "-c", at(command)], {
+            env: { PATH: `${bin}:/usr/bin:/bin` },
+          });
+          return {
+            exitCode: ran.exitCode,
+            stdout: ran.stdout.toString(),
+            stderr: ran.stderr.toString(),
+          };
+        },
+      }),
+    });
+    const request = { id: "one", agent: "acme", version: "2.0.0", packages: ["x".repeat(59_000)] };
+    const requests = JSON.stringify({ format: 1, requests: [request] });
+    const answer = (receipt: object) =>
+      writeFileSync(
+        join(root, "next-status.json"),
+        JSON.stringify({ format: 1, agents: { acme: { request: { id: "one", ...receipt } } } }),
+      );
+    answer({ status: "installed" });
+    await boot.installAgents(VM, requests, 60_000);
+    expect(readFileSync(join(root, "paws-runner/agent-requests.json"), "utf8")).toBe(requests);
+
+    answer({ status: "failed", error: "npm did not answer" });
+    const failed = await bootstrapError(boot.installAgents(VM, requests, 60_000));
+    expect(failed.message).toContain("acme 2.0.0: npm did not answer");
+    answer({ id: "an older request", status: "installed" });
+    await expect(boot.installAgents(VM, requests, 60_000)).rejects.toThrow("not installed");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("swap skips an active device or an unsupported kernel and never activates a file", () => {
   const body = ISSUE_SWAP_COMMAND.slice("sudo sh -c '".length, -1).replaceAll(`'\\''`, "'");
   expect(body).not.toContain("fstab");

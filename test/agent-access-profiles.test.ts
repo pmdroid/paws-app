@@ -296,6 +296,7 @@ test.skipIf(!linux).each(agents)(
       turn(agent, { args, package: true, signedIn: false }),
     ]);
     expect(asked.errorMessage).toContain("asks for more than Paws allows");
+    expect([asked.authRequired, signedOut.authRequired]).toEqual([false, true]);
     expect(signedOut.errorMessage).toContain(`No sign-in for ${agent} account`);
     for (const refused of [asked, signedOut]) {
       expect(refused.agentExited).toBe(false);

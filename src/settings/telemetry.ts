@@ -1,6 +1,7 @@
 import type { Db } from "../db";
 import { journalCaught } from "../journal";
 import {
+  TELEMETRY_NOT_RUNNING,
   TelemetrySettingsError,
   checkHeaderValue,
   parseTelemetrySettings,
@@ -41,6 +42,7 @@ export async function handleTelemetrySettingsRequest(
     json({
       ...(await readTelemetrySettings(options.store)),
       headerValue: telemetryHeader.set(options.home) ? "set" : "notSet",
+      available: options.telemetry.available,
       status: options.telemetry.status(),
     });
   if (request.method === "GET") return view();
@@ -61,6 +63,8 @@ export async function handleTelemetrySettingsRequest(
     if (error instanceof TelemetrySettingsError) return json({ error: error.message }, 400);
     throw error;
   }
+  if (settings.enabled && request.method === "PUT" && !options.telemetry.available)
+    return json({ error: TELEMETRY_NOT_RUNNING }, 409);
   if (request.method === "POST")
     return json(
       await options.telemetry.check(settings, headerValue ?? telemetryHeader.read(options.home)),

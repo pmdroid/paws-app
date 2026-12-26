@@ -33,6 +33,7 @@ import {
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
+import { builtinAgentProviders, type AgentProvider } from "../plugins";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
 import {
@@ -54,11 +55,10 @@ import {
 } from "../runner-protocol";
 import type { z } from "zod";
 import {
-  BUNDLED_MODELS,
   MODELS_DEV_URL,
   OPENROUTER_MODELS_URL,
-  bundledList,
-  mergeModelsDev,
+  defaultModels,
+  modelsDevAdditions,
   openRouterModels,
   type OpenRouterModel,
 } from "./defaults";
@@ -191,6 +191,7 @@ type CatalogOptions = {
   now?: () => number;
   fetch?: typeof fetch;
   secretsDir?: string;
+  agents?: () => readonly AgentProvider[];
   apiKeyAccountSteps?: (q: Q, principal: Principal, agent: Agent) => Steps<boolean>;
 };
 
@@ -387,8 +388,9 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
   const { store, secretsDir } = options;
   const now = options.now ?? Date.now;
   const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
-  let bundled = bundledList();
-  let bundledAt = 0;
+  const agents = options.agents ?? builtinAgentProviders;
+  let added: ReadonlyMap<string, readonly string[]> = new Map();
+  let addedAt = 0;
   let openRouter: OpenRouterModel[] = [];
   let openRouterAt = 0;
   const failing = new Set<string>();
@@ -407,10 +409,10 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
   }
   async function refreshDefaults() {
     const [merged, routed] = await Promise.all([
-      download(MODELS_DEV_URL, mergeModelsDev),
+      download(MODELS_DEV_URL, (document) => modelsDevAdditions(document, agents())),
       download(OPENROUTER_MODELS_URL, openRouterModels),
     ]);
-    if (merged) [bundled, bundledAt] = [merged, now()];
+    if (merged) [added, addedAt] = [merged, now()];
     if (routed) [openRouter, openRouterAt] = [routed, now()];
   }
   function* payerAccountsSteps(q: Q, { workspaceId, userId }: Principal) {
@@ -479,13 +481,16 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
           continue;
         }
         const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
-        const { efforts, defaultModel } = BUNDLED_MODELS[agent];
+        const provider = agents().find(({ definition }) => definition.name === agent);
+        const defaults = provider && defaultModels(provider, added.get(agent));
+        if (!defaults) continue;
+        const { models, efforts, defaultModel } = defaults;
         catalogs.push({
           agent,
-          updatedAt: bundledAt,
+          updatedAt: addedAt,
           efforts: choices(efforts),
           defaultModel,
-          models: choices(bundled[agent]).map((model) => ({
+          models: choices(models).map((model) => ({
             ...model,
             longContext: false,
             efforts: choices(efforts),
