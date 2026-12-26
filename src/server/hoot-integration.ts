@@ -166,14 +166,13 @@ export async function retireHootSignIns(store: Db, secretsDir: string, send = fe
     return { saved: signIns, claimed: pending };
   });
   if (!saved.length) return;
-  const deadline = AbortSignal.timeout(10_000);
   async function revoke(token: string, hint: string) {
-    for (let attempt = 0; attempt < 2 && !deadline.aborted; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       const result = await send("https://api.linear.app/oauth/revoke", {
         method: "POST",
         redirect: "error",
         body: new URLSearchParams({ token, token_type_hint: hint }),
-        signal: AbortSignal.any([deadline, AbortSignal.timeout(2000)]),
+        signal: AbortSignal.timeout(2000),
       }).catch(() => null);
       void result?.body?.cancel().catch(() => undefined);
       if (result?.ok) return true;

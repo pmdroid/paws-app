@@ -348,6 +348,8 @@ test("access and refresh tokens are retired even when Linear is unreachable", as
   await store.db.transaction(function* (q) {
     for (const kind of ["grant", "code"] as const)
       yield* putHootStateSteps(q, kind, "old", { lineage: "old", secret }, Date.now());
+    for (const id of ["two", "three", "four", "five"])
+      yield* putHootStateSteps(q, "grant", id, { lineage: "old", secret }, Date.now());
     yield* putHootStateSteps(q, "grant", "work", { secret: null }, Date.now());
   });
   const calls: string[] = [];
@@ -359,8 +361,8 @@ test("access and refresh tokens are retired even when Linear is unreachable", as
   }) as typeof fetch;
   await retireHootSignIns(store.db, secretsDir, send);
   await retireHootSignIns(store.db, secretsDir, send);
-  expect(calls.filter((x) => x === "access_token")).toHaveLength(2);
-  expect(calls.filter((x) => x === "refresh_token")).toHaveLength(4);
+  expect(calls.filter((x) => x === "access_token")).toHaveLength(6);
+  expect(calls.filter((x) => x === "refresh_token")).toHaveLength(12);
   for (const kind of ["grant", "code"] as const)
     expect(await store.db.run((q) => readHootStateSteps(q, kind, "old"))).toBeNull();
   expect(
