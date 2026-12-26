@@ -1,3 +1,4 @@
+export { providerProgramPin } from "./provider";
 export {
   createRunnerWork,
   RunnerEventSchema,
