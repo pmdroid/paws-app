@@ -2079,7 +2079,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const tailscaleAuthKey = tailscaleAuthKeyReader(paths.home);
   const exeDevClient = createExeDev({ readToken: exeDevToken });
   const providerVmId = async (name: string) =>
-    boatSnapshots?.vmId(name) ?? (await issueVmProviderVmId(store, name));
+    snapshotJobs.get("boat")?.vmId(name) ?? (await issueVmProviderVmId(store, name));
   const boatClient = createBoat({
     readToken: () => readVmProviderToken(paths.home, "boat"),
     lookup: providerVmId,
@@ -2132,17 +2132,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           vmPlugins.hetznerUi.settingsCurrent,
         )
       : null;
-  const boatSnapshots = createVmSnapshots({
-    store,
-    plugin: boatVm,
-    bootstrap: () => issueVmBootstrap("boat"),
-    readToken: () => readVmProviderToken(paths.home, "boat"),
-    enabled: () =>
-      issueVmProviders().includes("boat") &&
-      issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot,
-    controlPlaneUrl: runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? null,
-  });
   const installedVms = vmPlugins.experimental ? installedPlugins.vmProviders : [];
+  const snapshotJobs = new Map<string, NonNullable<ReturnType<typeof createVmSnapshots>>>();
+  const startupVmOptions = readSettingSections(paths.home).vm_options;
+  for (const plugin of [boatVm, ...installedVms]) {
+    const id = plugin.definition.name;
+    const job = createVmSnapshots({
+      startupVmOptions,
+      store,
+      plugin,
+      bootstrap: () => issueVmBootstrap(id),
+      readToken: () => readVmProviderToken(paths.home, id),
+      enabled: () =>
+        issueVmProviders().includes(id) &&
+        (id !== "boat" || issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot),
+      controlPlaneUrl: runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? null,
+    });
+    if (job && !snapshotJobs.has(id)) snapshotJobs.set(id, job);
+  }
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
     exeDevVmAdapter,
     boatVmAdapter: boatAdapter,
@@ -2150,11 +2157,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     bootstrap: (provider) => issueVmBootstrap(provider),
     installed: {
       providers: installedVms,
-      startupVmOptions: readSettingSections(paths.home).vm_options,
+      startupVmOptions,
       bootstrap: (plugin) => issueVmBootstrap(plugin.definition.name),
       runnerVersion: installedRunnerVersion() ?? undefined,
     },
-    preparedSnapshots: (id) => (id === "boat" ? boatSnapshots?.prepared : undefined),
+    preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
     onPhase: reportIssueVmPhaseSteps,
   });
   if (hetznerRuntime && !options?.issueVmDrivers) issueVmDrivers.hetzner = hetznerRuntime.driver;
@@ -3136,7 +3143,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
       created.jobs.register(BOAT_SNAPSHOT_JOB, (_job, context) =>
-        whileJobSlotReleased(async () => boatSnapshots?.run(context.signal)),
+        whileJobSlotReleased(async () => {
+          const jobs = [...snapshotJobs.values()].map((job) => job.run(context.signal));
+          const results = await Promise.allSettled(jobs);
+          if (results.some((result) => result.status === "rejected"))
+            throw new Error("Failed to prepare one or more VM snapshots.");
+        }),
       );
       await enqueueJobOnce(store, {
         queue: BOAT_SNAPSHOT_JOB,
