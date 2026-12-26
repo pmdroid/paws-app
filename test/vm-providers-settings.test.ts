@@ -15,11 +15,17 @@ import {
   type VmProviderCheckService,
   type VmPluginCatalogue,
 } from "../src/settings";
-import { createVmProviderChecks, exeDevKeyCheck } from "../src/vm-provider-checks";
+import { fakeVmProvider } from "./fake-vm-provider";
+import { createVmProviderChecks, vmPluginKeyChecks } from "../src/vm-provider-checks";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { boatVmSettings, exeDevVmSettings, hetznerVmSettings } from "../src/plugins";
+import {
+  createExeDevVmPlugin,
+  boatVmSettings,
+  exeDevVmSettings,
+  hetznerVmSettings,
+} from "../src/plugins";
 import {
   verifyVmWorkspaceAdmin,
   VmConfigurationRefused,
@@ -32,7 +38,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function instance(saved = "") {
+async function instance(saved = "", installed: Parameters<typeof vmPluginKeyChecks>[2] = []) {
   const { db, close } = await tempStore();
   const home = tempHome();
   const configPath = home;
@@ -47,10 +53,11 @@ async function instance(saved = "") {
   const vmChecks = createVmProviderChecks({
     db,
     home,
-    checks: { "exe-dev": exeDevKeyCheck(exe) },
+    checks: vmPluginKeyChecks(home, [createExeDevVmPlugin(exe, () => false)], installed),
     now: () => clock,
   });
   const checks: VmProviderCheckService = {
+    canCheck: vmChecks.canCheck,
     run: (name, signal) => vmChecks.runVmProviderCheck(name, signal),
     nextCheckAt: async () => 5_000_000,
   };
@@ -81,8 +88,21 @@ async function instance(saved = "") {
       ...(pluginCatalogue ? { pluginCatalogue } : {}),
     }))!;
   const keys = async (request: Request, role = "admin", pluginCatalogue?: VmPluginCatalogue) =>
-    (await handleRunnerVmKeysSettingsRequest(request, { ...common(role), pluginCatalogue }))!;
-  return { db, configPath, exe, audits, providers, keys, tick: (ms: number) => (clock += ms) };
+    (await handleRunnerVmKeysSettingsRequest(request, {
+      ...common(role),
+      store: db,
+      pluginCatalogue,
+    }))!;
+  return {
+    db,
+    configPath,
+    exe,
+    audits,
+    providers,
+    keys,
+    vmChecks,
+    tick: (ms: number) => (clock += ms),
+  };
 }
 
 const send = (method: string, path: string, body: unknown, withCsrf = true) =>
@@ -382,4 +402,58 @@ test("a declared credential can be saved, replaced and cleared after uninstall",
   expect((await keys(send("DELETE", "/runner-vm-keys?key=fixture", {}))).status).toBe(200);
   expect(readVmProviderToken(configPath, "fixture")).toBeNull();
   expect(await view(() => [])).toMatchObject({ plugins: [] });
+});
+
+test("an installed VM check runs after save, on schedule and on demand without exposing the key", async () => {
+  const { plugin } = fakeVmProvider();
+  const calls: string[] = [];
+  const checkKey = async (key: string, signal: AbortSignal) => {
+    calls.push(signal.aborted ? "aborted" : key);
+    if (calls.length === 3) throw new Error(key);
+    return {
+      state: calls.length === 1 ? ("working" as const) : ("rejected" as const),
+      message: key,
+    };
+  };
+  const { keys, providers, vmChecks, tick } = await instance("", [{ ...plugin, checkKey }]);
+  const catalogue = () => [
+    {
+      id: "fake",
+      label: "Fake",
+      canPlace: false,
+      credential: { key: "fake", label: "Fake key", help: "" },
+    },
+  ];
+  const view = (request: Request) => providers(request, "admin", undefined, catalogue);
+  await vmChecks.runVmProviderChecks();
+  expect(calls).toEqual([]);
+  const response = await keys(
+    send("PUT", "/runner-vm-keys", { fake: "synthetic" }),
+    "admin",
+    catalogue,
+  );
+  expect(await response.json()).toMatchObject({ check: { state: "working" } });
+  tick(1000);
+  await vmChecks.runVmProviderChecks();
+  const status = await (await view(new Request(base + "/vm-providers"))).json();
+  expect(status).toMatchObject({
+    plugins: [
+      {
+        id: "fake",
+        canCheck: true,
+        status: { check: { state: "rejected", lastWorkingAt: 1_000_000 } },
+      },
+    ],
+  });
+  expect(JSON.stringify(status)).not.toContain("synthetic");
+  tick(31_000);
+  const check = await (await view(send("POST", "/vm-providers/check", { key: "fake" }))).json();
+  expect(check).toMatchObject({ plugins: [{ status: { check: { state: "unreachable" } } }] });
+  expect(JSON.stringify(check)).not.toContain("synthetic");
+  expect(calls).toEqual(["synthetic", "synthetic", "synthetic"]);
+  expect((await view(send("POST", "/vm-providers/check", { key: "unknown" }))).status).toBe(400);
+  await keys(send("DELETE", "/runner-vm-keys?key=fake", {}), "admin", catalogue);
+  expect(await (await view(new Request(base + "/vm-providers"))).json()).toMatchObject({
+    plugins: [{ status: { set: false, check: null } }],
+  });
 });
