@@ -1338,6 +1338,8 @@ export function codexAccountTurn(home: string, executionId: string, recovery = f
   };
   if (recovery && present(root)) {
     check(root);
+    // Security: A detached service can outlive its worker and be invisible to a different UID.
+    if (present(join(root, ".helper-unit"))) throw invalid;
     if (present(turnDirectory)) check(turnDirectory);
   } else mkdirSync(root, { mode: 0o700 });
   const replaced = () =>

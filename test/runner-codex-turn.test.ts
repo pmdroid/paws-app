@@ -181,3 +181,9 @@ test("an interrupted in-memory Codex overlay prevents VM sleep until recovered",
   recovered.close();
   expect(runnerSignInsLeft(parent)).toEqual([]);
 });
+
+test("a resumed worker cannot reopen a turn still held by a helper unit", () => {
+  const { home, turn } = fixture();
+  writeFileSync(join(dirname(turn.directory), ".helper-unit"), "fixture");
+  expect(() => codexAccountTurn(home, execution, true)).toThrow("Cannot verify");
+});

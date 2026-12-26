@@ -12,6 +12,8 @@ import {
   realpathSync,
   statfsSync,
   writeSync,
+  writeFileSync,
+  unlinkSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,6 +69,10 @@ export function sandboxedLaunch(input: {
   const env: Record<string, string> = Object.fromEntries(
     Object.entries(input.env).filter(([key]) => key !== "DOCKER_HOST" && key !== "OPENCODE_DB"),
   );
+  // Security: The service manager launches the helper outside the wrapper's process group.
+  if (process.env.PAWS_RUNNER_EXECUTION_TAG)
+    env.PAWS_RUNNER_EXECUTION_TAG = process.env.PAWS_RUNNER_EXECUTION_TAG;
+  else delete env.PAWS_RUNNER_EXECUTION_TAG;
   const unit = `paws-helper-${randomUUID()}.service`;
   const properties = [
     "ProtectSystem=strict",
@@ -86,8 +92,6 @@ export function sandboxedLaunch(input: {
     const data = plainDirectory(input.openCodeHome, "");
     properties.push(`ReadWritePaths=${data}`);
     env.OPENCODE_DB = join(data, ".local/share/opencode/opencode.db");
-    if (process.env.PAWS_RUNNER_EXECUTION_TAG)
-      env.PAWS_RUNNER_EXECUTION_TAG = process.env.PAWS_RUNNER_EXECUTION_TAG;
   } else if (input.agent === "opencode") {
     const data = plainDirectory(scratch, "opencode");
     plainDirectory(input.home, ".config/opencode");
@@ -117,6 +121,7 @@ export function sandboxedLaunch(input: {
     const sessions = plainDirectory(input.home, session);
     properties.push(`BindPaths=${plainDirectory(scratch, "sessions")}:${sessions}`);
   }
+  let marker: string | undefined;
   if (input.codexTurnHome) {
     const data = plainDirectory(input.codexTurnHome, "");
     const root = dirname(data);
@@ -138,6 +143,8 @@ export function sandboxedLaunch(input: {
       if (info.uid !== process.getuid!() || (info.mode & 0o077) !== 0)
         throw new Error("Unsafe Codex turn directory");
     }
+    marker = join(root, ".helper-unit");
+    writeFileSync(marker, unit, { mode: 0o600, flag: "wx" });
     if (parent === "/dev/shm") properties.push("BindPaths=" + data);
     properties.push("ReadWritePaths=" + data);
   }
@@ -156,19 +163,27 @@ export function sandboxedLaunch(input: {
     env: launchEnv,
     async cleanup(control = controlUnit) {
       try {
-        if ((await control(["stop", unit])).code === 0) return true;
-        // Why: --collect can unload a completed service before stop reaches the user manager.
-        const remaining = await control([
-          "list-units",
-          "--all",
-          "--plain",
-          "--no-legend",
-          "--no-pager",
-          unit,
-        ]);
-        return remaining.code === 0 && remaining.output.trim() === "";
+        if ((await control(["stop", unit])).code !== 0) {
+          // Why: --collect can unload a completed service before stop reaches the user manager.
+          const remaining = await control([
+            "list-units",
+            "--all",
+            "--plain",
+            "--no-legend",
+            "--no-pager",
+            unit,
+          ]);
+          if (remaining.code !== 0 || remaining.output.trim() !== "") return false;
+        }
+        if (marker) unlinkSync(marker);
+        return true;
       } catch (error) {
-        journalCaught(error, "sandbox.cleanup.stop", null, "systemctl could not start");
+        journalCaught(
+          error,
+          "sandbox.cleanup.stop",
+          null,
+          "helper shutdown could not be confirmed",
+        );
         return false;
       }
     },

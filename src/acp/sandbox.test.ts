@@ -343,7 +343,7 @@ test("a sandboxed turn's ACP writes reach only files directly under its writable
   expect(existsSync(join(worktree, ".agents", "x.ts"))).toBe(false);
 });
 
-test("a Codex helper writes only its verified turn directory, never the account home", () => {
+test("a Codex helper writes only its verified turn directory, never the account home", async () => {
   const root = mkdtempSync(join(homedir(), ".paws-sandbox-"));
   roots.push(root);
   const home = join(root, "home");
@@ -373,7 +373,14 @@ test("a Codex helper writes only its verified turn directory, never the account 
       env: { CODEX_HOME: codexTurnHome },
       codexTurnHome,
     });
-  const args = launch(turn).args;
+  const helper = launch(turn);
+  const args = helper.args;
+  const marker = join(turnRoot, ".helper-unit");
+  expect(existsSync(marker)).toBe(true);
+  expect(await helper.cleanup(async () => ({ code: 1, output: "" }))).toBe(false);
+  expect(existsSync(marker)).toBe(true);
+  expect(await helper.cleanup(async () => ({ code: 0, output: "" }))).toBe(true);
+  expect(existsSync(marker)).toBe(false);
   if (Number(statfsSync(local).type) === 0x01021994)
     expect(launch(local).args).toContain("ReadWritePaths=" + local);
   else expect(() => launch(local)).toThrow();
@@ -457,3 +464,30 @@ test("a failed helper stop launch cannot confirm exit", async () => {
     }),
   ).toBe(false);
 });
+
+test.each(["claude", "codex", "opencode"] as const)(
+  "the supervisor can recover a detached %s helper",
+  (agent) => {
+    const root = mkdtempSync("/tmp/paws-helper-");
+    roots.push(root);
+    const previous = process.env.PAWS_RUNNER_EXECUTION_TAG;
+    try {
+      process.env.PAWS_RUNNER_EXECUTION_TAG = "synthetic-execution";
+      const launch = sandboxedLaunch({
+        agent,
+        command: "fixture",
+        args: [],
+        cwd: root,
+        home: root,
+        scratch: root,
+        env: { PAWS_RUNNER_EXECUTION_TAG: "wrong" },
+      });
+      expect(launch.args).toContain("--setenv=PAWS_RUNNER_EXECUTION_TAG");
+      expect(launch.args.join(" ")).not.toContain("synthetic-execution");
+      expect(launch.env.PAWS_RUNNER_EXECUTION_TAG === "synthetic-execution").toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.PAWS_RUNNER_EXECUTION_TAG;
+      else process.env.PAWS_RUNNER_EXECUTION_TAG = previous;
+    }
+  },
+);
