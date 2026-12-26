@@ -42,7 +42,7 @@ async function view({ store, secretsDir }: Options, workspaceId: string) {
   const saved = await store.run((q) => alertDestinationsSteps(q, workspaceId));
   const last = await store.run((q) => lastAlertDeliverySteps(q, workspaceId));
   // Security: The address stays out of every answer, because whoever has it can post to the channel.
-  return jsonResponse({ chat: chat && { service: chat.service, enabled: saved.chat }, last });
+  return jsonResponse({ chat: chat && { service: chat.service, enabled: saved.chat, last } });
 }
 
 async function sendTest(request: Request, options: Options, workspaceId: string) {

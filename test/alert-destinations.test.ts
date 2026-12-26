@@ -133,8 +133,7 @@ describeSharedPglite((db) => {
     await send();
     expect(receiver.sent).toEqual([]);
     expect((await call(db(), "GET")).body).toEqual({
-      chat: { service: "slack", enabled: false },
-      last: null,
+      chat: { service: "slack", enabled: false, last: null },
     });
   });
 
@@ -158,7 +157,11 @@ describeSharedPglite((db) => {
         },
       },
     ]);
-    expect((await call(db(), "GET")).body.last).toEqual({ status: "sent", error: null, at: NOW });
+    expect((await call(db(), "GET")).body.chat.last).toEqual({
+      status: "sent",
+      error: null,
+      at: NOW,
+    });
   });
 
   test("Discord and Teams get their own formats, and a Teams address keeps its query", async () => {
@@ -202,16 +205,16 @@ describeSharedPglite((db) => {
     receiver.status = 503;
     await raise(db(), [50]);
     await send();
-    expect((await call(db(), "GET")).body.last.status).toBe("retrying");
+    expect((await call(db(), "GET")).body.chat.last.status).toBe("retrying");
     receiver.status = 200;
     await send();
-    expect((await call(db(), "GET")).body.last.status).toBe("sent");
+    expect((await call(db(), "GET")).body.chat.last.status).toBe("sent");
     receiver.sent = [];
     receiver.status = 404;
     await raise(db(), [50, 80]);
     await send(30);
     expect(receiver.sent).toHaveLength(25);
-    expect((await call(db(), "GET")).body.last).toMatchObject({
+    expect((await call(db(), "GET")).body.chat.last).toMatchObject({
       status: "failed",
       error: "The chat service refused the message with status 404.",
     });
@@ -228,7 +231,7 @@ describeSharedPglite((db) => {
     await call(db(), "PUT", { chat: { service: "slack", enabled: false } });
     await send();
     expect(receiver.sent).toEqual([]);
-    expect((await call(db(), "GET")).body.last.status).toBe("skipped");
+    expect((await call(db(), "GET")).body.chat.last.status).toBe("skipped");
     expect((await call(db(), "PUT", { chat: null })).body.chat).toBeNull();
     expect((await call(db(), "POST")).status).toBe(409);
   });
@@ -251,7 +254,7 @@ describeSharedPglite((db) => {
     await raise(db(), [50]);
     await send();
     const other = { principal: { role: "admin", userId: null, workspaceId: "workspace-other" } };
-    expect((await call(db(), "GET", undefined, other)).body).toEqual({ chat: null, last: null });
+    expect((await call(db(), "GET", undefined, other)).body).toEqual({ chat: null });
     expect((await call(db(), "POST", undefined, other)).status).toBe(409);
   });
 

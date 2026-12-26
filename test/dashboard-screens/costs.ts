@@ -151,11 +151,14 @@ const api = {
   [unusedRunnerTime]: unused,
   "/api/settings/cost-budget": { monthlyUsd: 500 },
   "/api/settings/alert-destinations": {
-    chat: { service: "slack", enabled: true },
-    last: {
-      status: "failed",
-      error: "The chat service refused the message with status 404.",
-      at: TODAY,
+    chat: {
+      service: "slack",
+      enabled: true,
+      last: {
+        status: "failed",
+        error: "The chat service refused the message with status 404.",
+        at: TODAY,
+      },
     },
   },
 };

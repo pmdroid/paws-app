@@ -267,14 +267,12 @@ function MonthlyBudget() {
 
 const chatServices = { slack: "Slack", discord: "Discord", teams: "Microsoft Teams" };
 type ChatService = keyof typeof chatServices;
-type Destinations = {
-  chat: { service: ChatService; enabled: boolean } | null;
-  last: { status: string; error: string | null; at: number } | null;
-};
+type LastAlert = { status: string; error: string | null; at: number } | null;
+type Destinations = { chat: { service: ChatService; enabled: boolean; last: LastAlert } | null };
 const loadDestinations = (signal: AbortSignal) => request<Destinations>(DESTINATIONS, { signal });
 
 function ChatAlertsForm({ initial }: { initial: Destinations }) {
-  const [{ chat, last }, setSaved] = useState(initial);
+  const [{ chat }, setSaved] = useState(initial);
   const [service, setService] = useState<ChatService>(chat?.service ?? "slack");
   const [enabled, setEnabled] = useState(chat?.enabled ?? false);
   const [url, setUrl] = useState("");
@@ -370,9 +368,10 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
         </div>
       </fieldset>
       <Feedback message={message} />
-      {last && (
+      {chat?.last && (
         <p className="ds-hint">
-          Last alert ({new Date(last.at).toISOString().slice(0, 10)}): {last.status}. {last.error}
+          Last alert ({new Date(chat.last.at).toISOString().slice(0, 10)}): {chat.last.status}.{" "}
+          {chat.last.error}
         </p>
       )}
     </form>

@@ -338,7 +338,7 @@ async function openSettings(window: Window) {
 
 test("Send test is only offered for the saved chat address, which the page never shows", async () => {
   const writes: unknown[] = [];
-  const saved = { chat: { service: "slack", enabled: true }, last: null };
+  const saved = { chat: { service: "slack", enabled: true, last: null } };
   await withCostsPage(
     true,
     async (url, init) => {
