@@ -6,10 +6,8 @@ import { createFakeGitReader } from "../src/closeout-spec";
 import { emptyConfigFile, loadDeploymentDefaults, useSettingsStore } from "../src/config";
 import { saveSecret, useDatabaseSecrets } from "../src/credentials";
 import {
-  appEventsFact,
   doctorChecks,
   formatDoctor,
-  GITHUB_APP_EVENTS,
   realProbe,
   withSourceChecks,
   type DoctorProbe,
@@ -520,52 +518,22 @@ test("missing App credentials are one actionable line that names the GitHub App 
   expect(text).not.toContain("login github");
 });
 
-test("a missing installation or push access fails with the App fix", () => {
-  const notInstalled = probe(true);
-  notInstalled.facts = {
-    ...notInstalled.facts,
-    githubDoctor: {
-      ...githubReady(),
-      installation: { ok: false, detail: "the GitHub App is not installed on pmdroid/paws-demo" },
-      push: { ok: false, detail: "GitHub App installation was not checked" },
-    },
+test("Doctor shows the code host's own rows, and none reads as not connected", () => {
+  const ready = probe(true);
+  const broken = { name: "github-app-push", ok: false, detail: "no push access", fix: "Allow it." };
+  ready.facts = { ...ready.facts, codeHost: [broken] };
+  expect(doctorChecks(ready)).toContainEqual(broken);
+
+  ready.facts = {
+    ...ready.facts,
+    codeHost: null,
+    githubDoctor: { appId: null, privateKeyPath: null },
   };
-  const installation = doctorChecks(notInstalled).find(
-    (item) => item.name === "github-app-installation",
-  );
-  expect(installation?.ok).toBe(false);
-  expect(installation?.fix).toContain("Workspace > Integrations");
-
-  const readOnly = probe(true);
-  readOnly.facts = {
-    ...readOnly.facts,
-    githubDoctor: {
-      ...githubReady(),
-      push: { ok: false, detail: "no push access to pmdroid/paws-demo" },
-    },
-  };
-  const push = doctorChecks(readOnly).find((item) => item.name === "github-app-push");
-  expect(push?.ok).toBe(false);
-  expect(push?.fix).toContain("Contents, Pull requests and Issues write");
-});
-
-test("a GitHub App without the comment and review events is reported", () => {
-  const facts = appEventsFact(200, {
-    events: ["check_run", "check_suite", "status", "pull_request", "merge_group", "push"],
-  });
-  expect(facts).toEqual({
-    ok: false,
-    detail:
-      "not subscribed to pull_request_review, pull_request_review_comment, issue_comment, release",
-  });
-  expect(appEventsFact(200, { events: [...GITHUB_APP_EVENTS] }).ok).toBe(true);
-  expect(appEventsFact(401, {}).ok).toBe(false);
-
-  const missing = probe(true);
-  missing.facts = { ...missing.facts, githubDoctor: { ...githubReady(), events: facts } };
-  const events = doctorChecks(missing).find((item) => item.name === "github-app-events");
-  expect(events?.ok).toBe(false);
-  expect(events?.fix).toContain("Pull request review comment, Issue comment");
+  const checks = doctorChecks(ready);
+  expect(checks.every((item) => item.ok)).toBe(true);
+  expect(checks.filter((item) => item.name.startsWith("github"))).toEqual([
+    { name: "github", ok: true, note: true, detail: "not connected" },
+  ]);
 });
 
 test("doctor notes when deploy lag can't be checked", () => {
@@ -672,19 +640,22 @@ function probe(
 function githubReady(): GitHubDoctorFacts {
   return {
     appId: "99",
-    installationId: "22",
     privateKeyPath: "/tmp/paws-home/.paws/secrets/github-app.pem",
-    installation: { ok: true, detail: "installation 22 on pmdroid/paws-demo" },
-    push: { ok: true, detail: "push access to pmdroid/paws-demo" },
-    rate: { ok: true, detail: "4800 remaining" },
-    events: { ok: true, detail: "subscribed to 8 events Paws uses" },
   };
 }
+
+const HOST_ROWS = [
+  { name: "github-app-installation", ok: true, detail: "installation 22 on pmdroid/paws-demo" },
+  { name: "github-app-push", ok: true, detail: "push access to pmdroid/paws-demo" },
+  { name: "github-rate", ok: true, detail: "4800 remaining" },
+  { name: "github-app-events", ok: true, detail: "subscribed to 10 events Paws uses" },
+];
 
 function greenFacts(): ProbeFacts {
   return {
     configError: null,
     githubDoctor: githubReady(),
+    codeHost: HOST_ROWS,
     webhooks: false,
     workspace: "Paws Demo",
     publicUrl: null,
@@ -702,13 +673,9 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
     configError: null,
     githubDoctor: {
       appId: null,
-      installationId: null,
       privateKeyPath: "/tmp/missing.pem",
-      installation: { ok: false, detail: "GitHub App credentials are missing" },
-      push: { ok: false, detail: "GitHub App installation was not checked" },
-      rate: { ok: false, detail: "rate limit was not read" },
-      events: { ok: false, detail: "GitHub App events were not read" },
     },
+    codeHost: [],
     webhooks: false,
     publicUrl: null,
     repos: [],
@@ -760,16 +727,4 @@ test("doctor reports the Linear client from the same source Paws resolves", asyn
     await close();
     rmSync(home, { recursive: true, force: true });
   }
-});
-
-test("missing optional Issues events are visible without blocking other work", () => {
-  const site = probe(true);
-  const detail = "GitHub Issues intake needs Issues events";
-  site.facts = { ...site.facts, githubDoctor: { ...githubReady(), issues: { ok: false, detail } } };
-  expect(doctorChecks(site).find((row) => row.name === "github-issues")).toEqual({
-    name: "github-issues",
-    ok: true,
-    note: true,
-    detail,
-  });
 });

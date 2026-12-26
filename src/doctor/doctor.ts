@@ -14,7 +14,13 @@ import {
 } from "../config";
 import type { Db } from "../db";
 import { doctorAgentProfiles, type DoctorAgentConfig } from "./agents";
-import { linearConnected, realProbeFacts, type GitHubDoctorFacts, type ProbeFacts } from "./probe";
+import {
+  linearConnected,
+  realProbeFacts,
+  type CodeHostHealth,
+  type GitHubDoctorFacts,
+  type ProbeFacts,
+} from "./probe";
 
 export type DoctorCheck = {
   name: string;
@@ -55,17 +61,10 @@ const FIX = {
   publicUrl: "Set PAWS_PUBLIC_URL to the public https origin.",
   githubApp:
     "Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH (mode 0600), or save the GitHub App in Workspace > Integrations (docs/github-app.md).",
-  githubInstallation:
-    "Install the GitHub App on the repository and connect it in Workspace > Integrations (docs/github-app.md).",
-  githubPush:
-    "Give the GitHub App Contents, Pull requests and Issues write permission and accept the new permissions on the installation (docs/github-app.md).",
-  githubRate: "Wait for the GitHub rate limit to recover.",
   tailscaleAuthKey:
     "Create a reusable, pre-authorized Tailscale auth key tagged tag:paws-runner and save it on Workspace › Runner VMs (docs/create-vm.md).",
   githubWebhook:
     "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
-  githubEvents:
-    "In the GitHub App settings, under Permissions & events, subscribe to Check run, Check suite, Status, Pull request, Pull request review, Pull request review comment, Issue comment, Merge group, Push and Release, then accept the change on the installation (docs/github-app.md).",
 } as const;
 
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
@@ -102,7 +101,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       checks.push(check("config", false, facts.configError, FIX.config));
     if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
   }
-  checks.push(...githubAppChecks(probe, facts.githubDoctor));
+  checks.push(...codeHostRows(probe, facts));
   checks.push(
     ...agentChecks(facts, context),
     closeoutCheck(facts),
@@ -193,13 +192,18 @@ export function formatDoctor(checks: readonly DoctorCheck[]): string {
   return lines.join("\n");
 }
 
-export async function realProbe(env: EnvSource, store: Db, git?: GitReader): Promise<DoctorProbe> {
+export async function realProbe(
+  env: EnvSource,
+  store: Db,
+  git?: GitReader,
+  codeHost?: CodeHostHealth,
+): Promise<DoctorProbe> {
   const secretsDir = pawsPaths(loadEnv(env).home).secretsDir;
   const stored = storedSecrets()?.map((row) => resolve(secretsDir, row.name)) ?? null;
   const secrets = { ...checkSecrets(secretsDir), stored, files: secretFilesOnDisk(secretsDir) };
   let facts: ProbeFacts;
   try {
-    facts = { ...(await realProbeFacts(env, store, git)), secrets };
+    facts = { ...(await realProbeFacts(env, store, git, codeHost)), secrets };
   } catch (error) {
     if (secrets.failed.length === 0) throw error;
     throw new Error(formatDoctor([secretsCheck(secrets)]), { cause: error });
@@ -239,22 +243,10 @@ export async function realProbe(env: EnvSource, store: Db, git?: GitReader): Pro
   };
 }
 
-function githubAppChecks(probe: DoctorProbe, github: GitHubDoctorFacts): DoctorCheck[] {
-  const credentials = githubAppCheck(probe, github);
-  if (!credentials.ok) return [credentials];
-  return [
-    credentials,
-    check(
-      "github-app-installation",
-      github.installation.ok,
-      github.installation.detail,
-      FIX.githubInstallation,
-    ),
-    check("github-app-push", github.push.ok, github.push.detail, FIX.githubPush),
-    check("github-rate", github.rate.ok, github.rate.detail, FIX.githubRate),
-    check("github-app-events", github.events.ok, github.events.detail, FIX.githubEvents),
-    ...(github.issues ? [note("github-issues", github.issues.detail)] : []),
-  ];
+function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorCheck[] {
+  if (facts.codeHost === null) return [note("github", "not connected")];
+  const credentials = githubAppCheck(probe, facts.githubDoctor);
+  return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];
 }
 
 function linearClientCheck(client: NonNullable<ProbeFacts["linearClient"]>): DoctorCheck {

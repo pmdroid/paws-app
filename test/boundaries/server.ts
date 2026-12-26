@@ -11,6 +11,7 @@ export default [
   "runner-protocol",
   "evidence",
   "config",
+  "plugins",
   "linear",
   "github",
   "dashboard",

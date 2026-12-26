@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { authProvider, runnerRepositoryAccess } from "../src/index";
-import { createGitHubInstallationCheck, type ActiveGitHubApp } from "../src/auth";
-import { loadRuntime } from "../src/config";
+import type { ActiveGitHubApp } from "../src/auth";
+import { createGitHubAccess, createGitHubInstallationCheck } from "./github-host";
 
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
   .privateKey.export({ type: "pkcs8", format: "pem" })
@@ -61,12 +60,10 @@ for (const operation of ["token", "botIdentity", "runner", "installation"] as co
     }) as typeof fetch;
     globalThis.fetch = http;
     try {
-      const runtime = loadRuntime({ PAWS_HOME: "/tmp/synthetic-paws-unused", GITHUB_AUTH: "app" });
-      const provider = authProvider(runtime, repository, "write", resolve)!;
-      const runner = runnerRepositoryAccess(runtime, resolve)!;
+      const access = createGitHubAccess(resolve);
+      const provider = access.provider(repository);
+      const runner = access.runners;
       const check = createGitHubInstallationCheck({
-        home: "/tmp/synthetic-paws-unused",
-        env: {},
         resolve,
         fetch: http,
       });

@@ -4,11 +4,16 @@ import { pawsPaths, saveGitHubWebhookSecrets } from "../../src/config";
 import { sealSecret, useDatabaseSecrets } from "../../src/credentials";
 import { readSecretSteps, secretVersionsSteps, writeSecretSteps } from "../../src/db";
 import { startServer } from "../../src/server";
+import { gitHubHost } from "../github-host";
 import { tempHome } from "../helpers";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/github/webhook.ts", "src/server/webhook-secret-refresh.ts"],
+  covers: [
+    "src/code-host/github-webhook.ts",
+    "src/server/code-host-webhook.ts",
+    "src/server/webhook-secret-refresh.ts",
+  ],
   summary: "GitHub accepts a pending secret saved by another instance after one on-demand refresh.",
   agent: () => [],
   async run(proof) {
@@ -38,13 +43,15 @@ export default {
     const server = startServer({
       port: 0,
       webhooks: false,
-      statusEnv: { PAWS_HOME: home },
-      githubWebhook: {
-        async accept(delivery) {
-          accepted.push(delivery.deliveryId);
-          bodies.push(delivery.body);
+      codeHost: gitHubHost(
+        { store: db, home },
+        {
+          async accept(delivery) {
+            accepted.push(delivery.deliveryId);
+            bodies.push(delivery.body);
+          },
         },
-      },
+      ),
     });
     const send = async (deliveryId: string, signature?: string) =>
       (
