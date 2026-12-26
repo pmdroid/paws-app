@@ -26,13 +26,15 @@ const readBody = createBodyReader({ slots: 16 });
 export function createLinearWebhookRoute(options: LinearWebhookRouteOptions) {
   const now = options.now ?? Date.now;
   return async function route(request: Request): Promise<Response> {
+    const signature = request.headers.get("linear-signature");
+    const deliveryId = request.headers.get("linear-delivery");
+    // Security: Anyone can reach this address, so a delivery without a well-formed signature is refused before its body is read.
+    if (!signature || !/^[0-9a-f]{64}$/i.test(signature) || !deliveryId)
+      return new Response(null, { status: 401 });
     const read = await readBody(request, MAX_BODY_BYTES);
     if (read instanceof Response) return read;
     const bytes: Uint8Array<ArrayBuffer> = new Uint8Array(read);
     const receivedAt = now();
-    const signature = request.headers.get("linear-signature");
-    const deliveryId = request.headers.get("linear-delivery");
-    if (!signature || !deliveryId) return new Response(null, { status: 401 });
     const secrets = await options.webhookSecrets();
     if (
       !secrets.some(

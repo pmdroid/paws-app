@@ -47,7 +47,7 @@ import {
   type IssueVmDrivers,
 } from "../../src/issue-vm";
 import { createLiveStatusProvider, parseIssueDetailResponse } from "../../src/dashboard";
-import { createInboxStore, createLinearIntake } from "../../src/linear";
+import { createInboxStore } from "../../src/linear";
 import { attachOrchestrator, reportIssueVmPhaseSteps } from "../../src/loop";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerHealth } from "../../src/runner-health";
@@ -212,13 +212,6 @@ export default {
     const orchestrator = attach(jobs);
     const otherOrchestrator = attach(otherJobs);
     const inbox = createInboxStore(store);
-    const intake = createLinearIntake({
-      store: inbox,
-      tracker: proof.linear,
-      now,
-      signal: new AbortController().signal,
-      followUp: (event) => orchestrator.onLinearEvent(event),
-    });
     const delegate = async (sessionId: string, creatorId: string, issueId: string) => {
       await recordLinearInstallation(store, {
         organizationId: "org",
@@ -241,8 +234,8 @@ export default {
         updatedAtMs: now(),
         payload: JSON.stringify({ organizationId: "org", agentSession: { creatorId } }),
       });
-      intake.queue.wake();
-      await intake.queue.idle();
+      for (const event of await inbox.listUnhandled())
+        if (await orchestrator.onLinearEvent(event)) await inbox.markHandled(event.dedupeKey);
     };
     const bind = async (itemId: string) => {
       await queue(itemId);
@@ -1037,8 +1030,6 @@ export default {
         boundVm,
       );
     } finally {
-      await intake.queue.stop();
-      await intake.onEvent.close();
       await Promise.all([orchestrator.shutdown(), otherOrchestrator.shutdown()]);
       await outbox.idle();
       await layout.cleanup();

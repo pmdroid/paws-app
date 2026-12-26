@@ -1,3 +1,4 @@
+import { pastAgentName } from "./agents";
 import { ArrowUp, ChevronDown, SlidersHorizontal, LoaderCircle } from "lucide-react";
 import { issueIcon } from "./issue-icons";
 import type {
@@ -93,7 +94,9 @@ function entryHtml(
     ? ""
     : `<time datetime="${esc(entry.at)}" title="${esc(entry.at)}">${esc(clock24(entry.at))}</time>`;
   const title = esc(
-    entry.kind === "thought" && input.run?.agent ? input.run.agent : (kind.title ?? summary),
+    entry.kind === "thought" && input.run?.agent
+      ? pastAgentName(input.run.agent)
+      : (kind.title ?? summary),
   );
   const formatted = esc(summary).replace(/`([^`\n]+)`/g, "<code>$1</code>");
   const paragraph = kind.title && summary ? `<p class="issue-feed-text">${formatted}</p>` : "";
@@ -230,7 +233,7 @@ export function transcriptPreview(input: TranscriptPreviewInput): string {
     : "";
   const working =
     input.working && run && !input.questions
-      ? `<div class="issue-chat-working" role="status">${issueIcon(LoaderCircle)}${esc(run.agent)} is working…</div>`
+      ? `<div class="issue-chat-working" role="status">${issueIcon(LoaderCircle)}${esc(pastAgentName(run.agent))} is working…</div>`
       : "";
   const rows = entries.map((row) => renderChatEntry(row, input));
   const { setupAt, setup = "" } = input;

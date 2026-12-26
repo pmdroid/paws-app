@@ -5,7 +5,7 @@ import {
   createCloseoutGate,
   type CloseoutGate,
   type CloseoutGateOptions,
-  type CodexReviewer,
+  type Reviewer,
 } from "../../src/closeout";
 import { useGitReader } from "../../src/closeout-spec";
 import assert from "node:assert/strict";
@@ -581,7 +581,7 @@ export type Proof = {
   restoreCandidateCommits?: boolean;
   files?: Record<string, string>;
   evidenceUploads?: NonNullable<OrchestratorOptions["files"]>;
-  reviewer?: CodexReviewer;
+  reviewer?: Reviewer;
   verifyStages?: OrchestratorOptions["verifyStages"];
   clock?: Clock;
   ciReadDebounceMs?: OrchestratorOptions["ciReadDebounceMs"];

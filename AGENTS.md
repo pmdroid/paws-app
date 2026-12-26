@@ -36,114 +36,114 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 
 ## Layout
 
-| Path                                                     | Owns                                                                  |
-| -------------------------------------------------------- | --------------------------------------------------------------------- |
-| `src/index.ts`                                           | Process composition, startup and shutdown                             |
-| `packages/plugin-github`                                 | GitHub App API, repository access, pull requests, checks and merging  |
-| `src/onboarding-start.ts`, `src/onboarding-readiness.ts` | Onboarding startup and readiness wiring                               |
-| `src/account-management`                                 | Dashboard agent accounts, runner bindings and eligibility preview     |
-| `src/acp`                                                | ACP agents, permissions, worktrees, checkpoints and tool servers      |
-| `src/alerts`                                             | Health alerts read from metrics, jobs, outbox and Closeout            |
-| `src/agent-catalog`                                      | Agent and model catalog and registry                                  |
-| `src/agent-sessions`                                     | Stored agent session snapshots and their object storage               |
-| `src/auth`                                               | GitHub App credentials and hosted workspace authentication            |
-| `src/closeout`                                           | Verification gate, reports and independent review                     |
-| `src/closeout-spec`                                      | Closeout policy schema, sessions, retries and evidence approval       |
-| `src/code-host`                                          | The one active code host and the parts that it may lack               |
-| `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
-| `src/core`                                               | Domain types, states, pure transition() and execution policies        |
-| `src/costs`                                              | Workspace cost totals and member visibility                           |
-| `src/credentials`                                        | Secret file access and credential refresh                             |
-| `src/dashboard`                                          | Dashboard client, server contract and build                           |
-| `src/dashboard-links`                                    | Canonical dashboard paths and links                                   |
-| `src/db`                                                 | Postgres schema, migrations, domain rows, jobs, outbox and writes     |
-| `src/decisions`                                          | Workspace decisions and repository access choices                     |
-| `src/deployment`                                         | Deployment configuration, TLS certificates and renewal                |
-| `src/doctor`                                             | Prerequisite checks for the dashboard and external access probes      |
-| `src/evidence`                                           | Evidence storage, media, review marks and HTTP routes                 |
-| `src/execution-controls`                                 | Pause, resume, stop and take-over controls                            |
-| `src/finding-issues`                                     | Linear issues filed from pre-existing review findings                 |
-| `src/follow-ups`                                         | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
-| `src/git`                                                | Git commands, credentials, temporary repositories and push transport  |
-| `src/git-proxy`                                          | Clones and fetches of runners, streamed from the repository host      |
-| `src/helper-models`                                      | Workspace helper key, model calls and monthly token budget            |
-| `src/host`                                               | Sleep, wake and process supervision                                   |
-| `src/host-operation`                                     | Tracking which host operation runs, for the event-loop lag watchdog   |
-| `src/infra-costs`                                        | Runner prices and the daily runner and issue VM cost ledger           |
-| `src/cost-export`                                        | Daily Parquet cost exports, S3 settings and run history               |
-| `src/install`                                            | Agent adapter installation, login and usage probes                    |
-| `src/installer`                                          | `paws install secrets`: env file reading and the secrets step         |
-| `src/intake`                                             | Delegation intake, dependencies, ordering and repository readiness    |
-| `src/issue-intake`                                       | Issue provider intake: verified events, dedup, order and authorising  |
-| `src/issue-sources`                                      | Source plugin installs: connect flow, settings, state, identities     |
-| `src/item-phase`                                         | Current item phase: selection, timing, redaction and text             |
-| `src/issue-vm`                                           | Issue VMs: records, budget and admission                              |
-| `src/journal`                                            | Durable journal lines for process and workflow events                 |
-| `src/linear`                                             | Tracker adapter, webhooks, polling, sessions and workspace access     |
-| `src/local-repositories`                                 | Checks of Git folders on this computer, and Paws' safe copies of them |
-| `src/loop`                                               | Agent turns, `restart()` and `ask()`, Closeout, publication, recovery |
-| `src/live-preview`                                       | Runner live preview: start, owner check, Tailscale service and stop   |
-| `src/metrics`                                            | Metrics recorder, per-minute rollups, flush job and series reads      |
-| `src/merge`                                              | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
-| `src/onboarding`                                         | Onboarding routes and reconnection                                    |
-| `src/probe-collector`                                    | Helper rule suggestions and code task creation                        |
-| `src/plugin-packages`                                    | Plugin package format: build, check and load a package from outside   |
-| `src/process`                                            | Owned child processes and process anchors                             |
-| `src/project-context`                                    | Secret-free text for prompts and notes                                |
-| `src/provisioning`                                       | Remote VM bootstrap, releases, mise and Tailscale setup               |
-| `src/public-address`                                     | Check that an address is on the public internet                       |
-| `src/questions`                                          | Elicitations, answer authorization, lifecycle and visual review       |
-| `src/rulecheck-shadow`                                   | Rulecheck CI and Closeout receipt comparison, shadow only             |
-| `src/run-files`                                          | Encrypted, chunked run files: transcripts and session snapshots       |
-| `src/repository-config`                                  | Repository configuration, including VM resources and packages         |
-| `src/repository-summaries`                               | Repository descriptions from GitHub and the workspace helper model    |
-| `src/runner-answers`                                     | Runner answer storage and delivery                                    |
-| `src/runner-artifacts`                                   | Runner artifact storage                                               |
-| `src/runner-backend`                                     | Remote execution backend, helper turns and failover                   |
-| `src/runner-bundles`                                     | Encrypted bundles of a runner's commits, their checks and publication |
-| `src/runner-cli`                                         | Runner command line entry point and daemon startup                    |
-| `src/runner-control`                                     | Runner control HTTP routes and enrollment                             |
-| `src/runner-coordinator`                                 | Runner authority initialization and service composition               |
-| `src/runner-daemon`                                      | Runner connection, durable state and work dispatch                    |
-| `src/runner-execution`                                   | Execution broker, jobs, processes, skills, spool and supervisor       |
-| `src/runner-health`                                      | Runner health commands and observations                               |
-| `src/runner-health-runtime`                              | Runtime health probes on the runner                                   |
-| `src/runner-helpers`                                     | Runner helper commands and their lifecycle                            |
-| `src/runner-identity`                                    | Runner certificates, identity authority and listener                  |
-| `src/runner-inputs`                                      | Runner input storage                                                  |
-| `src/runner-journal`                                     | Runner journal storage and delivery                                   |
-| `src/runner-mise`                                        | Runner tool installation and mise locking                             |
-| `src/runner-models`                                      | Runner model discovery and commands                                   |
-| `src/runner-placement`                                   | Runner eligibility, quotas and placement                              |
-| `src/runner-protocol`                                    | Shared runner command, event and transport contracts                  |
-| `src/runner-repositories`                                | Repository checkout and preparation on the runner                     |
-| `src/runner-repository-access`                           | Runner repository credential access                                   |
-| `src/runner-repository-commands`                         | Runner repository commands: storage, delivery, grant and result       |
-| `src/runner-results`                                     | Runner command results and lifecycle                                  |
-| `src/runner-runtime`                                     | Runner agent and runtime installation                                 |
-| `src/runner-transcript-config`                           | Runner transcript configuration                                       |
-| `src/runner-transcripts`                                 | Transcript persistence, object storage and HTTP access                |
-| `src/runner-work`                                        | Runner work command coordination and HTTP routes                      |
-| `src/runner-worker`                                      | Agent turn execution and conversation compaction                      |
-| `src/runtimes`                                           | Runtime definitions and parsing                                       |
-| `src/scheduler`                                          | Job scheduling and admission                                          |
-| `src/server`                                             | HTTP server, route composition and GitHub connection flows            |
-| `src/session-mirror`                                     | Source plugin session mirror: event delivery and acts sent back       |
-| `src/settings`                                           | Settings API for agents, merge policy, hooks and skills               |
-| `src/shared-storage`                                     | Shared storage mode: database, envelope key and bucket checks         |
-| `src/skills`                                             | Skill discovery, sources, bundles, hooks and updates                  |
-| `src/source-wiring`                                      | Issue source wiring: session mirror, intake, installs, Linear paths   |
-| `src/storage-cleanup`                                    | Startup sweep of old temporary files; the runner's legacy cleaner     |
-| `src/storage-backfill`                                   | Copying a host's Linear files into shared storage                     |
-| `src/storage-usage`                                      | Disk use per category under the Paws home, and stored snapshots       |
-| `src/telemetry`                                          | OTLP export: settings, header secret and export status                |
-| `src/vm-hosts`                                           | VM hosts: issue VM size and slots per machine                         |
-| `src/vm-provider-checks`                                 | VM provider key checks: when they run and the latest result kept      |
-| `src/webhook-body`                                       | Bounded webhook request bodies and raw signature checks               |
-| `src/workspace`                                          | Workspace membership, integrations, assignments and policies          |
-| `src/work-files`                                         | Files of work with no issue: attached inputs, agent outputs, routes   |
-| `src/work-start`                                         | Saving and starting work that needs no issue: approval and repository |
-| `src/worktree-checkout`                                  | Worktree checkout and folder exclusion policies                       |
+| Path                             | Owns                                                                  |
+| -------------------------------- | --------------------------------------------------------------------- |
+| `src/index.ts`                   | Process composition, startup and shutdown                             |
+| `packages/plugin-github`         | GitHub App API, repository access, pull requests, checks and merging  |
+| `src/onboarding-start.ts`        | Onboarding startup                                                    |
+| `src/account-management`         | Dashboard agent accounts, runner bindings and eligibility preview     |
+| `src/acp`                        | ACP agents, permissions, worktrees, checkpoints and tool servers      |
+| `src/alerts`                     | Health alerts read from metrics, jobs, outbox and Closeout            |
+| `src/agent-catalog`              | Agent and model catalog and registry                                  |
+| `src/agent-sessions`             | Stored agent session snapshots and their object storage               |
+| `src/auth`                       | GitHub App credentials and hosted workspace authentication            |
+| `src/closeout`                   | Verification gate, reports and independent review                     |
+| `src/closeout-spec`              | Closeout policy schema, sessions, retries and evidence approval       |
+| `src/code-host`                  | The one active code host and the parts that it may lack               |
+| `src/config`                     | Home paths, environment, saved settings, agent and merge settings     |
+| `src/core`                       | Domain types, states, pure transition() and execution policies        |
+| `src/costs`                      | Workspace cost totals and member visibility                           |
+| `src/credentials`                | Secret file access and credential refresh                             |
+| `src/dashboard`                  | Dashboard client, server contract and build                           |
+| `src/dashboard-links`            | Canonical dashboard paths and links                                   |
+| `src/db`                         | Postgres schema, migrations, domain rows, jobs, outbox and writes     |
+| `src/decisions`                  | Workspace decisions and repository access choices                     |
+| `src/deployment`                 | Deployment configuration, TLS certificates and renewal                |
+| `src/doctor`                     | Prerequisite checks for the dashboard and external access probes      |
+| `src/evidence`                   | Evidence storage, media, review marks and HTTP routes                 |
+| `src/execution-controls`         | Pause, resume, stop and take-over controls                            |
+| `src/finding-issues`             | Linear issues filed from pre-existing review findings                 |
+| `src/follow-ups`                 | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
+| `src/git`                        | Git commands, credentials, temporary repositories and push transport  |
+| `src/git-proxy`                  | Clones and fetches of runners, streamed from the repository host      |
+| `src/helper-models`              | Workspace helper key, model calls and monthly token budget            |
+| `src/host`                       | Sleep, wake and process supervision                                   |
+| `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
+| `src/infra-costs`                | Runner prices and the daily runner and issue VM cost ledger           |
+| `src/cost-export`                | Daily Parquet cost exports, S3 settings and run history               |
+| `src/install`                    | Agent adapter installation, login and usage probes                    |
+| `src/installer`                  | `paws install secrets`: env file reading and the secrets step         |
+| `src/intake`                     | Delegation intake, dependencies, ordering and repository readiness    |
+| `src/issue-intake`               | Issue provider intake: verified events, dedup, order and authorising  |
+| `src/issue-sources`              | Source plugin installs: connect flow, settings, state, identities     |
+| `src/item-phase`                 | Current item phase: selection, timing, redaction and text             |
+| `src/issue-vm`                   | Issue VMs: records, budget and admission                              |
+| `src/journal`                    | Durable journal lines for process and workflow events                 |
+| `src/linear`                     | Tracker adapter, webhooks, polling, sessions and workspace access     |
+| `src/local-repositories`         | Checks of Git folders on this computer, and Paws' safe copies of them |
+| `src/loop`                       | Agent turns, `restart()` and `ask()`, Closeout, publication, recovery |
+| `src/live-preview`               | Runner live preview: start, owner check, Tailscale service and stop   |
+| `src/metrics`                    | Metrics recorder, per-minute rollups, flush job and series reads      |
+| `src/merge`                      | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
+| `src/onboarding`                 | Onboarding routes and reconnection                                    |
+| `src/probe-collector`            | Helper rule suggestions and code task creation                        |
+| `src/plugin-packages`            | Plugin package format: build, check and load a package from outside   |
+| `src/process`                    | Owned child processes and process anchors                             |
+| `src/project-context`            | Secret-free text for prompts and notes                                |
+| `src/provisioning`               | Remote VM bootstrap, releases, mise and Tailscale setup               |
+| `src/public-address`             | Check that an address is on the public internet                       |
+| `src/questions`                  | Elicitations, answer authorization, lifecycle and visual review       |
+| `src/rulecheck-shadow`           | Rulecheck CI and Closeout receipt comparison, shadow only             |
+| `src/run-files`                  | Encrypted, chunked run files: transcripts and session snapshots       |
+| `src/repository-config`          | Repository configuration, including VM resources and packages         |
+| `src/repository-summaries`       | Repository descriptions from GitHub and the workspace helper model    |
+| `src/runner-answers`             | Runner answer storage and delivery                                    |
+| `src/runner-artifacts`           | Runner artifact storage                                               |
+| `src/runner-backend`             | Remote execution backend, helper turns and failover                   |
+| `src/runner-bundles`             | Encrypted bundles of a runner's commits, their checks and publication |
+| `src/runner-cli`                 | Runner command line entry point and daemon startup                    |
+| `src/runner-control`             | Runner control HTTP routes and enrollment                             |
+| `src/runner-coordinator`         | Runner authority initialization and service composition               |
+| `src/runner-daemon`              | Runner connection, durable state and work dispatch                    |
+| `src/runner-execution`           | Execution broker, jobs, processes, skills, spool and supervisor       |
+| `src/runner-health`              | Runner health commands and observations                               |
+| `src/runner-health-runtime`      | Runtime health probes on the runner                                   |
+| `src/runner-helpers`             | Runner helper commands and their lifecycle                            |
+| `src/runner-identity`            | Runner certificates, identity authority and listener                  |
+| `src/runner-inputs`              | Runner input storage                                                  |
+| `src/runner-journal`             | Runner journal storage and delivery                                   |
+| `src/runner-mise`                | Runner tool installation and mise locking                             |
+| `src/runner-models`              | Runner model discovery and commands                                   |
+| `src/runner-placement`           | Runner eligibility, quotas and placement                              |
+| `src/runner-protocol`            | Shared runner command, event and transport contracts                  |
+| `src/runner-repositories`        | Repository checkout and preparation on the runner                     |
+| `src/runner-repository-access`   | Runner repository credential access                                   |
+| `src/runner-repository-commands` | Runner repository commands: storage, delivery, grant and result       |
+| `src/runner-results`             | Runner command results and lifecycle                                  |
+| `src/runner-runtime`             | Runner agent and runtime installation                                 |
+| `src/runner-transcript-config`   | Runner transcript configuration                                       |
+| `src/runner-transcripts`         | Transcript persistence, object storage and HTTP access                |
+| `src/runner-work`                | Runner work command coordination and HTTP routes                      |
+| `src/runner-worker`              | Agent turn execution and conversation compaction                      |
+| `src/runtimes`                   | Runtime definitions and parsing                                       |
+| `src/scheduler`                  | Job scheduling and admission                                          |
+| `src/server`                     | HTTP server, route composition and GitHub connection flows            |
+| `src/session-mirror`             | Source plugin session mirror: event delivery and acts sent back       |
+| `src/settings`                   | Settings API for agents, merge policy, hooks and skills               |
+| `src/shared-storage`             | Shared storage mode: database, envelope key and bucket checks         |
+| `src/skills`                     | Skill discovery, sources, bundles, hooks and updates                  |
+| `src/source-wiring`              | Issue source wiring: session mirror, intake, installs, Linear paths   |
+| `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
+| `src/storage-backfill`           | Copying a host's Linear files into shared storage                     |
+| `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
+| `src/telemetry`                  | OTLP export: settings, header secret and export status                |
+| `src/vm-hosts`                   | VM hosts: issue VM size and slots per machine                         |
+| `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |
+| `src/webhook-body`               | Bounded webhook request bodies and raw signature checks               |
+| `src/workspace`                  | Workspace membership, integrations, assignments and policies          |
+| `src/work-files`                 | Files of work with no issue: attached inputs, agent outputs, routes   |
+| `src/work-start`                 | Saving and starting work that needs no issue: approval and repository |
+| `src/worktree-checkout`          | Worktree checkout and folder exclusion policies                       |
 
 Import another module only through its `index.ts`. `test/boundaries.test.ts` fails the build otherwise. A new npm dependency is fine; a deep import is not.
 

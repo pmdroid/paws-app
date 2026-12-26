@@ -5,9 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, createHmac } from "node:crypto";
 import {
-  attributionReturnPath,
-  beginGitHubAttribution,
-  consumeGitHubAttributionRequest,
   deleteWorkspaceSession,
   githubAttribution,
   openPawsStore,
@@ -440,7 +437,7 @@ test("an older sign-in can still change its own attribution while the session is
   }
 });
 
-test("the Settings link returns to Settings, and a forged return_path never leaves the two allowed pages", async () => {
+test("the Settings link returns to Settings, and a forged return_path changes nothing", async () => {
   const f = await fixture();
   try {
     const pending = await f.begin();
@@ -461,68 +458,10 @@ test("the Settings link returns to Settings, and a forged return_path never leav
     expect(back.headers.get("location")).toBe(
       `${new URL(pending.target.searchParams.get("redirect_uri")!).origin}/dashboard/settings/account`,
     );
-
-    const onboarding = "/onboard/ABCDEFGHJKMNPQRSTVWXYZ0123";
-    for (const forged of [
-      "https://evil.example/",
-      "//evil.example/onboard/ABCDEFGHJKMNPQRSTVWXYZ0123",
-      "/onboard/../status",
-      "/onboard/ABCDEFGHJKMNPQRSTVWXYZ0123/github",
-      "/onboard/ABCDEFGHJKMNPQRSTVWXYZ012?x=1",
-      "/status/settings/account/../../admin",
-      "/status",
-      "/status/settings/account",
-      "/dashboard",
-      "/dashboard/settings/account/../../admin",
-      "",
-    ]) {
-      expect(attributionReturnPath(forged)).toBe("/dashboard/settings/account");
-      await expect(
-        beginGitHubAttribution(f.db, binding(f), {
-          stateHash: "s".repeat(43),
-          browserHash: "b".repeat(43),
-          now: f.now,
-          returnPath: forged,
-        }),
-      ).rejects.toThrow();
-    }
-    expect(attributionReturnPath(onboarding)).toBe(onboarding);
-    expect(attributionReturnPath("/dashboard/settings/account")).toBe(
-      "/dashboard/settings/account",
-    );
-    expect(attributionReturnPath(null)).toBe("/dashboard/settings/account");
-
-    /* Security: The database refuses a forged path written past the helpers, and a damaged row
-     * reads as Settings.
-     */
-    await beginGitHubAttribution(f.db, binding(f), {
-      stateHash: "s".repeat(43),
-      browserHash: "b".repeat(43),
-      now: f.now,
-      returnPath: onboarding,
-    });
-    await expect(
-      seed(f.db, (q) =>
-        q.orm.update(q.t.githubAttributionRequest).set({ returnPath: "https://evil.example/" }),
-      ),
-    ).rejects.toThrow();
-    expect(
-      (
-        await consumeGitHubAttributionRequest(f.db, binding(f), {
-          stateHash: "s".repeat(43),
-          browserHash: "b".repeat(43),
-          now: f.now,
-        })
-      ).returnPath,
-    ).toBe(onboarding);
   } finally {
     await f.close();
   }
 });
-
-function binding(f: Awaited<ReturnType<typeof fixture>>) {
-  return { workspaceId: "workspace", userId: "alice", sessionHash: f.alice.session.tokenHash };
-}
 
 const GRANT = {
   access_token: "ghu_fixtureUserToken",

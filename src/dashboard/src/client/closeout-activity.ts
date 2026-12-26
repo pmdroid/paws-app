@@ -1,14 +1,9 @@
 import type { StatusCheck, StatusCheckWait, StatusPrCiWait } from "../contract";
+import { pastAgentName } from "./agents";
 import { durationLabel, esc, safeHref, utcClock } from "./format";
 
 const QUIET_MS = 10 * 60_000;
 const WEEKDAY_UTC = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: "UTC" });
-const AGENTS = new Map([
-  ["claude", "Claude"],
-  ["codex", "Codex"],
-  ["grok", "Grok"],
-  ["opencode", "OpenCode"],
-]);
 
 function age(ms: number): string {
   return ms < 60_000 ? `${Math.floor(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min`;
@@ -65,7 +60,7 @@ export function ciWaitLine(
 function waitingText(wait: StatusCheckWait, now: number): string {
   if (wait.kind === "ci") return ciWaitLine(wait, now);
   if (wait.kind === "slot") return "waiting for a free runner slot";
-  const agent = AGENTS.get(wait.agent) ?? wait.agent;
+  const agent = pastAgentName(wait.agent);
   if (wait.kind === "sign_in") return esc(`waiting: ${agent} not signed in on its runner`);
   const reset = wait.resetsAt ? Date.parse(wait.resetsAt) : NaN;
   const until = Number.isFinite(reset)
