@@ -13,7 +13,7 @@ import {
   decideCloseoutGate,
   snapshotRetryBaseline,
 } from "./run";
-import type { CodexReviewer, ReviewRequest } from "./reviewer";
+import type { Reviewer, ReviewRequest } from "./reviewer";
 import {
   addReview,
   reviewRecordsSince,
@@ -1136,7 +1136,7 @@ function candidate() {
   return { session: "impl-session", model: "claude", provider: "anthropic" };
 }
 
-function throwingReviewer(): CodexReviewer {
+function throwingReviewer(): Reviewer {
   return {
     async review() {
       throw new Error("reviewer should not be called");

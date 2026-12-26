@@ -17,6 +17,6 @@ export type ReviewResult = ReviewProducer & {
   tokens?: number;
 };
 
-export interface CodexReviewer {
+export interface Reviewer {
   review(request: ReviewRequest): Promise<ReviewResult>;
 }

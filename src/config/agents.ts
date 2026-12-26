@@ -185,6 +185,8 @@ const REVIEW_PATHS: Partial<Record<ImplementerName, "review command" | "ACP revi
   opencode: "ACP reviewer",
 };
 
+export const reviewPath = (agent: ImplementerName) => REVIEW_PATHS[agent];
+
 function validateIndependence(profiles: AgentProfiles): void {
   for (const reviewer of [profiles.reviewer, profiles.reviewerFallback])
     if (reviewer && REVIEW_PATHS[reviewer.agent] === undefined)

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { RunAgentOptions, RunAgentResult } from "../src/acp";
 import { reviewInstructions } from "../src/closeout-spec";
-import { createAcpCodexReviewer, createReviewCommandReviewer } from "../src/loop";
+import { createAcpReviewer, createReviewCommandReviewer } from "../src/loop";
 import { RunnerCommandSchema } from "../src/runner-protocol";
 
 const base = "a".repeat(40);
@@ -151,7 +151,7 @@ test("reviewers include human decisions in prompts and stay compatible with exis
   expect(parsed.success).toBe(true);
 
   const acpCalls: RunAgentOptions[] = [];
-  const acpReview = createAcpCodexReviewer({
+  const acpReview = createAcpReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
     brief: "Issue: PAS-777",
