@@ -201,12 +201,12 @@ export async function deliverLinearOutbox(
   }
   if (message.op === "linear.split") {
     if (!store) throw new Error("Split filing needs the database");
-    return fileSplit(payload, tracker, store, options, fence);
+    return recoverSplit(payload, tracker, store, options, fence);
   }
   if (message.op === "linear.remaining_issues") {
     const itemId = readString(payload, "itemId");
     if (!store || !itemId) throw new Error("Missing origin for remaining work");
-    const request = remainingIssuesRequest(message, payload);
+    const request = queuedRemainingWork(message, payload);
     if (!tracker.existingIssueIds) throw new Error("Cannot check previously filed issues.");
     const ids = request.drafts.map((_, i) => subIssueId(request.key, i));
     const alreadyFiled = await tracker.existingIssueIds(ids, options);
@@ -340,7 +340,8 @@ export async function deliverLinearOutbox(
 
 const FINAL_RESPONSE = /^(pull-request-ready:|merged:|closed:|command:stop:)/;
 
-async function fileSplit(
+// Why: Keep recovery of queued split, plan and remaining work through the first release with local follow-ups.
+async function recoverSplit(
   payload: Record<string, unknown>,
   tracker: TrackerAdapter,
   store: Db,
@@ -396,7 +397,7 @@ async function fileSplit(
   });
 }
 
-function remainingIssuesRequest(message: OutboxRow, payload: Record<string, unknown>) {
+function queuedRemainingWork(message: OutboxRow, payload: Record<string, unknown>) {
   const itemId = readString(payload, "itemId");
   const issueId = readString(payload, "issueId");
   const identifier = readString(payload, "identifier");
@@ -406,8 +407,6 @@ function remainingIssuesRequest(message: OutboxRow, payload: Record<string, unkn
   return {
     key: message.idempotencyKey,
     parentIssueId: issueId,
-    repository: readString(payload, "repository"),
-    delegate: true,
     drafts: remainingPartDrafts(parseRemainingParts(payload["parts"]), identifier, pullUrl),
   };
 }

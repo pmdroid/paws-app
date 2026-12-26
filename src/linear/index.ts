@@ -127,30 +127,14 @@ export type { LinearConnection } from "./connection";
 export { openLinear, sessionHasItemInFlight } from "./runtime";
 export type { LinearRunning, OpenLinear } from "./runtime";
 export { createLinearTracker } from "./tracker";
-export { subIssueDescription, subIssueId, type SubIssueRequest } from "./sub-issues";
+export { subIssueId, planProjectIssueId } from "./legacy-ids";
 export {
   linearConnectionChangedEvent,
   linearIssueClosedEvent,
   linearSourceIssue,
 } from "./source-events";
-export { planProjectContent, planProjectIssueId, type PlanProjectRequest } from "./plan-project";
-export {
-  findingIssueId,
-  findingIssueState,
-  REVIEW_FINDING_LABEL,
-  type FiledFindingIssue,
-  type FindingIssueRequest,
-  type FindingIssueTeamState,
-} from "./finding-issues";
-export {
-  agentIssueId,
-  checkAgentIssueWrite,
-  type AgentIssue,
-  type AgentIssueRow,
-  type AgentTeam,
-} from "./agent-issues";
+export { type AgentIssue, type AgentIssueRow, type AgentTeam } from "./agent-issues";
 export type { AgentLabel, AgentProject, AgentState } from "./agent-issues";
-export type { AgentIssueCreate, AgentIssueRef, AgentIssueUpdate } from "./agent-issues";
 export type { LinearSessionAdapter } from "./sessions";
 export type {
   ActivityReceipt,
@@ -246,8 +230,6 @@ export type {
 } from "./membership";
 
 export { isPawsStop } from "./event-dispatch";
-export { createFindingIssueAdapter, createFakeFindingIssueAdapter } from "./finding-group-issues";
-export type { FindingIssueAdapter, FindingIssueTitle } from "./finding-group-issues";
 export { followUpSessionOwner } from "./session-owner";
 
 export { createLinearProjectIssues, type LinearProjectScope } from "./project-issues";

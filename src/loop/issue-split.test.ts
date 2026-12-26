@@ -448,7 +448,7 @@ test("a queued split keeps an earlier issue and starts only the remaining part o
   expect(await db.run((q) => listItemBlockerNodesSteps(q, { id: parts[1]!.id }))).toEqual([
     { kind: "linear", ref: earlier },
   ]);
-  expect(tracker.subIssueRequests).toEqual([]);
+  expect(tracker).not.toHaveProperty("createSubIssues");
   expect(await db.run((q) => listWorkGroupChildrenSteps(q, "before"))).toHaveLength(1);
 });
 

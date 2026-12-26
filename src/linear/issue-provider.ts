@@ -22,7 +22,7 @@ import { LinearEntityNotFoundError } from "./graphql";
 import { projectOverviewText } from "./project-scope";
 import { isRecord, readString } from "./read";
 import type { LinearSessionMirror } from "./session-mirror";
-import { stableUuid } from "./sub-issues";
+import { stableUuid } from "./legacy-ids";
 import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
 
 const FIRST_POLL_LOOKBACK_MS = 60 * 60_000;

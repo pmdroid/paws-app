@@ -287,7 +287,7 @@ test("a planning request accepts an edit and replies with the steps when nobody 
     );
     const second = (await findOpenQuestion(db, "session"))!;
     expect(second.options).toEqual(["Create 2 steps in Paws", "Edit", "Discard"]);
-    expect(tracker.subIssueRequests).toEqual([]);
+    expect(tracker).not.toHaveProperty("createSubIssues");
 
     await reply(
       "create",
@@ -298,7 +298,7 @@ test("a planning request accepts an edit and replies with the steps when nobody 
     expect(purposes).toEqual(["classify", "plan", "plan"]);
     await outbox.idle();
     await outbox.idle();
-    expect(tracker.subIssueRequests).toEqual([]);
+    expect(tracker).not.toHaveProperty("createSubIssues");
     expect(tracker.repositoryLabels).toEqual([]);
     expect(tracker.statuses).toEqual([]);
     const responses = () =>
@@ -308,7 +308,7 @@ test("a planning request accepts an edit and replies with the steps when nobody 
     for (const draft of drafts.slice(0, 2)) expect(responses()[0]).toContain(draft.title);
     await reply("create", "Create 2 steps in Paws");
     await outbox.idle();
-    expect(tracker.subIssueRequests).toEqual([]);
+    expect(tracker).not.toHaveProperty("createSubIssues");
     expect(responses()).toHaveLength(1);
     expect(
       (await listOutbox(db)).filter((row) => row.idempotencyKey.startsWith("plan-create:")),
@@ -330,7 +330,7 @@ test("Discard completes the plan with one response and files nothing", async () 
     await reply("discard", "Discard");
     await outbox.idle();
     expect((await getWorkItem(db, itemId))?.state).toBe("completed");
-    expect(tracker.subIssueRequests).toEqual([]);
+    expect(tracker).not.toHaveProperty("createSubIssues");
     expect(
       tracker.progress.filter((update) => update.kind === "response").map((update) => update.body),
     ).toEqual(["Discarded the proposal. Nothing was filed."]);
