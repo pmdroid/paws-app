@@ -29,7 +29,15 @@ export function agentRegistry(
     return plugin ? guardedProvider(plugin) : registry.resolve(agent);
   };
   function renewal(agent: string, storedId?: string | null) {
-    const method = agentSignIn(resolve(agent), "subscription", storedId);
+    const provider = resolve(agent);
+    // Security: An old account without a method must never send its files to a new default.
+    if (
+      storedId === null &&
+      !legacyAgent(agent) &&
+      provider.signIns.filter((method) => method.billing === "subscription").length !== 1
+    )
+      throw new Error("Unknown agent sign-in method.");
+    const method = agentSignIn(provider, "subscription", storedId);
     if (method.kind !== "device" && method.kind !== "browser")
       throw new Error("Unsupported central credential");
     return method;

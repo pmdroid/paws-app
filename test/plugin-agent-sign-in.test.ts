@@ -123,6 +123,7 @@ async function setup() {
     send,
     add,
     providers,
+    store,
     auth,
     refreshed,
     said: () => answers.join() + logged.join(),
@@ -314,6 +315,32 @@ test("only an owner's stored token method can report expiry while its plugin is 
     expect(await list()).toMatchObject([{ id, credential: { refreshedAt: START } }]);
     expect(s.said()).not.toContain("secret-error");
     expect(await s.saved(id)).toEqual(before);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a changed plugin default cannot renew an ambiguous older subscription", async () => {
+  const s = await setup();
+  try {
+    const id = await s.add();
+    await s.signIn(id);
+    await s.store.run((q) => q.exec(q.orm.update(q.t.agentAccount).set({ signInMethod: null })));
+    const provider = s.providers.get("sample-agent")!;
+    const replacement = { ...provider.signIns[0]!, id: "new" };
+    s.providers.set("sample-agent", {
+      ...provider,
+      defaultSignIn: { ...provider.defaultSignIn, subscription: "new" },
+      signIns: [...provider.signIns, replacement],
+    });
+    s.advance(HOUR);
+    await s.auth.tick();
+    expect(s.refreshed).toHaveLength(0);
+    expect((await s.saved(id))?.version).toBe(1);
+    expect((await s.state(id)).state).toBe("signed-in");
+    s.providers.set("sample-agent", provider);
+    await s.auth.tick();
+    expect(s.refreshed).toHaveLength(1);
   } finally {
     await s.close();
   }
