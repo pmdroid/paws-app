@@ -22,13 +22,9 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { seedSlotOccupant } from "./runner-rows";
+import { repositoryBinding } from "./repository-binding";
 
-const repository = {
-  owner: "fixture",
-  repo: "repository",
-  remoteUrl: "https://github.com/fixture/repository.git",
-  baseSha: "a".repeat(40),
-};
+const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
 
 async function fixture(checks = false) {
   const root = mkdtempSync(join(tmpdir(), "paws-busy-"));
@@ -85,7 +81,7 @@ async function fixture(checks = false) {
     observedAtMs: now(),
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-  await bindWorkItemRepository(db, item.id, repository);
+  await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   const keys = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,

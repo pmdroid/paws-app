@@ -1016,12 +1016,7 @@ test("a third issue VM records a run, review and probe while two other VMs use t
     runId: "run-3",
     itemId: "item-3",
     generation: 1,
-    repository: {
-      owner: "fixture",
-      repo: "fixture",
-      remoteUrl: "https://github.com/fixture/fixture.git",
-      baseSha: "a".repeat(40),
-    },
+    repository: { id: "fixture/fixture", baseSha: "a".repeat(40) },
     prompt: "Fixture turn",
   };
   for (const command of [

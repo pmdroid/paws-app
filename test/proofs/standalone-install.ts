@@ -1,4 +1,5 @@
 import { chooseAgent } from "../choose-fixture-agent";
+import { randomInt } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
@@ -51,13 +52,21 @@ function reachable(url: URL): Response | null {
   return null;
 }
 
+/* Why: Paws takes these ports later, and again after its restart. Linux gives out ports from 32768 up
+ * to everything that asks for any port, so one from there can be gone by then.
+ */
 function freePorts(count: number): number[] {
-  const servers = Array.from({ length: count }, () =>
-    Bun.serve({ hostname: "0.0.0.0", port: 0, fetch: () => new Response() }),
-  );
-  const ports = servers.map((server) => server.port!);
-  for (const server of servers) void server.stop(true);
-  return ports;
+  const ports = new Set<number>();
+  while (ports.size < count) {
+    const port = randomInt(20_000, 32_768);
+    try {
+      void Bun.serve({ hostname: "0.0.0.0", port, fetch: () => new Response() }).stop(true);
+      ports.add(port);
+    } catch (error) {
+      if ((error as { code?: string }).code !== "EADDRINUSE") throw error;
+    }
+  }
+  return [...ports];
 }
 
 function filesHolding(root: string, text: string): string[] {

@@ -54,14 +54,13 @@ for (const installs of [false, true])
           expiresAt: Date.now() + 60_000,
           profile: { agent: "claude", model: "fixture-model" },
           account: RUNNER_ACCOUNT,
-          repository: {
-            owner: "acme",
-            repo: "repo",
-            remoteUrl: "https://github.com/acme/repo.git",
-            baseSha,
-          },
+          repository: { id: "acme/repo", baseSha },
           prompt: "Implement",
-          checkpointBot: { appId: "99", login: "paws-test[bot]", id: 88 },
+          checkpointBot: {
+            login: "paws-test[bot]",
+            name: "Paws",
+            email: "88+paws-test[bot]@users.noreply.github.com",
+          },
           runtimes: [{ tool: "xcodegen", version: "2.49.0" }],
         },
       };

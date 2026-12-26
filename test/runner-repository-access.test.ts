@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeRunnerRepositoryAccess } from "./local/runner-repository-access";
 
-test("remote repository credentials require current mTLS identity and a scoped live run grant", async () => {
+test("an added repository needs the current mTLS identity and a live run grant", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-repository-access-"));
   const observations: string[] = [];
   try {
@@ -13,7 +13,7 @@ test("remote repository credentials require current mTLS identity and a scoped l
       assert(passed, name);
       observations.push(name);
     });
-    assert.equal(observations.length, 7);
+    assert.equal(observations.length, 5);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

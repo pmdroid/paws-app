@@ -1,1 +1,1 @@
-export default ["journal", "db", "runner-protocol", "workspace", "webhook-body"];
+export default ["core", "journal", "db", "runner-protocol", "workspace", "webhook-body"];

@@ -27,12 +27,7 @@ import { loadImplementationSkills } from "./skills";
 import { buildAgentPrompt, snapshotAgentInputs } from "./input-files";
 import { commitCheckpoint } from "./checkpoint";
 import { validateCandidateAttribution } from "./commit-policy";
-import {
-  appBotCommitIdentity,
-  commitIdentityEnv,
-  policyCoauthors,
-  commitPolicyMessage,
-} from "../core";
+import { commitIdentityEnv, policyCoauthors, commitPolicyMessage } from "../core";
 import { git } from "./git";
 import { assertSafeSegment, runDir } from "./paths";
 import { sandboxedLaunch, writeSandboxed } from "./sandbox";
@@ -133,9 +128,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       ).trim()
     : undefined;
   if (commitPolicy) policyCoauthors(commitPolicy);
-  const attributionEnv = commitPolicy
-    ? commitIdentityEnv(appBotCommitIdentity(commitPolicy.bot))
-    : {};
+  const attributionEnv = commitPolicy ? commitIdentityEnv(commitPolicy.bot) : {};
   if (commitPolicy) {
     const trailers = commitPolicyMessage("", commitPolicy).trim();
     preparedInput.prompt += `\n\nUse the configured App bot author and committer for every new commit. ${trailers ? `Include these exact human attribution trailers in every new commit message:\n${trailers}` : "Do not add human Co-authored-by trailers."}`;
@@ -704,7 +697,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           () => options.signal?.removeEventListener("abort", onAbort),
           options.checkpointEnv,
           options.checkpointExcludePaths,
-          commitPolicy ? appBotCommitIdentity(commitPolicy.bot) : options.checkpointIdentity,
+          commitPolicy ? commitPolicy.bot : options.checkpointIdentity,
         );
         if (checkpoint.committed || (!state.cancelling && !options.signal?.aborted)) {
           result.checkpoint = checkpoint;

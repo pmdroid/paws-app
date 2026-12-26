@@ -627,7 +627,7 @@ for (const mode of ["plan", "answer"] as const)
       expect(f.tasks[0]).toMatchObject({
         runId: f.run.id,
         purpose: mode,
-        repository: { owner: "acme", repo: "paws" },
+        repository: { id: "acme/paws" },
       });
       expect(await f.finish(f.tasks[0]!)).toEqual({ duplicate: false });
       expect(await turn).toMatchObject({ stopReason: "end_turn" });

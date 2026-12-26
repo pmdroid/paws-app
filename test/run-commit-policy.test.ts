@@ -15,12 +15,15 @@ import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { tempStore } from "./pglite";
 
-const BOT = { appId: "5306145", login: "paws-helper[bot]", id: 342190309 };
+const BOT = {
+  login: "paws-helper[bot]",
+  name: "Paws",
+  email: "342190309+paws-helper[bot]@users.noreply.github.com",
+};
 const BOT_ONLY: GitCommitPolicy = { bot: BOT, credit: null };
 const WITH_CREDIT: GitCommitPolicy = {
   bot: BOT,
   credit: {
-    id: 434505,
     login: "pmdroid",
     name: "Pascal Matthiesen",
     email: "434505+pmdroid@users.noreply.github.com",

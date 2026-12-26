@@ -89,13 +89,7 @@ export async function probeRunnerWorker(
         runId: randomUUID(),
         itemId: randomUUID(),
         generation: 1,
-        repository: {
-          owner: "fixture",
-          repo: "repo",
-          remoteUrl: "https://github.com/fixture/repo.git",
-          baseSha,
-          checkoutExclusions: ["large"],
-        },
+        repository: { id: "fixture/repo", baseSha, checkoutExclusions: ["large"] },
         profile: { agent: "claude", model: "fixture-model" },
         account: RUNNER_ACCOUNT,
         prompt: "Implement the assigned task.",
@@ -168,7 +162,11 @@ export async function probeRunnerWorker(
   }
   const first = job(1);
   if (first.command.type === "run")
-    first.command.checkpointBot = { appId: "99", login: "paws-test[bot]", id: 88 };
+    first.command.checkpointBot = {
+      login: "paws-test[bot]",
+      name: "Paws",
+      email: "88+paws-test[bot]@users.noreply.github.com",
+    };
   const privatePath = ".paws-linear-inputs/private [a]*!.txt";
   const privateBytes = Buffer.from([0, 255, 3, 0, 7]);
   const fullPrompt = "Restored context 日本語 " + "x".repeat(1_048_576) + " restored-tail";

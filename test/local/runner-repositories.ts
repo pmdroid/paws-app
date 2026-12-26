@@ -15,6 +15,7 @@ import { git } from "../../src/acp";
 import { runGitHubGit } from "../../src/git";
 import { createRunnerRepositories } from "../../src/runner-repositories";
 import type { RunnerCommand } from "../../src/runner-protocol";
+import { publishThroughPaws } from "../run-bundle-fake";
 
 export async function probeRunnerRepositories(
   root: string,
@@ -66,12 +67,7 @@ export async function probeRunnerRepositories(
     runId: randomUUID(),
     itemId: randomUUID(),
     generation: 1,
-    repository: {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha,
-    },
+    repository: { id: "fixture/repository", baseSha },
     profile: { agent: "claude", model: null },
     prompt: "Implement the task.",
   };
@@ -92,43 +88,29 @@ export async function probeRunnerRepositories(
     new Response(compiler.stderr).text(),
   ]);
   assert.equal(compiled, 0, compilationError);
-  const calls: { operation: string; token: string | null; args: string[]; signal?: AbortSignal }[] =
-    [];
-  const credentials: string[] = [];
+  const calls: { operation: string; signal?: AbortSignal }[] = [];
+  const relayed = "http://127.0.0.1:1/relayed.git";
   const options = {
     root: join(root, "cache"),
     home,
     async readUrl(job: RunnerCommand) {
       assert.equal("runId" in job ? job.runId : null, command.runId);
-      credentials.push("read");
-      return command.repository.remoteUrl;
-    },
-    async writeToken() {
-      credentials.push("write");
-      return "fixture-write";
+      return relayed;
     },
     async networkGit(input: {
-      operation: "clone" | "fetch" | "push";
+      operation: "clone" | "fetch";
       remoteUrl: string;
-      token: string | null;
+      token: null;
       cwd: string;
       dest?: string;
       refspec?: string;
       env: NodeJS.ProcessEnv;
       signal?: AbortSignal;
     }) {
-      assert.equal(input.remoteUrl, command.repository.remoteUrl);
+      assert.equal(input.remoteUrl, relayed);
+      assert.equal(input.token, null);
       assert.equal(input.env.HOME, home);
-      const token = input.token;
-      if (token) assert(!Object.values(input.env).includes(token));
-      const args =
-        input.operation === "clone"
-          ? ["clone", "--bare", origin, input.dest!]
-          : input.operation === "fetch"
-            ? ["--git-dir", input.dest!, "fetch", origin, "+refs/heads/*:refs/heads/*"]
-            : ["--git-dir", input.cwd, "push", origin, input.refspec!];
-      if (token) assert(!args.some((value) => value.includes(token)));
-      calls.push({ operation: input.operation, token: input.token, args, signal: input.signal });
+      calls.push({ operation: input.operation, signal: input.signal });
       await runGitHubGit({ ...input, remoteUrl: origin, gitBin });
     },
   };
@@ -207,7 +189,6 @@ export async function probeRunnerRepositories(
   calls.length = 0;
   const prepared = await repositories.prepare(command);
   assert.equal(statSync(prepared.bundle).mode & 0o777, 0o600);
-  assert.equal(calls[0]?.token, null);
   const tree = join(root, "worker-checkout");
   await cloneSnapshot(prepared, tree);
   await invoke(["-C", tree, "checkout", "-b", "candidate", baseSha]);
@@ -233,52 +214,35 @@ export async function probeRunnerRepositories(
   };
   const reviewSnapshot = await repositories.prepare(review);
   assert((await invoke(["bundle", "list-heads", reviewSnapshot.bundle])).startsWith(baseSha));
-  assert.equal(calls.at(-1)?.token, null);
   writeFileSync(join(tree, "candidate.txt"), "change\n");
   await invoke(["-C", tree, "add", "."]);
   await invoke(["-C", tree, "commit", "-m", "candidate"]);
   const sha = (await invoke(["-C", tree, "rev-parse", "HEAD"])).trim();
   const bundle = join(root, "candidate.bundle");
   await invoke(["-C", tree, "bundle", "create", bundle, "HEAD", `^${baseSha}`]);
-  const candidate = { bundle: readFileSync(bundle), sha, branch: "paws/fixture-task" };
-  await repositories.publish(command, candidate);
-  assert.equal(
-    (await invoke(["--git-dir", origin, "rev-parse", `refs/heads/${candidate.branch}`])).trim(),
-    sha,
-  );
-  assert.equal(calls.at(-1)?.token, "fixture-write");
+  const branch = "paws/fixture-task";
+  const publish = (
+    candidate: { bundle: string; sha: string },
+    to: string,
+    changed: { bases?: [string, ...string[]]; privateFiles?: string[] } = {},
+  ) =>
+    publishThroughPaws({
+      ...{ remote: origin, branch: to, bases: [baseSha], ...changed },
+      candidate: { bundle: readFileSync(candidate.bundle), sha: candidate.sha },
+    });
+  const head = async (of: string) =>
+    (await invoke(["--git-dir", origin, "rev-parse", `refs/heads/${of}`])).trim();
+  await publish({ bundle, sha }, branch);
+  await publish({ bundle, sha }, branch);
+  const landed = await head(branch);
   observe(
-    "daemon validates candidate ancestry and pushes the exact candidate with a separate write credential",
-    true,
-    { sha, branch: candidate.branch },
-  );
-  await createRunnerRepositories(options).publish(command, candidate);
-  assert.equal(
-    (await invoke(["--git-dir", origin, "rev-parse", `refs/heads/${candidate.branch}`])).trim(),
-    sha,
-  );
-  observe(
-    "a rebuilt repository adapter retries the same candidate against its unchanged durable cache",
-    true,
-    {
-      replayedSha: sha,
-    },
+    "Paws publishes the exact commits that a run made from a prepared snapshot, also when asked twice",
+    landed === sha,
+    { sha, landed },
   );
   if (privateInputs) {
     const privatePath = "private-input.txt";
-    const privateCommand = {
-      ...command,
-      inputFiles: [
-        {
-          id: 0,
-          path: privatePath,
-          mimeType: "text/plain",
-          sizeBytes: 6,
-          sha256: createHash("sha256").update("secret").digest("hex"),
-        },
-      ],
-    };
-    await repositories.publish(privateCommand, candidate);
+    await publish({ bundle, sha }, branch, { privateFiles: [privatePath] });
     for (const variant of ["present", "removed", "renamed"]) {
       await invoke(["-C", tree, "checkout", "-B", "private-case", baseSha]);
       writeFileSync(join(tree, privatePath), "secret");
@@ -292,75 +256,23 @@ export async function probeRunnerRepositories(
       const privateSha = (await invoke(["-C", tree, "rev-parse", "HEAD"])).trim();
       const privateBundle = join(root, `${variant}.bundle`);
       await invoke(["-C", tree, "bundle", "create", privateBundle, "HEAD", `^${baseSha}`]);
-      const priorCredentials = credentials.length;
-      const priorCalls = calls.length;
       await assert.rejects(
-        repositories.publish(privateCommand, {
-          bundle: readFileSync(privateBundle),
-          sha: privateSha,
-          branch: `paws/private-${variant}`,
+        publish({ bundle: privateBundle, sha: privateSha }, `paws/private-${variant}`, {
+          privateFiles: [privatePath],
         }),
-        /Private runner input/,
+        /private runner input/,
       );
-      assert.equal(credentials.length, priorCredentials);
-      assert.equal(calls.length, priorCalls);
       await assert.rejects(
         invoke(["--git-dir", origin, "rev-parse", `refs/heads/paws/private-${variant}`]),
       );
     }
-    observe(
-      "private input paths in any candidate commit fail before write credentials or push",
-      true,
-      {
-        presentDenied: true,
-        removedEarlierCommitDenied: true,
-        renamedDenied: true,
-        ordinaryCandidateAllowed: true,
-        writeCredentialsUnchanged: true,
-      },
-    );
+    observe("private input paths in any candidate commit are refused before Paws pushes", true, {
+      presentDenied: true,
+      removedEarlierCommitDenied: true,
+      renamedDenied: true,
+      ordinaryCandidateAllowed: true,
+    });
   }
-  const pushes = calls.filter((call) => call.operation === "push").length;
-  await assert.rejects(
-    repositories.publish(command, { ...candidate, sha: "f".repeat(40) }),
-    /does not match/,
-  );
-  await assert.rejects(repositories.publish(command, { ...candidate, branch: "main" }), /Invalid/);
-  await assert.rejects(
-    repositories.publish({ ...command, type: "review" }, candidate),
-    /Only a run/,
-  );
-  assert.equal(calls.filter((call) => call.operation === "push").length, pushes);
-  observe("mismatched candidates, protected branches, and reviewers fail before push", true, {
-    rejected: 3,
-    pushes,
-  });
-  const headerEnd = candidate.bundle.indexOf("\n\n");
-  assert(headerEnd > 0);
-  const extraRefs = Array.from(
-    { length: 12_000 },
-    (_, index) => `${sha} refs/heads/fixture-${index}-${"x".repeat(900)}\n`,
-  ).join("");
-  const verboseBundle = Buffer.concat([
-    candidate.bundle.subarray(0, headerEnd + 1),
-    Buffer.from(extraRefs),
-    candidate.bundle.subarray(headerEnd + 1),
-  ]);
-  const beforeVerbose = calls.length;
-  await assert.rejects(
-    repositories.publish(
-      command,
-      { ...candidate, bundle: verboseBundle },
-      AbortSignal.timeout(60_000),
-    ),
-    /Git output exceeds limit/,
-  );
-  assert.equal(calls.length, beforeVerbose);
-  observe("oversized candidate Git output is bounded before requesting a write credential", true, {
-    bundleBytes: verboseBundle.length,
-    refCount: 12_000,
-    networkCallsUnchanged: true,
-  });
   writeFileSync(join(source, "new.txt"), "updated remote\n");
   await invoke(["-C", source, "add", "."]);
   await invoke(["-C", source, "commit", "-m", "remote update"]);
@@ -399,27 +311,16 @@ export async function probeRunnerRepositories(
     `^${sha}`,
     `^${updatedSha}`,
   ]);
-  const rebasedCandidate = {
-    bundle: readFileSync(rebasedBundle),
-    sha: rebasedSha,
-    branch: candidate.branch,
-  };
-  await repositories.publish(rebase, rebasedCandidate);
-  await repositories.publish(rebase, rebasedCandidate);
-  const rebasedRemote = (
-    await invoke(["--git-dir", origin, "rev-parse", `refs/heads/${candidate.branch}`])
-  ).trim();
+  const rebased = { bases: [sha, updatedSha] as [string, string] };
+  await publish({ bundle: rebasedBundle, sha: rebasedSha }, branch, rebased);
+  const rebasedRemote = await head(branch);
   await invoke(["-C", rebaseTree, "commit", "--amend", "-m", "candidate again"]);
   const staleSha = (await invoke(["-C", rebaseTree, "rev-parse", "HEAD"])).trim();
   const staleBundle = join(root, "stale.bundle");
   await invoke(["-C", rebaseTree, "bundle", "create", staleBundle, "HEAD", `^${updatedSha}`]);
-  await assert.rejects(
-    repositories.publish(rebase, {
-      bundle: readFileSync(staleBundle),
-      sha: staleSha,
-      branch: candidate.branch,
-    }),
-  );
+  await assert.rejects(publish({ bundle: staleBundle, sha: staleSha }, branch, rebased), {
+    name: "BranchMovedError",
+  });
   observe(
     "a candidate rebased onto the assigned main replaces only the branch head it was based on",
     rebasedRemote === rebasedSha,
@@ -516,19 +417,14 @@ export async function probeRunnerRepositories(
       refCreationAbortRemovedRef: true,
     },
   );
-  assert(!JSON.stringify(command).includes("fixture-read"));
-  assert(!JSON.stringify(command).includes("fixture-write"));
-  assert(!JSON.stringify(calls.map((call) => call.args)).includes("fixture-read"));
   const actualArgv = readFileSync(`${gitBin}.jsonl`, "utf8");
-  assert(actualArgv.includes('"push"'));
-  assert(!actualArgv.includes("fixture-read") && !actualArgv.includes("fixture-write"));
+  assert(actualArgv.includes('"fetch"') && !actualArgv.includes('"push"'));
   observe(
-    "missing bases and interrupted snapshots fail closed without credentials in jobs or recorded production Git argv",
+    "missing bases and interrupted snapshots fail closed, and the runner's own Git never pushes",
     true,
     {
       missingBaseDenied: true,
       interruptedSnapshotRemoved: true,
-      credentialFreeJob: true,
       productionArgvCaptured: true,
     },
   );

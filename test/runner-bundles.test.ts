@@ -23,11 +23,11 @@ import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
+import { repositoryBinding } from "./repository-binding";
 
 type EditableCommand = { repository: { baseSha: string }; inputFiles?: object[] };
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const remoteUrl = "https://github.com/fixture/repository.git";
-const repository = { owner: "fixture", repo: "repository", remoteUrl, baseSha: "a".repeat(40) };
+const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
 type Access = { runnerId: string; runId: string; token: string; commandId: string };
 type At = { access: Access; generation: number; kind: RunBundleKind; sequence: number };
 const MARKER = Buffer.from("PLAINTEXT_BUNDLE_MARKER_91d2");
@@ -42,7 +42,7 @@ const chunk = ({ access: _, ...at }: At, offset: number, bytes: Uint8Array) => {
 };
 const finishOf = ({ access, ...at }: At, bytes: Uint8Array) => ({
   ...{ ...at, sizeBytes: bytes.length, sha256: sha(bytes), baseSha: repository.baseSha },
-  ...{ candidateSha: "b".repeat(40), expectedHead: null },
+  ...{ candidateSha: "b".repeat(40) },
   outcome:
     at.kind === "candidate"
       ? {
@@ -125,7 +125,7 @@ describe("run bundles", () => {
       ...{ sessionId: name, teamId: "team", observedAtMs: clock },
     });
     await store.bindLinearSessionTask(db, name, item.delegationId, { actorId: "bundle-org" });
-    await store.bindWorkItemRepository(db, item.id, repository);
+    await store.bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     return { ...(await assign(run.id, item.id, await enroll(name), 1)), itemId: item.id };
   }
   async function assign(runId: string, itemId: string, runnerId: string, generation: number) {
@@ -430,7 +430,7 @@ describe("run bundles", () => {
     const bytes = readFileSync(join(root, "b.bundle"));
     const b = bundles.createRunBundles({ db, work, objects, key });
     for (const [offset, part] of parts(bytes)) await b.upload(access, chunk(to, offset, part));
-    const sealed = { baseSha: base, candidateSha: candidate, expectedHead: base };
+    const sealed = { baseSha: base, candidateSha: candidate };
     const receipt = await b.finish(access, { ...finishOf(to, bytes), ...sealed });
     const wrong = { ...receipt, candidateSha: sh(remote, "git rev-parse main") };
     let reads = 0;
@@ -704,6 +704,7 @@ describe("run bundles", () => {
 
   test("publish_bundle pushes a sealed candidate once and records its result once", async () => {
     const r = await lostCandidate("recover");
+    await db.transaction((q) => store.loseRunnerWorkSteps(q, r.runId, 1, clock));
     const before = await r.commands();
     await r.run(async (receipt, p) => {
       await r.pushed(receipt, p);

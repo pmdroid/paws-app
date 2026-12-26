@@ -43,7 +43,6 @@ export async function probeRunnerDaemon(
   let heartbeatResponse: unknown = { leases: [], fenced: [] };
   let grantResponse: unknown = { token: runGrant, expiresAt: Date.now() + 60_000 };
   let eventResponse: unknown;
-  let repositoryResponse: Record<string, unknown> | undefined;
   let answersResponse: unknown;
   let resultResponse: unknown;
   let resultFenced = false;
@@ -137,21 +136,6 @@ export async function probeRunnerDaemon(
         workRequests.push({ path, body, bearer: true });
         deliveredEvents++;
         return deliver(eventResponse ?? { duplicate: deliveredEvents > 1 });
-      }
-      if (path === "/v1/runs/run-one/repository-credential") {
-        assert.equal(request.headers.get("authorization"), `Bearer ${runGrant}`);
-        const body = z
-          .strictObject({ generation: generations, access: z.enum(["read", "write"]) })
-          .parse(await request.json());
-        assert.equal(body.generation, 1);
-        workRequests.push({ path, body, bearer: true });
-        return deliver({
-          token: repositoryToken,
-          expiresAt: Date.now() + 60_000,
-          remoteUrl: "https://github.com/local/fixture.git",
-          branch: body.access === "write" ? "paws/local-1" : null,
-          ...repositoryResponse,
-        });
       }
       if (path === "/v1/runs/run-one/result") {
         assert.equal(request.headers.get("authorization"), `Bearer ${runGrant}`);
@@ -316,12 +300,7 @@ export async function probeRunnerDaemon(
       runId: "run-one",
       itemId: "item-one",
       generation: 1,
-      repository: {
-        owner: "local",
-        repo: "fixture",
-        remoteUrl: "https://github.com/local/fixture.git",
-        baseSha: "a".repeat(40),
-      },
+      repository: { id: "local/fixture", baseSha: "a".repeat(40) },
       profile: { agent: "claude", model: null },
       prompt: "Preserve rows.",
     };
@@ -580,7 +559,7 @@ export async function probeRunnerDaemon(
     await child("ack", ["command-review"]);
     commands = [];
     const requestsBeforeInvalid = peers.length;
-    assert.deepEqual((await child("invalid-work")).result, { rejected: 9 });
+    assert.deepEqual((await child("invalid-work")).result, { rejected: 6 });
     assert.equal(peers.length, requestsBeforeInvalid);
     const validHeartbeat = heartbeatResponse;
     for (const malformed of [
@@ -612,43 +591,6 @@ export async function probeRunnerDaemon(
         malformedHeartbeatResponses: 2,
         malformedGrantResponses: 3,
         malformedEventResponses: 1,
-      },
-    );
-    assert.deepEqual((await child("repository")).result, [
-      { remoteUrl: "https://github.com/local/fixture.git", branch: null },
-      { remoteUrl: "https://github.com/local/fixture.git", branch: "paws/local-1" },
-    ]);
-    const invalidCredentials = [
-      { expiresAt: 1 },
-      { expiresAt: Date.now() + 2 * 60 * 60_000 },
-      { token: "contains whitespace" },
-      { token: "contains\u0000control" },
-      { remoteUrl: "https://github.com/local/other.git" },
-      { remoteUrl: "https://user@github.com/local/fixture.git" },
-      { remoteUrl: "https://github.com/local/fixture.git?token=forbidden" },
-      { branch: null },
-      { branch: "main" },
-      { branch: "paws/../main" },
-      { branch: "paws/unsafe..branch" },
-      { branch: "paws/unsafe.lock" },
-      { credential: "forbidden" },
-    ];
-    for (const invalid of invalidCredentials) {
-      repositoryResponse = invalid;
-      await child("repository-write", [], configPath, false);
-    }
-    repositoryResponse = { branch: "paws/local-1" };
-    await child("repository-read", [], configPath, false);
-    repositoryResponse = undefined;
-    assert(!readFileSync(statePath, "utf8").includes(repositoryToken));
-    assert(!readFileSync(dbPath).includes(Buffer.from(repositoryToken)));
-    observe(
-      "repository credentials bind the admitted signed repository and access mode without persisting tokens",
-      true,
-      {
-        readBranch: null,
-        writeBranch: "paws/local-1",
-        malformedResponsesRejected: invalidCredentials.length + 1,
       },
     );
     assert.deepEqual((await child("results")).result, {

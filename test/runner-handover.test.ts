@@ -1,3 +1,4 @@
+import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -316,6 +317,8 @@ async function setup() {
       handoverFailure?: "commit" | "snapshot" | "publication";
     },
   ) {
+    if (extra.candidateSha && extra.candidateSha !== command.repository.baseSha)
+      await answeredCandidate(db, command, extra.candidateSha);
     await results.submit({
       runnerId,
       runId: command.runId,

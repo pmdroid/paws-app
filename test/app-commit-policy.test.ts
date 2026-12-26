@@ -4,15 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   commitPolicyMessage,
-  appBotCommitIdentity,
   commitCoauthorTrailers,
   validateCommitAttribution,
   policyCoauthors,
   policyPullRequestCredit,
   type GitCommitPolicy,
+  storedCommitPolicy,
 } from "../src/core";
 import { commitCheckpoint, git, runAgent, validateCandidateAttribution } from "../src/acp";
-import { createRunnerRepositories } from "../src/runner-repositories";
 import {
   beginImplementRun,
   insertQueuedItem,
@@ -21,19 +20,30 @@ import {
   getItemRunCommitPolicy,
   insertRun,
 } from "../src/db";
-import type { RunnerCommand } from "../src/runner-protocol";
 import { tempHome, withHomeStore } from "./helpers";
 
 const credit = {
-  id: 8,
   login: "steerer",
   name: "Task Steerer",
   email: "8+steerer@users.noreply.github.com",
 };
-const policy: GitCommitPolicy = { bot: { appId: "99", id: 88, login: "paws-test[bot]" }, credit };
+const policy: GitCommitPolicy = {
+  bot: {
+    login: "paws-test[bot]",
+    name: "Paws",
+    email: "88+paws-test[bot]@users.noreply.github.com",
+  },
+  credit,
+};
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+test("a policy stored with the App's numbers reads as today's policy", () => {
+  const bot = { appId: "99", id: 88, login: "paws-test[bot]" };
+  expect(storedCommitPolicy({ bot, credit: { id: 8, ...credit } })).toEqual(policy);
+  expect(storedCommitPolicy(policy)).toEqual(policy);
 });
 
 test("the policy credits exactly the delegating member with one trailer and one PR line", () => {
@@ -58,11 +68,11 @@ test("bot-only policy omits human credit and still rejects malformed identities"
   expect(policyCoauthors(botOnly)).toEqual([]);
   expect(commitPolicyMessage("change", botOnly)).toBe("change\n");
   expect(policyPullRequestCredit(botOnly)).toBe("");
-  expect(() => policyCoauthors({ ...botOnly, bot: { ...policy.bot, id: 0 } })).toThrow();
+  expect(() => policyCoauthors({ ...botOnly, bot: { ...policy.bot, email: "paws" } })).toThrow();
 });
 
 test("repeated consenting coauthor trailers are accepted but unknown coauthors are rejected", () => {
-  const bot = appBotCommitIdentity(policy.bot);
+  const { bot } = policy;
   const metadata = [bot.name, bot.email, bot.name, bot.email];
   const trailer = `Co-authored-by: ${credit.name} <${credit.email}>`;
   const message = `Squashed change\n\n${trailer}\n${trailer}\n`;
@@ -177,7 +187,7 @@ function checkpointCommit(tree: string, message: string, commitPolicy: GitCommit
     undefined,
     undefined,
     [],
-    appBotCommitIdentity(commitPolicy.bot),
+    commitPolicy.bot,
   );
 }
 
@@ -239,62 +249,6 @@ test("explicit agent overrides reject without rewriting any candidate SHA", asyn
   expect((await f.invoke(["rev-parse", "HEAD"])).trim()).toBe(head);
 });
 
-test("protected helper rejects a bad intermediate commit even with a valid final checkpoint before write token", async () => {
-  const f = await fixture();
-  const command: Extract<RunnerCommand, { type: "run" }> = {
-    id: "command",
-    runnerId: "runner",
-    workspaceId: "workspace",
-    issuedAt: 1000,
-    expiresAt: 2000,
-    type: "run",
-    runId: "run",
-    itemId: "item",
-    generation: 1,
-    repository: {
-      owner: "acme",
-      repo: "widgets",
-      remoteUrl: "https://github.com/acme/widgets.git",
-      baseSha: f.base,
-    },
-    profile: { agent: "claude", model: null },
-    prompt: "Implement",
-    commitPolicy: policy,
-  };
-  const accesses: string[] = [];
-  const repositories = createRunnerRepositories({
-    root: join(f.root, "cache"),
-    home: f.home,
-    readUrl: async (read) => {
-      accesses.push("read");
-      return read.repository.remoteUrl;
-    },
-    writeToken: async () => {
-      accesses.push("write");
-      return "synthetic";
-    },
-    networkGit: async (input) => {
-      if (input.operation !== "clone") throw new Error("Unexpected publication");
-      await git(["clone", "--bare", f.tree, input.dest!], { env: f.env });
-    },
-  });
-  await repositories.prepare(command);
-  await agent(f, true);
-  writeFileSync(join(f.tree, "repair"), "new valid tip");
-  const checkpoint = await checkpointCommit(f.tree, "tip", policy);
-  const bundle = join(f.root, "candidate.bundle");
-  await f.invoke(["bundle", "create", bundle, "HEAD", `^${f.base}`]);
-  await expect(
-    repositories.publish(command, {
-      sha: checkpoint.sha!,
-      branch: "paws/item",
-      bundle: Buffer.from(await Bun.file(bundle).arrayBuffer()),
-    }),
-  ).rejects.toThrow("attribution rejected");
-  expect(accesses).toEqual(["read", "read"]);
-  expect((await f.invoke(["rev-parse", "HEAD"])).trim()).toBe(checkpoint.sha!);
-});
-
 test("run attribution snapshot persists across reopen and cannot switch repair identities", async () => {
   const home = tempHome();
   roots.push(home);
@@ -309,7 +263,7 @@ test("run attribution snapshot persists across reopen and cannot switch repair i
     await insertRun(db, { itemId: item.id, now: 2 });
     expect(await getItemRunCommitPolicy(db, item.id)).toEqual(policy);
     await expect(
-      saveRunCommitPolicy(db, run.id, { ...policy, credit: { ...credit, id: 9 } }),
+      saveRunCommitPolicy(db, run.id, { ...policy, credit: { ...credit, login: "other" } }),
     ).rejects.toThrow("cannot change");
   });
 });

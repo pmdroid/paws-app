@@ -20,9 +20,7 @@ function command(runId: string): RunnerCommand {
     itemId: "item",
     generation: 1,
     repository: {
-      owner: "acme",
-      repo: "fixture",
-      remoteUrl: "https://github.com/acme/fixture.git",
+      id: "acme/fixture",
       baseSha: "a".repeat(40),
     },
     profile: { agent: "claude" },

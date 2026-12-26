@@ -1,18 +1,18 @@
 import { journalCaught } from "../journal";
 import {
-  appBotCommitIdentity,
   assertDescendsFromAny,
   candidateBases,
   checkpointRef,
   checkpointStart,
   commitCoauthorTrailers,
   commitIdentityEnv,
-  commitAttributionCheck,
+  type RepositoryId,
 } from "../core";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
+  readFileSync,
   rmSync,
   statSync,
   lstatSync,
@@ -22,28 +22,29 @@ import {
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { defaultGitExec, relayAccess, runGitHubGit } from "../git";
-import { UPSTREAM_MAIN_REF } from "../github";
 import {
   RunnerCommandSchema,
   type RunnerCommand,
   type RunnerRepositoryCommand,
   type RunnerRepositoryCommandResult,
+  type RunPublication,
 } from "../runner-protocol";
 
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "checks" }>;
 type NetworkOperation = {
-  operation: "clone" | "fetch" | "push";
+  operation: "clone" | "fetch";
   remoteUrl: string;
-  token: string | null;
+  token: null;
   cwd: string;
   dest?: string;
   refspec?: string;
-  lease?: string;
   filter?: string;
   objects?: string[];
   env: NodeJS.ProcessEnv;
   signal?: AbortSignal;
 };
+
+export type RunnerHandOver = { bundle: Buffer; sha: string };
 
 const queues = new Map<string, Promise<unknown>>();
 
@@ -51,7 +52,6 @@ export function createRunnerRepositories(options: {
   root: string;
   home: string;
   readUrl(command: WorkCommand): Promise<string>;
-  writeToken(command: WorkCommand): Promise<string>;
   networkGit?: (input: NetworkOperation) => Promise<void>;
   snapshotFilter?: string;
   agentHome?: string;
@@ -72,10 +72,9 @@ export function createRunnerRepositories(options: {
   const localEnv = { ...env, GIT_NO_LAZY_FETCH: "1" };
   const repositoryRoot = realpathSync(options.root);
   function serialize<T>(
-    command: { repository: { owner: string; repo: string } },
+    repository: RepositoryId,
     operation: (mirror: string) => Promise<T>,
   ): Promise<T> {
-    const repository = `${command.repository.owner}/${command.repository.repo}`;
     const key = join(
       repositoryRoot,
       `${createHash("sha256").update(repository.toLowerCase()).digest("hex")}.git`,
@@ -366,30 +365,6 @@ export function createRunnerRepositories(options: {
     signal?.throwIfAborted();
     chmodSync(mirror, 0o700);
   }
-  async function freshMain(
-    command: WorkCommand,
-    mirror: string,
-    signal?: AbortSignal,
-  ): Promise<string | null> {
-    try {
-      const refspec = `+refs/heads/main:${UPSTREAM_MAIN_REF}`;
-      await read(mirror, await options.readUrl(command), { refspec }, signal);
-      const main = (
-        await invoke([
-          "--git-dir",
-          mirror,
-          "rev-parse",
-          "--verify",
-          `${UPSTREAM_MAIN_REF}^{commit}`,
-        ])
-      ).trim();
-      return /^[a-f0-9]{40}$/.test(main) ? main : null;
-    } catch (error) {
-      signal?.throwIfAborted();
-      journalCaught(error, "runner-repositories.publish.freshMain", command.itemId);
-      return null;
-    }
-  }
   async function prefetch(
     mirror: string,
     tips: string[],
@@ -469,13 +444,34 @@ export function createRunnerRepositories(options: {
     if (statSync(blobs).size > 536_870_912)
       throw new Error("Runner snapshot blobs exceed size limit");
   }
+  async function bundled(
+    mirror: string,
+    head: string,
+    excluded: string,
+    signal?: AbortSignal,
+  ): Promise<RunnerHandOver> {
+    const id = randomUUID();
+    const ref = `refs/paws/checkpoint-${id}`;
+    const path = join(options.root, `hand-over-${id}.bundle`);
+    await invoke(["--git-dir", mirror, "update-ref", ref, head], signal);
+    try {
+      await invoke(
+        ["--git-dir", mirror, "bundle", "create", "--quiet", path, ref, "--not", excluded],
+        signal,
+      );
+      return { bundle: readFileSync(path), sha: head };
+    } finally {
+      rmSync(path, { force: true });
+      await invoke(["--git-dir", mirror, "update-ref", "-d", ref]);
+    }
+  }
   return {
     async prepare(
       input: WorkCommand,
       signal?: AbortSignal,
     ): Promise<{ mirror: string; bundle: string; blobs?: string }> {
       const command = parse(input);
-      return serialize(command, async (mirror) => {
+      return serialize(command.repository.id, async (mirror) => {
         signal?.throwIfAborted();
         const remoteUrl = await options.readUrl(command);
         signal?.throwIfAborted();
@@ -581,251 +577,73 @@ export function createRunnerRepositories(options: {
         }
       });
     },
-    async publish(
+    // Why: Rebuilds a candidate on what the branch holds now, after Paws answered that it moved.
+    async rebaseCandidate(
       input: WorkCommand,
-      candidate: { bundle: Buffer; sha: string; branch: string; rebase?: boolean; ref?: string },
+      candidate: { bundle: Buffer; sha: string; onto: string },
       signal?: AbortSignal,
-      lease?: string,
-      writeToken?: string,
-    ): Promise<string> {
+    ): Promise<RunnerHandOver> {
       const command = parse(input);
-      if (
-        !/^[a-f0-9]{40}$/.test(candidate.sha) ||
-        candidate.bundle.length === 0 ||
-        candidate.bundle.length > 536_870_912 ||
-        !/^paws\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(candidate.branch)
-      )
-        throw new Error("Invalid runner candidate");
-      if (lease !== undefined && !/^[a-f0-9]{40}$/.test(lease))
-        throw new Error("Invalid runner candidate lease");
       if (command.type !== "run") throw new Error("Only a run can publish a candidate");
-      const target = candidate.ref ?? `refs/heads/${candidate.branch}`;
-      const hidden = target === checkpointRef(candidate.branch);
-      if (!hidden && target !== `refs/heads/${candidate.branch}`)
-        throw new Error("Invalid runner candidate ref");
-      if (hidden && candidate.rebase) throw new Error("A runner checkpoint is never rebased");
-      await invoke(["check-ref-format", target], signal);
-      return serialize(command, async (mirror) => {
-        signal?.throwIfAborted();
+      if (![candidate.sha, candidate.onto].every((sha) => /^[a-f0-9]{40}$/.test(sha)))
+        throw new Error("Invalid runner candidate");
+      return serialize(command.repository.id, async (mirror) => {
+        const git = (args: string[]) => invoke(["--git-dir", mirror, ...args], signal);
+        const remoteUrl = await options.readUrl(command);
+        await sync(mirror, remoteUrl, signal);
         const path = join(options.root, `candidate-${randomUUID()}.bundle`);
         writeFileSync(path, candidate.bundle, { mode: 0o600, flag: "wx" });
         try {
-          await invoke(["--git-dir", mirror, "bundle", "verify", path], signal);
-          const heads = (await invoke(["--git-dir", mirror, "bundle", "list-heads", path], signal))
-            .trim()
-            .split("\n")
-            .filter(Boolean);
+          await git(["bundle", "verify", path]);
+          const heads = (await git(["bundle", "list-heads", path])).trim().split("\n");
           const head = heads.length === 1 ? heads[0]!.split(" ")[1] : undefined;
           if (!head || !/^(HEAD|refs\/paws\/checkpoint-[a-f0-9-]{36})$/.test(head))
             throw new Error("Runner candidate bundle must hold one head");
-          await invoke(["--git-dir", mirror, "fetch", "--no-tags", path, head], signal);
-          const sha = (
-            await invoke(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"], signal)
-          ).trim();
-          if (sha !== candidate.sha)
-            throw new Error("Runner candidate commit does not match its bundle");
-          const bases = await candidateBases(
-            (args) => invoke(["--git-dir", mirror, ...args], signal),
-            command.repository.baseSha,
-          );
-          if (command.repository.mainSha) bases.push(command.repository.mainSha);
-          const excluded = bases.map((base) => `^${base}`);
-          await assertDescendsFromAny(
-            (args) => invoke(["--git-dir", mirror, ...args], signal),
-            bases,
-            sha,
-          );
-          const rebased = await invoke(
-            ["--git-dir", mirror, "merge-base", "--is-ancestor", command.repository.baseSha, sha],
-            signal,
-          ).then(
-            () => false,
-            (caughtError1) => {
-              journalCaught(caughtError1, "runner-repositories.publish.invoke", null);
-              return true;
-            },
-          );
-          if (command.commitPolicy) {
-            const main = await freshMain(command, mirror, signal);
-            if (main) excluded.push(`^${main}`);
-            const commits = (
-              await invoke(
-                ["--git-dir", mirror, "--no-replace-objects", "rev-list", sha, ...excluded],
-                signal,
-              )
-            )
-              .trim()
-              .split("\n")
-              .filter(Boolean);
-            const check = commitAttributionCheck(command.commitPolicy);
-            for (const commit of commits) {
-              const metadata = (
-                await invoke(
-                  [
-                    "--git-dir",
-                    mirror,
-                    "--no-replace-objects",
-                    "show",
-                    "-s",
-                    "--format=%an%n%ae%n%cn%n%ce",
-                    commit,
-                  ],
-                  signal,
-                )
-              )
-                .trimEnd()
-                .split("\n");
-              const message = await invoke(
-                ["--git-dir", mirror, "--no-replace-objects", "show", "-s", "--format=%B", commit],
-                signal,
-              );
-              check.add(metadata, commitCoauthorTrailers(message), commit);
-            }
-            check.assert();
-          }
-          if (command.inputFiles?.length) {
-            const changed = (
-              await invoke(
-                [
-                  "--git-dir",
-                  mirror,
-                  "log",
-                  "--format=",
-                  "--name-only",
-                  "-z",
-                  "-m",
-                  "--no-renames",
-                  sha,
-                  ...excluded,
-                  "--",
-                ],
-                signal,
-              )
-            ).split("\0");
-            if (
-              changed.some((changedPath) =>
-                command.inputFiles!.some(
-                  (file) =>
-                    changedPath === file.path ||
-                    changedPath.startsWith(`${file.path}/`) ||
-                    file.path.startsWith(`${changedPath}/`),
-                ),
-              )
-            )
-              throw new Error("Private runner input cannot enter candidate history");
-          }
-          const ref = `refs/heads/paws-candidate-${randomUUID()}`;
-          try {
-            await invoke(["--git-dir", mirror, "update-ref", ref, sha]);
-            signal?.throwIfAborted();
-            const token = writeToken ?? (await options.writeToken(command));
-            signal?.throwIfAborted();
-            const push = (source: string, expected?: string, force = false) =>
-              network({
-                operation: "push",
-                remoteUrl: command.repository.remoteUrl,
-                token,
-                cwd: mirror,
-                refspec: `${force ? "+" : ""}${source}:${target}`,
-                ...(expected ? { lease: expected } : {}),
-                env,
-                signal,
-              });
-            try {
-              if (hidden) await push(sha, lease, lease === undefined);
-              else if (lease && lease !== sha) await push(sha, lease);
-              else if (!rebased) await push(sha);
-              else
-                await push(sha).catch((caughtError4) => {
-                  journalCaught(caughtError4, "runner-repositories.publish.push", null);
-                  return push(sha, command.repository.baseSha);
-                });
-              return sha;
-            } catch (error) {
-              if (!candidate.rebase || !branchMoved(error)) throw error;
-              journalCaught(error, "runner-repositories.publish.branchMoved", null);
-              let rejection: unknown = error;
-              for (let attempt = 0; attempt < CANDIDATE_REBASE_TRIES; attempt++) {
-                await network({
-                  operation: "fetch",
-                  remoteUrl: command.repository.remoteUrl,
-                  token,
-                  cwd: options.root,
-                  dest: mirror,
-                  env,
-                  signal,
-                });
-                signal?.throwIfAborted();
-                const tip = (
-                  await invoke(
-                    [
-                      "--git-dir",
-                      mirror,
-                      "rev-parse",
-                      "--verify",
-                      "--quiet",
-                      `refs/heads/${candidate.branch}^{commit}`,
-                    ],
-                    signal,
-                  ).catch((caughtError5) => {
-                    journalCaught(caughtError5, "runner-repositories.publish.tip", null);
-                    return "";
-                  })
-                ).trim();
-                /* Why: Paws takes a candidate only on its assigned base or main, so the tip needs
-                 * one.
-                 */
-                if (
-                  !tip ||
-                  !(await assertDescendsFromAny(
-                    (args) => invoke(["--git-dir", mirror, ...args], signal),
-                    [
-                      command.repository.baseSha,
-                      ...(command.repository.mainSha ? [command.repository.mainSha] : []),
-                    ],
-                    tip,
-                  ).then(
-                    () => true,
-                    (caughtError6) => {
-                      journalCaught(caughtError6, "runner-repositories.publish.tipBase", null);
-                      return false;
-                    },
-                  ))
-                )
-                  throw rejection;
-                const replayed = await replay(
-                  mirror,
-                  sha,
-                  [...excluded, `^${tip}`],
-                  tip,
-                  command.pullRequestDraft?.title,
-                  signal,
-                );
-                if (replayed === tip) return tip;
-                await invoke(["--git-dir", mirror, "update-ref", ref, replayed]);
-                try {
-                  await push(replayed, tip);
-                  return replayed;
-                } catch (retryError) {
-                  if (!branchMoved(retryError)) throw retryError;
-                  journalCaught(retryError, "runner-repositories.publish.branchMoved", null);
-                  rejection = retryError;
-                }
-              }
-              throw rejection;
-            }
-          } finally {
-            await invoke(["--git-dir", mirror, "update-ref", "-d", ref]);
-          }
+          await git(["fetch", "--no-tags", path, head]);
         } finally {
           rmSync(path, { force: true });
         }
+        const sha = (await git(["rev-parse", "FETCH_HEAD"])).trim();
+        if (sha !== candidate.sha)
+          throw new Error("Runner candidate commit does not match its bundle");
+        const assigned = [
+          command.repository.baseSha,
+          ...(command.repository.mainSha ? [command.repository.mainSha] : []),
+        ];
+        const tip = (await git(["rev-parse", "--verify", `${candidate.onto}^{commit}`])).trim();
+        // Why: Paws takes a candidate only on its assigned base or main, so the tip needs one.
+        await assertDescendsFromAny(git, assigned, tip);
+        const bases = await candidateBases(git, command.repository.baseSha);
+        // Why: `sync` just read main, whose commits belong to other people.
+        const main = await git(["for-each-ref", "--format=%(objectname)", "refs/heads/main"]);
+        const excluded = [
+          ...bases,
+          ...assigned.slice(1),
+          ...(main.trim() ? [main.trim()] : []),
+          tip,
+        ];
+        await prefetch(
+          mirror,
+          [command.repository.baseSha, tip],
+          (objects) => read(mirror, remoteUrl, { objects }, signal),
+          signal,
+        );
+        const replayed = await replay(
+          mirror,
+          sha,
+          excluded.map((base) => `^${base}`),
+          tip,
+          command.pullRequestDraft?.title,
+          signal,
+        );
+        // Why: A branch that already holds every change is handed over as it is.
+        return bundled(mirror, replayed, replayed === tip ? `${tip}^@` : tip, signal);
       });
     },
     async rebase(
       input: RunnerRepositoryCommand,
       readUrl: string,
-      writeToken: () => Promise<string>,
+      handOver: (rebased: RunnerHandOver) => Promise<Exclude<RunPublication, { state: "waiting" }>>,
       signal?: AbortSignal,
     ): Promise<RunnerRepositoryCommandResult> {
       const command = RunnerCommandSchema.parse(input);
@@ -834,7 +652,7 @@ export function createRunnerRepositories(options: {
       const agentHome = options.agentHome ?? "/var/lib/paws-agent";
       if (repositoryRoot === agentHome || repositoryRoot.startsWith(`${agentHome}/`))
         throw new Error("Runner rebase worktree cannot be under the agent's home");
-      return serialize(command, async (mirror) => {
+      return serialize(command.repository, async (mirror) => {
         signal?.throwIfAborted();
         await sync(mirror, readUrl, signal);
         for (const [name, sha] of [
@@ -846,7 +664,10 @@ export function createRunnerRepositories(options: {
             { signal },
           );
           if (found.stdout.trim() !== sha)
-            return { outcome: "failed", reason: `The ${name} commit ${sha} is not on GitHub.` };
+            return {
+              outcome: "failed",
+              reason: `The ${name} commit ${sha} is not in the repository.`,
+            };
         }
         await prefetch(
           mirror,
@@ -860,9 +681,7 @@ export function createRunnerRepositories(options: {
             ["--git-dir", mirror, "worktree", "add", "--quiet", "--detach", worktree, command.head],
             signal,
           );
-          const { GIT_COMMITTER_NAME, GIT_COMMITTER_EMAIL } = commitIdentityEnv(
-            appBotCommitIdentity(command.bot),
-          );
+          const { GIT_COMMITTER_NAME, GIT_COMMITTER_EMAIL } = commitIdentityEnv(command.bot);
           const commits = await firstParentCommits(
             mirror,
             command.head,
@@ -951,32 +770,15 @@ export function createRunnerRepositories(options: {
           const head =
             squashed ?? (await invoke(["-C", worktree, "rev-parse", "HEAD"], signal)).trim();
           await invoke(["-C", worktree, "merge-base", "--is-ancestor", command.main, head], signal);
-          const ref = `refs/heads/paws-candidate-${randomUUID()}`;
-          await invoke(["--git-dir", mirror, "update-ref", ref, head]);
-          try {
-            await network({
-              operation: "push",
-              remoteUrl: command.repository.remoteUrl,
-              token: await writeToken(),
-              cwd: mirror,
-              refspec: `${head}:refs/heads/${command.branch}`,
-              lease: command.head,
-              env,
-              signal,
-            });
-          } catch (error) {
-            signal?.throwIfAborted();
-            journalCaught(error, "runner-repositories.rebase.push", null);
-            return {
-              outcome: "failed",
-              reason: branchMoved(error)
+          const answer = await handOver(await bundled(mirror, head, command.main, signal));
+          if (answer.state === "published") return { outcome: "rebased", head: answer.head };
+          return {
+            outcome: "failed",
+            reason:
+              answer.state === "moved"
                 ? `The branch ${command.branch} moved from ${command.head}.`
-                : `Push failed: ${error instanceof Error ? error.message : String(error)}`,
-            };
-          } finally {
-            await invoke(["--git-dir", mirror, "update-ref", "-d", ref]);
-          }
-          return { outcome: "rebased", head };
+                : `Push failed: ${answer.message}`,
+          };
         } finally {
           await invoke(["--git-dir", mirror, "worktree", "remove", "--force", worktree]).catch(
             (caughtError) =>
@@ -1021,13 +823,6 @@ export async function fetchMissingObjects(
     signal?.throwIfAborted();
   }
   return objects;
-}
-
-const CANDIDATE_REBASE_TRIES = 3;
-
-function branchMoved(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /! \[rejected\][^\n]*\((stale info|non-fast-forward|fetch first)\)/.test(message);
 }
 
 export class CandidateRebaseConflict extends Error {

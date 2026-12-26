@@ -24,6 +24,8 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../
 import { tempStore } from "../pglite";
 import { eq } from "drizzle-orm";
 import { seed, signInFixtureRunner } from "../pglite-fixtures";
+import { answeredCandidate } from "../published-candidate";
+import { repositoryBinding } from "../repository-binding";
 
 export async function probeRunnerCoordinator(
   root: string,
@@ -197,13 +199,8 @@ export async function probeRunnerCoordinator(
       observedAtMs: now,
     });
     await bindLinearSessionTask(db, "coordinator-session", item.delegationId);
-    const repository = {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, item.id, repository);
+    const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
     await seed(db, (q) =>
       q.orm.insert(q.t.workspaceRepository).values({
         workspaceId: workspace.id,
@@ -289,6 +286,7 @@ export async function probeRunnerCoordinator(
       agentExited: true,
       candidateSha: "b".repeat(40),
     };
+    await answeredCandidate(db, { runId: run.id, generation: 1 }, result.candidateSha);
     const resultPath = `/v1/runs/${run.id}/result`;
     await assert.rejects(
       exchange(

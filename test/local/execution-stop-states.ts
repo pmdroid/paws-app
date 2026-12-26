@@ -27,6 +27,7 @@ import { openRunnerDaemon } from "../../src/runner-daemon";
 import { startServer } from "../../src/server";
 import { createWorkspaceAccess, type WorkspaceAccess } from "../../src/workspace";
 import { createExecutionControlsFixturePg } from "./execution-controls";
+import { repositoryBinding } from "../repository-binding";
 
 function write(db: Db, query: (q: Q) => PromiseLike<unknown>) {
   return db.run((q) => q.exec(query(q)));
@@ -129,13 +130,8 @@ async function remoteFixture(
         .where(eq(q.t.runner.id, runnerId)),
     );
     await daemon.heartbeat();
-    const repository = {
-      owner: "fixture",
-      repo: "allowed",
-      remoteUrl: "https://github.com/fixture/allowed.git",
-      baseSha: "a".repeat(40),
-    };
-    await bindWorkItemRepository(db, "controlled", repository);
+    const repository = { id: "fixture/allowed", baseSha: "a".repeat(40) };
+    await bindWorkItemRepository(db, "controlled", repositoryBinding(repository));
     if (state === "verifying")
       await write(db, (q) =>
         q.orm.update(q.t.run).set({ kind: "review" }).where(eq(q.t.run.id, runId)),

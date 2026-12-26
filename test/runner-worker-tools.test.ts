@@ -139,12 +139,7 @@ test("a run with addRepositories copies read-only repositories beside its checko
       generation: 1,
       issuedAt: 0,
       expiresAt: 1,
-      repository: {
-        owner: "acme",
-        repo: "app",
-        remoteUrl: "https://github.com/acme/app.git",
-        baseSha: "a".repeat(40),
-      },
+      repository: { id: "acme/app", baseSha: "a".repeat(40) },
       profile: { agent: "claude" as const, model: null },
       prompt: "Implement the issue",
       addRepositories: true,
