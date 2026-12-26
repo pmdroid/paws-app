@@ -31,9 +31,10 @@ import { readyItemsSteps, syncItemDependencies } from "../../src/intake";
 import { Orchestrator, type OrchestratorOptions } from "../../src/loop";
 import { confirmFakeMergePg, workspaceAdmission } from "../fake-workspace";
 import { candidateRef, git, mirrorPath, runDir } from "../../src/acp";
-import { guardGitHubPublication } from "../../src/loop/github-publication";
+import { guardedGitHub } from "../../src/code-host";
 import { publicationGuard } from "../../src/loop/publication";
 import { tempStore } from "../pglite";
+import { forGitHub } from "../github-repository";
 
 const { job, outbox, question, workItem } = pgSchema;
 
@@ -185,7 +186,7 @@ export async function probePublicationStop(
       pawsRoot: root,
       tracker: createFakeTracker(),
       repositories: [repository],
-      githubForRepository: () => github,
+      githubForRepository: forGitHub(() => github),
       admission: workspaceAdmission(db, {
         authority: (delegationId) => !pendingEpics.has(delegationId),
       }),
@@ -355,7 +356,7 @@ export async function probePublicationStop(
         if (pending) throw new Error("Refresh is pending");
       },
     });
-    const guarded = guardGitHubPublication(guard, github, repository);
+    const guarded = guardedGitHub(guard, github, repository);
     await assert.rejects(
       guarded.client.request({
         method: "PATCH",

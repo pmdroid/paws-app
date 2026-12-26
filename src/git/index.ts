@@ -33,3 +33,15 @@ export {
   type RepositoryReader,
 } from "./repository-reader";
 export { createFakeRepositoryAccess } from "./fake";
+export {
+  GITHUB_WORKSPACE_RETRY_MS,
+  GitHubHttpError,
+  GitHubNetworkError,
+  GitHubTokenError,
+  GitHubWorkspaceFault,
+  gitHubReadFault,
+  githubRateLimitResetAt,
+  isGitHubWorkspaceFault,
+  UPSTREAM_MAIN_REF,
+  type GitHubResponse,
+} from "./host-fault";

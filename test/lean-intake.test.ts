@@ -26,6 +26,7 @@ import { type AgentLaunch } from "../src/loop";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const created: AcceptedLinearEvent = {
   dedupeKey: "session:session:created",
@@ -163,7 +164,7 @@ async function setup(
     ...(noRunner ? { itemRunners: () => syncSteps(() => null) } : {}),
     ...(pulls && {
       repositories: [{ owner: "acme", repo: "app", remoteUrl: "https://github.com/acme/app.git" }],
-      githubForRepository: () => githubListing(pulls),
+      githubForRepository: forGitHub(() => githubListing(pulls)),
     }),
     secretsDir: join(root, "secrets"),
   });

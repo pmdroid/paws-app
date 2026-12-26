@@ -1,7 +1,8 @@
+import { GitHubTokenError } from "../git";
 import { expect, test } from "bun:test";
 import { CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING, rerunFailedCi } from "./ci-rerun";
 import type { TokenPurpose } from "./auth";
-import { GitHubTokenError, type GitHubClient } from "./types";
+import { type GitHubClient } from "./types";
 
 const head = "b".repeat(40);
 

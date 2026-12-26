@@ -16,6 +16,7 @@ import { githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { cloneRunner } from "./helpers";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const exec = promisify(execFile);
 const { privateKey } = generateKeyPairSync("rsa", {
@@ -77,12 +78,12 @@ test("a run the orchestrator starts records the instance that started it", async
     tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: githubClient(bare, github),
-    }),
+    })),
     launch: () => ({ command: "false", args: [], env: process.env }),
     journal: () => {},
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },

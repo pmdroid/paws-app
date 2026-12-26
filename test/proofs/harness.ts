@@ -69,6 +69,7 @@ import { linkReviewers } from "../linked-reviewers";
 import { tempStore } from "../pglite";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { SESSION_MESSAGE_PATH, handleSessionMessage } from "../../src/session-controls";
+import { forGitHub } from "../github-repository";
 
 export type LaunchInput = Parameters<AgentLaunch>[0];
 type GitHubRequest = Parameters<GitHubClient["request"]>[0];
@@ -792,7 +793,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
           ? [{ owner, repo: proof.secondRepository, remoteUrl: bare }]
           : []),
       ],
-      githubForRepository: () => binding,
+      githubForRepository: forGitHub(() => binding),
       codeHostForRepository: () =>
         boundGitHubHost(binding, {
           gitAccess: (...input) => remote.gitAccess(...input),

@@ -1,4 +1,10 @@
-import { createFetchGitHubClient, signAppJwt, type GitHubClient } from "../github";
+import {
+  createFetchGitHubClient,
+  GITHUB_APP_EVENTS,
+  INSTALLATION_PERMISSIONS,
+  signAppJwt,
+  type GitHubClient,
+} from "../github";
 import { discoverGitHubInstallation, type InstalledApp } from "./github-installation";
 import { createGitHubInstallationCheck } from "./github-installation-check";
 import { githubRepositoryChoices } from "./github-repository-choices";
@@ -17,6 +23,8 @@ export function createGitHubSetupCalls(http: typeof fetch = fetch) {
   const jwt = (app: Pick<InstalledApp, "appId" | "privateKeyPem">) =>
     signAppJwt(app.appId, app.privateKeyPem);
   return {
+    permissions: INSTALLATION_PERMISSIONS,
+    events: GITHUB_APP_EVENTS,
     async registration(app: Pick<InstalledApp, "appId" | "privateKeyPem">, signal: AbortSignal) {
       const request = { method: "GET" as const, path: "/app", token: jwt(app) };
       const found = parsed(await within(signal).request(request), registrationSchema, "the app");

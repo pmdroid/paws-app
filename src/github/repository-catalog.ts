@@ -1,6 +1,7 @@
+import { GitHubTokenError } from "../git";
 import { rememberInstallationToken } from "./call-metrics";
 import { signAppJwt } from "./jwt";
-import { GitHubTokenError, MAX_TOKEN_TTL_MS, TOKEN_TTL_SKEW_MS, type GitHubClient } from "./types";
+import { MAX_TOKEN_TTL_MS, TOKEN_TTL_SKEW_MS, type GitHubClient } from "./types";
 
 export type CatalogRepository = {
   owner: string;

@@ -1,10 +1,10 @@
+import { GitHubHttpError, type GitHubResponse, gitHubReadFault } from "../git";
 import { journalCaught } from "../journal";
 import { z } from "zod";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
 import { repoApiPath } from "./client";
-import { GitHubHttpError, type GitHubClient, type GitHubResponse } from "./types";
-import { gitHubReadFault } from "./workspace-fault";
+import { type GitHubClient } from "./types";
 
 export const PULL_MERGEABLE_READS = 4;
 export const PULL_MERGEABLE_RETRY_MS = 2_000;

@@ -15,7 +15,7 @@ import {
   createFakeTracker,
 } from "../linear";
 import { LinearTaskAccess } from "./linear-task-access";
-import { guardGitHubPublication } from "./github-publication";
+import { guardedGitHub } from "../code-host";
 import { publicationGuard } from "./publication";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -62,7 +62,7 @@ function fixture(
       await state.verify();
     },
   });
-  const guarded = guardGitHubPublication(guard, github, {
+  const guarded = guardedGitHub(guard, github, {
     owner: "owner",
     repo: "repo",
     remoteUrl: "https://github.com/owner/repo.git",
@@ -447,7 +447,7 @@ test("only tokens, pushes, pull request writes and merges read the publication s
       asserts.push(`${purpose}:${merging === true}:${fresh === true}`);
     },
   });
-  const guarded = guardGitHubPublication(guard, github, {
+  const guarded = guardedGitHub(guard, github, {
     owner: "owner",
     repo: "repo",
     remoteUrl: "https://github.com/owner/repo.git",

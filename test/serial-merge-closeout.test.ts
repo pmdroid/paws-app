@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../src/git";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -12,7 +13,6 @@ import {
   fakeRequiredChecks,
   rebaseOntoMain,
   type GitHubClient,
-  type GitHubResponse,
 } from "../src/github";
 import { squashPull } from "./merge/merge-lane";
 

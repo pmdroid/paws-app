@@ -7,15 +7,10 @@ import {
   replaceSetting,
   type Db,
 } from "../db";
-import {
-  acquireOperationToken,
-  createFetchGitHubClient,
-  signAppJwt,
-  type GitHubBinding,
-} from "../github";
 import type { IssueIntake } from "../issue-intake";
 import { journalCaught } from "../journal";
 import { type GitHubIssuesOptions } from "../plugins";
+import type { GitHubIssueApp, GitHubIssueCalls } from "./github-issue-calls";
 import { registerGitHubIssues } from "./github-issues";
 
 const name = z
@@ -33,7 +28,7 @@ const selection = z.object({
 });
 type Selection = z.infer<typeof selection>;
 const key = (workspaceId: string) => "github-issues.v1:" + workspaceId;
-type Credentials = { app: GitHubBinding; webhookSecret: string; generation: number };
+type Credentials = { app: GitHubIssueApp; webhookSecret: string; generation: number };
 type Resolve = (workspaceId: string, repository: string) => Promise<Credentials | null>;
 
 export function githubIssueCredentials(
@@ -47,7 +42,6 @@ export function githubIssueCredentials(
     generation: number;
   }>,
 ): Resolve {
-  const client = createFetchGitHubClient();
   return async (workspaceId, repository) => {
     const connected = await store.run((q) => githubConnectionSteps(q, workspaceId));
     if (
@@ -77,7 +71,6 @@ export function githubIssueCredentials(
         appId: current.appId,
         privateKeyPem: current.privateKeyPem,
         installationId: connected.installation_id,
-        client,
       },
       webhookSecret: current.webhookSecret,
       generation: connected.generation,
@@ -85,16 +78,9 @@ export function githubIssueCredentials(
   };
 }
 
-async function inspect(app: GitHubBinding, repository: string) {
-  const [owner = "", repo = ""] = repository.split("/");
-  const path = "/repos/" + repository;
+async function inspect(github: GitHubIssueCalls, app: GitHubIssueApp, repository: string) {
   const signal = AbortSignal.timeout(12000);
-  const result = await app.client.request({
-    method: "GET",
-    path: path + "/installation",
-    token: signAppJwt(app.appId, app.privateKeyPem),
-    signal,
-  });
+  const result = await github.installation(app, repository, signal);
   const installation = z
     .object({
       id,
@@ -112,8 +98,8 @@ async function inspect(app: GitHubBinding, repository: string) {
     !installation.data.events.includes("issues")
   )
     return null;
-  const token = await acquireOperationToken({ ...app, owner, repo }, "pr");
-  const found = await app.client.request({ method: "GET", path, token, signal });
+  const path = "/repos/" + repository;
+  const found = await github.request(app, repository, { method: "GET", path, signal });
   const match = z
     .object({ id, full_name: z.string(), has_issues: z.literal(true) })
     .safeParse(found.body);
@@ -134,7 +120,12 @@ function matches(current: Credentials | null, saved: Selection) {
   );
 }
 
-export function createGitHubIssueRoutes(store: Db, intake: IssueIntake, resolve: Resolve) {
+export function createGitHubIssueRoutes(
+  store: Db,
+  intake: IssueIntake,
+  resolve: Resolve,
+  github: GitHubIssueCalls,
+) {
   const routes = new Map<string, string | null>();
   async function list(workspaceId: string) {
     return parse(await readSetting(store, key(workspaceId)));
@@ -147,7 +138,7 @@ export function createGitHubIssueRoutes(store: Db, intake: IssueIntake, resolve:
       const current = await resolve(workspaceId, repository);
       if (!current) return false;
       const { app, generation } = current;
-      const repositoryId = await inspect(app, repository);
+      const repositoryId = await inspect(github, app, repository);
       if (!repositoryId) return false;
       next.push({
         repository,
@@ -189,12 +180,14 @@ export function createGitHubIssueRoutes(store: Db, intake: IssueIntake, resolve:
     }
     const entry = registerGitHubIssues(store, intake, {
       ...original,
+      github,
       workspaceId,
       repository,
       repositoryId,
       labels,
       access,
-      verifyInstallation: async () => (await inspect(original.app, repository)) === repositoryId,
+      verifyInstallation: async () =>
+        (await inspect(github, original.app, repository)) === repositoryId,
       since: saved.since,
     });
     routes.set(routeKey, entry.instance);

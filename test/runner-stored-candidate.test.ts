@@ -39,6 +39,7 @@ import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
@@ -237,7 +238,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
     scheduling: async () => ({}),
     githubMirrors: false,
-    githubForRepository: () => binding,
+    githubForRepository: forGitHub(() => binding),
     codeHostForRepository: () =>
       boundGitHubHost(binding, createFakeRepositoryAccess({ "acme/fixture": origin })),
     reviewRequirements: async () => ({ ok: true, items: [] }),

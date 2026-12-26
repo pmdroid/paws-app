@@ -34,6 +34,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
 import { seed as seedRows } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { forGitHub } from "./github-repository";
 
 const exec = promisify(execFile);
 const THIRTEEN = Array.from({ length: 13 }, (_, index) => `check-${index + 1}`);
@@ -120,12 +121,12 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
     tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: githubClient(bare, github),
-    }),
+    })),
     launch,
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
   });
@@ -349,12 +350,12 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
     tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: githubClient(bare, github),
-    }),
+    })),
     launch,
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
   });
@@ -579,12 +580,12 @@ async function runnerChecks(
     tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
       client: githubClient(bare, github),
-    }),
+    })),
     launch,
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
   });

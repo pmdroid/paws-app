@@ -21,6 +21,7 @@ import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtu
 import { tempStore } from "../../test/pglite";
 import { Orchestrator } from "./orchestrator";
 import { NO_PULL_REQUEST_YET, pullRequestLabelTools } from "./pull-request-label-tool";
+import { forGitHub } from "../../test/github-repository";
 
 const stores: { close(): Promise<void> }[] = [];
 afterAll(() => Promise.all(stores.map((store) => store.close())));
@@ -89,7 +90,7 @@ async function setup(options: { switchOn: boolean; pull: boolean; mode?: string 
     pawsRoot,
     tracker: createFakeTracker(),
     repositories: [repository],
-    githubForRepository: () => binding,
+    githubForRepository: forGitHub(() => binding),
   }) as unknown as {
     shutdown(): Promise<void>;
     trustedRunInputs(

@@ -1,3 +1,4 @@
+import type { GitHubResponse } from "../git";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -35,11 +36,11 @@ import {
   type FakeReviewThread,
   type GitHubBinding,
   type GitHubClient,
-  type GitHubResponse,
 } from "../github";
 import { advanceMerge, type MergeCapabilities, type MergeStep } from "../merge";
 import { askSteps as rawAsk, findOpenQuestion } from "../questions";
 import { acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
+import { gitHubRepository } from "../code-host";
 import { mergePublication, mergePull } from "./merge-host";
 import { CI_REVIEW_WAIT_SOURCE } from "./pull-ci";
 import { handlePullComments, type PullCommentFilter } from "./pull-comments";
@@ -199,7 +200,12 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
       flush: async () => {},
     },
     publish: async (item) => {
-      const github: GitHubBinding = {
+      const repository = {
+        owner: "acme",
+        repo: "one",
+        remoteUrl: "https://github.com/acme/one.git",
+      };
+      const binding: GitHubBinding = {
         appId: "1",
         installationId: "2",
         privateKeyPem: "unused",
@@ -209,18 +215,14 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
       return mergePublication(
         mergePull(
           {
-            repository: {
-              owner: "acme",
-              repo: "one",
-              remoteUrl: "https://github.com/acme/one.git",
-            },
+            repository,
             pull: { number: 7, url: "https://github.com/acme/one/pull/7" },
             head: item.checkpoint?.wipCommit ?? HEAD,
             signal: new AbortController().signal,
           },
-          github,
+          gitHubRepository(binding, repository),
         ),
-        { ...github, gitExec: unused("gitExec") },
+        gitHubRepository({ ...binding, gitExec: unused("gitExec") }, repository),
         {
           worktree: "/nonexistent",
           issue: "eng-1",

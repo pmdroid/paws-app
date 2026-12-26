@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { createMetricsRecorder } from "../metrics";
-import { githubCaller, githubOperation, rememberInstallationToken } from "./call-metrics";
+import { createMetricsRecorder, githubCaller } from "../metrics";
+import { githubOperation, rememberInstallationToken } from "./call-metrics";
 import { createFetchGitHubClient } from "./client";
 import { checkRepositoryReadAccess } from "./repository-access";
 

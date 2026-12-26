@@ -44,6 +44,7 @@ import { cloneRunnerPg, tickWithRestartsPg } from "../e2e-harness";
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
 import { workspaceAdmission } from "../fake-workspace";
+import { forGitHub } from "../github-repository";
 
 export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "success",
@@ -461,7 +462,7 @@ export async function probeRunnerOrchestration(
         : {}),
       ...(merging
         ? {
-            githubForRepository: () => ({
+            githubForRepository: forGitHub(() => ({
               appId: "",
               installationId: "",
               privateKeyPem: "",
@@ -527,7 +528,7 @@ export async function probeRunnerOrchestration(
                   );
                 },
               },
-            }),
+            })),
           }
         : {}),
       launch() {

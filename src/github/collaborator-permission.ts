@@ -1,14 +1,12 @@
+import type { RepositoryPermission } from "../core";
 import { journalCaught } from "../journal";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import type { GitHubClient } from "./types";
 
-export type RepositoryPermission = "write" | "read" | "unknown";
-
 const PUSH_ROLES = new Set(["admin", "maintain", "write"]);
 const BUILT_IN_ROLES = new Set([...PUSH_ROLES, "triage", "read", "none"]);
 const PERMISSION_TIMEOUT_MS = 3_000;
-const PERMISSION_CACHE_MS = 10 * 60_000;
 
 type PermissionInput = {
   client: GitHubClient;
@@ -60,22 +58,4 @@ async function readPermission(
     journalCaught(error, "github.readCollaboratorPermission", null);
     return "unknown";
   }
-}
-
-export function cachedRepositoryPermission(
-  now: () => number = Date.now,
-): (
-  repository: string,
-  login: string,
-  read: () => Promise<RepositoryPermission>,
-) => Promise<RepositoryPermission> {
-  const cache = new Map<string, { at: number; answer: Promise<RepositoryPermission> }>();
-  return (repository, login, read) => {
-    const key = `${repository}\n${login}`.toLowerCase();
-    const hit = cache.get(key);
-    if (hit && now() - hit.at < PERMISSION_CACHE_MS) return hit.answer;
-    const answer = read().catch((): RepositoryPermission => "unknown");
-    cache.set(key, { at: now(), answer });
-    return answer;
-  };
 }

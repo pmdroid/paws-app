@@ -62,6 +62,7 @@ import {
   sourceIdentifier,
   taskPath,
 } from "./loop-e2e-support";
+import { forGitHub } from "./github-repository";
 
 test("an ACP reviewer refused a terminal tool with only allow options finishes its review", async () => {
   const layout = await repoLayout("paws-e2e-");
@@ -217,12 +218,12 @@ for (const sameModel of [true, false]) {
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: PRIVATE_KEY,
         client: githubClient(layout.bare, github),
-      }),
+      })),
       launch(input) {
         launches.push({ purpose: input.purpose, profile: input.profile });
         const scriptPath = path.join(layout.root, `profile-${++sequence}.json`);
@@ -302,12 +303,12 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: PRIVATE_KEY,
         client: githubClient(layout.bare, github),
-      }),
+      })),
       launch(input) {
         launched.push(input.purpose);
         if (input.purpose === "implement") implementerProfiles.push(input.profile);
@@ -405,12 +406,12 @@ test("a verifying candidate with no commit and no session model restarts impleme
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
       client: githubClient(layout.bare, github),
-    }),
+    })),
     launch(input) {
       launched.push(input.purpose);
       const scriptPath = path.join(layout.root, `empty-${++sequence}.json`);
@@ -509,7 +510,7 @@ for (const movedHead of [false, true]) {
         tracker,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
         publicationGitExec,
-        githubForRepository: () => ({
+        githubForRepository: forGitHub(() => ({
           appId: "1",
           installationId: "2",
           privateKeyPem: PRIVATE_KEY,
@@ -523,7 +524,7 @@ for (const movedHead of [false, true]) {
               return originalClient.request(request);
             },
           },
-        }),
+        })),
         launch(input) {
           if (input.purpose === "review") reviews++;
           const script = path.join(layout.root, `merge-restart-${++sequence}.json`);
@@ -692,7 +693,7 @@ test("the active task merges while a later task in its session also waits to mer
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
@@ -710,7 +711,7 @@ test("the active task merges while a later task in its session also waits to mer
           return { status: 200, body };
         },
       },
-    }),
+    })),
     launch(input) {
       sequence += 1;
       const scriptPath = path.join(layout.root, `pair-${sequence}.json`);
@@ -792,7 +793,7 @@ test.each(["pending", "merged"] as const)(
         ciReadDebounceMs: 0,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
         publicationGitExec,
-        githubForRepository: () => ({
+        githubForRepository: forGitHub(() => ({
           appId: "1",
           installationId: "2",
           privateKeyPem: PRIVATE_KEY,
@@ -812,7 +813,7 @@ test.each(["pending", "merged"] as const)(
               return client.request(req);
             },
           },
-        }),
+        })),
         launch(input) {
           sequence += 1;
           if (input.purpose === "implement") prompts.push(input.prompt);
@@ -957,12 +958,12 @@ test("post_update posts one Linear thought and refuses a second update within a 
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
       client: githubClient(layout.bare, github),
-    }),
+    })),
     launch(input) {
       sequence += 1;
       const scriptPath = path.join(layout.root, `update-tool-${sequence}.json`);
@@ -1042,12 +1043,12 @@ test("reply posts each answer as a Linear response and refuses a sixth in one tu
     tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
-    githubForRepository: () => ({
+    githubForRepository: forGitHub(() => ({
       appId: "1",
       installationId: "2",
       privateKeyPem: PRIVATE_KEY,
       client: githubClient(layout.bare, github),
-    }),
+    })),
     launch(input) {
       sequence += 1;
       const scriptPath = path.join(layout.root, `reply-tool-${sequence}.json`);
@@ -1131,7 +1132,7 @@ test.each([false, true])(
       tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
-      githubForRepository: () => ({
+      githubForRepository: forGitHub(() => ({
         appId: "1",
         installationId: "2",
         privateKeyPem: PRIVATE_KEY,
@@ -1148,7 +1149,7 @@ test.each([false, true])(
             return { status: 200, body };
           },
         },
-      }),
+      })),
       launch(input) {
         sequence += 1;
         const scriptPath = path.join(layout.root, `ci-${sequence}.json`);
