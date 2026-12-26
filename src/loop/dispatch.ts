@@ -1,4 +1,3 @@
-import { delegatorSteps } from "./linear-tools";
 import {
   deliverUntrustedFeedbackComment,
   UNTRUSTED_FEEDBACK_COMMENT_OP,
@@ -18,6 +17,7 @@ import {
   getWorkItemSteps,
   getPlanProposalSteps,
   getIssueSplitSteps,
+  itemOwnerScopeRowSteps,
   reconcileLinearPartsSteps,
   inheritPersonMergeSteps,
   prepareLinearActivitySteps,
@@ -351,19 +351,24 @@ async function fileSplit(
   const split = splitId ? await store.run((q) => getIssueSplitSteps(q, splitId)) : null;
   if (!split || split.itemId !== readString(payload, "itemId"))
     throw new Error("Missing split proposal");
+  const current = function* (q: Q) {
+    const item = yield* getWorkItemSteps(q, split.itemId, true);
+    if (fence && !(yield* fence(q))) throw new Error("Split was superseded");
+    if (
+      !item ||
+      item.sessionKey !== readString(payload, "sessionId") ||
+      item.linearIssueId !== split.parentIssueId ||
+      item.state !== "completed" ||
+      item.cancelRequested ||
+      (split.workspaceId !== null &&
+        (yield* itemOwnerScopeRowSteps(q, item.id))?.workspaceId !== split.workspaceId)
+    )
+      throw new Error("Split parent changed");
+    return item;
+  };
   if (split.filedAt !== null)
     return store.transaction(function* (q) {
-      const item = yield* getWorkItemSteps(q, split.itemId, true);
-      if (fence && !(yield* fence(q))) throw new Error("Split was superseded");
-      if (
-        !item ||
-        item.sessionKey !== readString(payload, "sessionId") ||
-        item.linearIssueId !== split.parentIssueId ||
-        item.cancelRequested ||
-        item.state !== "completed" ||
-        (yield* delegatorSteps(q, item))?.workspaceId !== split.workspaceId
-      )
-        throw new Error("Split parent changed");
+      yield* current(q);
       yield* reconcileLinearPartsSteps(q, split.id, Date.now());
     });
   const parent = await tracker.loadEpic(split.parentIssueId);
@@ -377,17 +382,8 @@ async function fileSplit(
   });
   if (options?.isCurrent && !(await options.isCurrent())) throw new Error("Split was superseded");
   await store.transaction(function* (q) {
-    const item = yield* getWorkItemSteps(q, split.itemId, true);
-    if (fence && !(yield* fence(q))) throw new Error("Split was superseded");
+    const item = yield* current(q);
     if (yield* outboxKeyExistsSteps(q, `split-filed:${split.id}`)) return;
-    if (
-      !item ||
-      item.sessionKey !== readString(payload, "sessionId") ||
-      item.linearIssueId !== split.parentIssueId ||
-      item.state !== "completed" ||
-      item.cancelRequested
-    )
-      throw new Error("Split parent changed");
     if (earlier.some(Boolean))
       yield* inheritPersonMergeSteps(
         q,

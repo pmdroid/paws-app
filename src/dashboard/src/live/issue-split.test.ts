@@ -343,6 +343,7 @@ describe("the split proposal on the parent issue", () => {
         NOW + 3,
       );
     });
+    expect((await detail(db, "ENG-1")).split?.children[0]?.path).toBe("/dashboard/issues/ENG-2");
     for (const [position, id] of ["ENG-2", "W-1"].entries()) {
       expect((await detail(db, id)).splitParent).toMatchObject({
         identifier: "ENG-1",
@@ -364,6 +365,7 @@ describe("the split proposal on the parent issue", () => {
       ),
     );
     expect((await detail(db, "ENG-2")).splitParent).toBeUndefined();
+    expect((await detail(db, "ENG-1")).split?.children[0]?.path).toBeUndefined();
   });
 
   test("an item without a split has no split", async () => {

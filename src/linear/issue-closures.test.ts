@@ -60,18 +60,15 @@ test("closure reads ask in chunks of 100 and keep closed or archived issues only
 });
 
 test("filing checks keep every existing issue but only a completed state satisfies a prerequisite", async () => {
+  const nodes = [
+    { id: "done", state: { type: "completed" } },
+    { id: "archive", archivedAt: "2026-10-25T00:00:00Z" },
+    { id: "canceled", state: { type: "canceled" } },
+    { id: "open", state: { type: "started" } },
+  ];
   const read = existingIssueIds({
     async query() {
-      return {
-        issues: {
-          nodes: [
-            { id: "done", state: { type: "completed" } },
-            { id: "archive", archivedAt: "2026-10-25T00:00:00Z" },
-            { id: "canceled", state: { type: "canceled" } },
-            { id: "open", state: { type: "started" } },
-          ],
-        },
-      };
+      return { issues: { nodes } };
     },
   });
   expect(await read(["done", "archive", "canceled", "open", "absent"])).toEqual(

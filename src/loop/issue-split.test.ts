@@ -820,18 +820,21 @@ test.each(["before", "after", "other"])(
   },
 );
 
-test("a refused split keeps the earlier part in place and cannot close on its merge alone", async () => {
-  const { db, earlier, deliver, messages } = await queuedLegacyPart("second");
-  await db.run((q) =>
+const setMember = (db: Db, active: boolean) =>
+  db.run((q) =>
     syncWorkspaceMemberSteps(q, {
       workspaceId: "ws",
       userId: "ann",
       role: "member",
-      active: false,
-      teamIds: [],
-      now: 30,
+      active,
+      teamIds: active ? ["pas"] : [],
+      now: active ? 50 : 30,
     }),
   );
+
+test("a refused split keeps the earlier part in place and cannot close on its merge alone", async () => {
+  const { db, earlier, deliver, messages } = await queuedLegacyPart("second");
+  await setMember(db, false);
   await deliver();
   expect(await db.transaction((q) => closeMergedSplitSteps(q, earlier, 40))).toBeNull();
   await deliver();
@@ -847,23 +850,12 @@ test("a refused split keeps the earlier part in place and cannot close on its me
 
 test("redelivery after membership returns cannot undo a refused split", async () => {
   const { db, deliver, messages } = await queuedLegacyPart(false);
-  const setMember = (active: boolean) =>
-    db.run((q) =>
-      syncWorkspaceMemberSteps(q, {
-        workspaceId: "ws",
-        userId: "ann",
-        role: "member",
-        active,
-        teamIds: active ? ["pas"] : [],
-        now: active ? 50 : 30,
-      }),
-    );
-  await setMember(false);
+  await setMember(db, false);
   await deliver();
   expect(
     (await messages()).filter((r) => r.idempotencyKey.startsWith("split-filed:")),
   ).toHaveLength(1);
-  await setMember(true);
+  await setMember(db, true);
   await deliver();
   expect(await db.run((q) => listWorkGroupChildrenSteps(q, "older"))).toHaveLength(0);
 });
@@ -885,8 +877,10 @@ test("a superseded split cannot start work after the tracker read", async () => 
   expect(await db.run((q) => listWorkGroupChildrenSteps(q, "older"))).toHaveLength(0);
 });
 
-test("a filed split cannot be replayed against a changed parent", async () => {
+test("a filed split can be replayed after deactivation but not against a changed parent", async () => {
   const { db, deliver } = await queuedLegacyPart(true);
+  await deliver();
+  await setMember(db, false);
   await deliver();
   await db.run((q) =>
     q.exec(
