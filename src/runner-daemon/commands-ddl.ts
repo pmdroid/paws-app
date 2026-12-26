@@ -5,6 +5,9 @@ export function createCommandStore(db: Database, credentials = "main") {
     "CREATE TABLE IF NOT EXISTS command_receipt (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT",
   );
   db.run(
+    "CREATE TABLE IF NOT EXISTS credential_return_hold (id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, binding_id TEXT NOT NULL, version INTEGER NOT NULL) STRICT",
+  );
+  db.run(
     "CREATE TABLE IF NOT EXISTS superseded_return (id TEXT PRIMARY KEY REFERENCES command_receipt(id) ON DELETE CASCADE) STRICT",
   );
   db.run(

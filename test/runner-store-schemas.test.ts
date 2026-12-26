@@ -178,6 +178,7 @@ test("a commands.db made by the old bootstrap opens, keeps its rows and prunes",
     expect(definitions(db).filter((line) => before.includes(line))).toEqual(before);
     expect(added).toEqual([
       expect.stringMatching(/^CREATE TABLE agent_credential /),
+      expect.stringMatching(/^CREATE TABLE credential_return_hold /),
       expect.stringMatching(/^CREATE TABLE superseded_return /),
     ]);
     expect(await daemon.pruneRetired()).toBe(5);

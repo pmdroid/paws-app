@@ -64,6 +64,32 @@ function hold(home: string, id: string, root: string, worker: { pid: number; bor
   confirmRunnerAccountHold(home, id, { scope, ...worker });
 }
 
+test("clearing a leased sign-in preserves its sealed return and another account", () => {
+  const root = agentHome();
+  const store = runnerAgentCredentials(root);
+  const path = ".claude/.credentials.json";
+  const file = (refreshToken: string | null) => {
+    const claudeAiOauth = { accessToken: "fixture", refreshToken, expiresAt: Date.now() + 60000 };
+    return { path, data: Buffer.from(JSON.stringify({ claudeAiOauth })).toString("base64") };
+  };
+  store.write(a, "claude", [file(null)]);
+  store.write(b, "claude", [file("fixture-rotation")]);
+  expect(store.leased!(a, "claude")).toBe(true);
+  expect(store.leased!(b, "claude")).toBe(false);
+  const home = runnerAccountHome(root, a);
+  writeReturnedCredentials(home, execution, "sealed-fixture");
+  store.clearSignIn!(a, "claude");
+  expect(store.leased!(a, "claude")).toBe(false);
+  expect(() => readFileSync(join(home, path))).toThrow();
+  expect(store.readReturned!(a, execution)?.toString()).toBe("sealed-fixture");
+  expect(readFileSync(join(runnerAccountHome(root, b), path)).length).toBeGreaterThan(0);
+  symlinkSync(join(runnerAccountHome(root, b), path), join(home, path));
+  expect(() => store.leased!(a, "claude")).toThrow();
+  store.remove(a, "claude");
+  expect(store.readReturned!(a, execution)).toBeNull();
+  expect(readFileSync(join(runnerAccountHome(root, b), path)).length).toBeGreaterThan(0);
+});
+
 test("a command without an account opens no home", () => {
   const root = agentHome();
   expect(() => openRunnerAccountHome(root, undefined as unknown as typeof a, "claude")).toThrow();

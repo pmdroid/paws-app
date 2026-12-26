@@ -5,6 +5,14 @@ export const commandReceipt = sqliteTable("command_receipt", {
   expiresAt: integer("expires_at").notNull(),
 });
 
+// Security: Remember uncertainty across a restart without retaining sign-in contents.
+export const credentialReturnHold = sqliteTable("credential_return_hold", {
+  id: text("id").primaryKey(),
+  executionId: text("execution_id").notNull(),
+  bindingId: text("binding_id").notNull(),
+  version: integer("version").notNull(),
+});
+
 export const supersededReturn = sqliteTable("superseded_return", {
   id: text("id")
     .primaryKey()
