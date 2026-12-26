@@ -43,6 +43,6 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 
    The entry file's default export is a function that returns the plugin.
 
-2. Run `paws plugin build <folder>`. It writes one file of at most 10 MB and its manifest to the `dist` folder.
+2. Run `paws plugin build <folder>`. It writes one file of at most 10 MB, its manifest and the licenses of the libraries in it to the `dist` folder. A library without a license stops the build.
 3. Run `paws plugin check <folder>` to check the result the way Paws does.
-4. Publish the `dist` folder to npm.
+4. Publish the `dist` folder to npm with `npm publish ./dist --access public`. Paws installs public packages only.
