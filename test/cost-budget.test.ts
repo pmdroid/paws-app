@@ -8,13 +8,13 @@ const workspaceId = "workspace";
 const DEC = Date.parse("2026-12-10T12:00:00Z");
 let next = 0;
 
-const budget = (db: Db, usd: number | null) =>
+const budget = (db: Db, usd: number | null, now = 0) =>
   db.run((q) =>
     saveCostBudgetSteps(q, {
       workspaceId,
       monthlyMicros: usd === null ? null : usd * 1_000_000,
       updatedBy: null,
-      now: 0,
+      now,
     }),
   );
 
@@ -73,6 +73,17 @@ const runnerCost = (db: Db, usd: number, day = "2026-12-10") =>
         amountMicros: BigInt(usd * 1_000_000),
       }),
   );
+
+const admin = { role: "admin", userId: null, workspaceId } as never;
+const member = { role: "member", userId: null, workspaceId } as never;
+async function call(db: Db, principal: never, body?: unknown, token = "csrf") {
+  const url = `http://127.0.0.1:8787${COST_BUDGET_PATH}`;
+  const headers = { "x-paws-csrf": token, "content-type": "application/json" };
+  const init = body ? { method: "PUT", headers, body: JSON.stringify(body) } : { headers };
+  const request = new Request(url, init);
+  const response = await handleCostBudgetRequest(request, db, principal, "csrf", undefined, DEC);
+  return [response.status, await response.json()];
+}
 
 const budgetAlerts = async (db: Db, now = DEC) =>
   (await readAlerts(db, now, undefined, undefined, workspaceId)).filter((alert) =>
@@ -154,6 +165,33 @@ describeSharedPglite((db) => {
     ]);
   });
 
+  test("a budget set in a new month isn't held against the month before", async () => {
+    const january = Date.parse("2027-01-01T09:00:00Z");
+    await spend(db(), 500);
+    await budget(db(), 100, january);
+    expect(await checkCostBudgets(db(), january)).toEqual([]);
+    expect(await budgetAlerts(db(), january)).toEqual([]);
+  });
+
+  test("a VM without a known price makes the amount at least", async () => {
+    await budget(db(), 100);
+    await spend(db(), 60);
+    await seed(
+      db(),
+      (q) =>
+        q.orm.insert(q.t.issueVm).values({
+          ...{ id: "vm", itemId: "item", memberUserId: "admin", provider: "removed", workspaceId },
+          ...{ state: "asleep", createdAt: DEC - 1, stateAt: DEC },
+        }),
+      (q) =>
+        q.orm
+          .insert(q.t.issueVmAwake)
+          .values({ id: "awake", issueVmId: "vm", startedAt: DEC - 3_600_000, endedAt: DEC }),
+    );
+    await checkCostBudgets(db(), DEC);
+    expect((await budgetAlerts(db()))[0]!.detail).toContain("at least $60.00");
+  });
+
   test("unknown costs give the known amount as at least and other currencies are named", async () => {
     await budget(db(), 100);
     await spend(db(), 50);
@@ -187,30 +225,29 @@ describeSharedPglite((db) => {
   });
 
   test("an admin sets, reads and clears the budget, and a bad amount changes nothing", async () => {
-    const admin = { role: "admin", userId: null, workspaceId } as never;
-    const call = async (principal: never, body?: unknown, token = "csrf") => {
-      const url = `http://127.0.0.1:8787${COST_BUDGET_PATH}`;
-      const headers = { "x-paws-csrf": token, "content-type": "application/json" };
-      const init = body ? { method: "PUT", headers, body: JSON.stringify(body) } : { headers };
-      const response = await handleCostBudgetRequest(
-        new Request(url, init),
-        db(),
-        principal,
-        "csrf",
-      );
-      return [response.status, await response.json()];
-    };
-    expect(await call(admin)).toEqual([200, { monthlyUsd: null }]);
-    expect(await call(admin, { monthlyUsd: 250.5 })).toEqual([200, { monthlyUsd: 250.5 }]);
+    expect(await call(db(), admin)).toEqual([200, { monthlyUsd: null }]);
+    expect(await call(db(), admin, { monthlyUsd: 250.5 })).toEqual([200, { monthlyUsd: 250.5 }]);
     for (const monthlyUsd of [0, -1, 1.005, "10"])
-      expect((await call(admin, { monthlyUsd }))[0]).toBe(400);
-    expect((await call(admin, { monthlyUsd: 1 }, "wrong"))[0]).toBe(403);
-    const member = { role: "member", userId: null, workspaceId } as never;
-    expect([(await call(member))[0], (await call(member, { monthlyUsd: 1 }))[0]]).toEqual([
-      403, 403,
+      expect((await call(db(), admin, { monthlyUsd }))[0]).toBe(400);
+    expect((await call(db(), admin, { monthlyUsd: 1 }, "wrong"))[0]).toBe(403);
+    expect([
+      (await call(db(), member))[0],
+      (await call(db(), member, { monthlyUsd: 1 }))[0],
+    ]).toEqual([403, 403]);
+    expect(await call(db(), admin)).toEqual([200, { monthlyUsd: 250.5 }]);
+    expect(await call(db(), admin, { monthlyUsd: null })).toEqual([200, { monthlyUsd: null }]);
+  });
+
+  test("saving another budget updates the alert at once", async () => {
+    await spend(db(), 85);
+    await call(db(), admin, { monthlyUsd: 100 });
+    expect((await budgetAlerts(db()))[0]!.detail).toContain("$85.00 of the $100.00");
+    await call(db(), admin, { monthlyUsd: 150 });
+    expect(await budgetAlerts(db())).toMatchObject([
+      { id: "cost_budget:2026-12:50", detail: expect.stringContaining("of the $150.00") },
     ]);
-    expect(await call(admin)).toEqual([200, { monthlyUsd: 250.5 }]);
-    expect(await call(admin, { monthlyUsd: null })).toEqual([200, { monthlyUsd: null }]);
+    await call(db(), admin, { monthlyUsd: 1000 });
+    expect(await budgetAlerts(db())).toEqual([]);
   });
 
   test("two processes checking at once raise each level once", async () => {

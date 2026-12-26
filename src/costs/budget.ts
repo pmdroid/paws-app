@@ -9,6 +9,7 @@ import {
   unclassifiedAgentTurnsSteps,
   type Db,
 } from "../db";
+import { issueVmSpendSteps } from "../issue-vm";
 import { localRequest, sameToken } from "../settings";
 import { readBoundedJson } from "../webhook-body";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
@@ -22,7 +23,10 @@ const MICROS = 1_000_000;
 
 const usd = (micros: number) => `$${(micros / MICROS).toFixed(2)}`;
 
-async function budgetState(db: Db, workspaceId: string, budgetMicros: number, month: string) {
+type Budget = { workspaceId: string; monthlyMicros: number; updatedAt: number };
+
+async function budgetState(db: Db, budget: Budget, month: string, now: number) {
+  const { workspaceId, monthlyMicros: budgetMicros } = budget;
   const from = `${month}-01`;
   const end = new Date(`${from}T00:00:00Z`);
   end.setUTCMonth(end.getUTCMonth() + 1);
@@ -39,6 +43,10 @@ async function budgetState(db: Db, workspaceId: string, budgetMicros: number, mo
   const unclassified = await db.run((q) =>
     unclassifiedAgentTurnsSteps(q, workspaceId, Date.parse(from), end.getTime()),
   );
+  // Why: The ledger leaves out a VM without a known price, and only this total says that one is missing.
+  const vms = await db.run((q) =>
+    issueVmSpendSteps(q, { workspaceId, at: Math.min(now, end.getTime() - 1) }),
+  );
   const reported = (cost: (typeof paid.agent.costs)[number]) =>
     cost.paidMicros - cost.estimatedMicros;
   const dollars = paid.agent.costs.find((cost) => cost.currency === "USD");
@@ -47,6 +55,7 @@ async function budgetState(db: Db, workspaceId: string, budgetMicros: number, mo
   const unknown =
     paid.agent.unreported > 0 ||
     unclassified > 0 ||
+    vms.spentUsd === null ||
     paid.agent.costs.some((cost) => cost.estimatedMicros > 0);
   const other = paid.agent.costs
     .filter((cost) => cost.currency !== "USD" && reported(cost) > 0)
@@ -55,7 +64,7 @@ async function budgetState(db: Db, workspaceId: string, budgetMicros: number, mo
     `Paid costs in ${month} (UTC) are ${unknown ? "at least " : ""}${usd(spent)} of the ${usd(budgetMicros)} monthly budget.`,
     unknown ? "Some costs are unknown and not counted." : "",
     other.length ? `Not converted or counted: ${other.join(", ")}.` : "",
-    "Paws keeps working; change the budget in Settings › Costs.",
+    "Paws keeps working; change the budget in Costs › Settings.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -63,16 +72,23 @@ async function budgetState(db: Db, workspaceId: string, budgetMicros: number, mo
   return { month, reached, detail };
 }
 
+async function checkCostBudget(db: Db, budget: Budget, now: number) {
+  const { workspaceId, monthlyMicros, updatedAt } = budget;
+  const raised: { workspaceId: string; month: string; level: number }[] = [];
+  for (const month of costBudgetMonths(now, updatedAt)) {
+    const state = await budgetState(db, budget, month, now);
+    const levels = await db.transaction((q) =>
+      recordCostBudgetLevelsSteps(q, { workspaceId, monthlyMicros, ...state, now }),
+    );
+    raised.push(...levels.map((level) => ({ workspaceId, month, level })));
+  }
+  return raised;
+}
+
 export async function checkCostBudgets(db: Db, now = Date.now()) {
   const raised: { workspaceId: string; month: string; level: number }[] = [];
-  for (const { workspaceId, monthlyMicros } of await db.run(costBudgetsSteps))
-    for (const month of costBudgetMonths(now)) {
-      const state = await budgetState(db, workspaceId, monthlyMicros, month);
-      const levels = await db.transaction((q) =>
-        recordCostBudgetLevelsSteps(q, { workspaceId, monthlyMicros, ...state, now }),
-      );
-      raised.push(...levels.map((level) => ({ workspaceId, month, level })));
-    }
+  for (const budget of await db.run(costBudgetsSteps))
+    raised.push(...(await checkCostBudget(db, budget, now)));
   return raised;
 }
 
@@ -91,6 +107,7 @@ export async function handleCostBudgetRequest(
   principal: WorkspacePrincipal | undefined,
   csrfToken: string,
   trustedOrigin?: string,
+  now = Date.now(),
 ) {
   if (principal ? !isWorkspaceAdmin(principal.role) : !localRequest(request, trustedOrigin))
     return Response.json({ error: "Workspace administration is required." }, { status: 403 });
@@ -109,13 +126,17 @@ export async function handleCostBudgetRequest(
   const parsed = budgetInput.safeParse(await readBoundedJson(request, 1024).catch(() => null));
   if (!parsed.success) return Response.json({ error: "Invalid monthlyUsd." }, { status: 400 });
   const { monthlyUsd } = parsed.data;
+  const monthlyMicros = monthlyUsd === null ? null : Math.round(monthlyUsd * 100) * 10_000;
   await store.run((q) =>
     saveCostBudgetSteps(q, {
       workspaceId,
-      monthlyMicros: monthlyUsd === null ? null : Math.round(monthlyUsd * 100) * 10_000,
+      monthlyMicros,
       updatedBy: principal?.userId ?? null,
-      now: Date.now(),
+      now,
     }),
   );
+  // Why: The alert would otherwise show the old budget until the next hourly check.
+  if (monthlyMicros !== null)
+    await checkCostBudget(store, { workspaceId, monthlyMicros, updatedAt: now }, now);
   return Response.json({ monthlyUsd });
 }

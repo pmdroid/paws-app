@@ -37,21 +37,27 @@ export function* saveCostBudgetSteps(
 export function* costBudgetsSteps(q: Q) {
   const rows = yield* q.all(
     q.orm
-      .select({ workspaceId: costBudget.workspaceId, monthlyMicros: costBudget.monthlyMicros })
+      .select({
+        workspaceId: costBudget.workspaceId,
+        monthlyMicros: costBudget.monthlyMicros,
+        updatedAt: costBudget.updatedAt,
+      })
       .from(costBudget)
       .where(isNotNull(costBudget.monthlyMicros)),
   );
-  return rows.map((row) => ({ workspaceId: row.workspaceId, monthlyMicros: row.monthlyMicros! }));
+  return rows.map((row) => ({ ...row, monthlyMicros: row.monthlyMicros! }));
 }
 
 /* Why: The infra ledger prices a day after it ends, so the last day of a month lands early on the
  * next one. Checking the previous month for two days keeps that spend from missing its level.
+ * A budget set after that month ended doesn't apply to it.
  */
 const LATE_LEDGER_MS = 2 * 86_400_000;
 const utcMonth = (at: number) => new Date(at).toISOString().slice(0, 7);
-export const costBudgetMonths = (now: number) => [
-  ...new Set([utcMonth(now - LATE_LEDGER_MS), utcMonth(now)]),
-];
+export const costBudgetMonths = (now: number, budgetSetAt = 0) =>
+  [...new Set([utcMonth(now - LATE_LEDGER_MS), utcMonth(now)])].filter(
+    (month) => month >= utcMonth(budgetSetAt),
+  );
 
 export function* unclassifiedAgentTurnsSteps(q: Q, workspaceId: string, from: number, to: number) {
   const u = q.t.agentUsage;

@@ -255,8 +255,8 @@ function MonthlyBudget() {
       <p className="ds-hint mb-3">
         Paws warns admins at 50%, 80% and 100% of the budget each UTC month. It counts paid agent
         usage, runner prices and VM costs. Usage that a subscription includes, or that Paws only
-        estimates from model prices, doesn't count. Paws never stops work over it. Leave the field
-        blank for no budget.
+        estimates from model prices, doesn't count. Runner and VM costs are added after each UTC day
+        ends. Paws never stops work over it. Leave the field blank for no budget.
       </p>
       {data ? <BudgetForm initial={data} /> : <ResourceFeedback message={message} retry={retry} />}
     </section>
