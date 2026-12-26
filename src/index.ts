@@ -8,6 +8,7 @@ import {
 import { mcpConnectionLive } from "./mcp-oauth";
 import { vmProviderKeyName, vmProviderSettings, setupVmSettings } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
+import { alertDeliverer } from "./alert-destinations";
 import { costExportEnabled, registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { revokeTokensInText } from "./mcp-oauth";
@@ -2802,6 +2803,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       created.outbox.setTargetHandler(
         "webhook",
         workspaceWebhookDeliverer({
+          store,
+          secretsDir: paths.secretsDir,
+          origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+        }),
+      );
+      created.outbox.setTargetHandler(
+        "alert",
+        alertDeliverer({
           store,
           secretsDir: paths.secretsDir,
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
