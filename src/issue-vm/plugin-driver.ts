@@ -101,9 +101,7 @@ export function installedVmDriver(
         createFirstBoot: (...args) => allocating(() => adapter.createFirstBoot!(...args)),
       },
       verifyInbound: (name) => adapter.verifyInbound!(name),
-      size: catalogue
-        .sizes()
-        .map(({ cpu: vcpus, memoryGb, diskGb }) => ({ vcpus, memoryGb, diskGb })),
+      size: catalogue,
       namePrefix: definition.vm?.namePrefix,
       canCreate: () => true,
     });
