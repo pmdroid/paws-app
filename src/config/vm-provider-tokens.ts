@@ -1,6 +1,6 @@
 import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { storedSecrets, readSecretFile, secretFileExists } from "../credentials";
+import { storedSecrets, readSecretFile, saveSecret, secretFileExists } from "../credentials";
 import { journalCaught } from "../journal";
 import {
   boatVmDefinition,
@@ -61,6 +61,10 @@ export function boatTokenPath(home: string) {
 
 export function readVmProviderToken(home: string, id: string, migrate = true): string | null {
   return readSecretFile(vmProviderTokenPath(home, id), migrate)?.trim() || null;
+}
+
+export async function saveVmProviderToken(home: string, id: string, token: string, first = false) {
+  await saveSecret(vmProviderTokenPath(home, id), token, first);
 }
 
 export function vmProviderTokenStatus(home: string, id: string): ExeDevTokenStatus {

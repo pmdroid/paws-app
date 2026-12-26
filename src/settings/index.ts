@@ -68,6 +68,7 @@ export type { VmPluginCatalogue } from "./vm-providers";
 export { METRICS_PATH, METRICS_STAGES_PATH, handleMetricsRequest } from "./metrics";
 export {
   vmProviderSettings,
+  setupVmSettings,
   verifyVmWorkspaceAdmin,
   VmConfigurationRefused,
   type VmPluginSettings,

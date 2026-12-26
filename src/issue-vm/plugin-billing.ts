@@ -13,6 +13,7 @@ import {
 } from "../db";
 import type { VmProviderPlugin } from "../plugins";
 import type { IssueVmCall, IssueVmDriver } from "./lifecycle";
+import { vmSetupCurrentSteps } from "./plugin-setup";
 import { createIssueVmProgressReporter } from "./provider-progress";
 import { supportsVmBilling } from "./resources";
 import {
@@ -54,17 +55,12 @@ function identity(ids: readonly string[]) {
   return { serverId: ids[0]!, primaryIpv4Id: ids[1] ?? "", primaryIpv6Id: ids[2] ?? "" };
 }
 
-// Why: A plugin that ships with Paws has no installed version to compare. It brings its own check of the saved settings.
-export type BundledVmPlugin = {
-  plugin: VmProviderPlugin;
-  settingsCurrent?: (q: Q) => Steps<boolean>;
-};
-
 export function pluginBilling(
   plugin: VmProviderPlugin,
   store: Db,
   now: () => number,
-  bundled?: BundledVmPlugin,
+  // Why: It checks its saved settings itself, and the bundled and the installed copy read the same ones, so there is no installed version to compare.
+  ownSetup = false,
 ) {
   const { billing, definition, catalogue } = plugin;
   const provider = definition.name;
@@ -94,7 +90,7 @@ export function pluginBilling(
     if (!price || !Number.isFinite(price.hourlyUsd) || price.hourlyUsd !== price.stoppedHourlyUsd)
       throw new Error("Missing lifetime price.");
     const unchanged = function* (q: Q): Steps<boolean> {
-      if (bundled) return bundled.settingsCurrent ? yield* bundled.settingsCurrent(q) : true;
+      if (ownSetup) return yield* vmSetupCurrentSteps(q, plugin);
       yield* lockPluginPackagesSteps(q);
       const installed = (yield* pluginPackagesSteps(q)).filter(
         (p) => p.kind === "vm-provider" && p.pluginId === provider,
