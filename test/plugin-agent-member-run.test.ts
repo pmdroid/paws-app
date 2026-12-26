@@ -33,6 +33,7 @@ import {
   runnerAccountUnsupportedSteps,
   recordRunnerHostStatusSteps,
   saveRunProfileSteps,
+  writeAgentAuthSteps,
 } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import {
@@ -61,7 +62,7 @@ import {
   type RunnerCommand,
   type RunnerInstalledAgent,
 } from "../src/runner-protocol";
-import { createRunnerWork } from "../src/runner-work";
+import { createRunnerWork, providerProgramPin } from "../src/runner-work";
 import { quotaSignal } from "../src/core";
 import { pluginStopMessage, runRunnerWorker } from "../src/runner-worker";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
@@ -223,7 +224,14 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
         experimental: () => [provider],
         allowed: new Set([AGENT]),
       });
-      const db = postgresDb(store.db.orm, installed.labels);
+      const db = postgresDb(store.db.orm, installed.labels, undefined, undefined, () => [
+        {
+          id: AGENT,
+          label: provider.label,
+          version: capability.implementationVersion,
+          ...providerProgramPin(provider),
+        },
+      ]);
       const secretsDir = join(root, "secrets");
       const agentAuth = createAgentAuth({
         store: db,
@@ -520,6 +528,23 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
         expect(again).toMatchObject(
           kind === "pasted token" ? { state: "ready", version } : { state: "wait" },
         );
+
+        if (kind === "device sign-in") {
+          await db.transaction((q) =>
+            writeAgentAuthSteps(
+              q,
+              accountId,
+              JSON.stringify({ state: "signed-in", version, expiresAt: time + 1, failures: 0 }),
+            ),
+          );
+          const [waiting] = await work.commands("box", { providerLaunch: true });
+          expect(waiting?.payload).toBe(delivery!.payload);
+          expect(waiting?.credential).toBeUndefined();
+          expect(verifyRunnerCommand(waiting!, verifier).ok).toBe(true);
+          const renewed = await work.refreshCredential("box", { accountId, commandId: command.id });
+          expect(renewed).toMatchObject({ state: "ready", version: version + 1 });
+          expect(await work.commands("box", { providerLaunch: true })).toEqual([]);
+        }
 
         const home = join(root, "home");
         mkdirSync(home, { mode: 0o700 });

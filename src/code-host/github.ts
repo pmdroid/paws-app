@@ -113,6 +113,7 @@ function gitHubHost(
           id: `${repository.owner}/${repository.repo}`,
           defaultBranch: repository.defaultBranch,
           private: repository.private === true,
+          ...(repository.description ? { description: repository.description } : {}),
         }));
       }),
     files: {

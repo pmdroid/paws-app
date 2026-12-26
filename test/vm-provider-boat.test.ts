@@ -1,6 +1,6 @@
 import { vmContract } from "./vm-provider-contract";
 import { boatVmSettings } from "../src/plugins/builtins/boat";
-import { boatKeyCheck } from "../src/vm-provider-checks";
+import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { expect, test } from "bun:test";
 import { createPluginRegistry } from "../src/plugins";
 import { createBoatVmPlugin } from "../src/plugins/builtins/boat";
@@ -273,7 +273,7 @@ function lifecycleFixture(failure?: "unauthorized" | "quota") {
 }
 
 vmContract("boat", (failure) => {
-  const { plugin, client, ids } = lifecycleFixture(failure);
+  const { plugin, ids } = lifecycleFixture(failure);
   return {
     plugin,
     name,
@@ -282,6 +282,6 @@ vmContract("boat", (failure) => {
     remember(sandboxId) {
       ids.set(name, sandboxId);
     },
-    check: () => boatKeyCheck(client)(new AbortController().signal),
+    check: () => bundledKeyCheck(plugin)(new AbortController().signal),
   };
 });

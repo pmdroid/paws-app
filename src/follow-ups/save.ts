@@ -151,7 +151,7 @@ function* groupDraftItemsSteps(
 const savedFollowUps = (items: readonly WorkItemRecord[]): SavedFollowUp[] =>
   items.map((item) => ({ id: item.id, identifier: item.key, title: item.title }));
 
-function* followUpActorSteps(
+export function* followUpActorSteps(
   q: Q,
   origin: WorkItemRecord,
   answeredBy?: string | null,

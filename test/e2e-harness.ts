@@ -316,7 +316,7 @@ export function githubClient(
       seen.push(req.path);
       if (req.path === "/graphql") {
         const { query, variables } = req.body as { query: string; variables: { head: string } };
-        if (query.includes("query MergeQueueExists"))
+        if (query.includes("mergeQueue("))
           return { status: 200, body: { data: { repository: { mergeQueue: null } } } };
         const main = (await tip("main")) ?? undefined;
         return { status: 200, body: fakeMergeReadiness(variables.head, main) };

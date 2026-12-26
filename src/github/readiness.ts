@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { logTail } from "../core";
 import { journalCaught } from "../journal";
 import { incrementCounter } from "../metrics";
 import { parse } from "yaml";

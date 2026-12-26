@@ -29,7 +29,7 @@ const StartSchema = z.strictObject({
 });
 type Start = z.infer<typeof StartSchema>;
 
-type Located = Pick<CollectOptions, "github" | "networkGit" | "repository">;
+type Located = Pick<CollectOptions, "codeHost" | "networkGit" | "repository">;
 type Saved = { jobId: number; collection?: Collection };
 const key = (input: Start) =>
   JSON.stringify([PROBE_COLLECT_JOB, input.workspaceId, input.repository.toLowerCase()]);
