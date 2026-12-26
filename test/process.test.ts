@@ -5,6 +5,7 @@ import { CONFIG_FILE_RETIRED, ensureLayout, pawsPaths } from "../src/config";
 import { startPaws } from "../src/index";
 import { EXECUTION_TAG_ENV } from "../src/process";
 import { migratedHome, tempHome } from "./helpers";
+import { localEnv, openLocalPaws } from "./local-paws";
 
 describe("process", () => {
   test("startPaws migrates and serves health", async () => {
@@ -74,17 +75,13 @@ describe("process", () => {
   test("without PAWS_DATABASE_URL Paws opens PGlite and listens on loopback", async () => {
     const home = await migratedHome();
     ensureLayout(pawsPaths(home));
-    const paws = await startPaws({
-      PAWS_HOME: home,
-      PAWS_PORT: "0",
-      PAWS_HOST: "0.0.0.0",
-    });
+    const paws = await startPaws({ ...localEnv(home), PAWS_HOST: "0.0.0.0" });
     try {
       expect(paws.server.hostname).toBe("127.0.0.1");
       const base = `http://${paws.server.hostname}:${paws.server.port}`;
       const health = await fetch(`${base}/health`);
       expect(health.status).toBe(200);
-      const status = await fetch(`${base}/api/issues`);
+      const status = await (await openLocalPaws(paws.server)).request("/api/issues");
       expect(status.status).toBe(200);
       expect(await status.json()).toMatchObject({ source: "live" });
       const hidden = await fetch(`${base}/webhooks/linear`, { method: "POST" });

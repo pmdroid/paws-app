@@ -1,5 +1,5 @@
 {
-  "id": "ced32f77-e8ab-4180-88e5-11867262ca95",
+  "id": "92d44a4d-1fa5-4ea8-a2b6-5e869f4f093a",
   "prevId": "a38222d1-a0da-4e7e-973e-a60763885626",
   "version": "7",
   "dialect": "postgresql",
@@ -17430,7 +17430,7 @@
         },
         "workspace_member_check_2": {
           "name": "workspace_member_check_2",
-          "value": "source IN ('linear','manual','invite')"
+          "value": "source IN ('linear','manual','invite','local')"
         },
         "workspace_member_check_3": {
           "name": "workspace_member_check_3",
@@ -17443,6 +17443,41 @@
         "workspace_member_check_5": {
           "name": "workspace_member_check_5",
           "value": "linear_session_detail IN ('quiet','standard','detailed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.workspace_mode": {
+      "name": "workspace_mode",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "workspace_mode_one_row": {
+          "name": "workspace_mode_one_row",
+          "value": "id = 1"
+        },
+        "workspace_mode_value": {
+          "name": "workspace_mode_value",
+          "value": "mode IN ('local','connected')"
         }
       },
       "isRLSEnabled": false
@@ -17656,6 +17691,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "local_owner": {
+          "name": "local_owner",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         }
       },
       "indexes": {
@@ -17673,6 +17715,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "workspace_user_one_local_owner": {
+          "name": "workspace_user_one_local_owner",
+          "columns": [
+            {
+              "expression": "local_owner",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "local_owner = 1",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {},
@@ -17686,9 +17744,13 @@
       },
       "policies": {},
       "checkConstraints": {
+        "workspace_user_local_owner": {
+          "name": "workspace_user_local_owner",
+          "value": "local_owner IN (0,1)"
+        },
         "workspace_user_sign_in": {
           "name": "workspace_user_sign_in",
-          "value": "linear_user_id IS NOT NULL OR github_id IS NOT NULL"
+          "value": "linear_user_id IS NOT NULL OR github_id IS NOT NULL OR local_owner = 1"
         },
         "workspace_user_github_id_positive": {
           "name": "workspace_user_github_id_positive",
@@ -22589,7 +22651,7 @@
           "name": "run_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "item_id": {
           "name": "item_id",
@@ -22607,7 +22669,7 @@
           "name": "generation",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "kind": {
           "name": "kind",
@@ -22678,12 +22740,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "publication": {
-          "name": "publication",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "bigint",
@@ -22727,28 +22783,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "run_bundle_rebase_key": {
-          "name": "run_bundle_rebase_key",
-          "columns": [
-            {
-              "expression": "command_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "sequence",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "kind = 'rebase'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -22804,15 +22838,11 @@
       "checkConstraints": {
         "run_bundle_check_1": {
           "name": "run_bundle_check_1",
-          "value": "kind IN ('candidate','checkpoint','failed_run','rebase')"
+          "value": "kind IN ('candidate','checkpoint')"
         },
         "run_bundle_check_2": {
           "name": "run_bundle_check_2",
           "value": "status IN ('uploading','ready','discarded')"
-        },
-        "run_bundle_check_3": {
-          "name": "run_bundle_check_3",
-          "value": "(kind = 'rebase') = (run_id IS NULL) AND (kind = 'rebase') = (generation IS NULL)"
         }
       },
       "isRLSEnabled": false

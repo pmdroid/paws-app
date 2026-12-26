@@ -10,6 +10,7 @@ export {
   workspaceSecret,
   workspaceSessionCookie,
   workspaceTokenHash,
+  LOCAL_WORKSPACE_COOKIE,
   WORKSPACE_COOKIE,
 } from "./session";
 export type { RequestedWorkspaceSession, WorkspacePrincipal } from "./session";
@@ -18,6 +19,9 @@ export type { WorkspaceAccess, WorkspaceAccessOptions, WorkspaceClient } from ".
 export { createRateLimiter, ONBOARDING_RATE_LIMITS } from "./rate-limit";
 export type { RateLimiter, RateLimitRule } from "./rate-limit";
 export { startWorkspaceAccess } from "./runtime";
+export { isIssueSourceCallback, startLocalWorkspaceAccess } from "./local-access";
+export { decideWorkspaceMode } from "./mode";
+export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 
 export {
   createWorkspaceAssignments,
