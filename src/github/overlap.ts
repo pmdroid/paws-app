@@ -3,7 +3,7 @@ import { z } from "zod";
 import { repoApiPath } from "./client";
 import { compareChangedPaths, type RepositoryGet } from "./compare";
 import { git, gitEnv, type GitExec } from "../git";
-import { UPSTREAM_MAIN_REF, type GitHubClient } from "./types";
+import { UPSTREAM_MAIN_REF, type GitHubClient, type GitHubResponse } from "./types";
 
 export type MainOverlap = { base: string; shared: string[] };
 
@@ -72,6 +72,7 @@ const rulesSchema = z.array(
   }),
 );
 const strictSchema = z.object({ strict: z.boolean().optional() });
+type RulesPage = Pick<GitHubResponse, "status" | "body">;
 const pullSchema = z.object({ mergeable_state: z.string().optional() });
 
 export async function readUpToDateRule(input: {
@@ -82,6 +83,8 @@ export async function readUpToDateRule(input: {
   branch: string;
   prNumber?: number;
   signal?: AbortSignal;
+  /* Why: The caller may have the rules already. */
+  rulesPage?: (page: number) => Promise<RulesPage>;
 }): Promise<boolean | null> {
   const encoded = input.branch.split("/").map(encodeURIComponent).join("/");
   const get = (suffix: string) =>
@@ -91,9 +94,12 @@ export async function readUpToDateRule(input: {
       token: input.token,
       ...(input.signal ? { signal: input.signal } : {}),
     });
+  const rulesPage =
+    input.rulesPage ??
+    ((page: number) => get(`/rules/branches/${encoded}?per_page=100&page=${page}`));
   let read = false;
   for (let page = 1; page <= 10; page++) {
-    const response = await get(`/rules/branches/${encoded}?per_page=100&page=${page}`);
+    const response = await rulesPage(page);
     const rules = rulesSchema.safeParse(response.body);
     if (response.status !== 200 || !rules.success) break;
     read = true;

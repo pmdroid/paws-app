@@ -2,7 +2,6 @@ import { journalCaught } from "../journal";
 import { z } from "zod";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
-import { readMergeReadiness, type Readiness, type FailedCheck, type OwnComment } from "./readiness";
 import type { GitHubClient } from "./types";
 
 export type MergeQueueEntryState =
@@ -98,6 +97,10 @@ const existsSchema = z.object({
   }),
 });
 
+const forbiddenSchema = z.object({
+  errors: z.array(z.object({ type: z.literal("FORBIDDEN") })).min(1),
+});
+
 const entryResponseSchema = z.object({
   errors: z.array(z.unknown()).optional(),
   data: z.object({
@@ -162,6 +165,8 @@ export async function hasMergeQueue(
       branch: input.branch,
     });
     const parsed = existsSchema.safeParse(response.body);
+    // Why: An app without the permission for merge queues still merges. Where a queue is required, GitHub refuses the merge and says so.
+    if (response.status === 200 && forbiddenSchema.safeParse(response.body).success) return false;
     if (response.status !== 200 || !parsed.success || parsed.data.errors?.length) return null;
     return parsed.data.data.repository?.mergeQueue != null;
   } catch (error) {
@@ -170,25 +175,6 @@ export async function hasMergeQueue(
 
     return null;
   }
-}
-
-export async function branchHasMergeQueue(input: {
-  owner: string;
-  repo: string;
-  branch: string;
-  client: GitHubClient;
-  appId?: string;
-  installationId?: string;
-  privateKeyPem?: string;
-  tokenProvider?: GitHubTokenProvider;
-  signal?: AbortSignal;
-}): Promise<boolean | null> {
-  const token = await acquireOperationToken(input, "merge").catch((error: unknown) => {
-    journalCaught(error, "merge-queue.branchHasMergeQueue.token", null);
-    return null;
-  });
-  if (token === null) return null;
-  return hasMergeQueue({ ...input, token });
 }
 
 export async function readMergeQueueEntry(
@@ -327,158 +313,6 @@ export async function leaveGitHubMergeQueue(input: {
       `GitHub did not take the pull request out of the merge queue (status ${response.status})`,
     );
   return "left";
-}
-
-export type GitHubQueueMergeInput = {
-  owner: string;
-  repo: string;
-  prNumber: number;
-  head: string;
-  client: GitHubClient;
-  ownComment?: OwnComment;
-  appId?: string;
-  installationId?: string;
-  privateKeyPem?: string;
-  tokenProvider?: GitHubTokenProvider;
-  queued: boolean;
-  queueCache?: {
-    get(branch: string): boolean | undefined;
-    set(branch: string, found: boolean): void;
-  };
-  isCancelled?: () => Promise<boolean>;
-  beforeEnqueue?: () => Promise<void>;
-  now?: () => Date;
-  signal?: AbortSignal;
-};
-
-export type GitHubQueueMergeResult =
-  | { outcome: "merged"; sha: string | null }
-  | { outcome: "no_queue"; message: string }
-  | {
-      outcome: "checks_pending";
-      message: string;
-      checks?: Extract<Readiness, { outcome: "pending" }>["checks"];
-    }
-  | { outcome: "queued"; position: number | null; state: MergeQueueEntryState }
-  | { outcome: "ci_failed"; message: string; failedChecks: FailedCheck[]; readiness: Readiness }
-  | { outcome: "removed"; removal: MergeQueueRemoval }
-  | { outcome: "closed"; message: string }
-  | { outcome: "unreadable"; message: string }
-  | { outcome: "blocked" | "sha_moved"; message: string };
-
-export async function githubQueueMerge(
-  input: GitHubQueueMergeInput,
-): Promise<GitHubQueueMergeResult> {
-  if (await input.isCancelled?.()) return { outcome: "blocked", message: "merge cancelled" };
-  const token = await acquireOperationToken(
-    {
-      tokenProvider: input.tokenProvider,
-      client: input.client,
-      appId: input.appId,
-      installationId: input.installationId,
-      privateKeyPem: input.privateKeyPem,
-      owner: input.owner,
-      repo: input.repo,
-      ...(input.now ? { now: input.now() } : {}),
-    },
-    "merge",
-  );
-  const base = {
-    client: input.client,
-    token,
-    owner: input.owner,
-    repo: input.repo,
-    ...(input.signal ? { signal: input.signal } : {}),
-  };
-  const entry = await readMergeQueueEntry({ ...base, prNumber: input.prNumber });
-  if (entry === null)
-    return { outcome: "unreadable", message: "Could not read the GitHub merge queue." };
-  if (entry.kind === "merged") return { outcome: "merged", sha: entry.sha };
-  if (entry.kind === "closed")
-    return { outcome: "closed", message: "The pull request was closed on GitHub." };
-  if (entry.kind === "queued")
-    return { outcome: "queued", position: entry.position, state: entry.state };
-  if (input.queued && entry.lastRemoval) return { outcome: "removed", removal: entry.lastRemoval };
-  if (entry.head !== input.head)
-    return { outcome: "sha_moved", message: "pull request head changed before it was queued" };
-  const cachedQueue = input.queueCache?.get(entry.baseBranch);
-  const exists = cachedQueue ?? (await hasMergeQueue({ ...base, branch: entry.baseBranch }));
-  if (cachedQueue === undefined && exists !== null) input.queueCache?.set(entry.baseBranch, exists);
-  if (exists === null)
-    return { outcome: "unreadable", message: "Could not read the GitHub merge queue." };
-  if (!exists)
-    return {
-      outcome: "no_queue",
-      message: `${entry.baseBranch} in ${input.owner}/${input.repo} has no GitHub merge queue.`,
-    };
-  const readiness = await readMergeReadiness({
-    client: input.client,
-    token: async () => token,
-    owner: input.owner,
-    repo: input.repo,
-    prNumber: input.prNumber,
-    head: input.head,
-    ...(input.ownComment ? { ownComment: input.ownComment } : {}),
-  });
-  if (readiness.outcome === "pending")
-    return { outcome: "checks_pending", message: readiness.message, checks: readiness.checks };
-  if (readiness.outcome === "ci_failed")
-    return {
-      outcome: "ci_failed",
-      message: readiness.message,
-      failedChecks: readiness.failedChecks ?? [],
-      readiness,
-    };
-  if (readiness.outcome !== "ready") {
-    if (readiness.message.startsWith("could not read"))
-      return { outcome: "unreadable", message: readiness.message };
-    return { outcome: readiness.outcome, message: readiness.message };
-  }
-  if (await input.isCancelled?.()) return { outcome: "blocked", message: "merge cancelled" };
-  await input.beforeEnqueue?.();
-  if (await input.isCancelled?.()) return { outcome: "blocked", message: "merge cancelled" };
-  const queued = await enqueuePullRequest({
-    ...base,
-    pullRequestId: entry.pullRequestId,
-    head: input.head,
-  });
-  if (!queued.ok)
-    return queued.retry
-      ? { outcome: "unreadable", message: queued.message }
-      : { outcome: "blocked", message: queued.message };
-  return { outcome: "queued", position: queued.position, state: queued.state };
-}
-
-const ORDINALS = [
-  "First",
-  "Second",
-  "Third",
-  "Fourth",
-  "Fifth",
-  "Sixth",
-  "Seventh",
-  "Eighth",
-  "Ninth",
-  "Tenth",
-];
-const STATE_TEXT: Record<MergeQueueEntryState, string> = {
-  QUEUED: "queued",
-  AWAITING_CHECKS: "waiting for checks",
-  MERGEABLE: "ready to merge",
-  UNMERGEABLE: "cannot merge",
-  LOCKED: "merging",
-};
-
-export function githubQueueLine(
-  repository: string,
-  position: number | null,
-  state: MergeQueueEntryState,
-): string {
-  const place =
-    position === null || position < 1
-      ? `In the ${repository} GitHub merge queue`
-      : `${ORDINALS[position - 1] ?? `Number ${position}`} in the ${repository} GitHub merge queue`;
-  return `${place}, ${STATE_TEXT[state]}.`;
 }
 
 function safeMessage(error: unknown): string {

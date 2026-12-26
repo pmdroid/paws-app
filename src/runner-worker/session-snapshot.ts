@@ -116,10 +116,15 @@ function bundleWriter(output: number, maxBytes: number, redact?: (text: string) 
         if (!redact) await encode(buffer.subarray(0, filled), last);
         else {
           const text = carry + buffer.subarray(0, filled).toString("latin1");
-          const word = last ? text.length : text.search(/[A-Za-z0-9_]{0,4096}$/);
-          carry = text.slice(word);
-          await encode(Buffer.from(redact(text.slice(0, word)), "latin1"), false);
-          if (last) await encode(Buffer.from(redact(carry), "latin1"), true);
+          let word = text.length;
+          if (!last)
+            while (word > 0 && text.length - word < 4096 && /[A-Za-z0-9_]/.test(text[word - 1]!))
+              word--;
+          // Security: An account key can cross both a read boundary and the GitHub token boundary.
+          const cleaned = redact(text.slice(0, word));
+          const end = last ? cleaned.length : Math.max(0, cleaned.length - 196_608);
+          carry = cleaned.slice(end) + text.slice(word);
+          await encode(Buffer.from(cleaned.slice(0, end), "latin1"), last);
         }
         if (last) break;
       }
@@ -190,7 +195,9 @@ export async function writeFileSessionBundle(
       if (fd !== home) closeSync(fd);
     }
   }
+  const allowed = (path: string) => !options.redact || options.redact(path) === path;
   const list = (path: string) => {
+    if (!allowed(path)) return [];
     if (!safeSessionPath(path)) throw new Error("Invalid session folder");
     try {
       return directory(path.split("/"), (fd) =>
@@ -213,7 +220,7 @@ export async function writeFileSessionBundle(
       const parts = path.split("/");
       const name = parts.pop()!;
       const file =
-        safeSessionPath(path) && invoke(() => support.accepts(path, ref))
+        allowed(path) && safeSessionPath(path) && invoke(() => support.accepts(path, ref))
           ? directory(parts, (fd) => regular(fd, name))
           : null;
       if (!file) {

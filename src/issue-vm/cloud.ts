@@ -25,7 +25,7 @@ import {
   createBoatIssueVmDriver,
   createBoatIssueVms,
   type IssueBoatVmAdapter,
-  type PreparedBoatSnapshots,
+  type PreparedSnapshots,
 } from "./boat";
 import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
@@ -46,7 +46,7 @@ export type CloudIssueVmDriverOptions = {
   boatVmAdapter: IssueBoatVmAdapter;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
   bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
-  preparedBoatSnapshots?: PreparedBoatSnapshots;
+  preparedSnapshots?(provider: string): PreparedSnapshots | undefined;
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
   clock?: BootstrapClock;
@@ -218,7 +218,7 @@ export function createCloudIssueVmDrivers(
           adapter: options.boatVmAdapter,
           rememberedId: (name) => issueVmProviderVmId(store, name),
           bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
-          ...(options.preparedBoatSnapshots ? { prepared: options.preparedBoatSnapshots } : {}),
+          prepared: options.preparedSnapshots?.("boat"),
           ...vms("boat"),
         }),
         shared("boat", async (name) => {

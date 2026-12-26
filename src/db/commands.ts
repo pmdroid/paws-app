@@ -179,23 +179,24 @@ export function* applyCommandRowsSteps(
     const keepPullRequest =
       options.keepPullRequest ?? (command.type === "stop" && command.source === "linear");
     const closing =
-      options.closePullRequest !== undefined ||
-      (!keepPullRequest &&
-        (item.state === "merge_queue" ||
-          (yield* tx0.one(
-            tx0.orm
-              .select({ one: sql`1` })
-              .from(jobTable)
-              .where(
-                and(
-                  or(
-                    eq(jobTable.queue, JOB_KIND.merge),
-                    like(jobTable.queue, `${JOB_KIND.merge}.%`),
+      item.delivery === "merge" &&
+      (options.closePullRequest !== undefined ||
+        (!keepPullRequest &&
+          (item.state === "merge_queue" ||
+            (yield* tx0.one(
+              tx0.orm
+                .select({ one: sql`1` })
+                .from(jobTable)
+                .where(
+                  and(
+                    or(
+                      eq(jobTable.queue, JOB_KIND.merge),
+                      like(jobTable.queue, `${JOB_KIND.merge}.%`),
+                    ),
+                    sql`${jobTable.payload}->>'itemId' = ${item.id}`,
                   ),
-                  sql`${jobTable.payload}->>'itemId' = ${item.id}`,
                 ),
-              ),
-          )) !== undefined));
+            )) !== undefined)));
     if (closing) {
       const enqueued = yield* enqueueJobOnceSteps(tx0, {
         queue: JOB_KIND.closeStoppedPull,

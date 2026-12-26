@@ -1,10 +1,9 @@
-import { JOB_KIND, type WorkItemState } from "../core";
+import type { WorkItemState } from "../core";
 import {
   applyWorkItemEventSteps,
   cancelAcceptedWorkJobsSteps,
   closeoutPolicyDigestsSteps,
   emitJobReady,
-  enqueueJobOnceSteps,
   getRunSteps,
   getWorkItemSteps,
   hasCiRerunSteps,
@@ -12,6 +11,7 @@ import {
   leaveMergeQueueSteps,
   markRunSteps,
   pendingRestartHandoffSteps,
+  queueMergeSteps,
   saveCheckpointSteps,
   type Db,
   type Q,
@@ -56,7 +56,7 @@ type MergeInput = {
 export function* mergeAcceptedWorkSteps(q: Q, itemId: string, input: MergeInput): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || item.cancelRequested || item.acceptedHead === null) return false;
-  if (!ACCEPTS_FROM.has(item.state)) return false;
+  if (item.delivery === "local_branch" || !ACCEPTS_FROM.has(item.state)) return false;
   const head = item.acceptedHead;
   if (input.ciRerun) {
     const rerun = input.ciRerun;
@@ -86,10 +86,10 @@ export function* mergeAcceptedWorkSteps(q: Q, itemId: string, input: MergeInput)
   yield* leaveMergeQueueSteps(q, itemId);
   const queued = (yield* getWorkItemSteps(q, itemId))!;
   const summary = (yield* latestMergeJobSummarySteps(q, itemId)) ?? "Closeout accepted.";
-  yield* enqueueJobOnceSteps(q, {
-    queue: JOB_KIND.merge,
+  yield* queueMergeSteps(q, {
+    itemId,
     jobKey: `merge:${itemId}:${head}:accepted:${queued.version}`,
-    payload: { itemId, summary, head },
+    payload: { summary, head },
     now: input.now,
   });
   return true;

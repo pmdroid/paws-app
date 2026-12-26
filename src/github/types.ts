@@ -1,4 +1,3 @@
-import type { Readiness } from "./readiness";
 export const MAX_TOKEN_TTL_MS = 60 * 60 * 1000;
 export const TOKEN_TTL_SKEW_MS = 30 * 1000;
 
@@ -102,47 +101,8 @@ export class GitHubHttpError extends Error {
   }
 }
 
-export class SquashServerError extends GitHubHttpError {}
-
 export type OpenedPull = {
   number: number;
   url: string | null;
   body: string;
-};
-
-export type SerialMergeResult = {
-  merged: boolean;
-  outcome:
-    | "merged"
-    | "waiting"
-    | "rejected"
-    | "blocked"
-    | "invalid"
-    | "exhausted"
-    | "conflict"
-    | "rebase_failed"
-    | "push_rejected"
-    | "sha_moved"
-    | "merge_denied"
-    | "unknown"
-    | "dirty"
-    | "fix_failed"
-    | "ci_failed";
-  branch: string;
-  base?: string;
-  head?: string;
-  sha?: string;
-  summary?: string;
-  message?: string;
-  status?: number;
-  reason?: string;
-  failedChecks?: {
-    name: string;
-    url: string | null;
-    logTail?: string | null;
-    failsOnBase?: boolean;
-  }[];
-  conflictFiles?: string[];
-  checks?: CiCheck[];
-  readiness?: Readiness;
 };

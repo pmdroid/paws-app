@@ -286,6 +286,8 @@ export function* listIssueBlockerItemsSteps(q: Q, workspaceId: string, issueId: 
         mode: workItemTask.mode,
         cancelRequested: workItem.cancelRequested,
         mergeSha: remoteMergeFact.mergeSha,
+        delivery: workItem.delivery,
+        deliveredHead: workItem.deliveredHead,
       })
       .from(workItem)
       .innerJoin(linearSession, eq(linearSession.sessionId, workItem.sessionKey))

@@ -16,12 +16,12 @@ import {
   insertQueuedItem,
   listOutbox,
 } from "../db";
-import type { GitHubBinding } from "../github";
 import { createFakeTracker } from "../linear";
 import { mergeQueueTurn } from "../merge";
 import { deliverLinearOutbox } from "./dispatch";
 import { Orchestrator } from "./orchestrator";
 import { seed } from "../../test/pglite-fixtures";
+import { changeState, known, stubHost } from "../../test/merge/change-state";
 import { tempStore } from "../../test/pglite";
 
 const PULL_URL = "https://github.com/acme/app/pull/7";
@@ -50,19 +50,13 @@ async function fixture() {
     payload: { id: crypto.randomUUID(), sessionId: "ses_1", kind: "response", body: "Opened #7." },
     now: clock.now(),
   });
-  let decision = "REVIEW_REQUIRED";
-  const github: GitHubBinding = {
-    appId: "1",
-    installationId: "2",
-    privateKeyPem: "unused",
-    tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
-    client: {
-      request: async () => ({
-        status: 200,
-        body: { data: { repository: { pullRequest: { reviewDecision: decision } } } },
-      }),
-    },
-  };
+  let review: "required" | "changes_requested" = "required";
+  const host = stubHost({
+    state: async () => ({
+      outcome: "ready",
+      state: changeState({ review: known(review) }),
+    }),
+  });
   const tracker = createFakeTracker();
   const failures: Error[] = [];
   const delivery = new OutboxDispatcher(db, clock, { backoffBaseMs: 1_000 });
@@ -78,15 +72,24 @@ async function fixture() {
     tracker,
     failures,
     caps,
-    review: (next: string) => {
-      decision = next;
+    review: (next: typeof review) => {
+      review = next;
     },
     wake: async (head: string) =>
       mergeQueueTurn(
         { store: db, item: (await getWorkItem(db, "ENG-7"))!, caps },
-        { owner: "acme", repo: "app" },
-        github,
-        { number: 7, url: PULL_URL, head },
+        {
+          host,
+          repository: {
+            owner: "acme",
+            repo: "app",
+            remoteUrl: "https://github.com/acme/app.git",
+          },
+          change: { repository: "acme/app", number: 7 },
+          pull: { number: 7, url: PULL_URL },
+          head,
+          signal: new AbortController().signal,
+        },
       ),
     deliver: async () => {
       for (let round = 0; round < 10; round++) {
@@ -139,10 +142,10 @@ test("changes requested and a new head each post their own notice, in order", as
   const f = await fixture();
   try {
     await f.wake("h1");
-    f.review("CHANGES_REQUESTED");
+    f.review("changes_requested");
     await f.wake("h1");
     await f.wake("h1");
-    f.review("REVIEW_REQUIRED");
+    f.review("required");
     await f.wake("h2");
     await f.deliver();
     expect((await f.notices()).map((row) => row.idempotencyKey)).toEqual([

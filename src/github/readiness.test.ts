@@ -3,7 +3,8 @@ import { logTail } from "../core";
 import { setJournalSink } from "../journal";
 import { fakeMergeReadiness, fakeRequiredChecks, type FakeCheckContext } from "./fake";
 import { createFetchGitHubClient } from "./client";
-import { readMergeReadiness, waitForMergeReadiness } from "./readiness";
+import { waitForReadiness } from "../../test/merge/wait-for-readiness";
+import { readMergeReadiness } from "./readiness";
 import type { CiCheckState, GitHubResponse } from "./types";
 
 const head = "a".repeat(40);
@@ -68,10 +69,10 @@ async function readOnce(
     publishedAt = response.publishedAt ?? null;
     return response;
   }, required);
-  return waitForMergeReadiness({
+  return waitForReadiness(readMergeReadiness, {
     ...f.input,
     publishedAt: () => publishedAt,
-    releaseWhilePending: true,
+    once: true,
   });
 }
 
@@ -83,7 +84,7 @@ test("waits for both check runs and legacy statuses on the exact candidate", asy
     ]),
   );
   const messages: string[] = [];
-  const result = await waitForMergeReadiness({
+  const result = await waitForReadiness(readMergeReadiness, {
     ...f.input,
     onWait: async (message) => {
       messages.push(message);
@@ -247,7 +248,7 @@ test("a required check that registers after the others went green holds the merg
     { protection: ["Cloudflare Pages"] },
   );
   const messages: string[] = [];
-  const result = await waitForMergeReadiness({
+  const result = await waitForReadiness(readMergeReadiness, {
     ...f.input,
     onWait: async (message) => {
       messages.push(message);
@@ -255,7 +256,7 @@ test("a required check that registers after the others went green holds the merg
   });
   expect(result.outcome).toBe("ready");
   expect(f.tokens.length).toBe(3);
-  expect(messages).toEqual(["Waiting for checks: Cloudflare Pages."]);
+  expect(new Set(messages)).toEqual(new Set(["Waiting for checks: Cloudflare Pages."]));
 });
 
 for (const source of ["protection", "rulesets"] as const) {
@@ -541,10 +542,10 @@ test("an unresolved thread holds the merge unless all its comments are Paws's ow
       ];
       return response;
     });
-    const result = await waitForMergeReadiness({
+    const result = await waitForReadiness(readMergeReadiness, {
       ...f.input,
       publishedAt: () => Date.now() - 6 * 60_000,
-      releaseWhilePending: true,
+      once: true,
       ownComment: (comment) => comment.author === "paws-arcade",
     });
     expect(result.unresolvedThreads).toBe(unresolved);
@@ -722,7 +723,7 @@ test("unreadable required checks block instead of merging", async () => {
   const f = fixture(() =>
     withChecks([actions("build", "SUCCESS"), actions("safe_outputs", "FAILURE")]),
   );
-  const result = await waitForMergeReadiness({
+  const result = await waitForReadiness(readMergeReadiness, {
     ...f.input,
     client: {
       async request(request) {
@@ -752,7 +753,7 @@ test("reads every review thread page and waits until unresolved threads are reso
     };
     return { status: 200, body };
   });
-  const result = await waitForMergeReadiness(f.input);
+  const result = await waitForReadiness(readMergeReadiness, f.input);
   expect(result.outcome).toBe("ready");
   expect(cursors).toEqual([null, "page-2", null, "page-2"]);
   expect(f.tokens).toEqual([
@@ -765,7 +766,7 @@ test("reads every review thread page and waits until unresolved threads are reso
 });
 
 for (const absent of ["rollup", "contexts"]) {
-  test(`times out without merging when CI has no ${absent}`, async () => {
+  test(`CI with no ${absent} keeps the merge waiting`, async () => {
     const f = fixture(() => {
       const body = fakeMergeReadiness(head);
       if (absent === "rollup") {
@@ -784,32 +785,11 @@ for (const absent of ["rollup", "contexts"]) {
       body.data.repository.object.statusCheckRollup.contexts.nodes = [];
       return { status: 200, body };
     });
-    const result = await waitForMergeReadiness(f.input);
-    expect(result.outcome).toBe("blocked");
-    expect(result.message).toContain("timed out");
-    expect(result.message).toContain("Waiting for CI on the candidate commit.");
-    expect(f.tokens.length).toBe(270);
-    expect(f.sleeps()).toBe(269);
+    const result = await readMergeReadiness(f.input);
+    expect(result.outcome).toBe("pending");
+    expect(result.message).toBe("Waiting for CI on the candidate commit.");
   });
 }
-
-test("stops polling when cancelled while review threads remain open", async () => {
-  let cancelled = false;
-  const f = fixture(() => {
-    const body = fakeMergeReadiness(head);
-    body.data.repository.pullRequest.reviewThreads.nodes = [{ isResolved: false }];
-    return { status: 200, body };
-  });
-  const result = await waitForMergeReadiness({
-    ...f.input,
-    isCancelled: async () => cancelled,
-    sleep: async () => {
-      cancelled = true;
-    },
-  });
-  expect(result).toEqual({ outcome: "blocked", message: "merge cancelled" });
-  expect(f.tokens.length).toBe(1);
-});
 
 for (const scenario of [
   "GraphQL errors",
@@ -848,7 +828,7 @@ for (const scenario of [
       };
       return { status: 200, body };
     });
-    const result = await waitForMergeReadiness(f.input);
+    const result = await waitForReadiness(readMergeReadiness, f.input);
     expect(result.outcome).toBe("blocked");
     expect(result.message).not.toContain("synthetic-token");
     expect(f.sleeps()).toBe(2);
@@ -882,7 +862,7 @@ test("a check whose app another organization's IP allow list hides is still read
       },
     };
   });
-  expect((await waitForMergeReadiness(f.input)).outcome).toBe("ready");
+  expect((await waitForReadiness(readMergeReadiness, f.input)).outcome).toBe("ready");
 });
 
 test("a check refused as a whole still blocks the merge", async () => {
@@ -903,7 +883,7 @@ test("a check refused as a whole still blocks the merge", async () => {
       },
     };
   });
-  expect((await waitForMergeReadiness(f.input)).outcome).toBe("blocked");
+  expect((await waitForReadiness(readMergeReadiness, f.input)).outcome).toBe("blocked");
 });
 
 test("a failed read right after the pull request opens is retried", async () => {
@@ -911,7 +891,7 @@ test("a failed read right after the pull request opens is retried", async () => 
     if (poll === 1) throw new Error("GitHub GraphQL unavailable");
     return { status: 200, body: fakeMergeReadiness(head) };
   });
-  const result = await waitForMergeReadiness(f.input);
+  const result = await waitForReadiness(readMergeReadiness, f.input);
   expect(result.outcome).toBe("ready");
   expect(f.sleeps()).toBe(1);
 });
@@ -942,7 +922,7 @@ test("a failed read logs the error message with GitHub tokens redacted", async (
   const logged: string[] = [];
   const restore = setJournalSink((line) => logged.push(line));
   try {
-    await waitForMergeReadiness(f.input);
+    await waitForReadiness(readMergeReadiness, f.input);
   } finally {
     restore();
   }
@@ -954,7 +934,7 @@ test("a Linear rate limit while minting the token waits instead of blocking the 
   const f = fixture(() => withChecks([run("build", "SUCCESS")]));
   let mints = 0;
   const waits: string[] = [];
-  const result = await waitForMergeReadiness({
+  const result = await waitForReadiness(readMergeReadiness, {
     ...f.input,
     token: async () => {
       if (++mints <= 4) throw new Error("Linear GraphQL: RATELIMITED");
@@ -965,7 +945,9 @@ test("a Linear rate limit while minting the token waits instead of blocking the 
     },
   });
   expect(result.outcome).toBe("ready");
-  expect(waits).toEqual(["Waiting for Linear's rate limit to reset before reading GitHub."]);
+  expect(new Set(waits)).toEqual(
+    new Set(["Waiting for Linear's rate limit to reset before reading GitHub."]),
+  );
 });
 
 const ACTIONS_LOG = [
@@ -1006,7 +988,7 @@ test("a failing Actions check carries the tail of its job log; another falls bac
     { protection: ["external", "check / test"] },
   );
   const client = f.input.client;
-  const result = await waitForMergeReadiness({
+  const result = await waitForReadiness(readMergeReadiness, {
     ...f.input,
     client: {
       async request(request) {
@@ -1074,7 +1056,7 @@ test("an unreadable Actions log falls back to the check's summary, or none", asy
       ]),
     );
     const client = f.input.client;
-    const result = await waitForMergeReadiness({
+    const result = await waitForReadiness(readMergeReadiness, {
       ...f.input,
       client: {
         async request(request) {

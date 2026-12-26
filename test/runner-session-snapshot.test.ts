@@ -299,3 +299,43 @@ test.skipIf(!linux)(
     }
   },
 );
+
+test("a snapshot containing a sign-in is withheld without damaging a completed turn", async () => {
+  const original = "synthetic-hyphenated-account-key";
+  const renewed = "synthetic-replacement-key";
+  for (const source of ["boundary", "syntax", "filename", "renewed"]) {
+    const { home, execute, writeSession, output, project } = await fixture();
+    const key = source === "syntax" ? "null" : original;
+    mkdirSync(join(home, ".paws"), { recursive: true });
+    const path = join(home, ".paws/api-key.json");
+    const account = (value: string) =>
+      JSON.stringify({ kind: "api_key", agent: "claude", key: value });
+    writeFileSync(path, account(key));
+    const content =
+      source === "boundary"
+        ? "x".repeat(196_608 - 13) + key
+        : source === "syntax"
+          ? '{"parentUuid":null}'
+          : source === "renewed"
+            ? renewed
+            : "session";
+    const result = await execute([
+      ...writeSession(content),
+      {
+        type: "write_file",
+        path: join(
+          project,
+          SESSION,
+          "subagents",
+          source === "filename" ? key + ".jsonl" : "extra.jsonl",
+        ),
+        content: "sidecar",
+      },
+      { type: "write_file", path, content: account(renewed) },
+      { type: "end" },
+    ]);
+    expect(result.run.stopReason).toBe("end_turn");
+    expect(existsSync(join(output, "session.json"))).toBe(false);
+    expect(existsSync(join(output, "session.ndjson.gz"))).toBe(false);
+  }
+}, 30000);

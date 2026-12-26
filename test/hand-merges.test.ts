@@ -13,7 +13,7 @@ import {
 } from "../src/db";
 import type { GitHubResponse } from "../src/github";
 import { Orchestrator } from "../src/loop";
-import { mergeHarnessPg } from "../src/merge/advance-harness";
+import { mergeHarnessPg } from "./merge/advance-harness";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { tempStore } from "./pglite";
 

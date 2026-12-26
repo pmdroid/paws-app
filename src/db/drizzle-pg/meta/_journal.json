@@ -1478,6 +1478,13 @@
       "when": 1798262613010,
       "tag": "0210_rename_publication_jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 211,
+      "version": "7",
+      "when": 1798275657534,
+      "tag": "0211_item_delivery",
+      "breakpoints": true
     }
   ]
 }
