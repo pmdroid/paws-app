@@ -80,13 +80,15 @@ export type BoatImageVm = Pick<
 };
 
 export type BoatIssueVms = {
-  installImage(input: BoatImageVm & { token: string }): Promise<void>;
+  installImage(input: BoatImageVm & { token: string; agents: string | null }): Promise<void>;
   checkImage(input: BoatImageVm & { snapshot: string }): Promise<void>;
   create(input: BoatIssueVmCreate): Promise<BoatIssueVm>;
   sleep(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   wake(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   remove(name: string, reporter?: VmLifecycleReporter): Promise<"deleted" | "missing">;
 };
+
+const AGENTS_MS = 10 * 60_000;
 
 const SYSTEM_CLOCK: BootstrapClock = {
   now: () => Date.now(),
@@ -267,7 +269,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
   }
 
   const images: Pick<BoatIssueVms, "installImage" | "checkImage"> = {
-    async installImage({ token, ...input }) {
+    async installImage({ token, agents, ...input }) {
       const budget = createBudget(clock, input.name, input);
       const { name, key, size, ttlSeconds } = input;
       await boot(input, budget, () =>
@@ -276,6 +278,13 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
       await proveSleep(name, budget);
       await adapter.verifyInbound!(name);
       await install({ name, mintToken: async () => token }, budget);
+      if (agents !== null) {
+        const check = () => budget.check("installing the agents");
+        check();
+        const began = clock.now();
+        await bootstrap.installAgents(name, agents, budget.until(AGENTS_MS) - began, check);
+        journal(`${options.provider}_snapshot_agents_installed ms=${clock.now() - began}`);
+      }
       budget.check("clearing the VM for an image");
       await bootstrap.sealImage(name);
       await adapter.verifyInbound!(name);

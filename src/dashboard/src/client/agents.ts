@@ -55,6 +55,11 @@ export async function refreshAgents(
     await apply(listed.agents, !changed);
 }
 
+export function installedName(agents: readonly InstalledAgent[] | null, id: string): string {
+  const missing = agents && !agents.some((agent) => agent.id === id) ? " (not installed)" : "";
+  return agentName(agents ?? [], id) + missing;
+}
+
 /* Invariant: A saved agent stays selected when it was removed, so saving a form never changes it. */
 export function agentOptions(
   agents: readonly InstalledAgent[] | null,
@@ -64,9 +69,9 @@ export function agentOptions(
   const offered = (agents ?? []).filter((agent) => agent.supports[feature]).map(({ id }) => id);
   const ids = !selected || offered.includes(selected) ? offered : [selected, ...offered];
   return ids
-    .map((id) => {
-      const missing = agents && !agents.some((agent) => agent.id === id) ? " (not installed)" : "";
-      return `<option value="${esc(id)}"${id === selected ? " selected" : ""}>${esc(agentName(agents ?? [], id) + missing)}</option>`;
-    })
+    .map(
+      (id) =>
+        `<option value="${esc(id)}"${id === selected ? " selected" : ""}>${esc(installedName(agents, id))}</option>`,
+    )
     .join("");
 }
