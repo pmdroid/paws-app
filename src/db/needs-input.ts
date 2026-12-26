@@ -15,6 +15,8 @@ import {
   or,
 } from "drizzle-orm";
 import type { Q, Steps } from "./db";
+import { ITEM_DEPENDENCY } from "./task-blocks";
+import { itemVisibleSql } from "./visible-items";
 import { itemKeySql } from "./item-key";
 import { ACTIONABLE_LINK_REASONS, ACTIONABLE_WAIT_KINDS } from "./waits";
 import { workspaceMemberSteps, workspaceMemberUsable } from "./workspace";
@@ -38,10 +40,24 @@ type Reader = { workspaceId: string; userId: string; sessionIds: readonly string
 function* visibleWork(q: Q, input: Reader) {
   if (!workspaceMemberUsable(yield* workspaceMemberSteps(q, input.workspaceId, input.userId)))
     return undefined;
-  const { workItem, workStart } = q.t;
+  const { workItem, workStart, itemFiledIssue } = q.t;
   const pawsOnly = and(
     isNull(workItem.linearIssueId),
     isNull(workItem.sessionKey),
+    or(
+      itemVisibleSql(workItem, input.sessionIds),
+      notExists(
+        q.orm
+          .select({ id: itemFiledIssue.itemId })
+          .from(itemFiledIssue)
+          .where(
+            and(
+              eq(itemFiledIssue.sourceKind, ITEM_DEPENDENCY),
+              eq(itemFiledIssue.sourceRef, workItem.id),
+            ),
+          ),
+      ),
+    ),
     notExists(
       q.orm
         .select({ itemId: workStart.itemId })

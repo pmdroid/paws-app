@@ -11,6 +11,7 @@ import {
   runnerFleetOccupancySteps,
   workspaceSessionIdsSteps,
   nativeWorkSteps,
+  itemVisibleWith,
   type AgentAccountOverview,
   type Db,
   type Q,
@@ -78,10 +79,14 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
   }
 
   /* Invariant: Work with no Linear session in this scope's repositories, by its stored request, for work no repository is bound to yet. Without a repository it shows to the member who proposed it. */
-  async function nativeOf(scope: RuntimeReadScope): Promise<WorkFacts[]> {
+  async function nativeOf(
+    scope: RuntimeReadScope,
+    sessionIds: readonly string[],
+  ): Promise<WorkFacts[]> {
     if (scope.sessions !== null) return [];
     const rows = await store.run((q) => nativeWorkSteps(q, scope.workspaceId));
     return rows
+      .filter(({ item }) => itemVisibleWith(item, sessionIds))
       .filter(({ start }) =>
         start.repository === null
           ? start.proposedBy === scope.userId
@@ -147,18 +152,18 @@ export function createLiveRuntimeReader(options: LiveRuntimeReaderOptions): Runt
         items.push(url === null ? item : { ...item, pr: { number: item.pullNumber!, url } });
       }
       const listed = new Set(items.map((item) => item.id));
-      const unbound = (await nativeOf(scope)).filter((item) => !listed.has(item.id));
+      const unbound = (await nativeOf(scope, sessionIds)).filter((item) => !listed.has(item.id));
       return { generatedAt: list.generatedAt, items: [...items, ...unbound] };
     },
 
     async getWork(scope, id) {
       if (scope.repositories.length === 0) return null;
-      const own = (await nativeOf(scope)).find(
+      const sessionIds = await sessionsOf(scope);
+      const own = (await nativeOf(scope, sessionIds)).find(
         (item) => item.id.toLowerCase() === id.toLowerCase(),
       );
       const bare: IssueDetail | null =
         own === undefined ? null : { issue: own, blocks: [], verdicts: [], followUps: [] };
-      const sessionIds = await sessionsOf(scope);
       if (sessionIds.length === 0) return bare;
       const detail = await provider(sessionIds).issue(own?.id ?? id);
       if (detail === null) return bare;

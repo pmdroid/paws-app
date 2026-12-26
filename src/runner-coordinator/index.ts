@@ -29,6 +29,8 @@ import { createRunnerHealth } from "../runner-health";
 import type { WorkspacePrincipal } from "../workspace";
 import { createRunnerWork, createRunnerWorkHttp, runnerFailureStatus } from "../runner-work";
 import type { GitHubApp } from "../github";
+import type { RepositoryAccess } from "../core";
+import { createGitProxyHttp } from "../git-proxy";
 import {
   createAgentReadAccess,
   createAgentReadTokens,
@@ -57,6 +59,8 @@ export type RunnerRepositoryAccessOptions = {
   checkpointBot?: (repository: string) => Promise<{ appId: string; login: string; id: number }>;
   revokeToken?: (token: string) => Promise<void>;
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>;
+  listed?: (runId: string, repository: string) => Promise<string | null>;
+  host?: Pick<RepositoryAccess, "gitAccess">;
 };
 
 const SIGNING_FILE = "runner-command-key.pem";
@@ -325,6 +329,17 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
   const repository = options.repositoryAccess
     ? createRunnerRepositoryAccess({ ...options.repositoryAccess, work, now: options.now })
     : undefined;
+  const host = options.repositoryAccess?.host;
+  const gitProxy =
+    host &&
+    createGitProxyHttp({
+      store: db,
+      work,
+      helpers,
+      host,
+      listed: options.repositoryAccess?.listed,
+      now: options.now,
+    });
   const revokeToken = options.repositoryAccess?.revokeToken;
   const agentRead =
     options.repositoryAccess && revokeToken
@@ -369,6 +384,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       const renewal = await http.runner(request, peer);
       if (renewal) return withSigningKeys(renewal, signingKeys);
       return (
+        (await gitProxy?.(request, runnerId)) ??
         (await workHttp(request, runnerId, name)) ??
         (await results.fetch(request, runnerId)) ??
         (await helpers.fetch(request, runnerId)) ??

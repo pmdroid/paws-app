@@ -446,9 +446,9 @@ export function* proposalVisibleSteps(q: Q, itemId: string, sessionIds: readonly
   const origins = yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId);
   for (const filed of origins) {
     const origin = yield* getWorkItemSteps(q, filed.itemId);
-    if (origin && itemVisibleWith(origin, sessionIds)) return true;
+    if (!origin || !itemVisibleWith(origin, sessionIds)) return false;
   }
-  return origins.length === 0;
+  return true;
 }
 
 export function* connectedRepositorySteps(

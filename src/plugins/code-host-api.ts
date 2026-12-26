@@ -1,0 +1,418 @@
+import type { RepositoryAccess, RepositoryId, HostAnswer } from "../core";
+import type {
+  IssueProviderHealthRow,
+  IssueWebhookRequest,
+  IssueWebhookResult,
+  JsonValue,
+  PluginDefinition,
+} from "./api";
+
+export type { CommitBot, GitAccess, HostAnswer, RepositoryId } from "../core";
+
+/* Invariant: One account that one workspace connected. On GitHub: one installation of the app. */
+export type HostConnection = Readonly<{
+  id: string;
+  workspaceId: string;
+  account: string | null;
+  repositories: readonly RepositoryId[];
+  /* Invariant: Goes up with every change, so an old answer can't overwrite a newer one. */
+  generation: number;
+  /* Invariant: Only the plugin reads this. On GitHub: the installation's ID. */
+  details: JsonValue;
+}>;
+
+export interface HostConnections {
+  list(): Promise<readonly HostConnection[]>;
+  /* Invariant: `conflict` when someone else saved in between. */
+  save(connection: HostConnection, secret?: string): Promise<"saved" | "conflict">;
+  secret(id: string): Promise<string | null>;
+  /* Invariant: Removes this connection and its secret, and nothing else. */
+  remove(id: string): Promise<void>;
+}
+
+export type CodeHostContext = Readonly<{
+  /* Invariant: For the whole Paws. On GitHub: the app's ID, its key and its webhook secrets. */
+  shared: Readonly<{
+    settings(): Promise<JsonValue>;
+    saveSettings(value: JsonValue): Promise<void>;
+    secret(name: string): Promise<string | null>;
+    saveSecret(name: string, value: string | null): Promise<void>;
+  }>;
+  connections: HostConnections;
+  now(): number;
+}>;
+
+/* Security: Paws checked the sign-in, the admin role and the origin before it calls the plugin. */
+export type HostAdmin = Readonly<{ userId: string; workspaceId: string }>;
+
+export interface CodeHostPlugin {
+  definition: PluginDefinition & Readonly<{ kind: "code-host" }>;
+  label: string;
+  /* Invariant: Null means that the address isn't one of the host's own setup pages or callbacks. */
+  connect(context: CodeHostContext, request: Request, admin: HostAdmin): Promise<Response | null>;
+  disconnect(context: CodeHostContext, connection: HostConnection): Promise<void>;
+  host(context: CodeHostContext, connection: HostConnection): CodeHost;
+  /* Security: No connection is known yet. The plugin checks the signature with the shared secrets and says whose event it is. */
+  webhook?(context: CodeHostContext, request: IssueWebhookRequest): Promise<CodeHostWebhookResult>;
+}
+
+export type HostCall = Readonly<{ signal?: AbortSignal }>;
+
+export interface CodeHost extends RepositoryAccess {
+  repositories(call?: HostCall): Promise<HostAnswer<readonly HostRepository[]>>;
+  files: HostFiles;
+  changes: HostChanges;
+  /* Invariant: Works for any commit, also on the main branch. Known only after a complete read. */
+  checks(
+    repository: RepositoryId,
+    commit: string,
+    call?: HostCall,
+  ): Promise<Known<readonly HostCheck[]>>;
+  /* Invariant: Everything a merge decision needs, read together for one commit. */
+  state(change: ChangeRef, expectedHead: string, call?: HostCall): Promise<ChangeStateResult>;
+  merge(input: MergeChange, call?: HostCall): Promise<MergeChangeResult>;
+
+  /* Invariant: Optional from here on. A host leaves out what it doesn't have. */
+  checkLogs?(repository: RepositoryId, run: CheckRun, call?: HostCall): Promise<HostAnswer<string>>;
+  checkRuns?: HostCheckRuns;
+  mergeQueue?: HostMergeQueue;
+  updateBranch?(input: UpdateBranch, call?: HostCall): Promise<UpdateBranchResult>;
+  threads?: HostThreads;
+  setLabels?(
+    change: ChangeRef,
+    labels: readonly string[],
+    call?: HostCall,
+  ): Promise<HostAnswer<null>>;
+  requestReviewers?(
+    change: ChangeRef,
+    logins: readonly string[],
+    call?: HostCall,
+  ): Promise<HostAnswer<null>>;
+  codeOwners?(
+    repository: RepositoryId,
+    commit: string,
+    paths: readonly string[],
+    call?: HostCall,
+  ): Promise<HostAnswer<readonly string[]>>;
+  memberAccess?(
+    repository: RepositoryId,
+    login: string,
+    call?: HostCall,
+  ): Promise<Known<"write" | "read" | "none">>;
+  mergedSince?(
+    repository: RepositoryId,
+    since: number,
+    call?: HostCall,
+  ): Promise<Known<readonly MergedChange[]>>;
+  attach?(
+    change: ChangeRef,
+    file: HostAttachment,
+    call?: HostCall,
+  ): Promise<HostAnswer<Readonly<{ url: string }>>>;
+  agentReadToken?(repository: RepositoryId, call?: HostCall): Promise<HostAnswer<AgentReadToken>>;
+  health?(call?: HostCall): Promise<readonly IssueProviderHealthRow[]>;
+}
+
+export type HostRepository = Readonly<{
+  id: RepositoryId;
+  defaultBranch: string;
+  private: boolean;
+  description?: string;
+}>;
+
+export interface HostFiles {
+  resolve(
+    repository: RepositoryId,
+    ref: string | null,
+    call?: HostCall,
+  ): Promise<HostAnswer<Readonly<{ commit: string }>>>;
+  list(
+    repository: RepositoryId,
+    commit: string,
+    call?: HostCall,
+  ): Promise<HostAnswer<readonly HostFile[]>>;
+  read(
+    repository: RepositoryId,
+    commit: string,
+    file: HostFile,
+    call?: HostCall,
+  ): Promise<HostAnswer<Uint8Array>>;
+}
+export type HostFile = Readonly<{ path: string; object: string; size: number }>;
+
+export type ChangeRef = Readonly<{ repository: RepositoryId; number: number }>;
+export type HostAccount = Readonly<{ login: string; bot: boolean }>;
+
+export type Change = Readonly<{
+  ref: ChangeRef;
+  url: string;
+  title: string;
+  body: string;
+  state: "open" | "closed" | "merged";
+  author: HostAccount | null;
+  head: Readonly<{ branch: string; commit: string }>;
+  base: Readonly<{ branch: string; commit: string }>;
+  mergeCommit: string | null;
+  createdAt: number;
+}>;
+
+export type MergedChange = Readonly<{
+  change: ChangeRef;
+  title: string;
+  url: string;
+  mergedAt: number;
+}>;
+
+export type OpenChange = Readonly<{
+  repository: RepositoryId;
+  branch: string;
+  expectedHead: string;
+  base: string;
+  title: string;
+  body: string;
+  /* Security: Open it as this person, when they linked their own account. */
+  member?: Readonly<{ login: string; token: string }>;
+}>;
+
+/* Invariant: Opening twice is safe: the second time finds the first change. */
+export type OpenChangeResult =
+  | Readonly<{ outcome: "opened" | "found"; change: Change; memberRefused?: string }>
+  | Readonly<{ outcome: "nothing_to_open" }>
+  | Readonly<{ outcome: "head_moved"; head: string | null }>
+  /* Invariant: `taken` means that the branch already has a change that Paws may not reuse. */
+  | Readonly<{ outcome: "taken"; why: "foreign" | "closed" | "merged"; change: ChangeRef }>
+  | Readonly<{ outcome: "refused" | "unavailable"; message: string }>;
+
+export type ChangeComment = Readonly<{
+  id: string;
+  kind: "conversation" | "review" | "inline";
+  author: HostAccount | null;
+  body: string;
+  url: string;
+  createdAt: number;
+  thread?: Readonly<{ id: string; path: string; line: number | null }>;
+}>;
+
+export interface HostChanges {
+  read(change: ChangeRef, call?: HostCall): Promise<HostAnswer<Change | null>>;
+  find(
+    repository: RepositoryId,
+    branch: string,
+    call?: HostCall,
+  ): Promise<HostAnswer<readonly Change[]>>;
+  open(input: OpenChange, call?: HostCall): Promise<OpenChangeResult>;
+  edit(
+    change: ChangeRef,
+    text: Readonly<{ title?: string; body?: string }>,
+    call?: HostCall,
+  ): Promise<HostAnswer<Change>>;
+  close(change: ChangeRef, call?: HostCall): Promise<HostAnswer<Change>>;
+  comments(change: ChangeRef, call?: HostCall): Promise<HostAnswer<readonly ChangeComment[]>>;
+  comment(change: ChangeRef, body: string, call?: HostCall): Promise<HostAnswer<ChangeComment>>;
+  editComment(
+    change: ChangeRef,
+    id: string,
+    body: string,
+    call?: HostCall,
+  ): Promise<HostAnswer<ChangeComment>>;
+}
+
+/* Invariant: Paws treats `known: false` as "don't merge", never as "no problem". */
+export type Known<T> =
+  | Readonly<{ known: true; value: T }>
+  | Readonly<{ known: false; reason: string; retryAt?: number }>;
+
+export type CheckRun = Readonly<{ runId: string; jobId?: string }>;
+
+export type HostCheck = Readonly<{
+  name: string;
+  /* Invariant: `passed` is a real success only. GitHub's "neutral" is `skipped`, and a state that Paws doesn't know is `unknown`. */
+  state: "passed" | "failed" | "queued" | "running" | "skipped" | "unknown";
+  /* Why: `thirdParty` is a check from someone else than the host's own CI. Paws may treat a stuck one as optional. */
+  app: string | null;
+  thirdParty: boolean;
+  /* Why: A cancelled check is `failed` with this set, so Paws may start it again. */
+  cancelled?: true;
+  url: string | null;
+  run: CheckRun | null;
+  startedAt: number | null;
+  completedAt: number | null;
+}>;
+
+export type OpenThread = Readonly<{
+  id: string;
+  url: string;
+  comments: Known<readonly Pick<ChangeComment, "author" | "body">[]>;
+}>;
+
+export type HostRules = Readonly<{
+  upToDate: boolean;
+  queue: boolean;
+  /* Invariant: The names of all required checks, also of those that never reported. */
+  requiredChecks: readonly string[];
+}>;
+
+export type ChangeState = Readonly<{
+  change: Change;
+  /* Invariant: One entry without a name, one missing page or one error makes the whole list unknown. */
+  checks: Known<readonly HostCheck[]>;
+  /* Invariant: Workflows that run for pull requests, but not for this commit yet. */
+  missingRuns: Known<readonly string[]>;
+  /* Invariant: The checks on the base commit, read together with the others. */
+  baseChecks: Known<readonly HostCheck[]>;
+  /* Invariant: When this commit reached the host. Null when the host doesn't say. */
+  headPushedAt: number | null;
+  review: Known<"approved" | "none" | "required" | "changes_requested">;
+  merges: Known<"clean" | "conflict">;
+  behindBase: Known<boolean>;
+  openThreads: Known<readonly OpenThread[]>;
+  rules: Known<HostRules>;
+}>;
+
+export type ChangeStateResult =
+  | Readonly<{ outcome: "ready"; state: ChangeState }>
+  /* Invariant: After `head_moved`, nothing read for the old commit may be used. */
+  | Readonly<{ outcome: "head_moved"; head: string }>
+  | Readonly<{ outcome: "unknown"; message: string; retryAt?: number }>;
+
+declare const decided: unique symbol;
+
+/* Invariant: Paws' permission to merge one change, at exactly this head and this base. Only Paws' own decision makes it. */
+export type ReadyToMerge<Way extends "merge" | "queue"> = Readonly<{
+  way: Way;
+  change: ChangeRef;
+  head: string;
+  base: string;
+  [decided]: true;
+}>;
+
+export type MergeChange = Readonly<{
+  ready: ReadyToMerge<"merge">;
+  title: string;
+  message: string;
+}>;
+
+export type MergeChangeResult =
+  | Readonly<{ outcome: "merged"; commit: string }>
+  | Readonly<{ outcome: "head_moved"; head: string }>
+  | Readonly<{ outcome: "base_moved"; base: string }>
+  | Readonly<{ outcome: "conflict" }>
+  /* Why: `why` decides what Paws does next: use the queue, read the checks again or update the branch. */
+  | Readonly<{
+      outcome: "refused";
+      why: "queue_required" | "checks" | "behind" | "not_allowed" | "other";
+      message: string;
+    }>
+  /* Invariant: After `unknown` the request may have worked. Paws reads the change again before it tries once more. */
+  | Readonly<{ outcome: "unknown"; message: string }>;
+
+/* Why: The steps tell a broken runner from broken code. */
+export type HostJob = Readonly<{
+  id: string;
+  name: string;
+  state: HostCheck["state"];
+  steps: readonly Readonly<{ name: string; state: HostCheck["state"] }>[] | null;
+}>;
+
+export type HostRun = Readonly<{
+  run: CheckRun;
+  attempt: number;
+  workflow: string;
+  event: "push" | "change" | "other";
+  branch: string | null;
+  commit: string;
+  state: HostCheck["state"];
+  startedAt: number | null;
+  completedAt: number | null;
+  url: string;
+}>;
+
+export interface HostCheckRuns {
+  /* Invariant: All runs for one commit, or unknown when one is missing. */
+  runs(
+    repository: RepositoryId,
+    commit: string,
+    call?: HostCall,
+  ): Promise<Known<readonly HostRun[]>>;
+  jobs(
+    repository: RepositoryId,
+    run: CheckRun,
+    attempt: number,
+    call?: HostCall,
+  ): Promise<Known<readonly HostJob[]>>;
+  rerunFailed(
+    repository: RepositoryId,
+    commit: string,
+    call?: HostCall,
+  ): Promise<HostAnswer<readonly CheckRun[]>>;
+  cancel(
+    repository: RepositoryId,
+    runs: readonly CheckRun[],
+    call?: HostCall,
+  ): Promise<HostAnswer<null>>;
+}
+
+export type QueueEntry =
+  | Readonly<{ state: "queued"; position: number | null }>
+  | Readonly<{ state: "not_queued" }>
+  | Readonly<{ state: "removed"; cause: "failed" | "conflict" | "person"; reason: string }>
+  | Readonly<{ state: "merged"; commit: string }>
+  | Readonly<{ state: "closed" }>;
+
+export interface HostMergeQueue {
+  read(change: ChangeRef, call?: HostCall): Promise<Known<QueueEntry>>;
+  enter(ready: ReadyToMerge<"queue">, call?: HostCall): Promise<Known<QueueEntry>>;
+  leave(change: ChangeRef, call?: HostCall): Promise<Known<QueueEntry>>;
+}
+
+export type UpdateBranch = Readonly<{ change: ChangeRef; expectedHead: string; base: string }>;
+export type UpdateBranchResult =
+  | Readonly<{ outcome: "updated"; head: string }>
+  | Readonly<{ outcome: "head_moved"; head: string | null }>
+  | Readonly<{ outcome: "conflict" }>
+  /* Why: `movedTo` is set when the host moved the branch and refused afterwards. The runner's rebase starts there. */
+  | Readonly<{ outcome: "refused"; message: string; movedTo: string | null }>
+  | Readonly<{ outcome: "unknown"; message: string }>;
+
+export interface HostThreads {
+  list(change: ChangeRef, call?: HostCall): Promise<Known<readonly HostThread[]>>;
+  reply(
+    change: ChangeRef,
+    thread: string,
+    body: string,
+    call?: HostCall,
+  ): Promise<HostAnswer<ChangeComment>>;
+  resolve(change: ChangeRef, thread: string, call?: HostCall): Promise<HostAnswer<null>>;
+}
+export type HostThread = Readonly<{
+  id: string;
+  path: string;
+  line: number | null;
+  resolved: boolean;
+  outdated: boolean;
+  comments: readonly ChangeComment[];
+}>;
+
+export type HostAttachment = Readonly<{ name: string; contentType: string; bytes: Uint8Array }>;
+
+/* Security: For the host's command line tool inside the VM. Read only, and short-lived. */
+export type AgentReadToken = Readonly<{ hostname: string; token: string; expiresAt: number }>;
+
+/* Security: A webhook only says what to read again. Its content never decides a merge. */
+export type CodeHostEvent =
+  | Readonly<{ kind: "change"; change: ChangeRef }>
+  | Readonly<{ kind: "checks"; repository: RepositoryId; commit: string }>
+  | Readonly<{ kind: "branch"; repository: RepositoryId; branch: string; commit: string | null }>
+  | Readonly<{ kind: "repositories" }>
+  /* Why: For the GitHub Issues tracker. Paws hands it the original request. */
+  | Readonly<{ kind: "issues" }>;
+
+export type CodeHostWebhookResult =
+  | Extract<IssueWebhookResult, { verified: false }>
+  | Readonly<{
+      verified: true;
+      deliveryId: string | null;
+      /* Invariant: The ID of a `HostConnection`. Paws finds the workspace with it. Null when nobody connected that account. */
+      connection: string | null;
+      events: readonly CodeHostEvent[];
+    }>;

@@ -1,5 +1,11 @@
 export const PLUGIN_API_VERSION = 1;
-export const PLUGIN_KINDS = ["stage", "vm-provider", "issue-provider", "agent-provider"] as const;
+export const PLUGIN_KINDS = [
+  "stage",
+  "vm-provider",
+  "issue-provider",
+  "agent-provider",
+  "code-host",
+] as const;
 
 export type JsonValue =
   | null
@@ -510,6 +516,7 @@ export interface IssueSource {
 }
 
 export type * from "./agent-api";
+export type * from "./code-host-api";
 export { defineApiKeySignIn } from "./key-check";
 export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
 export type * from "./vm-api";

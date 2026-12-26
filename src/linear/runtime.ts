@@ -42,8 +42,6 @@ import { createLinearIssueLifecycle, type LinearIssueLifecycle } from "./issue-l
 import type { IssueStartReads } from "./issue-start";
 import { createLinearMembershipReads, type LinearMembershipReads } from "./membership";
 import { createLinearIssueDelegation } from "./issue-delegation";
-import { createHootIssueTracker } from "./hoot-issues";
-
 export type LinearRunning = {
   catchUp: () => Promise<void>;
   pollDue: () => Promise<void>;
@@ -51,7 +49,6 @@ export type LinearRunning = {
 };
 
 export type OpenLinear = {
-  hootIssues: ReturnType<typeof createHootIssueTracker> | null;
   findingIssues: FindingIssueAdapter | null;
   issueDelegation: ReturnType<typeof createLinearIssueDelegation> | null;
   memberships: LinearMembershipReads | null;
@@ -165,8 +162,6 @@ export async function openLinear(options: {
   const onEvent = consume ? intake?.onEvent : undefined;
   let running: Promise<LinearRunning> | null = null;
   return {
-    hootIssues:
-      client === null ? null : createHootIssueTracker(defaultCallerClient(client, "hoot")),
     findingIssues:
       client === null
         ? null

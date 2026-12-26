@@ -62,8 +62,22 @@ const RunnerPluginProgramSchema = z.strictObject({
   restoresSessions: z.boolean(),
 });
 
-export const RunnerPluginAgentTargetSchema = RunnerAgentTargetSchema.extend({
-  agent: RunnerAgentIdSchema.refine((agent) => !legacyAgent(agent)),
+export const AgentPackageSchema = z.strictObject({
+  kind: z.literal("package"),
+  package: RunnerAgentTargetSchema.shape.packages.element.shape.name,
+  version: RunnerAgentVersionSchema,
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+
+export function validAgentPackage(agent: string, pin?: z.infer<typeof AgentPackageSchema>) {
+  return legacyAgent(agent)
+    ? agent !== "grok" && pin?.package === `@pmdroid/paws-plugin-${agent}`
+    : !pin;
+}
+
+const pluginTarget = RunnerAgentTargetSchema.extend({
+  agent: RunnerAgentIdSchema,
+  implementation: AgentPackageSchema.optional(),
   nativeVersion: z.null(),
   program: RunnerPluginProgramSchema,
 }).refine((target) =>
@@ -73,6 +87,10 @@ export const RunnerPluginAgentTargetSchema = RunnerAgentTargetSchema.extend({
       pin.version === target.version &&
       pin.integrity === target.integrity,
   ),
+);
+
+export const RunnerPluginAgentTargetSchema = pluginTarget.refine((t) =>
+  validAgentPackage(t.agent, t.implementation),
 );
 
 /* Invariant: Each agent reports at most two inventory rows and the heartbeat takes 16, so the
@@ -93,7 +111,12 @@ export const RunnerAgentTargetsSchema = z
     (targets) => new TextEncoder().encode(JSON.stringify(targets)).length <= REQUEST_FILE_BUDGET,
   );
 
-export const RunnerInstalledAgentSchema = z.object({
+const builtin = z.strictObject({
+  kind: z.literal("builtin"),
+  integrity: RunnerAgentTargetSchema.shape.integrity,
+});
+const installed = z.object({
+  implementation: z.discriminatedUnion("kind", [builtin, AgentPackageSchema]).optional(),
   agent: RunnerAgentIdSchema,
   version: RunnerAgentVersionSchema,
   status: z.enum(["current", "installing", "waiting", "failed"]),
@@ -101,6 +124,20 @@ export const RunnerInstalledAgentSchema = z.object({
   sessions: z.number().int().min(0).max(1024).optional(),
   error: z.string().min(1).max(500).optional(),
 });
+export const RunnerInstalledAgentSchema = installed.refine(
+  ({ agent, implementation, target }) =>
+    !implementation ||
+    (implementation.kind === "builtin"
+      ? legacyAgent(agent) && agent !== "grok"
+      : !!target && validAgentPackage(agent, implementation)),
+);
+
+export function agentInventory(rows: RunnerInstalledAgent[], requested: boolean) {
+  if (requested) return rows;
+  return rows
+    .filter((row) => row.implementation?.kind !== "package")
+    .map(({ implementation: _, ...row }) => row);
+}
 
 export const RunnerInstalledAgentsSchema = z.array(RunnerInstalledAgentSchema).max(16);
 
