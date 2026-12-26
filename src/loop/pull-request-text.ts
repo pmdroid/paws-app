@@ -9,13 +9,13 @@ import {
   type PullRequestText,
 } from "../db";
 import {
+  closesIssue,
   publishedPullRequestBody,
-  PullRequestWithheldError,
-  readPullRequestText,
-  updatePullRequestText,
-  type GitHubBinding,
-} from "../github";
-import { closesIssue, pullRequestTitleFor, withLeftForLater } from "../core";
+  pullRequestTitleFor,
+  withLeftForLater,
+} from "../core";
+import { readyValue } from "../git";
+import type { CodeHost } from "../plugins";
 import { formatStoredPullRequestCloseout } from "../closeout";
 
 const CLOSED_STATES = new Set(["merged", "completed", "cancelled"]);
@@ -27,7 +27,7 @@ export async function applyPullRequestDraft(input: {
   draft: PullRequestDraft;
   previous: PullRequestDraft | null;
   repository: { owner: string; repo: string } | null;
-  github: GitHubBinding | null;
+  host: Pick<CodeHost, "changes"> | null;
   now: number;
   status: (line: string) => void;
   journal?: (line: string) => void;
@@ -42,17 +42,12 @@ export async function applyPullRequestDraft(input: {
   });
   const state = item?.state;
   if (pull && item?.linkedPull) return "unchanged";
-  if (!pull || !item || !input.repository || !input.github || !state || CLOSED_STATES.has(state))
+  if (!pull || !item || !input.repository || !input.host || !state || CLOSED_STATES.has(state))
     return "no_pull";
-  const { tokenProvider, ...app } = input.github;
-  const target = {
-    ...(tokenProvider ? { tokenProvider, client: app.client } : app),
-    owner: input.repository.owner,
-    repo: input.repository.repo,
-    number: pull.pullNumber,
-    ...(input.signal ? { signal: input.signal } : {}),
-    ...(input.publishable ? { publishable: input.publishable } : {}),
-  };
+  const { changes } = input.host;
+  const { owner, repo } = input.repository;
+  const ref = { repository: `${owner}/${repo}`, number: pull.pullNumber };
+  const call = input.signal ? { signal: input.signal } : {};
   const closes = closesIssue(item);
   const title = pullRequestTitleFor(item, input.draft.title);
   const text = { issue: input.issue, closes };
@@ -60,11 +55,11 @@ export async function applyPullRequestDraft(input: {
     if (await input.stopped()) return "stopped";
     let written = await store.run((q) => getPullRequestTextSteps(q, input.itemId));
     if (written && sameText(written, text, title, input.draft)) return "unchanged";
-    const live = await readPullRequestText(target);
+    const live = readyValue(await changes.read(ref, call));
     if (await input.stopped()) return "stopped";
-    if (!live.open) return "no_pull";
+    if (live?.state !== "open") return "no_pull";
     if (!written) {
-      written = recoveredText(text, live, [
+      written = recoveredText(text, { ...live, body: live.body.replaceAll("\r\n", "\n") }, [
         input.previous
           ? withLeftForLater(input.previous.body, input.previous.remaining ?? [])
           : undefined,
@@ -76,14 +71,14 @@ export async function applyPullRequestDraft(input: {
     }
     const evidence = refreshCloseout(written.evidence);
     const body = textBody(evidence, text, input.draft);
-    await updatePullRequestText({ ...target, title, body });
+    if (input.publishable && !(await input.publishable().catch(() => false))) return "withheld";
+    readyValue(await changes.edit(ref, { title, body }, call));
     if (await input.stopped()) return "stopped";
     const saved = { title, body, evidence };
     await store.run((q) => savePullRequestTextSteps(q, input.itemId, saved, input.now));
     return "updated";
   } catch (error) {
     if (input.signal?.aborted || (await input.stopped())) return "stopped";
-    if (error instanceof PullRequestWithheldError) return "withheld";
     const reason = error instanceof Error ? error.message : String(error);
     input.status(`Couldn't update the pull request title: ${reason}`);
     input.journal?.(

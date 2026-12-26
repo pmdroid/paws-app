@@ -14,6 +14,7 @@ import {
   createFakeReviewReplies,
   createFakeReviewThreads,
   fakeMergeReadiness,
+  fakePull,
   fakeRequiredChecks,
   fakeWorkflowReads,
   type FakeWorkflows,
@@ -21,6 +22,7 @@ import {
   type GitHubResponse,
   GitHubHttpError,
 } from "../src/github";
+import { publishChange, type PublishChangeInput } from "../src/loop/publish-change";
 import {
   createFakeCodeHost,
   fakeCodeHostContext,
@@ -481,7 +483,7 @@ describe("GitHub as a code host", () => {
       },
       "ada",
     );
-    expect(result).toMatchObject({ memberRefused: expect.stringContaining("@ada") });
+    expect(result).toMatchObject({ memberRefused: "GitHub refused ada's token (403)." });
     const tokens = remote.requests.filter(
       ({ method, path }) => method === "POST" && path.endsWith("/pulls"),
     );
@@ -517,6 +519,90 @@ describe("GitHub as a code host", () => {
     expect(remote.requests.some(({ path }) => path.includes("head=acme%3Apaws%2Fcontract"))).toBe(
       true,
     );
+  });
+
+  test("a merged pull request at this commit counts before a closed one", async () => {
+    const { plugin, context, connection, remote } = gitHubFixture();
+    const sha = remote.branches.get("paws/contract")!;
+    const used = (number: number, more: object) => ({
+      ...fakePull({ number, branch: "paws/contract", sha, repository: "acme/widgets", ...more }),
+      merge_commit_sha: "d".repeat(40),
+    });
+    remote.pulls.push(
+      used(1, { state: "closed", base: "release" }),
+      used(2, { merged: "d".repeat(40) }),
+      used(3, { state: "closed" }),
+    );
+    const { changes } = plugin.host(context, connection);
+    const input = { repository: "acme/widgets", branch: "paws/contract", title: "", body: "" };
+    const open = () => changes.open({ ...input, expectedHead: sha, base: "main" });
+    const change = (number: number) => ({ repository: "acme/widgets", number });
+    expect(await open()).toEqual({ outcome: "taken", why: "merged", change: change(2) });
+    remote.pulls.splice(1, 1);
+    expect(await open()).toEqual({ outcome: "taken", why: "closed", change: change(3) });
+    remote.pulls.splice(1, 1);
+    expect(await open()).toMatchObject({ outcome: "opened" });
+  });
+
+  test("a new pull request survives when its base can't be read", async () => {
+    let created = false;
+    const { result } = await opened(
+      {},
+      {
+        answer({ method, path }) {
+          if (method === "POST" && path.endsWith("/pulls")) created = true;
+          return created && path.endsWith("/git/ref/heads/main")
+            ? refuse(502, "Bad Gateway")
+            : null;
+        },
+      },
+    );
+    expect(result).toMatchObject({ outcome: "opened", change: { ref: { number: 1 } } });
+  });
+
+  test("publishing opens, updates and comments with GitHub's own requests", async () => {
+    const { plugin, context, connection, remote } = gitHubFixture();
+    const { changes, requestReviewers } = plugin.host(context, connection);
+    const head = remote.branches.get("paws/contract")!;
+    const publish = (more: Partial<PublishChangeInput>) =>
+      publishChange({
+        host: { changes, requestReviewers },
+        repository: "acme/widgets",
+        itemId: "item",
+        issue: "ENG-7",
+        title: "Add widgets",
+        evidence: "Closeout: accepted",
+        head,
+        expected: head,
+        changed: null,
+        push: async () => ({ branch: "paws/contract", head }),
+        ...more,
+      });
+    const writes = () =>
+      remote.requests
+        .splice(0)
+        .filter(({ method, path }) => method !== "GET" && !path.endsWith("/access_tokens"))
+        .map(({ method, path, body }) => ({ route: `${method} ${path}`, body }));
+    const pulls = "/repos/acme/widgets/pulls";
+    const body = "Fixes ENG-7\n\nCloseout: accepted\n";
+    await publish({ reviewer: "ada" });
+    expect(writes()).toEqual([
+      {
+        route: `POST ${pulls}`,
+        body: { title: "Add widgets", head: "paws/contract", base: "main", body },
+      },
+      { route: `POST ${pulls}/1/requested_reviewers`, body: { reviewers: ["ada"] } },
+    ]);
+    await publish({ recordedPull: 1 });
+    expect(writes()).toEqual([{ route: `PATCH ${pulls}/1`, body: { title: "Add widgets", body } }]);
+    await publish({ linkedPull: 1 });
+    await publish({ linkedPull: 1 });
+    expect(writes()).toEqual([
+      {
+        route: "POST /repos/acme/widgets/issues/1/comments",
+        body: { body: `${body.trim()}\n\n<!-- paws:published:${head} -->` },
+      },
+    ]);
   });
 
   test("it squashes at the exact head with Paws' own text", async () => {

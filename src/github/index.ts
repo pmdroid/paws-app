@@ -7,6 +7,7 @@ export {
   createFakeMergeQueue,
   createFakeReviewThreads,
   fakeMergeReadiness,
+  fakePull,
   fakeRequiredChecks,
   fakeWorkflowCheck,
   fakeWorkflowReads,
@@ -52,14 +53,7 @@ export { githubCaller } from "./call-metrics";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
 export { branchForIssue, ciBranchForIssue, githubHttpsUrl, squashCommitMessage } from "./branch";
-export {
-  openPullRequest,
-  publishAccepted,
-  publishedPullRequestBody,
-  pushBranch,
-  readPullRequestText,
-  updatePullRequestText,
-} from "./pulls";
+export { openPullRequest, pushBranch } from "./pulls";
 export { addPullRequestLabels, removePullRequestLabels } from "./pull-labels";
 export { createFakePullRequestArtifacts, publishPullRequestArtifact } from "./pull-artifacts";
 export type { PublishPullRequestArtifactInput } from "./pull-artifacts";
@@ -70,7 +64,6 @@ export {
   uploadPullRequestArtifactAttachment,
 } from "./pull-artifact-attachments";
 export { storeEvidenceFiles } from "./evidence-ref";
-export type { StoredEvidenceFiles } from "./evidence-ref";
 export {
   adoptRunnerRebase,
   capCommitMessage,
@@ -93,15 +86,7 @@ export {
   readCollaboratorPermission,
   type RepositoryPermission,
 } from "./collaborator-permission";
-export {
-  commentOnPullRequest,
-  createFakeReviewReplies,
-  editPullRequestComment,
-  listPullRequestComments,
-  reactToComment,
-  replyToReviewComment,
-  resolveReviewThread,
-} from "./review-replies";
+export { createFakeReviewReplies, reactToComment, resolveReviewThread } from "./review-replies";
 export type { ReviewThread } from "./review-threads";
 export {
   listMergedPullsSince,
@@ -147,21 +132,16 @@ export {
   GitHubTokenError,
   GitHubHttpError,
   GitHubNetworkError,
-  NothingToPublishError,
-  ClosedPullAtHeadError,
-  ForeignPullError,
-  MergedPullAtHeadError,
-  PullRequestWithheldError,
   INSTALLATION_PERMISSIONS,
   MAX_TOKEN_TTL_MS,
   TOKEN_TTL_SKEW_MS,
   UPSTREAM_MAIN_REF,
 } from "./types";
-export type { GitHubClient, GitHubResponse, PullRequestMember, CiCheckState } from "./types";
+export type { GitHubClient, GitHubResponse, CiCheckState } from "./types";
 export type { GitHubDelivery } from "./webhook";
 export type { GitHubBinding } from "./binding";
 
-export { closeStoppedPull, deleteRemoteBranch } from "./stopped";
+export { deleteRemoteBranch } from "./stopped";
 export { deleteHiddenRef } from "./hidden-ref";
 export { mergedPullHeads, readPullMerge } from "./merged-pulls";
 export {
@@ -171,12 +151,10 @@ export {
   type BranchArrival,
   readBranchTip,
   readBranchWork,
-  readOpenPullOnBranch,
   readRef,
   readCommit,
   githubSourceRepository,
   readOpenPullHead,
-  readLinkedPull,
   canPushToRepository,
 } from "./pull-head";
 export { createGitHubGitReader, type GitHubGitReader } from "./git-reader";

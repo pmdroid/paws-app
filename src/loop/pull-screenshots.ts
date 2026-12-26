@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
 import { listEvidenceSteps, type StoredEvidence, type Db } from "../db";
-import type { StoredEvidenceFiles } from "../github";
 import { journalCaught } from "../journal";
 import { rejectedEvidenceIdsSteps } from "../questions";
 import { EVIDENCE_INLINE_LIMITS } from "./artifacts";
@@ -55,9 +54,7 @@ export async function pullRequestScreenshots(input: {
   db: Db;
   itemId: string;
   storage: EvidenceStorage | undefined;
-  owner: string;
-  repo: string;
-  store: (files: { bytes: Uint8Array; extension: string }[]) => Promise<StoredEvidenceFiles>;
+  store: (files: { bytes: Uint8Array; extension: string }[]) => Promise<string[]>;
   journal?: (line: string) => void;
 }): Promise<PullRequestScreenshots> {
   const rows = await pullRequestScreenshotRows(input.db, input.itemId);
@@ -70,9 +67,7 @@ export async function pullRequestScreenshots(input: {
         extension: EXTENSIONS[row.mediaType]!,
       })),
     );
-    const stored = await input.store(files);
-    const base = `https://github.com/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/blob/${stored.commit}`;
-    const links = stored.files.map((file) => `${base}/${file}?raw=true`);
+    const links = await input.store(files);
     return { section: screenshotSection(rows, links), rows, links };
   } catch (error) {
     journalCaught(

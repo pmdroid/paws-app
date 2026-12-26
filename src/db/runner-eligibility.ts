@@ -160,6 +160,7 @@ export function* bindingReadinessRowSteps(q: Q, bindingId: string) {
   return yield* q.one(
     q.orm
       .select({
+        workspaceId: b.workspaceId,
         runnerId: b.runnerId,
         accountId: b.accountId,
         agent: a.agent,

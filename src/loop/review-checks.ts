@@ -1,6 +1,10 @@
 import { commentingAppsSteps, type Db, type ReviewCheckWait, type WorkItemRecord } from "../db";
-import type { HeadChecks } from "../github";
 import type { PullReviewCapabilities } from "./pull-reviews";
+
+type HeadChecks = {
+  runs: readonly { name: string; status: string; app: string | null }[];
+  pushedAt: number | null;
+};
 
 export type ReviewChecks = { head: string | null; pending: string[] | null; until: number };
 

@@ -4,6 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import {
   bindWorkItemRepository,
   recordItemFiledIssueSteps,
+  webhookItemScopeSteps,
   workspaceReachesItemSteps,
   workspaceSessionIds,
   proposalVisibleSteps,
@@ -360,6 +361,18 @@ async function checkPrivacy(path: "session" | "plugin") {
   const plugin = path === "plugin" ? await getWorkItem(db, id) : null;
   const child = await follow(id);
   const grandchild = await follow(child.id);
+  for (const item of [child, grandchild]) {
+    expect(
+      await db.run((q) =>
+        webhookItemScopeSteps(q, {
+          id: item.id,
+          sessionKey: null,
+          linearIssueId: null,
+          projectId: null,
+        }),
+      ),
+    ).toBeNull();
+  }
   async function check(userId: string, allowed: boolean) {
     const principal = { workspaceId: "ws", userId };
     const sessionIds = await workspaceSessionIds(db, "ws", userId, CLIENT);
