@@ -233,10 +233,6 @@ describePglite((connect) => {
     await credential(null);
     expect((await restore()).eligible).toBe(false);
     await credential("replaced");
-    await db.run((q) => updateSettingSteps(q, "agent-sign-in:login", () => String(NOW + 1)));
-    expect((await restore()).eligible).toBe(false);
-    await db.run((q) => updateSettingSteps(q, "agent-sign-in:login", () => String(NOW - 1)));
-    expect((await restore()).eligible).toBe(true);
     await db.run((q) => updateSettingSteps(q, "opencode-sign-in:login", () => String(NOW + 1)));
     expect((await restore()).eligible).toBe(false);
     await db.run(function* (q) {

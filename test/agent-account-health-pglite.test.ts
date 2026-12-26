@@ -13,6 +13,8 @@ import {
   writeAgentAuthSteps,
   putAgentCredentialSecretSteps,
   recordAccountObservationSteps,
+  readSettingSteps,
+  resumeAccountCredentialSteps,
   resumeAccountHealthNowSteps,
   saveProviderUsageSteps,
   staleProviderUsageSteps,
@@ -99,6 +101,14 @@ test("an installed policy chooses the stored method and fails closed on missing 
 });
 
 describePglite((connect) => {
+  test("a replacement invalidates snapshots on older workers", async () => {
+    const handle = await connect();
+    open.push(handle);
+    const { db } = handle;
+    await accounts(db);
+    await db.transaction((q) => resumeAccountCredentialSteps(q, "A", NOW));
+    expect(await db.run((q) => readSettingSteps(q, "opencode-sign-in:A"))).toBe(String(NOW));
+  });
   test("a saved token refuses a retry date left by an older refresh", async () => {
     const handle = await connect();
     open.push(handle);

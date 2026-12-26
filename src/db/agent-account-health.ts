@@ -413,7 +413,8 @@ export function* resumeAccountCredentialSteps(q: Q, accountId: string, now: numb
   const account = yield* q.one(q.orm.select({ agent: a.agent }).from(a).where(eq(a.id, accountId)));
   if (!account) return;
 
-  yield* updateSettingSteps(q, `agent-sign-in:${accountId}`, () => String(now), now);
+  // Security: Older workers check this key before restoring an agent session.
+  yield* updateSettingSteps(q, `opencode-sign-in:${accountId}`, () => String(now), now);
   yield* resumeAccountHealthNowSteps(q, account.agent, null, now, accountId);
   yield* q.exec(
     q.orm
