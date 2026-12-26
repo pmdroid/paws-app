@@ -9,7 +9,6 @@ import {
   type GitHubCredentialInput,
   type GitHubTokenProvider,
 } from "./auth";
-import { logTail } from "../core";
 import { githubCaller } from "./call-metrics";
 import { githubRateLimitResetAt, repoApiPath } from "./client";
 import { GitHubHttpError, type CiCheck, type CiCheckState, type GitHubClient } from "./types";

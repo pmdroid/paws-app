@@ -160,8 +160,8 @@ export function gitHubState(
     const seen = mergeable.known ? mergeable.value : null;
     if ((reads.known && reads.value === "moved") || (seen && seen.head !== head)) {
       /* Why: One GitHub API can lag behind the other after a push. Asking again settles which head is true. */
-      const latest = await readChange(repo, change.ref);
-      return { outcome: "head_moved", head: latest?.head.commit ?? head };
+      const latest = (await readChange(repo, change.ref))?.head.commit ?? head;
+      return { outcome: "head_moved", head: latest === head && seen ? seen.head : latest };
     }
     const facts = reads.known && reads.value !== "moved" ? reads.value : null;
     const current = facts?.baseCommit

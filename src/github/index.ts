@@ -52,7 +52,7 @@ export { compareOnGitHub } from "./merge-reads";
 export { githubCaller } from "./call-metrics";
 export { checkRepositoryWriteAccess, checkRepositoryReadAccess } from "./repository-access";
 export type { FetchLike } from "./client";
-export { githubHttpsUrl, squashCommitMessage } from "./branch";
+export { branchForIssue, githubHttpsUrl, squashCommitMessage } from "./branch";
 export { openPullRequest, pushBranch } from "./pulls";
 export { addPullRequestLabels, removePullRequestLabels } from "./pull-labels";
 export { createFakePullRequestArtifacts, publishPullRequestArtifact } from "./pull-artifacts";
@@ -98,7 +98,6 @@ export {
   gitHubReadFault,
   isGitHubWorkspaceFault,
 } from "./workspace-fault";
-export { cleanLogLines } from "../core";
 export {
   latestPerName,
   readCommitChecks,

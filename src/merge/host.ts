@@ -21,6 +21,7 @@ import {
 } from "./result";
 
 const STATE_READS = 3;
+const PART_READS = 2;
 const STATE_RETRY_MS = 10_000;
 const LOG_READ_MS = 30_000;
 export const MERGES_UNKNOWN_RECHECK_MS = 60_000;
@@ -59,7 +60,7 @@ export async function readPart<T>(
 ): Promise<T | "head_moved" | null> {
   let at = head;
   let moved = false;
-  for (let read = 0; read < STATE_READS; read++) {
+  for (let read = 0; read < PART_READS; read++) {
     const answer = await host.state(change, at, { signal });
     moved = answer.outcome === "head_moved";
     if (answer.outcome === "head_moved") at = answer.head;
@@ -70,9 +71,9 @@ export async function readPart<T>(
 }
 
 export async function readReview(call: HostCall, head: string): Promise<PullReview> {
-  const review = await readPart(call, head, ({ change, review }) => {
-    if (change.state !== "open") return "none";
-    return review.known ? review.value : null;
+  const review = await readPart(call, head, (state) => {
+    if (state.change.state !== "open") return "none";
+    return state.review.known ? state.review.value : null;
   });
   // Why: The merge reads a moving head and its review again, so this one doesn't wait for a review.
   return review === "head_moved" ? "none" : (review ?? "unreadable");

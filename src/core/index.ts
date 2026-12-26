@@ -85,7 +85,6 @@ export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./i
 export { WORK_ITEM_EDGES, transition } from "./transition";
 export type { Checkpoint, Delegation, Run, RunKind, RunStatus } from "./types";
 export { FakeClock, sharedMono, systemClock, type Clock } from "./clock";
-export { cleanLogLines, logTail } from "./log-tail";
 export { sleep } from "./sleep";
 export {
   DEFAULT_BACKOFF_BASE_MS,
