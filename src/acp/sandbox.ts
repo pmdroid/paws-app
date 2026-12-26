@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -10,6 +10,7 @@ import {
   mkdirSync,
   openSync,
   realpathSync,
+  statfsSync,
   writeSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -49,6 +50,7 @@ export function sandboxedLaunch(input: {
   home: string;
   writable?: string;
   openCodeHome?: string;
+  codexTurnHome?: string;
 }) {
   const scratch = plainDirectory(input.scratch, "");
   const writable = input.writable ? [plainDirectory(input.cwd, input.writable)] : [];
@@ -60,6 +62,7 @@ export function sandboxedLaunch(input: {
     "ProtectSystem=strict",
     "ProtectHome=read-only",
     "PrivateTmp=yes",
+    "TemporaryFileSystem=/dev/shm:mode=1777",
     "NoNewPrivileges=yes",
     "PrivateUsers=yes",
     "RestrictAddressFamilies=AF_INET AF_INET6",
@@ -103,6 +106,30 @@ export function sandboxedLaunch(input: {
     if (!session) throw new Error(`${input.agent} can't run in a sandboxed helper turn`);
     const sessions = plainDirectory(input.home, session);
     properties.push(`BindPaths=${plainDirectory(scratch, "sessions")}:${sessions}`);
+  }
+  if (input.codexTurnHome) {
+    const data = plainDirectory(input.codexTurnHome, "");
+    const root = dirname(data);
+    const parent = dirname(root);
+    const prefix = ".paws-codex-" + createHash("sha256").update(input.home).digest("hex") + "-";
+    if (
+      input.agent !== "codex" ||
+      data !== input.codexTurnHome ||
+      data !== env.CODEX_HOME ||
+      Number(statfsSync(data).type) !== 0x01021994 ||
+      basename(data) !== ".codex" ||
+      (parent !== input.home && parent !== "/dev/shm") ||
+      !basename(root).startsWith(prefix) ||
+      !/^([0-7][0-9A-HJKMNP-TV-Z]{25})$/.test(basename(root).slice(prefix.length))
+    )
+      throw new Error("Invalid Codex turn directory");
+    for (const folder of [root, data]) {
+      const info = lstatSync(folder);
+      if (info.uid !== process.getuid!() || (info.mode & 0o077) !== 0)
+        throw new Error("Unsafe Codex turn directory");
+    }
+    if (parent === "/dev/shm") properties.push("BindPaths=" + data);
+    properties.push("ReadWritePaths=" + data);
   }
   const launchEnv: Record<string, string> = { ...env, XDG_RUNTIME_DIR: runtimeDirectory() };
   return {

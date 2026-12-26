@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { helperSandboxStarts } from "../../test/helper-sandbox";
@@ -9,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statfsSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -340,3 +342,68 @@ test("a sandboxed turn's ACP writes reach only files directly under its writable
   expect(readdirSync(outside)).toEqual([]);
   expect(existsSync(join(worktree, ".agents", "x.ts"))).toBe(false);
 });
+
+test("a Codex helper writes only its verified turn directory, never the account home", () => {
+  const root = mkdtempSync(join(homedir(), ".paws-sandbox-"));
+  roots.push(root);
+  const home = join(root, "home");
+  const scratch = join(root, "run");
+  const account = join(home, ".codex");
+  const local = join(
+    home,
+    ".paws-codex-" +
+      createHash("sha256").update(home).digest("hex") +
+      "-01J00000000000000000000001",
+    ".codex",
+  );
+  const turnRoot = join("/dev/shm", local.split("/").at(-2)!);
+  mkdirSync(turnRoot, { mode: 0o700 });
+  roots.push(turnRoot);
+  const turn = join(turnRoot, ".codex");
+  for (const folder of [account, local, turn, scratch])
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const launch = (codexTurnHome: string, agent: "claude" | "codex" = "codex") =>
+    sandboxedLaunch({
+      agent,
+      command: "adapter",
+      args: [],
+      home,
+      cwd: root,
+      scratch,
+      env: { CODEX_HOME: codexTurnHome },
+      codexTurnHome,
+    });
+  const args = launch(turn).args;
+  if (Number(statfsSync(local).type) === 0x01021994)
+    expect(launch(local).args).toContain("ReadWritePaths=" + local);
+  else expect(() => launch(local)).toThrow();
+  expect(args).toContain("TemporaryFileSystem=/dev/shm:mode=1777");
+  expect(args).toContain("BindPaths=" + turn);
+  expect(args).toContain("ProtectSystem=strict");
+  expect(args).toContain("ReadWritePaths=" + turn);
+  expect(args).not.toContain("ReadWritePaths=" + account);
+  expect(() => launch(account)).toThrow();
+  expect(() => launch(turn, "claude")).toThrow();
+  const link = join(root, "redirect");
+  symlinkSync(turn, link);
+  expect(() => launch(link)).toThrow();
+});
+
+test.each(["claude", "codex", "opencode"] as const)(
+  "%s helpers have private shared memory",
+  (agent) => {
+    const root = mkdtempSync(join(homedir(), ".paws-sandbox-"));
+    roots.push(root);
+    const launch = sandboxedLaunch({
+      agent,
+      command: "adapter",
+      args: [],
+      home: root,
+      cwd: root,
+      scratch: root,
+      env: {},
+    });
+    expect(launch.args).toContain("TemporaryFileSystem=/dev/shm:mode=1777");
+    expect(launch.args.some((arg) => arg.startsWith("BindPaths=/dev/shm/"))).toBe(false);
+  },
+);

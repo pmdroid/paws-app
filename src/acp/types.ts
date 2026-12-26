@@ -168,6 +168,7 @@ export interface RunAgentOptions {
   closeoutPolicy?: () => Promise<PolicyFilesLoad>;
   githubRead?: { prompt: string };
   accountRedaction?: AccountRedaction;
+  codexTurnHome?: string;
   serializeTranscript?: (record: unknown) => string;
   ghConfigDir?: string;
   ciRerun?: (reason: string) => Promise<string>;

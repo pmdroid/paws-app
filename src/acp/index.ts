@@ -1,3 +1,4 @@
+export { installCodexRunHome } from "./closeout-hook";
 export { AccountRedaction } from "./account-redaction";
 export {
   providerCliPath,
