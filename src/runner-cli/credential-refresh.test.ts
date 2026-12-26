@@ -107,11 +107,12 @@ test("a failed Claude refresh leaves no temporary home and cannot return a linke
 
 const jwt = (claims: object) =>
   `e30.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.test`;
-const device = (iat: number, refresh: string) => ({
+const device = (iat: number, refresh: string, account_id?: string) => ({
   path: ".codex/auth.json",
   data: encode(
     JSON.stringify({
       tokens: {
+        account_id,
         id_token: jwt({}),
         access_token: jwt({ iat, exp: iat + 3600 }),
         refresh_token: refresh,
@@ -177,6 +178,14 @@ test("Codex refuses stale, mixed and malformed renewals without exposing credent
         return { files: output, expiresAt: 7600000 };
       },
     }));
+  const bound = device(100, "synthetic", "original");
+  const next = device(101, "synthetic", "original");
+  await expect(refresh([bound], [device(101, "synthetic", "another")])).rejects.toThrow(
+    "not renewed",
+  );
+  await expect(refresh([bound], [device(101, "synthetic")])).rejects.toThrow("not renewed");
+  expect(await refresh([bound], [next])).toEqual([next]);
+  expect(await refresh([before], [next])).toEqual([next]);
   await expect(refresh([before])).rejects.toThrow(/^Codex device sign-in refresh failed$/);
   await expect(refresh([before, key])).rejects.toThrow("unsafe");
   await expect(refresh([key])).rejects.toThrow("Invalid Codex device sign-in");

@@ -1210,6 +1210,7 @@ export function createRunnerWork(options: {
         if (
           !old ||
           fresh?.agent !== stored.agent ||
+          (old.deviceAccount !== null && old.deviceAccount !== fresh.deviceAccount) ||
           !fresh.access ||
           fresh.access === old.access ||
           (fresh.expiresAt ?? 0) <= at ||
@@ -1251,6 +1252,8 @@ export function createRunnerWork(options: {
             RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob)),
           );
           const incoming = rotatingRunnerCredential(input.files);
+          if (saved?.deviceAccount && incoming?.deviceAccount !== saved.deviceAccount)
+            return "stale_version";
           if (
             saved?.issuedAt != null &&
             input.version > current.version &&

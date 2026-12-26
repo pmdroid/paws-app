@@ -50,6 +50,7 @@ export async function refreshAgentCredential(
     const next = rotatingRunnerCredential(result);
     if (
       next?.agent !== profile.id ||
+      (previous.deviceAccount !== null && next.deviceAccount !== previous.deviceAccount) ||
       !next.access ||
       next.access === previous.access ||
       next.issuedAt === null ||

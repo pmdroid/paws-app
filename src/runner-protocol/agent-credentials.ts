@@ -317,6 +317,8 @@ export function rotatingRunnerCredential(files: RunnerAgentCredentialFiles) {
     time(claims.iat, 1000) ?? (claude ? expiresAt : time(Date.parse(auth.last_refresh)));
   return {
     agent: claude ? ("claude" as const) : ("codex" as const),
+    deviceAccount:
+      !claude && typeof oauth.account_id === "string" && oauth.account_id ? oauth.account_id : null,
     access: typeof access === "string" ? access : null,
     expiresAt,
     issuedAt,
