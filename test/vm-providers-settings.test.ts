@@ -2,12 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { rmSync } from "node:fs";
 import { readVmProviderToken, loadSettings, useSettingsStore } from "../src/config";
-import {
-  issueVmSpendSettingsSteps,
-  saveIssueVmSpendSettingsSteps,
-  putWorkspaceUser,
-  syncWorkspaceMember,
-} from "../src/db";
+import { putWorkspaceUser, syncWorkspaceMember } from "../src/db";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { createFakeExeDev } from "../src/provisioning";
 import {
@@ -24,9 +19,9 @@ import { seed } from "./pglite-fixtures";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 import { tempStore } from "./pglite";
 import {
+  boatVmDefinition,
   createExeDevVmPlugin,
-  boatVmSettings,
-  exeDevVmSettings,
+  exeDevVmDefinition,
   hetznerVmSettings,
 } from "../src/plugins";
 import {
@@ -272,8 +267,8 @@ test("plugin settings validate declared fields and let any admin of the workspac
   const catalogue: VmPluginCatalogue = () =>
     (
       [
-        ["exe-dev", exeDevVmSettings],
-        ["boat", boatVmSettings],
+        ["exe-dev", vmProviderSettings(db, exeDevVmDefinition)!.description],
+        ["boat", vmProviderSettings(db, boatVmDefinition)!.description],
         ["hetzner", hetznerVmSettings],
       ] as const
     ).map(([id, description]) => ({
@@ -344,38 +339,7 @@ test("plugin settings validate declared fields and let any admin of the workspac
   ]);
   expect(JSON.stringify(result)).not.toContain("secret-must-not-leak");
   expect(JSON.stringify(audits)).not.toContain("test-key");
-  await db.run((q) =>
-    saveIssueVmSpendSettingsSteps(q, {
-      workspaceId: "allowed",
-      changes: { snapshots: { fixture: "bsh_1", boat: "keep" } },
-      defaultLimitUsd: 31,
-      updatedBy: "u1",
-      now: 5,
-    }),
-  );
-  const view = await providers(
-    new Request(base + "/vm-providers"),
-    "admin",
-    "allowed",
-    catalogue,
-    "u1",
-  );
-  expect(await view.json()).toMatchObject({
-    plugins: expect.arrayContaining([
-      expect.objectContaining({
-        id: "fixture",
-        installed: false,
-        configuration: expect.objectContaining({ values: { snapshot: "bsh_1" } }),
-      }),
-    ]),
-  });
-  expect((await request("fixture", { snapshot: "replace" }, "u1")).status).toBe(404);
-  expect((await request("fixture", { snapshot: null }, "u3")).status).not.toBe(200);
-  expect((await request("fixture", { snapshot: null }, "u1")).status).toBe(200);
-  expect(await db.run((q) => issueVmSpendSettingsSteps(q, "allowed"))).toEqual({
-    monthlyLimitUsd: 31,
-    snapshots: { boat: "keep" },
-  });
+  expect((await request("removed", { snapshot: null }, "u1")).status).toBe(404);
 });
 
 test("a declared credential can be saved, replaced and cleared after uninstall", async () => {
@@ -462,10 +426,9 @@ test("an installed VM check runs after save, on schedule and on demand without e
 });
 
 test("a VM form rechecks the current admin and audits the provider without saved values", async () => {
-  const { db, providers, configPath, audits } = await instance();
+  const { db, providers, audits } = await instance();
   const { workspace, userId } = await workspaceWithRunners(db);
-  const { settings } = fakeVmProvider();
-  const configuration = vmProviderSettings(db, configPath, "fake", settings, 50);
+  const configuration = vmProviderSettings(db, fakeVmProvider().plugin.definition);
   const catalogue = () => [{ id: "fake", label: "Fake", canPlace: false, configuration }];
   const save = (values: unknown) =>
     providers(
@@ -496,4 +459,28 @@ test("a VM form rechecks the current admin and audits the provider without saved
   );
   expect((await save({ test: false })).status).toBe(403);
   expect(audits).toEqual(["Updated configuration for fake"]);
+});
+
+test("a VM form refuses a value outside the plugin's choices, also when the plugin has a default", async () => {
+  const { db } = await instance();
+  const { workspace, userId } = await workspaceWithRunners(db);
+  const { definition } = fakeVmProvider().plugin;
+  const { save, values } = vmProviderSettings(db, {
+    ...definition,
+    settings: {
+      schemaVersion: 1,
+      schema: {
+        type: "object",
+        properties: { zone: { type: "string", enum: ["north", "south"] } },
+      },
+      defaults: { zone: "north" },
+      scope: "workspace",
+      repoOverrideKeys: [],
+      secrets: [],
+    },
+  })!;
+  const actor = { workspaceId: workspace.id, userId };
+  await expect(save(actor, { zone: "west" })).rejects.toBeInstanceOf(VmConfigurationRefused);
+  await save(actor, { zone: "south" });
+  expect(await values(actor)).toEqual({ zone: "south" });
 });

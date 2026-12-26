@@ -1,11 +1,22 @@
 import { experimentalSettings } from "../config";
-import { readSetting, replaceSetting, type Db } from "../db";
+import type { Db } from "../db";
+import {
+  pluginIdOf,
+  pluginSettingsRowSteps,
+  readPluginSettingsSteps,
+  savePluginSettingsSteps,
+  type PluginValues,
+} from "../plugin-settings";
 import {
   checkPluginInputs,
   createPluginRegistry,
   PluginConfigError,
+  pluginSettingsOf,
   resolvePluginInputs,
   runSettingsOf,
+  settingNames,
+  type PluginDefinition,
+  type PluginId,
   type PluginInputs,
   type PluginInstallation,
 } from "../plugins";
@@ -19,10 +30,17 @@ export type PluginHost = {
   granted?: (itemId: string, pluginId: string, slot: string, kind: string) => Promise<boolean>;
 };
 
-type Settings = { revision: number; values: Record<string, unknown> };
+export type SavedPluginSettings = { revision: number; values: PluginValues };
 
-function parse(raw: string | null): Settings {
-  return raw === null ? { revision: 0, values: {} } : JSON.parse(raw);
+/* Why: One row holds all of a plugin's settings. What it declares only for its VMs isn't part of a run. Neither is a VM provider's value that it no longer declares, so an old VM setting can't hold up work. */
+function splitValues(definition: PluginDefinition, values: PluginValues) {
+  const all = settingNames(pluginSettingsOf(definition));
+  const own = settingNames(runSettingsOf(definition));
+  const forRuns = (key: string) =>
+    own.includes(key) || (definition.kind !== "vm-provider" && !all.includes(key));
+  const pick = (runs: boolean) =>
+    Object.fromEntries(Object.entries(values).filter(([key]) => forRuns(key) === runs));
+  return { run: pick(true), rest: pick(false) };
 }
 
 export function pluginSettings(
@@ -31,10 +49,10 @@ export function pluginSettings(
   workspace: () => Promise<string | null>,
   host?: PluginHost,
 ) {
-  async function storageKey() {
+  async function workspaceId() {
     const id = await workspace();
     if (!id) throw new PluginConfigError("Plugin settings require a workspace");
-    return "plugin-configuration.v1:" + id;
+    return id;
   }
   const enabled = () => !host?.agentsOnly && experimentalSettings(home).pluginSystem;
   const isAgent = (id: string) => id.startsWith("agent-provider:");
@@ -50,16 +68,35 @@ export function pluginSettings(
     if (!isWorkspaceAdmin(role) || !enabled())
       throw new PluginConfigError("Plugin settings unavailable");
   }
+  /* Invariant: Only installed plugins with settings for runs. A removed plugin's values stay stored and hold nothing up. */
+  async function saved(installations: readonly PluginInstallation[]) {
+    const id = await workspaceId();
+    return store.run(function* (q) {
+      const found: Record<PluginId, SavedPluginSettings> = {};
+      for (const { definition } of installations) {
+        if (!runSettingsOf(definition)) continue;
+        const target = { definition, workspaceId: id };
+        const { revision, values } = yield* readPluginSettingsSteps(q, target);
+        found[pluginIdOf(definition)] = { revision, values: splitValues(definition, values).run };
+      }
+      return found;
+    });
+  }
+  const valuesOf = (settings: Record<string, SavedPluginSettings>) =>
+    Object.fromEntries(
+      Object.entries(settings).flatMap(([id, { values }]) =>
+        Object.keys(values).length ? [[id, values]] : [],
+      ),
+    );
   async function updatedInput(old: PluginInputs, installation: PluginInstallation) {
     const { pluginId, mainCommit, provenanceByKey } = old;
-    const saved = parse(await readSetting(store, await storageKey())).values;
     // Security: The repository's values were read from its trusted main branch when the run started.
     const trusted = Object.entries(old.values).filter(
       ([key]) => provenanceByKey[key] === "trusted-main",
     );
     const [next] = resolvePluginInputs(
       createPluginRegistry([installation]),
-      Object.hasOwn(saved, pluginId) ? { [pluginId]: saved[pluginId] } : {},
+      valuesOf(await saved([installation])),
       mainCommit
         ? {
             commit: mainCommit,
@@ -72,39 +109,49 @@ export function pluginSettings(
     return next;
   }
   return {
+    /* Why: Each plugin's settings have a revision of their own, so admins can save two plugins at once. */
     async current() {
-      return parse(await readSetting(store, await storageKey()));
+      return saved(available());
     },
     async read(role: string) {
       admin(role);
-      return parse(await readSetting(store, await storageKey()));
+      return saved(available());
     },
-    async update(role: string, expectedRevision: number, values: Settings["values"]) {
+    async stored(pluginId: PluginId) {
+      const id = await workspaceId();
+      return (await store.run((q) => pluginSettingsRowSteps(q, pluginId, id))).values;
+    },
+    async update(
+      role: string,
+      pluginId: string,
+      expectedRevision: number,
+      values: Record<string, unknown>,
+    ) {
       admin(role);
+      const installation = available().find(
+        ({ definition }) => pluginIdOf(definition) === pluginId && runSettingsOf(definition),
+      );
+      if (!installation) throw new PluginConfigError("Unknown plugin namespace");
       if (!values || Object.getPrototypeOf(values) !== Object.prototype)
         throw new PluginConfigError("Invalid plugin settings");
-      const copy = structuredClone(values);
-      const installed = registry();
-      resolvePluginInputs(installed, copy, undefined, "settings");
-      const key = await storageKey();
-      const previous = await readSetting(store, key);
-      // Invariant: A save cannot erase or edit a removed agent's configuration.
-      const kept = Object.fromEntries(
-        Object.entries(parse(previous).values).filter(([id]) => {
-          if (!isAgent(id)) return false;
-          const name = id.slice("agent-provider:".length);
-          const agent = installed.resolveInstalled("agent-provider", name);
-          return !agent || !runSettingsOf(agent);
+      const { definition } = installation;
+      const copy = structuredClone(values) as PluginValues;
+      const only = createPluginRegistry([installation]);
+      resolvePluginInputs(only, { [pluginId]: copy }, undefined, "settings");
+      const id = await workspaceId();
+      const next = await store.transaction((q) =>
+        savePluginSettingsSteps(q, {
+          definition,
+          workspaceId: id,
+          now: Date.now(),
+          expectedRevision,
+          next(current) {
+            admin(role);
+            return { ...splitValues(definition, current).rest, ...copy };
+          },
         }),
       );
-      const next = { revision: expectedRevision + 1, values: { ...kept, ...copy } };
-      admin(role);
-      if (
-        parse(previous).revision !== expectedRevision ||
-        !(await replaceSetting(store, key, previous, JSON.stringify(next)))
-      )
-        throw new PluginConfigError("Plugin settings revision conflict");
-      return { revision: next.revision, values: copy };
+      return { revision: next.revision, values: splitValues(definition, next.values).run };
     },
     async prepare(file?: RepositoryConfig, agent?: string | null) {
       const all = enabled();
@@ -117,27 +164,23 @@ export function pluginSettings(
       const selected = (id: string) =>
         !isAgent(id) || agent === undefined || id === "agent-provider:" + agent;
       // Why: Without the switch only the chosen agent's settings count, so no other plugin's can refuse the work.
-      const known = new Set(
-        installations
-          .map(({ definition }) => definition.kind + ":" + definition.name)
-          .filter(selected),
+      const known = new Set<string>(
+        installations.map(({ definition }) => pluginIdOf(definition)).filter(selected),
       );
       const running = (values: Record<string, unknown>) =>
         all ? values : Object.fromEntries(Object.entries(values).filter(([id]) => known.has(id)));
       const overrides = trusted && { ...trusted, values: running(trusted.values) };
       const required = (id: string) =>
         selected(id) || (all && Object.hasOwn(overrides?.values ?? {}, id));
-      const installed = createPluginRegistry(
-        installations.filter(({ definition }) => required(definition.kind + ":" + definition.name)),
-      );
+      const wanted = installations.filter(({ definition }) => required(pluginIdOf(definition)));
+      const installed = createPluginRegistry(wanted);
       if (!installed.list().length) {
         if (overrides) resolvePluginInputs(installed, {}, { ...overrides, source: "trusted-main" });
         return;
       }
-      const settings = parse(await readSetting(store, await storageKey()));
       const inputs = resolvePluginInputs(
         installed,
-        Object.fromEntries(Object.entries(running(settings.values)).filter(([id]) => required(id))),
+        valuesOf(await saved(wanted)),
         overrides && { ...overrides, source: "trusted-main" },
       );
       const frozen = inputs.filter(({ pluginId }) => selected(pluginId));

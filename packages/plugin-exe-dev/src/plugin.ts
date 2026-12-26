@@ -2,6 +2,7 @@ import { exeDevCatalogue } from "./catalogue";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  type PluginSettingsDeclaration,
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
@@ -27,14 +28,28 @@ type ExeDevTransport = {
   execVm(name: string, command: string, options?: { timeoutMs?: number }): Promise<VmExecResult>;
 };
 
-export const exeDevVmSettings = {
+export const exeDevSettings = {
+  schemaVersion: 2,
   scope: "installation",
-  restartRequired: false,
-  fields: [
-    { id: "exeDevImage", type: "boolean", label: "Use the Paws runner image" },
-    { id: "exeDevStandalone", type: "boolean", label: "Use standalone issue VMs" },
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    properties: { exeDevImage: { type: "boolean" }, exeDevStandalone: { type: "boolean" } },
+  },
+  defaults: { exeDevImage: false, exeDevStandalone: false },
+  secrets: [
+    {
+      id: "token",
+      credentialKind: "api-token",
+      label: "exe.dev API token",
+      help: "Connect an exe.dev account for runner VMs.",
+    },
   ],
-} as const satisfies import("../../../src/plugins/api").VmSettingsDescription;
+  fields: [
+    { id: "exeDevImage", label: "Use the Paws runner image" },
+    { id: "exeDevStandalone", label: "Use standalone issue VMs" },
+  ],
+} as const satisfies PluginSettingsDeclaration;
 
 export const exeDevVmDefinition = definePlugin({
   kind: "vm-provider",
@@ -43,26 +58,13 @@ export const exeDevVmDefinition = definePlugin({
     recheckWake: true,
     reuseSleeping: true,
     label: "exe.dev",
-    secret: {
-      name: "exe-dev",
-      label: "exe.dev API token",
-      help: "Connect an exe.dev account for runner VMs.",
-    },
-    settings: exeDevVmSettings,
     member: true,
   },
   name: "exe-dev",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  configSchema: {
-    type: "object",
-    properties: {
-      exe_dev_image: { type: "boolean", default: false, title: "Runner image" },
-      exe_dev_standalone: { type: "boolean", default: false, title: "Standalone VMs" },
-    },
-    additionalProperties: false,
-  },
+  settings: exeDevSettings,
 });
 
 export function createExeDevVmPlugin(
@@ -182,7 +184,6 @@ export function createExeDevVmPlugin(
     catalogue: exeDevCatalogue,
     runnerBootstrap: bootstrap,
     definition: exeDevVmDefinition,
-    secret: exeDevVmDefinition.vm.secret,
     capabilities: { sleep: true, exec: true, snapshot: false } as const,
     adapter: {
       ...adapter,
