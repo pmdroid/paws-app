@@ -1,7 +1,7 @@
 import { createFakeGitReader } from "../src/closeout-spec";
 import { replaceWorkspaceRepositories } from "../src/db";
 import { pluginSettings } from "../src/loop";
-import { definePlugin } from "../src/plugins";
+import { definePlugin, type PluginInstallation } from "../src/plugins";
 import { readMirrorRepositoryConfig } from "../src/repository-config";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { fakeVmProvider } from "./fake-vm-provider";
@@ -26,7 +26,7 @@ export async function pluginFixture(enabled = true) {
       additionalProperties: false,
     },
   });
-  const installations = [{ definition }];
+  const installations: PluginInstallation[] = [{ definition }];
   const repositories = new Set<string>();
   const site = await startDashboardFixture({
     agentSettings: true,
@@ -72,5 +72,5 @@ export async function pluginFixture(enabled = true) {
     repositories: [{ repository: "acme/web", teamId: "team" }],
     now: Date.now(),
   });
-  return { ...site, driver: fake.driver };
+  return { ...site, driver: fake.driver, installations };
 }
