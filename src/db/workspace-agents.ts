@@ -14,6 +14,13 @@ export function workspaceAgent(q: Q, workspaceId: string, agent: string) {
     : { id: agent, version: null, program: undefined };
 }
 
+export function workspaceAgentProblem(q: Q, workspaceId: string, agent: string) {
+  const registered = q.workspaceAgents?.(workspaceId).find((a) => a.id === agent);
+  return registered?.program === null
+    ? "The installed plugin cannot launch " + agent + " with its current configuration"
+    : "Agent not installed: " + agent;
+}
+
 export function* runnerAgentPinSteps(q: Q, workspaceId: string, runnerId: string, agent: string) {
   const provider = workspaceAgent(q, workspaceId, agent);
   if (!provider) return null;
@@ -41,7 +48,8 @@ export function* preserveAgentChoicesSteps(q: Q, current: z.infer<typeof profile
 }
 
 export function* workspaceAgentChoiceSteps(q: Q, workspaceId: string) {
-  const agents = q.workspaceAgents?.(workspaceId).filter((a) => a.program !== null) ?? [];
+  const registered = q.workspaceAgents?.(workspaceId) ?? [];
+  const agents = registered.filter((a) => a.program !== null);
   const raw = yield* readSettingSteps(q, key(workspaceId));
   const stored = raw === null ? null : choice.parse(JSON.parse(raw));
   const saved = stored?.profile;
@@ -50,10 +58,12 @@ export function* workspaceAgentChoiceSteps(q: Q, workspaceId: string) {
   const reason = provider
     ? null
     : saved
-      ? `Agent not installed: ${saved.agent}`
+      ? workspaceAgentProblem(q, workspaceId, saved.agent)
       : agents.length
         ? "Ask a workspace admin to choose a coding agent"
-        : "Add a coding agent";
+        : registered.length
+          ? workspaceAgentProblem(q, workspaceId, registered[0]!.id)
+          : "Add a coding agent";
   const revision = JSON.stringify([
     stored?.version ?? 0,
     agents.map(({ id, version, program }) => [id, version, program?.id]),

@@ -143,6 +143,7 @@ export * from "./merge-carried-accept";
 export * from "./merge-settings";
 export * from "./linear-reads";
 export * from "./merge-queue";
+export * from "./queue-merge";
 export * from "./usage-pause";
 export * from "./linear-requests";
 export * from "./runner-runtimes";

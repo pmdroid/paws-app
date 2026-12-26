@@ -24,7 +24,7 @@ export {
 export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
 export { BoatIssueVmError, WakeCheckError } from "./wake-error";
 export { createBoatIssueVms } from "./boat";
-export { BOAT_SNAPSHOT_EVERY_MS, BOAT_SNAPSHOT_JOB, createBoatSnapshots } from "./boat-snapshot";
+export { BOAT_SNAPSHOT_EVERY_MS, BOAT_SNAPSHOT_JOB, createVmSnapshots } from "./boat-snapshot";
 export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms } from "./boat";
 export { issueVmDriverProblem } from "./plugin-driver";
 export { createIssueVmBootstrap } from "./bootstrap";

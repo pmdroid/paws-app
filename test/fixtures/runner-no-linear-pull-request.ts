@@ -1,3 +1,4 @@
+import { pinFixtureModel } from "../choose-fixture-agent";
 import { acceptedBundles } from "../run-bundle-fake";
 import { bindFixtureAccounts, offerFixtureModels, seed } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
@@ -249,6 +250,7 @@ await seed(
       repository: "acme/widgets",
     }),
 );
+await pinFixtureModel(paws.store, workspace, colleague, remoteUrl, origin);
 const control = createRunnerControl({
   store: paws.store,
   authority: await initializeRunnerAuthority(join(root, "issuer")),

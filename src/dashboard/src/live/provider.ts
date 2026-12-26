@@ -1774,9 +1774,7 @@ function* relationsForRecordsSteps(
     const all = nodes.flatMap((node) => {
       const b = node.kind === "item" ? items.get(`${node.kind}:${node.ref}`)?.at(-1) : undefined;
       if (!b) return [];
-      const unmet =
-        b.cancelRequested !== 0 ||
-        !isBlockerSatisfied({ state: b.state, mode: b.mode, mergeSha: b.mergeSha });
+      const unmet = b.cancelRequested !== 0 || !isBlockerSatisfied(b);
       return [{ key: b.key, itemId: b.id, unmet }];
     });
     const shown = all.filter((blocker) => visibleIds.has(blocker.itemId));
@@ -2379,7 +2377,7 @@ async function blockedBy(
 async function blockerSatisfied(store: Db, blocker: WorkItemRecord): Promise<boolean> {
   const mode = await store.run((q) => getTaskModeSteps(q, blocker.id));
   const merge = await store.run((q) => getConfirmedRemoteMergeSteps(q, blocker.id));
-  return isBlockerSatisfied({ state: blocker.state, mode, mergeSha: merge?.mergeSha ?? null });
+  return isBlockerSatisfied({ ...blocker, mode, mergeSha: merge?.mergeSha ?? null });
 }
 
 export function blockersFrom(
@@ -2394,7 +2392,7 @@ export function blockersFrom(
     if (blocker === undefined) continue;
     const mode = reads.modes.get(blocker.id) ?? null;
     const mergeSha = reads.merges.get(blocker.id) ?? null;
-    if (isBlockerSatisfied({ state: blocker.state, mode, mergeSha })) continue;
+    if (isBlockerSatisfied({ ...blocker, mode, mergeSha })) continue;
     const id = publicId(blocker);
     if (!ids.includes(id)) ids.push(id);
   }

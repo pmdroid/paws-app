@@ -1,23 +1,22 @@
 import { createHash } from "node:crypto";
 import {
   clearSyncCursorSteps,
-  errorText,
+  deleteSettingSteps,
+  readSetting,
+  readSettingSectionsSteps,
+  updateSetting,
   issueVmSpendSettingsSteps,
   recentIssueVmWorkspacesSteps,
   setSyncCursorSteps,
   syncCursorSteps,
   type Db,
 } from "../db";
-import { journal, journalCaught } from "../journal";
-import {
-  hasBoatCode,
-  type BoatSnapshots,
-  type BootstrapClock,
-  type ExeDevBootstrap,
-  type ExeDevTokenReader,
-} from "../provisioning";
+import { readVmPluginOptions } from "../config";
+import { journal } from "../journal";
+import { type BootstrapClock, type ExeDevBootstrap, type ExeDevTokenReader } from "../provisioning";
 import { workspaceSecret } from "../workspace";
-import { createBoatIssueVms, type IssueBoatVmAdapter, type PreparedBoatSnapshots } from "./boat";
+import type { VmProviderPlugin } from "../plugins";
+import { createRemoteVmLifecycle, type PreparedSnapshots } from "./boat";
 import { createStartQueue } from "./start-queue";
 
 export const BOAT_SNAPSHOT_JOB = "issue-vm.boat-snapshot";
@@ -31,15 +30,15 @@ const BUILD_MS = 20 * 60_000;
 const SAVE_MS = 20 * 60_000;
 const CHECK_MS = 10 * 60_000;
 const SAVE_POLL_MS = 5_000;
-// Why: Boat stops a build VM itself if Paws dies before deleting it.
+// Why: The provider stops a build VM itself if Paws dies before deleting it.
 const TTL_SECONDS = 3_600;
 const KEEP = 2;
 const SIZE = { cpu: 2, memoryGb: 4 };
 
-export type BoatSnapshotOptions = {
+type SnapshotOptions = {
   store: Db;
-  boat: BoatSnapshots;
-  adapter: IssueBoatVmAdapter;
+  startupVmOptions?: unknown;
+  plugin: VmProviderPlugin;
   bootstrap: () => Promise<ExeDevBootstrap>;
   readToken: ExeDevTokenReader;
   enabled: () => boolean;
@@ -47,8 +46,6 @@ export type BoatSnapshotOptions = {
   clock?: BootstrapClock;
 };
 
-const readyCursor = (snapshot: string) => `boat-snapshot-ready:${snapshot}`;
-const holdCursor = (snapshot: string) => `boat-snapshot-hold:${snapshot}`;
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 
 const SYSTEM_CLOCK: BootstrapClock = {
@@ -56,13 +53,30 @@ const SYSTEM_CLOCK: BootstrapClock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-export function createBoatSnapshots(options: BoatSnapshotOptions) {
-  const { store, boat, adapter } = options;
+export function createVmSnapshots(options: SnapshotOptions) {
+  const { store, plugin } = options;
+  if (!plugin.capabilities.snapshot || !options.controlPlaneUrl) return null;
+  // Invariant: Build and trial VMs have no workspace reservation for lifetime charges.
+  if (plugin.catalogue.billedWhile !== "awake") return null;
+  const {
+    snapshots,
+    adapter,
+    runnerBootstrap,
+    definition: { name: provider },
+  } = plugin;
+  if (!snapshots || runnerBootstrap?.kind !== "remote-exec" || !adapter.verifyInbound) return null;
+  const api = snapshots;
+  const readyCursor = (snapshot: string) => `${provider}-snapshot-ready:${snapshot}`;
+  const holdCursor = (snapshot: string) => `${provider}-snapshot-hold:${snapshot}`;
   const clock = options.clock ?? SYSTEM_CLOCK;
   const ids = new Map<string, string>();
-  // Security: Two Paws can share one boat account; each touches only names carrying its own origin.
-  const prefix = `paws-runner-${digest(options.controlPlaneUrl ?? "").slice(0, 8)}-`;
+  // Security: Two installations can share an account. Preserve Boat's existing origin hash.
+  const origin = options.controlPlaneUrl;
+  const scope = provider === "boat" ? origin : `${provider}:${origin}`;
+  const prefix = `paws-runner-${digest(scope).slice(0, 8)}-`;
 
+  const idKey = (vm: string) =>
+    `${provider}-snapshot-vm:${prefix}${vm.endsWith("-check") ? "trial" : "source"}`;
   const name = async () => {
     const { runnerVersion, installKey } = await options.bootstrap();
     const version = (runnerVersion ?? "0").replaceAll(".", "-");
@@ -71,7 +85,10 @@ export function createBoatSnapshots(options: BoatSnapshotOptions) {
 
   const vms = async () => {
     const bootstrap = await options.bootstrap();
-    return createBoatIssueVms({
+    return createRemoteVmLifecycle({
+      provider,
+      strategy: runnerBootstrap,
+      sleep: plugin.capabilities.sleep,
       adapter,
       bootstrap,
       queue: createStartQueue({ startsPerMinute: 2, clock }),
@@ -79,9 +96,10 @@ export function createBoatSnapshots(options: BoatSnapshotOptions) {
       rememberedId: async (vm) => ids.get(vm) ?? null,
       remember: (vm, id) => {
         ids.set(vm, id);
+        return updateSetting(store, idKey(vm), () => `${vm}:${id}`, clock.now());
       },
       clock,
-    });
+    }).images;
   };
 
   async function hold(snapshot: string, ms: number): Promise<void> {
@@ -95,9 +113,10 @@ export function createBoatSnapshots(options: BoatSnapshotOptions) {
     if (!ids.has(vm)) return;
     try {
       await adapter.delete(vm);
+      await store.run((q) => deleteSettingSteps(q, idKey(vm)));
       ids.delete(vm);
-    } catch (error) {
-      journalCaught(error, "boat-snapshot.discard", null);
+    } catch {
+      journal(`${provider}_snapshot_discard_failed`);
     }
   }
 
@@ -105,24 +124,24 @@ export function createBoatSnapshots(options: BoatSnapshotOptions) {
     const deadline = clock.now() + SAVE_MS;
     for (;;) {
       signal.throwIfAborted();
-      const state = await boat.snapshotState(snapshot);
+      const state = await api.snapshotState(snapshot);
       if (state === "ready") return;
-      if (state !== "saving") throw new Error(`boat reports the saved snapshot as ${state}`);
-      if (clock.now() >= deadline) throw new Error("boat did not finish saving the snapshot");
+      if (state !== "saving") throw new Error(`${provider} reports the saved snapshot as ${state}`);
+      if (clock.now() >= deadline)
+        throw new Error(`${provider} did not finish saving the snapshot`);
       await clock.sleep(SAVE_POLL_MS);
     }
   }
 
-  async function build(snapshot: string, attempt: number, signal: AbortSignal): Promise<void> {
-    const label = digest(`${snapshot}:${attempt}`).slice(0, 16);
-    const source = `paws-image-${label}`;
-    const trial = `paws-image-${label}-check`;
+  async function build(snapshot: string, source: string, signal: AbortSignal): Promise<void> {
+    const trial = `${source}-check`;
     const machines = await vms();
     const vm = { size: SIZE, ttlSeconds: TTL_SECONDS, signal };
     // Why: Failures delete the snapshot, so a finished one here is from a build Paws was stopped in.
-    const finished = (await boat.snapshotState(snapshot)) === "ready";
     try {
-      if (!finished) {
+      const state = await api.snapshotState(snapshot);
+      if (state === "saving") await saved(snapshot, signal);
+      else if (state !== "ready") {
         await machines.installImage({
           ...vm,
           name: source,
@@ -131,7 +150,7 @@ export function createBoatSnapshots(options: BoatSnapshotOptions) {
           // Why: The installer only redacts this value; no enrollment exists for it.
           token: workspaceSecret(),
         });
-        await boat.saveSnapshot(source, snapshot);
+        await api.saveSnapshot(source, snapshot);
         await saved(snapshot, signal);
       }
     } finally {
@@ -139,25 +158,29 @@ export function createBoatSnapshots(options: BoatSnapshotOptions) {
     }
     try {
       await machines.checkImage({ ...vm, name: trial, key: trial, budgetMs: CHECK_MS, snapshot });
+      signal.throwIfAborted();
+      // Why: Commit before deleting the trial so a restart cannot reuse a deleted VM's create key.
+      await store.transaction(function* (q) {
+        yield* clearSyncCursorSteps(q, holdCursor(snapshot));
+        yield* setSyncCursorSteps(q, readyCursor(snapshot), clock.now());
+      });
     } finally {
       await discard(trial);
     }
   }
 
   async function drop(snapshot: string): Promise<void> {
-    await boat
-      .deleteSnapshot(snapshot)
-      .catch((error: unknown) => journalCaught(error, "boat-snapshot.drop", null));
+    await api.deleteSnapshot(snapshot).catch(() => journal(`${provider}_snapshot_drop_failed`));
   }
 
   async function prune(current: string): Promise<void> {
-    const old = (await boat.listSnapshots(prefix))
+    const old = (await api.listSnapshots(prefix))
       .filter((entry) => entry.name.startsWith(prefix) && entry.name !== current)
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(KEEP - 1);
     for (const entry of old) {
       await store.run((q) => clearSyncCursorSteps(q, readyCursor(entry.name)));
-      await boat.deleteSnapshot(entry.name);
+      await api.deleteSnapshot(entry.name);
       await store.run((q) => clearSyncCursorSteps(q, holdCursor(entry.name)));
     }
   }
@@ -166,17 +189,47 @@ export function createBoatSnapshots(options: BoatSnapshotOptions) {
     if (!options.enabled() || !(await options.readToken())) return false;
     return store.run(function* (q) {
       const since = clock.now() - USED_WITHIN_MS;
-      const workspaces = yield* recentIssueVmWorkspacesSteps(q, { provider: "boat", since });
+      const workspaces = yield* recentIssueVmWorkspacesSteps(q, { provider, since });
+      const spec = plugin.definition.vm?.settings;
+      const sections = spec?.restartRequired
+        ? { vm_options: options.startupVmOptions }
+        : spec
+          ? yield* readSettingSectionsSteps(q, ["vm_options"])
+          : {};
       for (const id of workspaces) {
+        if (spec) {
+          const values = readVmPluginOptions(sections, provider, spec, id);
+          if (values.snapshot || values.prepareSnapshot === false) continue;
+        }
         const settings = yield* issueVmSpendSettingsSteps(q, id);
-        if (!settings?.snapshots.boat) return true;
+        if (!settings?.snapshots[provider]) return true;
       }
       return false;
     });
   }
 
+  async function restore(source: string, reuse: boolean) {
+    let clean = true;
+    // Invariant: Restore only this installation's allocated IDs. Finish cleanup before reusing a slot.
+    for (const vm of [source, `${source}-check`]) {
+      const recorded = await readSetting(store, idKey(vm));
+      const [, previous, id] =
+        /^(paws-image-[a-f0-9]{16}(?:-check)?):(.+)$/.exec(recorded ?? "") ?? [];
+      if (!previous || !id) continue;
+      ids.set(previous, id);
+      if (previous !== vm || !reuse) {
+        await discard(previous);
+        if (ids.has(previous)) clean = false;
+      }
+    }
+    return clean;
+  }
+
   async function run(signal: AbortSignal): Promise<void> {
-    if (!(await wanted())) return;
+    if (!(await wanted())) {
+      if (await options.readToken()) await restore("unused", false);
+      return;
+    }
     const snapshot = await name();
     const state = await store.run(function* (q) {
       return {
@@ -184,50 +237,40 @@ export function createBoatSnapshots(options: BoatSnapshotOptions) {
         hold: yield* syncCursorSteps(q, holdCursor(snapshot)),
       };
     });
+    const source = `paws-image-${digest(`${snapshot}:${state.hold ?? 0}`).slice(0, 16)}`;
+    if (!(await restore(source, state.ready === null))) return;
     if (state.ready !== null || (state.hold ?? 0) > clock.now()) return;
     const began = clock.now();
     try {
-      await build(snapshot, state.hold ?? 0, signal);
-      signal.throwIfAborted();
+      await build(snapshot, source, signal);
     } catch (error) {
-      const wait = signal.aborted
-        ? 0
-        : hasBoatCode(error, "plan_required")
-          ? PLAN_RETRY_MS
-          : RETRY_MS;
+      const wait = signal.aborted ? 0 : api.isPlanRefusal(error) ? PLAN_RETRY_MS : RETRY_MS;
       await hold(snapshot, wait);
       if (!signal.aborted) await drop(snapshot);
-      journal(
-        `boat_snapshot_failed snapshot=${snapshot} retry_in_ms=${wait} error=${JSON.stringify(errorText(error))}`,
-      );
+      journal(`${provider}_snapshot_failed snapshot=${snapshot} retry_in_ms=${wait}`);
       return;
     }
-    await store.transaction(function* (q) {
-      yield* clearSyncCursorSteps(q, holdCursor(snapshot));
-      yield* setSyncCursorSteps(q, readyCursor(snapshot), clock.now());
-    });
-    journal(`boat_snapshot_ready snapshot=${snapshot} ms=${clock.now() - began}`);
-    await prune(snapshot).catch((error: unknown) =>
-      journalCaught(error, "boat-snapshot.prune", null),
-    );
+    journal(`${provider}_snapshot_ready snapshot=${snapshot} ms=${clock.now() - began}`);
+    await prune(snapshot).catch(() => journal(`${provider}_snapshot_prune_failed`));
   }
 
-  const prepared: PreparedBoatSnapshots = {
+  const prepared: PreparedSnapshots = {
     async find() {
       if (!options.enabled()) return null;
       try {
         const snapshot = await name();
         const ready = await store.run((q) => syncCursorSteps(q, readyCursor(snapshot)));
         return ready === null ? null : snapshot;
-      } catch (error) {
-        journalCaught(error, "boat-snapshot.find", null);
+      } catch {
+        journal(`${provider}_snapshot_find_failed`);
         return null;
       }
     },
-    async reject(snapshot, reason) {
+    async reject(snapshot) {
+      if (!snapshot.startsWith(prefix)) return;
       await hold(snapshot, RETRY_MS);
       await drop(snapshot);
-      journal(`boat_snapshot_rejected snapshot=${snapshot} error=${JSON.stringify(reason)}`);
+      journal(`${provider}_snapshot_rejected snapshot=${snapshot}`);
     },
   };
 

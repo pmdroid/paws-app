@@ -18,6 +18,8 @@ import {
   boatVmDefinition,
   type createBoatVmPlugin,
   type VmLifecycleReporter,
+  type VmProviderPlugin,
+  type VmRunnerBootstrap,
 } from "../plugins";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { createBudget, type CreateBudget } from "./budget";
@@ -33,7 +35,7 @@ import type { StartQueue } from "./start-queue";
 import { BoatIssueVmError, WakeCheckError } from "./wake-error";
 export type IssueBoatVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
 
-export type PreparedBoatSnapshots = {
+export type PreparedSnapshots = {
   find(): Promise<string | null>;
   reject(snapshot: string, reason: string): Promise<void>;
 };
@@ -41,7 +43,7 @@ export type PreparedBoatSnapshots = {
 export type BoatIssueVmOptions = {
   adapter: IssueBoatVmAdapter;
   bootstrap: Omit<ExeDevBootstrap, "installKey">;
-  prepared?: PreparedBoatSnapshots;
+  prepared?: PreparedSnapshots;
   queue: StartQueue;
   readToken: ExeDevTokenReader;
   rememberedId?: (name: string) => Promise<string | null>;
@@ -91,20 +93,28 @@ const SYSTEM_CLOCK: BootstrapClock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
+type RemoteVmOptions = Omit<BoatIssueVmOptions, "adapter"> & {
+  provider: string;
+  adapter: VmProviderPlugin["adapter"];
+  strategy: Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
+  sleep: boolean;
+};
+
+export function createRemoteVmLifecycle(options: RemoteVmOptions) {
   const { adapter, bootstrap, queue } = options;
   const clock = options.clock ?? SYSTEM_CLOCK;
   const pollMs = options.pollMs ?? 1_000;
 
   async function queueKey(): Promise<string> {
     const token = (await options.readToken())?.trim() ?? "";
-    return `boat:${createHash("sha256").update(token).digest("hex").slice(0, 16)}`;
+    return `${options.provider}:${createHash("sha256").update(token).digest("hex").slice(0, 16)}`;
   }
 
   async function state(name: string): Promise<VmState> {
     const value = await adapter.status(name);
-    if (value === "missing") throw new BoatIssueVmError("lost", `boat no longer lists ${name}.`);
-    return value;
+    if (value === "missing")
+      throw new BoatIssueVmError("lost", `${options.provider} no longer lists ${name}.`);
+    return value === "paused" ? "stopped" : value;
   }
 
   async function reach(
@@ -120,7 +130,10 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       const seen = await state(name);
       if (seen === want) return;
       if (seen === "error")
-        throw new BoatIssueVmError("failed", `boat reported an error for ${name} while ${action}.`);
+        throw new BoatIssueVmError(
+          "failed",
+          `${options.provider} reported an error for ${name} while ${action}.`,
+        );
       if (clock.now() >= deadline)
         throw new BoatIssueVmError(
           "timeout",
@@ -133,7 +146,7 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
   async function stop(name: string, ms: number, budget?: CreateBudget): Promise<void> {
     const seen = await state(name);
     if (seen === "stopped") return;
-    if (seen !== "stopping") await adapter.sleep(name);
+    if (seen !== "stopping") await adapter.sleep!(name);
     await reach(name, "stopped", ms, "stopping", budget);
   }
 
@@ -146,7 +159,7 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
         budget?.check("waking");
         await queue.start(key, () => {
           budget?.check("waking");
-          return adapter.wake(name);
+          return adapter.wake!(name);
         });
       }
     }
@@ -162,13 +175,14 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
     await input.reporter?.report({ stage: "securing_network" });
     budget.check("closing inbound access before bootstrap");
     await input.owned?.();
-    await adapter.closeInbound(input.name);
+    await adapter.closeInbound?.(input.name);
     await input.reporter?.report({ stage: "booting" });
     await resume(input.name, options.readyMs ?? 120_000, budget);
     budget.check("preparing the VM");
     await input.owned?.();
     budget.check("preparing the VM");
-    await adapter.bootstrap.prepare(input.name, budget.within(60_000));
+    await adapter.verifyInbound!(input.name);
+    await options.strategy.prepare?.(input.name, budget.within(60_000));
     return id;
   }
 
@@ -182,8 +196,18 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
     budget.check("creating the VM");
     const created = await queue.start(key, () => {
       budget.check("creating the VM");
-      return adapter.createRunnerVm(name, size, request);
+      return adapter.create(
+        name,
+        {
+          ...size,
+          ...(request.from ? { snapshot: request.from } : {}),
+          ...(request.ttlSeconds === undefined ? {} : { ttlSeconds: request.ttlSeconds }),
+        },
+        request.key,
+      );
     });
+    if (created.name !== name || !created.id)
+      throw new Error("The provider returned the wrong VM.");
     // Why: Snapshot builds need the ID for cleanup even if stopped during allocation.
     if (request.ttlSeconds === undefined) budget.check("recording the created VM");
     await options.remember(name, created.id);
@@ -191,11 +215,12 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
   }
 
   async function proveSleep(name: string, budget: CreateBudget): Promise<void> {
+    if (!options.sleep) return;
     try {
       budget.check("stopping");
       await stop(name, options.sleepMs ?? 60_000, budget);
     } catch (error) {
-      if (error instanceof BoatIssueVmError && error.code === "lost")
+      if (options.provider === "boat" && error instanceof BoatIssueVmError && error.code === "lost")
         throw new BoatIssueVmError(
           "retention",
           `boat deleted ${name} when it stopped, so issue VMs can't sleep between turns. Turn zero data retention off for the boat account, then try again.`,
@@ -211,12 +236,12 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
   ): Promise<void> {
     budget.check("installing the runner");
     let installToken: string | undefined;
-    await adapter.bootstrap.install({
+    const context = {
       name: input.name,
       reporter: input.reporter,
       deadlineAt: budget.until(options.installMs ?? 900_000),
       now: () => clock.now(),
-      wait: (ms) => clock.sleep(ms),
+      wait: (ms: number) => clock.sleep(ms),
       async assertCurrent() {
         budget.check("installing the runner");
         await input.owned?.();
@@ -231,10 +256,11 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       },
       inspect: () => bootstrap.installStatus(input.name, "status-only"),
       failureMessage: () => installFailureMessage(bootstrap, input.name, installToken ?? ""),
-    });
+    };
+    await options.strategy.install(context);
   }
 
-  return {
+  const images: Pick<BoatIssueVms, "installImage" | "checkImage"> = {
     async installImage({ token, ...input }) {
       const budget = createBudget(clock, input.name, input);
       const { name, key, size, ttlSeconds } = input;
@@ -242,10 +268,11 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
         createVm(name, budget, size, { key, from: null, ttlSeconds }),
       );
       await proveSleep(name, budget);
+      await adapter.verifyInbound!(name);
       await install({ name, mintToken: async () => token }, budget);
       budget.check("clearing the VM for an image");
       await bootstrap.sealImage(name);
-      await adapter.verifyInbound(name);
+      await adapter.verifyInbound!(name);
     },
 
     async checkImage({ snapshot, ...input }) {
@@ -257,7 +284,22 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       budget.check("checking the image");
       await bootstrap.checkImage(name);
     },
+  };
+  return { images, boot, createVm, proveSleep, install, state, reach, stop, resume };
+}
 
+export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
+  const { adapter, bootstrap } = options;
+  const clock = options.clock ?? SYSTEM_CLOCK;
+  const { images, boot, createVm, proveSleep, install, state, reach, stop, resume } =
+    createRemoteVmLifecycle({
+      ...options,
+      provider: "boat",
+      strategy: adapter.bootstrap,
+      sleep: true,
+    });
+  return {
+    ...images,
     async create(input) {
       const budget = createBudget(clock, input.name, input);
       const began = clock.now();

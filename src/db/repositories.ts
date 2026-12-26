@@ -1,5 +1,5 @@
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import type { RepositoryBinding } from "../core";
+import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { isLocalRepository, type RepositoryBinding } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 
 export function* getWorkItemRepositorySteps(q: Q, itemId: string): Steps<RepositoryBinding | null> {
@@ -51,19 +51,26 @@ export function bindWorkItemRepository(
   return store.transaction((q) => bindWorkItemRepositorySteps(q, itemId, repository));
 }
 
+function namesHostedRepository({ owner, repo, remoteUrl }: RepositoryBinding): boolean {
+  return (
+    [owner, repo].every((name) => /^[a-z0-9_.-]+$/i.test(name) && name !== "." && name !== "..") &&
+    remoteUrl.trim().length > 0
+  );
+}
+
+// Security: A local folder has no address, and its path never reaches this table.
+function namesLocalFolder({ owner, repo, remoteUrl }: RepositoryBinding): boolean {
+  return /^local:[0-9A-HJKMNP-TV-Z]{26}$/.test(owner) && repo === "" && remoteUrl === "";
+}
+
 export function* bindWorkItemRepositorySteps(
   q: Q,
   itemId: string,
   repository: RepositoryBinding,
 ): Steps<RepositoryBinding> {
-  if (
-    !/^[a-z0-9_.-]+$/i.test(repository.owner) ||
-    !/^[a-z0-9_.-]+$/i.test(repository.repo) ||
-    [repository.owner, repository.repo].some((value) => value === "." || value === "..") ||
-    repository.remoteUrl.trim().length === 0
-  ) {
+  const local = isLocalRepository(repository.owner);
+  if (!(local ? namesLocalFolder(repository) : namesHostedRepository(repository)))
     throw new Error("A work item repository requires an owner, repository name and remote URL");
-  }
   yield* q.exec(
     q.orm
       .insert(q.t.workItemRepository)
@@ -84,6 +91,13 @@ export function* bindWorkItemRepositorySteps(
   ) {
     throw new Error("A work item's repository cannot change after it has been bound");
   }
+  if (local)
+    yield* q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({ delivery: "local_branch" })
+        .where(and(eq(q.t.workItem.id, itemId), ne(q.t.workItem.delivery, "local_branch"))),
+    );
   return saved;
 }
 
