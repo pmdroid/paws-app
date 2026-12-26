@@ -40,11 +40,11 @@ import {
   type AcceptedLinearEvent,
   type FakeTracker,
 } from "../../src/linear";
-import { defaultGitExec } from "../../src/git";
+import { boundGitHubHost } from "../../src/code-host";
+import { createFakeRepositoryAccess, createRepositoryReader, defaultGitExec } from "../../src/git";
 import {
   createFakeGitHub,
   createFakeMergeQueue,
-  createGitHubGitReader,
   fakeMergeReadiness,
   fakeRequiredChecks,
   type FakeGitHub,
@@ -271,41 +271,6 @@ function fixtureGitHub(input: {
         },
       };
     }
-    const tree = /\/git\/trees\/([a-f0-9]{40})\?recursive=1$/.exec(path);
-    if (method === "GET" && tree) {
-      const entries = (await gitOutput("-C", input.origin, "ls-tree", "-r", "-t", "-z", tree[1]!))
-        .split("\0")
-        .filter(Boolean);
-      return {
-        status: 200,
-        body: {
-          truncated: false,
-          tree: entries.map((entry) => {
-            const [meta, entryPath] = entry.split("\t");
-            const [mode, type, sha] = meta!.split(" ");
-            return { mode, type, sha, path: entryPath };
-          }),
-        },
-      };
-    }
-    const blob = /\/git\/blobs\/([a-f0-9]{40})$/.exec(path);
-    if (method === "GET" && blob)
-      return {
-        status: 200,
-        body: {
-          encoding: "base64",
-          content: Buffer.from(
-            await gitOutput("-C", input.origin, "cat-file", "blob", blob[1]!),
-          ).toString("base64"),
-        },
-      };
-    const range = /\/compare\/main\.\.\.([a-f0-9]{40})\?per_page=1$/.exec(path);
-    if (method === "GET" && range) {
-      const head = range[1]!;
-      const base = await git("-C", input.origin, "merge-base", "main", head);
-      const ahead = await git("-C", input.origin, "rev-list", "--count", `main..${head}`);
-      return { status: 200, body: { merge_base_commit: { sha: base }, ahead_by: Number(ahead) } };
-    }
     const compare = /\/compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})/.exec(path);
     if (method === "GET" && compare) {
       const repositoryPath = input.origin;
@@ -519,6 +484,7 @@ export type ProofContext = {
   origin: string;
   linear: FakeTracker;
   github: ReturnType<typeof fixtureGitHub>;
+  remote: ReturnType<typeof createFakeRepositoryAccess>;
   launches: LaunchInput[];
   itemState(issue?: ProofIssue): Promise<string | null>;
   itemBranch(): Promise<string | null>;
@@ -717,6 +683,12 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       ? { refusedToken: { token: proof.member.token, status: proof.member.refused } }
       : {}),
   });
+  const remote = createFakeRepositoryAccess({
+    [ACME.repository]: bare,
+    ...(proof.secondRepository
+      ? { [`${ACME.repository.split("/")[0]}/${proof.secondRepository}`]: bare }
+      : {}),
+  });
   const pgliteDir = pawsPaths(pawsRoot).pgliteDir;
   const externalUrl = process.env.PAWS_DATABASE_URL ?? null;
   const open = async () => {
@@ -729,21 +701,24 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const mirrorsOff = proof.forbidRepos || proof.restoreCandidateCommits;
   if (mirrorsOff)
     useGitReader(
-      createGitHubGitReader({
+      createRepositoryReader({
         locate: async (path) => {
-          const repository = await repositoryAtPath(db, pawsRoot, path);
-          return repository
-            ? {
-                ...repository,
-                client: github.client,
-                tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
-              }
-            : null;
+          const found = await repositoryAtPath(db, pawsRoot, path);
+          return found && { access: remote, repository: `${found.owner}/${found.repo}` };
         },
       }),
     );
   const { launch, launches } = scriptedAgent(dir, pawsRoot, proof.agent, proof.agentOptions);
   const [owner, repo] = ACME.repository.split("/") as [string, string];
+  const binding: GitHubBinding = {
+    appId: "",
+    installationId: "",
+    privateKeyPem: "",
+    client: github.client,
+    ...(proof.githubApp ?? {
+      tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
+    }),
+  };
   const attach = () => {
     const clock = proof.clock ?? systemClock;
     const jobs = new JobLoop(db, clock, {
@@ -800,15 +775,12 @@ export async function runProof(name: string, proof: Proof, dir: string) {
           ? [{ owner, repo: proof.secondRepository, remoteUrl: bare }]
           : []),
       ],
-      githubForRepository: () => ({
-        appId: "",
-        installationId: "",
-        privateKeyPem: "",
-        client: github.client,
-        ...(proof.githubApp ?? {
-          tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
+      githubForRepository: () => binding,
+      codeHostForRepository: () =>
+        boundGitHubHost(binding, {
+          gitAccess: (...input) => remote.gitAccess(...input),
+          bot: (...input) => remote.bot(...input),
         }),
-      }),
       launch,
       publicationGitExec: async (args, { signal: _signal, ...options }) => {
         github.git.calls.push(args);
@@ -903,6 +875,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     origin: bare,
     linear,
     github,
+    remote,
     launches,
     itemState: async (issue) =>
       (issue

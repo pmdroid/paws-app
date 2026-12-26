@@ -109,11 +109,7 @@ export {
   resolveReviewThread,
 } from "./review-replies";
 export type { ReviewThread } from "./review-threads";
-export {
-  readMergedPull,
-  readMergedPullsSince,
-  readPullComments,
-} from "./pull-comments";
+export { readMergedPull, readMergedPullsSince, readPullComments } from "./pull-comments";
 export { readRecentPullFeedback } from "./pull-comments";
 export type { MergedPull } from "./pull-comments";
 export type { PullFacts, PullFactsRead, RebaseResult, SerialMergeInput } from "./merge";
@@ -189,7 +185,6 @@ export {
   branchContains,
   remoteMemberCommit,
   hasOpenPullOnPrefix,
-  type BranchArrival,
   readBranchTip,
   readBranchWork,
   readOpenPullOnBranch,
@@ -200,14 +195,4 @@ export {
   readLinkedPull,
   canPushToRepository,
 } from "./pull-head";
-export { createGitHubGitReader, type GitHubGitReader } from "./git-reader";
-
-export {
-  validateGitHubCandidateAttribution,
-  gitHubCommitPatchIds,
-  readGitHubCandidateRange,
-  readGitHubChangedLines,
-  readGitHubChangedPathsAtHead,
-  sameGitHubCandidatePatch,
-} from "./candidate-reads";
 export { createFakeRunnerReleases, createRunnerReleaseLookup } from "./releases";

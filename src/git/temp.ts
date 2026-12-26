@@ -9,6 +9,11 @@ export function useGitTempDirectory(root: string | null): void {
   tempRoot = root;
 }
 
+/* Why: A folder named after an operation is removed with it, and other operations use this one. */
+export function sharedGitTempDirectory(prefix: string): Promise<string> {
+  return mkdtemp(path.join(tempRoot ?? tmpdir(), prefix));
+}
+
 export function gitTempDirectory(prefix: string): Promise<string> {
   const owner = hostOperationOwner();
   const named = owner !== undefined && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(owner);

@@ -17,7 +17,9 @@ import {
   saveCheckpoint,
   type Db,
 } from "../db";
-import { createGitHubGitReader, type GitHubClient } from "../github";
+import { boundGitHubHost } from "../code-host";
+import { createFakeRepositoryAccess, createRepositoryReader } from "../git";
+import type { GitHubClient } from "../github";
 import { createFakeTracker } from "../linear";
 import { getQuestion } from "../questions";
 import { askCloseoutHelp } from "./closeout-help";
@@ -52,6 +54,7 @@ function githubRepository(root: string) {
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", work, ...args], { stdio: "pipe" }).toString();
   execFileSync("git", ["init", "-q", "-b", "main", work]);
+  git("config", "uploadpack.allowFilter", "true");
   const file = join(work, ".agents/closeout.yaml");
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, POLICY);
@@ -63,41 +66,13 @@ function githubRepository(root: string) {
   const client: GitHubClient = {
     async request({ method, path }) {
       calls.push(`${method} ${path}`);
-      const route = path.replace("/repos/acme/app", "");
       if (method === "DELETE") return { status: 204, body: null };
-      if (route === "/git/ref/heads/main")
+      if (path === "/repos/acme/app/git/ref/heads/main")
         return { status: 200, body: { object: { sha: main, type: "commit" } } };
-      const tree = /^\/git\/trees\/([0-9a-f]+)\?recursive=1$/.exec(route);
-      if (tree)
-        return {
-          status: 200,
-          body: {
-            truncated: false,
-            tree: git("ls-tree", "-r", "-t", "-z", tree[1]!)
-              .split("\0")
-              .filter(Boolean)
-              .map((line) => {
-                const [meta, entry] = line.split("\t");
-                const [mode, type, sha] = meta!.split(" ");
-                return { mode, type, sha, path: entry };
-              }),
-          },
-        };
-      const blob = /^\/git\/blobs\/([0-9a-f]+)$/.exec(route);
-      if (blob)
-        return {
-          status: 200,
-          body: {
-            encoding: "base64",
-            content: execFileSync("git", ["-C", work, "cat-file", "blob", blob[1]!]).toString(
-              "base64",
-            ),
-          },
-        };
       return { status: 404, body: { message: "Not Found" } };
     },
   };
-  return { main, calls, client };
+  return { main, calls, client, access: createFakeRepositoryAccess({ "acme/app": work }) };
 }
 
 async function mirrorsOff() {
@@ -109,12 +84,19 @@ async function mirrorsOff() {
   const pawsRoot = join(root, "paws");
   const mirror = mirrorPath(pawsRoot, REPOSITORY.owner, REPOSITORY.repo);
   useGitReader(
-    createGitHubGitReader({
+    createRepositoryReader({
       locate: (path) =>
-        path === mirror ? { ...REPOSITORY, client: github.client, tokenProvider: TOKEN } : null,
+        path === mirror ? { access: github.access, repository: "acme/app" } : null,
     }),
   );
   cleanups.push(() => useGitReader(null));
+  const binding = {
+    appId: "1",
+    installationId: "2",
+    privateKeyPem: "unused",
+    client: github.client,
+    tokenProvider: TOKEN,
+  };
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
@@ -125,13 +107,8 @@ async function mirrorsOff() {
     home: join(root, "home"),
     repositories: [REPOSITORY],
     githubMirrors: false,
-    githubForRepository: () => ({
-      appId: "1",
-      installationId: "2",
-      privateKeyPem: "unused",
-      client: github.client,
-      tokenProvider: TOKEN,
-    }),
+    githubForRepository: () => binding,
+    codeHostForRepository: () => boundGitHubHost(binding, github.access),
     remoteExecution: {
       agentForSession() {
         throw new Error("This fixture runs no agent");

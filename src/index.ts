@@ -301,7 +301,7 @@ import {
   type ActiveGitHubApp,
   type GitHubTokenProvider as AuthTokenProvider,
 } from "./auth";
-import { useGitTempDirectory, usePublicationRepositories } from "./git";
+import { createRepositoryReader, useGitTempDirectory, usePublicationRepositories } from "./git";
 import {
   createGitHubRepositoryAccess,
   checkRepositoryWriteAccess,
@@ -313,7 +313,6 @@ import {
   createGitHubApp,
   revokeInstallationToken,
   githubHttpsUrl,
-  createGitHubGitReader,
   branchContains,
   githubSourceRepository,
   parseGitHubRemote,
@@ -1270,13 +1269,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     listed: listedRepository(store),
     host: gitHubAccess,
   };
-  const githubGitReader = createGitHubGitReader({
+  const repositoryReader = createRepositoryReader({
     locate: async (path) => {
       const repository = await repositoryAtPath(store, paths.home, path);
-      if (!repository) return null;
-      const { owner, repo } = repository;
-      const binding = githubBinding(authProvider(runtime, repository, "read", resolveApp));
-      return binding ? { ...binding, owner, repo } : null;
+      const access = repository && codeHost(repository, "read");
+      return access && { access, repository: `${repository.owner}/${repository.repo}` };
     },
     blobs: githubBlobCache(store),
   });
@@ -1284,14 +1281,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const [owner, repo] = name.split("/");
     return readMirrorRepositoryConfig(
       mirrorPath(paths.home, owner ?? "", repo ?? ""),
-      githubGitReader,
+      repositoryReader,
     );
   };
   const commentFilter = pullCommentFilter(runtime, paths.home, resolveApp, readRepositoryConfig);
-  const issueVmRepositoryFile = createRepositoryVmReader(githubGitReader, (error) =>
+  const issueVmRepositoryFile = createRepositoryVmReader(repositoryReader, (error) =>
     journalCaught(error, "index.issueVmRepositoryFile", null),
   );
-  useGitReader(githubGitReader);
+  useGitReader(repositoryReader);
   if (components.worker) {
     /* Invariant: Before this instance's runs can move to another one, store the profiles only its
      * home has.
@@ -2620,7 +2617,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...(await hootChecks(store, hootConfig)),
           ...movedChecks,
         ];
-        return realProbe(envSource, store, githubGitReader).then(
+        return realProbe(envSource, store, repositoryReader).then(
           async (probe) => [
             ...withSourceChecks(
               [
@@ -3156,7 +3153,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         commentFilter,
         remoteExecution,
-        readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, githubGitReader),
+        readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, repositoryReader),
         readDescriptionConfig: readRepositoryConfig,
         repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {
@@ -3777,15 +3774,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           store,
           pawsRoot: paths.home,
           github: (repository, workspaceId, signal) =>
-            createGitHubGitReader({
-              locate: () => {
-                const binding = githubBinding(
-                  authProvider(runtime, repository, "read", workspaceApp(workspaceId)),
-                );
-                return binding
-                  ? { ...binding, owner: repository.owner, repo: repository.repo }
-                  : null;
-              },
+            createRepositoryReader({
+              locate: () => ({
+                access: createGitHubRepositoryAccess({
+                  account: (id, access) =>
+                    authProvider(runtime, id, access, workspaceApp(workspaceId)),
+                }),
+                repository: `${repository.owner}/${repository.repo}`,
+              }),
               blobs: githubBlobCache(store),
               signal,
             }),

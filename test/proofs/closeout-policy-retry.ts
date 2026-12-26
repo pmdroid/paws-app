@@ -12,7 +12,11 @@ import { widgetAgent } from "./fixtures/widget-agent";
 const clock = new FakeClock(Date.now());
 
 export default {
-  covers: ["src/github/git-reader.ts", "src/loop/orchestrator.ts"],
+  covers: [
+    "src/git/repository-copy.ts",
+    "src/git/repository-reader.ts",
+    "src/loop/orchestrator.ts",
+  ],
   summary: "A GitHub policy read failure retries without a push to main.",
   clock,
   secondIssue: true,
@@ -20,26 +24,24 @@ export default {
   restoreCandidateCommits: true,
   agent: widgetAgent,
   async run(proof) {
-    const request = proof.github.client.request.bind(proof.github.client);
+    const gitAccess = proof.remote.gitAccess.bind(proof.remote);
     let status = 500;
     let reads = 0;
-    const shortLimit = Promise.withResolvers<{
-      status: number;
-      body: object;
-      retryAfterMs: number;
-    }>();
+    type Answer = Awaited<ReturnType<typeof gitAccess>>;
+    const failed = (retryAfterMs?: number): Answer => ({
+      state: "unavailable",
+      message: `HTTP ${status}`,
+      ...(retryAfterMs === undefined ? {} : { retryAt: Date.now() + retryAfterMs }),
+    });
+    const shortLimit = Promise.withResolvers<Answer>();
     const shortRead = Promise.withResolvers<void>();
-    proof.github.client.request = (input) => {
-      if (!input.path.includes("/git/trees/") || !status) return request(input);
+    proof.remote.gitAccess = async (...input) => {
+      if (!status) return gitAccess(...input);
       if (++reads === 3 && status === 429) {
         shortRead.resolve();
         return shortLimit.promise;
       }
-      return Promise.resolve({
-        status,
-        body: {},
-        retryAfterMs: status === 429 ? 60_000 : undefined,
-      });
+      return failed(status === 429 ? 60_000 : undefined);
     };
     await proof.delegate();
     const outage = () => getPolicyOutage(proof.store, ACME.repository);
@@ -90,7 +92,7 @@ export default {
     const earlier = proof.checkPolicyBlocks();
     await shortRead.promise;
     await proof.checkPolicyBlocks();
-    shortLimit.resolve({ status: 429, body: {}, retryAfterMs: 5_000 });
+    shortLimit.resolve(failed(5_000));
     await earlier;
     await proof.store.transaction((q) => endPolicyOutageSteps(q, repository));
     clock.advance(14_000);

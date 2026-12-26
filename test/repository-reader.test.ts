@@ -1,6 +1,6 @@
 import { candidateSize } from "../src/loop/narrow-back";
 import { isTransient } from "../src/core";
-import { classifyPathsRisk, gitHubRiskInputs } from "../src/loop/candidate-risk";
+import { classifyPathsRisk, candidateRiskInputs } from "../src/loop/candidate-risk";
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -16,7 +16,7 @@ import {
   getWorkItem,
   insertQueuedItem,
 } from "../src/db";
-import { createGitHubGitReader, type GitHubClient } from "../src/github";
+import { createFakeRepositoryAccess, createRepositoryReader } from "../src/git";
 import {
   COMMIT_LOOKUP_UNREACHABLE,
   decision,
@@ -83,89 +83,18 @@ function fixture(extra: Record<string, string> = {}) {
   git(work, "remote", "add", "origin", origin);
   git(work, "push", "-q", "origin", "HEAD:refs/heads/main");
   const head = git(work, "rev-parse", "HEAD").trim();
-  const calls: string[] = [];
-  const client: GitHubClient = {
-    async request({ path }) {
-      calls.push(path);
-      const route = path.replace("/repos/acme/app", "");
-      if (route === "/git/ref/heads/main")
-        return { status: 200, body: { object: { sha: head, type: "commit" } } };
-      const tree = /^\/git\/trees\/([0-9a-f]+)\?recursive=1$/.exec(route);
-      if (tree)
-        return {
-          status: 200,
-          body: {
-            truncated: false,
-            tree: git(work, "ls-tree", "-r", "-t", "-z", tree[1]!)
-              .split("\0")
-              .filter(Boolean)
-              .map((line) => {
-                const [meta, entry] = line.split("\t");
-                const [mode, type, sha] = meta!.split(" ");
-                return { mode, type, sha, path: entry };
-              }),
-          },
-        };
-      const compare = /^\/compare\/([0-9a-f]+)\.\.\.([0-9a-f]+)/.exec(route);
-      if (compare) {
-        const base = git(work, "merge-base", compare[1]!, compare[2]!).trim();
-        const fields = git(work, "diff", "-M", "--name-status", "-z", base, compare[2]!)
-          .split("\0")
-          .filter(Boolean);
-        const files: { filename: string; previous_filename?: string }[] = [];
-        for (let index = 0; index < fields.length;) {
-          const status = fields[index++]!;
-          if (status.startsWith("R"))
-            files.push({ previous_filename: fields[index++]!, filename: fields[index++]! });
-          else files.push({ filename: fields[index++]! });
-        }
-        return {
-          status: 200,
-          body: { merge_base_commit: { sha: base }, files: files.slice(0, 300) },
-        };
-      }
-      const commit = /^\/commits\/([0-9a-f]{40})$/.exec(route);
-      if (commit) {
-        try {
-          git(work, "cat-file", "-e", `${commit[1]!}^{commit}`);
-          return { status: 200, body: { sha: commit[1] } };
-        } catch {
-          return { status: 422, body: { message: "No commit found" } };
-        }
-      }
-      const blob = /^\/git\/blobs\/([0-9a-f]+)$/.exec(route);
-      if (blob)
-        return {
-          status: 200,
-          body: {
-            encoding: "base64",
-            content: execFileSync("git", ["-C", work, "cat-file", "blob", blob[1]!]).toString(
-              "base64",
-            ),
-          },
-        };
-      return { status: 404, body: { message: "Not Found" } };
-    },
-  };
-  return { work, head, calls, client, home: join(root, "home") };
+  git(work, "config", "uploadpack.allowFilter", "true");
+  const access = createFakeRepositoryAccess({ "acme/app": work });
+  return { work, head, access, calls: access.calls, home: join(root, "home") };
 }
 
 const MIRROR = "/paws/repos/acme/app.git";
 
-function apiReader(
-  client: GitHubClient,
-  blobs?: Parameters<typeof createGitHubGitReader>[0]["blobs"],
-) {
-  return createGitHubGitReader({
-    locate: (repo) =>
-      repo === MIRROR
-        ? {
-            client,
-            owner: "acme",
-            repo: "app",
-            tokenProvider: { mode: "app" as const, tokenFor: async () => "t" },
-          }
-        : null,
+type Access = ReturnType<typeof createFakeRepositoryAccess>;
+
+function hostReader(access: Access, blobs?: Parameters<typeof createRepositoryReader>[0]["blobs"]) {
+  return createRepositoryReader({
+    locate: (repo) => (repo === MIRROR ? { access, repository: "acme/app" } : null),
     ...(blobs ? { blobs } : {}),
   });
 }
@@ -184,9 +113,9 @@ test("the blob cache keeps blobs up to the limit and skips larger ones", async (
   }
 });
 
-test("a blob over the cache limit is read whole from GitHub every time", async () => {
+test("a blob over the cache limit is read whole every time", async () => {
   const large = "x".repeat(GITHUB_BLOB_CACHE_MAX_BYTES + 1);
-  const { work, calls, client } = fixture({ "docs/large.txt": large });
+  const { work, access } = fixture({ "docs/large.txt": large });
   const sha = execFileSync("git", ["-C", work, "rev-parse", "HEAD:docs/large.txt"])
     .toString()
     .trim();
@@ -194,13 +123,11 @@ test("a blob over the cache limit is read whole from GitHub every time", async (
   try {
     const blobs = githubBlobCache(store.db);
     for (let read = 0; read < 2; read++) {
-      calls.length = 0;
-      const git = apiReader(client, blobs);
+      const git = hostReader(access, blobs);
       expect((await git.readBlob(MIRROR, sha)).ok).toBe(false);
       expect(await git.fill(MIRROR)).toBe(true);
       const result = await git.readBlob(MIRROR, sha);
       expect(result.ok && Buffer.from(result.bytes).toString()).toBe(large);
-      expect(calls).toEqual([`/repos/acme/app/git/blobs/${sha}`]);
     }
     expect(await blobs.get(sha)).toBeNull();
   } finally {
@@ -208,15 +135,14 @@ test("a blob over the cache limit is read whole from GitHub every time", async (
   }
 });
 
-test("the GitHub reader loads the same policy as the mirror reader at the same commit", async () => {
-  const { work, head, calls, client } = fixture();
+test("the host reader loads the same policy as the mirror reader at the same commit", async () => {
+  const { work, head, calls, access } = fixture();
   const fromMirror = await loadPolicy({ repo: work, git: createGitReader() });
-  const git = apiReader(client);
+  const git = hostReader(access);
   const fromApi = await loadPolicy({ repo: MIRROR, git });
   expect(fromMirror.ok).toBe(true);
   expect(fromApi).toEqual(fromMirror);
   expect(git.mainCommit(MIRROR)).toBe(head);
-  expect(calls.filter((path) => path.includes("/git/trees/"))).toHaveLength(1);
 
   calls.length = 0;
   expect(await loadCommitPolicy({ repo: MIRROR, git }, head)).toEqual(
@@ -224,28 +150,33 @@ test("the GitHub reader loads the same policy as the mirror reader at the same c
   );
   expect(calls).toEqual([]);
   expect(await loadPolicy({ repo: MIRROR, git })).toEqual(fromMirror);
-  expect(calls).toEqual(["/repos/acme/app/git/ref/heads/main"]);
+  expect(calls).toEqual(["read acme/app"]);
 });
 
-test("policy blobs read from GitHub are kept in the database for the next reader", async () => {
-  const { calls, client } = fixture();
+test("policy blobs are kept in the database for the next reader", async () => {
+  const { access } = fixture();
   const store = await tempStore();
   try {
     const blobs = githubBlobCache(store.db);
-    const first = await loadPolicy({ repo: MIRROR, git: apiReader(client, blobs) });
+    const first = await loadPolicy({ repo: MIRROR, git: hostReader(access, blobs) });
     expect(first.ok).toBe(true);
-    expect(calls.filter((path) => path.includes("/git/blobs/"))).toHaveLength(3);
-    calls.length = 0;
-    expect(await loadPolicy({ repo: MIRROR, git: apiReader(client, blobs) })).toEqual(first);
-    expect(calls.filter((path) => path.includes("/git/blobs/"))).toEqual([]);
+    const put: string[] = [];
+    const again = {
+      get: blobs.get,
+      put: async (sha: string) => {
+        put.push(sha);
+      },
+    };
+    expect(await loadPolicy({ repo: MIRROR, git: hostReader(access, again) })).toEqual(first);
+    expect(put).toEqual([]);
   } finally {
     await store.close();
   }
 });
 
-test("a repository the GitHub reader cannot locate reports origin/main as unavailable", async () => {
-  const { client } = fixture();
-  const loaded = await loadPolicy({ repo: "/elsewhere", git: apiReader(client) });
+test("a repository the host reader cannot locate reports origin/main as unavailable", async () => {
+  const { access } = fixture();
+  const loaded = await loadPolicy({ repo: "/elsewhere", git: hostReader(access) });
   expect(loaded).toMatchObject({ ok: false, source: "repo" });
 });
 
@@ -256,15 +187,15 @@ test("a cold reader loads a review skill directory with many files", async () =>
       `${index}\n`,
     ]),
   );
-  const { work, client } = fixture(extra);
+  const { work, access } = fixture(extra);
   const fromMirror = await loadPolicy({ repo: work, git: createGitReader() });
   expect(fromMirror.ok).toBe(true);
-  expect(await loadPolicy({ repo: MIRROR, git: apiReader(client) })).toEqual(fromMirror);
+  expect(await loadPolicy({ repo: MIRROR, git: hostReader(access) })).toEqual(fromMirror);
 });
 
 test("facade reads at a commit hydrate a cold reader", async () => {
-  const { work, head, client } = fixture();
-  useGitReader(apiReader(client));
+  const { work, head, access } = fixture();
+  useGitReader(hostReader(access));
   try {
     expect(await trustedKnownMain(MIRROR)).toEqual({ ok: true, commit: head });
     const root = await trustedRootFilesAt(MIRROR, head, ["AGENTS.md", "mise.toml"]);
@@ -272,7 +203,7 @@ test("facade reads at a commit hydrate a cold reader", async () => {
   } finally {
     useGitReader(null);
   }
-  const git = apiReader(client);
+  const git = hostReader(access);
   const input = { repo: MIRROR, git };
   expect(await filled(input, () => loadCommitPolicy(input, head))).toEqual(
     await loadCommitPolicy({ repo: work, git: createGitReader() }, head),
@@ -298,8 +229,8 @@ function sides(main: Record<string, string>, candidate: Record<string, string>) 
   return { ...fixed, main: commit("next-main", main), candidate: commit("candidate", candidate) };
 }
 
-async function viaApi(client: GitHubClient, main: string, head: string) {
-  useGitReader(apiReader(client));
+async function viaHost(access: Access, main: string, head: string) {
+  useGitReader(hostReader(access));
   try {
     return await trustedMergeResultPolicyError(MIRROR, main, head);
   } finally {
@@ -310,46 +241,37 @@ async function viaApi(client: GitHubClient, main: string, head: string) {
 const BROKEN = 'specVersion: "0.1"\nitems:\n  - id: test\n    kind: command\n';
 
 test("with mirrors off, a policy file changed only on the candidate is read at the candidate head", async () => {
-  const { work, client, main, candidate } = sides(
+  const { work, access, main, candidate } = sides(
     { "src/app.ts": "export const main = 1;\n" },
     { ".agents/closeout.yaml": BROKEN },
   );
-  const error = await viaApi(client, main, candidate);
+  const error = await viaHost(access, main, candidate);
   expect(error).toContain(".agents/closeout.yaml");
   expect(error).toBe(await mergeResultPolicyError(work, main, candidate));
   expect(error?.startsWith(POLICY_CHANGED_ON_BOTH_SIDES)).toBe(false);
 });
 
 test("with mirrors off, a policy file changed only on main is read at main", async () => {
-  const { work, calls, client, main, candidate } = sides(
+  const { work, access, main, candidate } = sides(
     { ".agents/skills/review/notes.md": "Main notes.\n" },
     { "src/app.ts": "export const candidate = 1;\n" },
   );
-  expect(await viaApi(client, main, candidate)).toBeUndefined();
+  expect(await viaHost(access, main, candidate)).toBeUndefined();
   expect(await mergeResultPolicyError(work, main, candidate)).toBeUndefined();
-  const notes = execFileSync("git", [
-    "-C",
-    work,
-    "rev-parse",
-    `${main}:.agents/skills/review/notes.md`,
-  ])
-    .toString()
-    .trim();
-  expect(calls).toContain(`/repos/acme/app/git/blobs/${notes}`);
 });
 
 test("with mirrors off, a policy file changed on both sides sends the item back", async () => {
-  const { client, main, candidate } = sides(
+  const { access, main, candidate } = sides(
     { ".agents/skills/review/notes.md": "Main notes.\n" },
     { ".agents/skills/review/notes.md": "Candidate notes.\n" },
   );
-  expect(await viaApi(client, main, candidate)).toBe(
+  expect(await viaHost(access, main, candidate)).toBe(
     `${POLICY_CHANGED_ON_BOTH_SIDES}: .agents/skills/review/notes.md`,
   );
 });
 
-async function changedViaApi(client: GitHubClient, base: string, head: string) {
-  useGitReader(apiReader(client));
+async function changedViaHost(access: Access, base: string, head: string) {
+  useGitReader(hostReader(access));
   try {
     return await trustedChangedPaths(MIRROR, base, head);
   } finally {
@@ -357,8 +279,8 @@ async function changedViaApi(client: GitHubClient, base: string, head: string) {
   }
 }
 
-test("with mirrors off, changed paths come from GitHub's compare and count a rename as both paths", async () => {
-  const { work, calls, client, head, candidate } = sides(
+test("with mirrors off, changed paths come from the repository's host and count a rename as both paths", async () => {
+  const { work, access, head, candidate } = sides(
     { "AGENTS.md": "# Main\n" },
     { "src/app.ts": "export const candidate = 1;\n", "docs/new.md": "New.\n" },
   );
@@ -375,47 +297,43 @@ test("with mirrors off, changed paths come from GitHub's compare and count a ren
     "rename",
   ]);
   const renamed = execFileSync("git", ["-C", work, "rev-parse", "HEAD"]).toString().trim();
-  calls.length = 0;
-  expect(await changedViaApi(client, head, renamed)).toEqual({
+  expect(await changedViaHost(access, head, renamed)).toEqual({
     ok: true,
     paths: ["docs/new.md", "src/app.ts", "src/main.ts"],
   });
-  expect(calls).toEqual([`/repos/acme/app/compare/${head}...${renamed}?per_page=1`]);
   expect(await trustedChangedPaths(work, head, renamed)).toEqual({
     ok: true,
     paths: ["docs/new.md", "src/app.ts", "src/main.ts"],
   });
-  expect(await changedViaApi(client, head, candidate)).toEqual({
+  expect(await changedViaHost(access, head, candidate)).toEqual({
     ok: true,
     paths: ["docs/new.md", "src/app.ts"],
   });
 });
 
-test("with mirrors off, a compare GitHub cuts off at 300 files is read from the two trees", async () => {
+test("with mirrors off, a change with more than 300 files is read whole", async () => {
   const many = Object.fromEntries(
     Array.from({ length: 320 }, (_, index) => [`gen/${String(index).padStart(3, "0")}.txt`, "x\n"]),
   );
-  const { calls, client, head, candidate } = sides({ "AGENTS.md": "# Main\n" }, many);
-  calls.length = 0;
-  const read = await changedViaApi(client, head, candidate);
+  const { access, head, candidate } = sides({ "AGENTS.md": "# Main\n" }, many);
+  const read = await changedViaHost(access, head, candidate);
   expect(read).toEqual({ ok: true, paths: Object.keys(many).sort() });
-  expect(calls.filter((path) => path.includes("/git/trees/"))).toHaveLength(2);
 });
 
 test("with mirrors off, a failed compare leaves the changed paths unavailable", async () => {
-  const { client, head } = fixture();
-  const read = await changedViaApi(client, head, "f".repeat(40));
+  const { access, head } = fixture();
+  const read = await changedViaHost(access, head, "f".repeat(40));
   expect(read).toMatchObject({ ok: false });
   expect(!read.ok && read.message).toStartWith("changed paths are unavailable");
 });
 
-test("a repository the GitHub reader does not locate keeps its local git diff", async () => {
-  const { work, calls, client, head, candidate } = sides(
+test("a repository the host reader does not locate keeps its local git diff", async () => {
+  const { work, calls, access, head, candidate } = sides(
     { "AGENTS.md": "# Main\n" },
     { "src/app.ts": "local\n" },
   );
   calls.length = 0;
-  useGitReader(apiReader(client));
+  useGitReader(hostReader(access));
   try {
     expect(await trustedChangedPaths(work, head, candidate)).toEqual({
       ok: true,
@@ -427,17 +345,16 @@ test("a repository the GitHub reader does not locate keeps its local git diff", 
   expect(calls).toEqual([]);
 });
 
-test("remote preflight reads review requirements through an explicit cold GitHub reader", async () => {
-  const { client, calls } = fixture();
-  const result = await reviewRequirements(MIRROR, apiReader(client));
+test("remote preflight reads review requirements through an explicit cold reader", async () => {
+  const { access, calls } = fixture();
+  const result = await reviewRequirements(MIRROR, hostReader(access));
   expect(result.ok).toBe(true);
   if (result.ok) expect(result.items.map((item) => item.id)).toEqual(["review"]);
-  expect(calls.some((path) => path.includes("/git/ref/heads/main"))).toBe(true);
-  expect(calls.some((path) => path.includes("/git/blobs/"))).toBe(true);
+  expect(calls).not.toEqual([]);
 });
 
 test("remote risk classification reads changed paths and the base policy without a mirror", async () => {
-  const { work, head: base, client, calls } = fixture({ ".paws/high-risk-paths": "src/app.ts\n" });
+  const { work, head: base, access } = fixture({ ".paws/high-risk-paths": "src/app.ts\n" });
   writeFileSync(join(work, "src/app.ts"), "export const changed = true;\n");
   rmSync(join(work, ".paws/high-risk-paths"));
   execFileSync("git", ["-C", work, "add", "."]);
@@ -453,7 +370,7 @@ test("remote risk classification reads changed paths and the base policy without
     "candidate",
   ]);
   const head = execFileSync("git", ["-C", work, "rev-parse", "HEAD"]).toString().trim();
-  const input = await gitHubRiskInputs(apiReader(client), MIRROR, base, head);
+  const input = await candidateRiskInputs(hostReader(access), MIRROR, base, head);
   const risk = await classifyPathsRisk({
     git: async () => {
       throw new Error("local Git must not run");
@@ -465,13 +382,11 @@ test("remote risk classification reads changed paths and the base policy without
   });
   expect(risk.tier).toBe("high");
   expect(risk.paths).toEqual([".paws/high-risk-paths", "src/app.ts"]);
-  expect(calls.some((path) => path.includes(`/git/trees/${base}`))).toBe(true);
-  expect(calls.some((path) => path.includes("/git/blobs/"))).toBe(true);
 });
 
 test("a GitHub outage while reading risk inputs is retried, not classified", async () => {
   const outcome = async (kind: "unavailable" | "invalid") =>
-    gitHubRiskInputs(
+    candidateRiskInputs(
       { changedPaths: async () => ({ ok: false, stderr: "HTTP 503", kind }) } as never,
       MIRROR,
       "a".repeat(40),
@@ -479,10 +394,10 @@ test("a GitHub outage while reading risk inputs is retried, not classified", asy
     ).catch((error: unknown) => error);
   expect(isTransient(await outcome("unavailable"))).toBe(true);
   expect(isTransient(await outcome("invalid"))).toBe(false);
-  const failedFill = await gitHubRiskInputs(
+  const failedFill = await candidateRiskInputs(
     {
       changedPaths: async () => ({ ok: true, paths: ["a.ts"] }),
-      listBlobs: async () => ({ ok: false, stderr: "not read from GitHub yet" }),
+      listBlobs: async () => ({ ok: false, stderr: "not read from the repository yet" }),
       fill: async () => ({ ok: false, stderr: "HTTP 403", kind: "unavailable" }),
     } as never,
     MIRROR,
@@ -493,7 +408,7 @@ test("a GitHub outage while reading risk inputs is retried, not classified", asy
 });
 
 test("production reader locates inspection checkouts by their stored item binding", async () => {
-  const { client, home, head } = fixture();
+  const { access, home, head } = fixture();
   const store = await tempStore();
   try {
     const id = "01M7DP1GAA120M2M902AX9Q32A";
@@ -511,12 +426,10 @@ test("production reader locates inspection checkouts by their stored item bindin
     await bindWorkItemRepository(store.db, id, bound);
     const checkout = join(home, "worktrees", itemPathId(item));
     const makeReader = () =>
-      createGitHubGitReader({
+      createRepositoryReader({
         locate: async (path) => {
-          const repository = await repositoryAtPath(store.db, home, path);
-          return repository
-            ? { ...repository, client, tokenProvider: { mode: "app", tokenFor: async () => "t" } }
-            : null;
+          const found = await repositoryAtPath(store.db, home, path);
+          return found ? { access, repository: `${found.owner}/${found.repo}` } : null;
         },
       });
     expect(await repositoryAtPath(store.db, home, checkout)).toEqual(bound);
@@ -536,9 +449,9 @@ test("production reader locates inspection checkouts by their stored item bindin
   }
 });
 
-test("the GitHub reader resolves commits that exist and no others", async () => {
-  const { head, client } = fixture();
-  const git = apiReader(client);
+test("the host reader resolves commits that exist and no others", async () => {
+  const { head, access } = fixture();
+  const git = hostReader(access);
   expect(await git.resolveCommit(MIRROR, head)).toEqual({ sha: head });
   expect(await git.resolveCommit(MIRROR, "f".repeat(40))).toEqual({
     sha: null,
@@ -556,8 +469,8 @@ test("the GitHub reader resolves commits that exist and no others", async () => 
 });
 
 test("with no local mirror, a decision keeps the commits Paws asked about", async () => {
-  const { head, client, home } = fixture();
-  useGitReader(apiReader(client));
+  const { head, access, home } = fixture();
+  useGitReader(hostReader(access));
   try {
     const judged = await decision({
       repo: MIRROR,
@@ -575,7 +488,7 @@ test("with no local mirror, a decision keeps the commits Paws asked about", asyn
 });
 
 test("with no local mirror, Closeout's run resolves base and head once, through GitHub", async () => {
-  const { work, client, home } = fixture();
+  const { work, access, home } = fixture();
   const git = (...args: string[]) =>
     execFileSync("git", ["-C", work, ...args], { stdio: "pipe" })
       .toString()
@@ -584,7 +497,7 @@ test("with no local mirror, Closeout's run resolves base and head once, through 
   writeFileSync(join(work, "src/app.ts"), "export const changed = 1;\n");
   git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qam", "change");
   const head = git("rev-parse", "HEAD");
-  useGitReader(apiReader(client));
+  useGitReader(hostReader(access));
   try {
     const judged = await run({
       repo: MIRROR,
@@ -602,7 +515,7 @@ test("with no local mirror, Closeout's run resolves base and head once, through 
 });
 
 test("a wiped Paws home gets the candidate's base and head back from the remote", async () => {
-  const { work, home, client, calls } = fixture();
+  const { work, home, access, calls } = fixture();
   const git = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
   const origin = join(work, "..", "origin.git");
   git("-C", origin, "config", "uploadpack.allowAnySHA1InWant", "true");
@@ -647,7 +560,7 @@ test("a wiped Paws home gets the candidate's base and head back from the remote"
   expect(git("--git-dir", path, "diff", "--name-only", base, head)).toBe("src/app.ts");
   await restore();
   expect(fetches).toHaveLength(1);
-  const reader = apiReader(client);
+  const reader = hostReader(access);
   const fallback = async (a: string, b: string) => {
     const view = await reader.compare(MIRROR, a, b);
     if (!view.ok) throw new Error(view.stderr);
@@ -660,7 +573,7 @@ test("a wiped Paws home gets the candidate's base and head back from the remote"
   const resolved = await mergeBaseOf(path, base, head, fallback);
   expect(resolved).toBe(fork);
   expect(fetches).toHaveLength(2);
-  expect(calls).toEqual([`/repos/acme/app/compare/${base}...${head}?per_page=1`]);
+  expect(calls).toEqual(["read acme/app"]);
   expect(git("-C", path, "diff", "--name-only", `${resolved}..${head}`)).toBe(
     git("-C", work, "diff", "--name-only", `${base}...${head}`),
   );
@@ -668,16 +581,18 @@ test("a wiped Paws home gets the candidate's base and head back from the remote"
   expect(sized).toEqual({ head, files: 1, lines: 2 });
 });
 
-async function missingHead(status: number) {
-  const { head, client, home } = fixture();
+async function missingHead(outage?: string) {
+  const { head, access, home } = fixture();
   const missing = "e".repeat(40);
-  const failing: GitHubClient = {
-    async request(input) {
-      if (input.path.endsWith(`/commits/${missing}`)) return { status, body: { message: "x" } };
-      return client.request(input);
+  const git = hostReader(access);
+  useGitReader({
+    ...git,
+    resolveCommit: (repo, rev) => {
+      if (outage && rev === missing)
+        access.answers.read = { state: "unavailable", message: outage };
+      return git.resolveCommit(repo, rev);
     },
-  };
-  useGitReader(apiReader(failing));
+  });
   try {
     return (
       await run({
@@ -696,21 +611,21 @@ async function missingHead(status: number) {
 }
 
 test("a head commit GitHub doesn't have is named with where Paws looked", async () => {
-  const message = await missingHead(404);
+  const message = await missingHead();
   expect(message).toContain("could not find the head commit eeeeeeeeeeee… in acme/app");
   expect(message).toContain("local git (no mirror), GitHub (not found)");
   expect(message).toContain("may not be pushed, or the branch was force-pushed");
 });
 
 test("a GitHub error while looking up the head asks for a retry", async () => {
-  const message = await missingHead(502);
-  expect(message).toContain("GitHub (error: 502)");
+  const message = await missingHead("GitHub answered with an error (502).");
+  expect(message).toContain("GitHub (error: unreachable)");
   expect(message).toContain(COMMIT_LOOKUP_UNREACHABLE);
 });
 
 test("with a local checkout, Closeout never asks GitHub for the commit", async () => {
-  const { work, head, client, calls, home } = fixture();
-  useGitReader(apiReader(client));
+  const { work, head, access, calls, home } = fixture();
+  useGitReader(hostReader(access));
   try {
     await decision({
       repo: work,
@@ -719,7 +634,7 @@ test("with a local checkout, Closeout never asks GitHub for the commit", async (
       gate: "beforePR",
       evidenceDir: join(home, "evidence"),
     });
-    expect(calls.filter((path) => path.includes("/commits/"))).toEqual([]);
+    expect(calls).toEqual([]);
   } finally {
     useGitReader(null);
   }
