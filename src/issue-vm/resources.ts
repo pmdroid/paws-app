@@ -120,11 +120,7 @@ export function issueVmAwakeRate(
   providers: readonly VmProviderCatalogue[] = vmProviders(),
 ) {
   const provider = providers.find(({ id }) => id === interval.provider);
-  if (
-    interval.hourlyUsd === null &&
-    provider?.allocationLedger &&
-    provider.catalogue.billedWhile === "exists"
-  )
+  if (provider?.allocationLedger && provider.catalogue.billedWhile === "exists")
     return "allocation";
   const price = interval.hourlyUsd ?? issueVmHourlyUsd(interval, providers);
   return price !== null && Number.isFinite(price) && price >= 0 ? price : null;
