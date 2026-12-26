@@ -5,9 +5,9 @@ import {
   dismissForm,
   findingGroupsRequest,
   findingPlace,
-  findingsColumns,
+  findingsList,
   findingsFacts,
-  findingsRow,
+  type FindingsRow,
   groupingRun,
   plain,
   renderFindingGroups,
@@ -34,7 +34,11 @@ import { findingSettingsRequest, renderGrouping } from "./finding-settings";
 import { esc } from "./format";
 import { routeHref } from "./route";
 import { renderMarkup, themedMarkup } from "./theme";
-import { filterChip, keyboardFooter, toolbar } from "./ui/design-markup";
+import { filterChip } from "./ui/design-markup";
+import { ChevronDown, Plus, Search, ArrowRight } from "lucide-react";
+import { icon, actionStyle, heading, workToolbar } from "./work-pages";
+import { NEW_WORK_PANEL } from "./work-panel";
+import type { createNewWork } from "./new-work";
 
 export type FindingsView = {
   data: FindingsResponse | null;
@@ -48,6 +52,8 @@ export type FindingsView = {
   message: string;
   local: boolean;
   now?: number;
+  query?: string;
+  canCreate?: boolean;
 } & Partial<FindingsPosition>;
 
 const STATUS_LABEL: Record<FindingStatus, string> = {
@@ -63,21 +69,62 @@ const WHY_LABEL: Record<FindingView["why"], string> = {
   "meets failOn": "Meets the review's fail-on level",
 };
 
-const FINDINGS_KEYS = [
-  ["j/k", "move"],
-  ["enter", "open"],
-  ["f", "filter"],
-  ["?", "all shortcuts"],
-] as const;
-
+function visibleFindings(view: FindingsView) {
+  const query = view.query?.trim().toLowerCase();
+  return (view.data?.findings ?? []).filter(
+    (f) =>
+      !query ||
+      [
+        f.text,
+        f.bugClass,
+        f.path,
+        f.repository,
+        f.review,
+        ...f.items.map((item) => item.id + " " + item.title),
+      ]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
+  );
+}
+function selectedWork(view: FindingsView) {
+  if (view.mode === "groups") {
+    const list = view.groups?.groups ?? [];
+    const group = list.find((g) => "group-" + g.id === view.open) ?? list[0];
+    if (group)
+      return {
+        title: group.title,
+        repository: group.repository,
+        brief: [group.summary, ...group.findings.map((f) => findingPlace(f) + " · " + f.text)].join(
+          "\n\n",
+        ),
+      };
+    return;
+  }
+  const list = visibleFindings(view);
+  const finding = list.find((f) => "finding-" + f.id === view.open) ?? list[0];
+  if (finding)
+    return {
+      title: finding.text.slice(0, 180),
+      repository: finding.repository,
+      brief: findingPlace(finding) + "\n" + finding.text,
+    };
+}
 export function renderFindings(view: FindingsView): string {
   const groups = view.mode === "groups";
-  const bars = `${toolbar("Findings", modeTabs(view), renderGrouping(view.groups, view.local, view.busy, view.groupingTime))}${groups ? groupsBar(view) : filterBar(view)}`;
+  const create = view.local
+    ? `<button ${actionStyle()} data-panel-open="${NEW_WORK_PANEL}" data-finding-work type="button"${selectedWork(view) && !view.busy ? "" : " disabled"}${view.canCreate ? "" : " hidden"}>${icon(Plus)}New work</button>`
+    : "";
+  const header = heading(
+    "Findings",
+    "Review issues flagged by Closeout and decide what to fix next.",
+    create,
+  );
   const body = groups ? groupsBody(view) : findingsBody(view);
-  const keys = keyboardFooter({
-    shortcuts: groups ? FINDINGS_KEYS.filter(([key]) => key !== "f") : FINDINGS_KEYS,
-  });
-  return `<div class="findings-list">${bars}<div class="findings-body">${body}</div>${keys}</div>`;
+  const schedule = renderGrouping(view.groups, view.local, view.busy, view.groupingTime);
+  return plain(
+    `<div class="wp-view">${header}${workToolbar(modeTabs(view), groups ? groupsBar(view) : filterBar(view))}${message(view)}${body}<div class="line wp-schedule">${controls(schedule)}</div></div>`,
+  );
 }
 
 function severityTotal(data: FindingsResponse): number {
@@ -90,7 +137,11 @@ function tab(attributes: string, label: string, count: number | undefined, activ
 }
 
 function modeTabs(view: FindingsView): string {
-  const findings = view.data ? severityTotal(view.data) : undefined;
+  const findings = view.query
+    ? visibleFindings(view).length
+    : view.data
+      ? severityTotal(view.data)
+      : undefined;
   return plain(
     tab('data-findings-mode="findings"', "Findings", findings, view.mode !== "groups") +
       tab(
@@ -114,7 +165,7 @@ function groupsBar(view: FindingsView): string {
         )
       : "";
   return plain(
-    `<div class="ds-toolbar findings-bar"><p class="findings-tally" role="status">${view.groups ? esc(groupingRun(view.groups)) : ""}</p>${message(view)}${run}</div>`,
+    `<div class="line wp-filter"><p class="findings-tally" role="status">${view.groups ? esc(groupingRun(view.groups)) : ""}</p>${run}</div>`,
   );
 }
 
@@ -141,15 +192,15 @@ function filterBar(view: FindingsView): string {
   const repositories = withSelected(data?.repositories ?? [], filter.repository);
   const reviews = withSelected(data?.reviews ?? [], filter.review);
   const status = filter.status === "all" ? "Any status" : STATUS_LABEL[filter.status];
-  return plain(`<div class="ds-toolbar findings-bar" role="search" aria-label="Filter findings">
-    <div class="ds-tabs" role="group" aria-label="Findings per severity">${severities}</div>
-    <div class="findings-chips">
+  return plain(`<div class="line wp-filter" role="search" aria-label="Filter findings">
       ${chip("status", "Status", status, filter.status !== DEFAULT_FINDING_FILTER.status)}
       ${options("status", filter.status, [
         ...FINDING_STATUSES.map((value) => [value, STATUS_LABEL[value]] as const),
         ["all", "Any status"],
       ])}
-      ${chip("repository", "Repository", filter.repository || "Repository", filter.repository !== "")}
+      <button class="line wp-priority" type="button" popovertarget="findings-severity">${filter.severity || "All priorities"}${icon(ChevronDown)}</button>
+      <div class="findings-picker" id="findings-severity" popover>${severities}</div>
+      ${chip("repository", "Repository", filter.repository || "All repositories", filter.repository !== "")}
       ${options("repository", filter.repository, names("Any repository", repositories))}
       ${chip("review", "Review", filter.review || "Review", filter.review !== "")}
       ${options("review", filter.review, names("Any review", reviews))}
@@ -157,8 +208,7 @@ function filterBar(view: FindingsView): string {
       <div class="findings-picker" id="findings-path" popover>
         <form data-findings-path="">${controls(`<input name="path" type="search" value="${esc(filter.path)}" aria-label="Path starts with" placeholder="src/" autocomplete="off" spellcheck="false" /><button class="btn" type="submit">Apply</button>`)}</form>
       </div>
-    </div>
-    ${message(view)}
+    <label class="line il-search">${icon(Search)}<input type="search" id="wp-search" aria-label="Finding, issue or path" placeholder="Finding, issue or path" value="${esc(view.query ?? "")}"></label>
   </div>`);
 }
 
@@ -212,14 +262,19 @@ function findingsBody(view: FindingsView): string {
   const error = view.error ? failure(view.error) : "";
   if (!data.findings.length)
     return error + plain(`<p class="findings-empty" role="status">${emptyLine(filter)}</p>`);
-  const at = { open: view.open ?? null, selected: view.selected ?? null };
+  const matches = visibleFindings(view);
+  if (!matches.length) return error + '<p class="wp-empty">No matching findings.</p>';
   const now = view.now ?? Date.now();
-  const rows = data.findings.map((finding) => row(finding, view, at, now)).join("");
+  const rows = matches.map((finding) => row(finding, view, now));
   const cut =
     data.total > data.findings.length
       ? ` Showing the ${data.findings.length} seen last of ${data.total}. Narrow the filters to see the rest.`
       : "";
-  return `${error}<div role="table" aria-label="Findings">${findingsColumns(["Sev", "Location", "Finding", "Repository", "Issues", "Age"])}${rows}</div>${plain(`<p class="findings-note">Findings that did not block a merge: in code the change did not touch, or below the review’s fail-on level. Each is listed once.${cut}</p>`)}`;
+  return (
+    error +
+    findingsList(rows, view.open ?? null, false) +
+    (cut ? `<p class="findings-note">${cut}</p>` : "")
+  );
 }
 
 function emptyLine(filter: FindingFilter): string {
@@ -230,28 +285,25 @@ function emptyLine(filter: FindingFilter): string {
   return "No open findings. They appear when Closeout accepts a change whose review found something minor or pre-existing.";
 }
 
-function row(finding: FindingView, view: FindingsView, at: FindingsPosition, now: number): string {
-  return findingsRow(
-    {
-      key: `finding-${finding.id}`,
-      attributes: ` data-finding="${finding.id}" data-finding-status="${finding.status}"`,
-      severity: finding.severity,
-      title: findingPlace(finding),
-      mono: true,
-      text: finding.text,
-      outcome:
-        finding.status === "open"
-          ? ""
-          : finding.filedIssue
-            ? `Filed as ${finding.filedIssue}`
-            : STATUS_LABEL[finding.status],
-      repository: finding.repository,
-      count: finding.itemCount,
-      age: compactAge(Date.parse(finding.firstSeenAt), now),
-      detail: () => detail(finding, view),
-    },
-    at,
-  );
+function row(finding: FindingView, view: FindingsView, now: number): FindingsRow {
+  return {
+    key: `finding-${finding.id}`,
+    attributes: ` data-finding="${finding.id}" data-finding-status="${finding.status}"`,
+    severity: finding.severity,
+    title: finding.bugClass || finding.text.split("\n")[0] || findingPlace(finding),
+    location: findingPlace(finding),
+    outcome:
+      finding.status === "open"
+        ? ""
+        : finding.filedIssue
+          ? `Filed as ${finding.filedIssue}`
+          : STATUS_LABEL[finding.status],
+    repository: finding.repository,
+    reference:
+      (finding.items[0]?.id ?? "—") + (finding.itemCount > 1 ? " +" + (finding.itemCount - 1) : ""),
+    age: compactAge(Date.parse(finding.lastSeenAt), now),
+    detail: () => detail(finding, view),
+  };
 }
 
 function detail(finding: FindingView, view: FindingsView): string {
@@ -259,20 +311,22 @@ function detail(finding: FindingView, view: FindingsView): string {
   const items = [
     ...finding.items.map(
       (item) =>
-        `<a href="${routeHref({ view: "issues", id: item.id })}"><span class="findings-mono">${esc(item.id)}</span> ${esc(item.title)}</a>`,
+        `<a class="line wp-link" href="${routeHref({ view: "issues", id: item.id })}"><code>${esc(item.id)}</code> ${esc(item.title)}${icon(ArrowRight)}</a>`,
     ),
     ...(hidden > 0 ? [`${hidden} more you cannot open`] : []),
   ];
   const facts: [string, string][] = [
+    ["Review", esc(finding.review)],
     ["Why listed", WHY_LABEL[finding.why]],
-    ["Review", `<span class="findings-mono">${esc(finding.review)}</span>`],
-    ["Issues", items.map((item) => `<span>${item}</span>`).join("")],
-    ["First seen", `${utcDate(finding.firstSeenAt)} UTC`],
-    ["Last seen", `${utcDate(finding.lastSeenAt)} UTC`],
+
+    [
+      "Last seen",
+      `<span title="First seen ${utcDate(finding.firstSeenAt)} UTC · Last seen ${utcDate(finding.lastSeenAt)} UTC">${compactAge(Date.parse(finding.lastSeenAt), view.now ?? Date.now())} ago</span>`,
+    ],
   ];
   const status = statusLine(finding);
   if (status) facts.push(["Status", status]);
-  return `<p class="findings-full">${esc(finding.text)}</p>${findingsFacts(facts)}${view.local ? actions(finding, view.busy) : ""}`;
+  return `${finding.bugClass ? `<p>${esc(finding.text)}</p>` : finding.text.includes("\n") ? `<p>${esc(finding.text.slice(finding.text.indexOf("\n") + 1))}</p>` : ""}${findingsFacts(facts)}${items.join("")}${view.local ? actions(finding, view.busy) : ""}`;
 }
 
 function statusLine(finding: FindingView): string {
@@ -294,12 +348,7 @@ function actions(finding: FindingView, busy: boolean): string {
       ? controls(
           `<button class="btn" type="button" data-findings-action="reopen" data-finding-id="${finding.id}"${busy ? " disabled" : ""}>Reopen</button>`,
         )
-      : dismissForm(
-          `data-finding-dismiss="${finding.id}"`,
-          "Why dismiss it?",
-          "Dismiss finding",
-          busy,
-        );
+      : `<details class="wp-dismiss"><summary ${actionStyle("outline")}>Dismiss finding</summary>${dismissForm(`data-finding-dismiss="${finding.id}"`, "Why dismiss it?", "Confirm dismissal", busy)}</details>`;
   return `<div class="findings-actions">${body}</div>`;
 }
 
@@ -335,7 +384,9 @@ export async function findingsRequest(
   return body as FindingsResponse | { finding: FindingView };
 }
 
-export function createFindings(): {
+export function createFindings(
+  newWork?: Pick<ReturnType<typeof createNewWork>, "reuse" | "saved">,
+): {
   mount(root: HTMLElement, engine: string | null, source: string | undefined): void;
   key(key: string): boolean;
 } {
@@ -353,6 +404,7 @@ export function createFindings(): {
   };
   const paint = () => {
     if (!root) return;
+    view.canCreate = !!newWork?.saved;
     renderMarkup(root, createElement(Fragment, null, themedMarkup(renderFindings(view))));
     const grouping = root.querySelector<HTMLInputElement>('[name="finding-grouping"]');
     if (grouping) grouping.checked = view.groups?.enabled === true;
@@ -364,7 +416,7 @@ export function createFindings(): {
     root?.querySelector<HTMLElement>(`[popovertarget="${picker.id}"]`)?.focus();
   };
   const openRow = (key: string) => {
-    view.open = view.open === key ? null : key;
+    view.open = key;
     view.selected = key;
     paint();
   };
@@ -473,6 +525,12 @@ export function createFindings(): {
   };
   const click = (event: Event) => {
     const target = event.target as Element;
+    if (target.closest("[data-finding-work]")) {
+      const selected = selectedWork(view);
+      if (selected && view.local)
+        newWork?.reuse({ ...selected, mode: "code", acceptanceCriteria: "" });
+      return;
+    }
     const mode = target.closest<HTMLButtonElement>("[data-findings-mode]");
     if (mode) {
       view.mode = mode.dataset.findingsMode as "findings" | "groups";
@@ -484,6 +542,7 @@ export function createFindings(): {
     if (finding) {
       event.preventDefault();
       view.mode = "findings";
+      view.query = "";
       view.open = `finding-${finding.dataset.groupFinding}`;
       view.selected = view.open;
       void filterTo({ ...DEFAULT_FINDING_FILTER, status: "all" }).then(() =>
@@ -512,6 +571,7 @@ export function createFindings(): {
     }
     const severity = target.closest<HTMLButtonElement>("[data-findings-severity]");
     if (severity) {
+      closePicker();
       const value = severity.dataset.findingsSeverity as FindingFilter["severity"];
       void filterTo({ ...view.filter, severity: view.filter.severity === value ? "" : value });
       return;
@@ -524,6 +584,12 @@ export function createFindings(): {
     }
     if (button.dataset.findingsAction === "reopen")
       void act({ id: Number(button.dataset.findingId), action: "reopen" });
+  };
+  const input = (event: Event) => {
+    const field = event.target as HTMLInputElement;
+    if (field.id !== "wp-search") return;
+    view.query = field.value;
+    paint();
   };
   const change = (event: Event) => {
     const target = event.target as HTMLElement;
@@ -595,10 +661,10 @@ export function createFindings(): {
     const at = openers.findIndex((opener) => opener.dataset.findingsOpen === view.selected);
     const next = openers[at < 0 ? 0 : Math.min(openers.length - 1, Math.max(0, at + step))];
     if (!next) return false;
-    view.selected = next.dataset.findingsOpen!;
-    paint();
-    next.focus({ preventScroll: true });
-    next.scrollIntoView({ block: "nearest" });
+    openRow(next.dataset.findingsOpen!);
+    const active = root?.querySelector<HTMLElement>("[data-findings-open][aria-pressed=true]");
+    active?.focus({ preventScroll: true });
+    active?.scrollIntoView({ block: "nearest" });
     return true;
   };
   return {
@@ -620,12 +686,14 @@ export function createFindings(): {
       if (root === next && engine === nextEngine) return;
       root?.removeEventListener("click", click);
       root?.removeEventListener("change", change);
+      root?.removeEventListener("input", input);
       root?.removeEventListener("submit", submit);
       root?.removeEventListener("toggle", toggle, true);
       root = next;
       engine = nextEngine;
       root.addEventListener("click", click);
       root.addEventListener("change", change);
+      root.addEventListener("input", input);
       root.addEventListener("submit", submit);
       root.addEventListener("toggle", toggle, true);
       groupsGeneration++;

@@ -2,7 +2,8 @@ import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
-import { saveBar, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
+import { BookOpen, Check, ChevronDown, History, LockKeyhole, Undo2 } from "lucide-react";
+import { actionStyle, heading, icon, workToolbar } from "./work-pages";
 
 type Kind = "user" | "project" | "repository";
 type Summary = { kind: Kind; id: string; name: string; size: number; limit: number };
@@ -35,7 +36,7 @@ type NotebookView = {
   tab: Kind;
   list: Summary[] | null;
   notebooks: Record<string, Notebook>;
-  open: string[];
+  selected: Partial<Record<Kind, string>>;
   allChanges: string[];
   drafts: Record<string, Draft>;
   errors: Record<string, string>;
@@ -75,7 +76,7 @@ const TABS: { kind: Kind; label: string; hint: string; none: string }[] = [
 
 const VERBS = { add: "added", patch: "changed", remove: "removed" } as const;
 
-const count = (value: number) => value.toLocaleString("en-US");
+const countLabel = (value: number) => value.toLocaleString("en-US");
 const text = (value: string) => esc(value).replaceAll("\n", "<br>");
 const keyOf = ({ kind, id }: { kind: Kind; id: string }) => `${kind}:${id}`;
 const joined = (notes: readonly string[]) => notes.join("\n\n");
@@ -101,7 +102,7 @@ export function notebookError(reason: string): string {
   const plain = reason.replace(/^operation \d+: /, "");
   const long = /^content is (\d+) characters, over the (\d+) limit$/.exec(plain);
   if (long)
-    return `One note is ${count(Number(long[1]))} characters. Keep each note to ${count(Number(long[2]))}, or split it with a blank line.`;
+    return `One note is ${countLabel(Number(long[1]))} characters. Keep each note to ${countLabel(Number(long[2]))}, or split it with a blank line.`;
   if (plain === "old_text matches no entry") return NOTEBOOK_CHANGED;
   if (/^old_text matches \d+ entries$/.test(plain))
     return "Two notes hold the same text. Change or remove the longer one first.";
@@ -176,7 +177,7 @@ const draftSize = (draft: Draft) =>
 
 function characters(size: number, limit: number): string {
   const over = size - limit;
-  return `${count(size)} of ${count(limit)} characters${over > 0 ? `. Remove ${count(over)} to save.` : ""}`;
+  return `${countLabel(size)} of ${countLabel(limit)} characters${over > 0 ? `. Remove ${countLabel(over)} to save.` : ""}`;
 }
 
 function alert(message: string | undefined): string {
@@ -185,17 +186,16 @@ function alert(message: string | undefined): string {
 
 function renderChange(view: NotebookView, key: string, change: Change): string {
   const who = change.actor ?? (change.item ? "An agent" : "Someone");
-  const item = change.item ? ` for <span class="mono">${esc(change.item)}</span>` : "";
-  const body = (label: string, value: string) => `<p class="ds-hint">${label}${text(value)}</p>`;
+  const item = change.item ? ` for <code>${esc(change.item)}</code>` : "";
+  const body = (label: string, value: string) => `<p>${label}${text(value)}</p>`;
   const detail =
     change.action === "patch"
-      ? `${body("Now: ", change.after ?? "")}${body("Before: ", change.before ?? "")}`
+      ? body("Now: ", change.after ?? "") + body("Before: ", change.before ?? "")
       : body("", change.after ?? change.before ?? "");
-  const blocked = view.busy || view.drafts[key] ? "disabled" : "";
   const undo = change.undoable
-    ? `<button class="btn compact" data-variant="ghost" type="button" data-notebook-undo="${esc(change.id)}" data-notebook-key="${esc(key)}" ${blocked}>Undo</button>`
+    ? `<button class="line" type="button" data-notebook-undo="${esc(change.id)}" data-notebook-key="${esc(key)}" ${view.busy || view.drafts[key] ? "disabled" : ""}>${icon(Undo2)}Undo</button>`
     : "";
-  return `<li><div><p>${esc(who)} ${VERBS[change.action]} a note${item}</p>${detail}${alert(view.errors[`undo:${change.id}`])}</div><time datetime="${new Date(change.at).toISOString()}">${esc(when(change.at))}</time>${undo}</li>`;
+  return `<li class="wp-revision"><div class="line"><b>${esc(who)} ${VERBS[change.action]} a note${item}</b><time datetime="${new Date(change.at).toISOString()}">${esc(when(change.at))}</time>${undo}</div>${detail}${alert(view.errors[`undo:${change.id}`])}</li>`;
 }
 
 function renderNotebook(view: NotebookView, summary: Summary): string {
@@ -203,88 +203,92 @@ function renderNotebook(view: NotebookView, summary: Summary): string {
   const notebook = view.notebooks[key];
   if (!notebook)
     return view.errors[key]
-      ? `${alert(view.errors[key])}<button class="btn compact" type="button" data-notebook-retry="${esc(key)}">Try again</button>`
-      : '<p class="ds-hint" role="status">Loading notes…</p>';
+      ? `${alert(view.errors[key])}<button ${actionStyle("outline")} type="button" data-notebook-retry="${esc(key)}">Try again</button>`
+      : '<p role="status">Loading notes…</p>';
   const { hint } = TABS.find((tab) => tab.kind === summary.kind)!;
   const draft = view.drafts[key];
-  const id = `notes-${key}`;
+  const id = esc(`notes-${key}`);
   const value = draft?.text ?? joined(notebook.entries.map((entry) => entry.body));
-  const notes = `<textarea id="${esc(id)}" data-notebook-notes="${esc(key)}" placeholder="${summary.kind === "user" ? NOTEBOOK_OWN_EMPTY : NOTEBOOK_EMPTY}" aria-describedby="${esc(id)}-hint ${esc(id)}-size" ${view.busy ? "readonly" : ""}>${esc(value)}</textarea><p class="ds-hint" id="${esc(id)}-size">${characters(draft ? draftSize(draft) : notebook.size, notebook.limit)}</p>`;
+  const count = notesIn(value, notebook.entries).length;
+  const notes = `<section class="wp-editor"><h2 class="line">${icon(BookOpen)}${esc(summary.name)}<small id="${id}-count">${count} ${count === 1 ? "note" : "notes"}</small></h2>
+   <p id="${id}-hint">${hint}</p><textarea aria-label="Notes" id="${id}" data-notebook-notes="${esc(key)}" placeholder="${summary.kind === "user" ? NOTEBOOK_OWN_EMPTY : NOTEBOOK_EMPTY}" aria-describedby="${id}-hint ${id}-size" ${view.busy ? "readonly" : ""}>${esc(value)}</textarea>
+   <div class="line wp-foot"><small id="${id}-size">${characters(draft ? draftSize(draft) : notebook.size, notebook.limit)}</small><small>${draft ? "Unsaved changes" : "All changes saved"}</small></div></section>`;
   const changes = notebook.changes.toSorted((a, b) => b.at - a.at || (a.id < b.id ? 1 : -1));
   const shown = view.allChanges.includes(key) ? changes : changes.slice(0, CHANGES_SHOWN);
   const more =
     shown.length < changes.length
-      ? `<button class="btn compact" data-variant="ghost" type="button" data-notebook-changes="${esc(key)}">Show all ${changes.length} changes</button>`
+      ? `<button ${actionStyle("ghost")} type="button" data-notebook-changes="${esc(key)}">Show all ${changes.length} changes</button>`
       : "";
   const history =
     changes.length === 0
-      ? '<p class="ds-hint">No changes yet.</p>'
-      : `<ol class="notebook-changes" role="list" aria-label="Recent changes">${shown.map((change) => renderChange(view, key, change)).join("")}</ol>${more}`;
-  const undoHint = draft
-    ? "Save or discard your edit before you undo a change."
-    : "Undo restores the previous version.";
-  return `${settingsRow({ label: "Notes", controlId: id, hint }, notes)}${settingsRow({ label: "Recent changes", hint: undoHint }, history)}`;
+      ? '<p role="status">No changes yet.</p>'
+      : `<ol role="list" aria-label="Recent changes">${shown.map((change) => renderChange(view, key, change)).join("")}</ol>${more}`;
+  return `<div class="wp-split">${notes}<div class="wp-rail"><h2 class="line">${icon(History)}Recent changes</h2>${history}</div></div>`;
 }
 
-function renderTabs(view: NotebookView, list: Summary[]): string {
-  const tabs = TABS.map(({ kind, label }) => {
-    const total = kind === "user" ? 0 : list.filter((notebook) => notebook.kind === kind).length;
-    return `<button class="ds-tab" type="button" data-notebook-tab="${kind}" aria-pressed="${view.tab === kind}">${label}${total ? ` <span class="ds-count">${total}</span>` : ""}</button>`;
-  }).join("");
-  return `<div data-design-primitive=""><div class="ds-tabs" role="group" aria-label="Notebooks">${tabs}</div></div>`;
+function currentNotebook(view: NotebookView) {
+  const books = view.list?.filter((book) => book.kind === view.tab) ?? [];
+  return books.find((book) => keyOf(book) === view.selected[view.tab]) ?? books[0];
 }
 
 function renderNotebooks(view: NotebookView): string {
-  if (!view.list)
-    return view.errors.list
-      ? `<div>${alert(view.errors.list)}<button class="btn compact" type="button" data-notebook-retry="list">Try again</button></div>`
-      : '<p class="ds-hint" role="status">Loading notebooks…</p>';
-  const listed = view.list.filter((notebook) => notebook.kind === view.tab);
-  const tab = TABS.find(({ kind }) => kind === view.tab)!;
-  const body =
-    view.tab === "user"
-      ? `${settingsSection("Your notebook")}${listed.map((notebook) => renderNotebook(view, notebook)).join("")}`
-      : `${settingsSection(tab.label)}${
-          listed
-            .map((notebook) => {
-              const key = keyOf(notebook);
-              return settingsFold(
-                {
-                  id: `notebook-${key}`,
-                  open: view.open.includes(key),
-                  label: notebook.name,
-                  value: characters(notebook.size, notebook.limit),
-                },
-                renderNotebook(view, notebook),
-              );
-            })
-            .join("") || `<p class="ds-hint notebook-none">${tab.none}</p>`
-        }`;
-  return `<form class="notebook" id="notebooks-form">${renderTabs(view, view.list)}${body}</form>`;
-}
-
-function renderBar(view: NotebookView): string {
-  if (!view.list) return "";
+  const list = view.list;
   const pending = Object.keys(view.drafts).map((key) => {
-    const summary = view.list?.find((notebook) => keyOf(notebook) === key);
-    return summary?.kind === "user" ? "your notebook" : (summary?.name ?? "another notebook");
+    const item = list?.find((b) => keyOf(b) === key);
+    return item?.kind === "user" ? "your notebook" : (item?.name ?? "another notebook");
   });
-  const status = view.busy
-    ? view.busy
-    : pending.length
-      ? `Unsaved changes in ${new Intl.ListFormat("en-US").format(pending)}`
-      : view.notice;
-  const disabled = view.busy ? " disabled" : "";
-  return saveBar(
-    `<button class="btn primary" type="submit" form="notebooks-form" aria-keyshortcuts="Meta+S Control+S"${disabled}>Save</button><button class="btn" data-variant="ghost" type="reset" form="notebooks-form" aria-keyshortcuts="Escape"${disabled}>Discard changes</button><div class="notebook-status">${view.errors.save ? alert(view.errors.save) : `<p role="status">${esc(status ?? "")}</p>`}</div><span class="notebook-keys" aria-hidden="true"><kbd class="ds-key">⌘S</kbd>Save<kbd class="ds-key">esc</kbd>Discard</span>`,
+  const disabled = view.busy || !pending.length ? "disabled" : "";
+  const discard = pending.length
+    ? `<button ${actionStyle("ghost")} type="reset" ${disabled}>Discard changes</button>`
+    : "";
+  const save = `<button ${actionStyle()} type="submit" aria-keyshortcuts="Meta+S Control+S" ${disabled}>${icon(Check)}Save changes</button>`;
+  const header = heading(
+    "Notebooks",
+    "Keep personal notes and share context with agents across runs.",
+    discard + save,
   );
+  const tabs = TABS.map((tab) => {
+    const total = tab.kind === "user" ? 0 : list?.filter((book) => book.kind === tab.kind).length;
+    return `<button type="button" data-notebook-tab="${tab.kind}" aria-pressed="${tab.kind === view.tab}">${tab.label}${total ? ` <span>${total}</span>` : ""}</button>`;
+  }).join("");
+  const own = view.tab === "user";
+  const book = currentNotebook(view);
+  const options = (list ?? []).filter((b) => b.kind === view.tab);
+  const picker =
+    options.length > 1
+      ? `<label class="line wp-picker"><select aria-label="Notebook" data-notebook-select>${options.map((b) => `<option value="${esc(keyOf(b))}">${esc(b.name)}</option>`).join("")}</select>${icon(ChevronDown)}</label>`
+      : "";
+  const tools = workToolbar(
+    tabs,
+    picker +
+      `<small class="line">${own ? icon(LockKeyhole) + "Only you" : icon(BookOpen) + "Shared with agents"}</small>`,
+  );
+  const status =
+    view.busy ??
+    (pending.length
+      ? "Unsaved changes in " + new Intl.ListFormat("en-US").format(pending)
+      : view.notice);
+  const notice = view.errors.save
+    ? alert(view.errors.save)
+    : status
+      ? `<small role="status">${esc(status)}</small>`
+      : "";
+  const content = !list
+    ? view.errors.list
+      ? alert(view.errors.list) +
+        `<button type="button" data-notebook-retry="list">Try again</button>`
+      : "Loading notebooks…"
+    : book
+      ? renderNotebook(view, book)
+      : `<p class="wp-empty">${TABS.find((t) => t.kind === view.tab)!.none}</p>`;
+  return `<div data-design-primitive=""><form class="wp-view" id="notebooks-form">${header}${tools}${notice}${content}</form></div>`;
 }
 
 const blank = (): NotebookView => ({
   tab: "user",
   list: null,
   notebooks: {},
-  open: [],
+  selected: {},
   allChanges: [],
   drafts: {},
   errors: {},
@@ -303,15 +307,12 @@ export function createNotebooks(): {
   let root: HTMLElement | null = null;
   let engine: string | null = null;
   let view = blank();
-  const bar = () => document.querySelector("#page-chrome");
-  const paintBar = () => {
-    const chrome = bar();
-    if (root && chrome) renderMarkup(chrome, renderBar(view));
-  };
   const paint = (preserveEdits = true) => {
     if (!root) return;
     renderMarkup(root, renderNotebooks(view), { preserveEdits });
-    paintBar();
+    const picker = root.querySelector<HTMLSelectElement>("[data-notebook-select]");
+    const selected = currentNotebook(view);
+    if (picker && selected) picker.value = keyOf(selected);
   };
   const receive = (notebook: Notebook) => {
     const key = keyOf(notebook);
@@ -373,17 +374,15 @@ export function createNotebooks(): {
     const data = (await request("list", "/api/notebooks")) as { notebooks: Summary[] } | null;
     if (data) view.list = data.notebooks.toSorted((a, b) => a.name.localeCompare(b.name));
     paint();
-    const wanted = (view.list ?? [])
-      .filter((notebook) => notebook.kind === "user" || view.open.includes(keyOf(notebook)))
-      .map(keyOf);
-    await Promise.all(wanted.map(load));
+    const book = currentNotebook(view);
+    if (book) await load(keyOf(book));
   };
   const save = async () => {
     if (view.busy) return;
     view.errors = without(view.errors, "save");
     const drafts = Object.entries(view.drafts);
     view.notice = drafts.length ? "Saved" : "No unsaved changes";
-    if (drafts.length === 0) return paintBar();
+    if (drafts.length === 0) return paint();
     view.busy = "Saving…";
     paint();
     for (const [key, draft] of drafts) {
@@ -420,7 +419,9 @@ export function createNotebooks(): {
     const data = button.dataset;
     if (data.notebookTab) {
       view.tab = data.notebookTab as Kind;
-      paint();
+      const book = currentNotebook(view);
+      paint(false);
+      if (book && !view.notebooks[keyOf(book)]) void load(keyOf(book));
       root.querySelector<HTMLElement>(`[data-notebook-tab="${view.tab}"]`)?.focus();
     } else if (data.notebookRetry === "list") void loadAll();
     else if (data.notebookRetry) void load(data.notebookRetry);
@@ -430,13 +431,13 @@ export function createNotebooks(): {
     } else if (data.notebookUndo && data.notebookKey && !view.busy)
       void undo(data.notebookKey, data.notebookUndo);
   };
-  const toggle = (event: Event) => {
-    const details = event.target as HTMLDetailsElement;
-    if (!details.id.startsWith("notebook-")) return;
-    const key = details.id.slice("notebook-".length);
-    if (details.open === view.open.includes(key)) return;
-    view.open = details.open ? [...view.open, key] : view.open.filter((open) => open !== key);
-    if (details.open && !view.notebooks[key]) void load(key);
+  const change = (event: Event) => {
+    const field = event.target as HTMLSelectElement;
+    if (!field.matches("[data-notebook-select]")) return;
+    const key = field.value;
+    view.selected[view.tab] = key;
+    paint(false);
+    if (!view.notebooks[key]) void load(key);
   };
   const input = (event: Event) => {
     const field = event.target as HTMLTextAreaElement;
@@ -453,6 +454,9 @@ export function createNotebooks(): {
       view.errors = without(view.errors, "save");
       paint();
     } else {
+      const count = field.ownerDocument.getElementById(`${field.id}-count`);
+      const length = notesIn(field.value, notebook.entries).length;
+      if (count) count.textContent = length + (length === 1 ? " note" : " notes");
       const size = field.ownerDocument.getElementById(`${field.id}-size`);
       if (size) size.textContent = characters(draftSize(draft), notebook.limit);
     }
@@ -486,27 +490,23 @@ export function createNotebooks(): {
     } else if (!command && event.key === "Escape" && Object.keys(view.drafts).length > 0)
       reset(event);
   };
-  const listeners = { click, input, submit, reset } as const;
+  const listeners = { click, input, submit, reset, change } as const;
   return {
     mount(next, nextEngine) {
       if (root === next && engine === nextEngine) return;
       if (root) {
         for (const [name, listener] of Object.entries(listeners))
           root.removeEventListener(name, listener);
-        root.removeEventListener("toggle", toggle, true);
+
         document.removeEventListener("keydown", shortcut);
       }
       if (engine !== nextEngine) view = blank();
       root = next;
       engine = nextEngine;
-      if (!root) {
-        const chrome = bar();
-        if (chrome?.querySelector('[form="notebooks-form"]')) renderMarkup(chrome, "");
-        return;
-      }
+      if (!root) return;
       for (const [name, listener] of Object.entries(listeners))
         root.addEventListener(name, listener);
-      root.addEventListener("toggle", toggle, true);
+
       document.addEventListener("keydown", shortcut);
       if (!engine) view.errors = { list: "Connect to your Paws dashboard to read notebooks." };
       paint();

@@ -101,7 +101,7 @@ test("saving calls the PUT route with both values and shows the saved state", as
   expect(put.init.method).toBe("PUT");
   expect((put.init.headers as Record<string, string>)["x-paws-csrf"]).toBe("token-1");
   expect(JSON.parse(String(put.init.body))).toEqual({ turns: 20, spendUsd: 0 });
-  expect(text('#item-limits-feedback [role="status"]')).toBe("Item limits saved.");
+  expect(text('#item-limits-feedback[role="status"]')).toBe("Item limits saved.");
 });
 
 test("out-of-range input shows the route's message and keeps the typed value", async () => {
@@ -128,7 +128,7 @@ test("a part of a number is marked under its field and saves nothing, and Discar
   await send(root, "reset");
   expect(input(root, "spendUsd").value).toBe("");
   expect(input(root, "spendUsd").hasAttribute("aria-invalid")).toBe(false);
-  expect(text("#item-limits-feedback")).toBe("");
+  expect(text("#item-limits-feedback")).toBe("All changes saved");
 });
 
 test("a failed read offers Retry and shows no save bar", async () => {
@@ -141,7 +141,7 @@ test("a failed read offers Retry and shows no save bar", async () => {
   root.querySelector<HTMLButtonElement>("[data-item-limits-reload]")!.click();
   await settle();
   expect(input(root, "turns").value).toBe("20");
-  expect(text("#item-limits-save")).toBe("Save");
+  expect(text("#item-limits-save")).toBe("Save changes");
 });
 
 test("a member sees the values but can't edit or save them", async () => {
@@ -154,4 +154,40 @@ test("a member sees the values but can't edit or save them", async () => {
   expect(root.textContent).toContain("Only workspace admins can change item limits.");
   await send(root);
   expect(requests).toHaveLength(1);
+});
+
+test("the workspace save bar counts edited fields and clears after discard", async () => {
+  const root = await mounted();
+  const save = () => window.document.querySelector("#workspace-save #item-limits-save");
+  expect(save()?.hasAttribute("disabled")).toBe(true);
+  expect(text("#item-limits-discard")).toBeNull();
+  setValue(root, "turns", "100");
+  setValue(root, "spendUsd", "1");
+  await settle();
+  expect(text("#item-limits-feedback")).toBe("2 unsaved changes");
+  expect(text("#item-limits-discard")).toBe("Discard");
+  expect(save()?.hasAttribute("disabled")).toBe(false);
+  setValue(root, "turns", "20");
+  await settle();
+  expect(text("#item-limits-feedback")).toBe("1 unsaved change");
+  await send(root, "reset");
+  expect(text("#item-limits-feedback")).toBe("All changes saved");
+  expect(save()?.hasAttribute("disabled")).toBe(true);
+  expect(input(root, "spendUsd").value).toBe("");
+  expect(requests).toHaveLength(1);
+});
+
+test("edits made while a save is in flight stay unsaved", async () => {
+  const root = await mounted();
+  const response = Promise.withResolvers<Response>();
+  globalThis.fetch = (() => response.promise) as unknown as typeof fetch;
+  setValue(root, "turns", "30");
+  const submit = send(root);
+  setValue(root, "turns", "40");
+  response.resolve(Response.json({ saved: { turns: 30 } }));
+  await submit;
+  expect(input(root, "turns").value).toBe("40");
+  expect(text("#item-limits-feedback")).toBe("1 unsaved change");
+  await send(root, "reset");
+  expect(input(root, "turns").value).toBe("30");
 });

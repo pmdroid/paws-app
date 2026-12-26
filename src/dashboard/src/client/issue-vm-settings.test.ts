@@ -259,7 +259,7 @@ test("an admin sees the mockup's groups in order, with the default beside each l
     ),
   ).toEqual(["Default 2", "Default 10", "Default 1 hour", "Default 50"]);
   expect(root.querySelectorAll("details[open]").length).toBe(0);
-  expect(window.document.querySelectorAll("#page-chrome #issue-vm-save")).toHaveLength(1);
+  expect(window.document.querySelectorAll("#workspace-save #issue-vm-save")).toHaveLength(1);
   expect(window.document.querySelector("#settings-head-actions")?.textContent).toBe("");
 });
 

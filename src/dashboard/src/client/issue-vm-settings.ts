@@ -1,3 +1,11 @@
+import {
+  contextFacts,
+  contextMeter,
+  contextLink,
+  contextSection,
+  contextTotal,
+  workspaceContext,
+} from "./workspace-context";
 import type { ItemState } from "../contract";
 import { ISSUE_VM_DEFAULTS } from "../issue-vm-settings";
 import { journalCaught } from "../journal";
@@ -680,6 +688,26 @@ export function createIssueVmSettings() {
       renderMarkup(root, '<p class="settings-empty" role="status">Loading issue VM settings…</p>');
       return;
     }
+    const allowance =
+      spend?.spentUsd != null
+        ? contextTotal(usd(spend.spentUsd), "of " + usd(spend.monthlyLimitUsd)) +
+          contextMeter("Month to date", spend.spentUsd, spend.monthlyLimitUsd)
+        : "";
+    const capacity = limits
+      ? contextFacts([
+          ["Workspace maximum", limits.workspaceMax ?? "—"],
+          ["Per member", limits.perMember ?? "—"],
+        ])
+      : "";
+    workspaceContext(
+      root,
+      contextSection(
+        "VM allowance",
+        allowance +
+          capacity +
+          (admin() ? contextLink("Runner VMs", { view: "workspace", page: "runner-vms" }) : ""),
+      ),
+    );
     const intro = `${deletesSection()}${limitsSection()}${spendSection()}${vmsSection()}`;
     if (!admin()) {
       paintSettingsActions(settingsTag("View only"));

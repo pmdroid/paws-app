@@ -4,7 +4,15 @@ import { initializeIssueViewPreference } from "./issue-view-preference";
 import { initializeLinearSettings } from "./linear-settings";
 import { initializeMcpConnections } from "./mcp-connections-settings";
 import { loadWhenShown } from "./settings-loads";
-import { settingsFacts } from "./settings-markup";
+import { Bot, ChevronRight, SlidersHorizontal, ShieldCheck } from "lucide-react";
+import { routeHref } from "./route";
+import { icon, actionStyle } from "./work-pages";
+import {
+  ownSettingsPages,
+  isWorkspacePage,
+  settingsPageRoute,
+  type SettingsPage,
+} from "./settings-pages";
 import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 import { initializeWorkspaceAttribution } from "./workspace-attribution";
@@ -20,18 +28,28 @@ export type SignedInAccount = {
 function signedInMarkup(account: SignedInAccount): string {
   const source = account.linear ? "Linear" : "GitHub";
   const role = account.role.charAt(0).toUpperCase() + account.role.slice(1);
-  const facts: [string, string][] = [["Role", `${esc(role)} in ${esc(account.workspace)}`]];
-  if (account.user?.email) facts.unshift(["Email", esc(account.user.email)]);
-  if (account.user?.name) facts.unshift(["Name", esc(account.user.name)]);
-  return `${settingsSection(`${source} account`)}${settingsRow(
-    {
-      label: "Signed in as",
-      hint: account.linear
-        ? "The Linear account Paws uses for your delegated issues."
-        : "The GitHub account you sign in to Paws with.",
-    },
-    `${settingsFacts(facts)}<button class="btn" type="button" id="workspace-signout">Sign out</button><p id="workspace-feedback" class="ds-hint empty:hidden" role="status"></p>`,
-  )}`;
+  const name = account.user?.name || account.user?.email || source + " account";
+  const link = (page: SettingsPage, title: string, sub = "") =>
+    `<a class="adm-row" href="${routeHref(settingsPageRoute(page))}">${icon(page === "agent-accounts" ? Bot : SlidersHorizontal)}<div class="adm-copy"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div>${icon(ChevronRight)}</a>`;
+  return `<div data-design-primitive><div><section><h2>Signed in with ${source}</h2><div class="adm-person"><span class="adm-avatar">${esc(
+    name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0])
+      .join("")
+      .toUpperCase(),
+  )}</span><span class="adm-copy"><b>${esc(name)}</b><small>${esc(account.user?.email ?? "")}</small></span></div>
+ <div class="adm-row">${icon(ShieldCheck)}<span class="adm-copy"><b>Workspace role</b><small>${esc(account.workspace)}</small></span>${esc(role)}</div></section>
+ <section><h2>Agents</h2>${link("agent-accounts", "Agent accounts", "Manage sign-ins and credentials")}${link("agents", "Workspace defaults", "Implementer and reviewer")}</section>
+ ${
+   account.role === "admin"
+     ? ""
+     : `<section><h2>Workspace</h2>${ownSettingsPages()
+         .filter((p) => isWorkspacePage(p.id) && p.id !== "agents")
+         .map((p) => link(p.id, p.name))
+         .join("")}</section>`
+ }
+ <section><button ${actionStyle("outline")} type="button" id="workspace-signout">Sign out</button><p id="workspace-feedback" role="status"></p></section></div></div>`;
 }
 
 export function initializeAccountSettings(
@@ -39,8 +57,9 @@ export function initializeAccountSettings(
   account: SignedInAccount,
   signOut: () => Promise<void>,
 ): void {
-  const section = document.createElement("section");
-  renderMarkup(section, `<div>${signedInMarkup(account)}</div>`);
+  const section = document.createElement("aside");
+  section.className = "adm-profile";
+  renderMarkup(section, signedInMarkup(account));
   root.append(section);
   const feedback = section.querySelector<HTMLElement>("#workspace-feedback")!;
   section.querySelector("#workspace-signout")!.addEventListener("click", () => {

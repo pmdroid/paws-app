@@ -153,7 +153,7 @@ import {
 
 const FINDINGS_ROOT = '<div id="findings-page"></div>';
 const PAGE_ROOTS: Partial<Record<Route["view"], string>> = {
-  notebooks: `<div class="notebooks-page"><h1>${PAGES.notebooks.title}</h1><p class="notebooks-lede">${PAGES.notebooks.description}</p><div id="notebooks-page"></div></div>`,
+  notebooks: '<div id="notebooks-page"></div>',
 };
 
 export function render(model: RenderModel): Rendered {

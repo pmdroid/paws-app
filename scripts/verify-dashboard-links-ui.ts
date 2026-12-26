@@ -79,7 +79,7 @@ try {
     await expect(heading(page)).toHaveText("Issues");
 
     await page.goto(`${origin}/dashboard/settings/unknown`);
-    await expect(page.locator("#content h1")).toHaveText("Your account");
+    await expect(page.locator("#content h1")).toHaveText("Settings");
     await page.goto(`${origin}/dashboard/workspace/unknown`);
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     await page.goto(`${origin}/dashboard/not-a-page`);

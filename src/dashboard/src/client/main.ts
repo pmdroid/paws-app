@@ -126,6 +126,17 @@ const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
 const sessionStart = createSessionStart(reload);
+function updateRunnerSummary() {
+  const label = document.querySelector("#workspace-summary [data-online]");
+  if (label)
+    label.textContent = overviewRunners
+      ? `${overviewRunners.online} of ${overviewRunners.total} online`
+      : "View runner status";
+}
+function railDefault() {
+  return matchMedia("(min-width: 851px)").matches;
+}
+
 function refreshOverview() {
   if (workspaceReady && currentRoute().view === "overview" && page.overview) paint();
 }
@@ -138,7 +149,7 @@ const newWork = createNewWork(
     else refreshOverview();
   },
 );
-const findingsPage = lazyPage(async () => (await import("./findings")).createFindings());
+const findingsPage = lazyPage(async () => (await import("./findings")).createFindings(newWork));
 const needsInput = createNeedsInput((list) => {
   shell.setCounts({ issues: list?.count ?? 0 });
   if (currentRoute().view === "issues") paint();
@@ -147,6 +158,7 @@ let overviewRunners: RunnerPresence | null = null;
 const runnerPresence = createRunnerPresence((presence) => {
   overviewRunners = presence;
   shell.setRunners(presence);
+  updateRunnerSummary();
   refreshOverview();
 });
 livePoll(() => {
@@ -800,7 +812,7 @@ function paint(): void {
     closeout,
     issueViewMode: issueMode(),
     issueFullTranscript: fullTranscript(),
-    issueRailDefault: matchMedia("(min-width: 851px)").matches,
+    issueRailDefault: railDefault(),
     mediaInfo: evidence?.info,
   };
   const CostsPage = costsPage.value;
@@ -890,6 +902,20 @@ function paint(): void {
     route.view === "evidence" && page.evidence?.evidence.id === route.id
       ? page.evidence.evidence
       : null;
+
+  if (route.view === "settings") {
+    const toggle = document.getElementById("issue-details-preference");
+    if (toggle) {
+      const key = "section\nissue-rail";
+      const open = () => closeout.open[key] ?? railDefault();
+      const sync = () => toggle.setAttribute("aria-checked", String(open()));
+      sync();
+      toggle.onclick = () => {
+        closeout.open[key] = !open();
+        sync();
+      };
+    }
+  }
   if (route.view === "overview" && page.overview !== null)
     shell.setCounts({ mergeQueue: page.overview.mergeQueueCount });
   else if (route.view === "mergeQueue" && page.mergeQueue !== null)
@@ -911,8 +937,7 @@ function paint(): void {
   );
   const access = document.querySelector<HTMLElement>("#workspace-access");
   if (access && access.dataset.loaded === "true")
-    access.hidden =
-      shownPage === null || ["agents", "agent-accounts", "merging", "limits"].includes(shownPage);
+    access.hidden = shownPage === null || ["agents", "merging", "limits"].includes(shownPage);
   showWorkspaceSettingsPage(shownPage);
   document.title = view.title;
   setHtml("#top", view.top);
@@ -943,6 +968,7 @@ function paint(): void {
   scrollToLinkedCard();
 
   settings?.mount(currentEngine());
+  if (route.view === "workspace") updateRunnerSummary();
   scrollToSettingsMatch(
     document.querySelector<HTMLElement>("#content"),
     `${location.pathname}${location.search}`,
@@ -962,7 +988,9 @@ function paint(): void {
       newWorkRoot,
       currentEngine(),
       source(),
-      model.route.view === "overview" || (model.route.view === "issues" && model.route.id === null),
+      model.route.view === "overview" ||
+        model.route.view === "findings" ||
+        (model.route.view === "issues" && model.route.id === null),
     );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
   if (executionRoot) {

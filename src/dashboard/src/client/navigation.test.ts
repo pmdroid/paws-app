@@ -38,7 +38,9 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
     const route = settingsPageRoute(page.id);
     expect(parseRoute(routeHref(route))).toEqual(route);
     const result = render({ ...model, route });
-    expect(result.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe(page.name);
+    expect(result.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe(
+      route.view === "settings" ? "Settings" : page.id === "overview" ? "Workspace" : page.name,
+    );
     expect(result.content).not.toContain("settings-navigation");
     expect(result.title).toContain(page.name);
   }

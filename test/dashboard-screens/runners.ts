@@ -337,8 +337,8 @@ async function failList(page: Page) {
 }
 
 export default [
-  { name: "runners", path: "/runners", api },
-  { name: "runners-open", path: "/runners", api, act: openRow },
+  { name: "runners", path: "/runners", api, ready: "[data-runner-row]" },
+  { name: "runners-open", path: "/runners", api, ready: "[data-runner-row]", act: openRow },
   { name: "runners-detail", path: `/runners/${BUILD}`, api },
   { name: "runners-host", path: `/runners/${HOSTS[0]}`, api },
   { name: "runners-personal", path: `/runners/${OTHER}`, api },
@@ -359,7 +359,7 @@ export default [
   },
   { name: "runners-add-machine", path: "/runners", api, act: addRunner },
   { name: "runners-error", path: "/runners", api, act: failList },
-  { name: "runners-empty", path: "/runners", api: noRunners },
+  { name: "runners-empty", path: "/runners", api: noRunners, ready: "#runners-empty-heading" },
   {
     name: "runners-setup",
     path: "/runners",

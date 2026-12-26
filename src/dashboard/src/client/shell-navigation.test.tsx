@@ -35,7 +35,7 @@ test("admins see Workspace under Manage below Runners, and Settings for everyone
   const runners = links.findIndex((link) => link.text === "Runners");
   expect(links[runners + 1]).toEqual({
     text: "Workspace",
-    href: "/workspace",
+    href: "/workspace/overview",
     current: null,
     group: "Manage",
   });
@@ -60,7 +60,7 @@ test("members see Settings and no Workspace entry", () => {
 test("the Workspace submenu is closed away from Workspace and opens on its first page", () => {
   const away = sidebar(true, "/runners", { view: "runners", id: null } as Route);
   expect(away.map((link) => link.group)).not.toContain("Workspace pages");
-  expect(away.find((link) => link.text === "Workspace")?.href).toBe("/workspace");
+  expect(away.find((link) => link.text === "Workspace")?.href).toBe("/workspace/overview");
   const first = sidebar(true, "/workspace", { view: "workspace" });
   expect(first.filter((link) => link.current === "page").map((link) => link.text)).toEqual([
     "Agents",
@@ -122,9 +122,9 @@ test("the breadcrumb names the settings page and keeps its ancestors for screen 
     </MemoryRouter>,
   );
   const crumb = document.querySelector("nav")!;
-  expect(crumb.textContent).toBe("Workspace/Agent instructions");
-  expect(crumb.querySelector("[aria-current=page]")?.textContent).toBe("Agent instructions");
-  expect(crumb.querySelector("span")?.className).toContain("max-md:sr-only");
+  expect(crumb.textContent).toBe("PPaws/Workspace");
+  expect(crumb.querySelector("[aria-current=page]")?.textContent).toBe("Workspace");
+  expect(crumb.querySelector("a")?.getAttribute("aria-label")).toBe("Paws overview");
 });
 
 test("Overview appears once under Workspace and never under Settings", () => {
@@ -153,7 +153,7 @@ test("Overview appears once under Workspace and never under Settings", () => {
       <Breadcrumb authenticated route={route} detail={null} />
     </MemoryRouter>,
   );
-  expect(document.querySelector("nav")!.textContent).toBe("Workspace/Overview");
+  expect(document.querySelector("nav")!.textContent).toBe("PPaws/Workspace");
 });
 
 test("the sidebar names the workspace beside Paws once it is known", () => {

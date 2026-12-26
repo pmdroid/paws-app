@@ -106,6 +106,29 @@ lanes.wait(AUDIT, EXPORT, {
   position: 1,
   waitingFor: "ci",
   detail: "Branch updated onto main a1c9e07. CI 4 of 6 checks done.",
+  ciWait: {
+    head: "b7e21aa",
+    startedAt: ago(9),
+    passed: 4,
+    total: 6,
+    checks: [
+      "Build dashboard",
+      "Lint",
+      "Typecheck",
+      "Unit tests",
+      "Integration tests",
+      "Browser tests",
+    ].map((name, index) => ({
+      name,
+      state: index < 4 ? "passed" : "running",
+      url: null,
+      startedAt: ago(9),
+      completedAt: index < 4 ? ago(8 - index) : null,
+      logTail: null,
+      logSource: null,
+      required: true,
+    })),
+  },
 });
 lanes.wait(RUNNERS, ["ENG-136", "Enroll issue VMs automatically with a narrow identity", 481, 18], {
   position: 1,

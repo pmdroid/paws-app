@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { AppearanceChoices } from "./appearance";
 import { standaloneWorkspace } from "./workspace-identity";
 import { journalCaught } from "../journal";
 import { onSettingsVisit } from "./settings-loads";
@@ -51,6 +53,10 @@ function issueViewMarkup(): string {
 }
 
 export function initializeIssueViewPreference(root: HTMLElement): void {
+  const appearance = document.createElement("section");
+  appearance.className = "adm-appearance";
+  renderMarkup(appearance, createElement(AppearanceChoices));
+  root.prepend(appearance);
   const section = document.createElement("section");
   renderMarkup(section, issueViewMarkup());
   root.append(section);

@@ -1,3 +1,4 @@
+import { workspaceSave } from "./workspace-save";
 import { esc } from "./format";
 import { renderMarkup } from "./theme";
 import { saveBar } from "./ui/design-markup";
@@ -24,7 +25,9 @@ export function saveBarMarkup(prefix: string, { busy, error, saved }: SaveBarSta
   );
 }
 
-const chrome = () => document.querySelector<HTMLElement>("#page-chrome");
+const chrome = () =>
+  document.querySelector<HTMLElement>("#workspace-save") ??
+  document.querySelector<HTMLElement>("#page-chrome");
 const barForm = (region: HTMLElement | null) =>
   region?.querySelector<HTMLElement>("[data-save-bar]")?.dataset.saveBar ?? null;
 
@@ -37,7 +40,8 @@ export function paintSaveBar(prefix: string, state: SaveBarState | null): void {
   }
   document.removeEventListener("keydown", saveBarShortcut);
   document.addEventListener("keydown", saveBarShortcut);
-  renderMarkup(region, saveBarMarkup(prefix, state));
+  if (region.id === "workspace-save") workspaceSave(region, prefix, state);
+  else renderMarkup(region, saveBarMarkup(prefix, state));
 }
 
 export function dropStaleSaveBar(): void {
