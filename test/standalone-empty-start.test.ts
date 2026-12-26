@@ -175,6 +175,10 @@ test("work saved in a Paws without a coding agent waits, and the first installed
   const setup = async ({ read }: typeof first) =>
     ((await read("/api/setup")).body.plugins as { agent: string }).agent;
   expect(await setup(first)).toBe("missing");
+  expect(await first.read("/api/agents")).toEqual({
+    status: 200,
+    body: { admin: true, agents: [] },
+  });
   await connectRepository(first.store, first.session.workspaceId);
   const work = await first.send("/api/work", {
     ...question,
@@ -193,6 +197,9 @@ test("work saved in a Paws without a coding agent waits, and the first installed
 
   const again = await started(env, bare);
   expect(await setup(again)).toBe("ready");
+  expect((await again.read("/api/agents")).body.agents).toMatchObject([
+    { id: "sample-agent", supports: { presets: false, sharedKeys: false } },
+  ]);
   expect(await again.store.run((q) => itemAgentWaitSteps(q, itemId))).toBeNull();
   expect(await again.store.run((q) => itemAgentSteps(q, itemId))).toMatchObject({
     profile: { agent: "sample-agent" },
