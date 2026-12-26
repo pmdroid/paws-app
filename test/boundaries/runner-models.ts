@@ -3,6 +3,7 @@ export default [
   "credentials",
   "repository-config",
   "journal",
+  "plugins",
   "db",
   "runner-work",
   "runner-protocol",
