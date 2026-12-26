@@ -337,6 +337,7 @@ export type ServerOptions = {
   dashboardNow?: () => Date;
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: () => readonly IssueVmProvider[];
+  pluginSetup?: () => Promise<NonNullable<SetupResponse["plugins"]>>;
   jobLoop?: () => JobLoopLiveness | null;
   healthDisk?: HealthOptions["disk"];
   instanceId?: string;
@@ -558,6 +559,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           linearUsage: options.linearUsage,
           issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
+          pluginSetup: options.pluginSetup,
           ...(options.dashboardNow ? { dashboardNow: options.dashboardNow } : {}),
           riskApproval: options.riskApproval,
           riskSettingsChanged: options.riskSettingsChanged,
@@ -754,6 +756,7 @@ type Secrets = {
   dashboardNow?: ServerOptions["dashboardNow"];
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: ServerOptions["issueVmProviders"];
+  pluginSetup?: ServerOptions["pluginSetup"];
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
   webhooks: boolean;
@@ -991,6 +994,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           );
         const admin = isWorkspaceAdmin(principal.role);
         const providers = secrets.issueVmProviders?.() ?? [];
+        const plugins = await secrets.pluginSetup?.();
         const at = (secrets.dashboardNow?.() ?? new Date()).getTime();
         const setup = await store.run(function* (q): Steps<SetupResponse> {
           const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin);
@@ -998,6 +1002,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           return {
             role: admin ? "admin" : "member",
             ...facts,
+            // Why: A Paws that has already run work keeps its plugins through the Plugins page, not the first steps.
+            ...(plugins && !facts.delegated ? { plugins } : {}),
             ...((yield* workspacePayerSteps(q, workspaceId)) === "workspace"
               ? { workspacePays: true }
               : yield* viewerAccountNeedsSteps(q, workspaceId, userId)),

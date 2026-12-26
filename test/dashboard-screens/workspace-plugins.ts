@@ -33,6 +33,16 @@ const packages = {
     { id: "codex", kind: "agent-provider", label: "Codex" },
     { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
   ],
+  available: [
+    {
+      package: "@acme/paws-lantern",
+      version: "1.1.0",
+      id: "lantern",
+      kind: "agent-provider",
+      label: "Lantern",
+      bundled: false,
+    },
+  ],
   plugins: [
     tracker,
     {
