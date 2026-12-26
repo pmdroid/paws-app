@@ -485,6 +485,7 @@ import {
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
 import {
+  connectedAppRoutes,
   createHootIntegration,
   hootChecks,
   retireHootSignIns,
@@ -2548,6 +2549,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             }),
           }
         : {}),
+      connectedApp: connectedAppRoutes(
+        store,
+        installedPlugins.connectedApps ?? [],
+        envSource,
+        paths.secretsDir,
+      ),
       ...(hootConfig
         ? {
             hootIntegration: createHootIntegration({

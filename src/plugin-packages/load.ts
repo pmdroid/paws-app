@@ -6,6 +6,7 @@ import {
   PLUGIN_API_VERSION,
   type AgentProvider,
   type CodeHostPlugin,
+  type ConnectedApp,
   type IssueSource,
   type PluginDefinition,
   type StagePlugin,
@@ -20,6 +21,7 @@ export type LoadedPlugin =
   | IssueSource
   | AgentProvider
   | VmProviderPlugin
+  | ConnectedApp
   | CodeHostPlugin
   | StagePlugin<StageNeed>;
 
@@ -31,6 +33,7 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["start", "callback", "disconnect", "provider"],
   "agent-provider": [],
   "vm-provider": [],
+  "connected-app": ["handle"],
   "code-host": ["connect", "disconnect", "host"],
   stage: ["run"],
 };
@@ -38,6 +41,7 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
   "agent-provider": ["label", "signIns", "defaultSignIn", "settings"],
   "vm-provider": ["secret", "capabilities", "adapter", "catalogue"],
+  "connected-app": [],
   "code-host": ["label"],
   stage: ["phase"],
 };

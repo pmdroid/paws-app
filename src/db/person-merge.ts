@@ -3,7 +3,7 @@ import type { Q, Steps } from "./db";
 import { readSettingSteps, claimSettingSteps } from "./settings";
 
 export const hootWriteKey = (id: string) => `integration.hoot.write:${id}`;
-const personMergeKey = (id: string) => `person-merge:${id}`;
+export const personMergeKey = (id: string) => `person-merge:${id}`;
 export const MERGE_ONLY = "person:merge";
 type Origin = { id?: string; linearIssueId: string | null; sessionKey: string | null };
 

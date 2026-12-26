@@ -34,6 +34,7 @@ const s256 = (value: string) => createHash("sha256").update(value).digest("base6
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
 
 export type HootConfig = {
+  appId?: string;
   digest: Buffer;
   linear: { scope: LinearProjectScope; clientId: string } | null;
   workspaceId: string | null;
@@ -67,9 +68,9 @@ const object = (v: unknown): Record<string, unknown> =>
   v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 const formBody = createBodyReader({ slots: 4 });
 
-function page(body: string, status = 200, callbackOrigin = "") {
+function renderPage(name: string, body: string, status = 200, callbackOrigin = "") {
   return new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect Hoot to Paws</title><main><h1>Connect Hoot to Paws</h1>${body}</main></html>`,
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect ${name} to Paws</title><main><h1>Connect ${name} to Paws</h1>${body}</main></html>`,
     {
       status,
       headers: {
@@ -101,6 +102,12 @@ function pawsMember(
 
 export function createHootLinks(options: { config: HootConfig; store: Db; member: MemberCheck }) {
   const { config, store } = options;
+  const name = config.appId ?? "Hoot";
+  const page = (body: string, status = 200, callbackOrigin = "") =>
+    renderPage(name, body, status, callbackOrigin);
+  const approval = config.appId
+    ? `/api/integrations/${config.appId}/v1/links/authorize`
+    : LINK_APPROVE;
   const installation = config.digest.toString("hex");
   const rate = createRateLimiter({ name: "hoot.link.start", limit: 30, windowMs: 60_000 });
   const scope = config.linear?.scope ?? null;
@@ -118,7 +125,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
   }
   function consent(csrf: string) {
     const form = `<form method="post"><input type="hidden" name="csrf" value="${csrf}">`;
-    return `<p>Allow Hoot to ask Paws to start work as you in this Paws workspace. Work Hoot starts waits for a person to merge it.</p>${form}<button name="decision" value="allow">Allow</button> <button name="decision" value="deny">Decline</button></form>`;
+    return `<p>Allow ${name} to ask Paws to start work as you in this Paws workspace. Work ${name} starts waits for a person to merge it.</p>${form}<button name="decision" value="allow">Allow</button> <button name="decision" value="deny">Decline</button></form>`;
   }
   function* putCodeSteps(
     q: Q,
@@ -148,7 +155,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
     const requestHash = workRequestKey(publicId);
     const pending = await store.run((q) => readHootStateSteps<Pending>(q, "request", requestHash));
     if (!pending || !valid(pending, Date.now()))
-      return page("<p>That request expired. Start again from Hoot.</p>", 404);
+      return page("<p>That request expired. Start again from the app.</p>", 404);
     const browser = await requestWorkspaceSession(store, request);
     if (!browser)
       return page(
@@ -192,7 +199,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
         now,
       );
     });
-    if (!accepted) return page("<p>That request expired. Start again from Hoot.</p>", 404);
+    if (!accepted) return page("<p>That request expired. Start again from the app.</p>", 404);
     return callback(
       pending.state,
       accepted === true ? { error: "access_denied" } : { code: accepted },
@@ -203,9 +210,9 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
     try {
       if (url.origin !== config.origin) return page("<p>Invalid authorization origin.</p>", 400);
       if (url.search) return page("<p>Invalid authorization request.</p>", 400);
-      return await approve(request, url.pathname.slice(LINK_APPROVE.length + 1), signal);
+      return await approve(request, url.pathname.slice(approval.length + 1), signal);
     } catch {
-      return page("<p>Paws could not complete the link. Start again from Hoot.</p>", 503);
+      return page("<p>Paws could not complete the link. Start again from the app.</p>", 503);
     }
   }
 
@@ -251,7 +258,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
         yield* pruneHootStatesSteps(q, now, GRANT_MS, TEN_MINUTES);
         yield* putHootStateSteps(q, "request", workRequestKey(publicId), row, now);
       });
-      return jsonResponse({ authorization_url: `${config.origin}${LINK_APPROVE}/${publicId}` });
+      return jsonResponse({ authorization_url: `${config.origin}${approval}/${publicId}` });
     }
     const { code, code_verifier } = body;
     if (

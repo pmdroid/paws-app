@@ -4,6 +4,7 @@ import type { PluginDefinition } from "./api";
 export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "agent-provider": ["claude", "codex", "grok", "opencode"],
   "code-host": ["github"],
+  "connected-app": ["hoot"],
   "issue-provider": ["github", "github-issues", "jira", "linear"],
   stage: ["checks", "implement", "review"],
   "vm-provider": ["boat", "exe-dev", "hetzner", "host", "tailscale"],
