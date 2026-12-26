@@ -1,6 +1,6 @@
 import { legacyAgent } from "../runner-protocol";
 import { requireAgentId } from "./agent-id";
-import { and, eq, exists, inArray, ne, isNull, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, isNull, ne, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { agentCatalogSummarySteps, readAgentVersionSteps } from "./agent-versions";
@@ -290,6 +290,17 @@ export function* runnerAgentCurrentVersionSteps(
       ),
   );
   return targetId && row?.targetId !== targetId ? null : (row?.version ?? null);
+}
+
+export function* runnerAgentReportSteps(q: Q, runnerId: string, agent: string, targetId: string) {
+  const { runnerAgent: a } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ status: a.status, version: a.version, error: a.error })
+      .from(a)
+      .where(and(eq(a.runnerId, runnerId), eq(a.agent, agent), eq(a.targetId, targetId))),
+  );
+  return rows.find((row) => row.status === "current") ?? rows[0] ?? null;
 }
 
 const AGENT_UPDATE_STALL_MS = 2 * 60 * 60 * 1000;
