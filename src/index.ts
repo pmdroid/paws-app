@@ -448,6 +448,7 @@ import {
   ISSUE_VM_SWEEP_JOB,
   issueVmAdvanceJobVm,
   issueVmPlacementSteps,
+  itemIssueVmRepositorySteps,
   type IssueVmDrivers,
 } from "./issue-vm";
 import {
@@ -3101,24 +3102,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               issueVm: function* (q, itemId, now, opts) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
-                const binding = (yield* getWorkItemRepositorySteps(q, itemId)) ?? opts?.repository;
-                const vmFile = ({ owner, repo }: { owner: string; repo: string }) => ({
-                  name: `${owner}/${repo}`,
-                  read: () => issueVmRepositoryFile(mirrorPath(paths.home, owner, repo)),
-                  testNeed: () =>
-                    issueVmRepositoryFile.testNeed(mirrorPath(paths.home, owner, repo)),
-                });
-                const unknown = !binding && opts?.repository === null;
-                const candidates = unknown
-                  ? yield* listRepositoryCandidatesSteps(
-                      q,
-                      (yield* getWorkItemSteps(q, itemId)) ?? { sessionKey: null },
-                      repositories,
-                    )
-                  : [];
                 return yield* issueVmPlacementSteps(q, {
-                  repository: binding ? vmFile(binding) : unknown ? undefined : null,
-                  candidates: candidates.map(vmFile),
+                  repository: yield* itemIssueVmRepositorySteps(q, {
+                    itemId,
+                    admitted: opts?.repository,
+                    configured: repositories,
+                    source: ({ owner, repo }) => ({
+                      name: `${owner}/${repo}`,
+                      read: () => issueVmRepositoryFile(mirrorPath(paths.home, owner, repo)),
+                      testNeed: () =>
+                        issueVmRepositoryFile.testNeed(mirrorPath(paths.home, owner, repo)),
+                    }),
+                  }),
                   workspaceId: scope.workspaceId,
                   memberUserId: scope.ownerUserId,
                   itemId,

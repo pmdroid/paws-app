@@ -95,8 +95,11 @@ const place = (
       providers: [provider],
       now: clock.t,
       repository: {
-        name: "test/repo",
-        read: () => ({ packages, ...(extra.resources ? { resources: extra.resources } : {}) }),
+        kind: "repository",
+        source: {
+          name: "test/repo",
+          read: () => ({ packages, ...(extra.resources ? { resources: extra.resources } : {}) }),
+        },
       },
       create,
       ...(extra.probeAgent ? { probeAgent: extra.probeAgent } : {}),

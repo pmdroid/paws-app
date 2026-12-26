@@ -39,6 +39,7 @@ export default {
             memberUserId: scope.ownerUserId,
             itemId,
             now,
+            repository: { kind: "none" },
             providers: ["exe-dev"],
             create: options?.create,
           })

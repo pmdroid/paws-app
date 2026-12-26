@@ -2,6 +2,7 @@ export default [
   "runner-placement",
   "runner-protocol",
   "config",
+  "core",
   "db",
   "intake",
   "journal",

@@ -96,9 +96,14 @@ function vmHost(db: Db, cpuCount = 16) {
   );
 }
 
+const none = { kind: "none" as const };
+
 const repository = (cpus: number, memory_gb: number, disk_gb?: number) => ({
-  name: "acme/web",
-  read: () => ({ resources: { cpus, memory_gb, disk_gb }, packages: [] }),
+  kind: "repository" as const,
+  source: {
+    name: "acme/web",
+    read: () => ({ resources: { cpus, memory_gb, disk_gb }, packages: [] }),
+  },
 });
 
 const tick = (db: Db, drivers: IssueVmDrivers, request?: ReturnType<typeof repository>) =>
@@ -109,7 +114,7 @@ const tick = (db: Db, drivers: IssueVmDrivers, request?: ReturnType<typeof repos
         workspaceId: "ws",
         memberUserId: "owner",
         itemId,
-        repository: request,
+        repository: request ?? none,
         providers: Object.keys(drivers) as (keyof IssueVmDrivers)[],
         now: Date.now(),
       }),
@@ -725,6 +730,7 @@ test.each([402, 500])(
           workspaceId: "ws",
           memberUserId: "owner",
           itemId: "PAS-1",
+          repository: none,
           providers: ["boat"],
           now: clock,
         }),
@@ -804,6 +810,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
     workspaceId: "ws",
     memberUserId: "owner",
     itemId: "PAS-1",
+    repository: none,
     providers: ["boat" as const],
     now: clock,
   };
@@ -863,8 +870,7 @@ const tickCandidates = (
         workspaceId: "ws",
         memberUserId: "owner",
         itemId,
-        repository: request,
-        candidates,
+        repository: request ?? { kind: "choosing", candidates },
         providers: Object.keys(drivers) as (keyof IssueVmDrivers)[],
         now: Date.now(),
       }),
@@ -1038,6 +1044,7 @@ test.each([
         workspaceId: "ws",
         memberUserId: "owner",
         itemId: "PAS-1",
+        repository: none,
         providers: enabled,
         now: Date.now(),
       }),
@@ -1052,11 +1059,17 @@ test.each([
   }
 });
 
+const withTestNeed = <T extends object>(source: T, cpus: number, memoryGb: number) => ({
+  ...source,
+  testNeed: () => ({ cpus, memoryGb }),
+});
+
 test("test growth stops at the largest shape the VM host can actually allocate", async () => {
   const db = await world();
   // Why: Six CPUs remain after the host reserve. A six-CPU request rounds up to eight.
   await vmHost(db, 10);
-  const request = { ...repository(4, 8), testNeed: () => ({ cpus: 4, memoryGb: 10 }) };
+  const base = repository(4, 8);
+  const request = { ...base, source: withTestNeed(base.source, 4, 10) };
   await tick(db, { host: createFakeIssueVmDriver() }, request);
   expect(await oversize(db)).toEqual([]);
   expect((await vms(db))[0]).toMatchObject({
@@ -1067,8 +1080,8 @@ test("test growth stops at the largest shape the VM host can actually allocate",
 
 test("an intake VM accounts for each candidate's test needs within Boat limits", async () => {
   const db = await world();
-  const cpu = { ...plain, testNeed: () => ({ cpus: 32, memoryGb: 2 }) };
-  const ram = { ...repository(4, 8), testNeed: () => ({ cpus: 1, memoryGb: 10 }) };
+  const cpu = withTestNeed(plain, 32, 2);
+  const ram = withTestNeed(repository(4, 8).source, 1, 10);
   await tickCandidates(db, { boat: createFakeIssueVmDriver() }, [cpu, ram]);
   expect(await oversize(db)).toEqual([]);
   expect((await vms(db))[0]).toMatchObject({
