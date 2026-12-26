@@ -4,7 +4,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Db } from "../src/db";
-import type { GitHubApp } from "../src/github";
 import { createRunnerArtifactStore } from "../src/runner-artifacts";
 import type { RunnerControl } from "../src/runner-control";
 import { createRunnerHttp } from "../src/runner-control";
@@ -44,11 +43,7 @@ const helpers = createRunnerHelpers({
 });
 const inputs = createRunnerInputStore({ root: join(root, "inputs"), work });
 const repositoryCommands = createRepositoryCommandsHttp({ store: unusedStore });
-const repositoryAccess = createRunnerRepositoryAccess({
-  work,
-  github: {} as GitHubApp,
-  installationForRepository: async () => null,
-});
+const repositoryAccess = createRunnerRepositoryAccess({ work });
 
 type Answer = readonly [status: number, error: string];
 type Route = {
@@ -155,7 +150,6 @@ const routes: Route[] = [
       ["ack", 1_048_576],
       ["lease", 1_048_576],
       ["result", 1_048_576],
-      ["repository-credential", 1_048_576],
     ] as const
   ).map(([kind, limit]) => ({
     name: `runner-helpers /v1/helper-commands/h1/${kind}`,
@@ -185,8 +179,8 @@ const routes: Route[] = [
     ...commands403,
   })),
   {
-    name: "runner-repository-access /v1/runs/r1/repository-credential",
-    path: "/v1/runs/r1/repository-credential",
+    name: "runner-repository-access /v1/runs/r1/repository",
+    path: "/v1/runs/r1/repository",
     limit: 4096,
     headers: { authorization: GRANT },
     handle: (request) => repositoryAccess(request, RUNNER),

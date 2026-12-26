@@ -22,6 +22,8 @@ import { laneHelperSql, runnerSignInWaitingSteps } from "./runner-capacity";
 import { awaitLostPublicationSteps } from "./runner-backend-reads";
 import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
 import { runnerLeaseCutoff } from "./runner-lease";
+import type { WorkItemRecord } from "./items";
+import { branchHeldByOtherItemSteps } from "./work-item-fields";
 
 export * from "./runner-turn-waits";
 
@@ -436,10 +438,14 @@ function assignmentColumns(w: Q["t"]["runnerWork"]) {
   };
 }
 
-export function* runnerWorkAssignmentSteps(q: Q, runId: string): Steps<RunnerAssignment | null> {
+export function* runnerWorkAssignmentSteps(
+  q: Q,
+  runId: string,
+  lock = false,
+): Steps<RunnerAssignment | null> {
   const { runnerWork: w } = q.t;
-  const row = yield* q.one(q.orm.select(assignmentColumns(w)).from(w).where(eq(w.runId, runId)));
-  return row ?? null;
+  const query = q.orm.select(assignmentColumns(w)).from(w).where(eq(w.runId, runId));
+  return (yield* q.one(lock ? query.for("update") : query)) ?? null;
 }
 
 export function* openRunnerAssignmentsSteps(q: Q, runnerId: string): Steps<RunnerAssignment[]> {
@@ -495,6 +501,19 @@ export function* runnerCheckpointPendingSteps(q: Q, runId: string, now: number) 
       .limit(1),
   );
   return row !== undefined;
+}
+
+// Why: A stop or a pause still saves the run's work, unless another item took over the branch.
+export function* savesFinalCheckpointSteps(
+  q: Q,
+  item: Pick<WorkItemRecord, "id" | "currentRunId" | "cancelRequested" | "state" | "branchName">,
+  runId: string,
+  now: number,
+): Steps<boolean> {
+  if (item.currentRunId !== runId || !(yield* runnerCheckpointPendingSteps(q, runId, now)))
+    return false;
+  if (!item.cancelRequested && item.state !== "cancelled") return true;
+  return !(yield* branchHeldByOtherItemSteps(q, item.branchName, item.id));
 }
 
 export function* runnerCommandAuthorityUntilSteps(q: Q, commandId: string): Steps<number> {

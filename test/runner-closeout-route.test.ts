@@ -53,13 +53,7 @@ async function fixture() {
     generation: 1,
     issuedAt,
     expiresAt: issuedAt + 60_000,
-    repository: {
-      owner: "acme",
-      repo: "repo",
-      remoteUrl: "https://github.com/acme/repo.git",
-      baseSha,
-      mainSha: baseSha,
-    },
+    repository: { id: "acme/repo", baseSha, mainSha: baseSha },
   };
   const execute = (command: RunnerJob["command"], runAgent: () => never) =>
     executeRunnerCommand({

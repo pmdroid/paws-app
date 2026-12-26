@@ -29,6 +29,7 @@ import {
   storedRunnerEventSteps,
   unansweredRunnerQuestionsSteps,
   releaseTestPermitSteps,
+  runCommitPublishedSteps,
   type Steps,
   type Q,
   type Db,
@@ -41,6 +42,7 @@ import {
   runnerReleaseAtLeast,
   MINIMUM_RUNNER_VERSION,
   withRejectedFields,
+  StoredRunnerResultSchema,
   type RunnerCommand,
   type RunnerResult,
 } from "../runner-protocol";
@@ -111,9 +113,7 @@ export function* recordRunnerResultSteps(
       commandId: command.id,
       itemId: command.itemId,
       workspaceId: command.workspaceId,
-      repository: command.repository
-        ? `${command.repository.owner}/${command.repository.repo}`
-        : null,
+      repository: command.repository?.id ?? null,
       agent: command.profile.agent,
       model: result.identity?.model ?? command.profile.model ?? null,
       accountId: command.account?.accountId ?? null,
@@ -203,6 +203,16 @@ export function createRunnerResults(options: {
             (command.type !== "run" || result.cancelled || !result.agentExited)) ||
           (result.handoverFailure !== undefined &&
             (command.type !== "run" || result.handedOver || result.cancelled)) ||
+          // Security: A commit counts only when Paws itself published it for this run.
+          (command.type === "run" &&
+            result.candidateSha !== undefined &&
+            result.candidateSha !== command.repository.baseSha &&
+            !(yield* runCommitPublishedSteps(
+              q,
+              input.runId,
+              input.generation,
+              result.candidateSha,
+            ))) ||
           (result.candidateSha !== undefined &&
             !result.agentExited &&
             !(command.type === "run" && (yield* questionTurnSteps(q, input, result))))
@@ -230,7 +240,7 @@ export function createRunnerResults(options: {
         yield* currentSteps(q, runId, generation, commandId);
         return yield* runnerResultForCommandSteps(q, { runId, generation }, commandId);
       });
-      return payload === null ? null : RunnerResultSchema.parse(JSON.parse(payload));
+      return payload === null ? null : StoredRunnerResultSchema.parse(JSON.parse(payload));
     },
     events(runId: string, generation: number, after: number) {
       integer.parse(generation);

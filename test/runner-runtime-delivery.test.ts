@@ -96,12 +96,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       generation: 1,
       issuedAt: now,
       expiresAt: now + 600_000,
-      repository: {
-        owner: "fixture",
-        repo: "repository",
-        remoteUrl: "https://github.com/fixture/repository.git",
-        baseSha: git("-C", source, "rev-parse", "HEAD"),
-      },
+      repository: { id: "fixture/repository", baseSha: git("-C", source, "rev-parse", "HEAD") },
       closeoutRulesFirst: true,
       rulecheckMode: "shadow",
     };
@@ -229,16 +224,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         async postResult(runId, _generation, result) {
           posted.push({ runId, result });
           return { duplicate: false };
-        },
-        async repositoryCredential(runId, _generation, access) {
-          expect(runId).toBe("run-b");
-          expect(access).toBe("read");
-          return {
-            token: "fixture",
-            expiresAt: now + 60_000,
-            remoteUrl: checks.repository.remoteUrl,
-            branch: null,
-          };
         },
         async renewCertificate() {
           return paired;
@@ -419,9 +404,6 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
         },
         async postResult() {
           return { duplicate: false };
-        },
-        async repositoryCredential() {
-          throw new Error("Repository-free task");
         },
         async renewCertificate() {
           return paired;

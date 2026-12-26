@@ -454,16 +454,6 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       if (!receipt.duplicate) throw new RunnerRequestError(503, "POST", "/result");
       return receipt;
     },
-    async repositoryCredential(runId) {
-      reachable();
-      const item = (await listWorkItems(paws.store)).find((i) => i.currentRunId === runId)!;
-      return {
-        token: "fixture",
-        expiresAt: Date.now() + 60_000,
-        remoteUrl,
-        branch: item.branchName,
-      };
-    },
     async renewCertificate() {
       reachable();
       return paired;

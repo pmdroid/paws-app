@@ -1,4 +1,5 @@
 import { boundHeartbeat, boundAccountSteps } from "./bound-runner-account";
+import { answeredCandidate } from "./published-candidate";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import {
   bindFixtureAccounts,
@@ -355,6 +356,8 @@ async function setup() {
       errorMessage?: string;
     },
   ) {
+    if (extra.candidateSha && extra.candidateSha !== command.repository.baseSha)
+      await answeredCandidate(db, command, extra.candidateSha);
     await results.submit({
       runnerId,
       runId: command.runId,

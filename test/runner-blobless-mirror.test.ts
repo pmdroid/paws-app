@@ -15,6 +15,7 @@ import { git } from "../src/acp";
 import { runGitHubGit } from "../src/git";
 import type { RunnerJob } from "../src/runner-execution";
 import { createRunnerRepositories } from "../src/runner-repositories";
+import { landBundle } from "./run-bundle-fake";
 
 const linux = process.platform === "linux" && process.getuid!() !== 0;
 const roots: string[] = [];
@@ -87,22 +88,19 @@ async function fixture(options: { fullMirror?: boolean; skipPrefetch?: boolean }
     issuedAt: 1,
     expiresAt: Date.now() + 60_000,
     profile: { agent: "claude", model: "fixture-model" },
-    repository: {
-      owner: "acme",
-      repo: "repo",
-      remoteUrl: "https://github.com/acme/repo.git",
-      baseSha,
-      mainSha,
-    },
+    repository: { id: "acme/repo", baseSha, mainSha },
     prompt: "Implement",
-    checkpointBot: { appId: "99", login: "paws-test[bot]", id: 88 },
+    checkpointBot: {
+      login: "paws-test[bot]",
+      name: "Paws",
+      email: "88+paws-test[bot]@users.noreply.github.com",
+    },
   };
   const calls: Call[] = [];
   const repositories = createRunnerRepositories({
     root: join(root, "cache"),
     home,
     readUrl: async () => `file://${origin}`,
-    writeToken: async () => "synthetic-write",
     async networkGit(input) {
       calls.push({
         operation: input.operation,
@@ -291,31 +289,38 @@ test.skipIf(!linux)(
 );
 
 test.skipIf(!linux)(
-  "publishing a candidate into a blobless mirror only adds its new objects",
+  "rebasing a candidate in a blobless mirror reads only the objects it needs",
   async () => {
     const f = await fixture();
     await f.repositories.prepare(f.command);
-    const before = f.missing();
     const work = join(f.root, "work");
+    const commit = async (name: string) => {
+      await git(["-C", work, "reset", "-q", "--hard", f.baseSha], { env });
+      writeFileSync(join(work, name), `${name}\n`);
+      await git(["-C", work, "add", name], { env });
+      await git(["-C", work, "commit", "-q", "-m", name], { env });
+      return (await git(["-C", work, "rev-parse", "HEAD"])).trim();
+    };
     await git(["clone", "-q", "--branch", "main", f.origin, work], { env });
-    await git(["-C", work, "reset", "-q", "--hard", f.baseSha], { env });
-    writeFileSync(join(work, "change.txt"), "agent change\n");
-    await git(["-C", work, "add", "change.txt"], { env });
-    await git(["-C", work, "commit", "-q", "-m", "Change"], { env });
-    const sha = (await git(["-C", work, "rev-parse", "HEAD"])).trim();
+    const onto = await commit("theirs.txt");
+    await git(["-C", work, "push", "-q", f.origin, "HEAD:refs/heads/paws/candidate"], { env });
+    const sha = await commit("ours.txt");
     const path = join(f.root, "candidate.bundle");
     await git(["-C", work, "bundle", "create", "-q", path, "HEAD", `^${f.baseSha}`], { env });
-    const bundle = Buffer.from(readFileSync(path));
-    expect(await f.repositories.publish(f.command, { bundle, sha, branch: "paws/candidate" })).toBe(
-      sha,
+    const rebased = await f.repositories.rebaseCandidate(
+      f.command,
+      { bundle: readFileSync(path), sha, onto },
+      new AbortController().signal,
     );
-    expect(f.calls.at(-1)).toMatchObject({ operation: "push", token: "synthetic-write" });
-    expect(
-      (await git(["--git-dir", f.origin, "rev-parse", "refs/heads/paws/candidate"])).trim(),
-    ).toBe(sha);
-    expect(f.missing()).toEqual(before);
-    expect(f.inMirror(["cat-file", "-e", `${sha}:change.txt`]).exitCode).toBe(0);
+    await landBundle(f.origin, rebased.bundle, rebased.sha, "refs/heads/paws/candidate");
+    const files = ["diff", "--name-only", `${f.baseSha}..${rebased.sha}`];
+    expect((await git(["--git-dir", f.origin, ...files])).trim().split("\n")).toEqual([
+      "ours.txt",
+      "theirs.txt",
+    ]);
+    expect(f.missing()).toContain(f.oldBlob);
     expect(f.lazyFetches()).toBe("");
+    expect(f.calls.every(({ token }) => token === null)).toBe(true);
   },
   60_000,
 );

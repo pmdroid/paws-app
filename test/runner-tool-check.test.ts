@@ -71,9 +71,7 @@ async function scene(script: string) {
       issuedAt,
       expiresAt: issuedAt + 60_000,
       repository: {
-        owner: "acme",
-        repo: "repo",
-        remoteUrl: "https://github.com/acme/repo.git",
+        id: "acme/repo",
         baseSha: head,
       },
       closeoutRulesFirst: true,

@@ -47,6 +47,7 @@ import {
   workspaceTokenHash,
   type WorkspacePrincipal,
 } from "../../src/workspace";
+import { repositoryBinding } from "../repository-binding";
 
 async function storedCommands(db: Db, ids?: string[]): Promise<number> {
   const row = await db.run((q) =>
@@ -153,13 +154,8 @@ export async function probeRunnerWork(
   await bindLinearSessionTask(db, "fixture-session", item.delegationId, {
     actorId: "owner",
   });
-  const repository = {
-    owner: "fixture",
-    repo: "repository",
-    remoteUrl: "https://github.com/fixture/repository.git",
-    baseSha: "a".repeat(40),
-  };
-  await bindWorkItemRepository(db, item.id, repository);
+  const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+  await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   const command: Extract<RunnerCommand, { type: "run" }> = {
     id: workspaceId(),
     runnerId: firstRunner,
@@ -186,11 +182,7 @@ export async function probeRunnerWork(
     await assert.rejects(
       work.assign({
         ...command,
-        repository: {
-          ...repository,
-          repo: "other",
-          remoteUrl: "https://github.com/fixture/other.git",
-        },
+        repository: { ...repository, id: "fixture/other" },
       }),
       /repository or task changed/,
     );
@@ -421,7 +413,7 @@ export async function probeRunnerWork(
     await seed(db, (q) =>
       q.orm
         .update(q.t.workItemRepository)
-        .set({ repo: repository.repo, remoteUrl: repository.remoteUrl })
+        .set({ repo: "repository", remoteUrl: "https://github.com/fixture/repository.git" })
         .where(eq(q.t.workItemRepository.itemId, item.id)),
     );
     observe(
@@ -601,7 +593,7 @@ export async function probeRunnerWork(
         sessionKey: "fixture-session",
       });
       const started = await beginImplementRun(db, blocked.id, now);
-      await bindWorkItemRepository(db, blocked.id, repository);
+      await bindWorkItemRepository(db, blocked.id, repositoryBinding(repository));
       await work.assign({
         ...replacement,
         id: workspaceId(),
@@ -646,7 +638,7 @@ export async function probeRunnerWork(
         sessionKey: "fixture-session",
       });
       const started = await beginImplementRun(db, queued.id, now);
-      await bindWorkItemRepository(db, queued.id, repository);
+      await bindWorkItemRepository(db, queued.id, repositoryBinding(repository));
       contenders.push({
         ...replacement,
         id: workspaceId(),

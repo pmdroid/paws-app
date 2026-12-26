@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { RunnerCommandSchema, type RunnerCommand } from "../runner-protocol";
+import { StoredRunnerCommandSchema, type RunnerCommand } from "../runner-protocol";
 
 export const ExecutionIdSchema = z.string().regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
-const WorkCommandSchema = RunnerCommandSchema.refine((command) =>
+const WorkCommandSchema = StoredRunnerCommandSchema.refine((command) =>
   ["run", "review", "task", "checks", "probe", "login_check", "helper"].includes(command.type),
 ).transform(
   (command) =>

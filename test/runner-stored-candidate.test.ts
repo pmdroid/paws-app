@@ -200,7 +200,11 @@ test("with mirrors off a runner run starts from the stored candidate and never c
       throw new Error("Stored candidates never import into a mirror");
     },
     async checkpointBot() {
-      return { appId: "1", login: "paws[bot]", id: 1 };
+      return {
+        login: "paws[bot]",
+        name: "Paws",
+        email: "1+paws[bot]@users.noreply.github.com",
+      };
     },
   });
 

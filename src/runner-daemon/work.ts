@@ -4,8 +4,6 @@ import {
   RunnerTerminationSchema,
   RunnerAgentTargetsSchema,
   RunnerEventSchema,
-  RunnerRepositoryBranchSchema,
-  RunnerRepositoryNameSchema,
   RunnerResultSchema,
   RunnerPackageRequestsSchema,
   RunnerSkillManifestSchema,
@@ -59,27 +57,9 @@ export const RunnerFollowUpsSchema = z.strictObject({
     .array(z.strictObject({ sequence: generation, body: z.string().min(1).max(65536) }))
     .max(64),
 });
-export const RunnerRepositoryAccessSchema = z.strictObject({
-  generation,
-  access: z.enum(["read", "write"]),
-  repository: RunnerRepositoryNameSchema.optional(),
-});
-export const RunnerRepositoryCredentialSchema = z.strictObject({
+export const RunnerGitHubReadCredentialSchema = z.strictObject({
   token: RunnerTokenSchema,
   expiresAt: timestamp,
-  remoteUrl: z.string().max(512),
-  branch: z
-    .string()
-    .regex(/^paws\/[A-Za-z0-9][A-Za-z0-9._-]{0,191}$/)
-    .refine((value) => !value.includes("..") && !value.endsWith(".") && !value.endsWith(".lock"))
-    .nullable(),
-});
-export const RunnerGitHubReadCredentialSchema = RunnerRepositoryCredentialSchema.pick({
-  token: true,
-  expiresAt: true,
-});
-export const RunnerRepositoryCommandCredentialSchema = RunnerRepositoryCredentialSchema.extend({
-  branch: RunnerRepositoryBranchSchema,
 });
 
 export type RunnerGrantRequest = z.infer<typeof RunnerGrantRequestSchema>;

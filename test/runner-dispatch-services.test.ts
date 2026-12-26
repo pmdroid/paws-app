@@ -37,6 +37,8 @@ import { verifyRunnerCommand, type SignedRunnerCommand } from "../src/runner-pro
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { answeredCandidate } from "./published-candidate";
+import { repositoryBinding } from "./repository-binding";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -226,13 +228,8 @@ test("a worker dispatches through web without a listener or a second authority",
     observedAtMs: now,
   });
   await bindLinearSessionTask(db, "dispatch-session", item.delegationId);
-  const repository = {
-    owner: "fixture",
-    repo: "repository",
-    remoteUrl: "https://github.com/fixture/repository.git",
-    baseSha: "a".repeat(40),
-  };
-  await bindWorkItemRepository(db, item.id, repository);
+  const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+  await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   await seed(db, (q) =>
     q.orm.insert(q.t.workspaceRepository).values({
       workspaceId: workspace.id,
@@ -305,6 +302,7 @@ test("a worker dispatches through web without a listener or a second authority",
   await expect(clone(gitPath(1), "x".repeat(43))).rejects.toThrow(/HTTP 403/);
   await expect(clone(gitPath(1, "other"))).rejects.toThrow(/HTTP 403/);
   await expect(clone(gitPath(2))).rejects.toThrow(/HTTP 409/);
+  await answeredCandidate(db, { runId: run.id, generation: 1 }, result.candidateSha);
   const resultPath = `/v1/runs/${run.id}/result`;
   await expect(
     exchange(http.port, resultPath, tls.cert, { generation: 1, result }, peer, "x".repeat(43)),

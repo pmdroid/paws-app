@@ -23,12 +23,7 @@ export function probeRunnerProtocol(
     runId: "run-1",
     itemId: "item-1",
     generation: 3,
-    repository: {
-      owner: "local",
-      repo: "fixture",
-      remoteUrl: "https://github.com/local/fixture.git",
-      baseSha: "a".repeat(40),
-    },
+    repository: { id: "local/fixture", baseSha: "a".repeat(40) },
     profile: { agent: "claude", model: null },
     prompt: "Preserve every row.",
   };

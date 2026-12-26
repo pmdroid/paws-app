@@ -831,7 +831,11 @@ async function startScenario(input: {
       ]);
     },
     async checkpointBot() {
-      return { appId: "1", login: "paws[bot]", id: 1 };
+      return {
+        login: "paws[bot]",
+        name: "Paws",
+        email: "1+paws[bot]@users.noreply.github.com",
+      };
     },
   });
 

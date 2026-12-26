@@ -27,6 +27,7 @@ import type { KeyObject } from "node:crypto";
 import { z } from "zod";
 import {
   RunnerCommandSchema,
+  StoredRunnerCommandSchema,
   RunnerHealthResultSchema,
   catalogModelId,
   RunnerHelperResultSchema,
@@ -109,7 +110,7 @@ export function createRunnerHelpers(options: {
     if (!row || (runnerId !== undefined && row.runnerId !== runnerId) || row.endedAt !== null)
       throw new HelperFencedError("Runner helper assignment is unavailable");
     const envelope = JSON.parse(row.envelope) as SignedRunnerCommand;
-    const command = RunnerCommandSchema.parse(
+    const command = StoredRunnerCommandSchema.parse(
       JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
     );
     if (
@@ -264,19 +265,13 @@ export function createRunnerHelpers(options: {
               await api.commands(runnerId),
             ),
           });
-        const match =
-          /^\/v1\/helper-commands\/([^/]+)\/(ack|lease|result|repository-credential)$/.exec(path);
+        const match = /^\/v1\/helper-commands\/([^/]+)\/(ack|lease|result)$/.exec(path);
         if (!match || request.method !== "POST") return null;
         const id = z
           .string()
           .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
           .parse(decodeURIComponent(match[1]!));
         const input = await readBoundedJson(request, RUNNER_RESULT_BODY_LIMIT);
-        if (match[2] === "repository-credential")
-          return jsonResponse(
-            { error: "Runner helper repository is denied.", code: "forbidden" },
-            403,
-          );
         if (match[2] === "result") {
           const result = RunnerHelperResultSchema.parse(input);
           if (result.commandId !== id) throw new Error("Runner helper result command changed");

@@ -37,6 +37,13 @@ export function ddl(db: Database): void {
       .some((column) => column.name === "refused")
   )
     db.run("ALTER TABLE result_delivery ADD COLUMN refused TEXT");
+  if (
+    !db
+      .query<{ name: string }, []>("PRAGMA table_info(publication)")
+      .all()
+      .some((column) => column.name === "hand_over")
+  )
+    db.run("ALTER TABLE publication ADD COLUMN hand_over TEXT");
   db.run(
     "CREATE INDEX IF NOT EXISTS delivery_waiting ON delivery(execution_id,sequence) WHERE json_extract(payload,'$.type') IN ('question','artifact','closeout_policy')",
   );

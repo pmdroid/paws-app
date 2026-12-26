@@ -448,7 +448,6 @@ import {
   type RiskClassification,
   policyCoauthors,
   commitIdentityEnv,
-  appBotCommitIdentity,
   policyPullRequestCredit,
   commitPolicyMessage,
   type GitCommitPolicy,
@@ -10183,7 +10182,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ...(policy
           ? {
               message: commitPolicyMessage(summary, policy),
-              env: commitIdentityEnv(appBotCommitIdentity(policy.bot)),
+              env: commitIdentityEnv(policy.bot),
             }
           : {}),
       },

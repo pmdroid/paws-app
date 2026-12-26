@@ -80,7 +80,6 @@ import {
 } from "./opencode-credential";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  appBotCommitIdentity,
   createUpdateLimiter,
   REPLIES_PER_TURN,
   REPLY_MAX_LENGTH,
@@ -2154,10 +2153,7 @@ export async function executeRunnerCommand(
         ? { mainSha: command.repository.mainSha }
         : {}),
       ...(remotePolicy ? { closeoutPolicy: remotePolicy } : {}),
-      checkpointIdentity:
-        command.type === "run" && command.checkpointBot
-          ? appBotCommitIdentity(command.checkpointBot)
-          : undefined,
+      checkpointIdentity: command.type === "run" ? command.checkpointBot : undefined,
       checkpointExcludePaths: inputFiles.map((file) => file.path),
       profile:
         command.type === "login_check"
@@ -2617,11 +2613,7 @@ export async function executeRunnerCommand(
             undefined,
             env,
             inputFiles.map((file) => file.path),
-            runCommand!.commitPolicy
-              ? appBotCommitIdentity(runCommand!.commitPolicy.bot)
-              : runCommand!.checkpointBot
-                ? appBotCommitIdentity(runCommand!.checkpointBot)
-                : undefined,
+            runCommand!.commitPolicy?.bot ?? runCommand!.checkpointBot,
           ),
         );
       } catch (error) {
@@ -2695,11 +2687,7 @@ export async function executeRunnerCommand(
               : CHECKPOINT_COMMIT_MESSAGE,
             env,
             inputFiles.map((file) => file.path),
-            run.commitPolicy
-              ? appBotCommitIdentity(run.commitPolicy.bot)
-              : run.checkpointBot
-                ? appBotCommitIdentity(run.checkpointBot)
-                : undefined,
+            run.commitPolicy?.bot ?? run.checkpointBot,
             always,
           );
         let saved = await snapshot(false);
@@ -2893,11 +2881,7 @@ export async function executeRunnerCommand(
           undefined,
           env,
           inputFiles.map((file) => file.path),
-          runCommand!.commitPolicy
-            ? appBotCommitIdentity(runCommand!.commitPolicy.bot)
-            : runCommand!.checkpointBot
-              ? appBotCommitIdentity(runCommand!.checkpointBot)
-              : undefined,
+          runCommand!.commitPolicy?.bot ?? runCommand!.checkpointBot,
         ),
       );
       const requestId = randomUUID();
@@ -2986,11 +2970,7 @@ export async function executeRunnerCommand(
           undefined,
           env,
           inputFiles.map((file) => file.path),
-          runCommand!.commitPolicy
-            ? appBotCommitIdentity(runCommand!.commitPolicy.bot)
-            : runCommand!.checkpointBot
-              ? appBotCommitIdentity(runCommand!.checkpointBot)
-              : undefined,
+          runCommand!.commitPolicy?.bot ?? runCommand!.checkpointBot,
         ),
       ).catch((error: unknown) =>
         journalCaught(

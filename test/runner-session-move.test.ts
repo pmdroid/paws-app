@@ -1,3 +1,4 @@
+import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -239,6 +240,7 @@ async function setup() {
         event,
       });
     const sessionId = command.profile.agent === "opencode" ? "ses_previous" : "claude-session";
+    if (head !== command.repository.baseSha) await answeredCandidate(db, command, head);
     await results.submit({
       runnerId,
       runId: command.runId,

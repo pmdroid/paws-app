@@ -109,12 +109,7 @@ async function fixture(options: { claudeVersion?: string; codexVersion?: string 
     generation: 3,
     issuedAt: now,
     expiresAt: now + 3_600_000,
-    repository: {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha,
-    },
+    repository: { id: "fixture/repository", baseSha },
     profile: { agent: "claude", model: null },
     prompt: "Implement the assigned issue",
   };
@@ -210,14 +205,6 @@ async function fixture(options: { claudeVersion?: string; codexVersion?: string 
         async postResult(_runId, _generation, result) {
           posted.push(result);
           return { duplicate: false };
-        },
-        async repositoryCredential() {
-          return {
-            token: "fixture-token",
-            expiresAt: now + 3_600_000,
-            remoteUrl: command.repository.remoteUrl,
-            branch: null,
-          };
         },
         async renewCertificate() {
           return paired;

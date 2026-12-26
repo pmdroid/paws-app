@@ -99,12 +99,7 @@ async function turn(
     expiresAt: Date.now() + 60_000,
     profile: { agent: "claude", model: "fixture-model" },
     account: RUNNER_ACCOUNT,
-    repository: {
-      owner: "acme",
-      repo: "monorepo",
-      remoteUrl: "https://github.com/acme/monorepo.git",
-      baseSha,
-    },
+    repository: { id: "acme/monorepo", baseSha },
     prompt: read.prompt ?? "Implement the request",
     type: "run",
     checkpoint: false,

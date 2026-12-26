@@ -4,7 +4,12 @@ import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./pro
 import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
-import { isResponseTaskMode, RunnerBlockedError, RunnerCapacityWait } from "../core";
+import {
+  isResponseTaskMode,
+  repositoryIdOf,
+  RunnerBlockedError,
+  RunnerCapacityWait,
+} from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
@@ -66,8 +71,7 @@ import {
   runnerAgentTargetsSteps,
   runnerAgentCurrentVersionSteps,
   runnerCancelPendingSteps,
-  runnerCheckpointPendingSteps,
-  branchHeldByOtherItemSteps,
+  savesFinalCheckpointSteps,
   runnerCommandAcknowledgedBySteps,
   runnerCommandAuthorityUntilSteps,
   runnerCommandEnvelopeSteps,
@@ -118,6 +122,7 @@ import {
   CONTROL_PLANE_PROTOCOL_LEVEL,
   PROVIDER_ACCESS_FILE,
   RunnerCommandSchema,
+  StoredRunnerCommandSchema,
   RunnerEventSchema,
   type RunnerEvent,
   legacyAgent,
@@ -242,12 +247,7 @@ export function createRunnerWork(options: {
     const execution = yield* getRunSteps(q, runId);
     const item = execution ? yield* getWorkItemSteps(q, execution.itemId) : null;
     const checkpointing =
-      item?.currentRunId === runId &&
-      (yield* runnerCheckpointPendingSteps(q, runId, now())) &&
-      !(
-        (item.cancelRequested || item.state === "cancelled") &&
-        (yield* branchHeldByOtherItemSteps(q, item.branchName, item.id))
-      );
+      item !== null && (yield* savesFinalCheckpointSteps(q, item, runId, now()));
     if (
       !item ||
       item.currentRunId !== runId ||
@@ -364,11 +364,7 @@ export function createRunnerWork(options: {
       (command.publishArtifacts === true && !current.publishArtifacts) ||
       command.tools !== undefined ||
       (command.repository === undefined) !== (current.repository === undefined) ||
-      (command.repository &&
-        (!current.repository ||
-          command.repository.owner !== current.repository.owner ||
-          command.repository.repo !== current.repository.repo ||
-          command.repository.remoteUrl !== current.repository.remoteUrl))
+      (current.repository && command.repository?.id !== repositoryIdOf(current.repository))
     )
       throw new RunnerWorkFencedError("Response task binding changed");
   }
@@ -411,9 +407,7 @@ export function createRunnerWork(options: {
     const current = yield* taskSteps(q, runId, work.workspaceId, allowPendingQuestion);
     if (
       current.item.id !== command.itemId ||
-      current.repository.owner !== command.repository.owner ||
-      current.repository.repo !== command.repository.repo ||
-      current.repository.remoteUrl !== command.repository.remoteUrl
+      repositoryIdOf(current.repository) !== command.repository.id
     )
       throw new Error("Run repository binding changed.");
     return work;
@@ -449,7 +443,7 @@ export function createRunnerWork(options: {
     const stored = yield* runnerCommandEnvelopeSteps(q, work.commandId);
     if (stored === null) throw new Error("Run command is unavailable.");
     const envelope = JSON.parse(stored) as { payload: string };
-    const command = RunnerCommandSchema.parse(
+    const command = StoredRunnerCommandSchema.parse(
       JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
     );
     if (
@@ -615,12 +609,7 @@ export function createRunnerWork(options: {
     } else {
       const scoped = yield* taskSteps(q, command.runId, command.workspaceId, false, startQueued);
       item = scoped.item;
-      if (
-        item.id !== command.itemId ||
-        scoped.repository.owner !== command.repository.owner ||
-        scoped.repository.repo !== command.repository.repo ||
-        scoped.repository.remoteUrl !== command.repository.remoteUrl
-      )
+      if (item.id !== command.itemId || repositoryIdOf(scoped.repository) !== command.repository.id)
         throw new Error("Run assignment repository or task changed.");
     }
     if (item.state === "queued" && (yield* blockingIssuesSteps(q, item.id)).length > 0)
@@ -771,7 +760,7 @@ export function createRunnerWork(options: {
         const { payload } = JSON.parse(envelope);
         if (expectedPayload !== undefined && expectedPayload !== payload)
           throw new RunnerWorkFencedError();
-        const command = RunnerCommandSchema.parse(
+        const command = StoredRunnerCommandSchema.parse(
           JSON.parse(Buffer.from(payload, "base64url").toString()),
         );
         if (

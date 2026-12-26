@@ -59,12 +59,7 @@ const job: RunnerJob = {
       },
     ],
     promptContext: { sizeBytes: fullPrompt.length, sha256: hash(fullPrompt) },
-    repository: {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    },
+    repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
   },
 };
 const publish = (

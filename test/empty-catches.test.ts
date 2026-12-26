@@ -153,7 +153,6 @@ const SLEEPING_TESTS = new Set([
   "runner-runtime-inputs.test.ts",
   "runner-runtime-outage.test.ts",
   "runner-runtime-publication.test.ts",
-  "runner-runtime-push.test.ts",
   "runner-runtime-resume.test.ts",
   "runner-runtime-runtimes.test.ts",
   "runner-runtime-session.test.ts",

@@ -39,12 +39,7 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
       workspaceId: "workspace",
       issuedAt: now,
       expiresAt: now + 60_000,
-      repository: {
-        owner: "fixture",
-        repo: "repository",
-        remoteUrl: "https://github.com/fixture/repository.git",
-        baseSha: "a".repeat(40),
-      },
+      repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
       profile: { agent: "claude", model: null },
       prompt: "Implement the assigned issue",
     },
@@ -110,9 +105,6 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
       },
       async postResult() {
         return { duplicate: false };
-      },
-      async repositoryCredential() {
-        throw new Error("Repository access must not begin after shutdown");
       },
       async renewCertificate() {
         return paired;
@@ -248,9 +240,6 @@ for (const failure of ["hung", "rejected"] as const)
         },
         async postResult() {
           return { duplicate: false };
-        },
-        async repositoryCredential() {
-          throw new Error("unused");
         },
         async renewCertificate() {
           return paired;
@@ -388,9 +377,6 @@ test("command rejections are reported once", async () => {
       async postResult() {
         return { duplicate: false };
       },
-      async repositoryCredential() {
-        throw new Error("unused");
-      },
       async renewCertificate() {
         return paired;
       },
@@ -438,12 +424,7 @@ test("lowering concurrency or falling below the minimum version holds back new w
     workspaceId: "workspace",
     issuedAt: now,
     expiresAt: now + 60_000,
-    repository: {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    },
+    repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
     profile: { agent: "claude", model: null },
     prompt: "Implement the assigned issue",
   });
@@ -499,9 +480,6 @@ test("lowering concurrency or falling below the minimum version holds back new w
       },
       async postResult() {
         return { duplicate: false };
-      },
-      async repositoryCredential() {
-        throw new Error("unused");
       },
       async renewCertificate() {
         return paired;
@@ -629,9 +607,6 @@ test("an execution an older release ended is confirmed only after the broker sto
       async postResult() {
         throw new Error("A historical execution must not report a new result");
       },
-      async repositoryCredential() {
-        throw new Error("unused");
-      },
       async renewCertificate() {
         return paired;
       },
@@ -721,12 +696,7 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
     const review = {
       ...run("first", "run-a"),
       type: "review",
-      repository: {
-        owner: "fixture",
-        repo: "repository",
-        remoteUrl: "https://github.com/fixture/repository.git",
-        baseSha: sha,
-      },
+      repository: { id: "fixture/repository", baseSha: sha },
     };
     delete (review as Record<string, unknown>).sessionId;
     delete (review as Record<string, unknown>).sessionGeneration;
@@ -804,14 +774,6 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
         },
         async postResult() {
           return { duplicate: false };
-        },
-        async repositoryCredential() {
-          return {
-            token: "fixture",
-            expiresAt: now + 60_000,
-            remoteUrl: "https://github.com/fixture/repository.git",
-            branch: null,
-          };
         },
         async renewCertificate() {
           return paired;

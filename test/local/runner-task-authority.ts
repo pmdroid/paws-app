@@ -26,6 +26,7 @@ import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts"
 import { saveAndStartWork } from "../../src/work-start";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { tempStore } from "../pglite";
+import { repositoryBinding } from "../repository-binding";
 
 const fakeTool = { name: "fake_consult", description: "Ask a fake agent.", inputSchema: {} };
 
@@ -86,8 +87,16 @@ export async function probeRunnerTaskAuthority(
   chmodSync(key, 0o600);
   const tls = { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
   const objects = createFakeRunnerTranscriptObjects();
-  const mints: string[] = [];
-  let onMint: (() => Promise<unknown>) | undefined;
+  const hostReads: string[] = [];
+  let onRead: (() => Promise<unknown>) | undefined;
+  const gitHost = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () =>
+      new Response("0000", {
+        headers: { "content-type": "application/x-git-upload-pack-advertisement" },
+      }),
+  });
   const coordinator = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),
     root: identity,
@@ -98,19 +107,20 @@ export async function probeRunnerTaskAuthority(
     now: () => now,
     transcripts: { objects, key: randomBytes(32) },
     repositoryAccess: {
-      github: {
-        async mintInstallationToken(input) {
-          assert(input.access);
-          mints.push(input.access);
-          await onMint?.();
-          return {
-            token: "fixture-read-token",
-            repository: input.repository,
-            expiresAt: now + 3_600_000,
-          };
+      host: {
+        async gitAccess(repository, mode) {
+          hostReads.push(`${mode} ${repository}`);
+          await onRead?.();
+          const url = `http://127.0.0.1:${gitHost.port}/repository.git`;
+          return { state: "ready", value: { url, signIn: null } };
         },
       },
-      installationForRepository: async () => "fixture-installation",
+      github: {
+        async mintInstallationToken(): Promise<never> {
+          throw new Error("A runner gets no repository token");
+        },
+      },
+      installationForRepository: async () => null,
     },
     onError(error) {
       throw error;
@@ -133,6 +143,15 @@ export async function probeRunnerTaskAuthority(
       now: () => now,
     });
   const daemon = openDaemon("daemon");
+  const gitRead = async (runId: string) => {
+    const target = { kind: "run" as const, runId, generation: 1, repository: "fixture/repository" };
+    const relay = await daemon.gitRelay.open(target);
+    try {
+      return (await fetch(`${relay.url}/info/refs?service=git-upload-pack`)).status;
+    } finally {
+      await relay.close();
+    }
+  };
   const status = (code: number) => (error: unknown) =>
     error instanceof RunnerRequestError && error.status === code;
   const hash = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
@@ -324,7 +343,7 @@ export async function probeRunnerTaskAuthority(
         await assert.rejects(submit(), status(409));
         await local.acknowledgeCommand(command.id);
         await member(1);
-        assert.equal(mints.length, 0);
+        assert.equal(hostReads.length, 0);
         observe(`standalone ${purpose} keeps its Paws session and checks live access`, true, {
           purpose,
         });
@@ -370,12 +389,7 @@ export async function probeRunnerTaskAuthority(
       q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
     );
     if (scenario === "paws") return await probeStandalone(runnerId);
-    const repository = {
-      owner: "fixture",
-      repo: "repository",
-      remoteUrl: "https://github.com/fixture/repository.git",
-      baseSha: "a".repeat(40),
-    };
+    const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
     await write((q) =>
       q.orm.insert(q.t.workspaceRepository).values({
         workspaceId: workspace.id,
@@ -405,7 +419,8 @@ export async function probeRunnerTaskAuthority(
           actorId: "task-owner",
         });
         await saveTaskMode(db, item.id, purpose, 0, withRepository);
-        if (withRepository) await bindWorkItemRepository(db, item.id, repository);
+        if (withRepository)
+          await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
         const scope = await coordinator.work.scopeTask(run.id, workspace.id);
         const command: Extract<RunnerCommand, { type: "task" }> = {
           id: workspaceId(),
@@ -553,15 +568,9 @@ export async function probeRunnerTaskAuthority(
           ).toString("utf8"),
           Buffer.from(preparedTaskPrompt).subarray(0, 524_288).toString("utf8"),
         );
-        const minted = mints.length;
-        if (withRepository)
-          assert.equal(
-            (await daemon.repositoryCredential(run.id, 1, "read", grant.token)).branch,
-            null,
-          );
-        else await assert.rejects(daemon.repositoryCredential(run.id, 1, "read", grant.token));
-        await assert.rejects(daemon.repositoryCredential(run.id, 1, "write", grant.token));
-        assert.equal(mints.length, minted + Number(withRepository));
+        const readsBefore = hostReads.length;
+        assert.equal(await gitRead(run.id), withRepository ? 200 : 403);
+        assert.equal(hostReads.length, readsBefore + Number(withRepository));
         await assert.rejects(
           daemon.sendEvent(
             {
@@ -686,12 +695,9 @@ export async function probeRunnerTaskAuthority(
         const taskGeneration = (step: number) =>
           taskSet((q) => ({ generation: sql`${q.t.workItemTask.generation} + ${step}` }));
         if (withRepository) {
-          onMint = taskGeneration(1);
-          await assert.rejects(
-            daemon.repositoryCredential(run.id, 1, "read", grant.token),
-            status(409),
-          );
-          onMint = undefined;
+          onRead = taskGeneration(1);
+          assert.equal(await gitRead(run.id), 409);
+          onRead = undefined;
           await taskGeneration(-1)();
         }
         const session = (set: (q: Q) => Record<string, unknown>) => () =>
@@ -743,7 +749,6 @@ export async function probeRunnerTaskAuthority(
             purpose,
             withRepository,
             noCandidate: true,
-            noWriteCredential: true,
             authorityFences: 7,
             resultDuplicate: true,
           },
@@ -821,8 +826,8 @@ export async function probeRunnerTaskAuthority(
       await daemon.acknowledgeCommand(command.id);
       now = Date.now();
     }
-    assert(mints.every((value) => value === "read"));
-    assert.equal(mints.length, 4);
+    assert.deepEqual(new Set(hostReads), new Set(["read fixture/repository"]));
+    assert.equal(hostReads.length, 4);
     await write((q) =>
       q.orm
         .update(q.t.workspaceMember)
@@ -853,6 +858,7 @@ export async function probeRunnerTaskAuthority(
   } finally {
     daemon.close();
     await enrollment.stop(true);
+    await gitHost.stop(true);
     await coordinator.stop();
     await close();
   }

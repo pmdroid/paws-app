@@ -52,12 +52,7 @@ function fixture() {
       purpose: "artifact",
       profile: { agent: "claude", model: null },
       prompt: "Create an artifact",
-      repository: {
-        owner: "fixture",
-        repo: "repository",
-        remoteUrl: "https://github.com/fixture/repository.git",
-        baseSha: "a".repeat(40),
-      },
+      repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
     },
   };
   return {

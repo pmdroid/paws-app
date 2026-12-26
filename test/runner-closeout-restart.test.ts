@@ -934,7 +934,7 @@ test("checks take the slot their item's finished turn left, and another item wai
       generation: 1,
       issuedAt,
       expiresAt: issuedAt + 60_000,
-      repository: { owner: "acme", repo: "fixture", remoteUrl: REMOTE, baseSha: f.base },
+      repository: { id: "acme/fixture", baseSha: f.base },
       profile: { agent: "claude", model: null },
       prompt: "Make the change.",
     });

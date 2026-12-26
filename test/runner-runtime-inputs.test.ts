@@ -83,9 +83,6 @@ async function fixture(purpose: "answer" | "artifact", context: boolean) {
     async postResult() {
       throw new Error("No worker result");
     },
-    async repositoryCredential() {
-      throw new Error("Repository-free task");
-    },
     async renewCertificate() {
       return paired;
     },

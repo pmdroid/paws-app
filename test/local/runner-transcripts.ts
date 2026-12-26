@@ -27,6 +27,7 @@ import {
 } from "../../src/runner-transcripts";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { copyMigratedPglite } from "../pglite";
+import { repositoryBinding } from "../repository-binding";
 
 export async function probeRunnerTranscripts(
   root: string,
@@ -110,13 +111,8 @@ export async function probeRunnerTranscripts(
   await bindLinearSessionTask(db, "transcript-session", item.delegationId, {
     actorId: "owner",
   });
-  const repository = {
-    owner: "fixture",
-    repo: "repository",
-    remoteUrl: "https://github.com/fixture/repository.git",
-    baseSha: "a".repeat(40),
-  };
-  await bindWorkItemRepository(db, item.id, repository);
+  const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
+  await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
   await db.run((q) =>
     q.exec(
       q.orm

@@ -301,9 +301,7 @@ describe("runner protocol", () => {
     itemId: "item",
     generation: 0,
     repository: {
-      owner: "acme",
-      repo: "app",
-      remoteUrl: "https://github.com/acme/app.git",
+      id: "acme/app",
       baseSha: "a".repeat(40),
     },
     profile: { agent: "claude", model: null },

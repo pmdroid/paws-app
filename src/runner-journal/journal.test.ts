@@ -14,12 +14,7 @@ const command: WorkCommand = {
   runId: "run",
   itemId: "item",
   generation: 1,
-  repository: {
-    owner: "owner",
-    repo: "repo",
-    remoteUrl: "https://github.com/owner/repo.git",
-    baseSha: "a".repeat(40),
-  },
+  repository: { id: "owner/repo", baseSha: "a".repeat(40) },
   profile: { agent: "codex", model: null },
   prompt: "Implement delegated work",
 };
@@ -516,14 +511,14 @@ test("a publication keeps its first outcome, published commit and refusal across
       candidateSha: "b".repeat(40),
       tokens: 7,
     };
-    expect(await journal.beginPublication(execution.id, outcome, "c".repeat(40))).toEqual({
-      result: outcome,
-      lease: "c".repeat(40),
-    });
+    expect(await journal.beginPublication(execution.id, outcome)).toEqual({ result: outcome });
     expect(journal.execution(execution.id)?.phase).toBe("publishing");
     await journal.beginPublication(execution.id, { ...outcome, stopReason: "error" });
     expect(journal.publication(execution.id)?.result.stopReason).toBe("end_turn");
     expect(() => journal.published(execution.id, "not a sha")).toThrow();
+    const handOver = { sequence: 1, sha: "c".repeat(40), receiptId: "receipt" };
+    journal.handedOver(execution.id, { sequence: 1, sha: handOver.sha });
+    journal.handedOver(execution.id, handOver);
     journal.published(execution.id, "d".repeat(40));
     journal.close();
     journal = openExecutionJournal(root);
@@ -533,7 +528,7 @@ test("a publication keeps its first outcome, published commit and refusal across
     journal.published(execution.id, "e".repeat(40));
     expect(journal.publication(execution.id)).toEqual({
       result: outcome,
-      lease: "c".repeat(40),
+      handOver,
       publishedSha: "d".repeat(40),
       refused: "fenced by Paws",
     });

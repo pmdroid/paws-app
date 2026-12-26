@@ -10,7 +10,11 @@ import { tempStore } from "./pglite";
 const WORKSPACE = "01JZCREDIT000000000000000W";
 const STARTER = "01JZCREDIT000000000000000S";
 const ADDER = "01JZCREDIT000000000000000A";
-const BOT = { appId: "99", id: 88, login: "paws-test[bot]" };
+const BOT = {
+  login: "paws-test[bot]",
+  name: "Paws",
+  email: "88+paws-test[bot]@users.noreply.github.com",
+};
 
 async function fixture() {
   const { db, close } = await tempStore();

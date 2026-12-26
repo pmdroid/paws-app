@@ -36,8 +36,6 @@ def main():
     run(BUN, '--no-env-file', str(APP / 'src/index.ts'), 'prepare')
     for path in (HOME, *HOME.rglob('*')):
         os.chown(path, runner.pw_uid, runner.pw_gid)
-    for path in (ROOT / 'origin.git', *(ROOT / 'origin.git').rglob('*')):
-        os.chown(path, runner.pw_uid, runner.pw_gid)
     runtime = HOME / 'runtime'
     runtime.mkdir(mode=0o700)
     os.chown(runtime, runner.pw_uid, runner.pw_gid)
