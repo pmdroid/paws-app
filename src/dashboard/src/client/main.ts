@@ -391,6 +391,7 @@ async function signedIn(response: Response): Promise<boolean> {
 function readerChanged(): void {
   if (workspaceReader() === shownReader) return;
   shownReader = workspaceReader();
+  newWork.resetReader();
   loader.reset();
   closeout.logs = {};
   closeout.issueCheck = {};

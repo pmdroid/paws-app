@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appBotCommitIdentity, commitIdentityEnv, validateCommitAttribution } from "../src/core";
 import { commitCheckpoint, git } from "../src/acp";
-import { createGitHubTokenProvider } from "../src/auth";
+import { createGitHubTokenProvider } from "./github-host";
 import { signRunnerCommand, verifyRunnerCommand, type RunnerCommand } from "../src/runner-protocol";
 
 const roots: string[] = [];

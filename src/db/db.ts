@@ -15,6 +15,9 @@ type Body<T> = (q: Q) => Steps<T>;
 type AgentProviders = () => ReadonlyMap<string, string> | undefined;
 export type Q = {
   readonly agentProviders?: AgentProviders;
+  readonly workspaceAgents?: (
+    workspaceId: string,
+  ) => readonly { id: string; label: string; version: string }[];
   readonly vmProviders?: readonly VmProviderCatalogue[];
   readonly signInPolicy?: (
     agent: string,
@@ -46,7 +49,10 @@ export function afterCommit(q: Q, hook: () => void): void {
   else hooks.push(hook);
 }
 
-type ProviderContext = Pick<Q, "agentProviders" | "vmProviders" | "signInPolicy">;
+type ProviderContext = Pick<
+  Q,
+  "workspaceAgents" | "agentProviders" | "vmProviders" | "signInPolicy"
+>;
 function queries(handle: unknown, hooks: (() => void)[], providers: ProviderContext): Q {
   const q: Q = {
     ...providers,
@@ -120,8 +126,9 @@ export function postgresDb(
   agentProviders?: AgentProviders,
   vmProviders?: Q["vmProviders"],
   signInPolicy?: Q["signInPolicy"],
+  workspaceAgents?: Q["workspaceAgents"],
 ): Db {
-  const providers = { agentProviders, vmProviders, signInPolicy };
+  const providers = { agentProviders, vmProviders, signInPolicy, workspaceAgents };
   return {
     orm: pg,
     run: (body) => committed((hooks) => drivePg(pg, body, hooks, providers), true),

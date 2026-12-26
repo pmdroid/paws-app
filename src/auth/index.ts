@@ -1,11 +1,4 @@
-export { createGitHubTokenProvider, MISSING_GITHUB_APP_MESSAGE } from "./provider";
-export type {
-  GitHubAuthSource,
-  GitHubFetch,
-  GitHubTokenProvider,
-  GitHubTokenProviderConfig,
-} from "./provider";
-export { createGitHubInstallationCheck } from "./installation";
+export { createCodeHostContext } from "./code-host-context";
 export { createWorkspaceGitHubActivation, type ActiveGitHubApp } from "./workspace-app";
 export {
   githubAppAuthorization,

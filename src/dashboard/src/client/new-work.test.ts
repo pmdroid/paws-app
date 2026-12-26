@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { setWorkspaceReader, workspaceReader, standaloneWorkspace } from "./workspace-identity";
 import { Window } from "happy-dom";
 import { unmountReactRoots } from "./react-roots";
 import { NEW_WORK_PANEL, workPanelButton } from "./work-panel";
@@ -369,6 +370,116 @@ describe("New work panel", () => {
     const html = renderChosenFiles([{ name: "<b>leads.csv", size: 3200 }]);
     expect(html).toContain("&lt;b&gt;leads.csv");
     expect(html).toContain("3 KB");
+  });
+
+  test("changing readers discards saved proposals and the open form before fetching new permissions", async () => {
+    const previous = workspaceReader();
+    const standalone = standaloneWorkspace();
+    try {
+      setWorkspaceReader("alice", true);
+      const proposal = {
+        itemId: "01J",
+        key: "PAWS-1",
+        version: 0,
+        title: "Private proposal",
+        brief: "Private brief",
+        acceptanceCriteria: "",
+        repository: "acme/web",
+        mode: "code",
+      };
+      const initial = globalThis.fetch;
+      globalThis.fetch = (async (input: URL | string) =>
+        String(input).endsWith("/api/work/proposals")
+          ? Response.json({ proposals: [proposal] })
+          : initial(input)) as unknown as typeof fetch;
+      const { root, form } = await mounted();
+      await until(() => form.saved?.length === 1);
+      expect(root.textContent).toContain(proposal.title);
+      setWorkspaceReader("bob", true);
+      globalThis.fetch = (async () =>
+        Response.json({ canStart: false })) as unknown as typeof fetch;
+      expect(form.saved).toBeNull();
+      form.mount(root, ENGINE, "live");
+      expect(root.hidden).toBe(true);
+      expect(root.textContent).not.toContain(proposal.title);
+      expect(root.querySelector("form")).toBeNull();
+    } finally {
+      setWorkspaceReader(previous, standalone);
+    }
+  });
+
+  test("only the current reader handles a click on a shared proposal", async () => {
+    const previous = workspaceReader();
+    const standalone = standaloneWorkspace();
+    try {
+      setWorkspaceReader("alice", true);
+      const proposal = {
+        itemId: "01J",
+        key: "PAWS-1",
+        version: 0,
+        title: "Shared proposal",
+        brief: "Shared brief",
+        acceptanceCriteria: "",
+        repository: "acme/web",
+        mode: "code",
+      };
+      const initial = globalThis.fetch;
+      const versions: number[] = [];
+      globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          versions.push(JSON.parse(String(init.body)).version);
+          return Response.json(proposal);
+        }
+        return String(input).endsWith("/api/work/proposals")
+          ? Response.json({ proposals: [proposal] })
+          : initial(input);
+      }) as unknown as typeof fetch;
+      const { root, form } = await mounted();
+      await until(() => form.saved?.length === 1);
+      setWorkspaceReader("bob", true);
+      proposal.version = 1;
+      form.mount(root, ENGINE, "live");
+      await until(() => form.saved?.[0]?.version === 1);
+      root.querySelector<HTMLButtonElement>('[data-proposal-action="dismiss"]')!.click();
+      await until(() => versions.length > 0);
+      expect(versions).toEqual([1]);
+    } finally {
+      setWorkspaceReader(previous, standalone);
+    }
+  });
+
+  test("an old New work permission reply cannot reopen the panel after sign-out", async () => {
+    const previous = workspaceReader();
+    const standalone = standaloneWorkspace();
+    const reply = Promise.withResolvers<Response>();
+    const parsed = Promise.withResolvers<void>();
+    try {
+      setWorkspaceReader("alice", true);
+      const root = document.createElement("div");
+      document.body.append(root);
+      const form = createNewWork(async () => {});
+      globalThis.fetch = (() => reply.promise) as unknown as typeof fetch;
+      form.mount(root, ENGINE, "live");
+      setWorkspaceReader("");
+      form.resetReader();
+      reply.resolve({
+        ok: true,
+        json: async () => ({
+          get canStart() {
+            parsed.resolve();
+            return true;
+          },
+          repositories: ["alice/private"],
+          modes: ["code"],
+        }),
+      } as Response);
+      await parsed.promise;
+      expect(form.saved).toBeNull();
+      expect(root.hidden).toBe(true);
+      expect(root.querySelector("form")).toBeNull();
+    } finally {
+      setWorkspaceReader(previous, standalone);
+    }
   });
 
   test("a saved proposal edits with a disconnected repository and saves without starting", async () => {

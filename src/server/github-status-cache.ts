@@ -1,3 +1,5 @@
+import { mapLimited } from "../core";
+
 export type GitHubStatus = { status: string; installationUrl: string; repositoryCount: number };
 
 export type GitHubStatusCache = ReturnType<typeof createGitHubStatusCache>;
@@ -36,20 +38,4 @@ export function everyLimited<T>(
       (caught: unknown) => stop(() => reject(caught)),
     );
   });
-}
-
-export async function mapLimited<T, R>(
-  items: readonly T[],
-  limit: number,
-  map: (item: T) => Promise<R>,
-  stopped = () => false,
-) {
-  const results: R[] = [];
-  let next = 0;
-  const worker = async () => {
-    for (let index = next++; index < items.length && !stopped(); index = next++)
-      results[index] = await map(items[index]!);
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
 }

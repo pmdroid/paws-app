@@ -240,6 +240,12 @@ export function createPluginPackages(options: {
         yield* requireInstallerSteps(q, actor);
         const winner = yield* pluginPackageSteps(q, name, version);
         if (winner) return same(winner);
+        // Invariant: Startup retains one version per package. Changing identity would silently remove a connected plugin.
+        const prior = (yield* pluginPackagesSteps(q)).filter((row) => row.package === name);
+        if (prior.some((row) => row.kind !== manifest.kind || row.pluginId !== manifest.id))
+          throw new PluginPackageError(
+            "Every version must provide the same plugin ID and kind. Remove the existing package before changing it.",
+          );
         const other = yield* pluginProvidedByOtherSteps(q, {
           package: name,
           kind: manifest.kind,
@@ -257,7 +263,8 @@ export function createPluginPackages(options: {
           sha256: manifest.sha256,
           code,
           installedBy: actor.userId,
-          installedAt: now(),
+          // Why: Startup and pruning use installation order, even when two writes share a millisecond.
+          installedAt: Math.max(now(), (prior.at(-1)?.installedAt ?? -1) + 1),
         });
         yield* auditWorkspaceAccessSteps(q, {
           ...actor,
