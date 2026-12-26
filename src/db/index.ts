@@ -58,6 +58,7 @@ export { UnknownDatabaseError } from "./db-check";
 export * from "./linear-budget";
 export {
   afterCommit,
+  type ApprovedAgentPackage,
   observeDb,
   postgresDb,
   type Db,
@@ -120,6 +121,7 @@ export * from "./session-cleanup";
 export * from "./linear-delivery";
 export * from "./workspace";
 export * from "./workspace-mode";
+export * from "./workspace-sign-in";
 export * from "./local-workspace";
 export * from "./workspace-auth";
 export * from "./workspace-invites";

@@ -1,6 +1,8 @@
 import { setImmediate, setTimeout } from "node:timers/promises";
 import {
   mainTestChecks,
+  PolicyReadUnavailable,
+  readMainPolicy,
   trustedMainFile,
   upstreamMainFile,
   type GitReader,
@@ -45,6 +47,16 @@ export function trustedPipeline(file: RepositoryConfig) {
   return pipelines.get(file);
 }
 
+const probeChecks = new WeakMap<RepositoryConfig, () => ReturnType<typeof readMainPolicy>>();
+// Invariant: Only the Closeout policy reader judges probes, because it also reads the files they name.
+export async function probesError(file: RepositoryConfig): Promise<string | undefined> {
+  const policy = await probeChecks.get(file)?.();
+  if (!policy || !("ok" in policy)) return undefined;
+  if (policy.kind === "unavailable")
+    throw new PolicyReadUnavailable(policy.message, policy.retryAfterMs, REPOSITORY_CONFIG_PATH);
+  return policy.probes ? policy.message : undefined;
+}
+
 const reads = new Map<
   Parameters<typeof trustedMainFile>[2],
   Map<string, Promise<RepositoryConfig>>
@@ -76,6 +88,8 @@ export async function readMirrorRepositoryConfig(
       config.mainCommit = file.commit;
       if (entries !== undefined && !config.error)
         pipelines.set(config, { commit: file.commit, entries });
+      if (config.probes?.length)
+        probeChecks.set(config, () => readMainPolicy(mirror, file.commit, remote));
       if (values && !config.error) overrides.set(config, { commit: file.commit, values });
     }
     return config;

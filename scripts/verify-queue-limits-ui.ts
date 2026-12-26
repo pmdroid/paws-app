@@ -32,12 +32,7 @@ const server = Bun.serve({
         accounts: [],
       });
     if (path === "/api/settings/skills")
-      return Response.json({
-        skills: [],
-        rollouts: [],
-        agents: ["claude", "codex"],
-        limitBytes: 1,
-      });
+      return Response.json({ skills: [], rollouts: [], limitBytes: 1 });
     return (
       (await handleAgentSettingsRequest(request, { home: configPath, csrfToken: "fixture" })) ??
       (await handleTimeLimitSettingsRequest(request, {

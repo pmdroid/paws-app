@@ -8,8 +8,10 @@ export const INSTALL_USAGE = "usage: paws install secrets [--env-file PATH]";
 export async function runInstallCli(
   argv: readonly string[],
   source: EnvSource,
-  withSecrets: (merged: EnvSource, work: () => Promise<void>) => Promise<void> = (_, work) =>
-    work(),
+  withSecrets: (
+    merged: EnvSource,
+    work: (defaultSignIn: "linear" | "github") => Promise<void>,
+  ) => Promise<void> = (_, work) => work("github"),
 ): Promise<number> {
   const [step, flag, value, ...rest] = argv;
   if (
@@ -26,12 +28,12 @@ export async function runInstallCli(
   const paths = pawsPaths(home);
   ensureLayout(paths);
   try {
-    await withSecrets(merged, async () =>
+    await withSecrets(merged, async (defaultSignIn) =>
       runSecretsStep({
         home,
         prompter: { say: (text) => process.stdout.write(`${text}\n`) },
         publicUrl: merged.PAWS_PUBLIC_URL || null,
-        signIn: merged.PAWS_SIGN_IN?.trim() === "github" ? "github" : "linear",
+        signIn: (merged.PAWS_SIGN_IN?.trim() || defaultSignIn) === "github" ? "github" : "linear",
       }),
     );
     return 0;

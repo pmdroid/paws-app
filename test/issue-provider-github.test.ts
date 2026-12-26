@@ -2,32 +2,41 @@ import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
 import { followUpMember } from "./follow-up-member";
 import { test, expect } from "bun:test";
 import { generateKeyPairSync, createHmac } from "node:crypto";
+import { rmSync } from "node:fs";
 import { createGitHubIssueCalls } from "../packages/plugin-github/src/host";
 import { checkGitHubSignature } from "../packages/plugin-github/src/github";
 import {
-  createGitHubIssuesProvider,
   createFakeIssueSource,
   githubIssuesDefinition,
+  githubIssuesTracker,
   createPluginRegistry,
   resolvePluginInputs,
   runIssueProviderContract,
-  type GitHubIssuesOptions,
+  type RepositoryTracker,
+  type RepositoryTrackerOptions,
 } from "../src/plugins";
+import { tempHome } from "./helpers";
 import { wireSources } from "./wire-sources";
 import {
   applyWorkItemEvent,
   ISSUE_SOURCE_TARGET,
   OutboxDispatcher,
+  pluginInUseSteps,
   recordConfirmedRemoteMerge,
   recordItemPullRequest,
   replaceSetting,
 } from "../src/db";
 import { type IssueStartRequest } from "../src/issue-intake";
+import { startInstalledPlugins } from "../src/plugin-packages";
 import { createGitHubIssueRoutes, registerGitHubIssues } from "../src/source-wiring";
 import { startWorkFromIssue } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { postGitHubWebhook } from "./github-host";
+import { installPackagedPlugin, packagedPlugin } from "./packaged-plugin";
+
+const built = (await packagedPlugin("github-issues")) as { default: () => RepositoryTracker };
+const tracker = built.default();
 
 const secret = "synthetic-webhook-key";
 const fakeTokens = { mode: "app" as const, tokenFor: async () => "fake" };
@@ -75,7 +84,7 @@ function fake() {
   const access = { enabled: true, issuesEvents: true, issuesWrite: true };
   const grant = { user: { ...sender }, permission: "write" };
   const currentRepo = { ...repo };
-  const options: GitHubIssuesOptions = {
+  const options: RepositoryTrackerOptions = {
     instance: "github-issues-8-55",
     repository,
     repositoryId: 55,
@@ -119,7 +128,7 @@ function fake() {
     access,
     grant,
     currentRepo,
-    ...createGitHubIssuesProvider(options),
+    ...tracker.create(options),
   };
 }
 test("GitHub Issues passes the provider contract without a conversation mirror", async () => {
@@ -150,7 +159,7 @@ test("workspace label names have defaults and cannot be overridden in a reposito
     resolvePluginInputs(registry, {}, { source: "trusted-main", commit: "abcd", values }),
   ).toThrow();
   expect(() =>
-    createGitHubIssuesProvider({ ...fake().options, labels: { startLabel: "PAWS:started" } }),
+    tracker.create({ ...fake().options, labels: { startLabel: "PAWS:started" } }),
   ).toThrow();
 });
 test("rejects wrong installations, app events, pull requests and unrelated labels as starts", async () => {
@@ -281,7 +290,7 @@ test("a replay with a new delivery header starts once, with the bound repository
           repositories: JSON.stringify([repository]),
         }),
     );
-    const { instance, provider } = registerGitHubIssues(db, intake, {
+    const { instance, provider } = registerGitHubIssues(db, intake, tracker, {
       workspaceId,
       repository,
       repositoryId: 55,
@@ -472,7 +481,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
         },
       },
     });
-    const routes = createGitHubIssueRoutes(db, intake, account, github);
+    const routes = createGitHubIssueRoutes(db, intake, account, github, tracker);
     expect(await routes.enabled(workspaceId)).toEqual([]);
     expect(await routes.toggle("other", repository, true)).toBe(false);
     expect(await routes.toggle(workspaceId, "demo/other", true)).toBe(false);
@@ -557,6 +566,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
           app: { appId: "9", installationId: "8", privateKeyPem: "" },
         }),
         silent,
+        tracker,
       );
       await ambiguous.start(async () => ({}));
       expect(another.intake.instances()).toHaveLength(0);
@@ -570,6 +580,157 @@ test("routing pins the signing App, rejects changed installations and rechecks q
     }
   } finally {
     await intake.stop();
+    await close();
+  }
+}, 30000);
+
+test("repositories connected by the bundled copy go on with the installed package, each on its own", async () => {
+  const { db, close } = await tempStore();
+  const ids: Record<string, number> = { [repository]: 55, "demo/api": 56 };
+  const names = Object.keys(ids);
+  const issueNow = (name: string) => ({
+    ...issue,
+    id: ids[name],
+    updated_at: new Date().toISOString(),
+  });
+  const cover = (covered: string[]) =>
+    seed(db, (q) =>
+      q.orm.update(q.t.workspaceGithubConnection).set({ repositories: JSON.stringify(covered) }),
+    );
+  await seed(
+    db,
+    (q) => q.orm.insert(q.t.workspace).values({ id: "w", name: "Demo", createdAt: 0 }),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: "u", name: "Sam", githubId: 42, email: "sam@example.test" }),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values({
+        ...{ workspaceId: "w", userId: "u", role: "admin", active: 1 },
+        ...{ source: "invite", checkedAt: 0 },
+      }),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values(names.map((name) => ({ workspaceId: "w", repository: name, teamId: "team" }))),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceGithubConnection)
+        .values({ workspaceId: "w", installationId: "8", secretId: "fake", repositories: "[]" }),
+  );
+  await cover(names);
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  let tokens = 0;
+  const writes: string[] = [];
+  const github = createGitHubIssueCalls({
+    tokenProvider: { mode: "app", tokenFor: async () => "fake" + ++tokens },
+    client: {
+      async request({ method, path: url }) {
+        if (method !== "GET") writes.push(method + " " + url);
+        const [, name = "", rest] = /^\/repos\/([^/]+\/[^/]+)(.*)$/.exec(url) ?? [];
+        const grants = { events: ["issues"], permissions: { issues: "write" } };
+        const answers: Record<string, unknown> = {
+          "": { id: ids[name], full_name: name, has_issues: true },
+          "/installation": { app_id: 9, id: 8, suspended_at: null, ...grants },
+          "/collaborators/alex/permission": { user: sender, permission: "write" },
+          "/issues/7": issueNow(name),
+        };
+        return { status: 200, body: url === "/user/42" ? sender : answers[rest!] };
+      },
+    },
+  });
+  async function boot(running: RepositoryTracker) {
+    const starts: IssueStartRequest[] = [];
+    const created: RepositoryTrackerOptions[] = [];
+    const create = (options: RepositoryTrackerOptions) => {
+      created.push(options);
+      return running.create(options);
+    };
+    const { intake } = await wireSources(db, {
+      issueSources: [createFakeIssueSource()],
+      handlers: {
+        async start(request) {
+          starts.push(request);
+          return { kind: "started" };
+        },
+      },
+    });
+    const app = { appId: "9", installationId: "8", privateKeyPem };
+    const account = async () => ({ app, generation: 0, webhookSecret: secret });
+    const routes = createGitHubIssueRoutes(db, intake, account, github, { ...running, create });
+    async function send(name: string) {
+      const data = { ...event, repository: { id: ids[name], full_name: name } };
+      const { body, headers } = delivery({ ...data, issue: issueNow(name) });
+      const request = new Request("https://example.test/", { method: "POST", headers, body });
+      const response = await routes.receive(JSON.parse(body.toString()), request);
+      await intake.drain();
+      return response?.status;
+    }
+    return { routes, intake, starts, created, send };
+  }
+  const folder = tempHome();
+  try {
+    const before = await boot(githubIssuesTracker);
+    for (const name of names) expect(await before.routes.toggle("w", name, true)).toBe(true);
+    expect(await db.run((q) => pluginInUseSteps(q, "issue-provider", "github-issues"))).toBe(true);
+    await before.routes.start(async () => ({}));
+    expect(await before.send(repository)).toBe(200);
+    expect(before.starts).toHaveLength(1);
+    await before.intake.stop();
+
+    await installPackagedPlugin(db, "github-issues");
+    const options = { store: db, folder, off: false, integrations: {}, github: true };
+    const plugins = await startInstalledPlugins(options);
+    expect(plugins.issueSources).toEqual([]);
+    expect(plugins.repositoryTracker!.create).not.toBe(githubIssuesTracker.create);
+    const after = await boot(plugins.repositoryTracker!);
+    try {
+      await after.routes.start(async () => ({}));
+      expect(after.intake.instances()).toEqual(before.intake.instances());
+      expect(await after.routes.enabled("w")).toEqual(names);
+      expect(await after.send(repository)).toBe(200);
+      const { instance, owner } = before.starts[0]!;
+      expect(owner).toEqual({ workspaceId: "w", userId: "u" });
+      expect(after.starts).toMatchObject([{ instance, owner, repository }]);
+
+      const { request } = after.created[0]!;
+      const get = (url: string) =>
+        request({ method: "GET", path: url, signal: AbortSignal.timeout(10_000) });
+      expect((await get(path)).status).toBe(200);
+      const minted = tokens;
+      for (const url of [
+        "/repos/demo/api/issues/7",
+        "/repos/demo/tools-private/issues/7",
+        root + "/%2e%2e/api/issues/7",
+        root + "/..\\api/issues/7",
+        root + "/issues/7/../../../api/issues/7",
+        root + "/..%2Fapi/issues/7",
+        root + "/pulls/7",
+        "/user/repos",
+        ".example.test" + root,
+      ])
+        await expect(get(url)).rejects.toThrow("Paws refused a GitHub request outside demo/tools");
+      const changing = { method: "GET" as const, path, signal: AbortSignal.timeout(10_000) };
+      const asked = request(changing);
+      changing.path = "/repos/demo/api/issues/7";
+      expect((await asked).body).toMatchObject({ id: 55 });
+      expect(tokens).toBe(minted + 1);
+      const running = after.intake.provider(instance)!;
+      await running.setStatus(before.starts[0]!.issue.externalId, "started");
+      expect(writes).toEqual(["POST " + path + "/labels"]);
+      await cover(["demo/api"]);
+      const spent = tokens;
+      await expect(get(path)).rejects.toThrow("binding");
+      expect(tokens).toBe(spent);
+      expect(await after.send(repository)).toBe(503);
+      expect(await after.send("demo/api")).toBe(200);
+      expect(after.starts.map((s) => s.repository)).toEqual([repository, "demo/api"]);
+    } finally {
+      await after.intake.stop();
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
     await close();
   }
 }, 30000);

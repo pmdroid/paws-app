@@ -72,7 +72,7 @@ export type PolicyFilesLoad =
       published?: readonly PublishedEvidence[];
       rulecheckMode?: "shadow" | "enforce";
     }
-  | { ok: false; message: string; unavailable?: true };
+  | { ok: false; message: string; unavailable?: true; probes?: boolean };
 
 export async function loadPolicyFiles(input: LoadPolicyInput): Promise<PolicyFilesLoad> {
   const staged = await originMainFiles(input);
@@ -146,12 +146,14 @@ export async function loadFileAt(
 export async function loadCommitPolicy(
   input: Pick<LoadPolicyInput, "repo" | "git">,
   commit: string,
-): Promise<{ ok: true; policy: TreePolicy | null } | { ok: false; message: string }> {
+): Promise<
+  { ok: true; policy: TreePolicy | null } | { ok: false; message: string; probes?: boolean }
+> {
   if (!isSha(commit.toLowerCase())) return { ok: false, message: "not a commit" };
   const staged = await materialize(input.git, input.repo, commit.toLowerCase());
   if (!staged.ok) return staged;
   const loaded = loadMemoryPolicy(staged.files);
-  if (!loaded.ok) return { ok: false, message: loaded.message };
+  if (!loaded.ok) return loaded;
   return { ok: true, policy: loaded.absent ? null : loaded.policy };
 }
 
@@ -288,7 +290,9 @@ async function materialize(
   git: GitReader,
   repo: string,
   commit: string,
-): Promise<{ ok: true; files: Map<string, Uint8Array> } | { ok: false; message: string }> {
+): Promise<
+  { ok: true; files: Map<string, Uint8Array> } | { ok: false; message: string; probes?: boolean }
+> {
   const files = new Map<string, Uint8Array>();
   const pending = [PUBLIC_POLICY_PATH];
   const seen = new Set<string>();
@@ -304,9 +308,13 @@ async function materialize(
     const blob = listed.blobs.find((entry) => entry.path === relative);
     if (blob === undefined) continue;
     if (blob.mode === "120000" && probes.has(relative))
-      return { ok: false, message: `probe is a symlink: ${relative}` };
+      return { ok: false, message: `probe is a symlink: ${relative}`, probes: true };
     if (!regularMode(blob.mode))
-      return { ok: false, message: `policy path is not a file: ${relative}` };
+      return {
+        ok: false,
+        message: `policy path is not a file: ${relative}`,
+        probes: probes.has(relative),
+      };
     const read = await git.readBlob(repo, blob.object);
     if (!read.ok) return { ok: false, message: UNREAD_POLICY };
     files.set(relative, read.bytes);

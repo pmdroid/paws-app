@@ -66,6 +66,11 @@ export {
   type IssueSourceConnectStart,
   type IssueSourceContext,
   type IssueSourceIdentities,
+  type IssueSourceMember,
+  type IssueSourceMembers,
+  type IssueSourcePerson,
+  type IssueSourceSignIn,
+  type IssueSourceSignInCallback,
   type IssueSourceSpend,
   type IssueSourceState,
   type IssueWebhookRequest,
@@ -372,8 +377,5 @@ export {
   type PluginInputs,
 } from "./configuration";
 
-export {
-  createGitHubIssuesProvider,
-  githubIssuesDefinition,
-  type GitHubIssuesOptions,
-} from "./builtins/github-issues";
+export { githubIssuesDefinition, githubIssuesTracker } from "./builtins/github-issues";
+export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";

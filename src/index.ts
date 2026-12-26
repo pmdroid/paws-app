@@ -319,7 +319,12 @@ import {
   usePublicationRepositories,
 } from "./git";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
-import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
+import {
+  agentPackageTargets,
+  agentRequestFile,
+  providerProgramPin,
+  recoverRunnerWorkStall,
+} from "./runner-work";
 import {
   linearCaller,
   linearCallerFor,
@@ -329,6 +334,7 @@ import {
   createLinearLedger,
   importLinearTokenFile,
   createLinearAuth,
+  createLinearBrowserSignIn,
   type LinearAuth,
   linearNeedsReconnect,
   linearSignInSaved,
@@ -515,6 +521,7 @@ import {
   delegatorCommitCredit,
   delegatorPullRequestToken,
   createWorkspaceMemberSync,
+  defaultSignIn,
   WORKSPACE_MEMBER_SYNC_EVERY_MS,
   WORKSPACE_MEMBER_SYNC_JOB,
   type WorkspacePrincipal,
@@ -620,6 +627,8 @@ export type StartOptions = {
   >;
   /* Invariant: The agents that ship with Paws. An empty list is a Paws whose admin installs the first one. */
   bundledAgents?: readonly AgentProvider[];
+  /* Why: Lets a test start work from installed agent packages before the minimum runner version allows it. */
+  startAgentPackages?: boolean;
   issueProviders?: readonly IssueProviderInstance[];
   /* Invariant: The code hosts to use. An empty list is Paws without a code host. */
   codeHosts?: readonly CodeHostPlugin[];
@@ -700,10 +709,9 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
   };
 }
 
-/* Invariant: `PAWS_SIGN_IN` picks how people sign in to the public dashboard: `linear` (the default) or `github`, which runs Paws without a Linear installation and admits only invited people. `local` opens a new Paws for one owner on this computer. */
-function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetting {
+/* Invariant: `PAWS_SIGN_IN` picks how people sign in to the public dashboard: `linear`, or `github`, which runs Paws without a Linear installation and admits only invited people. Null when it is not set. `local` opens a new Paws for one owner on this computer. */
+function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetting | null {
   const value = signInModeOf(envSource);
-  if (value === null) throw new Error('PAWS_SIGN_IN must be "linear", "github" or "local".');
   if (value === "github" && !publicDashboard)
     throw new Error("PAWS_SIGN_IN=github requires PAWS_PUBLIC_DASHBOARD=1.");
   if (value === "local" && publicDashboard)
@@ -711,12 +719,15 @@ function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetti
   return value;
 }
 
+const storedOrDefaultSignIn = async (store: Db, secretsDir: string) =>
+  defaultSignIn(store, secretsDir, await linearSignInSaved(store, secretsDir));
+
 /* Security: Decided once, before anything is served. A refused setting or a database that can't be read stops the start. A Paws without its sign-in settings starts, but opens nothing. */
 async function modeAtStart(
   store: Db,
   envSource: EnvSource,
   paths: PawsPaths,
-  input: { signIn: SignInSetting; publicDashboard: boolean },
+  input: { signIn: SignInSetting | null; publicDashboard: boolean },
 ): Promise<{ local: boolean; closed: string | null }> {
   const { secretsDir } = paths;
   const start = await decideWorkspaceMode({
@@ -760,7 +771,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw new Error("PAWS_EXECUTION must be remote.");
   const startup = checkStartup(envSource, execution);
   const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
-  const githubSignIn = startup.signIn === "github";
   const { runnerAddress, runnerCa } = startup;
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
@@ -804,6 +814,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     throw error;
   });
   if (closedReason !== null && components.web) console.warn(closedReason);
+  const githubSignIn =
+    publicDashboard &&
+    (startup.signIn ??
+      (await storedOrDefaultSignIn(database.store, paths.secretsDir).catch(
+        async (error: unknown) => {
+          await database.close().catch(() => undefined);
+          throw error;
+        },
+      ))) === "github";
   // Invariant: Paws runs without Linear when people sign in with GitHub, and when it is local.
   const withoutLinear = githubSignIn || local;
   const browserSetup = await browserSetupRuntime(database.store, runtime, envSource);
@@ -843,6 +862,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     off: pluginsOff,
     integrations: AGENT_PACKAGES,
     vmHost,
+    github: githubSignIn && options?.codeHosts?.length !== 0,
   })
     .then((started) => startSetupVms(started, vmHost))
     .catch(async (error: unknown) => {
@@ -856,7 +876,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     boat: installedBoat,
     setupVms,
     ...installedPlugins
-  } = takeInstalledBoat(keepBundledAgents(startedPlugins, bundledAgents));
+  } = takeInstalledBoat(
+    keepBundledAgents(startedPlugins, bundledAgents, options?.startAgentPackages),
+  );
+  const packageTargets = agentPackageTargets(installedPlugins.agentPackages);
   const agentProviders = installedPlugins.agentProviders.length
     ? {
         experimental: () => [
@@ -872,6 +895,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
   const pluginAgent = (agent: string) => agentPlugins?.find(agent);
+  const agentPrograms = () => {
+    const packages = [...installedPlugins.agentPackages.keys()];
+    return {
+      approved: installedPlugins.agentPackages,
+      forWorkspace: () => ({
+        resolve(id: string) {
+          const found =
+            packages.find(({ definition }) => definition.name === id) ?? agentPlugins?.find(id);
+          if (!found) throw new Error("Unknown agent provider.");
+          return found;
+        },
+      }),
+    };
+  };
   const exporter = costExporter(installedPlugins);
   const monitoring = monitoringExporter(installedPlugins);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
@@ -891,6 +928,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           label: provider.label,
           version: provider.definition.implementationVersion,
           ...providerProgramPin(provider),
+          packageTarget: packageTargets.get(provider.definition.name),
         }))
         .sort((a, b) => a.id.localeCompare(b.id)),
   );
@@ -1030,6 +1068,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     settingSectionsStore(store, SETTINGS_SECTIONS),
     startup.settings.env.defaults,
   );
+  const issueTracker =
+    installedPlugins.repositoryTracker ?? (await import("./plugins")).githubIssuesTracker;
   const vmPlugins = await Promise.try(async () => {
     const pluginModule = await import("./plugins");
     const registry = pluginModule.createPluginRegistry([
@@ -1055,7 +1095,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : [{ definition: provider.definition }];
       }) ?? []),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
-      ...(githubSignIn ? [{ definition: pluginModule.githubIssuesDefinition }] : []),
+      ...(githubSignIn ? [{ definition: issueTracker.definition }] : []),
     ];
     const experimental = experimentalSettings(paths.home).pluginSystem
       ? pluginModule.createPluginRegistry(installations)
@@ -1484,6 +1524,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const exeDevToken = exeDevTokenReader(paths.home);
   const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
+  const linearSignIn = linearConnection && {
+    ...linearConnection.memberships,
+    ...createLinearBrowserSignIn({ clientId: linearClientId }),
+  };
   if (linearConnection) {
     members = cacheLinearMemberships(linearConnection.memberships);
     memberSync = createWorkspaceMemberSync(store, linearConnection.memberships);
@@ -1561,6 +1605,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         publicUrl: runtime.publicUrl!,
         clientId: linearClientId,
         memberships: linearConnection.memberships,
+        signIn: linearSignIn!,
         verifyTeam: (id, signal) => linearConnection.access.team(id, { signal }),
         readTeams: (signal) => linearConnection.access.teams!({ signal }),
         onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
@@ -1687,10 +1732,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agents: installedAgents,
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
-    ...(agentPlugins
+    ...(agentPlugins || packageTargets.size > 0
       ? {
           providerPilot: {
-            forWorkspace: () => agentPlugins,
+            ...agentPrograms(),
             credentials: { refresh: (id: string) => agentAuth.refresh(id) },
           },
         }
@@ -1824,7 +1869,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       bootstrap: () => issueVmBootstrap(id),
       agents: () => {
         const names = agentPlugins?.list().map((agent) => agent.name) ?? [];
-        return agentRequestFile({ forWorkspace: () => agentPlugins }, names);
+        return agentRequestFile(agentPrograms(), [...names, ...packageTargets.keys()]);
       },
       readToken: () => readVmProviderToken(paths.home, id),
       enabled: () =>
@@ -2215,6 +2260,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     installedIssueSources: installedPlugins.issueSources,
     githubSignIn: withoutLinear,
     linearPlugin: options?.linearPlugin,
+    ...(linearSignIn && !withoutLinear ? { linearSignIn } : {}),
     linearWebhooks: true,
     linearClient,
   });
@@ -2227,6 +2273,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           issueIntake,
           githubIssueCredentials(store, paths.home, envSource, resolveApp),
           bundled.issues(),
+          issueTracker,
         )
       : undefined;
   await githubIssues?.start(
@@ -3986,13 +4033,13 @@ async function openCommandStore(
 
 async function withSecretStore<T>(
   source: EnvSource,
-  work: () => Promise<T>,
+  work: (store: Db | null) => Promise<T>,
   settings: string | null,
 ): Promise<T> {
   if (source.PAWS_SECRET_KEY) process.env.PAWS_SECRET_KEY ??= source.PAWS_SECRET_KEY;
   const database = await openCommandStore(source, settings);
   try {
-    return await work();
+    return await work(database?.store ?? null);
   } finally {
     await database?.close();
   }
@@ -4019,7 +4066,16 @@ if (import.meta.main || compiled()) {
   if (command === "install" && argv[1] === "secrets")
     process.exit(
       await runInstallCli(argv.slice(1), process.env, (merged, work) =>
-        withSecretStore(merged, work, null),
+        withSecretStore(
+          merged,
+          async (store) =>
+            work(
+              store === null
+                ? "github"
+                : await storedOrDefaultSignIn(store, pawsPaths(loadEnv(merged).home).secretsDir),
+            ),
+          null,
+        ),
       ),
     );
   if (command === "storage" && argv[1] === "backfill")

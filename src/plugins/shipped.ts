@@ -66,6 +66,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   },
   {
     kind: "issue-provider",
+    id: "github-issues",
+    label: "GitHub Issues",
+    package: "@pmdroid/paws-plugin-github-issues",
+    release: null,
+  },
+  {
+    kind: "issue-provider",
     id: "jira",
     label: "Jira",
     package: "@pmdroid/paws-plugin-jira",

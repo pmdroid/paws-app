@@ -1,5 +1,5 @@
 {
-  "id": "5ac0e9bc-559e-437a-90cb-5f449ab5e536",
+  "id": "a744ef42-777f-4754-8a2c-7b67c0c57c80",
   "prevId": "0125f2b4-31e5-4b71-85a1-c998d4e97adf",
   "version": "7",
   "dialect": "postgresql",
@@ -17682,6 +17682,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "sign_in": {
+          "name": "sign_in",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -17697,6 +17703,10 @@
         "workspace_mode_value": {
           "name": "workspace_mode_value",
           "value": "mode IN ('local','connected')"
+        },
+        "workspace_mode_sign_in": {
+          "name": "workspace_mode_sign_in",
+          "value": "sign_in = 'linear'"
         }
       },
       "isRLSEnabled": false
@@ -21399,126 +21409,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.cost_budget": {
-      "name": "cost_budget",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "monthly_micros": {
-          "name": "monthly_micros",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "cost_budget_workspace_id_workspace_id_fk": {
-          "name": "cost_budget_workspace_id_workspace_id_fk",
-          "tableFrom": "cost_budget",
-          "tableTo": "workspace",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "cost_budget_updated_by_workspace_user_id_fk": {
-          "name": "cost_budget_updated_by_workspace_user_id_fk",
-          "tableFrom": "cost_budget",
-          "tableTo": "workspace_user",
-          "columnsFrom": ["updated_by"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.cost_budget_level": {
-      "name": "cost_budget_level",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "month": {
-          "name": "month",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "level": {
-          "name": "level",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "raised_at": {
-          "name": "raised_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reached": {
-          "name": "reached",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "detail": {
-          "name": "detail",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "cost_budget_level_workspace_id_workspace_id_fk": {
-          "name": "cost_budget_level_workspace_id_workspace_id_fk",
-          "tableFrom": "cost_budget_level",
-          "tableTo": "workspace",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "cost_budget_level_workspace_id_month_level_pk": {
-          "name": "cost_budget_level_workspace_id_month_level_pk",
-          "columns": ["workspace_id", "month", "level"]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

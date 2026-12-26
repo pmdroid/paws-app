@@ -1,18 +1,19 @@
+import type { InstalledAgent } from "../agents";
 import { journalCaught } from "../journal";
+import {
+  agentChoices,
+  agentsWith,
+  installedName,
+  loadAgents,
+  noAgentFor,
+  refreshAgents,
+} from "./agents";
 import { renderMarkup } from "./theme";
 import { esc, waitingLabel } from "./format";
 import { readCsrfToken } from "./csrf";
 import { instructionsFeedback, instructionsLoading, instructionsPick } from "./instructions-markup";
 import { settingsStatus, settingsTable } from "./settings-markup";
-import {
-  settingsChoice,
-  settingsFold,
-  settingsRow,
-  settingsSection,
-  statusGlyph,
-} from "./ui/design-markup";
-
-export type SkillAgent = "claude" | "codex" | "grok";
+import { settingsFold, settingsRow, settingsSection, statusGlyph } from "./ui/design-markup";
 
 export type SkillPin = {
   name: string;
@@ -23,7 +24,7 @@ export type SkillPin = {
   version: string;
   sha256: string;
   sizeBytes: number;
-  agents: SkillAgent[];
+  agents: string[];
   removedAt: number | null;
 };
 
@@ -62,15 +63,15 @@ export type SkillListing = {
   skills: SkillPin[];
   rollouts?: SkillRollout[];
   updates?: Record<string, string>;
-  agents: SkillAgent[];
   limitBytes: number;
   notice?: string;
 };
 
-type SkillDraft = { source: string; ref: string; subfolder: string; agents: SkillAgent[] };
+type SkillDraft = { source: string; ref: string; subfolder: string; agents: string[] };
 
 export type SkillView = {
   data: SkillListing | null;
+  agents?: readonly InstalledAgent[] | null;
   busy: string | null;
   error: string | null;
   notice: string | null;
@@ -85,8 +86,6 @@ export function discoversSkills(draft: SkillDraft): boolean {
   return guess !== null && !guess.subfolder && !draft.subfolder.trim();
 }
 
-const AGENT_NAMES: Record<SkillAgent, string> = { claude: "Claude", codex: "Codex", grok: "Grok" };
-const ALL_AGENTS: SkillAgent[] = ["claude", "codex"];
 const PATH = "/api/settings/skills";
 
 export function parseSkillSource(
@@ -172,18 +171,18 @@ export function skillRolloutMarkup(rollout: SkillRollout | undefined): string {
 
 function skillCells(
   skill: SkillPin,
-  busy: boolean,
+  view: SkillView,
   rollout?: SkillRollout,
   update?: string,
 ): string[] {
   const name = esc(skill.name);
   const removed = skill.removedAt !== null;
   const button = (action: string, label: string) =>
-    `<button class="btn sm" type="button" data-skill="${action}" data-name="${name}"${busy ? " disabled" : ""} aria-label="${label} ${name}">${label}</button>`;
+    `<button class="btn sm" type="button" data-skill="${action}" data-name="${name}"${view.busy !== null ? " disabled" : ""} aria-label="${label} ${name}">${label}</button>`;
   return [
     `<b>${name}</b> <span class="mono" title="SHA-256 ${esc(skill.sha256)}">${esc(shortVersion(skill))}</span>${update && !removed ? `<p class="ds-hint" title="Update moves the pin to ${esc(update)}">Update available · ${esc(update.slice(0, 7))}</p>` : ""}`,
     esc(skillSourceLabel(skill)),
-    skill.agents.map((agent) => AGENT_NAMES[agent]).join(", "),
+    esc(skill.agents.map((agent) => installedName(view.agents ?? null, agent)).join(", ")),
     removed ? running("Removing from runners") : skillRolloutMarkup(rollout),
     removed
       ? ""
@@ -240,7 +239,12 @@ function skillHooksRow(skill: FoundSkill, named: boolean): string {
 }
 
 function addSkillFold(view: SkillView, data: SkillListing): string {
-  const draft = view.draft ?? { source: "", ref: "", subfolder: "", agents: data.agents };
+  const draft = view.draft ?? {
+    source: "",
+    ref: "",
+    subfolder: "",
+    agents: agentsWith(view.agents, "skills"),
+  };
   const megabytes = Math.round(data.limitBytes / (1024 * 1024));
   const text = (id: string, value: string, placeholder: string) =>
     `<input id="${id}" name="${id}" value="${esc(value)}" placeholder="${placeholder}" autocapitalize="none" spellcheck="false" aria-describedby="${id}-hint">`;
@@ -273,18 +277,8 @@ function addSkillFold(view: SkillView, data: SkillListing): string {
         text("skill-subfolder", draft.subfolder, "skills/review"),
       )}
       ${settingsRow(
-        { label: "Agents", hint: "Only Claude and Codex can load skills." },
-        `<div role="group" aria-label="Agents">${data.agents
-          .map((agent) =>
-            settingsChoice({
-              kind: "checkbox",
-              name: "skill-agent",
-              value: agent,
-              defaultChecked: draft.agents.includes(agent),
-              label: AGENT_NAMES[agent],
-            }),
-          )
-          .join("")}</div>`,
+        { label: "Agents", hint: "Only installed agents that can load skills." },
+        agentChoices(view.agents, "skills", draft.agents),
       )}
       <div class="settings-fold-actions"><button class="btn primary" type="submit">${view.found?.skills.length ? "Add selected skills" : "Add skill"}</button><button class="btn" data-variant="ghost" type="button" data-skill="cancel">Cancel</button></div>
       ${settingsRow(
@@ -344,14 +338,14 @@ export function renderSkillSettings(view: SkillView): string {
     rows: data.skills.map((skill) => ({
       cells: skillCells(
         skill,
-        view.busy !== null,
+        view,
         data.rollouts?.find((rollout) => rollout.name === skill.name),
         data.updates?.[skill.name],
       ),
     })),
     empty: "No skills yet. Agents only load what is in their own home and the repository.",
   });
-  return `<section>${heading}<div class="settings-list">${table}${instructionsFeedback(view)}</div>${addSkillFold(view, data)}${skillRootsFold(view, data)}</section>`;
+  return `<section>${heading}<div class="settings-list">${table}${instructionsFeedback(view)}</div>${noAgentFor(view.agents, "skills") || addSkillFold(view, data)}${skillRootsFold(view, data)}</section>`;
 }
 
 async function skillRequest(
@@ -403,7 +397,7 @@ export function createSkillSettings(): {
       ref: field("skill-ref"),
       subfolder: field("skill-subfolder"),
       agents: [...form.querySelectorAll<HTMLInputElement>('[name="skill-agent"]:checked')].map(
-        (input) => input.value as SkillAgent,
+        (input) => input.value,
       ),
     };
   };
@@ -432,11 +426,12 @@ export function createSkillSettings(): {
     view.notice = null;
     paint();
     try {
-      const data = await skillRequest(
-        engine,
-        body === undefined ? { method: "GET" } : { method, body },
-      );
+      const [data, listed] = await Promise.all([
+        skillRequest(engine, body === undefined ? { method: "GET" } : { method, body }),
+        body === undefined ? loadAgents(engine) : null,
+      ]);
       if (started !== generation) return;
+      if (body === undefined) view.agents = listed?.agents ?? null;
       view.data = data;
       if (method === "PUT") view.roots = undefined;
       view.denied = false;
@@ -547,11 +542,20 @@ export function createSkillSettings(): {
   const change = (event: Event) => {
     const input = event.target as HTMLInputElement;
     if (input.name !== "skill-upload" || !input.files?.length || view.busy) return;
+    const draft = readDraft();
+    const agents = draft?.agents ?? agentsWith(view.agents, "skills");
+    if (!agents.length) {
+      input.value = "";
+      view.draft = draft;
+      view.error = "Choose at least one agent for this skill.";
+      paint();
+      return;
+    }
     const files = [...input.files];
     const folder = files[0]!.webkitRelativePath.split("/")[0] || "skill";
     const form = new FormData();
     form.append("folder", folder);
-    for (const agent of readDraft()?.agents ?? ALL_AGENTS) form.append("agents", agent);
+    for (const agent of agents) form.append("agents", agent);
     for (const file of files) {
       form.append("path", file.webkitRelativePath.split("/").slice(1).join("/") || file.name);
       form.append("file", file);
@@ -591,7 +595,16 @@ export function createSkillSettings(): {
         view.error = "Connect to your Paws dashboard to manage skills.";
         paint();
       } else if (!view.data && !view.busy && !view.denied) void run("Loading skills…", undefined);
-      else paint();
+      else {
+        paint();
+        const started = generation;
+        if (view.data)
+          void refreshAgents(engine, next, view.agents, (agents, repaint) => {
+            if (root !== next || started !== generation) return;
+            view.agents = agents;
+            if (repaint) paint();
+          });
+      }
     },
   };
 }

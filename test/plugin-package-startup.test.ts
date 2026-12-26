@@ -17,6 +17,7 @@ import {
 } from "../src/plugin-packages";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
+import { installPackagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
 const NOW = Date.UTC(2026, 11, 25);
@@ -89,9 +90,7 @@ async function fixture() {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const scratch = folder(join(tmpdir(), "paws-plugin-start-"));
-  const start = (
-    options: { off?: boolean; timeoutMs?: number; integrations?: Record<string, unknown> } = {},
-  ) =>
+  const start = (options: Partial<Parameters<typeof startInstalledPlugins>[0]> = {}) =>
     startInstalledPlugins({ store: db, folder: scratch, off: false, integrations: {}, ...options });
   const versions = async () =>
     (await db.run(pluginPackagesSteps)).map(({ package: name, version }) => `${name}@${version}`);
@@ -207,6 +206,21 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and wor
   expect(details).toContain("Version 3.0.0 is running.");
 });
 
+test("only GitHub Issues works through GitHub's connection, and only that way", async () => {
+  const { db, start } = await fixture();
+  const own = tracker("1.0.0", "", "github-issues");
+  const other = tracker("1.0.0").replace("label:", 'codeHost: "github", create() {}, label:');
+  const name = "@pmdroid/paws-plugin-github-issues";
+  await store(db, own, { package: name, id: "github-issues" });
+  await store(db, other, { package: "other" });
+  const installed = await start({ github: true });
+  expect(installed.repositoryTracker).toBeUndefined();
+  expect(installed.issueSources).toEqual([]);
+  const problem = (plugin: string) => pluginState(installed, plugin, "1.0.0").problem;
+  expect(problem(name)).toBe("The plugin doesn't work through GitHub's connection.");
+  expect(problem("other")).toBe("Only GitHub Issues can work through GitHub's connection.");
+});
+
 test("with plugins off, nothing is loaded", async () => {
   const { db, start } = await fixture();
   await store(db, tracker("1.0.0", "globalThis.ranWhileOff = true;"));
@@ -252,6 +266,27 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
   expect(await check({})).toBe("Version 1.2.0 is running.");
   expect(await check({ PAWS_PLUGINS: "off" })).toBeUndefined();
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
+});
+
+test("Paws starts with an installed agent package, and work keeps the copy in Paws until runners can install it", async () => {
+  const home = await migratedHome();
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
+  const check = async (options?: Parameters<typeof startPaws>[1]) => {
+    const paws = await startPaws(localEnv(home), options);
+    try {
+      const { request } = await openLocalPaws(paws.server);
+      const response = await request("/api/settings/doctor");
+      const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
+      return checks.find(({ name }) => name === "Plugin @pmdroid/paws-plugin-claude")?.detail;
+    } finally {
+      await paws.stop();
+    }
+  };
+  expect(await check({ startAgentPackages: false })).toBe(
+    "Version 1.1.0 can start. Paws uses its own copy, version 1.0.0.",
+  );
+  expect(await check({ startAgentPackages: true })).toBe("Version 1.1.0 is running.");
 });
 
 test("a Paws without bundled agents asks for one, then for a restart, and then it's ready", async () => {

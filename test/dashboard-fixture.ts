@@ -1,3 +1,4 @@
+import { createLinearBrowserSignIn } from "../src/linear";
 import { createCostsHandler } from "../src/costs";
 import { useMemorySettings, experimentalSettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -163,6 +164,7 @@ export async function startDashboardFixture(
     publicUrl: origin,
     pluginsEnabled: () => !!options.plugins && experimentalSettings(home).pluginSystem,
     clientId: "fixture",
+    signIn: createLinearBrowserSignIn({ clientId: async () => "fixture" }),
     installedOrganization: { id: "org", name: "Workspace" },
     memberships: {
       installation: async () => ({ id: "org", name: "Workspace" }),

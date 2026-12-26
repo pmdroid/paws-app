@@ -1,3 +1,4 @@
+import { bundledAgents } from "../../../../test/installed-agents-fixture";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -189,7 +190,6 @@ describe("skills waiting on running items", () => {
 
 describe("skill settings rollout", () => {
   const listing: SkillListing = {
-    agents: ["claude", "codex", "grok"],
     limitBytes: 50 * 1024 * 1024,
     skills: [
       {
@@ -224,7 +224,13 @@ describe("skill settings rollout", () => {
     ],
   };
   const html = markup(
-    renderSkillSettings({ data: listing, busy: null, error: null, notice: null }),
+    renderSkillSettings({
+      data: listing,
+      agents: bundledAgents,
+      busy: null,
+      error: null,
+      notice: null,
+    }),
   );
 
   test("each skill shows how many runners are up to date and which ones lag", () => {

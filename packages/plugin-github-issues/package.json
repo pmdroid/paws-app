@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-github-issues",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GitHub Issues for Paws",
+  "type": "module",
+  "paws": {
+    "label": "GitHub Issues",
+    "entry": "src/index.ts"
+  }
+}

@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, like, lt, ne, sql } from "drizzle-orm";
 import type { Q } from "./db";
 import type { pluginPackage } from "./schema-pg";
 
@@ -87,9 +87,20 @@ export function* onlyWorkspaceSteps(q: Q) {
 }
 
 export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
-  const { issueSourceInstall: s, issueVm: v, agentAccount: a } = q.t;
+  const { issueSourceInstall: s, issueVm: v, agentAccount: a, setting } = q.t;
   // Why: Exports are switched on in settings files, so the database can't tell.
   if (kind === "connected-app" || kind === "exporter") return false;
+  // Why: GitHub Issues has no connection of its own. A setting lists the repositories it is switched on for.
+  if (kind === "issue-provider" && pluginId === "github-issues")
+    return (
+      (yield* q.one(
+        q.orm
+          .select({ key: setting.key })
+          .from(setting)
+          .where(and(like(setting.key, "github-issues.v1:%"), ne(setting.value, "[]")))
+          .limit(1),
+      )) !== undefined
+    );
   if (kind === "issue-provider")
     return (
       (yield* q.one(

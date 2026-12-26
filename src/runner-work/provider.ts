@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { AGENT_PACKAGES } from "../agent-catalog";
+import type { ApprovedAgentPackage } from "../db";
 import {
   createPluginRegistry,
   type createAgentProviderRegistry,
@@ -94,6 +95,30 @@ export function programTargets(
       return [...targets.filter((t) => !programs.some((p) => p.agent === t.agent)), ...programs];
     },
   };
+}
+
+/* Invariant: The programs of the installed Claude, Codex and OpenCode packages, by agent. */
+export function agentPackageTargets(approved: NonNullable<ProviderPilot["approved"]>) {
+  return new Map<string, ApprovedAgentPackage>(
+    [...approved].map(([provider, implementation]) => [
+      provider.definition.name,
+      { ...targetFor({ approved, forWorkspace: () => undefined }, provider), implementation },
+    ]),
+  );
+}
+
+/* Why: A package without settings has nothing to freeze, so every launch of it carries the same digest. */
+const NO_SETTINGS = createHash("sha256").update("{}").digest("hex");
+
+export function agentPackageLaunch(target: ApprovedAgentPackage) {
+  return ProviderLaunchRefSchema.parse({
+    implementation: target.implementation,
+    providerId: target.agent,
+    runnerIntegrationId: "plugin",
+    implementationVersion: target.implementation.version,
+    program: target,
+    settingsSnapshotId: NO_SETTINGS,
+  });
 }
 
 /* Invariant: The same bytes per agent as the file a runner writes from a heartbeat. The installer

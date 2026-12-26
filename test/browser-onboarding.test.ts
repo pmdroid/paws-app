@@ -1,3 +1,4 @@
+import { withLinearSignIn } from "./linear-browser-sign-in";
 import { migratedHome, withHomeStore } from "./helpers";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -73,6 +74,7 @@ async function freshInstance(
     PAWS_HOST: "127.0.0.1",
     PAWS_PORT: "0",
     PAWS_PUBLIC_DASHBOARD: "1",
+    PAWS_SIGN_IN: "linear",
     PAWS_PUBLIC_URL: "https://localhost:8787",
     PAWS_TLS_KEY_PATH: key,
     PAWS_TLS_CERT_PATH: cert,
@@ -679,24 +681,26 @@ for (const admin of [false, true]) {
   test(`an already installed app only lets a Linear admin create its first owner without a code: ${admin}`, async () => {
     const scene = await fixture();
     try {
-      const access = createWorkspaceAccess({
-        store: scene.db,
-        publicUrl: "https://paws.example",
-        clientId: "fixture-client",
-        installedOrganization: { id: "org", name: "Workspace" },
-        fetch: scene.fetch,
-        memberships: {
-          installation: async () => ({ id: "org", name: "Workspace" }),
-          member: async () => ({
-            userId: "admin",
-            organizationId: "org",
-            active: true,
-            guest: false,
-            admin,
-            teamIds: ["team"],
-          }),
-        },
-      });
+      const access = createWorkspaceAccess(
+        withLinearSignIn({
+          store: scene.db,
+          publicUrl: "https://paws.example",
+          clientId: "fixture-client",
+          installedOrganization: { id: "org", name: "Workspace" },
+          fetch: scene.fetch,
+          memberships: {
+            installation: async () => ({ id: "org", name: "Workspace" }),
+            member: async () => ({
+              userId: "admin",
+              organizationId: "org",
+              active: true,
+              guest: false,
+              admin,
+              teamIds: ["team"],
+            }),
+          },
+        }),
+      );
       const login = await scene.user();
       const response = await access.handle(
         new Request(
