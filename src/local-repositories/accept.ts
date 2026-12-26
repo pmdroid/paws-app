@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { sleep } from "../core";
 import { defaultGitExec, GitCommandError, gitTempDirectory } from "../git";
 import type { FolderCopies } from "./copies";
-import { plainFile, refusalOf, refused, stats } from "./folder-check";
+import { plainFile, refusalOf, refused, stats, unlessGone } from "./folder-check";
 import {
   BASE_GIT_ENV,
   createFolderBranch,
@@ -77,7 +77,8 @@ async function isOtherRef(at: At, name: string): Promise<boolean> {
 async function checkedOut(path: string): Promise<string[]> {
   const git = join(path, ".git");
   const kept = join(git, "worktrees");
-  const worktrees = (await stats(kept))?.isDirectory() ? await readdir(kept) : [];
+  const isThere = (await stats(kept))?.isDirectory();
+  const worktrees = (isThere && (await unlessGone(readdir(kept)))) || [];
   const heads = [join(git, "HEAD"), ...worktrees.map((name) => join(kept, name, "HEAD"))];
   const names: string[] = [];
   for (const head of heads) {
@@ -149,11 +150,12 @@ async function isWritable(path: string, target: string): Promise<boolean> {
   const packs = join(git, "objects/pack");
   const places = [branch, join(git, "objects"), ...((await stats(packs)) ? [packs] : [])];
   try {
-    await Promise.all(places.map((place) => access(place, constants.W_OK | constants.X_OK)));
+    // Why: A place that is gone by now says nothing, and the write itself decides.
+    const asked = places.map((place) => unlessGone(access(place, constants.W_OK | constants.X_OK)));
+    await Promise.all(asked);
     return true;
-  } catch (error) {
-    // Why: The owner's Git removes an empty directory at any moment. The write itself decides then.
-    return error instanceof Error && "code" in error && error.code === "ENOENT";
+  } catch {
+    return false;
   }
 }
 

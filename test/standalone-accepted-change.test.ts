@@ -14,8 +14,10 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   bindWorkItemRepository,
   getWorkItem,
@@ -97,7 +99,7 @@ async function finished(prepare: (path: string) => Promise<unknown> = async () =
     ...{ at, id, path, copy, checkout, base, head, itemId, git, commit, before },
     // Why: `toMatchObject` writes its matchers into what it compares, and answers can be shared.
     accept: async (
-      more: { newBranch?: string; headSha?: string; baseSha?: string } = {},
+      more: { itemId?: string; newBranch?: string; headSha?: string; baseSha?: string } = {},
       by = folders,
     ) =>
       structuredClone(
@@ -564,6 +566,31 @@ describe("after Paws stopped", () => {
     expect(await deliveredHead(work.itemId)).toBe(work.head);
   });
 });
+
+test("a directory that the owner's Git removes meanwhile is no reason to refuse", async () => {
+  const work = await finished();
+  const dir = work.inGit("refs", "heads", "race");
+  const going = new AbortController();
+  const tidying = (async () => {
+    while (!going.signal.aborted) {
+      mkdirSync(dir, { recursive: true });
+      await nextTurn();
+      await rmdir(dir).catch(() => {});
+      await nextTurn();
+    }
+  })();
+  try {
+    for (let round = 0; round < 12; round += 1) {
+      const itemId = await finishedItem(work.id, work.base, work.head);
+      const newBranch = `race/${round}`;
+      expect(await work.accept({ itemId, newBranch })).toMatchObject({ outcome: "accepted" });
+      await work.git("update-ref", "-d", `refs/heads/${newBranch}`);
+    }
+  } finally {
+    going.abort();
+    await tidying;
+  }
+}, 60_000);
 
 /* Why: The owner moves the source branch only while the new branch isn't there, in one step of
  * Git's own. So exactly one of the two can come through, whichever is first.

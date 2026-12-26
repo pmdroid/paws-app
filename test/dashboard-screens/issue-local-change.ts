@@ -63,20 +63,22 @@ function api(answer: unknown): Record<string, unknown> {
     [`/api/issues/${ID}`]: {
       ...resource,
       costItemId: ITEM,
-      session: { ...resource.session, pawsOnly: true },
+      session: { mirrorQuestions: false, pawsOnly: true, activities: [], questions: [] },
     },
     "/api/work/local-change": answer,
   };
 }
 
+const widths = [1440, 390];
 const show: Screen["act"] = (page) => page.locator(".local-change").scrollIntoViewIfNeeded();
 
 export default [
-  { name: "issue-local-change", path: `/issues/${ID}`, api: api(change), act: show },
+  { name: "issue-local-change", path: `/issues/${ID}`, api: api(change), widths, act: show },
   {
     name: "issue-local-change-refused",
     path: `/issues/${ID}`,
     api: api(change),
+    widths,
     async act(page) {
       await page.route("**/api/work/local-change", (route) =>
         route.request().method() === "POST"
@@ -94,6 +96,7 @@ export default [
       ...change,
       accepted: { branch: "paws/shelf-4", at: Date.parse("2026-10-09T22:10:00.000Z") },
     }),
+    widths,
     act: show,
   },
 ] satisfies Screen[];
