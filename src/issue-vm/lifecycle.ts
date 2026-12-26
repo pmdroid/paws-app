@@ -31,6 +31,7 @@ import { journal } from "../journal";
 import { isBootstrapError, isProvisioningError } from "../provisioning";
 import { redactAgentText } from "../runner-protocol";
 import {
+  PluginVmRefusal,
   ISSUE_VM_PROVIDER_HOLD_MS,
   ISSUE_VM_REFUSED_STATUSES,
   issueVmAdmissionSteps,
@@ -61,6 +62,8 @@ const RELEASE_WAIT_MS = 4_000;
 type ProviderHold = { status: number; message: string; gone: boolean };
 
 function createHold(error: unknown): ProviderHold | undefined {
+  if (error instanceof PluginVmRefusal)
+    return { status: error.status, message: error.message, gone: false };
   if (isBootstrapError(error) && error.join === "rejected")
     return { status: ISSUE_VM_TAILNET_HOLD_STATUS, message: error.message, gone: false };
   const found = isProvisioningError(error)
@@ -84,6 +87,7 @@ export type IssueVmCall = {
 export type IssueVmFound = "awake" | "asleep" | "missing" | "unready";
 
 export type IssueVmDriver = {
+  placementProblem?: string;
   /* Invariant: First-boot guests cannot safely hibernate or resume without a cleanup
    * acknowledgement.
    */
@@ -589,7 +593,7 @@ export function createIssueVmLifecycle(
     )
       return stopped(vm, { state: "failed" }, "The VM did not enroll a runner before its deadline");
     const op = nextOperation(vm);
-    if (op === null) return false;
+    if (op === null || (driver.placementProblem && op !== "sleep")) return false;
     if (driver.retireInsteadOfSleep && (op === "sleep" || op === "wake")) return retire(vm);
     await perform(vm, driver, op, onClaimed);
     return true;

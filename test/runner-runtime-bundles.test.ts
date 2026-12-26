@@ -17,6 +17,7 @@ import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
+import type { acceptedBundles } from "./run-bundle-fake";
 import { waitFor } from "./wait-for";
 
 const linuxUser =
@@ -252,7 +253,9 @@ async function fixture(faults: Fault[] = []) {
           const checkpoint = finish.kind === "checkpoint" ? `checkpoint ${finish.sequence} ` : "";
           if (checkpoint && finish.candidateSha === laterSha && once("refuse-checkpoint"))
             throw new RunnerRequestError(409, "POST", "finish", 0, "conflict");
-          const receipt = await post<bundles.RunBundleReceipt>("finish", finish, token);
+          const receipt = await post<
+            Awaited<ReturnType<ReturnType<typeof acceptedBundles>["finishBundle"]>>
+          >("finish", finish, token);
           log.push(`${checkpoint}finish`);
           if (once("lose-finish")) throw new Error("socket hang up");
           return receipt;

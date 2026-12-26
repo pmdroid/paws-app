@@ -72,6 +72,15 @@ export function* setWorkDependenciesSteps(
   if (!blockers.every(visible)) return { ok: false, reason: "not_found" };
   const ids = blockers.map((blocker) => blocker.itemId);
   const existing = yield* listItemBlockerNodesSteps(q, { id: target.itemId });
+  const managed = yield* managedRelationsSteps(q, target.itemId);
+  if (
+    existing.some(
+      (node) =>
+        node.kind !== ITEM_DEPENDENCY ||
+        (managed.blockers.has(node.ref) && !ids.includes(node.ref)),
+    )
+  )
+    return { ok: false, reason: "managed_relation" };
   const unchanged =
     existing.length === ids.length &&
     existing.every((node) => node.kind === ITEM_DEPENDENCY && ids.includes(node.ref));

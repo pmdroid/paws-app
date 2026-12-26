@@ -20,7 +20,12 @@ import { createIssueVmProgressReporter } from "./provider-progress";
 
 import type { VmProviderCatalogue } from "../core";
 import { vmProviders } from "../config";
-import { DEFAULT_ISSUE_VM, IssueVmTooLargeError, largestIssueVmSize } from "./resources";
+import {
+  confirmedIssueVmQuote,
+  DEFAULT_ISSUE_VM,
+  IssueVmTooLargeError,
+  largestIssueVmSize,
+} from "./resources";
 
 export type ProviderIssueVmCreate = {
   name: string;
@@ -125,6 +130,8 @@ export function createProviderIssueVmDriver(
             })),
           ),
         );
+      if (confirmedIssueVmQuote(catalogue, selected) === null)
+        throw new Error("Cannot confirm the price of this VM.");
       const { cpu, memoryGb, diskGb } = selected;
       await recordSize({ vcpus: cpu, memoryGb, diskGb });
       const owned = async () => {

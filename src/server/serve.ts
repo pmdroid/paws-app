@@ -2,6 +2,7 @@ import { manageHelpers, hasHelperKeySteps } from "../helper-models";
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
+import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
 import {
   manageWebhookSetup,
@@ -162,7 +163,6 @@ import {
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,
   TIME_LIMIT_SETTINGS_PATH,
-  localRequest,
   type AgentSettingsOptions,
   type BriefSettingsOptions,
   type StorageUsageSettingsOptions,
@@ -183,6 +183,7 @@ import {
   listItemHoldsSteps,
   listWorkspaceRepositoryNamesSteps,
   workspaceSessionIdsSteps,
+  storedWorkspaceModeSteps,
   viewerSetupFactsSteps,
   viewerAccountNeedsSteps,
   workspacePayerSteps,
@@ -193,7 +194,7 @@ import {
 } from "../db";
 import {
   handleWorkspaceGitHubIntegration,
-  isIssueSourceCallback,
+  refuseLocalRequest,
   isWorkspaceAdmin,
   requestWorkspaceSessionSteps,
   validWorkspaceCsrf,
@@ -359,6 +360,7 @@ export type ServerOptions = {
     workspaceId: string,
     builtin?: StartLinearSession,
   ) => Promise<StartLinearSession | undefined>;
+  connectedApp?: (request: Request) => Promise<Response> | undefined;
   hootIntegration?: (request: Request) => Promise<Response>;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
     readIssue?: BriefSettingsOptions["readIssue"];
@@ -535,6 +537,9 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       if (request.method === "POST" && new URL(request.url).pathname === COST_EXPORT_RUN_PATH)
         current?.timeout(received, 0);
       const operation = (async () =>
+        (workspaceAccess?.mode === "local"
+          ? refuseLocalRequest(received, { peer, listening: current?.url })
+          : null) ??
         (options.closed ? closedResponse(request, options.closed) : null) ??
         (workspaceAccess && store && new URL(request.url).pathname === WEBHOOK_SETUP_REDEEM_PATH
           ? await redeemWebhookSetup(request, {
@@ -547,6 +552,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         (isMcpOAuthPath(new URL(request.url).pathname)
           ? await mcp()?.handle(request, { ip })
           : null) ??
+        (await (options.connectedApp ?? routeApp)(request)) ??
         (await routeHootIntegration(request, options.hootIntegration)) ??
         (await options.onboarding?.(request, { ip })) ??
         route(request, {
@@ -701,17 +707,6 @@ function closedResponse(request: Request, reason: string): Response | null {
     : new Response(`${reason}\n`, init);
 }
 
-/* Why: The browser comes back to a source's callback from that source's own site, so this one GET is checked for a local host only. Its single-use connect state ties it to the connect that began here. */
-function localSourceCallback(request: Request): boolean {
-  const url = new URL(request.url);
-  const host = request.headers.get("host");
-  return (
-    isIssueSourceCallback(request) &&
-    ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
-    (host === null || host.toLowerCase() === url.host.toLowerCase())
-  );
-}
-
 function publicRequest(request: Request): Request {
   const url = new URL(request.url);
   if (url.protocol !== "http:") return request;
@@ -798,16 +793,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === "/api/runner-enrollments" && secrets.runnerHostEnrollment !== undefined)
     return secrets.runnerHostEnrollment(request);
-  if (
-    secrets.workspaceAccess?.mode === "local" &&
-    !path.startsWith("/webhooks") &&
-    !localRequest(request) &&
-    !localSourceCallback(request)
-  )
-    return Response.json(
-      { error: "This Paws opens only on the computer that it runs on." },
-      { status: 403 },
-    );
   const setupHeaders = path === SETUP_API_PATH ? { "cache-control": "no-store" } : undefined;
   if (setupHeaders && !secrets.workspaceAccess)
     return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: setupHeaders });
@@ -1002,6 +987,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           return {
             role: admin ? "admin" : "member",
             ...facts,
+            ...((yield* storedWorkspaceModeSteps(q)) === "local" ? { local: true } : {}),
             // Why: A Paws that has already run work keeps its plugins through the Plugins page, not the first steps.
             ...(plugins && !facts.delegated ? { plugins } : {}),
             ...((yield* workspacePayerSteps(q, workspaceId)) === "workspace"
@@ -1101,6 +1087,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           session: access.session,
           sessionIds,
           ...(secrets.workFiles ? { files: workFormFiles(store, secrets.workFiles) } : {}),
+          machineReady: (q, member) =>
+            canCreateIssueVmSteps(q, {
+              workspaceId: member.workspaceId,
+              memberUserId: member.userId,
+              providers: secrets.issueVmProviders?.() ?? [],
+              at: (secrets.dashboardNow?.() ?? new Date()).getTime(),
+            }),
         }))!;
       if (path === WORK_RELATIONS_API_PATH)
         return (await createWorkRelationsRoute({ db: store })(request, {

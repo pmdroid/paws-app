@@ -171,7 +171,7 @@ describe("run bundles", () => {
       }>;
     };
     await post("chunks", chunk(to, 0, bytes));
-    const sealed = { baseSha: base, candidateSha: candidate, expectedHead: base };
+    const sealed = { baseSha: base, candidateSha: candidate };
     const { id } = await post("finish", { ...finishOf(to, bytes), ...sealed });
 
     const reader = bundles.createRunBundles({ db, work: workFor(), objects: objectsOf(), key });
@@ -459,7 +459,7 @@ describe("run bundles", () => {
         r,
       );
     const pushed: recovery.PublishReceipt = async (r, p) => {
-      await publish(p.ref, p.expected, (await b.receipt(r.id, r.workspaceId))!, p.beforePush);
+      await publishAllowed(p.ref, p.allowed, p.beforePush, (await b.receipt(r.id, r.workspaceId))!);
     };
     const fixture = { base, candidate, remote, publish, publishAllowed, pushed, host, wrong };
     return { ...fixture, access, receipt, read, reads: () => reads };
@@ -601,7 +601,7 @@ describe("run bundles", () => {
     const schedule = (q: store.Q) => store.scheduleLostPublicationSteps(q, runId, 1, clock);
     expect(await db.transaction(schedule)).toBe(true);
     expect(await db.transaction(schedule)).toBe(true);
-    const jobKey = `${recovery.PUBLICATION_RECOVERY_JOB}:${runId}:1`;
+    const jobKey = `${bundles.PUBLISH_BUNDLE_JOB}:${runId}:1`;
     const jobs = await db.run((q) =>
       q.all(q.orm.select().from(q.t.job).where(eq(q.t.job.jobKey, jobKey))),
     );
@@ -623,18 +623,21 @@ describe("run bundles", () => {
       extendLease: async () => claim.current,
     };
     const pushes: string[] = [];
+    const answer = async () =>
+      (await db.run((q) => store.runBundleSteps(q, { id: s.receipt.id })))!.publication;
+    const forget = () => seed(db, (q) => q.orm.update(q.t.runBundle).set({ publication: null }));
     const run = (publish: recovery.PublishReceipt = s.pushed) =>
-      recovery.publicationRecoveryHandler(
+      recovery.publishBundleHandler(
         db,
         async (r, p) => {
-          pushes.push(`${p.ref} ${p.expected}`);
+          pushes.push(`${p.ref} ${p.allowed.heads.join()}`);
           await publish(r, p);
         },
         (q, id, workspaceId) => work.scopeSteps(q, id, workspaceId),
         now,
       )(jobs[0] as unknown as store.Job, context);
     const tip = () => sh(s.remote, "git rev-parse paws/item");
-    return { ...s, run, results, commands, claim, pushes, tip, runId };
+    return { ...s, answer, forget, run, results, commands, claim, pushes, tip, runId };
   }
 
   async function waitingTurn(name: string) {
@@ -689,7 +692,7 @@ describe("run bundles", () => {
     await r.run();
     expect(await r.workRow()).toMatchObject({ endedAt: null, lostAt: clock });
     expect(await r.awaiting()).toBe(true);
-    const jobKey = `${recovery.PUBLICATION_RECOVERY_JOB}:${r.runId}:1`;
+    const jobKey = `${bundles.PUBLISH_BUNDLE_JOB}:${r.runId}:1`;
     await db.run((q) =>
       q.exec(q.orm.update(q.t.job).set({ status: "dead" }).where(eq(q.t.job.jobKey, jobKey))),
     );
@@ -699,7 +702,7 @@ describe("run bundles", () => {
     expect(await r.results()).toHaveLength(0);
   });
 
-  test("recover_publication pushes a sealed candidate once and records its result once", async () => {
+  test("publish_bundle pushes a sealed candidate once and records its result once", async () => {
     const r = await lostCandidate("recover");
     const before = await r.commands();
     await r.run(async (receipt, p) => {
@@ -723,31 +726,40 @@ describe("run bundles", () => {
     expect(await r.commands()).toBe(before);
   });
 
-  test("recover_publication leaves a moved branch, stale work, private inputs or a cancelled item alone", async () => {
+  test("publish_bundle leaves a moved branch, stale work, private inputs or a cancelled item alone", async () => {
     const r = await lostCandidate("guards");
     sh(r.remote, "git update-ref refs/heads/paws/item $(git commit-tree -m theirs main^{tree})");
     const theirs = r.tip();
     await r.run();
     expect(r.tip()).toBe(theirs);
+    expect(await r.answer()).toEqual({ state: "moved", head: theirs });
+    await r.forget();
     sh(r.remote, `git update-ref refs/heads/paws/item ${r.base}`);
 
     const generation = (value: number) => setWhere("runnerWork", r.runId, { generation: value });
     await generation(2);
     await r.run();
+    expect(await r.answer()).toMatchObject({ state: "refused", reason: "no_longer_current" });
     await generation(1);
+    await r.forget();
     await r.run(async (receipt, p) => {
       await generation(2);
       await r.pushed(receipt, p);
     });
     await generation(1);
+    expect(await r.answer()).toMatchObject({ state: "refused", reason: "no_longer_current" });
+    await r.forget();
     r.claim.current = false;
     await r.run();
+    expect(await r.answer()).toBeNull();
     r.claim.current = true;
     const file = { id: 0, path: "f", mimeType: "text/plain", sizeBytes: 1, sha256: "0".repeat(64) };
     await patchCommand(r.access.commandId, (command) => (command.inputFiles = [file]));
     await r.run();
+    expect(await r.answer()).toMatchObject({ state: "refused", reason: "private_files" });
     expect(r.tip()).toBe(r.base);
 
+    await r.forget();
     await setWhere("workItem", r.access.itemId, { state: "cancelled" });
     const pushes = r.pushes.length;
     await r.run();

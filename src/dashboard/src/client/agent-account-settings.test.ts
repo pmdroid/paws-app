@@ -913,6 +913,7 @@ test("plugin agents offer a member API key, and an uninstalled one only offers R
   );
   const gone = renderAgentAccountSettings({ ...view, plugins: [{ ...plugin, installed: false }] });
   expect(gone).toContain("saved accounts cannot run");
+  expect(gone).toContain("Agent not installed");
   expect(gone).toContain('data-account-action="remove"');
   expect(gone).not.toContain("Add API key");
 });

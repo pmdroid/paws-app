@@ -1,7 +1,7 @@
 import { and, desc, eq, like, lt, or } from "drizzle-orm";
 import { pluginIssueWhere } from "./linear-project-issues";
 import { type Db, type Q, type Steps } from "./db";
-import { markPersonMergeSteps, hootWriteKey, MERGE_ONLY } from "./person-merge";
+import { personMergeKey, markPersonMergeSteps, hootWriteKey, MERGE_ONLY } from "./person-merge";
 import { readSettingSteps } from "./settings";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
 
@@ -138,12 +138,14 @@ export function* hootWorkSteps(
   q: Q,
   itemId: string,
   scope: { workspaceId: string } | { organizationId: string },
+  app?: string,
 ): Steps<WorkItemRecord | null> {
-  if ((yield* readSettingSteps(q, hootWriteKey(itemId))) !== "hoot:work") return null;
+  if (!app && (yield* readSettingSteps(q, hootWriteKey(itemId))) !== "hoot:work") return null;
   const { workStart, workspace } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
+        key: workStart.idempotencyKey,
         workspaceId: workStart.workspaceId,
         organizationId: workspace.linearOrganizationId,
       })
@@ -151,6 +153,11 @@ export function* hootWorkSteps(
       .innerJoin(workspace, eq(workspace.id, workStart.workspaceId))
       .where(eq(workStart.itemId, itemId)),
   );
+  if (
+    app &&
+    (!row?.key.startsWith("app:") || (yield* readSettingSteps(q, personMergeKey(itemId))) !== app)
+  )
+    return null;
   const inScope =
     row !== undefined &&
     ("workspaceId" in scope

@@ -6,6 +6,7 @@ import {
   recordIssueVmSteps,
   buildIssueVmProviders,
   issueVmWakeAdmissionSteps,
+  issueVmAdmissionSteps,
 } from "../src/issue-vm";
 import { fakeVmProvider } from "./fake-vm-provider";
 import { tempStore } from "./pglite";
@@ -133,4 +134,68 @@ test("provider order survives a missing plugin and puts newcomers last", async (
   const changed = ["new", "second", "fake"];
   expect(await order(current, changed)).toEqual(changed);
   expect(await order(restored)).toEqual(["new", "missing", "second", "fake"]);
+});
+
+test("admission prices requested capacity on create and actual capacity on wake", async () => {
+  const tiny: VmProviderCatalogue = {
+    ...fake,
+    catalogue: {
+      ...fake.catalogue,
+      smallest: ({ cpu = 0 }) => (cpu <= 2 ? size : null),
+      price: ({ cpu }) => (cpu === 5 ? size : null),
+    },
+  };
+  const store = postgresDb(db.orm, undefined, [tiny]);
+  const input = { workspaceId: "w", provider: "fake", memberUserId: "ada", at: now };
+  const spec = { vcpus: 2, memoryGb: 4, diskGb: null, packages: [] };
+  const provisionedSize = { vcpus: 5, memoryGb: 9, diskGb: 60 };
+  expect(await store.run((q) => issueVmAdmissionSteps(q, { ...input, spec }))).toEqual({
+    ok: true,
+  });
+  expect(
+    await store.run((q) => issueVmWakeAdmissionSteps(q, { ...input, provisionedSize })),
+  ).toEqual({ ok: true });
+  expect(
+    await store.run((q) =>
+      issueVmWakeAdmissionSteps(q, {
+        ...input,
+        spec,
+        provisionedSize: { ...provisionedSize, vcpus: 6 },
+      }),
+    ),
+  ).toMatchObject({ ok: false, reason: "spend_limit" });
+});
+
+test("a quoted size needs the same rate for its exact capacity before admission", async () => {
+  for (const price of [null, { ...size, hourlyUsd: 0.25 }]) {
+    const provider = { ...fake, catalogue: { ...fake.catalogue, price: () => price } };
+    const store = postgresDb(db.orm, undefined, [provider]);
+    expect(
+      await store.run((q) =>
+        issueVmAdmissionSteps(q, {
+          workspaceId: "w",
+          provider: "fake",
+          memberUserId: "ada",
+          at: now,
+        }),
+      ),
+    ).toMatchObject({ ok: false, reason: "spend_limit" });
+  }
+});
+
+test("a plugin that cannot confirm its price does not block another provider", async () => {
+  const catalogue = {
+    ...fake.catalogue,
+    price() {
+      throw new Error("Quote unavailable");
+    },
+  };
+  const providers = buildIssueVmProviders([{ ...plugin, catalogue }]);
+  const store = postgresDb(db.orm, undefined, providers);
+  const admit = (provider: string) =>
+    store.run((q) =>
+      issueVmAdmissionSteps(q, { workspaceId: "w", memberUserId: "ada", provider, at: now }),
+    );
+  expect(await admit("boat")).toEqual({ ok: true });
+  expect(await admit("fake")).toMatchObject({ ok: false, reason: "spend_limit" });
 });

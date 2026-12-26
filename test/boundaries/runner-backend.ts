@@ -15,6 +15,8 @@ export default [
   "runner-results",
   "runner-health",
   "runner-artifacts",
+  "runner-bundles",
+  "runner-repository-commands",
   "runner-protocol",
   "workspace",
   "git",

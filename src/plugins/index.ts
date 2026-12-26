@@ -24,6 +24,7 @@ export {
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
   definePlugin,
+  type ConnectedApp,
   type JsonValue,
   type PluginDefinition,
   type VmRunnerBootstrap,

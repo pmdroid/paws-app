@@ -4,10 +4,9 @@ import {
   activeIssueVmProviderHoldsSteps,
   issueVmsInUseSteps,
   readSettingSectionsSteps,
-  type IssueVmProvider,
   type Q,
 } from "../db";
-import { issueVmSpendCheckSteps, type IssueVmSpendCheck } from "./spend";
+import { issueVmSpendCheckSteps, type IssueVmSpendCheck, type IssueVmSpendRequest } from "./spend";
 
 export type IssueVmAdmission =
   | { ok: true }
@@ -18,6 +17,12 @@ export type IssueVmAdmission =
 export const ISSUE_VM_PROVIDER_HOLD_MS = 30 * 60_000;
 export const ISSUE_VM_REFUSED_STATUSES = [401, 402, 403];
 
+export class PluginVmRefusal extends Error {
+  constructor(readonly status: number) {
+    super(`The plugin refused VM creation with HTTP ${status}.`);
+  }
+}
+
 export function* heldIssueVmProvidersSteps(q: Q, workspaceId: string, at: number) {
   return (yield* activeIssueVmProviderHoldsSteps(q, workspaceId, at)).map(
     ({ provider }) => provider,
@@ -26,7 +31,7 @@ export function* heldIssueVmProvidersSteps(q: Q, workspaceId: string, at: number
 
 export function* issueVmAdmissionSteps(
   q: Q,
-  input: { workspaceId: string; memberUserId: string; provider: IssueVmProvider; at: number },
+  input: IssueVmSpendRequest & { memberUserId: string },
 ) {
   if ((yield* heldIssueVmProvidersSteps(q, input.workspaceId, input.at)).includes(input.provider))
     return {
@@ -67,9 +72,6 @@ export function* issueVmAllowanceSteps(
   return Math.min(workspaceMax, granted ?? perMember);
 }
 
-export function* issueVmWakeAdmissionSteps(
-  q: Q,
-  input: { workspaceId: string; provider: IssueVmProvider; at: number },
-) {
+export function* issueVmWakeAdmissionSteps(q: Q, input: IssueVmSpendRequest) {
   return (yield* issueVmSpendCheckSteps(q, input)) as IssueVmAdmission;
 }

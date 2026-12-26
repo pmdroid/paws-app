@@ -19,7 +19,8 @@ export type { WorkspaceAccess, WorkspaceAccessOptions, WorkspaceClient } from ".
 export { createRateLimiter, ONBOARDING_RATE_LIMITS } from "./rate-limit";
 export type { RateLimiter, RateLimitRule } from "./rate-limit";
 export { startWorkspaceAccess } from "./runtime";
-export { isIssueSourceCallback, startLocalWorkspaceAccess } from "./local-access";
+export { checkLocalRequest, refuseLocalRequest, startLocalWorkspaceAccess } from "./local-access";
+export type { LocalRequestFacts } from "./local-access";
 export { decideWorkspaceMode } from "./mode";
 export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 

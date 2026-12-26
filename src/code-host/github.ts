@@ -12,6 +12,8 @@ import {
 import { definePlugin, PLUGIN_API_VERSION, type CodeHostPlugin } from "../plugins";
 import { answered, gitHubAccount, knownOr } from "./github-api";
 import { gitHubChanges } from "./github-changes";
+import { gitHubParts } from "./github-parts";
+import { gitHubRuns } from "./github-runs";
 import { gitHubState, hostChecks } from "./github-state";
 
 const definition = definePlugin({
@@ -104,6 +106,8 @@ export function createGitHubCodeHost(
             return checks && hostChecks(checks);
           }),
         ...gitHubState(account, now, options.sleep),
+        ...gitHubParts(account, now, options.sleep),
+        ...gitHubRuns(account, now),
       };
     },
   };

@@ -296,6 +296,76 @@ describe("New work panel", () => {
     expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("");
   });
 
+  describe("on a local Paws", () => {
+    const REFUSAL = "Changing code needs a repository.";
+    let local: { codeRefusal: string | null; missing: string[]; empty: boolean };
+    let shown: number;
+
+    beforeEach(() => {
+      local = { codeRefusal: REFUSAL, missing: ["agent", "machine"], empty: true };
+      shown = 0;
+      const answer = globalThis.fetch;
+      globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+        if (init?.method === "POST")
+          return Response.json(
+            { ...JSON.parse(String(init.body)), itemId: "01J", key: "PAWS-1", version: 0 },
+            { status: 201 },
+          );
+        if (String(url) !== "/api/work") return await answer(url, init);
+        const modes = ["answer", "artifact", "plan"];
+        return Response.json({ canStart: true, repositories: [], modes, local });
+      }) as unknown as typeof fetch;
+      (window.HTMLElement.prototype as unknown as { showPopover: () => void }).showPopover = () =>
+        void shown++;
+    });
+
+    const missing = (root: HTMLElement) =>
+      root.querySelector<HTMLElement>("[data-new-work-missing]")!;
+
+    test("the form starts on a question and says why code is not offered", async () => {
+      const { root } = await mounted();
+      const mode = root.querySelector<HTMLSelectElement>('[name="mode"]')!;
+      expect(mode.value).toBe("answer");
+      expect([...mode.options].map((option) => option.value)).not.toContain("code");
+      expect(root.textContent).toContain(REFUSAL);
+      expect(root.textContent).toContain("This Paws has no repository yet.");
+    });
+
+    test("it opens by itself once while nothing was saved or started", async () => {
+      const { root, form } = await mounted();
+      expect(shown).toBe(1);
+      form.mount(root, ENGINE, "live", false);
+      form.mount(root, ENGINE, "live");
+      expect(shown).toBe(1);
+      local.empty = false;
+      await mounted();
+      expect(shown).toBe(1);
+    });
+
+    test("it names what is missing to run work, and looks again when it opens", async () => {
+      const { root } = await mounted();
+      const links = [...missing(root).querySelectorAll("a")].map((link) => [
+        link.textContent,
+        link.getAttribute("href"),
+      ]);
+      expect(links).toEqual([
+        ["an agent account", "/settings/agent-accounts"],
+        ["a machine to run on", "/workspace/issue-vms"],
+      ]);
+      root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value = "Saved brief";
+      root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
+      const status = root.querySelector<HTMLElement>("[data-panel-status]")!;
+      await until(() => status.textContent !== "");
+      expect(status.textContent).toBe(
+        "Saved for later. It can start once Paws has what it needs to run.",
+      );
+      local = { ...local, missing: [] };
+      const toggle = Object.assign(new Event("toggle"), { newState: "open" });
+      root.querySelector(".work-panel")!.dispatchEvent(toggle);
+      await until(() => missing(root).textContent === "");
+    });
+  });
+
   test("chosen files show their name and size as text", () => {
     const html = renderChosenFiles([{ name: "<b>leads.csv", size: 3200 }]);
     expect(html).toContain("&lt;b&gt;leads.csv");
