@@ -53,7 +53,6 @@ import {
   savedGitHubWebhookSecrets,
 } from "../config";
 import { refreshStoredSecrets, saveSecret, storedSecrets } from "../credentials";
-import { GITHUB_APP_EVENTS, INSTALLATION_PERMISSIONS } from "../github";
 import { readWorkspaceJson } from "../workspace";
 import { dashboardUrl } from "../dashboard-links";
 
@@ -214,8 +213,8 @@ export function createHostedGitHubConnect(options: {
           configured: configured(),
           canManage: true,
           webhookUrl: origin + "/webhooks/github",
-          permissions: INSTALLATION_PERMISSIONS,
-          events: GITHUB_APP_EVENTS,
+          permissions: options.github.permissions,
+          events: options.github.events,
           sources: gitHubAppSources(options.home, options.env),
         });
       if (

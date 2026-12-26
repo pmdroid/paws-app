@@ -7,6 +7,9 @@ type App = {
 
 /* Invariant: What the setup pages ask the code host. The code host's own code answers it. */
 export type GitHubSetupCalls = {
+  /* Invariant: What the app has to be registered with. */
+  permissions: Readonly<Record<string, string>>;
+  events: readonly string[];
   registration(
     app: Pick<App, "appId" | "privateKeyPem">,
     signal: AbortSignal,
