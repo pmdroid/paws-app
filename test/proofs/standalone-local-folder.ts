@@ -11,6 +11,7 @@ import {
   machineEnv,
   openPaws,
   reachable,
+  waitCalmly,
 } from "./fixtures/standalone-paws";
 import type { Proof } from "./harness";
 
@@ -110,7 +111,8 @@ export default {
             candidate: yield* getItemCandidateSteps(q, itemId),
           };
         });
-      await proof.waitFor(
+      await waitCalmly(
+        proof,
         "the final checks end",
         async () => {
           const state = (await read()).item?.state ?? "";

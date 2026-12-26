@@ -6,7 +6,7 @@ import { getItemCandidateSteps, getWorkItemSteps, latestItemIssueVmSteps } from 
 import { migratedHome } from "../helpers";
 import { folderState, gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
-import { addVmHost, machineEnv, openPaws, reachable } from "./fixtures/standalone-paws";
+import { addVmHost, machineEnv, openPaws, reachable, waitCalmly } from "./fixtures/standalone-paws";
 import type { Proof } from "./harness";
 
 const POLICY = `specVersion: "0.1"
@@ -90,7 +90,8 @@ export default {
         });
       type State = Awaited<ReturnType<typeof read>>;
       const until = (what: string, done: (now: State) => boolean) =>
-        proof.waitFor(
+        waitCalmly(
+          proof,
           what,
           async () => {
             const now = await read();
@@ -111,7 +112,7 @@ export default {
         ),
       );
       // Why: Paws refuses the button while it still puts the stopped run away.
-      await proof.waitFor("the owner's restart is taken", async () => {
+      await waitCalmly(proof, "the owner's restart is taken", async () => {
         const { version } = (await read()).item;
         const answer = await paws.request("/api/execution-controls", {
           method: "POST",

@@ -6,7 +6,7 @@ import { getQuestion } from "../../src/questions";
 import { migratedHome } from "../helpers";
 import { gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
-import { addVmHost, machineEnv, openPaws, reachable } from "./fixtures/standalone-paws";
+import { addVmHost, machineEnv, openPaws, reachable, waitCalmly } from "./fixtures/standalone-paws";
 import type { Proof } from "./harness";
 
 const SETTINGS = ".agents/paws.yaml";
@@ -65,7 +65,8 @@ export default {
 
       const outage = () => getPolicyOutage(store, added.id);
       const until = (what: string, done: () => Promise<boolean>, queue?: string) =>
-        proof.waitFor(
+        waitCalmly(
+          proof,
           what,
           async () => {
             await paws.look(queue);
