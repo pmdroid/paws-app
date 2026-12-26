@@ -1,6 +1,7 @@
 import { agentAccountShortcut } from "./agent-account-shortcuts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import type { InstalledAgent } from "../agents";
 import { bundledAgents, sampleAgent } from "../../../../test/installed-agents-fixture";
 import {
   createAgentAccountSettings,
@@ -35,6 +36,7 @@ let polls: number;
 let keyed: boolean;
 let accountLabel: string;
 let admin: boolean;
+let agents: readonly InstalledAgent[] | null;
 let google: { accepted: boolean; signedIn: boolean };
 
 beforeEach(() => {
@@ -59,6 +61,7 @@ beforeEach(() => {
   keyed = false;
   accountLabel = "Work";
   admin = true;
+  agents = bundledAgents;
   google = { accepted: false, signedIn: false };
   window.HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
@@ -76,7 +79,8 @@ beforeEach(() => {
     }
     if (failure && method !== "GET") return Response.json({ error: failure }, { status });
     if (pathname === "/api/auth/session") return Response.json({ userId: "U1", role: "admin" });
-    if (pathname === "/api/agents") return Response.json({ admin, agents: bundledAgents });
+    if (pathname === "/api/agents")
+      return Response.json({ admin, agents }, { status: agents ? 200 : 500 });
     if (pathname === "/api/runners")
       return runners
         ? Response.json({ runners })
@@ -948,4 +952,27 @@ test("with no agent installed, an admin gets a link to add one and a member read
   expect(members).not.toContain("Add a coding agent");
   const kept = renderView({ ...view, accounts: [account("A1", "Work")] });
   expect(kept).toContain('data-account-id="A1"');
+});
+
+test("when the agents cannot be loaded, accounts stay and are not called removed", async () => {
+  agents = null;
+  const root = await mount();
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain("could not be loaded");
+  expect(root.querySelectorAll("[data-account-id]")).toHaveLength(2);
+  expect(root.textContent).not.toMatch(/not installed|No coding agent|Add API key/i);
+  await click(root, "A1", "open");
+  expect(root.querySelector('[data-account-action="disable"]')).not.toBeNull();
+});
+
+test("the sign-in choice follows the agent, also after Cancel", async () => {
+  agents = [{ ...sampleAgent, signIns: [sampleAgent.signIns[1]!] }, bundledAgents[1]!];
+  const root = await mount();
+  const pick = (name: string) => root.querySelector<HTMLSelectElement>(`select[name="${name}"]`)!;
+  expect([pick("auth").disabled, pick("auth").value]).toEqual([true, "api_key"]);
+  pick("agent").value = "codex";
+  pick("agent").dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+  expect(pick("auth").disabled).toBe(false);
+  root.querySelector<HTMLElement>("[data-account-add-cancel]")!.click();
+  expect(pick("agent").value).toBe("sample-agent");
+  expect([pick("auth").disabled, pick("auth").value]).toEqual([true, "api_key"]);
 });
