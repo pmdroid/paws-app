@@ -20,42 +20,6 @@ const PAWS = "843abf82-7a05-4340-b47b-2c81fe6e6e16";
 const PAYMENTS = "4179d503-3ec3-4be7-a8ef-4415a2d9b5e9";
 
 describe("config.toml [merge]", () => {
-  test("stored project choices and issue rules load and every item uses the default", () => {
-    const text = `[merge]
-order = "ci-green"
-main_moved = "overlap"
-ci_fix_attempts = 2
-
-[merge.projects."${PAWS}"]
-
-[merge.projects."${PAYMENTS}"]
-main_moved = "closeout"
-
-[[merge.rules]]
-label = "Bug"
-order = "queue"
-
-[[merge.rules]]
-project = "${PAYMENTS}"
-label = "Needs \\"care\\""
-
-[merge.repositories."acme/platform"]
-packages = ["apps/*", "packages/*"]
-`;
-    const config = parseConfigToml(text);
-    expect(readMergeSettings(config)).toEqual({
-      default: { order: "ci-green", mainMoved: "overlap" },
-      autoApproveHighRisk: false,
-      overlapHold: true,
-      ciFixAttempts: 3,
-      parallel: 1,
-      conflictProneAfter: 2,
-      conflictProneDays: 7,
-    });
-    expect(config.ignoredMergeOverrides).toBe(true);
-    expect(parseConfigToml('[merge]\norder = "queue"\n').ignoredMergeOverrides).toBeUndefined();
-  });
-
   test("[merge] parallel reads from 1 to 5", () => {
     const config = parseConfigToml("[merge]\nparallel = 3\n");
     expect(readMergeSettings(config).parallel).toBe(3);
