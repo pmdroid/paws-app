@@ -84,8 +84,8 @@ export type MonitoringOptions = MonitoringConnection &
 
 /* Why: Core decides what is sent and remembers what was. True from `alerts` and `trace` means that the collector took it, and false or an error that core sends it again. After `close` nothing more leaves. */
 export type MonitoringHandle = {
-  metrics(rows: readonly MetricMinute[]): void;
-  logs(records: readonly MonitoringLog[]): void;
+  metrics(rows: readonly MetricMinute[]): void | Promise<void>;
+  logs(records: readonly MonitoringLog[]): void | Promise<void>;
   alerts(records: readonly MonitoringLog[]): Promise<boolean>;
   trace(item: ItemTrace): Promise<boolean>;
   flush(signal?: MonitoringSignal): Promise<boolean>;

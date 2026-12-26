@@ -156,10 +156,11 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     }
   };
   const close = async (handle: MonitoringHandle) => {
+    const headerValue = header;
     try {
       await handle.close();
     } catch (error) {
-      journalCaught(error, "telemetry.close", null);
+      journalCaught(redact(message(error), headerValue), "telemetry.close", null);
     }
   };
   const sent = async (signal: TelemetrySignal, send: () => Promise<boolean>) => {
@@ -171,18 +172,15 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       return false;
     }
   };
-  const hand = (what: string, give: () => void) => {
-    try {
-      give();
-    } catch (error) {
-      journalCaught(error, what, null);
-    }
+  const hand = (signal: TelemetrySignal, give: () => void | Promise<void>) => {
+    const headerValue = header;
+    Promise.try(give).catch((error) => record(signal, failure(error), headerValue));
   };
 
   const telemetry: Telemetry = {
     settings: () => current,
-    exportMetricMinutes: (rows) => hand("telemetry.metrics", () => active.metrics(rows)),
-    sendLogs: (records) => hand("telemetry.logs", () => active.logs(records)),
+    exportMetricMinutes: (rows) => hand("metrics", () => active.metrics(rows)),
+    sendLogs: (records) => hand("logs", () => active.logs(records)),
     async apply(settings, headerValue) {
       applied = fingerprint(settings, headerValue);
       const mine = ++generation;
@@ -193,23 +191,28 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       loadError = null;
       if (!settings.enabled) return;
       const { metrics, items, alerts, traces } = settings;
-      const opening = Promise.try(monitoring.open, {
-        ...connection(settings, headerValue),
-        signals: {
-          metrics: metrics.enabled,
-          logs: items.enabled,
-          alerts: alerts.enabled,
-          traces: traces.enabled,
-        },
-        onResult: (signal, result) => record(signal, result, headerValue),
+      const opening = Promise.try(() =>
+        monitoring.open({
+          ...connection(settings, headerValue),
+          signals: {
+            metrics: metrics.enabled,
+            logs: items.enabled,
+            alerts: alerts.enabled,
+            traces: traces.enabled,
+          },
+          onResult: (signal, result) => record(signal, result, headerValue),
+        }),
+      );
+      // Why: Paws doesn't wait for a slow exporter, but still uses it once it is open.
+      const opened = opening.then((handle) => {
+        if (mine !== generation) return void close(handle);
+        active = handle;
+        loadError = null;
       });
       try {
-        const handle = await answered(() => opening);
-        if (mine === generation) active = handle;
-        else void close(handle);
+        await answered(() => opened);
       } catch (error) {
         if (mine === generation) loadError = redact(message(error), headerValue);
-        opening.then(close, () => {});
       }
     },
     async refresh(store, home) {
@@ -246,7 +249,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     },
     flush: (signal) =>
       answered(() => active.flush(signal)).catch((error: unknown) => {
-        journalCaught(error, "telemetry.flush", null);
+        journalCaught(redact(message(error), header), "telemetry.flush", null);
         return false;
       }),
     sendAlerts: (records) => sent("logs", () => active.alerts(records)),

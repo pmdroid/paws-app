@@ -95,7 +95,7 @@ test("an exporter gets metric minutes, transitions, alerts, item traces and the 
     },
   ]);
   // Invariant: Nothing that went to the exporter is a class instance, so any package can read it.
-  expect(structuredClone(received)).toEqual(received);
+  expect(structuredClone(received)).toStrictEqual(received);
   await telemetry.shutdown();
   expect(exporter.stopped).toBe(true);
 });
@@ -137,11 +137,10 @@ test("a refused export never shows the header value, wherever the exporter puts 
   expect(lines.join("\n")).not.toContain("s3cret");
 });
 
-test("an exporter that throws or opens too late leaves export off and is closed", async () => {
+test("an exporter that can't open is shown, and one that opens late is used unless the settings changed", async () => {
   const exporter = createFakeExporter();
-  const opened = Promise.withResolvers<void>();
   const { open } = exporter.monitoring;
-  let opens = 0;
+  const opens: PromiseWithResolvers<void>[] = [];
   const telemetry = createTelemetry({
     ...{ version: "v1", instanceId: "paws.test", answerTimeoutMs: 5 },
     exporter: {
@@ -149,8 +148,9 @@ test("an exporter that throws or opens too late leaves export off and is closed"
       monitoring: {
         ...exporter.monitoring,
         open(options) {
-          if (opens++ === 0) throw new Error(`cannot use ${HEADER}`);
-          return opened.promise.then(() => open(options));
+          const turn = Promise.withResolvers<void>();
+          if (opens.push(turn) === 1) throw new Error(`cannot use ${HEADER}`);
+          return turn.promise.then(() => open(options));
         },
       },
     },
@@ -159,8 +159,44 @@ test("an exporter that throws or opens too late leaves export off and is closed"
   expect(telemetry.status().error).toBe("cannot use [redacted]");
   await telemetry.apply(settings, HEADER);
   expect(telemetry.status().error).toBe("The exporter did not answer in time.");
-  expect(exporter.stopped).toBe(false);
-  opened.resolve();
+  await telemetry.apply(settings, HEADER);
+  opens[1]!.resolve();
   await waitFor(() => exporter.stopped);
   expect(await telemetry.sendAlerts([{ body: "a", attributes: {} }])).toBe(false);
+  opens[2]!.resolve();
+  await waitFor(() => telemetry.status().error === null);
+  expect(await telemetry.sendAlerts([{ body: "a", attributes: {} }])).toBe(true);
+});
+
+test("an exporter that throws while it takes data is counted and never stops Paws", async () => {
+  const lines: string[] = [];
+  cleanup.push(setJournalSink((line) => void lines.push(line)));
+  const exporter = createFakeExporter();
+  const { open } = exporter.monitoring;
+  const broken = async () => {
+    throw new Error(`broken ${HEADER.split(" ")[1]}`);
+  };
+  const telemetry = createTelemetry({
+    ...{ version: "v1", instanceId: "paws.test", countFailure() {} },
+    exporter: {
+      ...exporter,
+      monitoring: {
+        ...exporter.monitoring,
+        open: async (options) => ({
+          ...(await open(options)),
+          ...{ metrics: broken, logs: broken, close: broken },
+        }),
+      },
+    },
+  });
+  await telemetry.apply(settings, HEADER);
+  telemetry.exportMetricMinutes([]);
+  telemetry.sendLogs([]);
+  telemetry.sendLogs([]);
+  await waitFor(() => telemetry.status().logs.failuresLastHour === 2);
+  expect(telemetry.status().metrics.failuresLastHour).toBe(1);
+  await telemetry.shutdown();
+  await waitFor(() => lines.some((line) => line.includes("telemetry.close")));
+  expect(lines.filter((line) => line.includes("OTLP logs export failed"))).toHaveLength(1);
+  expect(lines.join("\n")).not.toContain("s3cret");
 });

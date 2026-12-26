@@ -4,9 +4,7 @@ import type { MinuteTotals } from "./minutes";
 
 export type { ExporterConfig, ExporterLoaders, ExporterSet } from "./exporters";
 
-export function createOpenTelemetryExporter(
-  loaders?: ExporterLoaders,
-): Exporter & Required<Pick<Exporter, "monitoring">> {
+export function createOpenTelemetryExporter(loaders?: ExporterLoaders): Exporter {
   // Invariant: Running totals outlive a connection, so saving the settings doesn't reset cumulative counters.
   const totals: MinuteTotals = new Map();
   return {
