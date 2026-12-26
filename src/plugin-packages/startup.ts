@@ -143,8 +143,11 @@ export async function startInstalledPlugins(options: {
         });
       else if (kind === "agent-provider") agentProviders.push(plugin as AgentProvider);
       else if (kind === "vm-provider") vmProviders.push(plugin as VmProviderPlugin);
-      else if (kind === "exporter") exporters.push(plugin as Exporter);
-      else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
+      else if (kind === "exporter") {
+        if (!(plugin as Exporter).costs)
+          throw new PluginPackageError("Paws can only run cost exports from a package yet.");
+        exporters.push(plugin as Exporter);
+      } else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
       tried.push({ version, problem: null });
       journal(`plugin started: ${name}@${version}`);
       await store.run((q) => deleteOlderPluginPackagesSteps(q, name, installedAt));
@@ -179,7 +182,11 @@ export function costExporter(
   { exporters }: Pick<InstalledPlugins, "exporters">,
   bundled: Exporter | null = parquetExporter,
 ): Exporter | null {
-  return exporters.find(({ costs }) => costs) ?? bundled;
+  if (exporters.length > 1)
+    journal(
+      `More than one cost export is installed. Paws uses "${exporters[0]!.definition.name}", the last one installed.`,
+    );
+  return exporters[0] ?? bundled;
 }
 
 export type PluginState = "running" | "waiting_for_restart" | "failed" | "off";

@@ -485,13 +485,38 @@ function ExportControls({
   );
 }
 
+function StoppedExport() {
+  const [off, setOff] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
+  const turnOff = () =>
+    void request<ExportSettings>(EXPORT, write("PUT", { enabled: false })).then(
+      () => setOff(true),
+      (cause) => setMessage(failure(cause)),
+    );
+  if (off) return <p className="ds-hint">Daily export is off.</p>;
+  return (
+    <SettingsRow
+      label="Daily export"
+      hint="It has stopped because its plugin isn't running. Install the cost export plugin under Workspace › Plugins, or turn the export off."
+    >
+      <Button variant="neutral" size="sm" onClick={turnOff}>
+        Turn off
+      </Button>
+      <Feedback message={message} />
+    </SettingsRow>
+  );
+}
+
 function ExportToS3() {
   const { data, message, retry } = useResource(loadExport);
-  if (data?.[0].available === false) return null;
+  const missing = data?.[0].available === false;
+  if (missing && !data[0].enabled) return null;
   return (
     <section aria-label="Export to S3" className="mt-4 min-w-0">
       <SettingsSection>Export to S3</SettingsSection>
-      {data ? (
+      {missing ? (
+        <StoppedExport />
+      ) : data ? (
         <ExportControls
           initialSettings={data[0]}
           initialRuns={data[1].runs}

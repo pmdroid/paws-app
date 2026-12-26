@@ -908,6 +908,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
   const pluginAgent = (agent: string) => agentPlugins?.find(agent);
+  const exporter = costExporter(installedPlugins);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
   const bundledAgents =
     options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
@@ -1459,7 +1460,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     registry: createNpmRegistry(),
     savedVmKeys: () => savedVmProviderKeys(paths.home),
-    usedExporters: async () => ((await costExportEnabled(store, paths.home)) ? ["parquet"] : []),
+    usedExporters: async () =>
+      (exporter?.definition.name ?? "parquet") === "parquet" &&
+      (await costExportEnabled(store, paths.home))
+        ? ["parquet"]
+        : [],
   });
   const agentCatalog = options?.refreshAgentCatalog
     ? createAgentCatalog({ store, registry: createNpmRegistry() })
@@ -2651,7 +2656,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       deployLag,
       costs: createCostsHandler(store),
       costExportStorage: s3,
-      costExporter: costExporter(installedPlugins),
+      costExporter: exporter,
       issueVmProviders,
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
@@ -3957,16 +3962,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
-      await registerCostExport(
-        store,
-        created.jobs,
-        paths.home,
-        s3,
-        Date.now,
-        costExporter(installedPlugins),
-      );
-      for (const { detail } of movedPluginChecks((await pluginPackages.moved()).inUse))
-        journal(detail);
+      await registerCostExport(store, created.jobs, paths.home, s3, exporter);
       if (agentCatalog) {
         const agentUpdates = createAgentUpdates({ store, catalog: agentCatalog, journal });
         created.jobs.register(AGENT_UPDATES_JOB, (_job, context) =>

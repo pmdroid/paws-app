@@ -1,19 +1,22 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { costExportEnabled, handleCostExportRequest, registerCostExport } from "../src/cost-export";
 import { useDatabaseSecrets } from "../src/credentials";
-import { listJobs, pgSchema, type JobContext, type JobHandler } from "../src/db";
+import { setJournalSink } from "../src/journal";
+import { listJobs, pgSchema, type Db, type JobContext, type JobHandler } from "../src/db";
 import {
   costExporter,
   createPluginPackages,
+  installedPluginChecks,
   movedPluginChecks,
   startInstalledPlugins,
 } from "../src/plugin-packages";
 import { MOVED_PLUGINS, parquetExporter } from "../src/plugins";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
-import { installPackagedPlugin } from "./packaged-plugin";
+import { installPackagedPlugin, storePlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
 const cleanup: (() => unknown)[] = [];
@@ -32,6 +35,26 @@ async function fixture() {
   return { db, home };
 }
 
+async function storeExporter(
+  db: Db,
+  name: string,
+  id: string,
+  { version = "1.0.0", part }: { version?: string; part?: string },
+  installedAt = 1,
+) {
+  const code = new TextEncoder().encode(
+    part === undefined
+      ? 'throw new Error("broken");'
+      : `export default () => ({ definition: { kind: "exporter", name: "${id}", apiVersion: 1, implementationVersion: "${version}", needs: [], configSchema: false }, ${part} });`,
+  );
+  const sha256 = createHash("sha256").update(code).digest("hex");
+  const manifest = {
+    ...{ format: 1, package: name, version, id, kind: "exporter", label: "Test export" },
+    ...{ apiVersion: 1, needs: [], entry: "plugin.js", sha256 },
+  };
+  await storePlugin(db, manifest, code, installedAt);
+}
+
 test("the installed cost export runs instead of the bundled one", async () => {
   const { db, home } = await fixture();
   const start = () =>
@@ -41,11 +64,39 @@ test("the installed cost export runs instead of the bundled one", async () => {
   const exporter = costExporter(await start());
   expect(exporter).not.toBe(parquetExporter);
   expect(exporter).toMatchObject({ definition: parquetExporter.definition });
+  await storeExporter(db, "@pmdroid/paws-plugin-cost-export", "parquet", { version: "0.2.0" });
+  expect(costExporter(await start())).toMatchObject({ definition: parquetExporter.definition });
+});
+
+test("a broken export package leaves the bundled one in place, and the last one installed runs", async () => {
+  const { db, home } = await fixture();
+  const lines: string[] = [];
+  cleanup.push(setJournalSink((line) => lines.push(line)));
+  const start = () =>
+    startInstalledPlugins({ store: db, folder: home, off: false, integrations: {} });
+  await storeExporter(db, "@acme/broken", "broken", {});
+  await storeExporter(db, "@acme/monitor", "monitor", {
+    part: "monitoring: { check() {}, open() {} }",
+  });
+  const installed = await start();
+  expect(costExporter(installed)).toBe(parquetExporter);
+  expect(installedPluginChecks(installed)).toContainEqual({
+    name: "Plugin @acme/monitor",
+    ok: false,
+    detail: "Version 1.0.0: Paws can only run cost exports from a package yet.",
+  });
+  const part = 'costs: { extension: "csv", async export() {} }';
+  await storeExporter(db, "@acme/older", "older", { part }, 1);
+  await storeExporter(db, "@acme/newer", "newer", { part }, 2);
+  expect(costExporter(await start())!.definition.name).toBe("newer");
+  expect(lines.join("\n")).toContain('Paws uses "newer"');
 });
 
 test("without an exporter the settings stay, the job waits and Paws names the package", async () => {
   const { db, home } = await fixture();
   const uploads: string[] = [];
+  const lines: string[] = [];
+  cleanup.push(setJournalSink((line) => lines.push(line)));
   const storage = {
     bucket: "bucket",
     redact: (message: string) => message,
@@ -91,17 +142,18 @@ test("without an exporter the settings stay, the job waits and Paws names the pa
 
   expect((await call(gone)).body).toEqual({ enabled: true, available: false });
   for (const [method, path, body] of [
-    ["PUT", "", { enabled: false }],
+    ["PUT", "", { enabled: true }],
     ["POST", "/check", undefined],
     ["POST", "/run", { from: "2026-12-01", to: "2026-12-01" }],
   ] as const)
     expect(await call(gone, method, path, body)).toEqual({
       status: 409,
-      body: { error: "Install the cost export plugin first." },
+      body: { error: "The cost export plugin isn't running." },
     });
   let daily: JobHandler = () => {};
   const jobs = { register: (_: string, run: JobHandler) => void (daily = run) };
-  await registerCostExport(db, jobs, home, storage, Date.now, gone);
+  await registerCostExport(db, jobs, home, storage, gone);
+  expect(lines.join("\n")).toContain("The cost export has stopped");
   const [job] = await listJobs(db);
   await daily(job!, {} as JobContext);
   expect(uploads).toEqual([]);
@@ -110,4 +162,8 @@ test("without an exporter the settings stay, the job waits and Paws names the pa
   await installPackagedPlugin(db, "cost-export");
   expect(await checks()).toEqual([]);
   expect((await call(parquetExporter)).body).toEqual({ enabled: true, available: true });
+  expect(await call(gone, "PUT", "", { enabled: false })).toEqual({
+    status: 200,
+    body: { enabled: false, available: false },
+  });
 });

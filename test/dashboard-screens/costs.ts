@@ -229,5 +229,11 @@ export default [
     api: { ...statusApi(), "/api/costs": { total: nothing, entries: [] } },
   },
   { name: "costs-settings-tab", path: "/costs", api: settings(true), act: openSettings },
-  { name: "costs-settings-no-export", path: "/costs", api: settings(false), act: openSettings },
+  {
+    name: "costs-settings-no-export",
+    path: "/costs",
+    api: settings(false),
+    widths: [1440],
+    act: openSettings,
+  },
 ] satisfies Screen[];

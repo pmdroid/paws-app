@@ -142,14 +142,14 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
     const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
     const lines: string[] = [];
     const restoreJournal = setJournalSink((line) => lines.push(line));
-    await registerCostExport(db, loop, home, storage, () => clock++, exporter).finally(
+    await registerCostExport(db, loop, home, storage, exporter, () => clock++).finally(
       restoreJournal,
     );
     expect(lines.filter((line) => line.includes("export-bucket"))).toHaveLength(1);
     expect(lines.join("\n")).not.toContain(legacy.secretAccessKey);
     const saved = await request("", "PUT", { ...legacy, enabled: true });
     expect(saved.status).toBe(200);
-    expect(await saved.json()).toEqual({ enabled: true });
+    expect(await saved.json()).toEqual({ enabled: true, available: true });
     const row = await db.run((q) => readSecretSteps(q, secretName));
     expect(JSON.parse(openSecretAt(secretPath, row!.value!))).toEqual({ enabled: true });
     expect((await request("/check", "POST")).status).toBe(200);

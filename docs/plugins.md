@@ -21,7 +21,7 @@ Paws never updates a plugin by itself. Select **Update** next to the plugin, ent
 
 ## Remove a plugin
 
-Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. An export can always be removed. Its settings stay stored.
+Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. An export can always be removed. Its settings stay stored, and the one that ships with Paws runs again.
 
 ## When a plugin keeps Paws from starting
 

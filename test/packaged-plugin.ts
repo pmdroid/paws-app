@@ -17,7 +17,15 @@ export async function installPackagedPlugin(db: Db, name: string) {
   await packagedPlugin(name);
   const dist = join(import.meta.dir, `../packages/plugin-${name}/dist`);
   const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
-  const code = await Bun.file(join(dist, "plugin.js")).bytes();
+  await storePlugin(db, manifest, await Bun.file(join(dist, "plugin.js")).bytes());
+}
+
+export async function storePlugin(
+  db: Db,
+  manifest: Record<"package" | "version" | "kind" | "id" | "sha256", string>,
+  code: Uint8Array<ArrayBuffer>,
+  installedAt = 0,
+) {
   await db.run((q) =>
     insertPluginPackageSteps(q, {
       package: manifest.package,
@@ -29,7 +37,7 @@ export async function installPackagedPlugin(db: Db, name: string) {
       sha256: manifest.sha256,
       code,
       installedBy: "owner",
-      installedAt: 0,
+      installedAt,
     }),
   );
 }

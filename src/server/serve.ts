@@ -1278,8 +1278,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       principal,
       csrfToken,
       workspace?.origin,
-      secrets.costExportStorage,
-      secrets.costExporter,
+      secrets.costExportStorage ?? null,
+      secrets.costExporter ?? null,
     );
   if (path === MODEL_PRICES_PATH && secrets.store)
     return handleModelPricesRequest(
