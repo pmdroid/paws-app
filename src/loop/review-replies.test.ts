@@ -19,17 +19,14 @@ import {
 } from "../db";
 import { pullCommentOutcome } from "../../test/pglite-fixtures";
 import {
-  commentOnPullRequest,
   createFakeMergeQueue,
-  createFakeReviewReplies,
   createFakeReviewThreads,
   leaveGitHubMergeQueue,
   readReviewThreads,
-  replyToReviewComment,
-  resolveReviewThread,
   type FakeReviewThread,
   type GitHubClient,
 } from "../github";
+import type { CodeHost, HostThread, Known } from "../plugins";
 import { answerSteps, findOpenQuestion } from "../questions";
 import { acceptGitHubDelivery } from "./merge-jobs";
 import { handlePullComments, type PullCommentFilter } from "./pull-comments";
@@ -43,9 +40,10 @@ import {
   postReviewReplies,
   recordReplyTargets,
   replyTargets,
-  type ReviewReplyGitHub,
+  type ReviewReplyHost,
 } from "./review-replies";
 import { worktreeBranch } from "./sources";
+import { createFeedbackHost } from "../../test/feedback-host";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 
@@ -80,6 +78,34 @@ const THREADS: FakeReviewThread[] = [
     comments: [{ author: "rev", body: "From an earlier round.", reviewId: 500, databaseId: 8001 }],
   },
 ];
+
+type HostThreads = NonNullable<CodeHost["threads"]>;
+
+const hostThread = (
+  id: string,
+  comments: readonly (readonly [commentId: number, bot: boolean])[],
+  resolved = false,
+): HostThread => ({
+  id,
+  path: "src/rank.ts",
+  line: null,
+  resolved,
+  outdated: false,
+  comments: comments.map(([commentId, bot]) => ({
+    id: String(commentId),
+    kind: "inline",
+    author: { login: "x", bot },
+    body: "Bug",
+    url: "https://github.com/acme/one/pull/7",
+    createdAt: 1,
+  })),
+});
+const HOST_THREADS = THREADS.map(({ comments }, index) =>
+  hostThread(
+    `RT_${index}`,
+    comments.map(({ databaseId, author }) => [databaseId!, author?.endsWith("[bot]") === true]),
+  ),
+);
 
 const FILTER: PullCommentFilter = {
   appId: async () => "42",
@@ -118,12 +144,10 @@ async function setup() {
   });
   const threads = createFakeReviewThreads(THREADS);
   const queue = createFakeMergeQueue();
-  const replies = createFakeReviewReplies();
+  const replies = createFeedbackHost(HOST_THREADS);
   const client: GitHubClient = {
     request: async (request) =>
-      threads.respond(request) ??
-      replies.respond(request) ??
-      (await queue.respond(request)) ?? { status: 404, body: null },
+      threads.respond(request) ?? (await queue.respond(request)) ?? { status: 404, body: null },
   };
   const tokenProvider = { mode: "app" as const, tokenFor: async () => "token" };
   let clock = 1_000;
@@ -140,12 +164,10 @@ async function setup() {
     session: (item) => item.sessionKey,
     flush: async () => {},
   };
-  const access = { client, owner: "acme", repo: "one", tokenProvider };
-  const github: ReviewReplyGitHub = {
-    replyToReviewComment: (prNumber, commentId, body) =>
-      replyToReviewComment({ ...access, prNumber, commentId, body }),
-    commentOnPullRequest: (prNumber, body) => commentOnPullRequest({ ...access, prNumber, body }),
-    resolveReviewThread: (threadId) => resolveReviewThread({ ...access, threadId }),
+  const github: ReviewReplyHost = {
+    host: replies.host,
+    repository: "acme/one",
+    appLogin: "paws-test[bot]",
   };
   let delivery = 0;
   let wait: PullFeedbackWait | undefined;
@@ -417,13 +439,11 @@ describe("Paws replies to every handed-off comment", () => {
     ).toBe(3);
     expect(replies.replies).toEqual([
       {
-        prNumber: 7,
-        commentId: 9001,
+        threadId: "RT_0",
         body: `**Fixed** in abcdef1. Sort descending by score, with a test.\n\n${REVIEW_REPLY_MARKER}`,
       },
       {
-        prNumber: 7,
-        commentId: 9101,
+        threadId: "RT_1",
         body: `**Not changed.** The tenant is already part of the key prefix.\n\n${REVIEW_REPLY_MARKER}`,
       },
     ]);
@@ -498,44 +518,96 @@ describe("Paws replies to every handed-off comment", () => {
       db,
       "R1 not changed: A.\nR2 answered: B.\nR3 not changed: C.\nR4 not changed: D.\nR5 answered: E.\nR6 not changed: F.",
     );
-    const comment = (databaseId: number, bot: boolean) => ({
-      databaseId,
-      bot,
-      author: "x",
-      body: "Bug",
-      reviewId: null,
-    });
-    const thread = (id: string, ...comments: ReturnType<typeof comment>[]) => ({
-      id,
-      path: null,
-      line: null,
-      outdated: false,
-      comments,
-    });
     const reads: number[] = [];
-    const fake = {
+    const { threads } = replies.host;
+    const fake: ReviewReplyHost = {
       ...github,
-      resolveReviewThread: async (threadId: string) => {
-        if (threadId === "RT_4") throw new Error("GitHub unavailable");
-        await github.resolveReviewThread(threadId);
-      },
-      threads: async (prNumber: number) => {
-        reads.push(prNumber);
-        return [
-          thread("RT_5", comment(9005, true), comment(9105, false)),
-          thread("RT_6", comment(9106, false)),
-        ];
+      host: {
+        ...replies.host,
+        threads: {
+          ...threads,
+          resolve: async (change, threadId) =>
+            threadId === "RT_4"
+              ? { state: "unavailable", message: "The host didn't answer." }
+              : threads.resolve(change, threadId),
+          list: async ({ number }) => {
+            reads.push(number);
+            return {
+              known: true,
+              value: [
+                hostThread("RT_5", [
+                  [9005, true],
+                  [9105, false],
+                ]),
+                hostThread("RT_6", [[9106, false]]),
+              ],
+            };
+          },
+        },
       },
     };
     const input = { itemId: "eng-1", pullNumber: 7, head: "abcdef1234567890", now: () => 3_000 };
     await expect(postReviewReplies(db, input, fake)).rejects.toThrow(
-      "GitHub review replies failed",
+      "Posting the review replies failed",
     );
-    expect(replies.replies.map((reply) => reply.commentId)).toEqual([
-      9001, 9002, 9003, 9004, 9005, 9106,
+    expect(replies.replies.map((reply) => reply.threadId)).toEqual([
+      "RT_1",
+      "RT_2",
+      "RT_3",
+      "RT_4",
+      "RT_5",
+      "RT_6",
     ]);
     expect(replies.resolved).toEqual(["RT_1", "RT_2", "RT_5"]);
     expect(reads).toEqual([7]);
+    expect(await db.run((q) => unpostedReviewRepliesSteps(q, "eng-1", 7))).toEqual([]);
+  });
+
+  const listing =
+    (answer: Known<readonly HostThread[]>): HostThreads["list"] =>
+    async () =>
+      answer;
+  const cases: [string, HostThreads["list"] | null, string[]][] = [
+    ["the host has no review threads", null, []],
+    ["the threads can't be read", listing({ known: false, reason: "No answer." }), []],
+    [
+      "the thread is already resolved",
+      listing({ known: true, value: [hostThread("RT_0", [[9001, false]], true)] }),
+      ["RT_0"],
+    ],
+  ];
+  test.each(cases)("no thread is resolved when %s", async (_, list, answered) => {
+    const { db, github, replies } = await setup();
+    await recordReplyTargets(
+      db,
+      "eng-1",
+      "restart-parts",
+      [
+        {
+          number: 1,
+          pullNumber: 7,
+          target: "thread",
+          commentId: 9001,
+          threadId: null,
+          author: "pascal",
+          excerpt: "Fix the sorting.",
+        },
+      ],
+      1_000,
+    );
+    await report(db, "R1 fixed: Sort descending.");
+    const { changes, threads } = replies.host;
+    const host = list ? { changes, threads: { ...threads, list } } : { changes };
+    await postReviewReplies(
+      db,
+      { itemId: "eng-1", pullNumber: 7, head: "abcdef1234567890", now: () => 3_000 },
+      { ...github, host },
+    ).catch((error: unknown) => expect(String(error)).toContain("review replies failed"));
+    expect(replies.replies.map(({ threadId }) => threadId)).toEqual(answered);
+    expect(replies.comments.map(({ body }) => body.split("\n")[0])).toEqual(
+      answered.length ? [] : ["> @pascal: Fix the sorting."],
+    );
+    expect(replies.resolved).toEqual([]);
     expect(await db.run((q) => unpostedReviewRepliesSteps(q, "eng-1", 7))).toEqual([]);
   });
 
@@ -582,16 +654,24 @@ describe("Paws replies to every handed-off comment", () => {
     );
     const input = { itemId: "eng-1", pullNumber: 7, head: "abcdef1234567890", now: () => 3_000 };
     const attempts: string[] = [];
-    const failing = {
+    const { threads } = replies.host;
+    const failing: ReviewReplyHost = {
       ...github,
-      resolveReviewThread: async (threadId: string) => {
-        attempts.push(threadId);
-        if (threadId === "RT_0") throw new Error("GitHub unavailable");
-        await github.resolveReviewThread(threadId);
+      host: {
+        ...replies.host,
+        threads: {
+          ...threads,
+          resolve: async (change, threadId) => {
+            attempts.push(threadId);
+            return threadId === "RT_0"
+              ? { state: "refused", message: "The host refused." }
+              : threads.resolve(change, threadId);
+          },
+        },
       },
     };
     await expect(postReviewReplies(db, input, failing)).rejects.toThrow(
-      "GitHub review replies failed",
+      "Posting the review replies failed",
     );
     expect(replies.replies).toHaveLength(2);
     expect(replies.comments).toHaveLength(1);
@@ -798,9 +878,9 @@ describe("comments after the fix rounds are spent get replies once the team answ
     );
     const input = { itemId: "eng-1", pullNumber: 7, head: "abcdef1234567890", now: () => 6_000 };
     expect(await postReviewReplies(db, input, github)).toBe(2);
-    expect(replies.replies.map((reply) => [reply.commentId, reply.body.split("\n")[0]])).toEqual([
-      [9001, "**Fixed** in abcdef1. Sorted descending."],
-      [9101, "**Not changed.** Out of scope."],
+    expect(replies.replies.map((reply) => [reply.threadId, reply.body.split("\n")[0]])).toEqual([
+      ["RT_0", "**Fixed** in abcdef1. Sorted descending."],
+      ["RT_1", "**Not changed.** Out of scope."],
     ]);
     expect(replies.resolved).toEqual(["RT_0"]);
   });
