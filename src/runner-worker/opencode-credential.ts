@@ -14,7 +14,9 @@ import {
 } from "../runner-protocol";
 import type { AgentLimit } from "../install";
 
-export const OPENCODE_CREDENTIAL_FILE = ".paws/opencode-credential.json";
+import { openCodeCredentials } from "../runner-execution";
+
+export const OPENCODE_CREDENTIAL_FILE = openCodeCredentials.stored;
 export const OPENCODE_DATABASE = ".local/share/opencode/opencode.db";
 const MIGRATE_MS = 120_000;
 const CURRENT = `SELECT id, value, time_created FROM credential WHERE integration_id = 'opencode'
