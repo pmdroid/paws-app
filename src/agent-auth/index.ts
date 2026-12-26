@@ -6,6 +6,8 @@ import {
   type AgentDevicePrompt,
   type AgentProvider,
 } from "../plugins";
+import { backfillAgentSignIns, googlePlan } from "./methods";
+export { googlePlan, legacySignInMethod } from "./methods";
 import { agentRegistry, type PluginAgents } from "./devices";
 import {
   claimAgentAuthSteps,
@@ -57,13 +59,15 @@ export function createAgentAuth(options: {
 }) {
   const { store, secretsDir } = options;
   const now = options.now ?? Date.now;
-  const registry = agentRegistry(options.providers ?? builtinAgentProviders(now), options.plugins);
+  const providers = options.providers ?? builtinAgentProviders(now);
+  const registry = agentRegistry(providers, options.plugins);
+  const plan = googlePlan(providers);
   async function browser(workspaceId: string, id: string) {
-    const account = await store.run((q) => googleSignInAccountSteps(q, workspaceId, id));
-    if (account.acceptedAt === null) return null;
-    const method = registry.renewal(account.agent, "google-ai-plan");
-    if (method.kind !== "browser") throw new Error("Browser sign-in is unavailable");
-    return method;
+    const account = await store.run((q) =>
+      googleSignInAccountSteps(q, workspaceId, id, plan?.agent),
+    );
+    if (account.acceptedAt === null || !plan) return null;
+    return plan.method;
   }
   const secretPath = (id: string) => join(secretsDir, "agent-auth-device-" + id);
   const browserPath = (id: string) => join(secretsDir, "agent-auth-google-" + id);
@@ -99,9 +103,8 @@ export function createAgentAuth(options: {
     return await store.transaction(function* (q) {
       const previous = yield* readAgentCredentialSteps(q, secretsDir, id);
       if (tokens && state.version !== undefined && previous?.version !== state.version) {
-        state.state = previous?.blob ? "signed-in" : "expired";
-        state.version = previous?.version;
-        state.health = "auth-expired";
+        // Invariant: A late refresh must never flag a newer credential as expired.
+        state.state = "expired";
         tokens = undefined;
       }
       if (tokens) state.version = (previous?.version ?? 0) + 1;
@@ -137,24 +140,35 @@ export function createAgentAuth(options: {
       state.retryAt > now()
     )
       return false;
+    let method: ReturnType<typeof registry.renewal>;
+    try {
+      method = registry.renewal(row.agent, row.signInMethod);
+    } catch {
+      // Why: A missing provider or method cannot tell us that the sign-in expired.
+      return false;
+    }
     const locked = await claim(row.id, row.value, state);
     if (!locked) return false;
     try {
-      const credential = await store.run((q) => readAgentCredentialSteps(q, secretsDir, row.id));
+      const credential = await store.transaction(function* (q) {
+        const current = yield* readAgentCredentialSteps(q, secretsDir, row.id, true);
+        if ((yield* agentAccountSignInMethodSteps(q, row.id)) === row.signInMethod) return current;
+        yield* claimAgentAuthSteps(q, row.id, locked, row.value);
+        return undefined;
+      });
+      if (credential === undefined) return false;
       if (!credential?.blob) return await save(row.id, locked, { ...state, state: "expired" });
       state.version = credential.version;
       const files = JSON.parse(credential.blob);
       const expiresAt = state.expiresAt!;
-      const tokens = await registry
-        .renewal(row.agent, row.signInMethod)
-        .refresh({ files, expiresAt });
+      const tokens = await method.refresh({ files, expiresAt });
       return await save(
         row.id,
         locked,
         { ...state, expiresAt: tokens.expiresAt, failures: 0, retryAt: 0, health: "ok" },
         tokens,
         false,
-        row.signInMethod ?? undefined,
+        method.id,
       );
     } catch {
       const failures = state.failures + 1;
@@ -168,6 +182,7 @@ export function createAgentAuth(options: {
     }
   }
   return {
+    backfillMethods: () => backfillAgentSignIns(store, secretsDir, registry.resolve),
     async browserStart(workspaceId: string, id: string) {
       const method = await browser(workspaceId, id);
       if (!method) return null;

@@ -1,8 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import {
   getWorkItemSteps,
   hootReviewOnlySteps,
@@ -48,14 +45,12 @@ const proof = "p".repeat(43);
 const code_challenge = sha(proof, "base64url");
 
 let store: Awaited<ReturnType<typeof tempStore>>;
-let secretsDir: string;
 let ada: Awaited<ReturnType<typeof issueWorkspaceSession>>;
 let elsewhere: Awaited<ReturnType<typeof issueWorkspaceSession>>;
 let linearAda: Awaited<ReturnType<typeof issueWorkspaceSession>>;
 
 beforeAll(async () => {
   store = await tempStore();
-  secretsDir = await mkdtemp(join(tmpdir(), "paws-hoot-work-"));
   const member = (workspace: string, userId: string) => ({
     workspaceId: workspace,
     userId,
@@ -121,7 +116,6 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await store?.close();
-  if (secretsDir) await rm(secretsDir, { recursive: true, force: true });
 });
 
 function route(config = loadHootIntegration(env)!) {
@@ -129,7 +123,6 @@ function route(config = loadHootIntegration(env)!) {
     config,
     tracker: null,
     store: store.db,
-    secretsDir,
     enabled: async () => true,
     member: async () => {
       throw new Error("A setup with no Linear values never asks Linear about a member.");
@@ -200,7 +193,7 @@ test("a setup with no Linear values needs a workspace, and Linear values keep th
     loadHootIntegration({ ...env, PAWS_HOOT_TEAM_ID: linearEnv.PAWS_HOOT_TEAM_ID }),
   ).toThrow();
   const withLinear = { ...env, ...linearEnv, PAWS_HOOT_WORKSPACE_ID: undefined };
-  expect(loadHootIntegration(withLinear)!.creates).toBe("linear_issue");
+  expect(loadHootIntegration(withLinear)!.creates).toBeNull();
   expect(loadHootIntegration({ ...withLinear, PAWS_HOOT_CREATES: "paws_work" })!.creates).toBe(
     "paws_work",
   );
@@ -351,7 +344,6 @@ test("only members of the configured workspace can link, and other work reads as
     })!,
     tracker: null,
     store: store.db,
-    secretsDir,
     enabled: async () => true,
     member: async () => null,
   });
@@ -364,7 +356,7 @@ test("only members of the configured workspace can link, and other work reads as
   expect((await other(service(HOOT_CONNECTION_PATH))).status).toBe(401);
 });
 
-test("with Linear connected, Hoot files Linear issues by default and the setting switches it to Paws work", async () => {
+test("with Linear connected, Hoot stays off until Paws work is explicitly selected", async () => {
   const withLinear = { ...env, ...linearEnv, PAWS_HOOT_WORKSPACE_ID: undefined };
   const v2 = sha(
     [
@@ -382,12 +374,10 @@ test("with Linear connected, Hoot files Linear issues by default and the setting
     config: byDefault,
     tracker: null,
     store: store.db,
-    secretsDir,
     enabled: async () => true,
     member: async () => null,
   });
-  // Invariant: Filing Linear issues still needs the Linear tracker, as before.
-  expect((await filing(service(HOOT_CONNECTION_PATH))).status).toBe(503);
+  expect((await filing(service(HOOT_CONNECTION_PATH))).status).toBe(409);
 
   const config = { ...byDefault, creates: "paws_work" as const };
   const checked: string[] = [];
@@ -395,7 +385,6 @@ test("with Linear connected, Hoot files Linear issues by default and the setting
     config,
     tracker: null,
     store: store.db,
-    secretsDir,
     enabled: async () => true,
     member: async (scope, principal) => {
       checked.push(scope.teamId);
@@ -415,6 +404,6 @@ test("with Linear connected, Hoot files Linear issues by default and the setting
   expect(started.status).toBe(200);
   const { item_id } = (await started.json()) as { item_id: string };
   expect((await handle(service(`${HOOT_WORK_PATH}/${item_id}`))).status).toBe(200);
-  expect((await filing(service(`${HOOT_WORK_PATH}/${item_id}`))).status).toBe(503);
+  expect((await filing(service(`${HOOT_WORK_PATH}/${item_id}`))).status).toBe(409);
   expect((await handle(service(HOOT_ISSUES_PATH, work("7".repeat(64)), grant!))).status).toBe(409);
 });

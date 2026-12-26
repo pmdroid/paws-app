@@ -83,6 +83,7 @@ import {
   type RunnerResult,
   type RunnerSkill,
   RUNNER_SKILL_BUNDLE_LIMIT,
+  agentInventory,
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
   RunnerInstalledSkillsSchema,
@@ -447,6 +448,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   }
   const repositoryCommandPath = (id: string, action: string) =>
     `/v1/repository-commands/${encodeURIComponent(id)}/${action}`;
+  let agentImplementations = false;
   let installedPrograms: RunnerInstalledAgent[] = [];
   function heldBindings(): RunnerAccountCapability["bindings"] {
     try {
@@ -1023,7 +1025,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const installed = runtimes?.length
         ? RunnerInstalledRuntimesSchema.parse(runtimes)
         : undefined;
-      const coding = agents && RunnerInstalledAgentsSchema.parse(agents);
+      const coding =
+        agents && agentInventory(RunnerInstalledAgentsSchema.parse(agents), agentImplementations);
       installedPrograms = coding ?? [];
       const withSkills = reported === undefined ? body : { ...body, skills: reported };
       const withRuntimes =
@@ -1065,7 +1068,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ...(attempts[0] as object),
         accounts: RunnerAccountCapabilitySchema.parse({
           protocol: memorySignIns?.() ? RUNNER_OPENCODE_MEMORY_PROTOCOL : RUNNER_ACCOUNT_PROTOCOL,
-          bindings: heldBindings(),
+          bindings: heldBindings().filter(
+            (b) => agentImplementations || !b.provider?.implementation,
+          ),
         }),
       });
       if (options.agentUser)
@@ -1103,7 +1108,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       for (const [index, attempt] of shapes.entries()) {
         try {
           reply = await authenticated(
-            coding === undefined ? "/v1/heartbeat" : "/v1/heartbeat?pluginPrograms=1",
+            coding === undefined
+              ? "/v1/heartbeat"
+              : "/v1/heartbeat?pluginPrograms=1&agentImplementations=1",
             "POST",
             attempt,
           );
@@ -1128,6 +1135,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         }
       }
       const response = RunnerHeartbeatSchema.parse(reply);
+      agentImplementations = response.agentImplementations === true;
       if (options.manageSystemPackages && response.packages !== undefined)
         writePackageRequests(options.root, response.packages);
       const level = response.protocolLevel?.split(".").map(Number);
@@ -1613,7 +1621,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     pollCommands: () =>
       pollCommands(
-        "/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1&providerLaunch=1&pluginPrograms=1",
+        "/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1&providerLaunch=1&pluginPrograms=1&agentImplementations=1",
       ),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
     async helperLease(id: string) {

@@ -1,5 +1,9 @@
 import { journal, journalCaught } from "../journal";
-import { CLOSEOUT_LIVE_OUTPUT_MAX_BYTES } from "../runner-protocol";
+import {
+  CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  GIT_READ_BODY_LIMIT,
+  isGitReadPath,
+} from "../runner-protocol";
 import { X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { createSecureServer, type Http2ServerRequest, type Http2ServerResponse } from "node:http2";
@@ -28,6 +32,10 @@ export type RunnerRequestLabels = { route: string; method: string; status_class:
 function runnerRouteName(path: string): string {
   const parts = path.split("/");
   if (parts[0] !== "" || parts[1] !== "v1" || !parts[2]) return "other";
+  if (isGitReadPath(path)) {
+    const step = ["/info/refs", "/git-upload-pack"].find((end) => path.endsWith(end)) ?? "/other";
+    return `/v1/${parts[2]}/:id/git${step}`;
+  }
   return parts
     .slice(0, 6)
     .map((part, index) => (index === 3 || (index === 4 && parts[2] === "skills") ? ":id" : part))
@@ -46,7 +54,9 @@ export async function startRunnerListener<Runner>(options: {
   log?: (line: string) => void;
   takeLogDetail?: (response: Response) => string;
   observe?: (labels: RunnerRequestLabels, elapsedMs: number) => void;
+  idleMs?: { request: number; gitRead: number };
 }): Promise<RunnerListener> {
+  const idleMs = options.idleMs ?? { request: 45_000, gitRead: 10 * 60_000 };
   const now = options.now ?? Date.now;
   const log = options.log ?? console.warn;
   const parseCertificate = options.parseCertificate ?? ((raw: Buffer) => new X509Certificate(raw));
@@ -75,12 +85,13 @@ export async function startRunnerListener<Runner>(options: {
       requestCert: true,
       rejectUnauthorized: true,
       allowHTTP1: true,
-      ALPNProtocols: ["http/1.1"],
+      // Why: Bun ignores `ALPNProtocols` here and picks HTTP/2, which a plain Git asks for.
+      ALPNCallback: ({ protocols }) => (protocols.includes("http/1.1") ? "http/1.1" : undefined),
       minVersion: "TLSv1.3",
     });
     server.on("connection", (socket) => {
       connections.set(socket as TLSSocket, null);
-      socket.setTimeout(45_000, () => socket.destroy());
+      socket.setTimeout(idleMs.request, () => socket.destroy());
       socket.on("error", () => {});
       socket.once("close", () => connections.delete(socket as TLSSocket));
     });
@@ -134,6 +145,7 @@ export async function startRunnerListener<Runner>(options: {
     const abort = new AbortController();
     let cancelBody: (() => Promise<void>) | null = null;
     let logDetail = "";
+    let endGitRead: (() => void) | null = null;
     response.once("close", () => {
       if (!response.writableEnded) {
         abort.abort();
@@ -167,6 +179,12 @@ export async function startRunnerListener<Runner>(options: {
       const headers = new Headers();
       for (const [name, value] of Object.entries(request.headers)) {
         if (typeof value === "string" && !name.startsWith(":")) headers.set(name, value);
+      }
+      // Why: A host can stay silent for minutes while it packs a big repository.
+      const { socket } = request;
+      if (isGitReadPath(url.pathname)) {
+        socket.setTimeout(idleMs.gitRead);
+        endGitRead = () => socket.setTimeout(idleMs.request);
       }
       const input = new Request(url.href, {
         method: request.method,
@@ -207,6 +225,7 @@ export async function startRunnerListener<Runner>(options: {
         refuse(response, { error: RUNNER_IDENTITY_REJECTED });
       else reject(response, 503);
     } finally {
+      endGitRead?.();
       const elapsed = now() - started;
       options.observe?.(
         {
@@ -280,6 +299,7 @@ function bodyLimit(method: string | undefined, path: string): number {
   if (method === "POST" && path === "/v1/agent-credentials") return 1_310_720;
   if (method === "POST" && /^\/v1\/repository-commands\/[^/]+\/result$/.test(path))
     return 1_200_000;
+  if (method === "POST" && isGitReadPath(path)) return GIT_READ_BODY_LIMIT;
   return 1_048_576;
 }
 

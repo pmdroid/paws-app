@@ -36,7 +36,7 @@ function fakeLinear(refreshes: string[] = []) {
         pageInfo: { hasNextPage: false, endCursor: null },
       },
     },
-    HootIssueStatus: {
+    LinearProjectIssueStatus: {
       viewer: app,
       issues: {
         nodes: [

@@ -1460,7 +1460,7 @@ export async function openRunnerRuntime(options: {
         for (const entry of active.values()) collectRuntimes(entry);
         let agents: ReturnType<RunnerAgents["installed"]>;
         try {
-          agents = options.agents?.installed();
+          agents = options.agents?.installed(true);
         } catch (error) {
           journalCaught(error, "runner-runtime.pulse.installed", null);
           report(error);
