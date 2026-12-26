@@ -16,7 +16,13 @@ import { issueVmHourlyUsd } from "./resources";
 
 export function* recordIssueVmSteps(q: Q, input: NewIssueVm & { registry?: VmRegistry }) {
   const { registry, ...row } = input;
-  requireVmProvider(row.provider, registry);
+  requireVmProvider(
+    row.provider,
+    registry ??
+      (q.vmProviders && {
+        resolveInstalled: (_, name) => q.vmProviders?.find((p) => p.id === name),
+      }),
+  );
   return yield* insertIssueVmSteps(q, row);
 }
 

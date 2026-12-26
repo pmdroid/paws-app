@@ -64,7 +64,16 @@ export type ExeDevBootstrapTailnet = {
 };
 
 export type ExeDevBootstrapOptions = {
-  exeDev: VmProvider;
+  exeDev:
+    | VmProvider
+    | {
+        id: string;
+        execVm(
+          name: string,
+          command: string,
+          options: { timeoutMs: number },
+        ): Promise<ExeDevExecResult>;
+      };
   runnerVersion: string;
   installer: string;
   mise: MiseRelease;
