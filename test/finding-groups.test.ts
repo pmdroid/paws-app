@@ -826,14 +826,12 @@ test("legacy helper text stays private before regrouping, including claimed and 
       f.db,
       (q) => q.orm.update(q.t.findingGroupRun).set({ fingerprint: "id:legacy" }),
       (q) =>
-        q.orm
-          .update(q.t.findingGroup)
-          .set({
-            title: "Restricted title",
-            summary: "Restricted summary",
-            scope: "Restricted path",
-            suggestedIssue: "PAS-20",
-          }),
+        q.orm.update(q.t.findingGroup).set({
+          title: "Restricted title",
+          summary: "Restricted summary",
+          scope: "Restricted path",
+          suggestedIssue: "PAS-20",
+        }),
       (q) =>
         q.orm
           .update(q.t.findingGroup)
