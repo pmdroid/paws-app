@@ -14,7 +14,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { rmdir } from "node:fs/promises";
+import { mkdir, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -573,7 +573,8 @@ test("a directory that the owner's Git removes meanwhile is no reason to refuse"
   const going = new AbortController();
   const tidying = (async () => {
     while (!going.signal.aborted) {
-      mkdirSync(dir, { recursive: true });
+      // Why: Git adds and removes the same directory, so either step may find nothing to do.
+      await mkdir(dir).catch(() => {});
       await nextTurn();
       await rmdir(dir).catch(() => {});
       await nextTurn();
