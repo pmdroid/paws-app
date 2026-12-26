@@ -1160,53 +1160,6 @@ export function* leasedJobsForItemSteps(q: Q, queue: string, itemId: string, now
   return rows as { id: number; attempts: number; worker: string }[];
 }
 
-export function* openMemberVmJobSteps(q: Q, queue: string, memberVmId: string) {
-  const { job } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ id: job.id })
-      .from(job)
-      .where(
-        and(
-          eq(job.queue, queue),
-          inArray(job.status, ["pending", "running"]),
-          eq(jsonField(job.payload, "memberVmId"), memberVmId),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
-type MemberVmJobCancel = {
-  queue: string;
-  memberVmId: string;
-  statuses: readonly ("pending" | "running")[];
-  now: number;
-};
-
-export function* cancelMemberVmJobsSteps(q: Q, input: MemberVmJobCancel) {
-  const { job } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(job)
-      .set({
-        status: "cancelled",
-        finishedAt: input.now,
-        lockedBy: null,
-        lockedUntil: null,
-        lastError: "member VM deleted",
-      })
-      .where(
-        and(
-          eq(job.queue, input.queue),
-          inArray(job.status, [...input.statuses]),
-          eq(jsonField(job.payload, "memberVmId"), input.memberVmId),
-        ),
-      ),
-  );
-}
-
 /* Why: Cancel the item's start and resume jobs other than `exceptJobId`, because its work was
  * accepted.
  */

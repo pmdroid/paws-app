@@ -229,9 +229,9 @@ Every implementation and fix turn gets this token; there is no setting to turn i
 
 ## Remove a personal runner
 
-A personal runner is a machine enrolled for one member before issue VMs. Paws accepts no new ones, and those left take no new work. **Runners** lists each with its name and last contact. To retire one:
+A personal runner is a machine enrolled for one member before issue VMs. Paws accepts no new ones, and those left take no work. **Runners** no longer lists them. When Paws starts, its log names each one that is still connected, with the address of its page. To retire one:
 
-1. As a workspace admin, open **Runners** and choose **Remove** on the runner. Paws refuses its calls from then on. Nothing changes on the machine.
+1. As a workspace admin, open that page and choose **Remove**. Paws refuses its calls from then on. Nothing changes on the machine.
 2. On the machine, run `sudo apt-get remove paws-runner`. To delete its configuration and data as well, use `sudo apt-get purge paws-runner`.
 
 To host issue VMs on the machine instead, use **Workspace › Issue VMs** while the runner is idle.

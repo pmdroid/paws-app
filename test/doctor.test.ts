@@ -17,13 +17,7 @@ import {
   type ProbeFacts,
   vmProviderKeyFacts,
 } from "../src/doctor";
-import {
-  consumeWorkspaceBootstrap,
-  insertMemberVmSteps,
-  putWorkspaceUser,
-  type Db,
-} from "../src/db";
-import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
+import type { Db } from "../src/db";
 import { tempStore } from "./pglite";
 import { sectionSettings } from "./saved-settings";
 
@@ -175,44 +169,18 @@ test("doctor names the plugin in the recovery advice for a broken key", () => {
   });
 });
 
-test("doctor checks the default provider and providers with a VM", async () => {
+test("doctor checks the default provider", () => {
   const home = mkdtempSync(join(tmpdir(), "paws-doctor-vm-"));
-  const { db, close } = await tempStore();
   try {
-    const names = async () => {
-      const ready = probe(true);
-      Object.assign(ready.facts, await vmProviderKeyFacts(home, db));
-      return doctorChecks(ready)
-        .map((item) => item.name)
-        .filter((name) => ["exe-dev", "boat"].includes(name));
-    };
-    expect(await names()).toEqual(["exe-dev"]);
-    await putWorkspaceUser(db, { id: "me", linearUserId: "me", name: "me", email: "me@x.invalid" });
-    await consumeWorkspaceBootstrap(db, {
-      id: "ws",
-      organizationId: "org",
-      name: "Test",
-      userId: "me",
-      tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", 1)),
-      now: 1,
-    });
-    await db.run((q) =>
-      insertMemberVmSteps(q, {
-        id: "vm",
-        workspaceId: "ws",
-        userId: "me",
-        vmName: "me-paws",
-        pool: null,
-        provider: "boat",
-        now: 1,
-      }),
-    );
-    expect(await names()).toEqual(["exe-dev", "boat"]);
-    expect(await vmProviderKeyFacts(home, null)).toEqual({
+    const ready = probe(true);
+    Object.assign(ready.facts, vmProviderKeyFacts(home));
+    const names = doctorChecks(ready).map((item) => item.name);
+    expect(names).toContain("exe-dev");
+    expect(names).not.toContain("boat");
+    expect(vmProviderKeyFacts(home)).toEqual({
       vmKeys: [{ id: "exe-dev", label: "exe.dev", status: "absent" }],
     });
   } finally {
-    await close();
     rmSync(home, { recursive: true, force: true });
   }
 });
