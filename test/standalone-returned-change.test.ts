@@ -176,12 +176,12 @@ test("work that goes on starts at the newest commit of the owner that it holds",
   expect(await start(first)).toBe(work.base);
   const second = await bringIn(newer);
   expect(await start(second)).toBe(newer);
-  // The owner goes on while the work runs. The work holds only the commit before.
+  // Invariant: The owner goes on while the work runs, and the work holds only the commit before.
   await owner("--allow-empty", "--message=Newest");
   expect(await start(second)).toBe(newer);
   expect(await start(second, newer)).toBe(newer);
 
-  // The owner rewrites the branch, and the work starts there only once it holds all of it.
+  // Invariant: After the owner rewrites the branch, the work starts there only once it holds all of it.
   const rewritten = await owner("--allow-empty", "--amend", "--message=Rewritten");
   await gitIn(work.folder.path, "reset", "--quiet", "--soft", work.base);
   const other = await owner("--allow-empty", "--message=Another");
