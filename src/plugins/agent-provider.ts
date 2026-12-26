@@ -30,6 +30,14 @@ export function validateAgentProvider(
   for (const method of signIns) {
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(method.id) || ids.has(method.id))
       throw new Error(`Invalid or duplicate sign-in ID for "${name}".`);
+    if (
+      method.kind === "browser" &&
+      method.quotaRecheckMs !== undefined &&
+      (!Number.isSafeInteger(method.quotaRecheckMs) ||
+        method.quotaRecheckMs < 60_000 ||
+        method.quotaRecheckMs > 86_400_000)
+    )
+      throw new Error(`Invalid quota recheck interval for "${name}".`);
     ids.add(method.id);
   }
   for (const billing of ["subscription", "api_key"] as const) {

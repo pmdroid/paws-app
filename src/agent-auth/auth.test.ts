@@ -10,6 +10,7 @@ import { seed } from "../../test/pglite-fixtures";
 import {
   agentAccountSignInMethodSteps,
   setAgentAccountSignInMethodSteps,
+  setAgentCredentialRefreshLeaseSteps,
   readAgentAuthSteps,
   writeAgentAuthSteps,
   providerUsageSteps,
@@ -26,7 +27,13 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { createAccountUsage, createAgentAuth } from "./index";
-import { createCodexProvider, type AgentProvider, type AgentUsageResult } from "../plugins";
+import {
+  agentSignIn,
+  createClaudeProvider,
+  createCodexProvider,
+  type AgentProvider,
+  type AgentUsageResult,
+} from "../plugins";
 import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -95,6 +102,80 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
     },
   };
 }
+function claudeTokenMethod(now: () => number) {
+  const provider = createClaudeProvider(now, async () => true);
+  const method = agentSignIn(provider, "subscription");
+  if (method.kind !== "token") throw new Error("Expected a token method");
+  return method;
+}
+test("the token method reports the renewal window without inspecting a CLI login", async () => {
+  const NOW = 1_800_000_000_000;
+  const method = claudeTokenMethod(() => NOW);
+  const credential = (await method.check("sk-ant-oat01-fake"))!;
+  const warning = credential.expiresAt - 14 * 86_400_000;
+  expect(method.tokenHealth!(credential, warning - 1)?.health).toBe("healthy");
+  expect(method.tokenHealth!(credential, warning)).toEqual({
+    health: "expiring",
+    expiresAt: credential.expiresAt,
+  });
+  const files = [{ path: ".claude/.credentials.json", data: "e30=" }];
+  expect(method.tokenHealth!({ files, expiresAt: 0 }, NOW)).toBeNull();
+});
+
+test("usage skips missing methods, methods removed mid-read and runner refresh leases", async () => {
+  const s = await setup(true);
+  const raw = () => s.db.run((q) => readAgentAuthSteps(q, s.id));
+  const before = await raw();
+  let calls = 0;
+  const base = createCodexProvider(s.fake.issuer, s.now);
+  const provider: AgentProvider = {
+    ...base,
+    signIns: [base.signIns[1]],
+    async usage() {
+      calls++;
+      provider.signIns = [base.signIns[1]];
+      return { state: "sign-in-refused", retryAfterMs: 0 };
+    },
+  };
+  const options = { store: s.db, secretsDir: s.dir, now: s.now };
+  const usage = createAccountUsage({ ...options, provider: () => provider });
+  await usage.tick();
+  expect(calls).toBe(0);
+  await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, null));
+  provider.signIns = [...base.signIns, { ...base.signIns[0], id: "another" }];
+  await usage.tick();
+  expect(calls).toBe(0);
+  await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, "device"));
+  provider.signIns = base.signIns;
+  await usage.tick();
+  expect(calls).toBe(1);
+  expect(await raw()).toBe(before);
+  expect(await s.db.run((q) => providerUsageSteps(q, s.id))).toBeUndefined();
+  provider.signIns = [
+    {
+      id: "device",
+      kind: "token",
+      billing: "subscription",
+      help: "Paste a token",
+      tokenHealth: () => ({ expiresAt: s.now(), health: "expiring" }),
+      check: async () => null,
+      runnerFiles: () => [],
+    },
+  ];
+  await usage.tick();
+  expect(calls).toBe(1);
+  const row = await s.db.run((q) => providerUsageSteps(q, s.id));
+  expect(JSON.parse(row!.limitsJson!).unavailable).toBe("Sign in again to see usage");
+  provider.signIns = base.signIns;
+  for (const expiresAt of [s.now() + 1, s.now() - 1]) {
+    const lease = { id: "l", runnerId: "r", commandId: "c", expiresAt, version: 1 };
+    await s.db.transaction((q) => setAgentCredentialRefreshLeaseSteps(q, s.id, lease));
+    await usage.tick();
+    expect(calls).toBe(1);
+  }
+  expect(await raw()).toBe(before);
+});
+
 test("device approval encrypts CLI credentials and refreshes once across concurrent ticks", async () => {
   const s = await setup();
   expect(await s.auth.device("workspace", s.id, true)).toMatchObject({
@@ -377,6 +458,7 @@ test.each(["claude", "codex"] as const)(
   async (agent) => {
     const s = await setup(agent === "codex", agent);
     const clock = new FakeClock(s.now());
+    const token = await claudeTokenMethod(s.now).check("sk-ant-oat01-fake");
     const saveToken = (version: number) =>
       s.db.transaction((q) =>
         writeAgentCredentialSteps(q, s.dir, {
@@ -385,7 +467,7 @@ test.each(["claude", "codex"] as const)(
           version,
           now: clock.now(),
           replaced: true,
-          blob: JSON.stringify([{ path: ".claude/paws-oauth.json", data: "e30=" }]),
+          blob: JSON.stringify(token!.files),
         }),
       );
     if (agent === "claude") await saveToken(1);
@@ -751,6 +833,14 @@ test("backfill records old member and workspace methods once without replacing c
   const before = await saved();
   for (const id of ids)
     await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, id, null));
+  const usage = createAccountUsage({
+    store: s.db,
+    secretsDir: s.dir,
+    provider: () => ({ usage: async () => ({ state: "ok", limits: [] }) }),
+  });
+  await usage.tick("device");
+  expect(await s.db.run((q) => providerUsageSteps(q, "device"))).toMatchObject({ state: "ok" });
+  expect(await method("device")).toBeNull();
   const auth = createAgentAuth({ store: s.db, secretsDir: s.dir });
   await auth.backfillMethods();
   expect(await method(s.id)).toBe("device");
@@ -779,7 +869,7 @@ test("a missing provider leaves a signed-in account intact until it returns", as
   expect(await s.auth.refresh(s.id)).toBe(true);
 });
 
-test("a late device refresh cannot expire a replacement API key", async () => {
+async function pausedRefresh() {
   const s = await setup(true);
   const base = createCodexProvider(s.fake.issuer, s.now);
   const entered = Promise.withResolvers<void>();
@@ -801,6 +891,22 @@ test("a late device refresh cannot expire a replacement API key", async () => {
   });
   const refreshed = auth.refresh(s.id);
   await entered.promise;
+  return { s, release, refreshed };
+}
+test("a usage refusal cannot discard a rotating credential", async () => {
+  const { s, release, refreshed } = await pausedRefresh();
+  await createAccountUsage({
+    store: s.db,
+    secretsDir: s.dir,
+    now: s.now,
+    provider: () => ({ usage: async () => ({ state: "sign-in-refused", retryAfterMs: null }) }),
+  }).tick();
+  release.resolve();
+  expect(await refreshed).toBe(true);
+  expect(await s.auth.refresh(s.id)).toBe(true);
+});
+test("a late device refresh cannot expire a replacement API key", async () => {
+  const { s, release, refreshed } = await pausedRefresh();
   await s.db.transaction((q) =>
     writeAgentCredentialSteps(q, s.dir, {
       accountId: s.id,

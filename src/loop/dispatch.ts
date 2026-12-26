@@ -20,7 +20,7 @@ import {
   getEvidenceSteps,
   getPlanProposalSteps,
   getIssueSplitSteps,
-  markHootSplitSteps,
+  inheritPersonMergeSteps,
   recordSplitFiledSteps,
   prepareLinearActivitySteps,
   recordPlanFiledSteps,
@@ -427,9 +427,9 @@ async function fileSplit(
   if (!split || !sessionId) throw new Error("Split filing is missing its proposal");
   const key = `split:${split.id}`;
   await store.transaction((q) =>
-    markHootSplitSteps(
+    inheritPersonMergeSteps(
       q,
-      { linearIssueId: split.parentIssueId, sessionKey: sessionId },
+      { id: split.itemId, linearIssueId: split.parentIssueId, sessionKey: sessionId },
       split.drafts.map((_, index) => subIssueId(key, index)),
       Date.now(),
     ),
