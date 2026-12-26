@@ -161,7 +161,13 @@ export async function inspectHetznerServerType(
 
 export const hetznerVmDefinition = definePlugin({
   kind: "vm-provider",
-  vm: { label: "Hetzner Cloud", secret: { name: "hetzner", label: "Hetzner Cloud API token" } },
+  vm: {
+    namePrefix: "paws-",
+    recheckWake: false,
+    reuseSleeping: false,
+    label: "Hetzner Cloud",
+    secret: { name: "hetzner", label: "Hetzner Cloud API token" },
+  },
   name: "hetzner",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
