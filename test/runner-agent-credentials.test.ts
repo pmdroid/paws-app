@@ -821,7 +821,7 @@ test.each(["late", "replaced"])(
   "an unverified return pauses only its binding across restart until %s",
   async (mode) => {
     await withRunner(async ({ daemon, restart, plane, home }) => {
-      plane.commands = () => [command("lost-return", "login_check")];
+      plane.commands = () => ["lost-return", "waiting"].map((id) => command(id, "login_check"));
       expect((await daemon.pollCommands()).rejected).toEqual([]);
       daemon.returnCredentials("lost-return", EXECUTION, null);
       await daemon.acknowledgeCommand("lost-return");
@@ -829,15 +829,14 @@ test.each(["late", "replaced"])(
       daemon = restart();
       plane.commands = () => [command("hold-retry", "login_check")];
       expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
-      const file = join(openRunnerAccountHome(home, account, "claude"), stored[0]!.path);
-      expect(existsSync(file)).toBe(false);
+      const dir = openRunnerAccountHome(home, account, "claude");
+      expect(existsSync(join(dir, stored[0]!.path))).toBe(false);
       if (mode === "late") {
-        const sealed = returnedFiles(daemon, stored);
-        const dir = openRunnerAccountHome(home, account, "claude");
-        writeReturnedCredentials(dir, EXECUTION, sealed);
+        writeReturnedCredentials(dir, EXECUTION, returnedFiles(daemon, stored));
         await sync(daemon);
       } else plane.version++;
       expect((await daemon.pollCommands()).rejected).toEqual([]);
+      if (mode === "replaced") await expect(daemon.prepareCredentials("waiting")).rejects.toThrow();
     });
   },
   30000,

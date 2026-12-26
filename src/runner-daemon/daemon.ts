@@ -684,6 +684,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       .find((row) => (JSON.parse(row.commands) as string[]).includes(commandId));
   }
   function restoreCredentials(commandId: string) {
+    if (ignoresReturn(commandId)) return;
     const row = heldCredential(commandId);
     const credentials = options.agentCredentials;
     if (!row?.files || !credentials || row.upload || row.latest || heldReturn(row.bindingId).length)
@@ -724,6 +725,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         q.insert(supersededReturn).values({ id: commandId }).onConflictDoNothing().run();
       throw new CredentialUnavailable();
     }
+    if (!refresh && ignoresReturn(commandId)) throw new CredentialUnavailable();
     if (!row?.files || !credentials || !refresh) return;
     if (!rotatingRunnerCredential(openHeld(row.bindingId, row.files))) return;
     const { accountId, bindingId } = row;
