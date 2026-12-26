@@ -30,6 +30,8 @@ import { openRunnerRuntime, type RunnerAgents } from "../src/runner-runtime";
 import type { RunnerWork } from "../src/runner-work";
 import { syncSteps } from "../src/db";
 import { withoutForeignKeys } from "./pglite-fixtures";
+import { launchOf, packaged } from "./agent-package";
+import { RUNNER_ACCOUNT } from "./runner-account-home";
 import { tempStore } from "./pglite";
 
 const linux = process.platform === "linux" && process.getuid!() !== 0 && process.getgid!() !== 0;
@@ -78,7 +80,9 @@ afterAll(() => rmSync(repository.dir, { recursive: true, force: true }));
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-async function fixture(options: { claudeVersion?: string; codexVersion?: string } = {}) {
+async function fixture(
+  options: { claudeVersion?: string; codexVersion?: string; program?: string } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-session-"));
   const now = Date.now();
   const source = join(root, "source");
@@ -110,7 +114,10 @@ async function fixture(options: { claudeVersion?: string; codexVersion?: string 
     issuedAt: now,
     expiresAt: now + 3_600_000,
     repository: { id: "fixture/repository", baseSha },
-    profile: { agent: "claude", model: null },
+    profile: { agent: options.program ?? "claude", model: null },
+    ...(options.program
+      ? { provider: launchOf(packaged(options.program)), account: RUNNER_ACCOUNT }
+      : {}),
     prompt: "Implement the assigned issue",
   };
   const { db, close } = await tempStore();
@@ -351,6 +358,23 @@ async function fixture(options: { claudeVersion?: string; codexVersion?: string 
     },
   };
 }
+
+test.skipIf(!linux)(
+  "a session from a package seals with the package's program version",
+  async () => {
+    const context = await fixture({ codexVersion: "2.1.1", program: "codex" });
+    const runtime = await context.open();
+    try {
+      await context.drive(runtime, () => context.started() !== "");
+      context.finishWorker(context.started(), randomBytes(1000), {}, "codex");
+      await context.drive(runtime, () => context.posted.length > 0);
+      expect(context.finishes).toMatchObject([{ agent: "codex", agentVersion: "1.0.0" }]);
+    } finally {
+      await runtime.stop();
+      context.cleanup();
+    }
+  },
+);
 
 test.skipIf(!linux)("a Codex rollout seals with the runner's Codex version", async () => {
   const context = await fixture({ claudeVersion: "2.1.7", codexVersion: "2.1.1" });

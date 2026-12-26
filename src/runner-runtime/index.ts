@@ -1385,9 +1385,11 @@ export async function openRunnerRuntime(options: {
       return;
     }
     const session = SessionMetadataSchema.parse(JSON.parse(raw.toString("utf8")));
-    const agentVersion = options.agents
-      ?.installed()
-      ?.find((agent) => agent.agent === session.agent && agent.status === "current")?.version;
+    const agentVersion =
+      command.provider?.program?.version ??
+      options.agents
+        ?.installed()
+        ?.find((agent) => agent.agent === session.agent && agent.status === "current")?.version;
     if (!agentVersion) throw new Error(`The runner has no current ${session.agent} version`);
     let offset = cursor.offset;
     while (offset < session.sizeBytes) {

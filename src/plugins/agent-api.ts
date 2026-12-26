@@ -32,6 +32,8 @@ export interface AgentProvider {
       args: string[];
       limitPhrases: string[];
       restoresSessions: boolean;
+      /* Invariant: Older versions whose saved OpenCode sessions this version was tested to import. Others start a new session. */
+      sessionVersions?: string[];
     };
   };
   runnerIntegrationId: string;
