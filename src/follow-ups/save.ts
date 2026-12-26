@@ -6,6 +6,7 @@ import {
   itemVisibleWith,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
+  inheritPersonMergeSteps,
   ITEM_DEPENDENCY,
   MANAGED_KINDS,
   ownerWorkspaceSteps,
@@ -94,6 +95,17 @@ function* groupDraftItemsSteps(
   items: readonly WorkItemRecord[],
   input: DraftGroupingInput,
 ) {
+  // Invariant: Moving a split child to another group must not enable automatic merging.
+  if (input.group) {
+    const origin = yield* getWorkItemSteps(q, originItemId);
+    if (!origin) throw new Error("Missing follow-up parent");
+    yield* inheritPersonMergeSteps(
+      q,
+      origin,
+      items.map((item) => item.id),
+      input.now,
+    );
+  }
   for (const [index, item] of items.entries()) {
     if (input.group) yield* setWorkGroupParentSteps(q, item.id, originItemId);
     const blockers = input.drafts[index]!.blockedBy.flatMap((earlier) =>

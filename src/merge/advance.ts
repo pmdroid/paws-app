@@ -15,7 +15,7 @@ import {
   fixRoundsSteps,
   getConfirmedRemoteMergeSteps,
   getWorkItemSteps,
-  hootReviewOnlySteps,
+  personMergeRequiredSteps,
   ciRerunLimitReachedSteps,
   leaveMergeQueueSteps,
   MERGE_DENIED_REASON,
@@ -307,7 +307,7 @@ export async function advanceMerge(
     return {
       item: current,
       confirmed: current && (yield* getConfirmedRemoteMergeSteps(q, current.id)),
-      reviewOnly: current !== null && (yield* hootReviewOnlySteps(q, current)),
+      reviewOnly: current !== null && (yield* personMergeRequiredSteps(q, current)),
     };
   });
   if (
@@ -546,7 +546,7 @@ export async function advanceMerge(
       kind: "wait",
       reason: "review",
       queued: true,
-      message: "Checks passed. Waiting for a person to merge this Hoot pull request in GitHub.",
+      message: "Checks passed. Waiting for a person to merge this pull request in GitHub.",
       manualReview: {
         pullNumber: pull.number,
         url:
