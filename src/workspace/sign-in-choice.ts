@@ -14,7 +14,7 @@ const LINEAR_SIGN_IN_FILES = [
   "linear-setup-pending",
 ];
 
-/* Security: How people sign in when `PAWS_SIGN_IN` is not set. A Paws that already signs in with Linear keeps that, so the default never locks anyone out. The saved Linear sign-in is only opened when nothing else decides, so one that can't be read never stops a Paws with a workspace. */
+/* Security: How people sign in when `PAWS_SIGN_IN` is not set. A Paws that already signs in with Linear keeps that, so the default never locks anyone out. The saved Linear sign-in is opened only when nothing else decides. */
 export async function defaultSignIn(
   store: Db,
   secretsDir: string,
