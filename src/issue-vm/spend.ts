@@ -59,8 +59,8 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
     const end = Math.min(interval.endedAt ?? until, until);
     if (end <= start) continue;
     const price = issueVmAwakeRate(interval, providers);
-    if (price === "allocation") continue;
-    if (price === null) incomplete = true;
+    // Invariant: The interval query excludes every VM covered by an allocation.
+    if (price === null || price === "allocation") incomplete = true;
     else spentUsd += ((end - start) / HOUR) * price;
   }
   const allocations = yield* vmAllocationIntervalsSteps(q, { workspaceId, from, to: until });

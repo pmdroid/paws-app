@@ -29,6 +29,7 @@ import {
 
 export type ProviderIssueVmCreate = {
   name: string;
+  call?: IssueVmCall;
   key: string;
   snapshot: string | null;
   size: ExeDevVmSize;
@@ -130,7 +131,7 @@ export function createProviderIssueVmDriver(
             })),
           ),
         );
-      if (confirmedIssueVmQuote(catalogue, selected) === null)
+      if (confirmedIssueVmQuote(catalogue, selected, provider.allocationLedger) === null)
         throw new Error("Cannot confirm the price of this VM.");
       const { cpu, memoryGb, diskGb } = selected;
       await recordSize({ vcpus: cpu, memoryGb, diskGb });
@@ -144,6 +145,7 @@ export function createProviderIssueVmDriver(
       await owned();
       const runner = await vms.create({
         name: nameFor(id),
+        call,
         key: `paws-issue-vm-${id}`,
         snapshot: await options.snapshot(id),
         size: { cpu, memoryGb, diskGb },
