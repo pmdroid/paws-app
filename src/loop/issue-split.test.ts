@@ -636,7 +636,7 @@ test("a native split parent closes only after every child merges", async () => {
   expect(await db.run((q) => blockingIssuesSteps(q, "native-dependent"))).toEqual([]);
 });
 
-test.each(["retry", "unsupported", "closed"])(
+test.each(["retry", "unsupported", "closed", "cancelled", "completed"])(
   "plugin split holds the parent while parts are open: %s",
   async (mode) => {
     const { db, native, settings } = await workspace();
@@ -698,12 +698,40 @@ test.each(["retry", "unsupported", "closed"])(
         await wire.intake.pollOnce("fake");
         await wire.intake.drain();
       }
-      for (const child of children) {
+      for (const [index, child] of children.entries()) {
         expect(status()).toEqual([]);
-        await db.transaction((q) => applyWorkItemEventSteps(q, child.id, "cancel", { now: 100 }));
+        if (mode === "cancelled")
+          await db.transaction((q) => applyWorkItemEventSteps(q, child.id, "cancel", { now: 100 }));
+        else {
+          await db.transaction(function* (q) {
+            yield* applyWorkItemEventSteps(q, child.id, "dispatched", { now: 100 });
+            if (mode === "completed")
+              yield* applyWorkItemEventSteps(q, child.id, "answer_completed", { now: 110 });
+            else {
+              yield* applyWorkItemEventSteps(q, child.id, "turn_ended", { now: 110 });
+              yield* applyWorkItemEventSteps(q, child.id, "closeout_accepted", { now: 120 });
+            }
+          });
+          if (mode !== "completed") {
+            await recordConfirmedRemoteMerge(db, {
+              itemId: child.id,
+              repositoryOwner: "acme",
+              repositoryName: "app",
+              pullNumber: index + 1,
+              pullUrl: null,
+              mergeSha: "abc",
+              confirmedAt: 130,
+            });
+            expect((await completeMergedItem(db, { itemId: child.id, now: 140 }))?.state).toBe(
+              "merged",
+            );
+          }
+        }
         await flush();
       }
-      expect(status().map((x) => x.status)).toEqual(mode === "closed" ? [] : ["done"]);
+      const unmerged = mode === "cancelled" || mode === "completed";
+      expect((await splitOf(db, parent.record.id))[0]?.closedAt).toBe(unmerged ? null : 140);
+      expect(status().map((x) => x.status)).toEqual(mode === "closed" || unmerged ? [] : ["done"]);
     } finally {
       await wire.intake.stop();
     }
