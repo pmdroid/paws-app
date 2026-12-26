@@ -2,6 +2,7 @@ import {
   attachVmAllocationSteps,
   endVmAllocationSteps,
   vmAllocationForUpdateSteps,
+  vmAllocationIntervalsSteps,
   lockVmAllocationBudgetSteps,
   lockIssueVmSteps,
   openVmAllocationSteps,
@@ -116,8 +117,12 @@ export async function reserveIssueVmAllocation(
     if (input.settingsCurrent && !(yield* input.settingsCurrent(q)))
       return { ok: false, reason: "settings_changed" };
     // Invariant: A later reservation may have obtained the budget lock first.
-    const open = yield* openVmAllocationsSteps(q, undefined, vm.workspaceId);
-    if (open.some((row) => row.startedAt > input.now))
+    const later = yield* vmAllocationIntervalsSteps(q, {
+      workspaceId: vm.workspaceId,
+      from: input.now,
+      to: Number.MAX_SAFE_INTEGER,
+    });
+    if (later.some((row) => row.startedAt > input.now && row.cleanup !== "not_allocated"))
       return { ok: false, reason: "monthly_limit" };
     const spend = yield* issueVmSpendSteps(q, { workspaceId: vm.workspaceId, at: input.now });
     if (spend.spentUsd === null) return { ok: false, reason: "monthly_limit" };

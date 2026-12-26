@@ -1,8 +1,6 @@
 import { readVmPluginOptions } from "../config";
 import {
   issueVmByIdSteps,
-  issueVmProviderIdSteps,
-  issueVmWasAwakeSteps,
   lockPluginPackagesSteps,
   lockSettingSectionsSteps,
   pluginPackagesSteps,
@@ -124,15 +122,8 @@ export function pluginBilling(plugin: VmProviderPlugin, store: Db, now: () => nu
         const row = await store.transaction((q) => vmAllocationForUpdateSteps(q, vmId));
         if (!row) {
           // Why: An older version billed only for awake time, so its VMs have no lifetime reservation.
-          const existing =
-            !enabled ||
-            (await store.run(function* (q) {
-              return (
-                (yield* issueVmProviderIdSteps(q, vmId)) !== null ||
-                (yield* issueVmWasAwakeSteps(q, vmId))
-              );
-            }));
-          if (existing) await driver.delete(vmId, call);
+          if (!enabled || (await driver.present?.(vmId, call)) !== false)
+            await driver.delete(vmId, call);
           return;
         }
         if (row.endedAt !== null) return;

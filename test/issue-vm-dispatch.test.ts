@@ -1422,7 +1422,7 @@ test("a provider billed until deletion keeps its cleanup driver but cannot take 
   expect(await adapter.status("paws-paid")).toBe("missing");
 });
 
-test("switching billing modes still retires a VM created before reservations", async () => {
+test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async (lost) => {
   const home = tempHome();
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
@@ -1438,9 +1438,17 @@ test("switching billing modes still retires a VM created before reservations", a
   await tick(db, { fake: drivers().fake });
   const name = issueVmName((await vms(db))[0]!.id);
   bootstrap.installed.add(name);
-  await createIssueVmSweep(db, { drivers: drivers() })();
-  expect((await vms(db))[0]?.state).toBe("awake");
   const plugin = providers[0]!;
+  if (lost) {
+    await plugin.adapter.create(name, {}, "lost-reply");
+    const cleanup = { state: "deleting", operation: null, deadlineAt: null };
+    await db.run((q) => q.exec(q.orm.update(q.t.issueVm).set(cleanup)));
+    expect((await vms(db))[0]?.providerVmId).toBeNull();
+  } else {
+    await createIssueVmSweep(db, { drivers: drivers() })();
+    expect((await vms(db))[0]?.state).toBe("awake");
+  }
+  expect(await plugin.adapter.status(name)).toBe("running");
   plugin.catalogue = { ...boatCatalogue, billedWhile: "exists" };
   plugin.billing = {
     installationId: "upgrade",
