@@ -254,6 +254,13 @@ describePglite((connect) => {
     );
     const [memory] = await work.attachCredentials("new", [envelope("new", "login_check", "mem")]);
     expect(memory!.credential?.version).toBe(1);
+    for (const invalid of [
+      [...files, ...files],
+      [{ ...files[0]!, path: ".claude/.credentials.json" }],
+    ])
+      await expect(
+        work.storeCredential("new", { accountId: stored, version: 2, files: invalid }),
+      ).rejects.toThrow();
 
     expect(await work.storeCredential("new", { accountId: stored, version: 2, files })).toBe(
       "written",
@@ -595,13 +602,14 @@ describePglite((connect) => {
       );
     };
     for (const agent of ["claude", "codex"] as const) {
-      const signIn = (iat: number, exp: number) =>
+      const signIn = (iat: number, exp: number, account_id = "device-one") =>
         agent === "claude"
           ? credential(".claude/.credentials.json", {
               claudeAiOauth: { accessToken: String(iat), refreshToken: "fake", expiresAt: exp },
             })
           : credential(".codex/auth.json", {
               tokens: {
+                account_id,
                 access_token: `e30.${Buffer.from(JSON.stringify({ iat: iat / 1000, exp: exp / 1000 })).toString("base64url")}.test`,
                 refresh_token: "fake",
               },
@@ -650,12 +658,20 @@ describePglite((connect) => {
             agentCredentialContext(input.commandId, input.accountId, reply.version),
           ),
         );
-      const publish = (runner: typeof winner, leaseId: string) =>
+      const publish = (runner: typeof winner, leaseId: string, renewed = ready) =>
         work.finishCredentialRefresh(runner.runnerId, {
           ...runner.input,
           leaseId,
-          files: ready,
+          files: renewed,
         });
+      if (agent === "codex") {
+        for (const invalid of [
+          signIn(NOW, NOW + 3600_000, "different-device"),
+          [...ready, ...ready],
+          [...ready, { ...ready[0]!, path: ".claude/.credentials.json" }],
+        ])
+          await expect(publish(winner, lease.leaseId, invalid)).rejects.toThrow();
+      }
       expect(await publish(winner, lease.leaseId)).toBe("written");
       await expect(publish(winner, lease.leaseId)).rejects.toThrow();
       expect(
