@@ -155,13 +155,11 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       clearTimeout(timer);
     }
   };
-  const close = async (handle: MonitoringHandle) => {
+  const close = (handle: MonitoringHandle) => {
     const headerValue = header;
-    try {
-      await handle.close();
-    } catch (error) {
-      journalCaught(redact(message(error), headerValue), "telemetry.close", null);
-    }
+    Promise.try(() => handle.close()).catch((error) =>
+      journalCaught(redact(message(error), headerValue), "telemetry.close", null),
+    );
   };
   const sent = async (signal: TelemetrySignal, send: () => Promise<boolean>) => {
     const headerValue = header;
@@ -184,7 +182,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     async apply(settings, headerValue) {
       applied = fingerprint(settings, headerValue);
       const mine = ++generation;
-      void close(active);
+      close(active);
       active = OFF;
       current = settings;
       header = headerValue;
@@ -205,7 +203,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       );
       // Why: Paws doesn't wait for a slow exporter, but still uses it once it is open.
       const opened = opening.then((handle) => {
-        if (mine !== generation) return void close(handle);
+        if (mine !== generation) return close(handle);
         active = handle;
         loadError = null;
       });
@@ -260,7 +258,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     },
     async shutdown() {
       generation++;
-      void close(active);
+      close(active);
       active = OFF;
     },
   };

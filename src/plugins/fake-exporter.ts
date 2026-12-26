@@ -64,17 +64,21 @@ export function createFakeExporter(name = "fake-exporter"): FakeExporter {
     },
     monitoring: {
       async open({ onResult }) {
-        const send = async (signal: MonitoringSignal, keep: () => void) => {
+        const send = async (signal: MonitoringSignal, keep: () => unknown) => {
           if (fake.hang) return new Promise<boolean>(() => {});
           if (fake.answer.ok) keep();
           onResult(signal, fake.answer);
           return fake.answer.ok;
         };
         return {
-          metrics: (rows) => void send("metrics", () => void fake.received.metrics.push(...rows)),
-          logs: (records) => void send("logs", () => void fake.received.logs.push(...records)),
-          alerts: (records) => send("logs", () => void fake.received.alerts.push(...records)),
-          trace: (item) => send("traces", () => void fake.received.traces.push(item)),
+          metrics: async (rows) => {
+            await send("metrics", () => fake.received.metrics.push(...rows));
+          },
+          logs: async (records) => {
+            await send("logs", () => fake.received.logs.push(...records));
+          },
+          alerts: (records) => send("logs", () => fake.received.alerts.push(...records)),
+          trace: (item) => send("traces", () => fake.received.traces.push(item)),
           flush: async () => true,
           async close() {
             fake.stopped = true;
