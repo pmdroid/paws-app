@@ -47,32 +47,35 @@ function open(account: Partial<SignedInAccount> = {}, signOut = async () => {}):
 
 const headings = (root: HTMLElement) =>
   [...root.querySelectorAll("h2")].map((heading) => heading.textContent);
-const facts = (root: HTMLElement) =>
-  [...root.querySelectorAll("section:first-child dl > div")].map((fact) =>
-    [...fact.children].map((part) => part.textContent),
-  );
-
-test("the account comes first, then GitHub credit and the settings of this person", () => {
+test("appearance and identity precede GitHub credit and personal settings", () => {
   const root = open();
   expect(headings(root)).toEqual([
-    "Linear account",
+    "Appearance",
+    "Signed in with Linear",
+    "Agents",
     "GitHub credit",
     "Linear updates",
     "Display",
     "MCP connections",
   ]);
-  expect(facts(root)).toEqual([
-    ["Name", "Ada"],
-    ["Email", "ada@example.com"],
-    ["Role", "Admin in Acme"],
-  ]);
+  expect(root.querySelector(".adm-person b")?.textContent).toBe("Ada");
+  expect(root.querySelector(".adm-person small")?.textContent).toBe("ada@example.com");
+  expect(root.querySelector(".adm-profile .adm-row")?.textContent).toContain("AcmeAdmin");
 });
 
 test("signing in with GitHub leaves out Linear, and an unknown person shows their role", () => {
   const root = open({ linear: false, user: null, role: "member" });
-  expect(headings(root)).toEqual(["GitHub account", "GitHub credit", "Display", "MCP connections"]);
+  expect(headings(root)).toEqual([
+    "Appearance",
+    "Signed in with GitHub",
+    "Agents",
+    "Workspace",
+    "GitHub credit",
+    "Display",
+    "MCP connections",
+  ]);
   expect(root.textContent).not.toContain("Linear");
-  expect(facts(root)).toEqual([["Role", "Member in Acme"]]);
+  expect(root.querySelector(".adm-profile .adm-row")?.textContent).toContain("AcmeMember");
 });
 
 test("a failed sign-out says so under the button", async () => {

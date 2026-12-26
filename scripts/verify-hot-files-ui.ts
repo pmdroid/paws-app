@@ -155,7 +155,7 @@ try {
       await fresh.getByLabel("Conflicts before a file holds work").fill(after);
       await fresh.getByLabel("Counted over the last").fill(days);
       saves.length = 0;
-      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("button", { name: "Save changes", exact: true }).click();
       await expect(page.getByText("Merging settings saved.")).toBeVisible();
       expect(saves).toHaveLength(1);
       for (const key of ["repositories", "parallelFiles", "highRiskPaths", "ignoredComments"])

@@ -8,7 +8,6 @@ export const PAGES = {
   costs: { title: "Costs" },
   findings: { title: "Findings" },
   evidence: { title: "Evidence" },
-  questions: { title: "Questions" },
   notebooks: {
     title: "Notebooks",
     description:

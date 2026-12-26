@@ -157,14 +157,14 @@ try {
       );
       await page.screenshot({ path: join(output, `groups-${theme}-${width}.png`), fullPage: true });
       await page.getByRole("link", { name: "src/auth/token.ts:12-14" }).click();
-      await expect(page.locator("#finding-1 .findings-detail")).toBeVisible();
+      await expect(page.locator("[data-finding-preview=finding-1]")).toBeVisible();
       await page.screenshot({
         path: join(output, `findings-${theme}-${width}.png`),
         fullPage: true,
       });
     }
   await page.locator("[data-findings-mode=groups]").click();
-  await expect(page.locator("#group-test-group .findings-detail")).toHaveCount(0);
+  await expect(page.locator("[data-finding-preview=group-test-group]")).toBeVisible();
   await page.getByRole("button", { name: "Use constant-time comparisons for secrets" }).click();
   await page.getByRole("button", { name: "File as one issue", exact: true }).click();
   await expect.poll(() => actions.length).toBe(1);
@@ -183,6 +183,7 @@ try {
   await page.goto(`http://127.0.0.1:${server.port}/dashboard/findings`);
   await expect(page.locator("#finding-1")).toBeVisible();
   const beforeFilters = groupsReads;
+  await page.getByRole("button", { name: "All priorities" }).click();
   await page.locator("[data-findings-severity=P1]").click();
   await expect(page.locator("[data-findings-severity=P1]")).toHaveAttribute("aria-pressed", "true");
   await expect(page).toHaveURL(/severity=P1/);
@@ -191,9 +192,9 @@ try {
   await page.getByRole("button", { name: "security-review", exact: true }).click();
   await expect(page).toHaveURL(/review=security-review/);
   await page.keyboard.press("j");
-  await expect(page.locator("#finding-1 .ds-row")).toHaveAttribute("data-selected", "true");
+  await expect(page.locator("#finding-1")).toHaveAttribute("data-selected", "true");
   await page.keyboard.press("Enter");
-  await expect(page.locator("#finding-1 .findings-detail")).toBeVisible();
+  await expect(page.locator("[data-finding-preview=finding-1]")).toBeVisible();
   await page.locator("[data-findings-mode=groups]").click();
   await expect(page.getByRole("alert")).toContainText("Could not load groups");
   failGroups = false;

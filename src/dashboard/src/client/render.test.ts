@@ -935,7 +935,7 @@ describe("status views", () => {
     expect(render(model({ route: { view: "issues", id: "ENG-103" } })).content).toContain(
       "ask_team → Q-41",
     );
-    expect(render(model({ route: { view: "questions", id: "Q-40" } })).content).toContain(
+    expect(render(model({ route: { view: "issues", id: "ENG-100" } })).content).toContain(
       "legal-hold",
     );
     const snapshot = fullStatusFixture();
@@ -943,38 +943,45 @@ describe("status views", () => {
     question.links = [
       { label: "Answer in Linear", href: "https://linear.app/paws/issue/ENG-1#session" },
     ];
-    const html = render(model({ snapshot, route: { view: "questions", id: question.id } })).content;
+    const html = render(
+      model({ snapshot, route: { view: "issues", id: question.itemId } }),
+    ).content;
     expect(html).toContain('href="https://linear.app/paws/issue/ENG-1#session"');
     expect(html).toContain("Answer in Linear");
     expect(html).not.toContain("Read-only.");
   });
 
-  test("an answerable question renders one button per option and a free-text answer", () => {
+  test("an answerable question renders one choice per option and a free-text answer", () => {
     const snapshot = fullStatusFixture();
     const question = snapshot.questions[0]!;
     question.answerable = true;
-    const html = render(model({ snapshot, route: { view: "questions", id: question.id } })).content;
+    const html = render(
+      model({ snapshot, route: { view: "issues", id: question.itemId } }),
+    ).content;
     expect(html).toContain(`data-question-answer="${question.id}"`);
-    expect(
-      html.match(/<button class="questions-option" type="submit" name="option"/g),
-    ).toHaveLength(question.options.length);
+    expect(html.match(/<input type="radio" name="option-Q-41"/g)).toHaveLength(
+      question.options.length,
+    );
     for (const option of question.options) expect(html).toContain(`value="${esc(option)}"`);
-    expect(html).toContain("Or write an answer");
     expect(html).toContain('<textarea name="answer"');
-    expect(html).toContain('<button class="btn primary" type="submit">Answer</button>');
+    expect(html).toContain(
+      '<button class="btn primary" type="submit" disabled="">Reply and resume</button>',
+    );
     expect(html).toContain("Answering here also posts your answer in Linear.");
     expect(html).not.toContain("Answer in the source conversation to continue.");
   });
 
-  test("a merge GitHub refused renders its Retry merge button", () => {
+  test("a merge GitHub refused renders its Retry merge option", () => {
     const snapshot = fullStatusFixture();
     const question = snapshot.questions[0]!;
     question.answerable = true;
     question.options = ["Retry merge"];
     question.body =
       "GitHub refused to merge the pull request with status 405.\n\nGitHub says: At least 1 approving review is required.";
-    const html = render(model({ snapshot, route: { view: "questions", id: question.id } })).content;
-    expect(html).toContain('type="submit" name="option" value="Retry merge"');
+    const html = render(
+      model({ snapshot, route: { view: "issues", id: question.itemId } }),
+    ).content;
+    expect(html).toContain('type="radio" name="option-Q-41" value="Retry merge"');
     expect(html).toContain("At least 1 approving review is required.");
   });
 
@@ -982,15 +989,14 @@ describe("status views", () => {
     const snapshot = fullStatusFixture();
     const question = snapshot.questions[0]!;
     question.links = [];
-    const html = render(model({ snapshot, route: { view: "questions", id: question.id } })).content;
+    const html = render(
+      model({ snapshot, route: { view: "issues", id: question.itemId } }),
+    ).content;
     expect(html).not.toContain("data-question-answer");
     expect(html).not.toContain('name="option"');
     expect(html).not.toContain('<textarea name="answer"');
-    question.options.forEach((option, index) =>
-      expect(html).toContain(
-        `<div class="questions-option"><span class="questions-number">${index + 1}</span><span>${esc(option)}</span>`,
-      ),
-    );
+    for (const option of question.options) expect(html).toContain(esc(option));
+    expect(html.match(/class="opt static/g)).toHaveLength(question.options.length);
     expect(html).toContain("Answer in the source conversation to continue.");
     expect(html).not.toContain("Answering here also posts your answer in Linear.");
   });
@@ -1037,7 +1043,7 @@ describe("status views", () => {
     expect(parseRoute("")).toEqual({ view: "overview" });
     expect(parseRoute("/issues/ENG-104")).toEqual({ view: "issues", id: "ENG-104" });
     expect(parseRoute("/runs/r-102")).toEqual({ view: "alias", kind: "runs", id: "r-102" });
-    expect(parseRoute("/questions/Q-41")).toEqual({ view: "questions", id: "Q-41" });
+    expect(parseRoute("/questions/Q-41")).toEqual({ view: "alias", kind: "questions", id: "Q-41" });
     expect(parseRoute("/epics/x")).toEqual({ view: "issues", id: null });
     expect(parseRoute("/queue")).toEqual({ view: "overview" });
     expect(parseRoute("/verdicts/ENG-101")).toEqual({

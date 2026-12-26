@@ -6,7 +6,8 @@ import {
 } from "../finding-groups";
 import { DISMISS_REASON_LIMIT, FINDING_SEVERITIES } from "../findings";
 import { esc } from "./format";
-import { gridRow } from "./ui/design-markup";
+import { ChevronRight, Layers } from "lucide-react";
+import { icon } from "./work-pages";
 
 /* Why: Markup that is already in the design system's classes, so the theme leaves it alone. */
 export function plain(html: string): string {
@@ -35,14 +36,7 @@ export function findingPlace(finding: { path: string; lines: string }): string {
 }
 
 export function severityLabel(severity: string): string {
-  return `<span class="findings-severity" data-severity="${esc(severity)}">${esc(severity)}</span>`;
-}
-
-export function findingsColumns(labels: readonly string[]): string {
-  return gridRow(
-    { className: "findings-columns", columnHead: true, role: "row" },
-    plain(labels.map((label) => `<span role="columnheader">${label}</span>`).join("")),
-  );
+  return `<span class="wp-level" data-level="${esc(severity)}" data-severity="${esc(severity)}">${esc(severity)}</span>`;
 }
 
 export type FindingsRow = {
@@ -50,36 +44,43 @@ export type FindingsRow = {
   attributes?: string;
   severity: string;
   title: string;
-  mono: boolean;
-  text: string;
+  location: string;
   outcome: string;
   repository: string;
-  count: number;
+  reference: string;
   age: string;
   detail: () => string;
 };
 
 export type FindingsPosition = { open: string | null; selected: string | null };
 
-export function findingsRow(row: FindingsRow, at: FindingsPosition): string {
-  const open = at.open === row.key;
-  const cells = `<span role="cell">${severityLabel(row.severity)}</span>
-    <span role="cell" class="findings-title${row.mono ? " findings-mono" : ""}"><button type="button" data-findings-open="${esc(row.key)}" aria-expanded="${open}" title="${esc(row.title)}">${esc(row.title)}</button></span>
-    <span role="cell" class="findings-summary"><span>${esc(row.text)}</span>${row.outcome ? `<span class="findings-outcome">${esc(row.outcome)}</span>` : ""}</span>
-    <span role="cell" class="findings-meta">${esc(row.repository)}</span>
-    <span role="cell" class="findings-meta findings-count">${row.count}</span>
-    <span role="cell" class="findings-meta findings-age">${row.age}</span>`;
-  const detail = open
-    ? plain(`<div role="row" class="findings-detail"><div role="cell">${row.detail()}</div></div>`)
-    : "";
-  return `<div role="rowgroup" class="findings-item" id="${esc(row.key)}"${row.attributes ?? ""}>${gridRow(
-    { className: "findings-columns", role: "row", selected: at.selected === row.key },
-    plain(cells),
-  )}${detail}</div>`;
+export function findingsList(rows: FindingsRow[], open: string | null, grouped: boolean): string {
+  const current = rows.find((row) => row.key === open) ?? rows[0];
+  if (!current) return "";
+  const columns = grouped ? ["Group", "Findings", "Last seen"] : ["Finding", "Issue", "Last seen"];
+  const list = rows
+    .map((row) => {
+      const active = current === row;
+      const badge = row.outcome
+        ? `<span class="findings-outcome">${esc(row.outcome)}</span> · `
+        : "";
+      return `<button type="button" class="wp-finding" id="${esc(row.key)}"${row.attributes ?? ""} data-findings-open="${esc(row.key)}" aria-pressed="${active}" data-selected="${active}" aria-label="${esc(grouped ? row.title : row.location)}">
+    ${severityLabel(row.severity)}
+    <span class="ov-name"><b>${esc(row.title)}</b><small>${badge}${esc(row.location)}</small></span>
+    <code>${esc(row.reference)}</code><time>${row.age}</time>${icon(ChevronRight)}
+   </button>`;
+    })
+    .join("");
+  return `<div class="wp-split"><div><div class="wp-finding wp-labels">${columns.map((s) => `<span>${s}</span>`).join("")}</div>${list}</div>
+  <div class="wp-rail wp-review" data-finding-preview="${esc(current.key)}">
+   <div class="line wp-meta">${grouped ? icon(Layers) : severityLabel(current.severity)}${esc(current.outcome || "Open")}<small>${esc(current.repository)}</small></div>
+   <h2>${esc(current.title)}</h2>
+   <div class="wp-report">${grouped ? "" : `<code>${esc(current.location)}</code>`}${current.detail()}</div>
+  </div></div>`;
 }
 
 export function findingsFacts(facts: readonly (readonly [string, string])[]): string {
-  return `<dl class="findings-facts">${facts.map(([name, value]) => `<dt>${name}</dt><dd>${value}</dd>`).join("")}</dl>`;
+  return `<dl>${facts.map(([name, value]) => `<div class="line"><dt>${name}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
 export function dismissForm(attribute: string, label: string, button: string, busy: boolean) {
@@ -148,7 +149,6 @@ export function renderFindingGroups(
     busy,
     now = Date.now(),
     open = null,
-    selected = null,
   }: { local: boolean; busy: boolean; now?: number } & Partial<FindingsPosition>,
 ): string {
   if (!data) return plain('<p class="findings-empty" role="status">Loading groups…</p>');
@@ -156,25 +156,18 @@ export function renderFindingGroups(
     return plain(
       '<p class="findings-empty" role="status">No groups yet. New or changed findings will be grouped on the next daily run.</p>',
     );
-  const rows = data.groups.map((group) =>
-    findingsRow(
-      {
-        key: `group-${group.id}`,
-        severity:
-          FINDING_SEVERITIES.find((s) => group.findings.some((f) => f.severity === s)) ?? "",
-        title: group.title,
-        mono: false,
-        text: group.summary,
-        outcome: outcome(group),
-        repository: group.repository,
-        count: group.findings.length,
-        age: compactAge(group.createdAt, now),
-        detail: () => groupDetail(group, local, busy),
-      },
-      { open, selected },
-    ),
-  );
-  return `<div role="table" aria-label="Finding groups">${findingsColumns(["Sev", "Group", "Suggested fix", "Repository", "Findings", "Age"])}${rows.join("")}</div>${plain('<p class="findings-note">Groups suggest a shared fix. Filing an issue or adding a comment happens only when you choose an action.</p>')}`;
+  const rows = data.groups.map((group) => ({
+    key: `group-${group.id}`,
+    severity: FINDING_SEVERITIES.find((s) => group.findings.some((f) => f.severity === s)) ?? "",
+    title: group.title,
+    location: group.repository,
+    outcome: outcome(group),
+    repository: group.repository,
+    reference: String(group.findings.length),
+    age: compactAge(group.createdAt, now),
+    detail: () => groupDetail(group, local, busy),
+  }));
+  return findingsList(rows, open, true);
 }
 
 export async function findingGroupsRequest(

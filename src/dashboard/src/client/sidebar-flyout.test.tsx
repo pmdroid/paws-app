@@ -200,9 +200,10 @@ test("no flyout on the active route, without hover, or in the mobile sheet", asy
   }
 });
 
-test("the settings search filters the submenu, keeps ?q=, opens the page holding a match and shows an empty state", async () => {
+test("the mobile settings search filters the submenu, keeps ?q=, opens the page holding a match and shows an empty state", async () => {
   const { search, type, links, text, paths, key, focused, window } = await sidebar({
     entry: "/workspace/merging?q=lane",
+    flyout: false,
   });
   expect(search()!.value).toBe("lane");
   expect(links("Workspace pages")).toEqual(["Merging"]);

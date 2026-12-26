@@ -147,7 +147,9 @@ export default [
     api: filled,
     async act(at) {
       await at.getByRole("button", { name: "Projects 3" }).click();
-      await at.getByText("Billing exports").click();
+      if (await at.locator("[data-notebook-select]").count())
+        await at.getByLabel("Notes", { exact: true }).waitFor();
+      else await at.getByText("Billing exports").click();
     },
   },
 ] satisfies Screen[];

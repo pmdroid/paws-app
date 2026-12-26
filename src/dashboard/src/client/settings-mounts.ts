@@ -1,3 +1,4 @@
+import { createWorkspaceRelated } from "./workspace-related";
 import { createAgentAccountSettings } from "./agent-account-settings";
 import { mountHelpers } from "./helper-settings";
 import { createAgentSettings } from "./agent-settings";
@@ -56,10 +57,12 @@ export function createSettingsMounts(paint: () => void) {
   const required = createRequiredAccounts();
   const membersSettings = createMembersSettings();
   const auditSettings = createAuditSettings();
+  const related = createWorkspaceRelated();
 
   return {
     mount(engine: string) {
       dropStaleSaveBar();
+      related();
       webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
       if (overviewRoot) overview.mount(overviewRoot, engine);

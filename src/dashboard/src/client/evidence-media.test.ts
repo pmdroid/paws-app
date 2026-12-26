@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { StatusEvidence } from "../contract";
 import { Window } from "happy-dom";
-import { createEvidenceList, galleryHtml } from "./evidence-media";
-import { evidencePageHref, renderEvidenceGallery } from "./evidence";
+import { createEvidenceList, createEvidenceMedia, galleryHtml } from "./evidence-media";
+import { evidencePageHref, renderEvidenceGallery, renderEvidencePage } from "./evidence";
 
 const HEAD = "7439e989".padEnd(40, "0");
 const SCREENS = [
@@ -146,6 +146,69 @@ test("the list filters by kind and words, keeps them across a refresh, and moves
     expect(document.querySelector("[data-evidence-empty]")?.hasAttribute("hidden")).toBe(false);
   } finally {
     for (const [name, value] of saved) globals[name] = value;
+    await window.happyDOM.close();
+  }
+});
+
+test("the evidence checklist keeps personal marks across files and resets on workspace change", async () => {
+  const { setWorkspaceReader, workspaceReader, standaloneWorkspace } =
+    await import("./workspace-identity");
+  const previous = workspaceReader();
+  const standalone = standaloneWorkspace();
+  const window = new Window({ url: "http://127.0.0.1:8787/dashboard/evidence/one" });
+  const globals = globalThis as Record<string, unknown>;
+  const names = [
+    "document",
+    "Element",
+    "HTMLInputElement",
+    "HTMLVideoElement",
+    "HTMLImageElement",
+  ] as const;
+  const saved = names.map((name) => [name, globals[name]] as const);
+  for (const name of names) globals[name] = window[name];
+  try {
+    const media = createEvidenceMedia(() => {});
+    const one = shot("one", "First", PUBLISHED[0]!);
+    const two = shot("two", "Second", PUBLISHED[0]!);
+    const clip = { ...shot("movie", "Movie", PUBLISHED[0]!), kind: "video" as const };
+    const open = (evidence: StatusEvidence) => {
+      media.detach();
+      document.querySelector("main")?.remove();
+      const root = document.createElement("main");
+      document.body.append(root);
+      root.innerHTML = renderEvidencePage(
+        {
+          source: "live",
+          generatedAt: PUBLISHED[1]!,
+          project: { name: "Paws", team: "ENG", repo: "acme/web", workspace: null },
+          evidence,
+          related: [one, two, clip],
+        },
+        new Map(),
+        null,
+      );
+      media.attach(null, null, evidence);
+    };
+    const click = (key: string) => document.querySelector<HTMLElement>(key)!.click();
+    const count = () => document.querySelector("[data-review-count]")?.textContent;
+    open(one);
+    click("[data-proof-review]");
+    expect(count()).toBe("1 of 3 reviewed");
+    click('[data-proof-filter="image"]');
+    expect(document.querySelector<HTMLElement>('[data-kind="video"]')?.hidden).toBe(true);
+    open(two);
+    expect(count()).toBe("1 of 3 reviewed");
+    click("[data-proof-review]");
+    expect(count()).toBe("2 of 3 reviewed");
+    open(one);
+    click("[data-proof-review]");
+    expect(count()).toBe("1 of 3 reviewed");
+    setWorkspaceReader("different");
+    open(two);
+    expect(count()).toBe("0 of 3 reviewed");
+  } finally {
+    setWorkspaceReader(previous, standalone);
+    for (const [key, value] of saved) globals[key] = value;
     await window.happyDOM.close();
   }
 });

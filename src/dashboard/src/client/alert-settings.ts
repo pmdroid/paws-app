@@ -1,5 +1,12 @@
+import {
+  contextFacts,
+  contextLink,
+  contextSection,
+  contextTotal,
+  workspaceContext,
+} from "./workspace-context";
 import { readHealthAlerts, renderHealthAlerts, type HealthAlert } from "./health-alerts";
-import { settingsStatus } from "./settings-markup";
+import { paintSettingsActions, settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
 import { settingsSection } from "./ui/design-markup";
 
@@ -21,6 +28,30 @@ export function createAlertSettings() {
   };
   const paint = () => {
     if (!root) return;
+    if (root.isConnected && root.closest(".ws-layout")) {
+      paintSettingsActions(
+        `<button class="btn" type="button" data-health-refresh${!engine || active === undefined ? " disabled" : ""}>Refresh</button>`,
+      );
+      document.querySelector("[data-health-refresh]")?.addEventListener("click", () => {
+        active = undefined;
+        void load();
+      });
+      const summary = active
+        ? contextTotal(active.length, "active") +
+          contextFacts([
+            ["Critical", active.filter((alert) => alert.severity === "critical").length],
+            ["Warnings", active.filter((alert) => alert.severity === "warning").length],
+            ["Info", active.filter((alert) => alert.severity === "info").length],
+          ])
+        : "";
+      workspaceContext(
+        root,
+        contextSection(
+          "Health checks",
+          summary + contextLink("Performance", { view: "workspace", page: "performance" }),
+        ),
+      );
+    }
     renderMarkup(
       root,
       engine

@@ -648,10 +648,10 @@ async function verifyCosts() {
     await page.getByRole("link", { name: "Costs", exact: true }).click();
     await first;
     await expect(page).toHaveURL(/\/dashboard\/costs$/);
-    await expect(page.getByRole("tab", { name: "Settings" })).toHaveCount(1);
-    const group = page.getByRole("group", { name: "Group by" });
-    const groupBy = (name: string) => group.getByRole("button", { name, exact: true }).click();
-    await expect(group.getByRole("button")).toHaveText([
+    await expect(page.getByRole("button", { name: "Cost settings" })).toHaveCount(1);
+    const group = page.getByRole("combobox", { name: "Group by" });
+    const groupBy = (name: string) => group.selectOption({ label: name });
+    await expect(group.getByRole("option")).toHaveText([
       "Day",
       "Project",
       "Repository",
@@ -667,9 +667,7 @@ async function verifyCosts() {
     await expect(totals).toContainText("1.4M");
     await expect(page.getByText("$0.75 unused runner time")).toHaveCount(admin ? 1 : 0);
     for (const currency of ["USD", "EUR"])
-      await expect(
-        page.getByRole("img", { name: new RegExp(`cost bars in ${currency}`) }),
-      ).toBeVisible();
+      await expect(page.getByRole("region", { name: `Daily costs in ${currency}` })).toBeVisible();
     const table = page.getByRole("table", { name: "Cost breakdown" });
     await expect(table).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -698,24 +696,38 @@ async function verifyCosts() {
     await project;
     await expect(table.getByRole("rowheader").first()).toContainText("Release");
     await expect(table.getByText("Project total")).toHaveCount(admin ? 0 : 1);
-    await expect(table.getByRole("cell", { name: "Not reported", exact: true })).toHaveCount(2);
-    await expect(page.getByRole("heading", { name: "Daily costs" })).toHaveCount(0);
+    await expect(table.getByRole("cell").filter({ hasText: /^Not reported$/ })).toHaveCount(2);
+    await expect(page.getByRole("heading", { name: "Daily costs" })).toHaveCount(2);
     const short = requestFor("project", 7);
     await page.getByRole("button", { name: "7 days", exact: true }).click();
     await short;
 
     await page.goto(`${f.origin}/dashboard/issues/${issueId}`);
-    await expect(page.locator("#issue-costs")).toHaveText(
-      "Costs: agent $3.20 · runner $0.00 · VM $0.00 · 1.4M tokens",
+    const summary = page.locator(".issue-time-cost summary");
+    await expect(summary.locator(".total b")).toHaveText("$3.20");
+    await expect(summary.locator("span").filter({ hasText: "Agent cost" }).locator("b")).toHaveText(
+      "$3.20",
     );
-    await expect(page.locator("#issue-costs")).toBeVisible();
+    await expect(summary.locator("span").filter({ hasText: "VM cost" }).locator("b")).toHaveText(
+      "No issue VM",
+    );
+    const readCosts = (item: string) =>
+      page.evaluate(
+        async (id) =>
+          (await fetch("/api/costs?" + new URLSearchParams({ group: "item", item: id }))).json(),
+        item,
+      );
+    expect((await readCosts(issueId)).total).toMatchObject({
+      agent: { totalTokens: 1_400_000 },
+      runner: { micros: 0 },
+      vm: { micros: 0 },
+    });
     await page.screenshot({ path: join(out, `issue-costs-${width}.png`) });
-    const empty = page.waitForResponse(
-      (response) => new URL(response.url()).searchParams.get("item") === "PAS-1",
-    );
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
-    expect((await (await empty).json()).entries).toEqual([]);
-    await expect(page.locator("#issue-costs")).toBeHidden();
+    expect((await readCosts("PAS-1")).entries).toEqual([]);
+    await expect(summary.locator("span").filter({ hasText: "Agent cost" }).locator("b")).toHaveText(
+      "None recorded",
+    );
     await page.context().close();
   }
   expect(errors).toEqual([]);
@@ -796,7 +808,7 @@ async function verifyCostsSettings() {
 
     await page.goto(`${f.origin}/dashboard/costs`);
     csrfToken = await page.locator('meta[name="paws-csrf"]').getAttribute("content");
-    await page.getByRole("tab", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Cost settings" }).click();
     const price = page.getByRole("spinbutton", { name: "Build runner" });
     const savePrice = page
       .getByRole("form", { name: "Build runner" })
@@ -834,13 +846,13 @@ async function verifyCostsSettings() {
     const history = page.getByRole("table", { name: "Latest export runs" });
     await expect(history.getByRole("row").nth(1)).toContainText("Manual");
     await expect(history.getByRole("row").nth(1)).toContainText("Succeeded");
-    await page.getByRole("tab", { name: "Settings" }).scrollIntoViewIfNeeded();
+    await page.getByRole("button", { name: "Cost overview" }).scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: join(out, `costs-settings-${width}.png`) });
     storageKind = "local";
     await page.unroute(`**${s3}/check`);
     await page.goto(`${f.origin}/dashboard/costs`);
-    await page.getByRole("tab", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Cost settings" }).click();
     await expect(toggle).toBeDisabled();
     await expect(form.getByRole("alert")).toHaveText(
       "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.",
@@ -1270,7 +1282,7 @@ async function captureDesignScreens() {
       ["overview", "/", "Overview"],
       ["issues", "/dashboard/issues", "Issues"],
       ["issue", "/dashboard/issues/PAS-1", "Issues"],
-      ["settings-agent-accounts", "/dashboard/settings/agent-accounts", "Agent accounts"],
+      ["settings-agent-accounts", "/dashboard/settings/agent-accounts", "Settings"],
       ["settings-merging", "/dashboard/workspace/merging", "Merging"],
     ] as const) {
       if (name === "settings-agent-accounts") await page.clock.setFixedTime(now);
@@ -1344,19 +1356,12 @@ async function verifyDashboard() {
       ["overview", "/", "Overview", ["/api/overview"]],
       ["issues", "/dashboard/issues", "Issues", ["/api/issues", "/api/merge-queue"]],
       ["issue", "/dashboard/issues/PAS-1", "Issues", ["/api/issues/PAS-1"]],
-      ["questions", "/dashboard/questions", "Questions", ["/api/questions"]],
-      [
-        "question",
-        "/dashboard/questions/q-PAS-1",
-        "Questions",
-        ["/api/questions/q-PAS-1", "/api/questions"],
-      ],
       ["merge-queue", "/dashboard/merge-queue", "Merge queue", ["/api/merge-queue"]],
       ["evidence", "/dashboard/evidence", "Evidence", ["/api/evidence"]],
       [
         "evidence-file",
         "/dashboard/evidence/{evidence}",
-        "PAS-1.png",
+        "Evidence",
         [`/api/evidence/${f.evidence["PAS-1"]}/metadata`],
       ],
     ];
@@ -2320,11 +2325,11 @@ async function verifyDashboard() {
     await expect(member.locator("#notebooks-page")).toContainText("Only you can see it.");
     await expect(member.locator("#notebooks-page")).toContainText("No changes yet.");
     await member.getByRole("button", { name: "Repositories 1" }).click();
-    await member.locator("#notebooks-page summary").filter({ hasText: "acme/app" }).click();
+    await expect(member.locator("#notebooks-page h2").first()).toContainText("acme/app");
     await expect(member.locator("#content")).toContainText("11,890 of 12,000 characters");
     const notes = member.getByLabel("Notes", { exact: true });
     await notes.fill(`${await notes.inputValue()}\n\nTailscale serves the live preview.`);
-    await expect(member.locator("#page-chrome")).toContainText("Unsaved changes in acme/app");
+    await expect(member.locator("#notebooks-page")).toContainText("Unsaved changes in acme/app");
     await notes.press("Control+s");
     await expect(member.getByRole("alert")).toHaveText(
       "This notebook is full. Remove or shorten a note first.",
@@ -2469,41 +2474,29 @@ async function verifyDashboard() {
     await expect(admin).toHaveURL(`${f.origin}/dashboard/workspace/merging`);
     const sidebar = (viewer: Page) =>
       viewer.getByRole("navigation", { name: "Main navigation" }).getByRole("link");
-    if (width > 390)
+    if (width > 1050)
       await expect(sidebar(admin).filter({ hasText: /^(Workspace|Settings)$/ })).toHaveText([
         "Workspace",
         "Settings",
       ]);
-    await visit(page, width, "settings-member", "/dashboard/settings/merging", "Your account");
+    await visit(page, width, "settings-member", "/dashboard/settings/merging", "Settings");
     await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
-    await expect(page.locator(".settings-nav")).toHaveCount(0);
     await expect(page.getByRole("list", { name: "Workspace pages" })).toHaveCount(0);
     for (const viewer of [admin, page]) {
       if (viewer === admin) await viewer.goto(`${f.origin}/dashboard/settings`);
-      if (width <= 390) await viewer.getByRole("button", { name: "Open navigation" }).click();
-      const settingsMenu = (width <= 390 ? viewer.getByRole("dialog") : viewer)
-        .getByRole("navigation", { name: "Main navigation" })
-        .getByRole("list", { name: "Settings pages" })
-        .getByRole("link");
-      const own = ["Your account", "Agent accounts"];
-      await expect(settingsMenu).toHaveText(
-        viewer === admin
-          ? own
-          : [...own, "Agents", "Repositories", "Item limits", "Issue VMs", "Experimental"],
-      );
-      await expect(settingsMenu.and(viewer.locator('[aria-current="page"]'))).toHaveText(
-        "Your account",
-      );
+      const tabs = viewer.getByRole("navigation", { name: "Personal settings" }).getByRole("link");
+      await expect(tabs).toHaveText(["Your account", "Agent accounts"]);
+      await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Your account");
       await viewer.screenshot({
         path: join(out, `settings-submenu-${viewer === admin ? "admin" : "member"}-${width}.png`),
         animations: "disabled",
       });
-      await settingsMenu.filter({ hasText: "Agent accounts" }).click();
-      await expect(viewer.locator("#content h1")).toHaveText("Agent accounts");
+      await tabs.filter({ hasText: "Agent accounts" }).click();
+      await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Agent accounts");
       await viewer.goBack();
-      await expect(viewer.locator("#content h1")).toHaveText("Your account");
+      await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Your account");
     }
-    if (width > 390)
+    if (width > 1050)
       await expect(sidebar(page).filter({ hasText: /^(Workspace|Settings)$/ })).toHaveText([
         "Settings",
       ]);
@@ -2563,7 +2556,7 @@ async function verifyDashboard() {
       await reader.route("**/api/runners/agent-accounts", (route) =>
         route.fulfill({ json: { canManage, accounts: AGENT_ACCOUNTS } }),
       );
-      await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Agent accounts");
+      await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Settings");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
       await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
@@ -2640,7 +2633,7 @@ async function verifyDashboard() {
         width,
         `settings-agent-accounts-${agent}`,
         "/dashboard/settings/agent-accounts",
-        "Agent accounts",
+        "Settings",
       );
       await admin.getByRole("button", { name: "Sign in", exact: true }).click();
       const dialog = admin.getByRole("dialog");
@@ -2678,7 +2671,7 @@ async function verifyDashboard() {
     await follow(
       page,
       "/dashboard/questions/q-PAS-1",
-      "/dashboard/questions/q-PAS-1",
+      "/dashboard/issues/PAS-1#issue-questions",
       "Which way?",
     );
     await follow(page, "/evidence/{evidence}", "/dashboard/evidence/{evidence}", "PAS-1");
@@ -2714,12 +2707,13 @@ async function verifyDashboard() {
     current = `history@${width}`;
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
     await page.goto(`${f.origin}/dashboard/questions`);
+    await expect(page).toHaveURL(`${f.origin}/dashboard/issues`);
     await page.goBack();
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues/PAS-1`);
     await expect(page.locator("#content")).toContainText("PAS-1");
     await page.goForward();
-    await expect(page).toHaveURL(`${f.origin}/dashboard/questions`);
-    await expect(page.locator("#content h1").first()).toHaveText("Questions");
+    await expect(page).toHaveURL(`${f.origin}/dashboard/issues`);
+    await expect(page.locator("#content h1").first()).toHaveText("Issues");
 
     current = `stale@${width}`;
     let delayed = 0;
@@ -2738,9 +2732,9 @@ async function verifyDashboard() {
       history.pushState(null, "", "/dashboard/questions");
       dispatchEvent(new PopStateEvent("popstate"));
     });
-    await expect(page.locator("#content h1").first()).toHaveText("Questions");
+    await expect(page.locator("#content h1").first()).toHaveText("Issues");
     await page.waitForTimeout(2_000);
-    await expect(page.locator("#content h1").first()).toHaveText("Questions");
+    await expect(page.locator("#content h1").first()).toHaveText("Issues");
     await expect(page.locator("#content")).not.toContainText("Issue not found");
     await page.unroute(/\/api\/issues\/PAS-3$/);
 
@@ -2777,14 +2771,15 @@ async function verifyDashboard() {
     ),
   );
   await page.goto(`${f.origin}/dashboard/questions/q-PAS-1`);
-  const card = page.locator("#q-q-PAS-1");
-  const retry = card.getByRole("button", { name: /Retry Closeout/ });
+  const card = page.locator("#issue-questions [data-question-answer=q-PAS-1]");
+  const retry = card.getByRole("radio", { name: /Retry Closeout/ });
   await expect(retry).toBeVisible();
   await page.screenshot({ path: join(out, "retry-closeout-1440.png"), fullPage: true });
   const posted = page.waitForResponse((response) =>
     response.url().endsWith("/api/questions/answer"),
   );
-  await retry.click();
+  await retry.check();
+  await card.locator('button[type="submit"]').click();
   const answered = await posted;
   expect(answered.status()).toBe(200);
   expect(answered.request().headers()["x-paws-csrf"]).toBe(f.csrfToken);

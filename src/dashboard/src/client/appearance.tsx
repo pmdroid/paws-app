@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { useSyncExternalStore } from "react";
-import { Moon, Sun } from "lucide-react";
+import { Check, Moon, SlidersHorizontal, Sun } from "lucide-react";
 import { Button } from "./ui/button";
 
 export type Appearance = "system" | "light" | "dark";
@@ -76,17 +76,82 @@ export function AppearanceControl() {
       size="icon"
       aria-label={label}
       title={label}
-      onClick={() => {
-        preference = nextAppearance(resolved);
-        try {
-          localStorage.setItem(STORAGE_KEY, preference);
-        } catch (caughtError2) {
-          journalCaught(caughtError2, "appearance.AppearanceControl.setItem", null);
-        }
-        notify();
-      }}
+      onClick={() => chooseAppearance(nextAppearance(resolved))}
     >
       <Icon aria-hidden="true" />
     </Button>
+  );
+}
+
+function chooseAppearance(value: Appearance) {
+  preference = value;
+  try {
+    localStorage.setItem(STORAGE_KEY, preference);
+  } catch (error) {
+    journalCaught(error, "appearance.choose", null);
+  }
+  notify();
+}
+
+export function AppearanceChoices() {
+  const resolved = useSyncExternalStore(
+    subscribe,
+    () => resolveAppearance(preference, systemDark),
+    () => "dark",
+  );
+  return (
+    <>
+      <h2>Appearance</h2>
+      <div className="adm-themes">
+        {(["light", "dark"] as const).map((mode) => {
+          const selected = mode === resolved;
+          const name = mode === "dark" ? "Dark" : "Light";
+          return (
+            <button
+              type="button"
+              key={mode}
+              aria-pressed={selected}
+              onClick={() => chooseAppearance(mode)}
+            >
+              <div className={"adm-window " + name} aria-hidden="true">
+                <i />
+                <div>
+                  <b />
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <aside>
+                  <b />
+                  <span />
+                  <span />
+                </aside>
+              </div>
+              <span className="line">
+                {mode === "dark" ? <Moon /> : <Sun />}
+                {name}
+                {selected && <Check className="ml-auto" />}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="adm-row">
+        <SlidersHorizontal />
+        <div className="adm-copy">
+          <b>Show issue details</b>
+          <small>Show the sidebar next to the agent transcript on this screen size.</small>
+        </div>
+        <button
+          type="button"
+          className="adm-switch"
+          role="switch"
+          aria-label="Show issue details"
+          id="issue-details-preference"
+        >
+          <i />
+        </button>
+      </div>
+    </>
   );
 }

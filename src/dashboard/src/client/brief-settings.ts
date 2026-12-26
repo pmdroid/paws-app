@@ -72,7 +72,7 @@ export function createBriefSettings() {
                     label: "Placeholders",
                     hint: "Paws replaces each one when it writes the brief.",
                   },
-                  `<div class="settings-placeholders">${data.placeholders.map((name) => `<span class="mono">${esc(`{{${name}}}`)}</span>`).join(" ")}</div>`,
+                  `<div class="settings-placeholders">${data.placeholders.map((name) => `<button type="button" class="mono" data-brief-placeholder="${esc(name)}">${esc(`{{${name}}}`)}</button>`).join(" ")}</div>`,
                 )
               : ""
           }</fieldset></form><form id="brief-preview-form"><fieldset${disabled}>${settingsRow(
@@ -163,6 +163,15 @@ export function createBriefSettings() {
     paint(false);
   };
   const click = (event: Event) => {
+    const placeholder = (event.target as Element).closest<HTMLElement>("[data-brief-placeholder]")
+      ?.dataset.briefPlaceholder;
+    const field = root?.querySelector<HTMLTextAreaElement>("#brief-template");
+    if (placeholder && field && !busy) {
+      field.setRangeText(`{{${placeholder}}}`, field.selectionStart, field.selectionEnd, "end");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.focus();
+      return;
+    }
     const action = (event.target as Element).closest<HTMLElement>("[data-brief]")?.dataset.brief;
     if (action === "reset") void run("reset");
     if (action === "reload") void run("load");

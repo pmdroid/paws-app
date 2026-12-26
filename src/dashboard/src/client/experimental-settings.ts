@@ -1,3 +1,4 @@
+import { contextMeter, contextSection, contextTotal, workspaceContext } from "./workspace-context";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
@@ -120,6 +121,19 @@ export function createExperimentalSettings() {
     if (!root) return;
     paintSettingsActions(settingsAreEditable() ? "" : settingsTag("View only"));
     const values = flags;
+    const allSwitches = GROUPS.flatMap(([, features]) => features);
+    const enabled = allSwitches.filter((feature) => values?.[feature.key] === true);
+    workspaceContext(
+      root,
+      values
+        ? contextSection(
+            "Enabled features",
+            contextTotal(enabled.length, "of " + allSwitches.length) +
+              contextMeter("Enabled features", enabled.length, allSwitches.length) +
+              "<p>Changes save automatically. Restart Paws after changing the plugin system.</p>",
+          )
+        : "",
+    );
     if (values === null) {
       renderMarkup(
         root,

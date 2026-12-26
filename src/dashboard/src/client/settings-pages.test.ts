@@ -40,7 +40,7 @@ test("Settings opens on Your account and Workspace opens on Agents", () => {
   expect(parseRoute("/workspace")).toEqual({ view: "workspace" });
   expect(
     render({ route: { view: "settings" }, phase: "ready", error: null, engineUrl: ENGINE }).content,
-  ).toContain("<h1>Your account</h1>");
+  ).toContain("<h1>Settings</h1>");
   expect(
     render({ route: { view: "workspace" }, phase: "ready", error: null, engineUrl: ENGINE })
       .content,
@@ -117,13 +117,22 @@ test("Agent instructions holds the brief, then skills, then hooks", () => {
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });
 
-test("every Settings and Workspace page shows its title and description with no tab bar", () => {
+test("every Settings and Workspace page shows its title and description with tabs on directory pages", () => {
   setSettingsAdmin(true);
   setSettingsAdmin(true, true);
   for (const page of SETTINGS_PAGES) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);
-    expect(doc.querySelectorAll("nav").length).toBe(0);
+    const directory =
+      page.id === "overview" || page.id === "account" || page.id === "agent-accounts";
+    expect(doc.querySelectorAll("nav").length).toBe(directory ? 1 : 0);
+    if (directory) {
+      expect(doc.querySelector("nav [aria-current]")?.textContent).toBe(page.name);
+      expect(doc.querySelector("h1")?.textContent).toBe(
+        page.id === "overview" ? "Workspace" : "Settings",
+      );
+      continue;
+    }
     expect(doc.querySelector("h1")?.textContent).toBe(page.name);
     expect(doc.querySelector("h1 + p")?.textContent).toBe(page.description);
   }
@@ -172,9 +181,8 @@ test("a member can open Agents and lands on Your account for admin pages", () =>
   )) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);
-    expect(doc.querySelectorAll("nav").length).toBe(0);
-    expect(doc.querySelector("h1")?.textContent).toBe(account.name);
-    expect(doc.querySelector("h1 + p")?.textContent).toBe(account.description);
+    expect(doc.querySelector("nav [aria-current]")?.textContent).toBe(account.name);
+    expect(doc.querySelector("h1")?.textContent).toBe("Settings");
   }
   const route = { view: "workspace", page: "merging" } as const;
   expect(render({ route, phase: "ready", error: null, engineUrl: ENGINE }).title).toBe(
@@ -268,9 +276,9 @@ test("settings keep the confirmed role during a session refresh and update when 
     return window.document.querySelector("h1")?.textContent;
   };
   for (const [role, before, after] of [
-    ["admin", "Your account", "Merging"],
+    ["admin", "Settings", "Merging"],
     ["admin", "Merging", "Merging"],
-    ["member", "Merging", "Your account"],
+    ["member", "Merging", "Settings"],
   ] as const) {
     const { promise, resolve } = Promise.withResolvers<Response>();
     globalThis.fetch = (() => promise) as unknown as typeof fetch;
@@ -290,7 +298,7 @@ test("settings keep the confirmed role during a session refresh and update when 
   expect(await initializeWorkspaceAccess(() => null)).toBe(true);
   globalThis.fetch = (async () => new Response(null, { status: 500 })) as unknown as typeof fetch;
   expect(await initializeWorkspaceAccess(() => null)).toBe(false);
-  expect(mergingHeading()).toBe("Your account");
+  expect(mergingHeading()).toBe("Settings");
 });
 
 afterEach(async () => {

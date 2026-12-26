@@ -112,8 +112,16 @@ describe("agent settings", () => {
     expect(html).not.toContain("Where model choices come from");
     expect(html).not.toContain("Test connection");
     expect(html).not.toContain("API key");
-    expect(html).toContain('type="text" readonly value="Claude Code · opus · medium effort"');
-    expect(html).toContain('type="text" readonly value="Codex · GPT 5.4 · Agent default effort"');
+    expect(html).toContain('id="default-implementer" type="text" readonly value="Claude Code"');
+    expect(html).toContain('id="default-implementer-model" type="text" readonly value="opus"');
+    expect(html).toContain(
+      'id="default-implementer-effort" type="text" readonly value="medium effort"',
+    );
+    expect(html).toContain('id="default-reviewer" type="text" readonly value="Codex"');
+    expect(html).toContain('id="default-reviewer-model" type="text" readonly value="GPT 5.4"');
+    expect(html).toContain(
+      'id="default-reviewer-effort" type="text" readonly value="Agent default effort"',
+    );
     expect(html).toContain("Set <code>FIXTURE_IMPLEMENTER_*</code> on the Paws host to change it.");
     expect(html).toContain("Set <code>FIXTURE_REVIEWER_*</code> on the Paws host to change it.");
     expect(html).toContain(
@@ -605,7 +613,7 @@ test("an environment-set reviewer model shows as text with its variable while pr
     model: { source: "environment", variable: "PAWS_DEFAULT_REVIEWER_MODEL" },
   };
   const html = renderAgentSettings(view(data));
-  expect(html).toContain('id="default-reviewer" type="text" readonly value="Codex · GPT 5.4 ·');
+  expect(html).toContain('id="default-reviewer-model" type="text" readonly value="GPT 5.4"');
   expect(html).toContain(
     'Set by <code data-env-source="model">PAWS_DEFAULT_REVIEWER_MODEL</code> on the Paws host.',
   );

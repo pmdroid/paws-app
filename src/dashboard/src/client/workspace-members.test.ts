@@ -292,3 +292,20 @@ test("without workspace sign-in the page says what is missing", async () => {
   expect(root.textContent).toBe("Configure workspace sign-in to manage members.");
   expect(requests).toEqual([]);
 });
+
+test("member search matches email or role without changing access", async () => {
+  const root = await open();
+  const field = root.querySelector<HTMLInputElement>("[data-member-query]")!;
+  const query = (term: string) => {
+    field.value = term;
+    field.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+    return Array.from(root.querySelectorAll("tr[data-member]"), (entry) =>
+      entry.getAttribute("data-member"),
+    );
+  };
+  expect(query("Bo@EXAMPLE")).toEqual(["bo"]);
+  expect(query("admin")).toEqual(["ada"]);
+  expect(row(root, "ada").querySelector("[data-member-role]")).toBeNull();
+  expect(query("")).toEqual(["ada", "bo", "cy", "di"]);
+  expect(puts()).toEqual([]);
+});

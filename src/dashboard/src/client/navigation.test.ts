@@ -25,7 +25,7 @@ const model = {
 test("sidebar exposes every page exactly once and all page links round-trip", () => {
   const views = NAVIGATION.flatMap((group) => [...group.views]);
   const linked = Object.keys(PAGES).filter(
-    (view) => !["questions", "settings", "workspace", "evidence", "alias"].includes(view),
+    (view) => !["settings", "workspace", "evidence", "alias"].includes(view),
   );
   expect(views).not.toContain("questions");
   expect(new Set(views).size).toBe(linked.length);
@@ -38,7 +38,9 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
     const route = settingsPageRoute(page.id);
     expect(parseRoute(routeHref(route))).toEqual(route);
     const result = render({ ...model, route });
-    expect(result.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe(page.name);
+    expect(result.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe(
+      route.view === "settings" ? "Settings" : page.id === "overview" ? "Workspace" : page.name,
+    );
     expect(result.content).not.toContain("settings-navigation");
     expect(result.title).toContain(page.name);
   }
@@ -53,7 +55,7 @@ test("empty pages retain their own heading and empty state", () => {
     verdicts: [],
     mergeQueue: [],
   };
-  for (const view of ["overview", "issues", "questions"] as const) {
+  for (const view of ["overview", "issues"] as const) {
     const html = render({
       ...model,
       issues: issueList(snapshot),
@@ -65,9 +67,6 @@ test("empty pages retain their own heading and empty state", () => {
       expect(html).toContain("No issues yet");
       expect(html).not.toContain("Linear.");
       expect(html).not.toContain('class="issue-grid"');
-    } else if (view === "questions") {
-      expect(html).toContain("<h1>Questions</h1>");
-      expect(html).toContain('role="status"');
     } else {
       expect(html).toContain(`<h1 class="sr-only">${PAGES[view].title}</h1>`);
       expect(html).toContain('class="empty"');
@@ -127,6 +126,14 @@ test("the Conversations page is gone and its old links open the issue list", () 
   expect(issueListRedirect("/sessions/unknown-session")).toBeNull();
 });
 
+test("old question links point to Issues without a Questions page", () => {
+  expect(Object.keys(PAGES)).not.toContain("questions");
+  expect(parseRoute("/questions")).toEqual({ view: "issues", id: null });
+  expect(issueListRedirect("/questions")).toBe("/issues");
+  expect(issueListRedirect("/questions/Q-41")).toBeNull();
+  expect(matchRoute("/questions/Q-41/extra")).toBeNull();
+});
+
 test("every work page reads its own resource", () => {
   expect(routeResource({ view: "evidence", id: null })).toBe("evidenceGallery");
   expect(routeResource({ view: "evidence", id: "01JA0000000000000000000001" })).toBe("evidence");
@@ -134,8 +141,6 @@ test("every work page reads its own resource", () => {
   expect(routeResource({ view: "issues", id: null })).toBe("issues");
   expect(routeResource({ view: "issues", id: "ENG-101" })).toBe("issue");
   expect(routeResource({ view: "overview" })).toBe("overview");
-  expect(routeResource({ view: "questions", id: null })).toBe("questions");
-  expect(routeResource({ view: "questions", id: "Q-41" })).toBe("question");
   expect(routeResource({ view: "settings" })).toBeNull();
   expect(routeResource({ view: "findings" })).toBeNull();
   expect(routeResource({ view: "runners", id: null })).toBeNull();

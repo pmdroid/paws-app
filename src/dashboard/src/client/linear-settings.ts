@@ -15,7 +15,7 @@ type Settings = { detail: Level | null; workspaceDefault: Level; mirrorQuestions
 
 /* Why: Waits that need a person are announced at every level, because the work waits for an answer. */
 const WAITING_NOTE =
-  "At every level, a question waiting on you is listed under Needs your input on the Questions page, and workspace webhooks announce it.";
+  "At every level, questions appear on the issue in Paws and workspace webhooks announce them.";
 const workspaceLabel = (level: Level) => `Use workspace default (${levels[level][0]})`;
 const MIRROR_OFF_NOTE =
   "Questions are not posted to the Linear session. Answer them on the item's Paws session.";

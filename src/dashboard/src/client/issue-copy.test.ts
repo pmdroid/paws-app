@@ -68,7 +68,6 @@ const PAGES_OUTSIDE_THE_ISSUE: [string, Route][] = [
   ["issues list", { view: "issues", id: null }],
   ["merge queue", { view: "mergeQueue" }],
   ["evidence", { view: "evidence", id: "one" }],
-  ["questions", { view: "questions", id: null }],
 ];
 
 describe("pages outside the issue page talk about issues", () => {

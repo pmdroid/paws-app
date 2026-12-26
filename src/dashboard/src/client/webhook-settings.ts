@@ -1,3 +1,4 @@
+import { contextFacts, contextSection, contextTotal, workspaceContext } from "./workspace-context";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { settingsButtons } from "./settings-forms";
@@ -216,6 +217,21 @@ export function createWebhookSettings() {
 
   const paint = () => {
     if (!root) return;
+    const deliveries = view?.subscriptions.flatMap((sub) => sub.deliveries ?? []) ?? [];
+    workspaceContext(
+      root,
+      view
+        ? contextSection(
+            "Recent deliveries",
+            contextTotal(deliveries.length, "attempts") +
+              contextFacts([
+                ["Delivered", deliveries.filter((d) => d.status === "delivered").length],
+                ["Failed", deliveries.filter((d) => d.status === "failed").length],
+                ["Active subscriptions", view.subscriptions.filter((sub) => sub.enabled).length],
+              ]),
+          )
+        : "",
+    );
     paintSettingsActions(
       `<button class="btn compact" type="button" data-webhook-refresh${disabled(!engine || busy || setupReveal !== null)}>Refresh deliveries</button>`,
     );

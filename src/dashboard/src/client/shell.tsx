@@ -1,3 +1,4 @@
+import { WorkspaceNavigation, WorkspaceTrail } from "./workspace-navigation";
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
 import { memo, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -27,6 +28,7 @@ import {
 import { parseRoute, routePath, routerBase, type Route } from "./route";
 import { NAVIGATION, PAGES } from "./navigation";
 import {
+  isWorkspacePage,
   ownSettingsPages,
   settingsAreEditable,
   SETTINGS_PAGES,
@@ -226,19 +228,21 @@ export function Navigation({
             })}
             {group.label === "Manage" && settingsAreEditable() && (
               <SidebarFlyoutItem
-                to={routePath({ view: "workspace" })}
+                to={routePath({ view: "workspace", page: "overview" })}
                 active={route.view === "workspace"}
                 flyout={flyout}
                 label="Workspace pages"
                 pages={pages}
                 onNavigate={onNavigate}
                 submenu={
-                  <SettingsSubmenu
-                    label="Workspace pages"
-                    pages={pages}
-                    route={route}
-                    onNavigate={onNavigate}
-                  />
+                  flyout ? null : (
+                    <SettingsSubmenu
+                      label="Workspace pages"
+                      pages={pages}
+                      route={route}
+                      onNavigate={onNavigate}
+                    />
+                  )
                 }
               >
                 <Building2 className="size-4 shrink-0" aria-hidden="true" />
@@ -259,12 +263,14 @@ export function Navigation({
           pages={ownSettingsPages()}
           onNavigate={onNavigate}
           submenu={
-            <SettingsSubmenu
-              label="Settings pages"
-              pages={ownSettingsPages()}
-              route={route}
-              onNavigate={onNavigate}
-            />
+            flyout ? null : (
+              <SettingsSubmenu
+                label="Settings pages"
+                pages={ownSettingsPages()}
+                route={route}
+                onNavigate={onNavigate}
+              />
+            )
           }
         >
           <Settings className="size-4 shrink-0" aria-hidden="true" />
@@ -323,7 +329,7 @@ export function Breadcrumb({
     </span>
   );
   const title = PAGES[route.view].title;
-  if (authenticated && (route.view === "issues" || route.view === "overview"))
+  if (authenticated && route.view !== "alias")
     return (
       <nav
         aria-label="Breadcrumb"
@@ -431,8 +437,11 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const settings = settingsPage !== null;
     const settingsOverview = settingsPage === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
-    const [compact, setCompact] = useState(true);
-    const workView = route.view === "issues" || route.view === "overview";
+    const [compact, setCompact] = useState(() => route.view !== "notebooks");
+    const workView = route.view !== "alias";
+    const nested =
+      isWorkspacePage(settingsPage) && settingsPage !== "overview" ? settingsPage : null;
+    const [folded, fold] = useState(false);
     const collapsed = workView && compact;
     const [authenticated, setAuthenticated] = useState(false);
     const [workspace, setWorkspace] = useState<string | null>(null);
@@ -516,6 +525,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       <div
         className="flex min-h-dvh bg-background text-foreground"
         data-work-view={(authenticated && workView) || undefined}
+        data-page={authenticated ? route.view : undefined}
       >
         <a
           href="#content"
@@ -634,12 +644,15 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
-              {(overview || (issueList && standaloneWorkspace())) && (
+              {(overview ||
+                (authenticated && workView && !issueDetail && standaloneWorkspace())) && (
                 <Link
                   className="workspace-badge"
                   title={workspace ?? "Workspace"}
                   to={routePath(
-                    settingsAreEditable() ? { view: "workspace" } : { view: "settings" },
+                    settingsAreEditable()
+                      ? { view: "workspace", page: "overview" }
+                      : { view: "settings" },
                   )}
                 >
                   <span />
@@ -653,23 +666,35 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             </div>
           </header>
           <div
-            className={
-              overview
-                ? "overview-scroll min-h-0 flex-1 overflow-auto"
-                : issueList
-                  ? "issue-scroll"
-                  : authenticated
-                    ? issueDetail
-                      ? "issue-content flex w-full flex-1 flex-col"
-                      : settings
-                        ? agentAccounts
-                          ? "settings-scroll"
-                          : "settings-scroll settings-page"
-                        : "ds-page"
-                    : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
-            }
+            className={authenticated && nested ? "workspace-frame" : "contents"}
+            data-folded={folded || undefined}
           >
-            <ControllerRegions />
+            {authenticated && nested && <WorkspaceNavigation page={nested} />}
+            <div
+              data-workspace-page={(authenticated && nested) || undefined}
+              className={
+                overview
+                  ? "overview-scroll min-h-0 flex-1 overflow-auto"
+                  : issueList
+                    ? "issue-scroll"
+                    : authenticated
+                      ? issueDetail
+                        ? "issue-content flex w-full flex-1 flex-col"
+                        : settings
+                          ? nested
+                            ? "settings-scroll settings-page workspace-detail workspace-pane"
+                            : settingsOverview
+                              ? "settings-scroll settings-page workspace-directory"
+                              : "settings-scroll settings-page personal-settings"
+                          : "ds-page extra-page"
+                      : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+              }
+            >
+              {authenticated && nested && (
+                <WorkspaceTrail page={nested} folded={folded} toggle={() => fold((v) => !v)} />
+              )}
+              <ControllerRegions />
+            </div>
           </div>
           {authenticated && (
             <div
@@ -680,7 +705,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               }
             >
               <div id="page-chrome" />
-              {!overview && !issueDetail && !(issueList && standaloneWorkspace()) && (
+              {!workView && (
                 <KeyboardFooter
                   shortcuts={
                     issueList

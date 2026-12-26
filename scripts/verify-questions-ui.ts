@@ -37,10 +37,10 @@ const base = `http://127.0.0.1:${server.port}/dashboard`;
 const errors: string[] = [];
 const observations: Record<string, unknown> = {};
 
-async function visit(page: Page, path: string): Promise<string[]> {
+async function visit(page: Page, path: string, target: string): Promise<string[]> {
   requests.length = 0;
   await page.goto(`${base}${path}`);
-  await page.waitForTimeout(800);
+  await expect(page).toHaveURL(base + target);
   return [...requests];
 }
 
@@ -55,68 +55,54 @@ async function follow(page: Page, path: string): Promise<void> {
 
 try {
   for (const width of [1440, 390]) {
-    const page = await browser.newPage({ viewport: { width, height: 1000 } });
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
 
-    const list = await visit(page, "/questions");
-    const row = (id: string) => page.locator(`[data-question-row="${id}"]`);
-    const wide = width === 1440;
-    await expect(row("Q-41")).toBeVisible();
-    await expect(row("Q-40")).toBeVisible();
-    await expect(row("Q-41").locator('a[href="/dashboard/issues/ENG-103"]')).toBeVisible();
-    await expect(row("Q-40")).toHaveAttribute("data-selected", "true");
-    await expect(page.locator("#q-Q-40")).toBeVisible({ visible: wide });
-    await page.keyboard.press("j");
-    await expect(row("Q-41")).toHaveAttribute("data-selected", "true");
-    await expect(page.locator("#q-Q-41")).toBeVisible({ visible: wide });
-    await page.keyboard.press("k");
-    expect(list).toEqual(["/api/questions"]);
-    requests.length = 0;
-    await page.waitForTimeout(5_500);
-    expect(new Set(requests)).toEqual(new Set(["/api/questions"]));
-    await page.screenshot({ path: join(directory, `questions-${width}.png`), fullPage: true });
+    const list = await visit(page, "/questions", "/issues");
+    await expect(page.locator("#content h1").first()).toHaveText("Issues");
+    await expect(page.locator('a[href="/dashboard/questions"]')).toHaveCount(0);
+    expect(list).not.toContain("/api/questions");
+    await page.screenshot({ path: join(directory, `issues-${width}.png`) });
 
-    const selected = await visit(page, "/questions/Q-41");
-    await expect(page.locator("#q-Q-41")).toBeVisible();
-    await expect(page.locator("#q-Q-40")).toHaveCount(0);
-    await expect(row("Q-40")).toBeVisible({ visible: wide });
-    await expect(
-      page.locator("#q-Q-41").getByRole("link", { name: "Answer in Linear" }),
-    ).toHaveAttribute("href", "https://linear.app/acme/issue/ENG-103");
-    expect(selected).toEqual(["/api/questions/Q-41", "/api/questions"]);
-    requests.length = 0;
-    await page.waitForTimeout(5_500);
-    expect(new Set(requests)).toEqual(new Set(["/api/questions/Q-41", "/api/questions"]));
-    await page.screenshot({ path: join(directory, `question-${width}.png`), fullPage: true });
+    const target = "/issues/ENG-103#issue-questions";
+    const selected = await visit(page, "/questions/Q-41", target);
+    const card = page.locator("#issue-questions #question-Q-41");
+    await expect(card).toBeVisible();
+    await expect(card.getByRole("link", { name: "Answer in Linear" })).toHaveAttribute(
+      "href",
+      "https://linear.app/acme/issue/ENG-103",
+    );
+    expect(selected).toContain("/api/questions/Q-41");
+    expect(selected).not.toContain("/api/questions");
+    await page.screenshot({ path: join(directory, `inline-question-${width}.png`) });
 
     let release = () => {};
     held.set("/api/questions/Q-40", new Promise<void>((resolve) => (release = resolve)));
-    await follow(page, "/questions/Q-40");
-    await page.waitForTimeout(300);
-    await follow(page, "/questions/Q-41");
-    await expect(page.locator("#q-Q-41")).toBeVisible();
-    release();
-    held.clear();
-    await page.waitForTimeout(800);
-    await expect(page).toHaveURL(/\/questions\/Q-41$/);
-    await expect(page.locator("#q-Q-41")).toBeVisible();
-    await expect(page.locator("#q-Q-40")).toHaveCount(0);
+    const waiting = page.waitForRequest("**/api/questions/Q-40");
+    const response = page.waitForResponse("**/api/questions/Q-40");
+    try {
+      await follow(page, "/questions/Q-40");
+      await waiting;
+      await follow(page, "/questions/Q-41");
+      await expect(page).toHaveURL(base + target);
+      await expect(card).toBeVisible();
+    } finally {
+      release();
+      held.clear();
+    }
+    await response;
+    await expect(page).toHaveURL(base + target);
+    await expect(card).toBeVisible();
 
-    await visit(page, "/questions/Q-404");
-    await expect(
-      page.getByText("This question is answered, or it is not in your sessions."),
-    ).toBeVisible();
-    await page.screenshot({
-      path: join(directory, `question-missing-${width}.png`),
-      fullPage: true,
-    });
+    await visit(page, "/questions/Q-404", "/issues");
+    await expect(page.locator("#content h1").first()).toHaveText("Issues");
     observations[`width-${width}`] = { list, selected, lateResponseIgnored: true };
     await page.close();
   }
   expect(errors).toEqual([]);
   writeFileSync(join(directory, "observations.json"), `${JSON.stringify(observations, null, 2)}\n`);
-  console.log(`Questions page verified. Screenshots in ${directory}`);
+  console.log(`Question links verified. Screenshots in ${directory}`);
 } finally {
   await browser.close();
   await server.stop(true);
