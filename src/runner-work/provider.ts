@@ -42,7 +42,23 @@ function targetFor(pilot: ProviderPilot, provider: AgentProvider) {
       target.implementation?.version !== provider.definition.implementationVersion)
   )
     throw new Error("Unapproved agent package.");
-  return { ...target, id: createHash("sha256").update(JSON.stringify(target)).digest("hex") };
+  return { ...target, id: programId(target) };
+}
+
+function programId(target: RunnerPluginAgentTarget) {
+  return createHash("sha256").update(JSON.stringify(target)).digest("hex");
+}
+
+export function providerProgramPin(provider: AgentProvider) {
+  if (!provider.program) return {};
+  const result = RunnerPluginAgentTargetSchema.safeParse(provider.program);
+  if (
+    !result.success ||
+    result.data.agent !== provider.definition.name ||
+    result.data.implementation
+  )
+    return { program: null };
+  return { program: { id: programId(result.data), version: result.data.version } };
 }
 
 export function programTargets(
