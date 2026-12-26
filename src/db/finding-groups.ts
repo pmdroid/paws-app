@@ -144,10 +144,11 @@ export function* listFindingGroupsSteps(
   workspaceId: string,
   limit = -1,
 ): Steps<FindingGroup[]> {
-  const { findingGroup } = q.t;
+  const { findingGroup, findingGroupRun: run } = q.t;
   const ordered = q.orm
-    .select(groupColumns(q))
+    .select({ ...groupColumns(q), fingerprint: run.fingerprint })
     .from(findingGroup)
+    .leftJoin(run, and(eq(run.id, findingGroup.runId), eq(run.workspaceId, workspaceId)))
     .where(eq(findingGroup.workspaceId, workspaceId))
     .orderBy(
       sql`(${findingGroup.status}='open') DESC`,
@@ -155,7 +156,17 @@ export function* listFindingGroupsSteps(
       findingGroup.id,
     );
   const rows = yield* q.all(limit < 0 ? ordered : ordered.limit(limit));
-  return rows.map(({ members, ...row }) => ({ ...row, memberIds: memberIds(q, members) }));
+  // Security: Older runs could repeat a private Linear title even when all surviving members are visible.
+  return rows.map(({ members, fingerprint, ...row }) => ({
+    ...row,
+    ...(!fingerprint?.startsWith("paws-v2:") && {
+      title: "Review findings",
+      summary: "See the findings below.",
+      scope: "",
+      suggestedIssue: null,
+    }),
+    memberIds: memberIds(q, members),
+  }));
 }
 
 export async function listFindingGroups(

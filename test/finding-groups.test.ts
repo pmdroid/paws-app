@@ -817,6 +817,56 @@ test("unchanged runs record why they skipped without reading Linear or spending 
   }
 });
 
+test("legacy helper text stays private before regrouping, including claimed and filed groups", async () => {
+  const f = await seed(true);
+  try {
+    await f.grouping.run("ws", new AbortController().signal);
+    const [claimed, filed] = await listFindingGroups(f.db, "ws");
+    await write(
+      f.db,
+      (q) => q.orm.update(q.t.findingGroupRun).set({ fingerprint: "id:legacy" }),
+      (q) =>
+        q.orm
+          .update(q.t.findingGroup)
+          .set({
+            title: "Restricted title",
+            summary: "Restricted summary",
+            scope: "Restricted path",
+            suggestedIssue: "PAS-20",
+          }),
+      (q) =>
+        q.orm
+          .update(q.t.findingGroup)
+          .set({ action: "add" })
+          .where(eq(q.t.findingGroup.id, claimed!.id)),
+      (q) =>
+        q.orm
+          .update(q.t.findingGroup)
+          .set({ status: "filed", filedIssue: "PAS-21" })
+          .where(eq(q.t.findingGroup.id, filed!.id)),
+    );
+    const response = await handleFindingGroupsRequest(
+      new Request("http://localhost/api/finding-groups"),
+      {
+        store: f.db,
+        principal: { workspaceId: "ws", userId: "ada" },
+        sessionIds: f.sessions,
+      },
+    );
+    const data = await response!.json();
+    expect(JSON.stringify(data)).not.toContain("Restricted");
+    expect(data).toMatchObject({
+      groups: [
+        { id: claimed!.id, action: "file", suggestedIssue: null },
+        { id: filed!.id, filedIssue: "PAS-21" },
+      ],
+    });
+    expect((await post(f, { action: "file", id: claimed!.id }, f.sessions)).status).toBe(200);
+  } finally {
+    await f.close();
+  }
+});
+
 test("grouping refreshes earlier suggestions once and refreshes when access sources change", async () => {
   const f = await seed();
   try {
