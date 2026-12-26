@@ -122,6 +122,8 @@ async function setup() {
   return {
     send,
     add,
+    providers,
+    store,
     auth,
     refreshed,
     said: () => answers.join() + logged.join(),
@@ -254,5 +256,92 @@ test("a plugin sign-in that hangs or answers with the wrong shape ends as unreac
     const [method] = provider.signIns;
     if (method?.kind !== "token") throw new Error("Expected a token sign-in");
     expect(method.check("sample")).rejects.toThrow("Sample agent could not be reached");
+  }
+});
+
+test("only an owner's stored token method can report expiry while its plugin is installed", async () => {
+  const s = await setup();
+  try {
+    const agent = "token-agent";
+    const id = await s.add(agent);
+    expect((await s.send("PUT", `/${id}/token`, { token: "sample" })).status).toBe(200);
+    const before = await s.saved(id);
+    const provider = s.providers.get(agent)!;
+    const method = provider.signIns[0]!;
+    if (method.kind !== "token") throw new Error("Expected token method");
+    const calls: string[] = [];
+    method.tokenHealth = ({ files }, now) => {
+      calls.push(files[0]!.path);
+      return { health: "expiring", expiresAt: now - 1 };
+    };
+    const replacement = {
+      ...method,
+      id: "new",
+      tokenHealth: () => {
+        calls.push("wrong method");
+        return null;
+      },
+    };
+    s.providers.set(agent, {
+      ...provider,
+      defaultSignIn: { subscription: "new" },
+      signIns: [replacement, method],
+    });
+    const list = async (user = ada) => (await s.send("GET", "", undefined, user)).body.accounts;
+    expect(await list({ ...ada, userId: "bea", role: "admin" })).toEqual([]);
+    expect(await list()).toMatchObject([
+      { id, health: "expiring", credential: { expiresAt: START - 1 } },
+    ]);
+    expect((await s.send("PUT", `/${id}/enabled`, { enabled: false })).status).toBe(200);
+    expect(await list()).toMatchObject([
+      { id, enabled: false, credential: { refreshedAt: START } },
+    ]);
+    expect((await s.send("PUT", `/${id}/enabled`, { enabled: true })).status).toBe(200);
+    s.turn(false);
+    const missing = [
+      { id, credential: { refreshedAt: START }, usage: { unavailable: "Agent not installed" } },
+    ];
+    expect(await list()).toMatchObject(missing);
+    s.turn(true);
+    s.providers.set(agent, { ...provider, signIns: [replacement] });
+    expect(await list()).toMatchObject(missing);
+    s.providers.set(agent, createFakeAgentProvider("wrong-agent"));
+    expect(await list()).toMatchObject(missing);
+    expect(calls).toEqual(["sample.json"]);
+    s.providers.set(agent, provider);
+    method.tokenHealth = () => {
+      throw new Error("secret-error");
+    };
+    expect(await list()).toMatchObject([{ id, credential: { refreshedAt: START } }]);
+    expect(s.said()).not.toContain("secret-error");
+    expect(await s.saved(id)).toEqual(before);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a changed plugin default cannot renew an ambiguous older subscription", async () => {
+  const s = await setup();
+  try {
+    const id = await s.add();
+    await s.signIn(id);
+    await s.store.run((q) => q.exec(q.orm.update(q.t.agentAccount).set({ signInMethod: null })));
+    const provider = s.providers.get("sample-agent")!;
+    const replacement = { ...provider.signIns[0]!, id: "new" };
+    s.providers.set("sample-agent", {
+      ...provider,
+      defaultSignIn: { ...provider.defaultSignIn, subscription: "new" },
+      signIns: [...provider.signIns, replacement],
+    });
+    s.advance(HOUR);
+    await s.auth.tick();
+    expect(s.refreshed).toHaveLength(0);
+    expect((await s.saved(id))?.version).toBe(1);
+    expect((await s.state(id)).state).toBe("signed-in");
+    s.providers.set("sample-agent", provider);
+    await s.auth.tick();
+    expect(s.refreshed).toHaveLength(1);
+  } finally {
+    await s.close();
   }
 });
