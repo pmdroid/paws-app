@@ -4,8 +4,17 @@ import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
 import { pluginPackageSteps, putWorkspaceUser, type Db } from "../src/db";
-import { createPluginPackages, handlePluginPackages } from "../src/plugin-packages";
-import { BUNDLED_PLUGINS, SHIPPED_PLUGIN_IDS } from "../src/plugins";
+import {
+  createPluginPackages,
+  handlePluginPackages,
+  movedPluginChecks,
+} from "../src/plugin-packages";
+import {
+  BUNDLED_PLUGINS,
+  MOVED_PLUGINS,
+  SHIPPED_PLUGIN_IDS,
+  type MovedPlugin,
+} from "../src/plugins";
 import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -59,7 +68,9 @@ function packageFiles(
   ];
 }
 
-async function fixture() {
+async function fixture(
+  moved: Pick<Parameters<typeof createPluginPackages>[0], "moved" | "bundled" | "savedVmKeys"> = {},
+) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const { workspace, userId } = await workspaceWithRunners(db);
@@ -72,6 +83,7 @@ async function fixture() {
     baseUrl: "https://registry.test",
     now: () => NOW,
     timeoutMs: 5_000,
+    ...moved,
     fetch: async (url, init) => {
       expect(init.redirect).toBe("error");
       downloads.push(url);
@@ -284,7 +296,7 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
   );
   const list = async (userId?: string) =>
     (await call("GET", undefined, userId ? { userId } : {})).json();
-  expect(await list(member)).toMatchObject({ canInstall: false, plugins: [] });
+  expect(await list(member)).toMatchObject({ canInstall: false, plugins: [], moved: [] });
   expect(await list()).toMatchObject({ canInstall: true });
   expect((await call("POST", wanted, { userId: member })).status).toBe(403);
   await expect(packages.install({ ...actor, userId: member }, wanted)).rejects.toThrow(
@@ -322,6 +334,98 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
 
 test("every plugin listed as included is one that no package can replace", () => {
   for (const { kind, id } of BUNDLED_PLUGINS) expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
+});
+
+test("a moved plugin keeps its reserved ID, and only one that Paws still ships may lack a release", () => {
+  for (const { kind, id, release } of MOVED_PLUGINS) {
+    expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
+    if (!BUNDLED_PLUGINS.some((entry) => entry.kind === kind && entry.id === id))
+      expect(release).not.toBeNull();
+  }
+});
+
+const movedTracker = (release: MovedPlugin["release"]): MovedPlugin => ({
+  kind: "issue-provider",
+  id: "acme-tracker",
+  label: "Acme",
+  package: NAME,
+  release,
+});
+const connect = (db: Db, workspace: string) =>
+  seed(db, (q) =>
+    q.orm.insert(q.t.issueSourceInstall).values({
+      id: "install",
+      workspaceId: workspace,
+      source: "acme-tracker",
+      instance: "acme",
+      state: "connected",
+      accountId: "acme",
+      createdAt: NOW,
+      updatedAt: NOW,
+    }),
+  );
+const integrity = `sha512-${sha("sha512", archive(packageFiles()), "base64")}`;
+
+test("a moved plugin is offered only while it is used and its package isn't installed", async () => {
+  const release = { version: "1.0.0", integrity };
+  for (const ships of [true, false]) {
+    const { db, actor, packages, publish } = await fixture({
+      moved: [movedTracker(release)],
+      bundled: ships ? [{ kind: "issue-provider", id: "acme-tracker" }] : [],
+    });
+    publish(packageFiles());
+    expect(await packages.movedInUse()).toEqual([]);
+    await connect(db, actor.workspaceId);
+    const offered = await packages.movedInUse();
+    expect(offered).toEqual([
+      {
+        kind: "issue-provider",
+        id: "acme-tracker",
+        label: "Acme",
+        package: NAME,
+        version: "1.0.0",
+        bundled: ships,
+      },
+    ]);
+    expect(movedPluginChecks(offered).map(({ ok }) => ok)).toEqual(ships ? [] : [false]);
+    await packages.install(actor, wanted);
+    expect(await packages.movedInUse()).toEqual([]);
+    const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
+    expect(kept.map(({ state }) => state)).toEqual(["connected"]);
+  }
+});
+
+test("a moved plugin without a release is named only once Paws no longer ships it", async () => {
+  for (const ships of [true, false]) {
+    const { db, actor, packages } = await fixture({
+      moved: [movedTracker(null)],
+      bundled: ships ? [{ kind: "issue-provider", id: "acme-tracker" }] : [],
+    });
+    await connect(db, actor.workspaceId);
+    expect((await packages.movedInUse()).map(({ version }) => version)).toEqual(
+      ships ? [] : [null],
+    );
+  }
+});
+
+test("a saved key counts as use of a VM provider", async () => {
+  const keys: string[] = [];
+  const { packages } = await fixture({
+    moved: [{ ...movedTracker({ version: "1.0.0", integrity }), kind: "vm-provider", id: "acme" }],
+    savedVmKeys: () => keys,
+  });
+  expect(await packages.movedInUse()).toEqual([]);
+  keys.push("acme");
+  expect((await packages.movedInUse()).map(({ id }) => id)).toEqual(["acme"]);
+});
+
+test("a moved plugin whose checksum on npm changed is refused", async () => {
+  const { db, actor, packages, publish } = await fixture({
+    moved: [movedTracker({ version: "1.0.0", integrity: "sha512-other" })],
+  });
+  publish(packageFiles());
+  await expect(packages.install(actor, wanted)).rejects.toThrow("differs from the one");
+  expect(await stored(db)).toBeNull();
 });
 
 test("only Jira's own package replaces the bundled copy, and it can be removed while connected", async () => {
