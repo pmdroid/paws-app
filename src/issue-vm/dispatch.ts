@@ -60,6 +60,7 @@ import {
   type IssueVmDriver,
   type IssueVmPhaseObserver,
 } from "./lifecycle";
+import { issueVmAgentSteps } from "./agent-ready";
 import { createHostIssueVmDriver } from "./host";
 import { createCloudIssueVmDrivers, type CloudIssueVmDriverOptions } from "./cloud";
 import { createIssueVmDeleter, issueVmIdleCutoffSteps } from "./delete";
@@ -336,6 +337,12 @@ function* testSizedSteps(
   return limitTestGrowth(base, desired, sizes);
 }
 
+function* creatingWaitSteps(q: Q, vm: IssueVm) {
+  const agent = vm.runnerId === null ? null : yield* issueVmAgentSteps(q, vm);
+  if (!agent || agent.ready) return "Waiting for its issue VM to be created";
+  return `Waiting for its issue VM: ${agent.line}`;
+}
+
 export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps<IssueVmPlacement> {
   let latest = yield* latestItemIssueVmSteps(q, given.itemId);
   if (given.create !== false && !hasLiveIssueVm(latest)) {
@@ -454,7 +461,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       return {
         wait:
           latest.state === "creating"
-            ? "Waiting for its issue VM to be created"
+            ? yield* creatingWaitSteps(q, latest)
             : "Waiting for its issue VM to wake",
       };
     }
@@ -485,7 +492,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     return {
       wait:
         vm.state === "creating"
-          ? "Waiting for its issue VM to be created"
+          ? yield* creatingWaitSteps(q, vm)
           : vm.state === "deleting"
             ? "Waiting for its old issue VM to be deleted"
             : "Waiting for its issue VM to wake",

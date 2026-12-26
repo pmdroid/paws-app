@@ -302,6 +302,17 @@ export function* runnerAgentCurrentVersionSteps(
   return targetId && row?.targetId !== targetId ? null : (row?.version ?? null);
 }
 
+export function* runnerAgentReportSteps(q: Q, runnerId: string, agent: string, targetId: string) {
+  const { runnerAgent: a } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ status: a.status, version: a.version, error: a.error })
+      .from(a)
+      .where(and(eq(a.runnerId, runnerId), eq(a.agent, agent), eq(a.targetId, targetId))),
+  );
+  return rows.find((row) => row.status === "current") ?? rows[0] ?? null;
+}
+
 /* Why: The version of the copy that ships with the runner, also when a package of the same agent is installed. */
 export function* runnerAgentBuiltinVersionSteps(q: Q, runnerId: string, agent: string) {
   const { runnerAgent } = q.t;
