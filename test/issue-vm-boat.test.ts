@@ -9,6 +9,7 @@ import {
 } from "../src/issue-vm";
 import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
+  ISSUE_SWAP_COMMAND,
   createFakeBoat,
   createFakeBootstrap,
   ProvisioningError,
@@ -303,6 +304,9 @@ describe("boat issue VMs", () => {
     await vms.wake("pas-1-vm");
     expect(checks).toEqual(["pas-1-vm", "pas-1-vm"]);
     expect(mounts()).toBe(before + 1);
+    expect(boat.calls.filter((c) => c.operation === "execVm").at(-1)).toMatchObject({
+      command: ISSUE_SWAP_COMMAND,
+    });
     boat.execVm = async () => ({ exitCode: 1, stderr: "mount refused", stdout: "" });
     expect(await rejection(vms.wake("pas-1-vm"))).toMatchObject({
       code: "failed",

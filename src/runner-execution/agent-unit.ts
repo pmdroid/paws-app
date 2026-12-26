@@ -91,7 +91,7 @@ export function agentUnitFailure(executionId: string, verb: "start" | "stop", ou
   );
 }
 
-function agentEnvPath(root: string, executionId: string): string {
+export function agentEnvPath(root: string, executionId: string): string {
   return join(root, `${ExecutionIdSchema.parse(executionId)}.env`);
 }
 

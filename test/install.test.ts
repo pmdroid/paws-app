@@ -190,6 +190,20 @@ test("installer installs latest through apt with the mirror keyring and source",
   );
 });
 
+test("installer replaces the source a .deb added for the same repository and keeps another one", async () => {
+  await withRelease({}, "/tag/v1.2.3", async (origin, directory, aptLog, installed) => {
+    const packaged = join(directory, "sources/paws.sources");
+    mkdirSync(join(directory, "sources"));
+    const env = envFor(origin, directory, aptLog, installed);
+    writeFileSync(packaged, `Types: deb\nURIs: ${origin.replace(/\/$/, "")}\nSuites: stable\n`);
+    expect((await install(["--runner"], env)).code).toBe(0);
+    expect(existsSync(packaged)).toBe(false);
+    writeFileSync(packaged, "Types: deb\nURIs: https://mirror.example/apt\nSuites: stable\n");
+    expect((await install(["--runner"], env)).code).toBe(0);
+    expect(existsSync(packaged)).toBe(true);
+  });
+});
+
 test("installer selects the requested version and architecture", async () => {
   const name = "paws-runner_2.0.0_arm64.deb";
   const body = "arm64-package";

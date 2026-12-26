@@ -264,6 +264,7 @@ test("read-only setup pre-pass and overlap holds do not eagerly create issue VMs
           workspaceId: workspace.id,
           memberUserId: userId,
           itemId,
+          repository: { kind: "none" },
           providers: ["boat"],
           now: NOW,
           ...(opts?.create === undefined ? {} : { create: opts.create }),

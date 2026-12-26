@@ -66,8 +66,17 @@ export function publicTlsProxy(source: EnvSource): boolean {
 export const PROXY_RUNNER_TLS_REQUIRED =
   "PAWS_PUBLIC_TLS=proxy needs PAWS_RUNNER_URL, PAWS_RUNNER_TLS_KEY_PATH and PAWS_RUNNER_TLS_CERT_PATH for runner control";
 
+const ENROLLMENT_TLS_REQUIRED =
+  "PAWS_RUNNER_ENROLLMENT_HOST needs PAWS_RUNNER_TLS_KEY_PATH and PAWS_RUNNER_TLS_CERT_PATH when the dashboard has no certificate";
+
+const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
+
 export function loadRunnerTls(
-  control: { url: string | null; tls: { keyPath: string; certPath: string } | null },
+  control: {
+    url: string | null;
+    tls: { keyPath: string; certPath: string } | null;
+    enrollment?: { url: string } | null;
+  },
   publicTls: PublicTls | undefined,
   proxy: boolean,
 ): PublicTls {
@@ -76,12 +85,40 @@ export function loadRunnerTls(
   const tls = control.tls
     ? readTlsPair(control.tls.keyPath, control.tls.certPath, "PAWS_RUNNER_TLS", "Runner")
     : publicTls;
-  if (tls === undefined) throw new Error(PROXY_RUNNER_TLS_REQUIRED);
-  if (control.url !== null && !certificateCovers(tls.cert, control.url))
-    throw new Error(
-      `Runner HTTPS certificate does not cover ${new URL(control.url).hostname} from PAWS_RUNNER_URL.`,
-    );
+  if (tls === undefined)
+    throw new Error(control.enrollment ? ENROLLMENT_TLS_REQUIRED : PROXY_RUNNER_TLS_REQUIRED);
+  for (const [variable, url] of [
+    ["PAWS_RUNNER_URL", control.url],
+    ["PAWS_RUNNER_ENROLLMENT_URL", control.enrollment?.url ?? null],
+  ] as const)
+    if (url !== null && !certificateCovers(tls.cert, url))
+      throw new Error(
+        `Runner HTTPS certificate does not cover ${new URL(url).hostname} from ${variable}.`,
+      );
   return tls;
+}
+
+/* Why: Runners get this CA in place of their system roots, so a CA that did not sign the certificate they meet would lock out every VM. */
+export function loadRunnerCa(caPath: string | null, tls: PublicTls | undefined): string | null {
+  if (caPath === null) return null;
+  if (!isAbsolute(caPath)) throw new Error("PAWS_RUNNER_CA_PATH must be an absolute path");
+  let ca: X509Certificate;
+  try {
+    ca = new X509Certificate(readFileSync(caPath, "utf8"));
+  } catch (error) {
+    throw new Error("PAWS_RUNNER_CA_PATH must be a readable PEM certificate", { cause: error });
+  }
+  const served = tls?.cert.match(PEM_CERTIFICATE)?.map((pem) => new X509Certificate(pem));
+  if (
+    served &&
+    !served.some(
+      (certificate) =>
+        certificate.fingerprint256 === ca.fingerprint256 ||
+        (certificate.checkIssued(ca) && certificate.verify(ca.publicKey)),
+    )
+  )
+    throw new Error("Runner HTTPS certificate is not signed by the CA from PAWS_RUNNER_CA_PATH.");
+  return ca.toString();
 }
 
 export function certificateCovers(cert: string, origin: string): boolean {
