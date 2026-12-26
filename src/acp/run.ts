@@ -775,7 +775,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       result.errorMessage = error instanceof Error ? error.message : String(error);
     }
   }
-  return redaction.record(result);
+  return { ...redaction.record(result, true), role: result.role, stopReason: result.stopReason };
 }
 
 function endTurnAtPromptResponse(
@@ -784,10 +784,13 @@ function endTurnAtPromptResponse(
   redaction: AccountRedaction,
 ): Stream {
   // Security: The SDK logs invalid notifications and unknown response IDs before invoking our listeners.
+  const pending = new Set<unknown>();
   const safeMessage = (message: AnyMessage) => {
     if (!message || typeof message !== "object") return message;
-    if ("method" in message && "id" in message) return message;
-    return redaction.record(message);
+    if (!("id" in message)) return redaction.record(message);
+    if ("method" in message || pending.delete(message.id) || typeof message.id !== "string")
+      return message;
+    return { ...message, id: redaction.text(message.id) };
   };
   const prompts = new Map<unknown, string | undefined>();
   let ended = false;
@@ -796,6 +799,7 @@ function endTurnAtPromptResponse(
   return {
     writable: new WritableStream<AnyMessage>({
       write(message) {
+        if ("id" in message && "method" in message) pending.add(message.id);
         if (
           "id" in message &&
           "method" in message &&

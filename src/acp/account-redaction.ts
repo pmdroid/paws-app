@@ -20,12 +20,13 @@ export class AccountRedaction {
     return input;
   }
 
-  record<T>(input: T): T {
+  record<T>(input: T, typed = false): T {
     if (!this.active) return input;
     return JSON.parse(
       JSON.stringify(input, (_, value: unknown) => {
         if (typeof value === "string") return this.text(value);
         if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+        if (typed && value === input) return value;
         // Security: A tool may use an account value as a property name in its output.
         if (Object.keys(value).every((key) => this.text(key) === key)) return value;
         return Object.fromEntries(

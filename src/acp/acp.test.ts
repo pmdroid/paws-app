@@ -3020,6 +3020,7 @@ test("tool property names and malformed notifications cannot repeat a launch key
   );
   const files = await writeScript(root, {
     steps: [
+      { type: "fs_read", path: join(worktree, key) },
       { type: "update", update: { sessionUpdate: "malformed", detail: key } },
       {
         type: "update",
@@ -3035,6 +3036,7 @@ test("tool property names and malformed notifications cannot repeat a launch key
   });
   const events: AcpEvent[] = [];
   const diagnostics: string[] = [];
+  const restore = setJournalSink((line) => diagnostics.push(line));
   const logger = spyOn(console, "error").mockImplementation((...args) => {
     diagnostics.push(JSON.stringify(args));
   });
@@ -3059,6 +3061,33 @@ test("tool property names and malformed notifications cannot repeat a launch key
       false,
     );
   } finally {
+    restore();
     logger.mockRestore();
   }
+});
+
+test("a key matching a protocol field preserves the ACP response envelope", async () => {
+  const { home, root, pawsRoot, worktree } = await layoutRepo();
+  await writeFile(
+    join(pawsRoot, "api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "claude", key: "error" }),
+  );
+  const files = await writeScript(root, {
+    steps: [{ type: "turn_error", message: "provider refused", data: {} }],
+  });
+  const result = await runAgent({
+    role: "implementer",
+    profile: { agent: "claude", model: null },
+    itemId: "ENG-1",
+    runId: "field-name",
+    prompt: "reply",
+    worktreePath: worktree,
+    pawsRoot,
+    checkpoint: false,
+    env: { HOME: home, PATH: process.env.PATH },
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+  });
+  expect(result.stopReason).toBe("error");
+  expect(result.errorMessage).toContain("provider refused");
 });
