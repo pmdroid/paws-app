@@ -22,6 +22,7 @@ export function* providerAccountSteps(
   q: Q,
   command: Extract<RunnerCommand, { type: "run" }>,
   recordAt?: number,
+  delivered = false,
 ) {
   const { runnerId, workspaceId, provider, account, itemId } = command;
   if (!provider || !account) throw new Error("Missing provider binding.");
@@ -70,6 +71,7 @@ export function* providerAccountSteps(
   if (
     !capability.success ||
     (provider.program &&
+      !delivered &&
       (yield* runnerAccountUnsupportedSteps(q, runnerId, account.bindingId, agent))) ||
     (!(
       provider.program && !capability.data.bindings.some((b) => b.bindingId === account.bindingId)

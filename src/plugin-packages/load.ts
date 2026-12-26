@@ -97,9 +97,15 @@ export async function startPlugin(
   }
   if (definition.kind === "exporter") {
     const costs = members.costs as Record<string, unknown> | undefined;
-    if (typeof costs?.export !== "function") missing.push("costs.export");
+    const monitoring = members.monitoring as Record<string, unknown> | undefined;
+    if (!costs && !monitoring) missing.push("costs or monitoring");
+    if (costs && typeof costs.export !== "function") missing.push("costs.export");
     // Security: The extension becomes part of the storage key.
-    if (!/^[a-z0-9]{1,20}$/.test(String(costs?.extension ?? ""))) missing.push("costs.extension");
+    if (costs && !/^[a-z0-9]{1,20}$/.test(String(costs.extension ?? "")))
+      missing.push("costs.extension");
+    for (const method of ["open", "check"])
+      if (monitoring && typeof monitoring[method] !== "function")
+        missing.push("monitoring." + method);
   }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);

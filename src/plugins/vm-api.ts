@@ -17,8 +17,12 @@ export interface VmSnapshots {
 
 export interface VmProviderPlugin {
   snapshots?: VmSnapshots;
+  // Invariant: Only first-boot plugins may set this. Read before a create, its paid request and its power-on. False stops new VMs, never the cleanup of existing ones.
+  canPlace?(): boolean;
   billing?: {
     readonly installationId: string;
+    // Why: Hetzner's allocations predate this interface. Their records name the server type and location, and open only after the plugin's own checks, right before the paid request.
+    readonly allocation?: Readonly<{ serverType: string; location: string }>;
     // Invariant: Server first, followed by up to two other charges. Null means ownership is uncertain.
     listOwned(name: string): Promise<readonly string[] | "not_allocated" | null>;
     // Invariant: Return the original IDs only after verifying every resource is gone, including on a retry.

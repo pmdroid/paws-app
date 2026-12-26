@@ -14,12 +14,15 @@ import {
   createTelemetry,
   parseTelemetrySettings,
   telemetryHeader,
-  type ExporterLoaders,
-  type ExporterSet,
   type TelemetrySettings,
 } from "../src/telemetry";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
+import {
+  createOpenTelemetryExporter,
+  type ExporterLoaders,
+  type ExporterSet,
+} from "../src/plugins";
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 10, 27, 10, 0, 0);
@@ -43,7 +46,7 @@ function setup(options: { fail?: boolean } = {}) {
   const telemetry = createTelemetry({
     version: "git:abc",
     instanceId: "paws.example.com",
-    exporters: loaders,
+    exporter: createOpenTelemetryExporter(loaders),
     countFailure: (signal) => failed.push(signal),
   });
   return { memory, telemetry, failed };

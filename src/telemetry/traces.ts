@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { context, trace, type Attributes } from "@opentelemetry/api";
 import {
   itemTraceRowsSteps,
   itemsToTraceSteps,
@@ -8,6 +7,7 @@ import {
   updateSetting,
   type Db,
 } from "../db";
+import type { ItemTrace, TraceSpan } from "../plugins";
 import { TRACES_SINCE_KEY, type TelemetrySettings } from "./settings";
 import type { Telemetry } from "./telemetry";
 
@@ -24,7 +24,6 @@ const STAGE_SPANS: Record<string, string> = {
 
 type Item = { id: string; identifier: string; state: string; createdAt: number; endedAt: number };
 type Rows = ReturnType<typeof itemTraceRowsSteps> extends Generator<unknown, infer R> ? R : never;
-type Child = { name: string; start: number; end: number; attributes: Attributes };
 
 function wanted(settings: TelemetrySettings["traces"], item: Item, hash: string): boolean {
   if (settings.which === "all") return true;
@@ -33,8 +32,8 @@ function wanted(settings: TelemetrySettings["traces"], item: Item, hash: string)
   return item.endedAt - item.createdAt > settings.slowHours * HOUR_MS;
 }
 
-function children(item: Item, rows: Rows, withChecks: boolean): Child[] {
-  const spans: Child[] = [];
+function children(item: Item, rows: Rows, withChecks: boolean): TraceSpan[] {
+  const spans: TraceSpan[] = [];
   const stage = (state: string, start: number, end: number) => {
     const name = STAGE_SPANS[state];
     if (name !== undefined && end > start) spans.push({ name, start, end, attributes: {} });
@@ -77,24 +76,16 @@ function children(item: Item, rows: Rows, withChecks: boolean): Child[] {
   ];
 }
 
-function emit(telemetry: Telemetry, item: Item, traceId: string, spans: Child[]) {
-  const tracer = telemetry.traces;
-  const root = telemetry.startTrace("paws.item", traceId, {
-    startTime: item.createdAt,
-    attributes: {
-      "paws.item.id": item.id,
-      "paws.item.identifier": item.identifier,
-      "paws.item.state": item.state,
-    },
-  });
-  const parent = trace.setSpan(context.active(), root);
-  for (const span of spans)
-    tracer
-      .startSpan(span.name, { startTime: span.start, attributes: span.attributes }, parent)
-      .end(span.end);
-  root.end(item.endedAt);
-  return tracer;
-}
+const rootOf = (item: Item): ItemTrace["root"] => ({
+  name: "paws.item",
+  start: item.createdAt,
+  end: item.endedAt,
+  attributes: {
+    "paws.item.id": item.id,
+    "paws.item.identifier": item.identifier,
+    "paws.item.state": item.state,
+  },
+});
 
 export async function exportItemTraces(
   store: Db,
@@ -112,13 +103,9 @@ export async function exportItemTraces(
     const hash = createHash("sha256").update(item.id).digest("hex");
     if (wanted(settings.traces, item, hash)) {
       const rows = await store.run((q) => itemTraceRowsSteps(q, item.id));
-      const tracer = emit(
-        telemetry,
-        item,
-        hash.slice(0, 32),
-        children(item, rows, settings.traces.detail !== "stages"),
-      );
-      if (!(await telemetry.flush("traces")) || telemetry.traces !== tracer) break;
+      const spans = children(item, rows, settings.traces.detail !== "stages");
+      const trace = { traceId: hash.slice(0, 32), root: rootOf(item), spans };
+      if (!(await telemetry.sendTrace(trace))) break;
       sent += 1;
     }
     await store.run((q) =>

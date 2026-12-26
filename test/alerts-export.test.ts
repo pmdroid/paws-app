@@ -16,12 +16,12 @@ import {
   createTelemetry,
   parseTelemetrySettings,
   saveTelemetrySettings,
-  type ExporterSet,
   type Telemetry,
   type TelemetrySettings,
 } from "../src/telemetry";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { createOpenTelemetryExporter, type ExporterSet } from "../src/plugins";
 
 const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 10, 27, 6, 0, 0);
@@ -61,7 +61,7 @@ async function telemetry(settings: TelemetrySettings | null = on()) {
   const handle = createTelemetry({
     version: "test",
     instanceId: "paws.test",
-    exporters: { "http/protobuf": set, "http/json": set, grpc: set },
+    exporter: createOpenTelemetryExporter({ "http/protobuf": set, "http/json": set, grpc: set }),
     countFailure: () => {},
   });
   closers.push(() => handle.shutdown());
@@ -236,7 +236,8 @@ test("a full item-log queue neither drops nor falsely confirms alert records", a
   const db = await store();
   await runnerErrors(db, "/v1/heartbeat");
   const { handle, sent, failing } = await telemetry();
-  for (let i = 0; i < 3000; i++) handle.logs.emit({ eventName: "paws.item.transition" });
+  for (let i = 0; i < 3000; i++)
+    handle.sendLogs([{ body: "paws.item.transition", attributes: {} }]);
   failing.on = true;
   await exportAlerts(db, handle, NOW);
   failing.on = false;

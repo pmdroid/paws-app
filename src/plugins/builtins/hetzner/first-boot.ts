@@ -70,6 +70,7 @@ export function createHetznerFirstBoot(
 
   return {
     kind: "first-boot",
+    runnerVersion,
     plan: () => ({ image, startPoweredOff: true }),
     render(context: VmFirstBootContext) {
       const { name, generation, enrollment } = context;

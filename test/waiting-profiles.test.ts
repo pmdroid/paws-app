@@ -27,6 +27,8 @@ import { Orchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion, answerSteps } from "../src/questions";
 import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs } from "../src/plugins";
+import type { PluginHost } from "../src/loop/plugin-inputs";
 
 const basis = expect.any(String);
 const profilesAt = expect.any(Number);
@@ -557,4 +559,96 @@ test("a fixed Grok turn asks before launch and carries the replacement into a fr
     ),
   );
   expect(await pendingRestartHandoff(f.db, item.id)).toMatchObject({ recoveryAgent: "claude" });
+});
+
+test("a waiting run goes on with the new version of its updated agent", async () => {
+  const f = await fixture();
+  const { item, run, stored } = await f.seed("running");
+  await withoutForeignKeys(f.db);
+  await seedRows(f.db, (q) =>
+    q.orm.insert(q.t.workStart).values({
+      itemId: item.id,
+      workspaceId: "workspace",
+      idempotencyKey: item.id,
+      mode: "code",
+      proposedBy: "owner",
+      proposedAt: 1000,
+      startedBy: "owner",
+      startedAt: 1000,
+    }),
+  );
+  const { definition } = createFakeAgentProvider();
+  const load = (implementationVersion: string) => ({
+    definition: {
+      ...definition,
+      implementationVersion,
+      configSchema: { type: "object", properties: {} },
+      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    },
+  });
+  const internal = f.orchestrator as unknown as {
+    options: { pluginHost?: PluginHost; remoteExecution?: object };
+    remoteAgentForItem(itemId: string): (options: object) => Promise<void>;
+    checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
+    savePluginInputs(runId: string, saved: object, pluginInputs: []): Promise<void>;
+    heldByPublication(item: WorkItemRecord): Promise<boolean>;
+  };
+  const check = async () => internal.checkRunProfiles((await getWorkItem(f.db, item.id))!, run.id);
+  await f.db.run((q) =>
+    saveRunProfileSteps(
+      q,
+      run.id,
+      {
+        profiles: { ...profiles, implementer: { agent: definition.name, model: "sample" } },
+        pluginInputs: resolvePluginInputs(createPluginRegistry([load("1.0.0")]), {}),
+      },
+      1000,
+    ),
+  );
+  internal.options.pluginHost = { installations: [load("1.0.0")] };
+  expect(await check()).toBe(true);
+  const before = await stored();
+  internal.options.pluginHost = { installations: [load("2.0.0")] };
+  // Why: A turn that a runner still works on after a restart ends on the version it started with.
+  await seedRows(f.db, (q) =>
+    q.orm.insert(q.t.runnerWork).values({
+      runId: run.id,
+      runnerId: "box",
+      workspaceId: "workspace",
+      commandId: "turn",
+      generation: 1,
+      runnerFence: 0,
+      leaseUntil: 1_000_000_000_000_000,
+    }),
+  );
+  expect(await check()).toBe(true);
+  expect(await stored()).toEqual(before);
+  await seedRows(f.db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: 2000 }));
+  // Why: So does a finished turn whose commit Paws is still publishing.
+  const { heldByPublication } = internal;
+  internal.heldByPublication = async () => true;
+  expect(await check()).toBe(true);
+  expect(await stored()).toEqual(before);
+  internal.heldByPublication = heldByPublication;
+  // Why: The agent can be switched while the new settings are read. The switch wins.
+  const switched = { ...before!, profiles };
+  await internal.savePluginInputs(run.id, switched, []);
+  expect(await stored()).toEqual(before);
+  const saved = async (implementationVersion: string) =>
+    expect(await stored()).toMatchObject({
+      profiles: before!.profiles,
+      pluginInputs: [{ implementationVersion }],
+    });
+  // Why: That turn can still fail and start again without a new check of the run.
+  internal.options.remoteExecution = {
+    agentForItem: () => (options: RunAgentOptions) => options.beforeRecovery?.(),
+  };
+  await internal.remoteAgentForItem(item.id)({ role: "implementer" });
+  await saved("2.0.0");
+  internal.options.pluginHost = { installations: [load("3.0.0")] };
+  expect(await check()).toBe(true);
+  await saved("3.0.0");
+  internal.options.pluginHost = { installations: [] };
+  expect(await check()).toBe(false);
+  expect((await getWorkItem(f.db, item.id))?.state).toBe("failed");
 });

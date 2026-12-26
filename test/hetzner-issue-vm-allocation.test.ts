@@ -11,8 +11,7 @@ import {
 import {
   finishIssueVmAllocation,
   recordIssueVmAllocation,
-  reserveHetznerIssueVmAllocation,
-  type HetznerAllocationQuote,
+  reserveIssueVmAllocation,
 } from "../src/issue-vm/vm-allocation";
 import { openHetznerUiSetup, type HetznerSetupDeps } from "../src/issue-vm";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
@@ -66,44 +65,28 @@ async function fixture(workspaceId = "synthetic") {
 const spend = async (db: Db, workspaceId: string, at: number) =>
   (await db.run((q) => issueVmSpendSteps(q, { workspaceId, at }))).spentUsd;
 
-const quote: HetznerAllocationQuote = {
-  currency: "USD",
-  location: "fsn1",
-  serverType: "cx23",
-  serverHourlyUsdMicros: 14_000,
-  primaryIpv4HourlyUsdMicros: 1_000,
-  hourlyCeilingUsdMicros: 15_000,
-  expiresAt: DEC + HOUR,
-};
 const reserve = (
   db: Db,
   vmId: string,
-  overrides: Partial<Parameters<typeof reserveHetznerIssueVmAllocation>[1]> = {},
+  overrides: Partial<Parameters<typeof reserveIssueVmAllocation>[1]> = {},
 ) =>
-  reserveHetznerIssueVmAllocation(db, {
+  reserveIssueVmAllocation(db, {
     vmId,
+    provider: "hetzner",
     generation: 1,
     now: DEC,
     installationId: "canary",
     serverType: "cx23",
     location: "fsn1",
-    quote,
+    rate: 15_000,
     ...overrides,
   });
 
-test("rejects exact profile mismatches, missing IPv4 prices, expiry, and stale claims", async () => {
+test("rejects a missing price and stale claims", async () => {
   const { db, create } = await fixture();
   await create("vm");
-  for (const patch of [
-    { location: "ash" },
-    { primaryIpv4HourlyUsdMicros: 0 },
-    { hourlyCeilingUsdMicros: 14_999 },
-    { expiresAt: DEC },
-  ])
-    expect(await reserve(db, "vm", { quote: { ...quote, ...patch } })).toEqual({
-      ok: false,
-      reason: "invalid_quote",
-    });
+  for (const rate of [0, -1, 0.5, Number.NaN])
+    expect(await reserve(db, "vm", { rate })).toEqual({ ok: false, reason: "invalid_quote" });
   expect(await reserve(db, "vm", { generation: 2 })).toEqual({ ok: false, reason: "stale_claim" });
   expect(await db.run(hasOpenHetznerAllocationSteps)).toBe(false);
 });
@@ -214,7 +197,7 @@ test("lost create remains reserved until authoritative absence proof", async () 
   ).toBe(true);
   expect(await spent(now + HOUR)).toBe(0);
   await create("next", now);
-  expect(await reserve(db, "next", { now, quote: { ...quote, expiresAt: now + HOUR } })).toEqual({
+  expect(await reserve(db, "next", { now })).toEqual({
     ok: true,
   });
 });

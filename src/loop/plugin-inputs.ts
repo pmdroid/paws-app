@@ -49,6 +49,27 @@ export function pluginSettings(
     if (!isWorkspaceAdmin(role) || !enabled())
       throw new PluginConfigError("Plugin settings unavailable");
   }
+  async function updatedInput(old: PluginInputs, installation: PluginInstallation) {
+    const { pluginId, mainCommit, provenanceByKey } = old;
+    const saved = parse(await readSetting(store, await storageKey())).values;
+    // Security: The repository's values were read from its trusted main branch when the run started.
+    const trusted = Object.entries(old.values).filter(
+      ([key]) => provenanceByKey[key] === "trusted-main",
+    );
+    const [next] = resolvePluginInputs(
+      createPluginRegistry([installation]),
+      Object.hasOwn(saved, pluginId) ? { [pluginId]: saved[pluginId] } : {},
+      mainCommit
+        ? {
+            commit: mainCommit,
+            values: { [pluginId]: Object.fromEntries(trusted) },
+            source: "trusted-main",
+          }
+        : undefined,
+    );
+    if (!next) throw new PluginConfigError("Plugin settings unavailable");
+    return next;
+  }
   return {
     async current() {
       return parse(await readSetting(store, await storageKey()));
@@ -121,15 +142,50 @@ export function pluginSettings(
       const frozen = inputs.filter(({ pluginId }) => selected(pluginId));
       return frozen.length ? frozen : undefined;
     },
-    async launch(itemId: string, inputs?: PluginInputs[]) {
-      if (!inputs?.length) return;
+    async launch(
+      itemId: string,
+      inputs?: PluginInputs[],
+      agent?: string | null,
+      // Why: A turn that a runner still works on keeps its version, even when the new one can't use its settings.
+      working = false,
+    ) {
+      if (!inputs?.length) return inputs;
       if (!enabled() && inputs.some(({ pluginId }) => !isAgent(pluginId)))
         throw new PluginConfigError("Plugin system disabled. Start a new attempt.");
-      await checkPluginInputs(
-        registry(),
-        inputs,
-        async (id, slot, kind) => (await host?.granted?.(itemId, id, slot, kind)) ?? false,
+      const id = "agent-provider:" + agent;
+      // Why: Another agent's settings stay saved for a switch back to it, but they can't hold up this run.
+      const own = inputs.filter(
+        ({ pluginId }) => agent === undefined || !isAgent(pluginId) || pluginId === id,
       );
+      const installed = registry();
+      const definition = agent ? installed.resolveInstalled("agent-provider", agent) : undefined;
+      const old = own.find(
+        ({ pluginId, implementationVersion }) =>
+          pluginId === id &&
+          definition &&
+          implementationVersion !== definition.implementationVersion,
+      );
+      const check = (checked: PluginInputs[]) =>
+        checkPluginInputs(
+          installed,
+          checked,
+          async (slotId, slot, kind) =>
+            (await host?.granted?.(itemId, slotId, slot, kind)) ?? false,
+        );
+      await check(own.filter((input) => input !== old));
+      if (!old || !definition || working) return inputs;
+      // Why: A run can outlive an update of its agent. The next turn then starts on the new version.
+      try {
+        const next = await updatedInput(old, { definition });
+        await check([next]);
+        return inputs.map((input) => (input === old ? next : input));
+      } catch (error) {
+        if (!(error instanceof PluginConfigError)) throw error;
+        throw new PluginConfigError(
+          `The new version of the agent "${agent}" can't use its saved settings. Check them, then start a new attempt.`,
+          { cause: error },
+        );
+      }
     },
   };
 }

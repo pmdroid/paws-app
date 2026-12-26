@@ -1,7 +1,7 @@
 import type { LogRecordExporter } from "@opentelemetry/sdk-logs";
 import { AggregationTemporality, type PushMetricExporter } from "@opentelemetry/sdk-metrics";
 import type { SpanExporter } from "@opentelemetry/sdk-trace";
-import type { TelemetryProtocol } from "./settings";
+import type { MonitoringConnection } from "../../api";
 
 export type ExporterConfig = {
   url: string;
@@ -16,7 +16,7 @@ export type ExporterSet = {
   traces(config: ExporterConfig): SpanExporter;
 };
 
-export type ExporterLoaders = Record<TelemetryProtocol, () => Promise<ExporterSet>>;
+export type ExporterLoaders = Record<MonitoringConnection["protocol"], () => Promise<ExporterSet>>;
 
 const temporality = (config: ExporterConfig) =>
   config.temporality === "delta" ? AggregationTemporality.DELTA : AggregationTemporality.CUMULATIVE;
