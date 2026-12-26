@@ -163,9 +163,9 @@ export function installedVmDriver(
           if (!prepared) throw error;
           const missing = isProvisioningError(error) && error.code === "missing";
           if (
-            !missing &&
-            (!(error instanceof Error && "status" in error && error.status === 404) ||
-              (await plugin.snapshots?.snapshotState(prepared)) !== "missing")
+            (!missing && !(error instanceof Error && "status" in error && error.status === 404)) ||
+            (await plugin.snapshots?.snapshotState(prepared)) !== "missing" ||
+            (await adapter.status(name)) !== "missing"
           )
             throw error;
           await options.prepared?.reject(prepared, "missing");

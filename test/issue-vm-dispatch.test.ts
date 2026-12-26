@@ -1718,19 +1718,23 @@ test.each(["source", "trial"])(
   },
 );
 
-test("a missing image probe cannot allocate a base VM after the deadline", async () => {
-  const w = await snapshotProvider();
-  await w.run();
-  let requests = 0;
-  w.provider.adapter.create = async () => {
-    requests++;
-    throw Object.assign(new Error("gone"), { status: 404 });
-  };
-  w.provider.snapshots!.snapshotState = async () => {
-    w.advance(24 * 3600_000);
-    return "missing";
-  };
-  await w.create(false);
-  expect(requests).toBe(1);
-  expect(await w.job.prepared.find()).toBeNull();
-});
+test.each(["deadline", "live image", "live VM"])(
+  "no duplicate allocation after a missing reply with %s",
+  async (reason) => {
+    const w = await snapshotProvider();
+    await w.run();
+    let requests = 0;
+    w.provider.adapter.create = async () => {
+      requests++;
+      throw new ProvisioningError("getVm", "missing", "fixture");
+    };
+    w.provider.snapshots!.snapshotState = async () => {
+      if (reason === "deadline") w.advance(24 * 3600_000);
+      return reason === "live image" ? "ready" : "missing";
+    };
+    if (reason === "live VM") w.provider.adapter.status = async () => "running";
+    await w.create(false);
+    expect(requests).toBe(1);
+    expect(!!(await w.job.prepared.find())).toBe(reason !== "deadline");
+  },
+);
