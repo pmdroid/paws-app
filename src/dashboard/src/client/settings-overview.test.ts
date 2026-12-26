@@ -2,6 +2,7 @@ import { createRequiredAccounts } from "./required-accounts";
 import { settingsRedirect } from "./settings-pages";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { bundledAgents } from "../../../../test/installed-agents-fixture";
 import { unmountReactRoots } from "./react-roots";
 import { createSettingsOverview, renderOverview } from "./settings-overview";
 import { setSettingsAdmin, workspacePages } from "./settings-pages";
@@ -181,8 +182,12 @@ test("required accounts are admin-only and the empty page explains the default",
   page.mount(root, ENGINE);
   expect(requests).toEqual([]);
   setSettingsAdmin(true);
-  globalThis.fetch = (async (_url: string | URL) =>
-    Response.json({ requirements: {}, suggested: ["claude"], members: [] })) as typeof fetch;
+  globalThis.fetch = (async (url: URL) =>
+    Response.json(
+      url.pathname === "/api/agents"
+        ? { admin: true, agents: bundledAgents }
+        : { requirements: {}, suggested: ["claude"], members: [] },
+    )) as unknown as typeof fetch;
   page.mount(root, ENGINE);
   await until(() => !!root.querySelector("form"));
   expect(root.textContent).toContain("Requirements are off.");
@@ -200,7 +205,9 @@ test("readiness pages show all states, preserve failed edits and save a retry", 
   }));
   let fail = true;
   const bodies: unknown[] = [];
-  globalThis.fetch = (async (_url: unknown, init: RequestInit) => {
+  globalThis.fetch = (async (url: URL, init: RequestInit) => {
+    if (url.pathname === "/api/agents")
+      return Response.json({ admin: true, agents: bundledAgents });
     const data = init.body ? JSON.parse(String(init.body)) : null;
     if (data) {
       bodies.push([new Headers(init.headers).get("x-paws-csrf"), data]);
