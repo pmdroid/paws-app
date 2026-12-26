@@ -3,6 +3,7 @@ import { AGENT_PACKAGES } from "../agent-catalog";
 import type { ApprovedAgentPackage } from "../db";
 import {
   createPluginRegistry,
+  pluginSettingsOf,
   type createAgentProviderRegistry,
   validatePluginInput,
   type PluginInputs,
@@ -51,8 +52,8 @@ function programId(target: RunnerPluginAgentTarget) {
 
 export function providerProgramPin(provider: AgentProvider) {
   // Invariant: Provider launches require one frozen configuration and cannot accept secret slots.
-  const { name, configuration } = provider.definition;
-  if (!legacyAgent(name) && (!configuration || configuration.secretSlots?.length))
+  const settings = pluginSettingsOf(provider.definition);
+  if (!legacyAgent(provider.definition.name) && (!settings || settings.secrets?.length))
     return { program: null };
   if (!provider.program) return {};
   const result = RunnerPluginAgentTargetSchema.safeParse(provider.program);
@@ -160,7 +161,7 @@ export function resolveProviderLaunch(
     saved?.profiles?.implementer?.agent !== providerId ||
     inputs?.length !== 1 ||
     !settings ||
-    provider.definition.configuration?.secretSlots?.length
+    pluginSettingsOf(provider.definition)?.secrets?.length
   )
     throw new Error("Provider or saved settings unavailable.");
   // Invariant: A turn that a runner already has keeps the version it started with after an update.

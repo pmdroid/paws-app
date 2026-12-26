@@ -9,16 +9,28 @@ import {
   exeDevCatalogue,
   boatCatalogue,
   hetznerCatalogue,
+  vmKeyOf,
 } from "../plugins";
 import { pawsPaths } from "./paths";
 
 export function vmProviders() {
   return [
-    { id: exeDevVmDefinition.name, ...exeDevVmDefinition.vm, catalogue: exeDevCatalogue },
-    { id: boatVmDefinition.name, ...boatVmDefinition.vm, catalogue: boatCatalogue },
+    {
+      id: exeDevVmDefinition.name,
+      ...exeDevVmDefinition.vm,
+      key: vmKeyOf(exeDevVmDefinition),
+      catalogue: exeDevCatalogue,
+    },
+    {
+      id: boatVmDefinition.name,
+      ...boatVmDefinition.vm,
+      key: vmKeyOf(boatVmDefinition),
+      catalogue: boatCatalogue,
+    },
     {
       id: hetznerVmDefinition.name,
       ...hetznerVmDefinition.vm,
+      key: vmKeyOf(hetznerVmDefinition),
       catalogue: hetznerCatalogue(),
       allocationLedger: true,
     },
@@ -30,7 +42,7 @@ export function vmProviderInfo(id: string) {
 }
 
 export function vmProviderTokenPath(home: string, id: string) {
-  const key = vmProviderInfo(id)?.secret.name;
+  const key = vmProviderInfo(id)?.id;
   if (!key) {
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(id) || ["constructor", "host", "tailscale"].includes(id))
       throw new Error("Invalid VM provider name.");

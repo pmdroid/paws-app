@@ -258,12 +258,14 @@ import {
   setGauge,
 } from "./metrics";
 import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
-import type {
-  AgentProvider,
-  CodeHostPlugin,
-  IssueProviderInstance,
-  IssueSource,
-  PluginInstallation,
+import {
+  runSettingsOf,
+  vmPluginKey,
+  type AgentProvider,
+  type CodeHostPlugin,
+  type IssueProviderInstance,
+  type IssueSource,
+  type PluginInstallation,
 } from "./plugins";
 import {
   costExporter,
@@ -271,6 +273,7 @@ import {
   createPluginPackages,
   handlePluginPackages,
   installedPluginChecks,
+  journalOldPluginSettings,
   keepBundledAgents,
   movedPluginChecks,
   pluginSetup,
@@ -868,7 +871,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     vmHost,
     github: githubSignIn && options?.codeHosts?.length !== 0,
   })
-    .then((started) => startSetupVms(started, vmHost))
+    .then((started) => {
+      journalOldPluginSettings(started);
+      return startSetupVms(started, vmHost);
+    })
     .catch(async (error: unknown) => {
       await database.close().catch(() => undefined);
       throw error;
@@ -2436,12 +2442,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ]) {
           if (kind !== "vm-provider") continue;
           const builtin = vmPlugins.resolveInstalled(kind, id);
-          const vm = (builtin ?? extra?.resolveInstalled(kind, id))?.vm;
+          const definition = builtin ?? extra?.resolveInstalled(kind, id);
+          const vm = definition?.vm;
           const plugin = installedVms.find((p) => p.definition.name === id);
-          const secret = vm?.secret ?? plugin?.secret;
-          if (!secret) continue;
+          const key = definition && vmPluginKey({ definition, secret: plugin?.secret });
+          if (!key) continue;
           const label = vm?.label ?? id;
-          const own = setupVms.find(({ definition }) => definition.name === id);
+          const own = setupVms.find((entry) => entry.definition.name === id);
           if (own) {
             const { setup } = own;
             entries.push({
@@ -2470,8 +2477,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             note,
             credential: {
               key: vmProviderKeyName(id),
-              label: secret.label,
-              help: vm?.secret.help ?? "Connect this VM provider.",
+              label: key.label,
+              help: key.help ?? "Connect this VM provider.",
             },
             configuration: vm?.settings
               ? vmProviderSettings(store, paths.home, id, vm.settings, DEFAULT_MONTHLY_LIMIT_USD)
@@ -2904,8 +2911,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           vmPlugins.experimental || agentPlugins
             ? {
                 agentsOnly: vmPlugins.experimental === null,
-                installations: vmPlugins.installations.filter(
-                  ({ definition }) => definition.configuration,
+                installations: vmPlugins.installations.filter(({ definition }) =>
+                  runSettingsOf(definition),
                 ),
                 granted: options?.pluginGrant,
               }

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   createPluginRegistry,
   runVmProviderContract,
+  vmPluginKey,
   type VmProviderContractFixture,
   type VmSettingsDescription,
 } from "../src/plugins";
@@ -21,8 +22,7 @@ export function vmContract(
       const { plugin, settings, config = {}, check } = fixture();
       const registry = createPluginRegistry([{ definition: plugin.definition, config }]);
       expect(registry.resolveInstalled("vm-provider", provider)).toEqual(plugin.definition);
-      expect(plugin.secret.name).toBe(provider);
-      expect(plugin.secret.label.trim()).not.toBe("");
+      expect(vmPluginKey(plugin)?.label.trim()).toBeTruthy();
       expect(settings.fields.length).toBeGreaterThan(0);
       const result = await check();
       expect(result.state).toBe("working");

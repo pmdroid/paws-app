@@ -14,7 +14,6 @@ export function createOpenTelemetryExporter(loaders?: ExporterLoaders): Exporter
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "0.1.0",
       needs: [],
-      configSchema: false,
     },
     monitoring: {
       // Why: The runner imports the plugins module too and never exports, so it shouldn't load the libraries.

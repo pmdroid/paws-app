@@ -8,7 +8,6 @@ export function createHootApp(): ConnectedApp {
       apiVersion: 1,
       implementationVersion: "0.1.0",
       needs: [],
-      configSchema: { type: "object", additionalProperties: false },
     },
     async handle({ method, path, body }, host) {
       if (method === "GET") {
