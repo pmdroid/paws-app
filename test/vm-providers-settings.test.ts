@@ -4,8 +4,6 @@ import { readVmProviderToken, loadSettings, useSettingsStore } from "../src/conf
 import {
   issueVmSpendSettingsSteps,
   saveIssueVmSpendSettingsSteps,
-  failMemberVmStepSteps,
-  insertMemberVmSteps,
   putWorkspaceUser,
   syncWorkspaceMember,
 } from "../src/db";
@@ -19,7 +17,7 @@ import {
 } from "../src/settings";
 import { createVmProviderChecks, exeDevKeyCheck } from "../src/vm-provider-checks";
 import { tempHome } from "./helpers";
-import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { boatVmSettings, exeDevVmSettings, hetznerVmSettings } from "../src/plugins";
 import {
@@ -185,39 +183,6 @@ test("saving a key returns its check result beside the set flags", async () => {
     check: { name: "exe-dev", state: "working", message: "exe.dev accepted the key." },
   });
   expect(exe.calls).toHaveLength(1);
-});
-
-test("GET with a workspace lists each provider's runner VMs, whatever Create VM's key", async () => {
-  const { db, providers } = await instance();
-  await withoutForeignKeys(db);
-  for (const [id, workspaceId, provider] of [
-    ["vm-1", "w1", "boat"],
-    ["vm-2", "w1", "exe-dev"],
-    ["vm-3", "w2", "boat"],
-  ] as const)
-    await db.run((q) =>
-      insertMemberVmSteps(q, {
-        id,
-        workspaceId,
-        userId: "u1",
-        vmName: id,
-        pool: null,
-        provider,
-        now: 1,
-      }),
-    );
-  await db.run((q) =>
-    failMemberVmStepSteps(q, { id: "vm-2", step: "create", failure: "exe.dev refused", now: 2 }),
-  );
-  const response = await providers(new Request(`${base}/vm-providers`), "admin", "w1");
-  const body = (await response.json()) as Record<string, { vms?: unknown }>;
-  expect(body.boat!.vms).toEqual([
-    { vmName: "vm-1", runnerId: null, step: "create", failure: null },
-  ]);
-  expect(body["exe-dev"]!.vms).toEqual([
-    { vmName: "vm-2", runnerId: null, step: "failed", failure: "exe.dev refused" },
-  ]);
-  expect(body.tailscale!.vms).toBeUndefined();
 });
 
 test("catalogue only exposes registered plugins and handles operator-managed status", async () => {

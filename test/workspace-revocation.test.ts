@@ -589,7 +589,7 @@ test("revocation stops explicit owners and delegators without session metadata",
   });
 });
 
-test("revoking an idle member detaches their VM runner and notifies the connection owner after commit", async () => {
+test("revoking an idle member revokes their runner and notifies the connection owner after commit", async () => {
   let calls = 0;
   let committed = false;
   let database!: Db;
@@ -598,19 +598,6 @@ test("revoking an idle member detaches their VM runner and notifies the connecti
       database = f.db;
       const now = Date.now();
       await insertRunner(f.db, "idle-box", "Idle", now);
-      await seed(f.db, (q) =>
-        q.orm.insert(q.t.memberVm).values({
-          id: "vm",
-          workspaceId: "workspace",
-          userId: "member",
-          vmName: "vm-idle",
-          step: "ready",
-          runnerId: "idle-box",
-          stepStartedAt: now,
-          createdAt: now,
-          updatedAt: now,
-        }),
-      );
       const response = await fetch(`${f.origin}/api/workspaces/members`, {
         method: "PUT",
         headers: f.headers("admin"),
@@ -619,16 +606,6 @@ test("revoking an idle member detaches their VM runner and notifies the connecti
       expect(response.status).toBe(200);
       expect(calls).toBe(1);
       expect(committed).toBe(true);
-      expect(
-        await f.db.run((q) =>
-          q.one(
-            q.orm
-              .select({ runnerId: q.t.memberVm.runnerId })
-              .from(q.t.memberVm)
-              .where(eq(q.t.memberVm.id, "vm")),
-          ),
-        ),
-      ).toEqual({ runnerId: null });
       expect((await runnerRow(f.db, "idle-box"))?.status).toBe("revoked");
       const restore = await fetch(`${f.origin}/api/workspaces/members`, {
         method: "PUT",

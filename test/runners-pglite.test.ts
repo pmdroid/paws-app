@@ -716,19 +716,6 @@ describePglite((connect) => {
         }),
       );
       yield* insertWorkSteps(q, "run-1");
-      yield* q.exec(
-        q.orm.insert(q.t.memberVm).values({
-          id: "vm",
-          workspaceId: "acme",
-          userId: "owner",
-          vmName: "vm",
-          step: "ready",
-          runnerId: "box",
-          stepStartedAt: 0,
-          createdAt: 0,
-          updatedAt: 0,
-        }),
-      );
     });
 
     expect(await update("draining")).toEqual([]);
@@ -745,18 +732,10 @@ describePglite((connect) => {
     });
     expect(await db.run((q) => runnerStandingSteps(q, "box"))).toMatchObject({ revokedAt: NOW });
     expect(await db.run((q) => runnerForCertificateSteps(q, "first", NOW))).toBeNull();
-    const facts = await db.run(function* (q) {
-      const { memberVm, runnerWork } = q.t;
-      const vm = yield* q.one(
-        q.orm.select({ runnerId: memberVm.runnerId, updatedAt: memberVm.updatedAt }).from(memberVm),
-      );
-      const work = yield* q.one(
-        q.orm.select({ leaseUntil: runnerWork.leaseUntil }).from(runnerWork),
-      );
-      return { vm, leaseUntil: work!.leaseUntil };
-    });
-    expect(facts.vm).toEqual({ runnerId: null, updatedAt: NOW });
-    expect(facts.leaseUntil).toBeLessThanOrEqual(NOW);
+    const work = await db.run((q) =>
+      q.one(q.orm.select({ leaseUntil: q.t.runnerWork.leaseUntil }).from(q.t.runnerWork)),
+    );
+    expect(work!.leaseUntil).toBeLessThanOrEqual(NOW);
     expect(await auditActions(db)).toEqual(["runner.draining", "runner.revoked"]);
     await expect(update("revoked")).rejects.toThrow("Runner is unavailable.");
   });

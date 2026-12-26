@@ -1,3 +1,5 @@
+import type { CommitBot } from "./repository-access";
+
 export type GitCommitIdentity = {
   name: string;
   email: string;
@@ -18,6 +20,10 @@ export function appBotCommitIdentity(bot: AppBotIdentity): GitCommitIdentity {
   )
     throw new Error("Invalid GitHub App bot identity");
   return { name: "Paws", email: `${bot.id}+${bot.login}@users.noreply.github.com` };
+}
+
+export function appCommitBot(bot: AppBotIdentity): CommitBot {
+  return { login: bot.login, ...appBotCommitIdentity(bot) };
 }
 
 export function commitIdentityEnv(identity: GitCommitIdentity): Record<string, string> {

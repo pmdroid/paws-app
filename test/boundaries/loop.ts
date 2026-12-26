@@ -18,6 +18,7 @@ export default [
   "closeout",
   "closeout-spec",
   "github",
+  "git",
   "merge",
   "questions",
   "config",

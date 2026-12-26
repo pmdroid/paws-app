@@ -24,8 +24,7 @@ const settle = async () => {
 };
 
 type Check = { state: string; message: string; facts: unknown[]; checkedAt: number };
-type Vm = { vmName: string; runnerId: string | null; step: string; failure?: string | null };
-type Entry = { set: boolean; off?: boolean; vms?: Vm[]; check: Check | null };
+type Entry = { set: boolean; off?: boolean; check: Check | null };
 type Status = Record<"exe-dev" | "boat" | "tailscale", Entry> & {
   nextCheckAt: number | null;
 };
@@ -195,16 +194,12 @@ async function mount(
   return { root, calls, card, badge, click, send, edit, bar };
 }
 
-test("each provider row shows its check, its runners and its size", async () => {
+test("each provider row shows its check and its size", async () => {
   const status = none();
-  status["exe-dev"] = { set: true, off: false, vms: [], check: check("working") };
+  status["exe-dev"] = { set: true, off: false, check: check("working") };
   status.boat = {
     set: true,
     off: false,
-    vms: [
-      { vmName: "vm-1", runnerId: "r1", step: "ready" },
-      { vmName: "vm-2", runnerId: null, step: "install" },
-    ],
     check: check("rejected", "boat refused the key."),
   };
   status.tailscale = { set: true, check: check("limited") };
@@ -222,14 +217,8 @@ test("each provider row shows its check, its runners and its size", async () => 
   expect(badge("tailscale")).toBe("Limited · checked 2m ago");
   expect(card("boat").querySelector('[role="alert"]')?.textContent).toBe("boat refused the key.");
   expect(card("exe-dev").querySelector('[role="alert"]')).toBeNull();
-  expect(card("exe-dev").textContent).toContain("No runners on exe.dev.");
   expect(card("exe-dev").textContent).toContain("Default size 4 vCPU / 8 GB · $0.21/hr");
   expect(card("boat").querySelector('a[href$="/workspace/issue-vms"]')).not.toBeNull();
-  expect([...card("boat").querySelectorAll("li")].map((item) => item.textContent)).toEqual([
-    "boat-runner ready",
-    "vm-2 installing",
-  ]);
-  expect(card("boat").querySelector('a[href$="/runners/r1"]')?.textContent).toBe("boat-runner");
   expect(card("tailscale").querySelector("[data-provider-on]")).toBeNull();
   expect(card("tailscale").textContent).toContain("Required before a new cloud runner can enroll.");
 
@@ -243,27 +232,10 @@ test("each provider row shows its check, its runners and its size", async () => 
   expect(card("tailscale").textContent).not.toContain("tag:paws-runner");
 });
 
-test("one runner without a failure stands beside the check result", async () => {
-  const status = none();
-  status.boat = {
-    set: true,
-    off: true,
-    vms: [{ vmName: "vm-1", runnerId: "r1", step: "ready" }],
-    check: check("working"),
-  };
-  const { card, badge } = await mount(status);
-  expect(badge("boat")).toBe("Off · checked 2m ago");
-  expect(card("boat").querySelector(".settings-provider-line")?.textContent).toBe(
-    "Off · checked 2m ago·boat-runner ready",
-  );
-  expect(card("boat").querySelector("li")).toBeNull();
-});
-
 test("Check now posts to the check route and repaints the row", async () => {
   const status = none();
   status.boat = { set: true, off: false, check: check("unreachable") };
   const { calls, card, badge, click } = await mount(status);
-  expect(card("boat").textContent).toContain("Runners could not be listed.");
   await click("#runner-vm-details-boat");
   await click('[data-check="boat"]');
   expect(calls).toEqual([["POST", "/api/settings/vm-providers/check", { key: "boat" }]]);
@@ -497,25 +469,6 @@ test("an operator saves a plugin credential once; denied configuration stays rea
   expect(denied.card("hetzner").querySelector("button, input")).toBeNull();
 });
 
-test("a failed VM says why and stays listed after its key is removed", async () => {
-  const status = none();
-  status.boat = {
-    set: true,
-    off: false,
-    vms: [{ vmName: "vm-9", runnerId: null, step: "failed", failure: "boat ran out of quota" }],
-    check: check("rejected"),
-  };
-  const { card, badge, click } = await mount(status);
-  expect(card("boat").querySelector("li")?.textContent).toBe("vm-9 failed: boat ran out of quota");
-  expect(card("boat").querySelector('[role="alert"]')).not.toBeNull();
-  await click("#runner-vm-details-boat");
-  await click('[data-clear="boat"]');
-  expect(badge("boat")).toBe("Not connected");
-  expect(card("boat").textContent).toContain("vm-9");
-  expect(card("boat").querySelector("[data-panel=connect]")?.textContent).toBe("Connect");
-  expect(card("boat").querySelector("[data-provider-on]")).toBeNull();
-});
-
 test("a new registered provider can declare settings without dashboard changes", async () => {
   const { calls, card, click } = await mount(none(), undefined, {
     extra: [
@@ -575,7 +528,7 @@ test("a new registered provider can declare settings without dashboard changes",
   ).toBe("ubuntu-high");
 });
 
-test("an uninstalled provider keeps cleanup details and only permits removing saved settings", async () => {
+test("an uninstalled provider only permits removing saved settings", async () => {
   const { card, click, calls } = await mount(none(), undefined, {
     extra: [
       {
@@ -586,7 +539,6 @@ test("an uninstalled provider keeps cleanup details and only permits removing sa
         status: {
           set: true,
           check: null,
-          vms: [{ vmName: "machine", providerVmId: "srv-<12>", runnerId: null, step: "ready" }],
         },
         configuration: {
           scope: "workspace",
@@ -600,7 +552,6 @@ test("an uninstalled provider keeps cleanup details and only permits removing sa
   });
   const row = () => card("orphan");
   expect(row().textContent).toContain("Plugin not installed");
-  expect(row().textContent).toContain("srv-<12>");
   expect(row().textContent).toContain("nightly");
   expect(row().querySelector("input,[data-panel],[data-check]")).toBeNull();
   await click('[data-clear-snapshot="orphan"]');

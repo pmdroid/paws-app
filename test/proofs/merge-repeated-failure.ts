@@ -6,11 +6,7 @@ let failing = true;
 let failures = 0;
 
 export default {
-  covers: [
-    "src/loop/merge-jobs.ts",
-    "src/github/controlled-git.ts",
-    "src/process/owned-process.ts",
-  ],
+  covers: ["src/loop/merge-jobs.ts", "src/git/controlled-git.ts", "src/process/owned-process.ts"],
   summary:
     "A merge attempt fails three times in a row with the same git error; Paws asks once with the error, and Retry merge merges.",
   noCi: true,

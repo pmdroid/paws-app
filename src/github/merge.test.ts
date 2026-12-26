@@ -7,17 +7,21 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { squashCommitMessage, branchForIssue, fixesLine, pullRequestBody } from "./branch";
 import { fakeMergeReadiness, fakeRequiredChecks } from "./fake";
-import { defaultGitExec } from "./git";
+import {
+  defaultGitExec,
+  PushOutageError,
+  isPushOutage,
+  pushOutageCause,
+  GitCommandError,
+  type GitExec,
+} from "../git";
 import { readPullFacts, rebaseOntoMain, squashPull, type SerialMergeInput } from "./merge";
 import { openPullRequest, publishAccepted, pushBranch } from "./pulls";
 import { pushDenial } from "./push";
-import { PushOutageError, isPushOutage, pushOutageCause } from "./transport";
 import {
-  GitCommandError,
   GitHubHttpError,
   INSTALLATION_PERMISSIONS,
   NothingToPublishError,
-  type GitExec,
   type GitHubClient,
   type GitHubResponse,
 } from "./types";

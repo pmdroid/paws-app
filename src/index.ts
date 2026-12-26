@@ -42,11 +42,6 @@ import { readFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { createOnboardingReadiness } from "./onboarding-readiness";
 import {
-  createMemberVmHttp,
-  registerMemberVmDeleteJob,
-  registerRetiredMemberVmJob,
-} from "./member-vm";
-import {
   boatKeyCheck,
   createVmProviderChecks,
   exeDevKeyCheck,
@@ -125,7 +120,6 @@ import {
   linearSessionDetail,
   readSettingSections,
   ignoredAgentDefaults,
-  MEMBER_VM_PROVIDERS,
   vmProviderTokenPath,
   vmProviderInfo,
   readVmProviderToken,
@@ -250,7 +244,7 @@ import {
   failedWorkspaceKeysSteps,
   type Steps,
   githubBlobCache,
-  memberVmProviderId,
+  leftoverMachinesSteps,
   postgresDb,
   observeDb,
   onCommittedTransition,
@@ -301,7 +295,9 @@ import {
   type ActiveGitHubApp,
   type GitHubTokenProvider as AuthTokenProvider,
 } from "./auth";
+import { useGitTempDirectory, usePublicationRepositories } from "./git";
 import {
+  createGitHubRepositoryAccess,
   checkRepositoryWriteAccess,
   checkRepositoryReadAccess,
   createFetchGitHubClient,
@@ -318,8 +314,6 @@ import {
   parseGitHubRemote,
   readRef,
   readCommit,
-  useGitTempDirectory,
-  usePublicationRepositories,
   type GitHubBinding,
   type GitHubTokenProvider,
   cachedRepositoryPermission,
@@ -573,6 +567,7 @@ import {
   createS3RunBundleObjects,
   loadRunBundleKey,
   publishStoredBundle,
+  type AllowedPositions,
   RUN_BUNDLE_KEY_FILE,
   RunBundleCorruptError,
   type RunBundles,
@@ -839,6 +834,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (oldPathWork.length > 0)
     console.warn(
       `The old Linear path started this open work, and this release no longer has it, so Linear updates no longer reach it. Finish or stop it in Paws: ${oldPathWork.join(", ")}.`,
+    );
+  const leftover = await store.transaction((q) => leftoverMachinesSteps(q, Date.now()));
+  if (leftover.vms.length > 0)
+    console.warn(
+      `Paws no longer manages VMs made for single members. Delete these at their provider if they still exist, because they can cost money: ${leftover.vms.join(", ")}.`,
+    );
+  if (leftover.runners.length > 0)
+    console.warn(
+      `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Issue VMs, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
     );
   const s3 = await Promise.try(() =>
     options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(paths.home),
@@ -1683,16 +1687,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     });
 
   const exeDevToken = exeDevTokenReader(paths.home);
-  const memberVmSettings = () => loadSettings(paths.home).vmSizes;
-  const vmProviderKeys = () =>
-    MEMBER_VM_PROVIDERS.map((provider) =>
-      Promise.resolve()
-        .then(() => readVmProviderToken(paths.home, provider))
-        .catch((error: unknown) => {
-          journalCaught(error, "index.vmProviderKeys", null);
-          return null;
-        }),
-    );
+  const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
   if (linearConnection) {
     members = cacheLinearMemberships(linearConnection.memberships);
     memberSync = createWorkspaceMemberSync(store, linearConnection.memberships);
@@ -1980,17 +1975,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return undefined;
     });
   const tailscaleAuthKey = tailscaleAuthKeyReader(paths.home);
-  const memberVmExeDev = createExeDev({ readToken: exeDevToken });
+  const exeDevClient = createExeDev({ readToken: exeDevToken });
   const providerVmId = async (name: string) =>
-    boatSnapshots.vmId(name) ??
-    (await memberVmProviderId(store, name)) ??
-    (await issueVmProviderVmId(store, name));
-  const memberVmBoat = createBoat({
+    boatSnapshots.vmId(name) ?? (await issueVmProviderVmId(store, name));
+  const boatClient = createBoat({
     readToken: () => readVmProviderToken(paths.home, "boat"),
     lookup: providerVmId,
   });
   const boatAdapter = vmPlugins.createBoatVmPlugin(
-    memberVmBoat,
+    boatClient,
     (error) => isProvisioningError(error) && error.code === "missing",
   ).adapter;
   const boatProvider: BoatProvider = {
@@ -2008,7 +2001,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     closeInbound: boatAdapter.closeInbound,
     verifyInbound: boatAdapter.verifyInbound,
   };
-  const issueVmExeDev = options?.memberVm?.exeDev ?? memberVmExeDev;
+  const issueVmExeDev = options?.memberVm?.exeDev ?? exeDevClient;
   const exeDevVmAdapter = vmPlugins.createExeDevVmPlugin(
     issueVmExeDev,
     (error) => isProvisioningError(error) && error.code === "missing",
@@ -2035,7 +2028,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
   const boatSnapshots = createBoatSnapshots({
     store,
-    boat: memberVmBoat,
+    boat: boatClient,
     adapter: boatAdapter,
     bootstrap: () => issueVmBootstrap("boat"),
     readToken: () => readVmProviderToken(paths.home, "boat"),
@@ -2057,11 +2050,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     options?.issueVmDrivers
       ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
       : [
-          ...enabledIssueVmProviders(issueVmDrivers, paths.home, memberVmSettings()),
+          ...enabledIssueVmProviders(issueVmDrivers, paths.home, vmSizeSettings()),
           ...(hetznerRuntime?.placement() ? (["hetzner"] as const) : []),
         ];
-  const MEMBER_VM_STOP_WAIT_MS = 15_000;
-  const exeDevMemberProvider: VmProvider = {
+  const exeDevProvider: VmProvider = {
     id: "exe-dev",
     createVm: (name, size, request) =>
       exeDevVmAdapter.create(name, size ?? {}, request?.key ?? name),
@@ -2078,7 +2070,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     providers: [boatProvider],
     guardBootstrap: (id, name, action) =>
       id === "boat" ? boatAdapter.bootstrap.withBootstrapFirewall(name, action) : action(),
-    exeDev: exeDevMemberProvider,
+    exeDev: exeDevProvider,
     ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {
       try {
@@ -2179,7 +2171,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     requiredAgents: () =>
       Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
   });
-  const memberVmHttp = createMemberVmHttp({ store });
   const githubRead = (repository: { owner: string; repo: string }) => () => {
     const binding = githubBinding(
       authProvider(
@@ -2204,24 +2195,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       commit: (sha, signal) => readCommit({ ...read(), sha, signal }),
     };
   };
+  const gitHubAccess = createGitHubRepositoryAccess({
+    account: (repository, access) => authProvider(runtime, repository, access, resolveApp),
+  });
+  const onlyAt = (expected: string | null): AllowedPositions => ({
+    absent: expected === null,
+    heads: expected === null ? [] : [expected],
+  });
   const storedCheckpoint =
     (bundles: RunBundles) =>
     async (itemId: string, workspaceId: string, sha: string): Promise<StoredCheckpoint | null> => {
       const receipt = await bundles.latest(itemId, workspaceId, "checkpoint", sha);
       if (!receipt) return null;
-      const [owner = "", repo = ""] = receipt.repository.split("/");
-      const repository = { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
       return {
         ...receipt,
         async publish(ref, expected, beforePush) {
-          const binding = githubBinding(authProvider(runtime, repository, "write", resolveApp));
-          if (!binding)
-            throw new Error(`The GitHub App installation does not cover ${owner}/${repo}.`);
           return publishStoredBundle(receipt, {
-            ...binding,
             bundles,
+            access: gitHubAccess,
+            repository: receipt.repository,
             ref,
-            expected,
+            allowed: onlyAt(expected),
             beforePush,
           }).then(
             () => true,
@@ -2691,7 +2685,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               principal: WorkspacePrincipal,
               sessionIds: readonly string[],
             ) =>
-              (await memberVmHttp(request, principal)) ??
               (await placementBrowser(request, principal)) ??
               (runnerHttp
                 ? await runnerHttp.browser(request, principal, sessionIds)
@@ -2970,14 +2963,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const authority = await runnerReady;
         const bundles = authority?.runBundles;
         if (!authority || !bundles) throw new Error("The stored candidate bundle is unavailable.");
-        const publish: PublishReceipt = async (stored, push) => {
+        const publish: PublishReceipt = async (stored, { ref, expected, beforePush }) => {
           const receipt = await bundles.receipt(stored.id, stored.workspaceId);
           if (!receipt) throw new Error("The stored candidate bundle is unavailable.");
-          const [owner = "", repo = ""] = receipt.repository.split("/");
-          const repository = { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
-          const binding = githubBinding(authProvider(runtime, repository, "write", resolveApp));
-          if (!binding) throw new Error(`GitHub access to ${receipt.repository} is unavailable.`);
-          await publishStoredBundle(receipt, { ...binding, bundles, ...push });
+          await publishStoredBundle(receipt, {
+            bundles,
+            access: gitHubAccess,
+            repository: receipt.repository,
+            ref,
+            allowed: onlyAt(expected),
+            beforePush,
+          });
         };
         await publicationRecoveryHandler(store, publish, (q, runId, workspaceId) =>
           authority.work.scopeSteps(q, runId, workspaceId),
@@ -3034,32 +3030,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       void parents
         ?.register(created.jobs)
         .catch((error: unknown) => journalCaught(error, "index.startPaws.parents", null));
-      registerRetiredMemberVmJob(created.jobs);
-      registerMemberVmDeleteJob(created.jobs, {
-        providers: [exeDevMemberProvider, boatProvider],
-        stopTask: async (itemId) => {
-          if (orchestrator === null) throw new Error("Paws is still starting. Retry the delete.");
-          await submitCommand(store, orchestrator.bus, {
-            type: "stop",
-            source: "dashboard",
-            itemId,
-            requestedAt: Date.now(),
-          });
-          await Promise.race([
-            orchestrator.interruptItem(itemId).catch((caughtError7) => {
-              journalCaught(caughtError7, "index.stopTask.interruptItem", itemId);
-            }),
-            Bun.sleep(MEMBER_VM_STOP_WAIT_MS),
-          ]);
-        },
-        disconnect: () =>
-          void runnerReady
-            .then(() => runnerHttp?.control.expireConnections())
-            .catch((caughtError8) => {
-              journalCaught(caughtError8, "index.disconnect.then", null);
-            }),
-        secrets: () => [...vmProviderKeys(), tailscaleAuthKey()],
-      });
       const conversations = placeOnRunner
         ? runnerReady.then((coordinator) =>
             coordinator
@@ -4192,6 +4162,7 @@ export function authProvider(
     return {
       source: "app",
       token: (purpose) => perform((current) => current.token(purpose)),
+      signIn: (purpose) => perform((current) => current.signIn(purpose)),
       user: () => perform((current) => current.user()),
       botIdentity: () => perform((current) => current.botIdentity!()),
     };

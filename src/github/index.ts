@@ -127,13 +127,11 @@ export type {
 export {
   acquireOperationToken,
   createAppTokenProvider,
+  createGitHubRepositoryAccess,
   parseGitHubRemote,
-  runGitHubGit,
 } from "./auth";
-export type { GitHubTokenProvider, TokenPurpose } from "./auth";
+export type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./auth";
 export {
-  BranchMovedError,
-  GitCommandError,
   GitHubTokenError,
   GitHubHttpError,
   GitHubNetworkError,
@@ -149,7 +147,6 @@ export {
   UPSTREAM_MAIN_REF,
 } from "./types";
 export type {
-  GitExec,
   GitHubClient,
   GitHubResponse,
   PullRequestMember,
@@ -158,16 +155,6 @@ export type {
 } from "./types";
 export type { GitHubDelivery, GitHubWebhook } from "./webhook";
 export type { GitHubBinding } from "./binding";
-export { defaultGitExec, isMissingWorkingFolder } from "./git";
-export {
-  PushOutageError,
-  isPermanentGitFailure,
-  isPushOutage,
-  pushOutageCause,
-  pushOutageProbeDelayMs,
-} from "./transport";
-export { PUBLICATION_STAGING_FAILURE, usePublicationRepositories } from "./publication";
-export { gitTempDirectory, useGitTempDirectory } from "./temp";
 
 export { closeStoppedPull, deleteRemoteBranch } from "./stopped";
 export { deleteHiddenRef } from "./hidden-ref";

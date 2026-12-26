@@ -10,7 +10,7 @@ import {
   commitPolicyMessage,
   type GitCommitPolicy,
 } from "../../src/core";
-import { runGitHubGit } from "../../src/github";
+import { runGitHubGit } from "../../src/git";
 import { REBASE_CONFLICT_INSTRUCTION } from "../../src/merge";
 import { fetchRunnerCandidate } from "../../src/runner-backend";
 import type { RunnerJob } from "../../src/runner-execution";

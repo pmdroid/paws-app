@@ -10,6 +10,6 @@ export default [
   "runner-repositories",
   "runner-protocol",
   "runner-journal",
-  "github",
   "agent-sessions",
+  "git",
 ];
