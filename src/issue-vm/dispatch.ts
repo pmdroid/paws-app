@@ -35,7 +35,7 @@ import {
 import type { RepositoryBinding } from "../core";
 import { readVmProviderToken, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
-import { vmHostFits } from "../vm-hosts";
+import { MICROVM_SIZES, vmHostFits } from "../vm-hosts";
 import type { RepositoryVm } from "../repository-config";
 import {
   ISSUE_VM_CATALOG,
@@ -45,6 +45,7 @@ import {
   largestIssueVmSize,
   smallestIssueVmSize,
   resolveIssueVm,
+  limitTestGrowth,
 } from "./resources";
 import {
   heldIssueVmProvidersSteps,
@@ -74,7 +75,11 @@ const MAX_SIZED_CANDIDATES = 8;
 
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
-type RepositoryVmSource = Readonly<{ name: string; read: () => RepositoryVm | undefined }>;
+type RepositoryVmSource = Readonly<{
+  name: string;
+  read: () => RepositoryVm | undefined;
+  testNeed?: () => { cpus: number; memoryGb: number } | undefined;
+}>;
 
 type IssueVmRepository =
   | Readonly<{ kind: "repository"; source: RepositoryVmSource }>
@@ -297,6 +302,32 @@ function* chosenProviderSteps(
     : { wait: hostWait, ...(fittingHosts.length > 0 ? { provider: "host" as const } : {}) };
 }
 
+function* testSizedSteps(
+  q: Q,
+  input: IssueVmDispatchInput,
+  sources: readonly RepositoryVmSource[],
+  files: RepositoryVm[],
+) {
+  const base = largestSpec(files.map((file) => resolveIssueVm(file)));
+  const desired = largestSpec(
+    files.map((file, i) => resolveIssueVm(file, sources[i]?.testNeed?.())),
+  );
+  if (base.vcpus === desired.vcpus && base.memoryGb === desired.memoryGb) return base;
+  const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
+  // Why: Hosts round requests up to discrete shapes. Six free CPUs can fit a four-CPU VM, not an eight-CPU one.
+  const sizes: { vcpus: number; memoryGb: number; diskGb: number }[] = [];
+  for (const machine of configuredHosts)
+    for (const vcpus of MICROVM_SIZES.vcpus)
+      for (const memoryGb of MICROVM_SIZES.memoryGb)
+        if (vmHostFits(machine, machine.host, { ...base, vcpus, memoryGb }, []))
+          sizes.push({ vcpus, memoryGb, diskGb: base.diskGb ?? machine.host.vmDiskGb });
+  if (cloudProviders.includes("boat")) sizes.push(...ISSUE_VM_CATALOG.sizes.boat);
+  if (cloudProviders.includes("exe-dev")) sizes.push(...EXE_DEV_ISSUE_VM_LIMITS);
+  if (cloudProviders.includes("hetzner") && input.hetznerSize && !base.packages.length)
+    sizes.push(input.hetznerSize);
+  return limitTestGrowth(base, desired, sizes);
+}
+
 export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps<IssueVmPlacement> {
   let latest = yield* latestItemIssueVmSteps(q, given.itemId);
   if (
@@ -330,7 +361,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       const { name, read } = repository.source;
       const file = read();
       if (!file) return { wait: "Reading the repository VM requirements" };
-      spec = resolveIssueVm(file);
+      spec = yield* testSizedSteps(q, input, [repository.source], [file]);
       chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
     } else if (
       repository.kind === "choosing" &&
@@ -338,7 +369,12 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     ) {
       const files = repository.candidates.map((candidate) => candidate.read());
       if (files.includes(undefined)) return { wait: "Reading the repository VM requirements" };
-      const merged = largestSpec(files.map((file) => resolveIssueVm(file!)));
+      const merged = yield* testSizedSteps(
+        q,
+        input,
+        repository.candidates,
+        files as RepositoryVm[],
+      );
       const sized = yield* chosenProviderSteps(q, input, merged, latest, null);
       if (sized?.provider !== undefined) {
         spec = merged;

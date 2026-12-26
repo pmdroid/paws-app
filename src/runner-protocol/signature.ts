@@ -160,7 +160,7 @@ export function verifyRunnerCommand(
     return { ok: false, reason: "grok_no_longer_supported" };
   const agent =
     "profile" in command ? command.profile.agent : "agent" in command ? command.agent : null;
-  if (agent && !legacyAgent(agent)) {
+  if (agent && (!legacyAgent(agent) || (command.type === "run" && command.provider))) {
     if (
       command.type !== "run" ||
       !command.provider ||
@@ -181,6 +181,7 @@ export function verifyRunnerCommand(
               a.agent === agent &&
               a.status === "current" &&
               a.version === program.version &&
+              Bun.deepEquals(a.implementation, program.implementation) &&
               a.target === program.id,
           )
         : !held || program)

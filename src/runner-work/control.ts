@@ -1,6 +1,6 @@
 import { providerCredentialSteps } from "./provider-credential";
 import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
-import { runnerAccessFiles } from "../agent-auth";
+import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
 import { isResponseTaskMode, RunnerBlockedError, RunnerCapacityWait } from "../core";
@@ -531,7 +531,7 @@ export function createRunnerWork(options: {
   }
   function* queueSteps(q: Q, command: RunnerCommand) {
     if (command.type === "run") {
-      if (!legacyAgent(command.profile.agent))
+      if (!legacyAgent(command.profile.agent) || command.provider?.implementation)
         command.provider = yield* providerSteps(q, command, now());
       else if (options.providerPilot || q.agentProviders || command.resumeSessionId) {
         const snapshot = (yield* getRunProfileSteps(q, command.runId)) as {
@@ -858,6 +858,7 @@ export function createRunnerWork(options: {
       runnerId: string,
       supports: {
         pluginPrograms?: boolean;
+        agentImplementations?: boolean;
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
         reviewFallback?: boolean;
@@ -906,6 +907,7 @@ export function createRunnerWork(options: {
             if (payload.type === "run" && payload.provider) {
               if (
                 !supports.providerLaunch ||
+                (payload.provider.implementation && !supports.agentImplementations) ||
                 (payload.provider.program && !supports.pluginPrograms)
               )
                 continue;
@@ -1025,7 +1027,12 @@ export function createRunnerWork(options: {
           const context = agentCredentialContext(command.id, named.account.accountId, at);
           let sealed: string;
           try {
-            const blob = central
+            // Why: A replacement key can outlive the previous device session's auth row.
+            const files =
+              central && RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
+            const needsAccess =
+              files && !(files.length === 1 && agentCredentialAuth(files) === "api_key");
+            const blob = needsAccess
               ? JSON.stringify(
                   runnerAccessFiles(
                     stored.agent,
@@ -1186,6 +1193,9 @@ export function createRunnerWork(options: {
           runnerId,
           version: stored.version + 1,
           blob: JSON.stringify(files),
+          signInMethod:
+            (yield* agentAccountSignInMethodSteps(q, accountId)) ??
+            legacySignInMethod(stored.agent, files),
           now: at,
           auth: "subscription",
         });
@@ -1229,6 +1239,7 @@ export function createRunnerWork(options: {
           blob,
           now: now(),
           auth: agentCredentialAuth(input.files),
+          signInMethod: legacySignInMethod(account.agent, input.files),
         });
         if (result !== "stale_version") return result;
         const stored = yield* readAgentCredentialSteps(q, secretsDir, input.accountId);
@@ -1263,6 +1274,7 @@ export function createRunnerWork(options: {
       accounts?: RunnerAccountCapability,
       conversations?: number,
       pluginPrograms = false,
+      agentImplementations = false,
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -1303,7 +1315,23 @@ export function createRunnerWork(options: {
           agents = agents?.filter(known);
           if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
         }
-        if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
+        let programs: ReturnType<typeof programTargets> | undefined;
+        if (agents) {
+          const pilot = options.providerPilot;
+          const names = [...(q.agentProviders?.()?.keys() ?? [])];
+          try {
+            if (pluginPrograms)
+              programs = programTargets(pilot, runner.workspaceId, names, agentImplementations);
+          } catch (error) {
+            journalCaught(error, "control.heartbeat.programTargets", null);
+          }
+          const reports = agents.filter((row) =>
+            row.implementation?.kind === "package"
+              ? programs?.matches(row)
+              : !legacyAgent(row.agent) || row.status !== "current" || !row.target,
+          );
+          yield* recordRunnerAgentsSteps(q, runnerId, reports, at);
+        }
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -1323,16 +1351,8 @@ export function createRunnerWork(options: {
             if (parsed.success) targets.push(parsed.data);
           }
           if (pluginPrograms) {
-            try {
-              const programs = programTargets(options.providerPilot, runner.workspaceId, [
-                ...(q.agentProviders?.()?.keys() ?? []),
-              ]);
-              const batch = RunnerAgentTargetsSchema.safeParse([...targets, ...programs]);
-              targets = batch.success ? batch.data : undefined;
-            } catch (error) {
-              journalCaught(error, "control.heartbeat.programTargets", null);
-              targets = undefined;
-            }
+            const batch = programs && RunnerAgentTargetsSchema.safeParse(programs.merge(targets));
+            targets = batch?.success ? batch.data : undefined;
           }
         }
         /* Invariant: A receipt ACK and an expired command never confirm worker termination. Only
@@ -1414,6 +1434,7 @@ export function createRunnerWork(options: {
           ...(offlineCredit === undefined ? {} : offlineCredit),
           ...(ceiling === undefined || concurrency === undefined ? {} : { concurrency }),
           ...(skills === undefined ? {} : { skills }),
+          ...(agentImplementations ? { agentImplementations: true as const } : {}),
           ...(targets === undefined ? {} : { agents: targets }),
           firstHeartbeat: lastSeenAt === null,
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,

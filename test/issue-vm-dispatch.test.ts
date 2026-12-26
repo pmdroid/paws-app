@@ -1058,3 +1058,34 @@ test.each([
     expect(await vms(db)).toEqual([expect.objectContaining({ id: vm!.id, provider: "boat" })]);
   }
 });
+
+const withTestNeed = <T extends object>(source: T, cpus: number, memoryGb: number) => ({
+  ...source,
+  testNeed: () => ({ cpus, memoryGb }),
+});
+
+test("test growth stops at the largest shape the VM host can actually allocate", async () => {
+  const db = await world();
+  // Why: Six CPUs remain after the host reserve. A six-CPU request rounds up to eight.
+  await vmHost(db, 10);
+  const base = repository(4, 8);
+  const request = { ...base, source: withTestNeed(base.source, 4, 10) };
+  await tick(db, { host: createFakeIssueVmDriver() }, request);
+  expect(await oversize(db)).toEqual([]);
+  expect((await vms(db))[0]).toMatchObject({
+    provider: "host",
+    spec: { vcpus: 4, memoryGb: 15 },
+  });
+});
+
+test("an intake VM accounts for each candidate's test needs within Boat limits", async () => {
+  const db = await world();
+  const cpu = withTestNeed(plain, 32, 2);
+  const ram = withTestNeed(repository(4, 8).source, 1, 10);
+  await tickCandidates(db, { boat: createFakeIssueVmDriver() }, [cpu, ram]);
+  expect(await oversize(db)).toEqual([]);
+  expect((await vms(db))[0]).toMatchObject({
+    provider: "boat",
+    spec: { vcpus: 16, memoryGb: 15, packages: ["jq"] },
+  });
+});

@@ -31,6 +31,7 @@ import {
   startRunnerHttp,
   type RunnerHttp,
 } from "../src/runner-coordinator";
+import { createFakeGitHub } from "../src/github";
 import { createRunnerKey } from "../src/runner-identity";
 import { verifyRunnerCommand, type SignedRunnerCommand } from "../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
@@ -133,10 +134,29 @@ test("a worker dispatches through web without a listener or a second authority",
   const tls = await serverTls(web.dir);
   const webServices = await openRunnerServices({ db, root: web.root, eventKey, onError });
   cleanup.push(() => webServices.stop());
+  const gitHost = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (from) =>
+      Response.json(new URL(from.url).pathname, {
+        headers: { "content-type": "application/x-git-upload-pack-advertisement" },
+      }),
+  });
+  cleanup.push(() => gitHost.stop(true));
   let http: RunnerHttp | undefined = await startRunnerHttp(webServices, {
     root: web.root,
     tls,
     port: 0,
+    repositoryAccess: {
+      github: createFakeGitHub(),
+      installationForRepository: async () => null,
+      host: {
+        gitAccess: async (name) => ({
+          state: "ready",
+          value: { url: `http://127.0.0.1:${gitHost.port}/${name}.git`, signIn: null },
+        }),
+      },
+    },
   });
   cleanup.push(() => http?.stop());
   await webSecrets.close();
@@ -277,6 +297,14 @@ test("a worker dispatches through web without a listener or a second authority",
     agentExited: true,
     candidateSha: "b".repeat(40),
   };
+  const gitPath = (generation: number, name = "repository") =>
+    `/v1/runs/${run.id}/git/${generation}/fixture%2F${name}/info/refs?service=git-upload-pack`;
+  const clone = (path: string, token = grant.token) =>
+    exchange<string>(http!.port, path, tls.cert, undefined, peer, token);
+  expect(await clone(gitPath(1))).toBe("/fixture/repository.git/info/refs");
+  await expect(clone(gitPath(1), "x".repeat(43))).rejects.toThrow(/HTTP 403/);
+  await expect(clone(gitPath(1, "other"))).rejects.toThrow(/HTTP 403/);
+  await expect(clone(gitPath(2))).rejects.toThrow(/HTTP 409/);
   const resultPath = `/v1/runs/${run.id}/result`;
   await expect(
     exchange(http.port, resultPath, tls.cert, { generation: 1, result }, peer, "x".repeat(43)),
