@@ -20,9 +20,10 @@ import {
   insertIssueSplitSteps,
   issueSplitForQuestionSteps,
   markRunSteps,
+  outboxKeyExistsSteps,
   ownerWorkspaceSteps,
   recordSplitFiledSteps,
-  splitPartOfIssueSteps,
+  splitPartIdForWorkSteps,
   splitPartsSteps,
   unfiledAutoSplitSteps,
   workStartSteps,
@@ -124,10 +125,9 @@ export async function isSubIssue(
   tracker: TrackerAdapter | null,
   item: WorkItemRecord,
 ): Promise<boolean> {
-  if (await store.run((q) => splitPartOfIssueSteps(q, item.id))) return true;
+  if (await store.run((q) => splitPartIdForWorkSteps(q, item))) return true;
   const issueId = item.linearIssueId;
   if (issueId === null) return false;
-  if (await store.run((q) => splitPartOfIssueSteps(q, issueId))) return true;
   if (!tracker?.readBriefIssue) return false;
   return tracker.readBriefIssue(item.key).then(
     (read) => read?.parent != null,
@@ -326,15 +326,10 @@ export function* startSplitSteps(
       payload: { sessionId, itemId: item.id, kind: "response", body },
       now,
     });
-  if (!drafts.length)
-    return yield* recordSplitFiledSteps(
-      q,
-      current.id,
-      earlier.flatMap((issue) => issue ?? []),
-      now,
-    );
+  if (!drafts.length) return yield* recordSplitFiledSteps(q, current.id, earlier, now);
   if (actor === null) {
     if (native) throw new Error("Paws could not tell who may start this split's work.");
+    if (earlier.some(Boolean)) yield* recordSplitFiledSteps(q, current.id, earlier, now);
     yield* reply(
       followUpSummary(
         {
@@ -411,7 +406,10 @@ export function* answerSplitSteps(q: Q, question: StoredQuestion, now: number): 
       item.state !== "failed"
     ) {
       const parts = yield* splitPartsSteps(q, split.id);
-      if (split.filedAt === null || parts.length < split.drafts.length)
+      if (
+        (split.filedAt === null || parts.length < split.drafts.length) &&
+        !(yield* outboxKeyExistsSteps(q, `split-filed:${split.id}`))
+      )
         yield* startSplitSteps(q, split, item, now);
     }
     return;

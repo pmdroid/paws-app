@@ -13,12 +13,14 @@ function workspaceKey(spec: PluginSettingsSpec, workspaceId?: string) {
 }
 
 export function readVmPluginOptions(
-  home: string,
+  source: string | SettingSections,
   id: string,
   spec: PluginSettingsSpec,
   workspaceId?: string,
 ): Record<string, VmSettingValue> {
-  const options = table(readSettingSections(home).vm_options);
+  const options = table(
+    (typeof source === "string" ? readSettingSections(source) : source).vm_options,
+  );
   const scope = workspaceKey(spec, workspaceId);
   const values: [string, VmSettingValue][] = [];
   for (const { id: name, type } of spec.fields) {

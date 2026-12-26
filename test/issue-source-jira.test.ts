@@ -1,3 +1,4 @@
+import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
 import { createHmac } from "node:crypto";
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -623,6 +624,24 @@ describe.each([
     expect(intake.provider(INSTANCE)!.closingKeyword({ externalId: "10001", key: "PAS-7" })).toBe(
       "Fixes PAS-7",
     );
+  });
+
+  test.each([...sourceCases])("keeps work in Paws for a %s", async (scenario) => {
+    const jira = fakeJira();
+    seedIssues(jira);
+    const { intake, host, starts, deliverIssueUpdate } = await boot(jira);
+    await connect(host);
+    const { request } = delivery(jira.secret(), labelAdded({ id: "10001", key: "PAS-7" }));
+    expect((await intake.handleWebhook(INSTANCE, request)).status).toBe(200);
+    await intake.drain();
+    expect(await startWorkFromIssue(store.db, starts[0]!)).toEqual({ kind: "started" });
+    await checkSourceFollowUps(store.db, scenario, deliverIssueUpdate);
+    expect(
+      jira.calls.filter((call) => call.method === "POST" && call.path === "/rest/api/3/issue"),
+    ).toEqual([]);
+    expect(jira.issues.size).toBe(1);
+    if (scenario.startsWith("split"))
+      expect(jira.issues.get("10001")?.status.name).toBe("In Progress");
   });
 
   test("an older connection with changed settings cannot silently reconnect to another site", async () => {

@@ -1,4 +1,4 @@
-import type { PluginDefinition, VmAdapter, VmRunnerBootstrap } from "./api";
+import type { PluginDefinition, VmAdapter, VmRunnerBootstrap, VmCreateSpec } from "./api";
 
 import type { VmCatalogue, VmCapacity, VmProviderCatalogue } from "../core";
 export type VmLifecyclePolicy = Pick<
@@ -21,7 +21,7 @@ export interface VmProviderPlugin {
     verifyInbound?(name: string): Promise<void>;
     createFirstBoot?(
       name: string,
-      spec: VmCapacity & { startupData: string },
+      spec: VmCapacity & Pick<VmCreateSpec, "options"> & { startupData: string },
       operationId: string,
       receipt: {
         issuanceId: string;

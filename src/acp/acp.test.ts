@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { git } from "./git";
+import { setJournalSink } from "../journal";
 import * as gitCommands from "./git";
 import { minimalAgentEnv } from "./env";
 import { executeItem } from "./executor";
@@ -2931,3 +2932,167 @@ test("turn-end Closeout marks agent state as closeout and evaluates unprobed rul
   };
   expect(report.rules).toMatchObject([{ id: "ok-rule", result: { exitCode: 0 } }]);
 }, 20_000);
+
+test("an adapter error cannot echo a removed sign-in into the transcript or journal", async () => {
+  const { home, pawsRoot, worktree } = await layoutRepo();
+  const key = "synthetic-hyphenated-agent-key";
+  const file = join(pawsRoot, "api-key.json");
+  await writeFile(file, JSON.stringify({ kind: "api_key", agent: "claude", key }));
+  const events: AcpEvent[] = [];
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const result = await runAgent({
+      role: "implementer",
+      profile: { agent: "claude", model: null },
+      itemId: "ENG-1",
+      runId: "adapter-failure",
+      prompt: "",
+      worktreePath: worktree,
+      pawsRoot,
+      checkpoint: false,
+      env: { HOME: home, PATH: process.env.PATH },
+      command: process.execPath,
+      args: [
+        "-e",
+        `
+        require("node:fs").unlinkSync(process.env.HOME + "/.paws/api-key.json");
+        console.error("provider rejected " + process.env.ANTHROPIC_API_KEY);
+        process.exit(1);
+      `,
+      ],
+      onEvent: (event) => {
+        events.push(event);
+      },
+    });
+    expect(result.stopReason).toBe("error");
+    expect(result.errorMessage).toContain("provider rejected [redacted]");
+    const transcript = await readFile(result.transcriptPath!, "utf8");
+    expect(transcript).toContain("provider rejected [redacted]");
+    expect(JSON.stringify({ transcript, events, lines, result })).not.toContain(key);
+  } finally {
+    restore();
+  }
+});
+
+test("an adapter prompt error is scrubbed before the journal or error data get shortened", async () => {
+  const { home, root, pawsRoot, worktree } = await layoutRepo();
+  const key = "synthetic-hyphenated-agent-key";
+  await writeFile(
+    join(pawsRoot, "api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "claude", key }),
+  );
+  const files = await writeScript(root, {
+    steps: [
+      { type: "turn_error", message: "failure " + key, data: { message: "a".repeat(1985) + key } },
+    ],
+  });
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    const result = await runAgent({
+      role: "implementer",
+      profile: { agent: "claude", model: null },
+      itemId: "ENG-1",
+      runId: "prompt-failure",
+      prompt: "reply",
+      worktreePath: worktree,
+      pawsRoot,
+      checkpoint: false,
+      env: { HOME: home, PATH: process.env.PATH },
+      command: process.execPath,
+      args: fakeAgentArgs(files),
+    });
+    expect(result.errorMessage).toContain("failure [redacted]");
+    const transcript = await readFile(result.transcriptPath!, "utf8");
+    expect(JSON.stringify({ transcript, lines, result })).not.toContain("synthetic-hyph");
+  } finally {
+    restore();
+  }
+});
+
+test("tool property names and malformed notifications cannot repeat a launch key", async () => {
+  const { home, root, pawsRoot, worktree } = await layoutRepo();
+  const key = "synthetic-account-label";
+  await writeFile(
+    join(pawsRoot, "api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "claude", key }),
+  );
+  const files = await writeScript(root, {
+    steps: [
+      { type: "unknown_response", id: { [key]: key } },
+      { type: "terminal", command: "printf", args: ["safe"] },
+      { type: "terminal", command: "printf", args: ["prefix-" + key] },
+      { type: "fs_read", path: join(worktree, key) },
+      { type: "update", update: { sessionUpdate: "malformed", detail: key } },
+      {
+        type: "update",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "read",
+          title: "Inspect",
+          rawOutput: { nested: [{ [key]: "value" }] },
+        },
+      },
+      { type: "turn_error", message: "end", data: {} },
+    ],
+  });
+  const events: AcpEvent[] = [];
+  const diagnostics: string[] = [];
+  const restore = setJournalSink((line) => diagnostics.push(line));
+  const logger = spyOn(console, "error").mockImplementation((...args) => {
+    diagnostics.push(JSON.stringify(args));
+  });
+  try {
+    const result = await runAgent({
+      role: "implementer",
+      profile: { agent: "claude", model: null },
+      itemId: "ENG-1",
+      runId: "tool-output",
+      prompt: "reply",
+      worktreePath: worktree,
+      pawsRoot,
+      checkpoint: false,
+      env: { HOME: home, PATH: process.env.PATH },
+      command: process.execPath,
+      args: fakeAgentArgs(files),
+      onEvent: (event) => void events.push(event),
+    });
+    const transcript = await readFile(result.transcriptPath!, "utf8");
+    expect(transcript.includes("nested")).toBe(true);
+    const trace = await readResult(files.resultPath);
+    expect(trace.terminals.map((entry) => entry.ok)).toEqual([true, false]);
+    expect([transcript, JSON.stringify(events), ...diagnostics].some((s) => s.includes(key))).toBe(
+      false,
+    );
+  } finally {
+    restore();
+    logger.mockRestore();
+  }
+});
+
+test("a key matching a protocol field preserves the ACP response envelope", async () => {
+  const { home, root, pawsRoot, worktree } = await layoutRepo();
+  await writeFile(
+    join(pawsRoot, "api-key.json"),
+    JSON.stringify({ kind: "api_key", agent: "claude", key: "error" }),
+  );
+  const files = await writeScript(root, {
+    steps: [{ type: "turn_error", message: "provider refused", data: {} }],
+  });
+  const result = await runAgent({
+    role: "implementer",
+    profile: { agent: "claude", model: null },
+    itemId: "ENG-1",
+    runId: "field-name",
+    prompt: "reply",
+    worktreePath: worktree,
+    pawsRoot,
+    checkpoint: false,
+    env: { HOME: home, PATH: process.env.PATH },
+    command: process.execPath,
+    args: fakeAgentArgs(files),
+  });
+  expect(result.stopReason).toBe("error");
+  expect(result.errorMessage).toContain("provider refused");
+});
