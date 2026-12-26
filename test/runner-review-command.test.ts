@@ -237,6 +237,7 @@ test("a Codex review finds pinned bun in login and non-login shells", async () =
 test("a Codex review command runs codex exec review of base..head in the run's checkout at head", async () => {
   const { result, ran, base, head, accountHome, worktree } = await reviewOnRunner({
     agent: "codex",
+    apiKey: "severity",
     fallback: true,
     events: [
       { type: "thread.started", thread_id: "thread-1" },

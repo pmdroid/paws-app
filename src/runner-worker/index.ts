@@ -1152,7 +1152,11 @@ async function reviewCommandTurn(input: {
   };
   if (cancelled) return { ...ended, stopReason: "cancelled", errorMessage: "Review cancelled" };
   if (!outcome.ok) return { ...ended, stopReason: "error", errorMessage: outcome.reason };
-  input.onText(JSON.stringify(outcome.findings));
+  const findings = outcome.findings.map((finding) => ({
+    ...input.redaction.record(finding, true),
+    severity: finding.severity,
+  }));
+  input.onText(JSON.stringify(findings));
   return { ...ended, stopReason: "end_turn" };
 }
 
@@ -2925,7 +2929,8 @@ export async function executeRunnerCommand(
           ? await runWithFollowUps(current, options.followUp ?? noFollowUp, runner).finally(endTurn)
           : await runner(current).finally(endTurn);
     rememberAccount();
-    reviewText = redaction.text(reviewText);
+    if (!(command.type === "review" && command.reviewCommand))
+      reviewText = redaction.text(reviewText);
     const { usage: promptUsage, ...initialRun } = redaction.turn(turn);
     let run = initialRun;
     if (
