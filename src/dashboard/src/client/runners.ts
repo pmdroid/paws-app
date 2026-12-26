@@ -79,6 +79,7 @@ export type RunnerCodingAgent = {
     sessions: number | null;
     error: string | null;
     requestedAt: number;
+    plugin?: true;
   } | null;
   reportedAt: number | null;
 };
@@ -376,7 +377,7 @@ function codingAgentRows(
       let error = "";
       if (pending?.status === "failed") {
         tag = ["bad", "Install failed"];
-        error = `<p class="runner-skill-error" role="note">${esc(pending.error ?? "The runner did not report why.")}</p>`;
+        error = `<p class="runner-skill-error" role="note">${esc(pending.error ?? "The runner did not report why.")}${pending.plugin ? " Work uses the copy that ships with Paws." : ""}</p>`;
       } else if (pending?.status === "waiting") {
         tag = ["running", "Waiting"];
         const sessions = pending.sessions === null ? "sessions" : sessionCount(pending.sessions);
@@ -386,7 +387,9 @@ function codingAgentRows(
         detail =
           pending.status === "requested"
             ? `Installing ${pending.version} at the runner's next heartbeat.`
-            : `Installing ${pending.version}. Sessions use ${current} until it is in place.`;
+            : pending.plugin
+              ? `Installing ${pending.version} from its plugin. New work waits for it, for at most 15 minutes.`
+              : `Installing ${pending.version}. Sessions use ${current} until it is in place.`;
       } else if (update) tag = ["warn", "Update available"];
       else tag = ["ok", "Up to date"];
       const newest =
