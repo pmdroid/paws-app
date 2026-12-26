@@ -2,16 +2,18 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boatTokenPath, exeDevTokenPath } from "../src/config";
+import { boatTokenPath, exeDevTokenPath, vmProviderTokenPath } from "../src/config";
 import { removeSecret, saveSecret } from "../src/credentials";
 import { vmProviderChecksSteps, type Db } from "../src/db";
 import { setJournalSink } from "../src/journal";
+import { createExeDevVmPlugin } from "../src/plugins";
 import { createFakeExeDev } from "../src/provisioning";
 import {
   createVmProviderChecks,
-  exeDevKeyCheck,
+  vmPluginKeyChecks,
   type VmProviderKeyCheck,
 } from "../src/vm-provider-checks";
+import { fakeVmProvider } from "./fake-vm-provider";
 import { describePglite, type PgliteTestDb } from "./pglite-fixtures";
 
 const opened: PgliteTestDb[] = [];
@@ -31,7 +33,7 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
   const checks = createVmProviderChecks({
     db: handle.db,
     home,
-    checks: { "exe-dev": exeDevKeyCheck(exe) },
+    checks: vmPluginKeyChecks(home, [createExeDevVmPlugin(exe, () => false)], []),
     now: () => clock,
   });
   return { db: handle.db, home, exe, checks, tick: () => (clock += 1_000) };
@@ -40,6 +42,27 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
 const rows = (db: Db) => db.run((q) => vmProviderChecksSteps(q));
 
 describePglite((connect) => {
+  test("disabled plugins and plugins claiming another credential cannot check a saved key", async () => {
+    const { db, home } = await setup(connect);
+    const { plugin, check } = fakeVmProvider("limited");
+    const other = { ...plugin, secret: { ...plugin.secret, name: "boat" }, checkKey: check };
+    expect(vmPluginKeyChecks(home, [], [other])).toEqual({});
+    let enabled = false;
+    const checks = createVmProviderChecks({
+      db,
+      home,
+      checks: vmPluginKeyChecks(home, [], [{ ...plugin, checkKey: check }]),
+      enabled: () => enabled,
+    });
+    await saveSecret(vmProviderTokenPath(home, "fake"), "synthetic");
+    expect(checks.canCheck("fake")).toBe(false);
+    await checks.runVmProviderChecks();
+    expect(await rows(db)).toEqual([]);
+    enabled = true;
+    await checks.runVmProviderChecks();
+    expect(await rows(db)).toMatchObject([{ name: "fake", state: "limited" }]);
+  });
+
   test("a working ls stores working, a 401 keeps last_working_at, a timeout is unreachable", async () => {
     const { db, home, exe, checks, tick } = await setup(connect);
     await saveSecret(exeDevTokenPath(home), "exe-token");

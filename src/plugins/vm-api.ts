@@ -9,6 +9,12 @@ export type { VmCapacity, VmRate, VmSize, VmCatalogue } from "../core";
 
 export interface VmProviderPlugin {
   definition: PluginDefinition & { readonly kind: "vm-provider" };
+  checkKey?(
+    key: string,
+    signal: AbortSignal,
+  ): Promise<{
+    state: "working" | "limited" | "rejected" | "unreachable";
+  }>;
   secret: Readonly<{ name: string; label: string }>;
   capabilities: Readonly<{ sleep: boolean; exec: boolean; snapshot: boolean }>;
   adapter: VmAdapter & {

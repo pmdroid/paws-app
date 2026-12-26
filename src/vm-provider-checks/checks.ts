@@ -29,9 +29,11 @@ export type VmProviderChecksOptions = {
   checks: Partial<Record<VmProviderKeyName, VmProviderKeyCheck>>;
   now?: () => number;
   timeoutMs?: number;
+  enabled?: (name: string) => boolean;
 };
 
 export type VmProviderChecks = {
+  canCheck(name: string): boolean;
   checkVmProviderKey(
     name: VmProviderKeyName,
     signal: AbortSignal,
@@ -46,9 +48,11 @@ export type VmProviderChecks = {
 export function createVmProviderChecks(options: VmProviderChecksOptions): VmProviderChecks {
   const now = options.now ?? Date.now;
   const timeoutMs = options.timeoutMs ?? VM_PROVIDER_CHECK_TIMEOUT_MS;
+  const canCheck = (name: string) =>
+    Object.hasOwn(options.checks, name) && (options.enabled?.(name) ?? true);
 
   async function checkVmProviderKey(name: VmProviderKeyName, signal: AbortSignal) {
-    const check = options.checks[name];
+    const check = canCheck(name) ? options.checks[name] : undefined;
     if (check === undefined) return null;
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     const late = Promise.withResolvers<VmProviderCheckResult>();
@@ -93,7 +97,7 @@ export function createVmProviderChecks(options: VmProviderChecksOptions): VmProv
     }
   }
 
-  return { checkVmProviderKey, runVmProviderCheck, runVmProviderChecks };
+  return { canCheck, checkVmProviderKey, runVmProviderCheck, runVmProviderChecks };
 }
 
 export async function saveVmProviderCheck(

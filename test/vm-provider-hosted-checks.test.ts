@@ -1,6 +1,7 @@
+import { createBoatVmPlugin } from "../src/plugins";
 import { describe, expect, test } from "bun:test";
 import { createBoat, type ExeDevFetch } from "../src/provisioning";
-import { boatKeyCheck } from "../src/vm-provider-checks";
+import { bundledKeyCheck } from "../src/vm-provider-checks";
 
 type Sent = { url: string; method: string };
 
@@ -24,7 +25,7 @@ function boat(respond: (sent: Sent) => Response | Promise<Response>) {
     lookup: () => null,
     timeoutMs: { listVms: 20 },
   });
-  return { check: boatKeyCheck(client), sent };
+  return { check: bundledKeyCheck(createBoatVmPlugin(client, () => false)), sent };
 }
 
 describe("boat key check", () => {

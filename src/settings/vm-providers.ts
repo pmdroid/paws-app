@@ -94,7 +94,8 @@ export async function handleVmProvidersSettingsRequest(
   const body = (await readJson(request).catch(() => null)) as Record<string, unknown> | null;
   if (request.method === "POST") {
     const key = body?.key;
-    if (!isProviderKey(key)) return json({ error: "Name a VM provider key to check." }, 400);
+    if (typeof key !== "string" || (!isProviderKey(key) && !options.checks.canCheck?.(key)))
+      return json({ error: "Name a VM provider key to check." }, 400);
     await checkOnce(options, key, now);
     return status(options);
   }
@@ -271,6 +272,9 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
               }
             : {}),
         ...plugin,
+        ...(plugin.installed !== false && options.checks.canCheck?.(plugin.id)
+          ? { canCheck: true }
+          : {}),
         status: byId[plugin.id] ?? {
           set: operatorStatus?.set ?? false,
           off: operatorStatus?.off ?? true,
