@@ -49,7 +49,7 @@ function providerKey(id: string, label: string) {
 export const keyName = (id: string) => (id === "exe-dev" ? "exeDev" : id);
 export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
   ...Object.fromEntries(
-    vmProviders.flatMap((p) =>
+    vmProviders().flatMap((p) =>
       "member" in p && p.member ? [[keyName(p.id), providerKey(p.id, p.secret.label)]] : [],
     ),
   ),

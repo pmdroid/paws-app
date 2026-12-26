@@ -27,6 +27,9 @@ try {
   mkdirSync(sources);
   for (const name of TYPES)
     cpSync(join(root, `src/plugins/${name}.ts`), join(sources, `${name}.ts`));
+  cpSync(join(root, "src/core/vm-catalogue.ts"), join(sources, "vm-catalogue.ts"));
+  const vmApi = join(sources, "vm-api.ts");
+  writeFileSync(vmApi, readFileSync(vmApi, "utf8").replaceAll('"../core"', '"./vm-catalogue"'));
   // Why: Stage plugins use types from all over Paws and can't be written outside it yet.
   const api = join(sources, "api.ts");
   const text = readFileSync(api, "utf8");

@@ -61,11 +61,12 @@ export function createFollowUpRoute(options: FollowUpRouteOptions) {
         { status: 400 },
       );
     const visible = await store.run(function* (q) {
-      for (const filed of yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId)) {
+      const origins = yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId);
+      for (const filed of origins) {
         const origin = yield* getWorkItemSteps(q, filed.itemId);
-        if (origin && itemVisibleWith(origin, access.sessionIds)) return true;
+        if (!origin || !itemVisibleWith(origin, access.sessionIds)) return false;
       }
-      return false;
+      return origins.length > 0;
     });
     if (!visible) return Response.json({ error: "Follow-up not found." }, { status: 404 });
     const actor = { workspaceId: principal.workspaceId, userId: principal.userId };

@@ -7,6 +7,7 @@ import { readConfigText } from "../test/saved-settings";
 import { handleAgentSettingsRequest, handleTimeLimitSettingsRequest } from "../src/settings";
 import { handleStatusRequest } from "../src/dashboard";
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
+import { localSessionResponse } from "../test/local-session";
 
 const directory = process.argv[2];
 if (!directory) throw new Error("Provide a directory for the screenshots");
@@ -20,7 +21,7 @@ const server = Bun.serve({
   port: 0,
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === "/api/auth/session") return new Response(null, { status: 404 });
+    if (path === "/api/auth/session") return localSessionResponse();
     if (path === "/api/runners/models") return Response.json({ catalogs: [] });
     if (path === "/api/runners/accounts")
       return Response.json({

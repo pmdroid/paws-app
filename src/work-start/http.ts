@@ -18,6 +18,8 @@ import {
   workspaceMemberSteps,
   workspaceMemberNamesSteps,
   workStartForKeySteps,
+  filedIssueOriginsSteps,
+  ITEM_DEPENDENCY,
   workTemplateExistsSteps,
   workTemplatesForUserSteps,
   type Db,
@@ -167,12 +169,13 @@ function internalStartKey(key: string): boolean {
 async function immediateKeyFor(store: Db, workspaceId: string, clientToken: string) {
   const key = immediateKey(clientToken);
   if (await store.run((q) => workStartForKeySteps(q, workspaceId, key))) return key;
-  if (
-    !internalStartKey(clientToken) &&
-    (await store.run((q) => workStartForKeySteps(q, workspaceId, clientToken)))
-  )
+  if (internalStartKey(clientToken)) return key;
+  return store.run(function* (q) {
+    const existing = yield* workStartForKeySteps(q, workspaceId, clientToken);
+    if (!existing || (yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, existing.itemId)).length)
+      return key;
     return clientToken;
-  return key;
+  });
 }
 
 function proposalKey(clientToken: string): string {

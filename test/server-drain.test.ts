@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { databaseProbeSteps } from "../src/db";
 import { startPaws } from "../src/index";
 import { migratedHome } from "./helpers";
+import { localEnv, openLocalPaws } from "./local-paws";
 import { sqlRows, sqlRun, tempStore } from "./pglite";
 import { startServer } from "../src/server";
 
@@ -67,39 +68,26 @@ test("Paws shutdown joins an accepted HTTP operation before closing SQLite", asy
   const home = await migratedHome();
   const entered = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
-  const nativeFetch = globalThis.fetch;
-  globalThis.fetch = Object.assign(
-    async (_url: unknown, init?: RequestInit) => {
-      const { query } = JSON.parse(String(init?.body)) as { query: string };
-      if (query.includes("StartLinearSession")) {
-        entered.resolve();
-        await gate.promise;
-        throw new Error("Offline session creation ended.");
-      }
-      if (query.includes("agentSessions"))
-        return Response.json({
-          data: { agentSessions: { nodes: [], pageInfo: { hasNextPage: false } } },
-        });
-      throw new Error("Unexpected offline Linear request.");
+  const collector = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async () => {
+      entered.resolve();
+      await gate.promise;
+      return new Response();
     },
-    { preconnect: () => undefined },
-  );
-  const paws = await startPaws({
-    PAWS_HOME: home,
-    PAWS_PORT: "0",
-    LINEAR_ACCESS_TOKEN: "offline-token",
   });
-  const origin = `http://127.0.0.1:${paws.server.port}`;
+  const paws = await startPaws(localEnv(home));
   let request: Promise<Response | null> | undefined;
   try {
-    const page = await (await nativeFetch(`${origin}/dashboard/`)).text();
-    const csrf = page.match(/name="paws-csrf" content="([^"]+)"/)?.[1];
-    expect(csrf).toBeDefined();
-    request = nativeFetch(`${origin}/api/linear/sessions`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json", "x-paws-csrf": csrf! },
-      body: JSON.stringify({ target: "ENG-1" }),
-    }).catch(() => null);
+    const local = await openLocalPaws(paws.server);
+    request = local
+      .request("/api/settings/telemetry/check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ endpoint: `http://127.0.0.1:${collector.port}` }),
+      })
+      .catch(() => null);
     await entered.promise;
     let stopped = false;
     const stopping = paws.stop().then(() => {
@@ -120,6 +108,6 @@ test("Paws shutdown joins an accepted HTTP operation before closing SQLite", asy
     gate.resolve();
     await paws.stop();
     await request;
-    globalThis.fetch = nativeFetch;
+    await collector.stop(true);
   }
 });

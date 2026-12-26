@@ -2,7 +2,7 @@ import { boatCatalogue } from "../plugins";
 import type { SettingSections } from "./settings-store";
 
 import { vmProviders } from "./vm-provider-tokens";
-export const MEMBER_VM_PROVIDERS = vmProviders.flatMap((p) =>
+export const MEMBER_VM_PROVIDERS = vmProviders().flatMap((p) =>
   "member" in p && p.member ? [p.id] : [],
 );
 export type MemberVmProviderName = (typeof MEMBER_VM_PROVIDERS)[number];
