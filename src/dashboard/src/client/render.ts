@@ -770,7 +770,8 @@ function issuePage(
         layoutStatus.kind === "working" && item.state === "running" && run?.state === "running",
       setup,
       setupAt: snapshot.agentChecks?.reduce(
-        (time, check) => Math.max(time, Date.parse(check.finishedAt ?? check.startedAt)),
+        (lastCheckAt, check) =>
+          Math.max(lastCheckAt, Date.parse(check.finishedAt ?? check.startedAt)),
         0,
       ),
       checks: checks.main,
