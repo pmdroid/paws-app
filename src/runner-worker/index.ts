@@ -1410,16 +1410,13 @@ export async function executeRunnerCommand(
       ? (text: string) => redactGitHubTokens(text, githubRead?.tokens())
       : undefined;
   function emit(event: RunnerWorkerEvent): void {
-    const stamped = {
-      ...redaction.record(event, true),
-      type: event.type,
-      ...("requestId" in event ? { requestId: event.requestId } : {}),
-      ...(event.type === "acp"
-        ? { event: { ...redaction.record(event.event, true), type: event.event.type } }
-        : {}),
-      ...(event.type === "closeout_output" ? { sha256: event.sha256 } : {}),
-      t: new Date().toISOString(),
-    };
+    if (event.type === "acp") {
+      const clean = redaction.record(event.event, true);
+      clean.type = event.event.type;
+      event = { type: "acp", event: clean };
+    }
+    if (event.type === "progress") event = { ...event, text: redaction.text(event.text) };
+    const stamped = { ...event, t: new Date().toISOString() };
     const line = `${command.type === "run" && command.githubRead ? redactedJson(stamped, githubRead?.tokens()) : JSON.stringify(stamped)}\n`;
     const length = Buffer.byteLength(line);
     if (event.type === "acp" && journalSize + length > ACTIVITY_JOURNAL_LIMIT) {
@@ -1445,11 +1442,7 @@ export async function executeRunnerCommand(
     });
     if (!parsed.success || parsed.data.type !== "closeout") return;
     if (parsed.data.progress.type !== "output") return emit(parsed.data);
-    const progressOutput = parsed.data.progress;
-    const snapshot = redactedJson(
-      { ...parsed.data, progress: { ...redaction.record(progressOutput, true), type: "output" } },
-      githubRead?.tokens(),
-    );
+    const snapshot = redactedJson(parsed.data, githubRead?.tokens());
     replaceOutputFile(options, "closeout-output.json", snapshot);
     emit({ type: "closeout_output", sha256: createHash("sha256").update(snapshot).digest("hex") });
   }

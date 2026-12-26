@@ -797,6 +797,7 @@ function endTurnAtPromptResponse(
   const safeMessage = (message: AnyMessage) => {
     if (!message || typeof message !== "object") return message;
     if (!("id" in message)) return redaction.record(message);
+    redaction.refresh?.();
     if ("method" in message || pending.delete(message.id)) return message;
     return { ...message, id: null };
   };

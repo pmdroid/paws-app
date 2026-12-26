@@ -55,6 +55,7 @@ export class AccountRedaction {
   }
 
   caught(error: unknown): unknown {
+    this.refresh?.();
     if (!this.active) return error;
     if (error instanceof SyntaxError) return "Invalid agent response";
     return this.text(error instanceof Error ? error.message : String(error));
