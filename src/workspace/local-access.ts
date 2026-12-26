@@ -1,6 +1,5 @@
 import { localOwnerSteps, type Db } from "../db";
 import { createWorkspaceAccess, type WorkspaceAccess, type WorkspaceClient } from "./access";
-import type { OnboardingReadinessReader } from "./onboarding-page";
 import {
   issueWorkspaceSession,
   LOCAL_WORKSPACE_COOKIE,
@@ -120,7 +119,6 @@ function isIssueSourceCallback(request: Request): boolean {
 export function startLocalWorkspaceAccess(options: {
   store: Db;
   pluginsEnabled?: () => boolean;
-  onboardingReadiness?: OnboardingReadinessReader;
   secretsDir?: string;
   interruptItem?: (itemId: string) => Promise<void>;
   now?: () => number;

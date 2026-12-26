@@ -77,37 +77,17 @@ There is one admission mode: automatic. No admin approves a new member. When a p
 
 Who may delegate an issue to Paws is decided when the delegation arrives, with the person's live Linear membership. Each refusal ends the session with an error that starts "Paws did not start this work.":
 
-| Delegator                           | Reason in the error                                                       |
-| ----------------------------------- | ------------------------------------------------------------------------- |
-| Inactive Linear account             | Your Linear account is not active.                                        |
-| Linear guest                        | Linear guests can't use Paws.                                             |
-| Not in the issue's Linear team      | You are not a member of this issue's Linear team.                         |
-| Inactive Paws membership            | Your Paws workspace membership is not active.                             |
-| Active team member, never signed in | No error. Paws holds the delegation and posts one sign-in action (below). |
+| Delegator                      | Reason in the error                                                      |
+| ------------------------------ | ------------------------------------------------------------------------ |
+| Inactive Linear account        | Your Linear account is not active.                                       |
+| Linear guest                   | Linear guests can't use Paws.                                            |
+| Not in the issue's Linear team | You are not a member of this issue's Linear team.                        |
+| Inactive Paws membership       | Your Paws workspace membership is not active.                            |
+| Never signed in to Paws        | Paws could not start work. Link your tracker in Settings › Your account. |
 
 ## A first delegation
 
-A Linear member who has never signed in to Paws can delegate an issue anyway. Paws holds the delegation instead of refusing it, and the same Linear session carries the person through setup. What the session shows is in [Linear agent sessions](linear-agent-sessions.md).
-
-1. The delegator presses **Sign in to Paws** in the session. It opens `/onboard/<link id>`, which starts Linear sign-in.
-2. After sign-in, Paws creates the membership as in [Admission](#admission), releases the hold, and redirects to `/onboard/<link id>`, now the onboarding page.
-3. The onboarding page lists the steps in order. Each step is a database fact; the page re-reads itself every 15 seconds (every 3 seconds while a VM is being set up) and never reads Linear.
-
-| Step             | Done when                                                                                                                          | Otherwise                                                                                                                                       |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Linear           | Always, once signed in: "Signed in as <email>."                                                                                    | —                                                                                                                                               |
-| Membership       | Active member of the issue's team: "Member of <team>."                                                                             | A Linear guest is refused. Someone outside the team is asked to have a team admin add them.                                                     |
-| Runner           | An issue VM allowance above 0 (the per-member limit or an active grant): "Paws runs this task in an issue VM from your allowance." | "You have no issue VM allowance. A workspace admin must give you one before Paws can run your tasks."                                           |
-| Claude and Codex | The member's own account is signed in                                                                                              | **Open Agent accounts**, with the agents an admin has to add or reconnect. Without an allowance, the step reads "After the runner".             |
-| GitHub credit    | Linked: "Commits will credit @<login>."                                                                                            | Optional. A consent box and **Link GitHub**; GitHub returns the member to this page. Skipping it is fine: the commits are by the Paws App only. |
-
-The heading reads "Welcome, <first name>" and the lead line counts the remaining steps ("2 more steps before Paws starts PAS-n."). Once nothing is missing it reads "You're set up. Paws runs PAS-n in an issue VM." The member can close the tab: Paws starts the task by itself once the allowance and the agents are ready (see [Automatic start](#automatic-start)).
-
-Onboarding counts only agent accounts the member signed in themselves. Linear guests never reach this page. The credit link is in [GitHub App](github-app.md#credit-link).
-
-### Automatic start
-
-The resume never waits on a clock. A runner heartbeat or an agent sign-in becoming ready queues one `runner_setup.check` for the delegator, which reads the database only. If an eligible runner now has the agent ready, the item leaves its hold and the scheduler places it by the normal checks.
+A Linear member signs in to Paws once before delegating an issue. If they haven't, Paws doesn't start and the Linear session shows a link to **Settings › Your account**. After signing in, delegate the issue again.
 
 ### Repository access
 

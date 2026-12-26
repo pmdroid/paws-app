@@ -1,15 +1,10 @@
-import { createHmac } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import {
-  createInboxStore,
-  handleLinearWebhook,
   parseAgentEvent,
   parseLinearAdministration,
   parseLinearSessionInstallation,
   parseLinearUndelegation,
-  type AcceptedLinearEvent,
 } from "../src/linear";
-import { tempStore } from "./pglite";
 
 const scope = {
   organizationId: "organization",
@@ -154,90 +149,6 @@ describe("Linear administration event normalization", () => {
     expect(parseLinearSessionInstallation(event(raw))).toBeNull();
     expect(parseLinearSessionInstallation({ ...event(raw), source: "poll" })).toBeNull();
   });
-
-  test.each(["team", "issue", "event"])(
-    "signed contradictory %s ownership cannot persist session installation scope",
-    async (contradiction) => {
-      const db = await tempStore();
-      try {
-        const source = {
-          ...payload,
-          type: "AgentSessionEvent",
-          action: "created",
-          agentSession: {
-            id: "session",
-            ...scope,
-            issueId: "issue",
-            issue: { id: "issue", teamId: "team", team: { id: "team" } },
-          },
-        };
-        if (contradiction === "team") source.agentSession.issue.team.id = "other-team";
-        if (contradiction === "issue") source.agentSession.issue.id = "other-issue";
-        const raw = JSON.stringify(source);
-        const signature = createHmac("sha256", "fake-webhook-secret").update(raw).digest("hex");
-        let received = false;
-        const response = await handleLinearWebhook(
-          new Request("http://localhost/webhook", {
-            method: "POST",
-            body: raw,
-            headers: { "linear-delivery": "session-delivery", "linear-signature": signature },
-          }),
-          "fake-webhook-secret",
-          {
-            store: createInboxStore(db.db),
-            now: () => at,
-            onEvent(input) {
-              received = true;
-              expect(
-                parseLinearSessionInstallation(
-                  contradiction === "event" ? { ...input, issueId: "other-issue" } : input,
-                ),
-              ).toBeNull();
-            },
-          },
-        );
-        expect(response.status).toBe(200);
-        expect(received).toBe(true);
-      } finally {
-        await db.close();
-      }
-    },
-  );
-
-  test("the webhook authenticates and persists the administrative payload before dispatch", async () => {
-    const db = await tempStore();
-    try {
-      const raw = JSON.stringify(payload);
-      const accepted: AcceptedLinearEvent[] = [];
-      const store = createInboxStore(db.db);
-      const deps = {
-        store,
-        now: () => at,
-        onEvent: async (input: AcceptedLinearEvent) => {
-          accepted.push(input);
-          expect(await store.get(input.dedupeKey)).not.toBeNull();
-        },
-      };
-      const request = (signature: string) =>
-        new Request("http://localhost/webhook", {
-          method: "POST",
-          body: raw,
-          headers: { "linear-delivery": "delivery", "linear-signature": signature },
-        });
-      expect((await handleLinearWebhook(request("bad"), "fake-webhook-secret", deps)).status).toBe(
-        401,
-      );
-      expect(accepted).toHaveLength(0);
-      const signature = createHmac("sha256", "fake-webhook-secret").update(raw).digest("hex");
-      expect(
-        (await handleLinearWebhook(request(signature), "fake-webhook-secret", deps)).status,
-      ).toBe(200);
-      expect(accepted).toHaveLength(1);
-      expect(parseLinearAdministration(accepted[0]!)?.kind).toBe("teams");
-    } finally {
-      await db.close();
-    }
-  });
 });
 
 describe("Linear issue undelegation", () => {
@@ -283,4 +194,29 @@ describe("Linear issue undelegation", () => {
       parseLinearUndelegation(issue({ delegateId: null }, { delegateId: "paws-app" }), null),
     ).toBeNull();
   });
+
+  test.each(["team", "issue", "event"])(
+    "contradictory %s ownership gives no session installation scope",
+    (contradiction) => {
+      const source = {
+        ...payload,
+        type: "AgentSessionEvent",
+        action: "created",
+        agentSession: {
+          id: "session",
+          ...scope,
+          issueId: "issue",
+          issue: { id: "issue", teamId: "team", team: { id: "team" } },
+        },
+      };
+      if (contradiction === "team") source.agentSession.issue.team.id = "other-team";
+      if (contradiction === "issue") source.agentSession.issue.id = "other-issue";
+      const created = parseAgentEvent(JSON.stringify(source), "session-delivery", at)!;
+      expect(
+        parseLinearSessionInstallation(
+          contradiction === "event" ? { ...created, issueId: "other-issue" } : created,
+        ),
+      ).toBeNull();
+    },
+  );
 });

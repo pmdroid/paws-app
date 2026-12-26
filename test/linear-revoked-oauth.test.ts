@@ -4,7 +4,6 @@ import { isLinearAppRevoked, recordLinearInstallation, revokeLinearInstallation 
 import {
   createLinearAuth,
   createLinearClient,
-  openLinear,
   readStoredToken,
   writeStoredToken,
   type StoredLinearToken,
@@ -137,29 +136,6 @@ test("revocation after token load fences the GraphQL request before transport di
   const pending = client.query("mutation { issueUpdate { success } }");
   await f.revoke();
   await expect(pending).rejects.toThrow("revoked");
-  expect(requests).toBe(0);
-});
-
-test("a revoked installation leaves webhook dispatch available but starts no catch-up polling", async () => {
-  const f = await fixture();
-  await f.revoke();
-  let requests = 0;
-  const opened = await openLinear({
-    db: f.db,
-    store: f.db,
-    secretsDir: join(f.home, "secrets"),
-    env: { LINEAR_CLIENT_ID: "client", LINEAR_APP_USER_ID: "app" },
-    isAuthorized: f.allowed,
-    fetch: async () => {
-      requests++;
-      throw new Error("Offline request must not run");
-    },
-  });
-  expect(opened.tracker).not.toBeNull();
-  expect(opened.webhook.onEvent).toBeDefined();
-  const running = await opened.start();
-  cleanup.push(() => running.stop());
-  await running.catchUp();
   expect(requests).toBe(0);
 });
 

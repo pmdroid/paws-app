@@ -25,18 +25,6 @@ export { defaultSignIn } from "./sign-in-choice";
 export { decideWorkspaceMode } from "./mode";
 export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 
-export {
-  createWorkspaceAssignments,
-  ONBOARDING_EXPIRED_BODY,
-  ONBOARDING_HOLD_MS,
-} from "./assignments";
-export { onboardingPage, onboardingSteps } from "./onboarding-page";
-export type {
-  OnboardingAgent,
-  OnboardingPageInput,
-  OnboardingReadiness,
-  OnboardingReadinessReader,
-} from "./onboarding-page";
 export { handleWorkspaceGitHubIntegration } from "./github-integration";
 export { GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
 export { delegatorCommitCredit, delegatorPullRequestToken } from "./commit-attribution";

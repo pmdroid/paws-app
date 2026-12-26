@@ -8,9 +8,6 @@ export const routes: readonly string[] = `
 /auth/linear/callback
 /auth/linear/install/callback
 /health
-/onboard/*
-/onboard/:id
-/onboard/:id/github
 /setup
 /webhooks
 /webhooks/github

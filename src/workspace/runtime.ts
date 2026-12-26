@@ -1,15 +1,11 @@
 import { journalCaught, journalRejection } from "../journal";
 import { MEMBERSHIP_BACKSTOP_MS, type Db } from "../db";
-import type { WorkspaceAssignments } from "./assignments";
-import type { OnboardingReadinessReader } from "./onboarding-page";
 import type { IssueSourceMembers } from "../plugins";
 import { createWorkspaceAccess, type WorkspaceAccessOptions, type WorkspaceClient } from "./access";
 
 export async function createWorkspaceAccessFromLinear(options: {
   store: Db;
   pluginsEnabled?: () => boolean;
-  assignments?: WorkspaceAssignments;
-  onboardingReadiness?: OnboardingReadinessReader;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
   /* Invariant: Absent when people sign in with GitHub and Paws runs without Linear. */

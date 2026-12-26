@@ -69,20 +69,6 @@ export { isMergeConflictRequest } from "./merge-conflict-request";
 export { createInboxStore } from "./inbox";
 export type { CommitResult, InboxClaim, InboxStore, QueuedLinearEvent } from "./inbox";
 export {
-  INTAKE_CONCURRENCY,
-  INTAKE_DEADLINE_MS,
-  INTAKE_LEASE_MS,
-  INTAKE_POLL_MS,
-  INTAKE_RETRY_MS,
-  createIntakeQueue,
-  createLinearIntake,
-  intakePollMs,
-  wakeIntakeOnInsert,
-  intakeRetryMs,
-  isQueuedIntake,
-} from "./intake-queue";
-export type { IntakeQueue, LinearEventDelivery } from "./intake-queue";
-export {
   LINEAR_ACTOR,
   LINEAR_APP_SCOPES,
   clearLinearRefreshSteps,
@@ -106,26 +92,9 @@ export type {
   LinearEnv,
   StoredLinearToken,
 } from "./oauth";
-export {
-  LOW_BUDGET_FRACTION,
-  POLL_DUE_CURSOR,
-  POLL_INTERVAL_FAILING_MS,
-  POLL_INTERVAL_LOW_BUDGET_MS,
-  POLL_INTERVAL_WEBHOOK_MS,
-  WAKE_GAP_MS,
-  createTimerSleeper,
-  linearBudgetIsLow,
-  persistStopCommand,
-  pollIntervalMs,
-  sleepGapMs,
-  startCatchUpPoller,
-} from "./poller";
-export type { CatchUpPoller, PollSignals, Sleeper } from "./poller";
-export { REDELEGATION_CHECK_DELAY_MS, checkRedelegation } from "./redelegation";
 export { openLinearConnection } from "./connection";
 export type { LinearConnection } from "./connection";
-export { openLinear, sessionHasItemInFlight } from "./runtime";
-export type { LinearRunning, OpenLinear } from "./runtime";
+export { openLinear } from "./runtime";
 export { createLinearTracker } from "./tracker";
 export { subIssueId, planProjectIssueId } from "./legacy-ids";
 export {
@@ -147,14 +116,9 @@ export type {
   SessionReceipt,
   StatusUpdate,
 } from "./types";
-export {
-  TIMESTAMP_WINDOW_MS,
-  handleLinearWebhook,
-  lastVerifiedWebhookMs,
-  parseAgentEvent,
-} from "./webhook";
+export { TIMESTAMP_WINDOW_MS, parseAgentEvent } from "./webhook";
 export { createLinearWebhookRoute } from "./plugin-webhook";
-export type { LinearWebhookDeps, SignatureCheck } from "./webhook";
+export type { SignatureCheck } from "./webhook";
 export { createLinearIssueProvider } from "./issue-provider";
 export {
   answeredInPawsNote,
