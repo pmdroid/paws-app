@@ -835,6 +835,14 @@ test("backfill records old member and workspace methods once without replacing c
   const before = await saved();
   for (const id of ids)
     await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, id, null));
+  const usage = createAccountUsage({
+    store: s.db,
+    secretsDir: s.dir,
+    provider: () => ({ usage: async () => ({ state: "ok", limits: [] }) }),
+  });
+  await usage.tick("device");
+  expect(await s.db.run((q) => providerUsageSteps(q, "device"))).toMatchObject({ state: "ok" });
+  expect(await method("device")).toBeNull();
   const auth = createAgentAuth({ store: s.db, secretsDir: s.dir });
   await auth.backfillMethods();
   expect(await method(s.id)).toBe("device");
