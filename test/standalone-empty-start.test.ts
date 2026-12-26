@@ -93,7 +93,10 @@ test("a draft saved with nothing connected survives a restart and starts once an
     now: 1,
   });
   await seedCredential(again.store, account.id, "codex");
-  expect((await again.read("/api/work")).body.local).toMatchObject({ missing: ["machine"] });
+  expect((await again.read("/api/work")).body.local).toMatchObject({
+    missing: ["machine"],
+    empty: false,
+  });
   const { version } = proposals[0]!;
   const start = await again.send("/api/work/proposals", { itemId, version, action: "start" });
   expect(start.status).toBe(201);
