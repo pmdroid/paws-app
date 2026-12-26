@@ -1,4 +1,9 @@
-import type { IssueBrief, DependencyEdge, EpicSnapshot } from "../core";
+import {
+  LinearIntakeRefusedError,
+  type IssueBrief,
+  type DependencyEdge,
+  type EpicSnapshot,
+} from "../core";
 import {
   applyWorkItemEventSteps,
   getWorkItemSteps,
@@ -9,7 +14,7 @@ import {
   type Steps,
   type Db,
 } from "../db";
-import { LinearIntakeRefusedError, type TrackerAdapter } from "../linear";
+import type { TrackerAdapter } from "../linear";
 import { orderByBlocks, type OrderNode } from "./order";
 import {
   findAcceptedIntake,

@@ -1,5 +1,5 @@
 import { LinearHttpError } from "./graphql";
-import { journalCaught } from "../journal";
+import { journalCaught } from "../../../../src/plugins/bundled-host";
 import type { LinearClient } from "./graphql";
 import type { FetchLike, LinearAuth } from "./oauth";
 import { isRecord, readString } from "./read";

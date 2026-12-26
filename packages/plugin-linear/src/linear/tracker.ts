@@ -14,7 +14,11 @@ import { createLinearMergeReads } from "./merge-context";
 import { createLinearRepositoryMethods, type LinearRepositoryAdapter } from "./repositories";
 import { isRecord, readNumber, readString } from "./read";
 import { schedulingMetadata } from "./scheduling";
-import type { DependencyEdge, EpicSnapshot, LinearSubIssue } from "../core";
+import type {
+  DependencyEdge,
+  EpicSnapshot,
+  LinearSubIssue,
+} from "../../../../src/plugins/bundled-host";
 import type { StatusUpdate } from "./types";
 
 const CHILDREN_QUERY = `query IssueSnapshot($id: String!, $after: String) {

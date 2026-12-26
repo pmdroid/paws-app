@@ -1,4 +1,4 @@
-import { journalCaught } from "../journal";
+import { journalCaught } from "../../../../src/plugins/bundled-host";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   activityKey,

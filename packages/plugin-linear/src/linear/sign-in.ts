@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { IssueSourcePerson, IssueSourceSignIn, IssueSourceSignInCallback } from "../plugins";
+import type {
+  IssueSourcePerson,
+  IssueSourceSignIn,
+  IssueSourceSignInCallback,
+} from "../../../../src/plugins/api";
 import type { FetchLike } from "./oauth";
 import { isRecord } from "./read";
 

@@ -1,4 +1,4 @@
-import { journalCaught } from "../journal";
+import { journalCaught } from "../../../../src/plugins/bundled-host";
 import { isRecord, readNumber, readString } from "./read";
 
 export type LinearEventAction = "created" | "prompted" | "other";

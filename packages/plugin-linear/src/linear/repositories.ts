@@ -4,7 +4,7 @@ import {
   type CandidateRepository,
   type RepositoryHints,
   type RepositorySuggestion,
-} from "../core";
+} from "../../../../src/plugins/bundled-host";
 import type { TrackerRequestOptions } from "./adapter";
 import { isNoticeComment } from "./notice-comments";
 import { LinearGraphQLError, type LinearClient } from "./graphql";

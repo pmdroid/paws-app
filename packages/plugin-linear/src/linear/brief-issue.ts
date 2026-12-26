@@ -1,4 +1,4 @@
-import type { IssueBrief } from "../core";
+import type { IssueBrief } from "../../../../src/plugins/bundled-host";
 import type { TrackerRequestOptions } from "./adapter";
 import type { LinearClient } from "./graphql";
 import { projectOverviewFrom, projectOverviewText } from "./project-scope";

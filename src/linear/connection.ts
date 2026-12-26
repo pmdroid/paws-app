@@ -1,17 +1,19 @@
 import type { Db } from "../db";
-import { createLinearAccessReads, type LinearAccessReads } from "./access";
-import type { LinearLedger } from "./budget";
-import { callerClient, createLinearClient, defaultCallerClient } from "./graphql";
-import { createLinearProjectIssues } from "./project-issues";
-import { createLinearMembershipReads, type LinearMembershipReads } from "./membership";
 import {
-  createLinearAuth,
-  readLinearEnv,
+  createLinearAccessReads,
+  type LinearAccessReads,
+  type LinearLedger,
+  callerClient,
+  createLinearClient,
+  defaultCallerClient,
+  createLinearProjectIssues,
+  createLinearMembershipReads,
+  type LinearMembershipReads,
   type EnvSource,
   type FetchLike,
   type LinearAuth,
-  type LinearClientRead,
-} from "./oauth";
+} from "../../packages/plugin-linear/src/linear";
+import { createLinearAuth, readLinearEnv, type LinearClientRead } from "./token";
 
 export type LinearConnection = {
   memberships: LinearMembershipReads;

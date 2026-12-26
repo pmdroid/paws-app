@@ -422,6 +422,33 @@ describe("GitHub package", () => {
   });
 });
 
+describe("Linear package", () => {
+  const LINEAR = join(PACKAGES, "plugin-linear");
+
+  test("only src/linear imports it", () => {
+    const importers = walk(SRC)
+      .filter((file) => file.endsWith(".ts") && moduleOf(file) !== "linear")
+      .filter((file) =>
+        imports(readFileSync(file, "utf8")).some(
+          (spec) => spec.startsWith(".") && isWithin(LINEAR, resolve(dirname(file), spec)),
+        ),
+      )
+      .map((file) => relative(SRC, file));
+    expect(importers).toEqual([]);
+  });
+
+  test("it imports only the plugin interface and its own files", () => {
+    const interfaces = [join(PLUGINS, "api"), join(PLUGINS, "bundled-host")];
+    const own = walk(join(LINEAR, "src")).filter((file) => !file.endsWith(".test.ts"));
+    expect(own.length).toBeGreaterThan(0);
+    expect(
+      own.flatMap((file) =>
+        pluginImportViolations(LINEAR, file, readFileSync(file, "utf8"), interfaces),
+      ),
+    ).toEqual([]);
+  });
+});
+
 const LINEAR_IMPORTERS = [
   "index.ts",
   "intake/dependencies.ts",

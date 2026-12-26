@@ -1,4 +1,4 @@
-import type { SelectOption, SessionUrl } from "../core";
+import type { SelectOption, SessionUrl } from "../../../../src/plugins/bundled-host";
 
 export type ActivityReceipt = { id: string };
 

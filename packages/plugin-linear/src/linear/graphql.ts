@@ -1,5 +1,9 @@
-import { journal, journalCaught } from "../journal";
-import { defaultRecorder, statusClass, type MetricsRecorder } from "../metrics";
+import { journal, journalCaught } from "../../../../src/plugins/bundled-host";
+import {
+  defaultRecorder,
+  statusClass,
+  type MetricsRecorder,
+} from "../../../../src/plugins/bundled-host";
 import {
   budgetFromHeaders,
   createLinearLedger,
