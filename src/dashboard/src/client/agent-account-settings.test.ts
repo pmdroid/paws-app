@@ -1,9 +1,12 @@
 import { agentAccountShortcut } from "./agent-account-shortcuts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import type { InstalledAgent } from "../agents";
+import { bundledAgents, sampleAgent } from "../../../../test/installed-agents-fixture";
 import {
   createAgentAccountSettings,
-  renderAgentAccountSettings,
+  renderAgentAccountSettings as renderView,
+  type AccountsView,
   type CentralAccount,
 } from "./agent-account-settings";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
@@ -16,6 +19,8 @@ const account = (id: string, label: string): CentralAccount => ({
   credential: { refreshedAt: 0, runner: "R1" },
   usage: { limits: [{ window: "5h", usedPercent: 40, resetsAt: null }], observedAt: 0 },
 });
+const renderAgentAccountSettings = (view: Omit<AccountsView, "agents"> & Partial<AccountsView>) =>
+  renderView({ agents: [...bundledAgents], ...view });
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
 const saved = new Map<string, unknown>();
 const realFetch = globalThis.fetch;
@@ -31,6 +36,7 @@ let polls: number;
 let keyed: boolean;
 let accountLabel: string;
 let admin: boolean;
+let agents: readonly InstalledAgent[] | null;
 let google: { accepted: boolean; signedIn: boolean };
 
 beforeEach(() => {
@@ -55,6 +61,7 @@ beforeEach(() => {
   keyed = false;
   accountLabel = "Work";
   admin = true;
+  agents = bundledAgents;
   google = { accepted: false, signedIn: false };
   window.HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
@@ -72,6 +79,8 @@ beforeEach(() => {
     }
     if (failure && method !== "GET") return Response.json({ error: failure }, { status });
     if (pathname === "/api/auth/session") return Response.json({ userId: "U1", role: "admin" });
+    if (pathname === "/api/agents")
+      return Response.json({ admin, agents }, { status: agents ? 200 : 500 });
     if (pathname === "/api/runners")
       return runners
         ? Response.json({ runners })
@@ -348,7 +357,7 @@ test("signed-out rows show their next action with no runners and their editors c
   expect(row("A2").querySelector('button[data-account-action="sign-in"]')?.textContent).toBe(
     "Sign in",
   );
-  expect(row("A3").textContent).toContain("Grok is no longer supported");
+  expect(row("A3").textContent).toContain("Agent not installed");
   expect(row("A3").querySelectorAll("button")).toHaveLength(1);
   expect(row("A3").querySelector("button")?.textContent).toBe("Remove");
   expect(window.document.querySelector("[data-account-runnerless]")).toBeNull();
@@ -491,9 +500,7 @@ for (const state of ["expired", "denied"]) {
   });
 }
 
-for (const [provider, name, link] of [
-  ["opencode", "OpenCode", "Open OpenCode Console sign-in"],
-] as const) {
+for (const [provider, name, link] of [["opencode", "OpenCode", "Open OpenCode sign-in"]] as const) {
   test(`${name} sign-in shows the device dialog with no terminal, even with no runner`, async () => {
     agent = provider;
     runners = [];
@@ -878,42 +885,94 @@ test("a longer status widens the status column on every row", () => {
   expect(page({ ...codex, health: "expiring" })).toBe(true);
 });
 
-test("plugin agents offer a member API key, and an uninstalled one only offers Remove", () => {
-  const plugin = { id: "sample-agent", label: "Sample <harness>", installed: true };
+const page = { canManage: true, runners: null, busy: null, error: null, confirm: null };
+
+test("an added agent offers its own sign-ins, and one that was removed only offers Remove", () => {
+  const [plan, apiKey] = sampleAgent.signIns;
+  const key = { ...apiKey!, vendor: "Sample <vendor>" };
+  const sample = { ...sampleAgent, label: "Sample <harness>", signIns: [key] };
   const view = {
+    ...page,
     accounts: [{ ...account("p", "Saved account"), agent: "sample-agent", credential: null }],
-    canManage: true,
-    runners: null,
-    busy: null,
-    error: null,
-    confirm: null,
-    plugins: [{ ...plugin, keyVendor: "Sample <vendor>" }],
+    agents: [sample],
   };
-  const shown = renderAgentAccountSettings(view);
+  const shown = renderView(view);
   expect(shown).toContain("Sample &lt;harness&gt;");
   expect(shown).toContain("Add API key");
   expect(shown).not.toContain('value="sample-agent"');
-  const open = renderAgentAccountSettings({ ...view, open: "p", apiKey: "p" });
+  const open = renderView({ ...view, open: "p", apiKey: "p" });
   expect(open).toContain("Sample &lt;vendor&gt; API key");
   expect(open).not.toContain("Extra usage");
   expect(open).not.toContain('data-account-action="sign-in"');
-  const both = [{ ...plugin, keyVendor: "Sample", signIn: "device" as const }];
-  const device = renderAgentAccountSettings({ ...view, open: "p", plugins: both });
+  const device = renderView({
+    ...view,
+    open: "p",
+    agents: [{ ...sample, signIns: bundledAgents[1]!.signIns }],
+  });
   expect(device).toContain('data-account-action="sign-in"');
   expect(device).toContain('data-account-action="api-key"');
-  const pasted = [{ ...plugin, signIn: "token" as const, tokenHelp: "Run <sample>." }];
-  const token = renderAgentAccountSettings({ ...view, open: "p", plugins: pasted });
+  const pasted = { ...plan!, help: "Run <sample>." };
+  const token = renderView({ ...view, open: "p", agents: [{ ...sample, signIns: [pasted] }] });
   expect(token).toContain("data-account-token");
   expect(token).toContain("Run &lt;sample&gt;.");
   expect(token).not.toContain('data-account-action="api-key"');
   const empty = { ...view, accounts: [] };
-  expect(renderAgentAccountSettings(empty)).toContain('value="sample-agent"');
-  expect(renderAgentAccountSettings({ ...empty, plugins: [plugin] })).not.toContain(
-    'value="sample-agent"',
-  );
-  const gone = renderAgentAccountSettings({ ...view, plugins: [{ ...plugin, installed: false }] });
+  expect(renderView(empty)).toContain('value="sample-agent"');
+  expect(renderView(empty)).toMatch(/<select name="auth" disabled>.*value="api_key" selected/);
+  const none = renderView({ ...empty, agents: [{ ...sample, signIns: [] }] });
+  expect(none).not.toContain('value="sample-agent"');
+  expect(none).toContain("doesn't use member accounts");
+  const gone = renderView({ ...view, agents: [...bundledAgents] });
   expect(gone).toContain("saved accounts cannot run");
   expect(gone).toContain("Agent not installed");
   expect(gone).toContain('data-account-action="remove"');
   expect(gone).not.toContain("Add API key");
+});
+
+test("only installed agents are offered, and a removed one keeps its name and its account", () => {
+  const html = renderView({ ...page, accounts: [account("A1", "Work")], agents: [sampleAgent] });
+  expect(html.match(/<option value="(?!subscription|api_key)[^"]+">/g)).toEqual([
+    '<option value="sample-agent">',
+  ]);
+  window.document.body.innerHTML = html;
+  const kept = window.document.querySelector(".acct-group")!;
+  expect(kept.querySelector("h2, h3")?.textContent).toBe("Claude");
+  expect(kept.textContent).toContain("Work");
+  expect(kept.textContent).toContain("not installed");
+  expect(html).not.toContain("Codex");
+});
+
+test("with no agent installed, an admin gets a link to add one and a member reads who can", () => {
+  const view = { ...page, accounts: [], agents: [] };
+  const admins = renderView({ ...view, admin: true });
+  expect(admins).toMatch(/href="[^"]*\/workspace\/plugins"[^>]*>Add a coding agent/);
+  expect(admins).not.toContain("data-account-add");
+  const members = renderView({ ...view, admin: false });
+  expect(members).toContain("An admin has to add one.");
+  expect(members).not.toContain("Add a coding agent");
+  const kept = renderView({ ...view, accounts: [account("A1", "Work")] });
+  expect(kept).toContain('data-account-id="A1"');
+});
+
+test("when the agents cannot be loaded, accounts stay and are not called removed", async () => {
+  agents = null;
+  const root = await mount();
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain("could not be loaded");
+  expect(root.querySelectorAll("[data-account-id]")).toHaveLength(2);
+  expect(root.textContent).not.toMatch(/not installed|No coding agent|Add API key/i);
+  await click(root, "A1", "open");
+  expect(root.querySelector('[data-account-action="disable"]')).not.toBeNull();
+});
+
+test("the sign-in choice follows the agent, also after Cancel", async () => {
+  agents = [{ ...sampleAgent, signIns: [sampleAgent.signIns[1]!] }, bundledAgents[1]!];
+  const root = await mount();
+  const pick = (name: string) => root.querySelector<HTMLSelectElement>(`select[name="${name}"]`)!;
+  expect([pick("auth").disabled, pick("auth").value]).toEqual([true, "api_key"]);
+  pick("agent").value = "codex";
+  pick("agent").dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+  expect(pick("auth").disabled).toBe(false);
+  root.querySelector<HTMLElement>("[data-account-add-cancel]")!.click();
+  expect(pick("agent").value).toBe("sample-agent");
+  expect([pick("auth").disabled, pick("auth").value]).toEqual([true, "api_key"]);
 });

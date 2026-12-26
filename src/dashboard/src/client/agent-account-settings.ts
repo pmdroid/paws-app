@@ -1,7 +1,8 @@
-import { SUPPORTED_AGENTS } from "../../../core";
+import { AGENTS_API_PATH, type InstalledAgent, type InstalledAgentsResponse } from "../agents";
 import type { AgentAccountUsage } from "../contract";
 import { journalCaught } from "../journal";
 import { openAgentDeviceDialog } from "./agent-device-dialog";
+import { addAgentNotice, agentName } from "./agents";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { agentAccountsHeader } from "./settings-pages";
@@ -13,15 +14,6 @@ import {
   settingsSection,
   statusGlyph,
 } from "./ui/design-markup";
-
-const AGENTS = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" } as const;
-type Agent = keyof typeof AGENTS;
-const PROVIDERS = { codex: "Codex", opencode: "OpenCode Console" } as const;
-const KEY_PROVIDERS = {
-  claude: "Anthropic",
-  codex: "OpenAI",
-  opencode: "OpenRouter",
-} as const;
 
 export type CentralAccount = {
   id: string;
@@ -42,14 +34,8 @@ export type CentralAccount = {
 export type AccountsView = {
   canManage: boolean;
   accounts: CentralAccount[] | null;
-  plugins?: {
-    id: string;
-    label: string;
-    installed: boolean;
-    keyVendor?: string;
-    signIn?: "device" | "token";
-    tokenHelp?: string;
-  }[];
+  /* Why: Null until the list loads. Accounts then show without sign-in, never as "not installed". */
+  agents: InstalledAgent[] | null;
   runners: Record<string, string> | null;
   busy: string | null;
   error: string | null;
@@ -170,30 +156,37 @@ function secretForm(
   return `<form class="acct-form${field.first ? " acct-first" : ""}" ${attribute}><input id="${field.id}" type="password" name="${field.name}" required maxlength="512" autocomplete="off" spellcheck="false" placeholder="${field.placeholder}"><button class="btn compact primary" type="submit"${busy}>${field.save}</button></form>`;
 }
 
-function pluginOf(account: CentralAccount, view: AccountsView) {
-  return view.plugins?.find((plugin) => plugin.id === account.agent);
+type SignInKind = InstalledAgent["signIns"][number]["kind"];
+
+function signInOf(account: CentralAccount, view: AccountsView, kind: SignInKind) {
+  const agent = view.agents?.find(({ id }) => id === account.agent);
+  return agent?.signIns.find((method) => method.kind === kind);
+}
+
+function authChoice(agent: InstalledAgent | undefined) {
+  const methods = new Set(agent?.signIns.map((method) => method.billing));
+  // Why: An agent with one kind of sign-in leaves nothing to choose.
+  return {
+    value: methods.has("subscription") ? "subscription" : "api_key",
+    only: methods.size < 2,
+  };
 }
 
 function tokenRow(account: CentralAccount, view: AccountsView, busy: string): string {
-  const plugin = pluginOf(account, view);
   const id = `account-token-${account.id}`;
-  const help = plugin
-    ? esc(plugin.tokenHelp ?? "")
-    : "Run <code>claude setup-token</code> on your own machine and paste the token.";
+  const help = esc(signInOf(account, view, "token")?.help ?? "");
   return settingsRow(
     {
       label: account.credential ? "Replace setup token" : "Setup token",
       controlId: id,
       hint: "No runner needed.",
     },
-    `${secretForm({ id: esc(id), name: "token", placeholder: plugin ? "Token" : "sk-ant-oat01-…", save: "Save token", first: !account.credential }, `data-account-token="${esc(account.id)}"`, busy)}<p class="ds-hint">${help}</p>`,
+    `${secretForm({ id: esc(id), name: "token", placeholder: "Token", save: "Save token", first: !account.credential }, `data-account-token="${esc(account.id)}"`, busy)}<p class="ds-hint">${help}</p>`,
   );
 }
 
 function apiKeyRow(account: CentralAccount, view: AccountsView, busy: string): string {
-  const vendor =
-    pluginOf(account, view)?.keyVendor ??
-    KEY_PROVIDERS[account.agent as keyof typeof KEY_PROVIDERS];
+  const vendor = signInOf(account, view, "api-key")?.vendor;
   const id = `account-key-${account.id}`;
   return settingsRow(
     { label: "API key", controlId: id },
@@ -213,17 +206,16 @@ function apiKeyRow(account: CentralAccount, view: AccountsView, busy: string): s
 
 function nextAction(account: CentralAccount, view: AccountsView, busy: string): string {
   if (!view.canManage || account.signingIn || account.enabled === false) return "";
-  if (view.apiKey === account.id) return "";
-  const plugin = pluginOf(account, view);
-  if (account.agent === "claude" || plugin?.signIn === "token")
+  if (view.apiKey === account.id || !view.agents) return "";
+  if (signInOf(account, view, "token"))
     return (!account.credential || account.health === "expiring") && view.open !== account.id
       ? `<button class="btn compact primary" type="button" data-account-action="open">${account.credential ? "Renew setup token" : "Add setup token"}</button>`
       : "";
   if (account.credential) return "";
-  if (plugin && !plugin.signIn)
+  if (!signInOf(account, view, "device"))
     return `<button class="btn compact primary" type="button" data-account-action="api-key"${busy}>Add API key</button>`;
   const google =
-    account.agent === "opencode" && view.google?.id !== account.id
+    signInOf(account, view, "browser") && view.google?.id !== account.id
       ? `<button class="btn compact" type="button" data-account-action="google"${busy}>Sign in with Google AI plan</button>`
       : "";
   return `<div class="acct-buttons"><button class="btn compact primary" type="button" data-account-action="sign-in"${busy}>Sign in</button>${google}</div>`;
@@ -291,16 +283,16 @@ function accountPanel(
     ? `<p class="ds-hint" data-account-status>${esc(accountStatus(account, view.runners))}</p>`
     : "";
   const keyOpen = view.apiKey === account.id;
-  const plugin = pluginOf(account, view);
-  const token = account.agent === "claude" || plugin?.signIn === "token";
-  const keyLabel = plugin && account.auth === "api_key" ? "Replace API key" : "Use an API key";
+  const token = signInOf(account, view, "token");
+  const keyLabel = account.auth === "api_key" ? "Replace API key" : "Use an API key";
+  const agent = view.agents?.find(({ id }) => id === account.agent);
   const signIn = settingsRow(
     { label: "Sign-in" },
     `${buttons(
-      token || (plugin && !plugin.signIn) || !account.credential
+      !signInOf(account, view, "device") || !account.credential
         ? ""
         : button("sign-in", "Sign in again"),
-      plugin && !plugin.keyVendor
+      !signInOf(account, view, "api-key")
         ? ""
         : keyOpen
           ? button("api-key-cancel", "Cancel", "", "")
@@ -330,7 +322,7 @@ function accountPanel(
     settingsRow({ label: "Account name", controlId: nameId }, rename),
     signIn,
     secret,
-    plugin ? "" : settingsRow({ label: "Extra usage" }, extra),
+    agent?.supports.extraUsage ? settingsRow({ label: "Extra usage" }, extra) : "",
     move && settingsRow({ label: "Run order" }, buttons(move)),
     settingsRow(
       { label: "Account" },
@@ -357,15 +349,13 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
     view.rowError?.id === account.id
       ? `<p class="acct-message acct-error" role="alert" data-account-error>${esc(view.rowError.message)}</p>`
       : "";
-  const missing = pluginOf(account, view)?.installed === false;
-  if (account.agent === "grok" || missing) {
-    const reason = missing ? "Agent not installed" : "Grok is no longer supported";
+  if (view.agents && !view.agents.some(({ id }) => id === account.agent)) {
     const remove = view.canManage
       ? `<button class="btn compact danger" type="button" data-account-action="remove"${busy}>Remove</button>`
       : "";
     const row = gridRow(
       { className: "acct-row", id: `account-row-${account.id}`, tabIndex: -1 },
-      `<strong>${label}</strong><span class="acct-detail">${reason}</span><span></span><div class="acct-manage">${remove}</div>`,
+      `<strong>${label}</strong><span class="acct-detail">Agent not installed</span><span></span><div class="acct-manage">${remove}</div>`,
     );
     return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && view.removing === account.id ? confirmation(account, view, busy) : ""}</li>`;
   }
@@ -413,38 +403,40 @@ export function renderAgentAccountSettings(view: AccountsView): string {
       : "";
   if (!view.accounts)
     return `<section class="acct-page">${agentAccountsHeader()}${message}</section>`;
-  const groups = (Object.keys(AGENTS) as Agent[])
-    .map((agent) => {
-      const rows = view.accounts!.filter((account) => account.agent === agent);
-      if (!rows.length) return "";
-      return `<section class="acct-group">${settingsSection(AGENTS[agent])}<ol class="acct-list" data-agent-group="${agent}">${rows.map((row, index) => accountRow(row, index, rows.length, view)).join("")}</ol></section>`;
+  const { accounts } = view;
+  const agents = view.agents ?? [];
+  const removed = new Set(accounts.map(({ agent }) => agent));
+  for (const { id } of agents) removed.delete(id);
+  const groups = [...agents, ...Array.from(removed, (id) => ({ id, signIns: null }))]
+    .map(({ id, signIns }) => {
+      const rows = accounts.filter((account) => account.agent === id);
+      const note = !view.agents
+        ? ""
+        : !signIns
+          ? "This agent is not installed. Its saved accounts cannot run."
+          : signIns.length
+            ? ""
+            : "This agent doesn't use member accounts.";
+      if (!rows.length && !note) return "";
+      const list = rows.length
+        ? `<ol class="acct-list" data-agent-group="${esc(id)}">${rows.map((row, index) => accountRow(row, index, rows.length, view)).join("")}</ol>`
+        : "";
+      return `<section class="acct-group">${settingsSection(agentName(agents, id))}${note && `<p class="acct-message">${note}</p>`}${list}</section>`;
     })
     .join("");
-  const plugins = (view.plugins ?? [])
-    .map(({ id, label, installed, keyVendor, signIn }) => {
-      const accounts = view.accounts!.filter((a) => a.agent === id);
-      const status = installed
-        ? accounts.length
-          ? ""
-          : `<p class="acct-message">${keyVendor || signIn ? "No account yet." : "This agent doesn't use member accounts."}</p>`
-        : '<p class="acct-message">This agent is unavailable. Its saved accounts cannot run.</p>';
-      const rows = accounts.map((row, index) => accountRow(row, index, accounts.length, view));
-      return `<section class="acct-group">${settingsSection(label)}${status}${rows.length ? `<ol class="acct-list" data-agent-group="${esc(id)}">${rows.join("")}</ol>` : ""}</section>`;
-    })
-    .join("");
-  const existing = new Set(view.accounts.map(({ agent }) => agent));
-  const options = SUPPORTED_AGENTS.filter((id) => !existing.has(id)).map(
-    (id) => `<option value="${id}">${AGENTS[id]}</option>`,
+  const addable = agents.filter(
+    ({ id, signIns }) => signIns.length && !accounts.some(({ agent }) => agent === id),
   );
-  for (const plugin of view.plugins ?? [])
-    if (plugin.installed && (plugin.keyVendor || plugin.signIn) && !existing.has(plugin.id))
-      options.push(`<option value="${esc(plugin.id)}">${esc(plugin.label)}</option>`);
+  const options = addable.map(
+    ({ id, label }) => `<option value="${esc(id)}">${esc(label)}</option>`,
+  );
+  const auth = authChoice(addable[0]);
   const add =
     view.canManage && options.length
-      ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn compact">Add account</summary><form data-account-add class="acct-add-form ds-controls"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"><option value="subscription" selected>Subscription</option><option value="api_key">API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="acct-buttons"><button class="btn compact primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn compact" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
+      ? `<details id="agent-account-add" class="acct-add"${view.accounts.length ? "" : " open"}><summary class="btn compact">Add account</summary><form data-account-add class="acct-add-form ds-controls"><label class="field"><span>Agent</span><select name="agent">${options.join("")}</select></label><label class="field"><span>Sign in with</span><select name="auth"${auth.only ? " disabled" : ""}><option value="subscription">Subscription</option><option value="api_key"${auth.value === "api_key" ? " selected" : ""}>API key</option></select></label><label class="field"><span>Account name</span><input name="label" required maxlength="80" autocomplete="off" placeholder="Work"></label><div class="acct-buttons"><button class="btn compact primary" type="submit"${view.busy ? " disabled" : ""}>Add account</button><button class="btn compact" type="button" data-account-add-cancel>Cancel</button></div></form></details>`
       : "";
   const wide = view.accounts.some((account) => accountState(account)[1].length > 10);
-  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader(add)}${message}${plugins + groups || '<p class="acct-message">No agent accounts yet.</p>'}</section>`;
+  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader(add)}${message}${!view.agents || agents.length ? "" : addAgentNotice(view.admin === true)}${groups || (agents.length ? '<p class="acct-message">No agent accounts yet.</p>' : "")}</section>`;
 }
 
 export function createAgentAccountSettings(): {
@@ -456,6 +448,7 @@ export function createAgentAccountSettings(): {
   let view: AccountsView = {
     canManage: false,
     accounts: null,
+    agents: null,
     runners: null,
     busy: null,
     error: null,
@@ -483,14 +476,17 @@ export function createAgentAccountSettings(): {
     return result as T;
   };
   const load = async () => {
-    const [listing, listed] = await Promise.all([
+    const [listing, installed, listed] = await Promise.all([
       request<{
         canManage: boolean;
         admin?: boolean;
         googleNotice?: { text: string; url: string };
         accounts: CentralAccount[];
-        plugins?: AccountsView["plugins"];
       }>("/api/runners/agent-accounts"),
+      request<InstalledAgentsResponse>(AGENTS_API_PATH).catch((error) => {
+        journalCaught(error, "agent-account-settings.load.agents", null);
+        return null;
+      }),
       Promise.all([
         request<{ userId: string }>("/api/auth/session"),
         request<{ runners: { id: string; name: string; ownerUserId: string }[] }>("/api/runners"),
@@ -503,7 +499,7 @@ export function createAgentAccountSettings(): {
     view.admin = listing.admin === true;
     view.googleNotice = listing.googleNotice;
     view.accounts = listing.accounts;
-    view.plugins = listing.plugins;
+    view.agents = installed?.agents ?? view.agents;
     view.runners = listed
       ? Object.fromEntries(
           listed[1].runners.flatMap((runner) =>
@@ -512,6 +508,8 @@ export function createAgentAccountSettings(): {
         )
       : null;
     if (!listed) view.error = "Your runners could not be loaded. Reload to try again.";
+    if (!installed)
+      view.error = "The installed agents could not be loaded. Reload to sign in to an account.";
   };
   const run = async (
     busy: string,
@@ -561,12 +559,11 @@ export function createAgentAccountSettings(): {
   const signIn = async (id: string) => {
     const account = view.accounts?.find((entry) => entry.id === id);
     if (!account) return;
-    const agent = account.agent;
-    const plugin = pluginOf(account, view)?.label;
-    if (agent !== "codex" && agent !== "opencode" && !plugin) return;
+    if (!signInOf(account, view, "device")) return;
+    const name = agentName(view.agents!, account.agent);
     openAgentDeviceDialog(
-      plugin ?? AGENTS[agent as Agent],
-      plugin ?? PROVIDERS[agent as keyof typeof PROVIDERS],
+      name,
+      name,
       account.label,
       <T>(method: string) =>
         request<T>(`/api/runners/agent-accounts/${encodeURIComponent(id)}/device`, method),
@@ -584,6 +581,7 @@ export function createAgentAccountSettings(): {
     if ((event.target as Element).closest("[data-account-add-cancel]")) {
       const add = root?.querySelector("#agent-account-add");
       add?.querySelector("form")?.reset();
+      add?.querySelector('[name="agent"]')?.dispatchEvent(new Event("change", { bubbles: true }));
       add?.removeAttribute("open");
       add?.querySelector<HTMLElement>("summary")?.focus();
       return;
@@ -791,11 +789,9 @@ export function createAgentAccountSettings(): {
     const select = event.target as HTMLSelectElement;
     if (!select.matches('[data-account-add] select[name="agent"]')) return;
     const auth = select.form!.querySelector<HTMLSelectElement>('select[name="auth"]')!;
-    const plugin = view.plugins?.find((entry) => entry.id === select.value);
-    // Why: An agent with one kind of sign-in leaves nothing to choose.
-    auth.disabled = !!plugin && !(plugin.signIn && plugin.keyVendor);
-    if (plugin && !plugin.signIn) auth.value = "api_key";
-    else if (plugin && !plugin.keyVendor) auth.value = "subscription";
+    const choice = authChoice(view.agents?.find((agent) => agent.id === select.value));
+    auth.disabled = choice.only;
+    if (choice.only) auth.value = choice.value;
   };
   const listeners = { click, change, submit, dragstart, dragover, drop };
   return {

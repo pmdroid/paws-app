@@ -2605,7 +2605,7 @@ async function verifyDashboard() {
       await reader.unroute("**/api/runners/agent-accounts");
     }
     for (const [agent, provider, link] of [
-      ["opencode", "OpenCode Console", "https://opencode.ai/auth/device"],
+      ["opencode", "OpenCode", "https://opencode.ai/auth/device"],
     ] as const) {
       await admin.route("**/api/runners/agent-accounts", (route) =>
         route.fulfill({

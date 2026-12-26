@@ -27,7 +27,13 @@ test("an installed agent brings its name, sign-ins and models, and no code or se
         { id: "key", kind: "api-key", billing: "api_key", vendor: "Sample" },
       ],
       models: [{ id: "sample", label: "Sample", efforts: ["low", "high"] }],
-      supports: { presets: false, sharedKeys: false, skills: false, hooks: false },
+      supports: {
+        presets: false,
+        sharedKeys: false,
+        extraUsage: false,
+        skills: false,
+        hooks: false,
+      },
     },
   ]);
 });
