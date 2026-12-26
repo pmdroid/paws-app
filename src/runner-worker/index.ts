@@ -1235,6 +1235,14 @@ export async function executeRunnerCommand(
   const job = RunnerJobSchema.parse(options.job);
   const command = job.command;
   if (process.getuid?.() === 0) throw new Error("Runner agents must run as a non-root user");
+  const agentPackage =
+    command.type === "run" && command.provider?.implementation
+      ? command.provider.program
+      : undefined;
+  // Invariant: A package's own program also reads and writes its sessions and database.
+  const packageProgram = agentPackage && options.launch?.command;
+  if (packageProgram) options = { ...options, sessionProgram: packageProgram };
+  const openCodeProgram = () => packageProgram || resolveOpencodeCommand().command;
   const checks = command.type === "checks";
   if (checks) {
     const expiry = AbortSignal.timeout(
@@ -2061,6 +2069,14 @@ export async function executeRunnerCommand(
     if (restoreRequest) {
       const support = (options.sessionSupport ?? sessionFor)(restoreRequest.agent);
       if (!support) reportRestore({ restored: false, reason: "unpack" });
+      else if (
+        support.kind === "commands" &&
+        agentPackage &&
+        ![agentPackage.version, ...(agentPackage.program.sessionVersions ?? [])].includes(
+          restoreRequest.agentVersion,
+        )
+      )
+        reportRestore({ restored: false, reason: "load" });
       else if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
       else
         try {
@@ -2104,9 +2120,8 @@ export async function executeRunnerCommand(
       placedOpenCode = await placeOpenCodeCredential(
         home,
         binding.agent,
-        () => migrateOpenCodeDatabase(resolveOpencodeCommand().command, home, agentEnv),
-        () =>
-          readOpenCodeVersion(resolveOpencodeCommand().command, temporary ? agentEnv : undefined),
+        () => migrateOpenCodeDatabase(openCodeProgram(), home, agentEnv),
+        () => readOpenCodeVersion(openCodeProgram(), temporary ? agentEnv : undefined),
         temporary?.directory,
       );
     if (placedOpenCode !== null || (googlePlan && !options.preserveStalled))

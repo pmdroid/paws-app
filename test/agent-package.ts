@@ -24,7 +24,9 @@ export function packaged(agent: string, args: readonly string[] = []) {
   };
 }
 
-export function launchOf(target: ReturnType<typeof packaged>) {
+export function launchOf(
+  target: ReturnType<typeof packaged> & { program: { sessionVersions?: string[] } },
+) {
   return {
     providerId: target.agent,
     implementationVersion: target.version,
