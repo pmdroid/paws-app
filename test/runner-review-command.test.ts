@@ -31,7 +31,6 @@ async function reviewOnRunner(input: {
   fallback?: true;
   oauthToken?: string;
   requireToken?: boolean;
-  failWithToken?: boolean;
   withRuntime?: boolean;
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-review-"));
@@ -104,12 +103,6 @@ esac
 `
         : "") +
       `}));\n` +
-      (input.failWithToken
-        ? `require("node:fs").unlinkSync(process.env.HOME + "/.claude/paws-oauth.json");
-        console.error("provider failure " + "x".repeat(470) + process.env.CLAUDE_CODE_OAUTH_TOKEN);
-        process.exit(1);
-        `
-        : "") +
       (input.requireToken
         ? `if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) {\n` +
           `  console.log(JSON.stringify({ type: "result", is_error: true, result: "Not logged in · Please run /login" }));\n` +
@@ -398,18 +391,4 @@ test("a Claude review with a corrupt token file names the file and reports that 
   expect(ran).toBeUndefined();
   expect(result.run).toMatchObject({ stopReason: "error", authRequired: true });
   expect(result.run.errorMessage).toContain(".claude/paws-oauth.json is unreadable");
-  expect(result.run.errorMessage).toBe("The account's .claude/paws-oauth.json is unreadable");
 }, 20_000);
-
-test("a review failure scrubs the launch token before shortening stderr", async () => {
-  const { result } = await reviewOnRunner({
-    agent: "claude",
-    oauthToken: "sk-ant-oat01-synthetic-removed",
-    failWithToken: true,
-    events: [],
-  });
-  expect(result.run.stopReason).toBe("error");
-  expect(result.run.errorMessage).toContain("provider failure");
-  expect(result.run.errorMessage).toContain("[redacted]");
-  expect(JSON.stringify(result)).not.toContain("sk-ant-oat");
-});

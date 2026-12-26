@@ -24,12 +24,6 @@ export class AccountRedaction {
     return input;
   }
 
-  bytes(input: string): string {
-    for (const value of this.#values)
-      input = input.replaceAll(Buffer.from(value).toString("latin1"), "[redacted]");
-    return input;
-  }
-
   record<T>(input: T, typed = false): T {
     if (!this.active) return input;
     return JSON.parse(

@@ -1,4 +1,3 @@
-export { AccountRedaction } from "./account-redaction";
 export {
   providerCliPath,
   resolveAdapter,
