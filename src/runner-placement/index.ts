@@ -147,6 +147,7 @@ export type RunnerPlacement = {
   candidates(input: PlacementRequest): Promise<readonly PlacementCandidate[]>;
   previewSteps?(q: Q, input: PlacementRequest): Steps<readonly PlacementCandidate[]>;
   setupNeed?(input: PlacementRequest): Promise<RunnerSetupNeed | null>;
+  canCreateIssueVm?(input: PlacementRequest): Promise<boolean>;
   repositoryRefusals?(
     input: PlacementRequest,
   ): Promise<{ repository: string; refusals: RepositoryRefusal[] } | null>;

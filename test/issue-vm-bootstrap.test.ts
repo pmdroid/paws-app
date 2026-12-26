@@ -90,12 +90,13 @@ test("a source checkout installs the latest runner release on the VM", async () 
   expect(commands.some((command) => command.includes("'0.1.40'"))).toBe(true);
 });
 
-test("the latest runner release is read from the release page's redirect, not the rate-limited API", async () => {
+test("without the package repository the latest runner is read from the release page's redirect, not the rate-limited API", async () => {
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   try {
     const urls: string[] = [];
     const github = (location: string | null) => async (url: string, init: RequestInit) => {
+      if (url.startsWith("https://get.paws.boo/")) throw new Error("offline");
       urls.push(url);
       if (url.startsWith("https://api.github.com/")) return new Response("{}", { status: 403 });
       expect(init.redirect).toBe("manual");
@@ -123,7 +124,7 @@ test("the latest runner release is read from the release page's redirect, not th
   }
 });
 
-test("the newest runner comes from the package repository when GitHub is blocked", async () => {
+test("the newest runner comes from the package repository, and GitHub is never asked", async () => {
   const restore = setJournalSink(() => undefined);
   try {
     const packages = "https://get.paws.boo/apt/dists/stable/main/binary-amd64/Packages";
@@ -142,7 +143,7 @@ test("the newest runner comes from the package repository when GitHub is blocked
       return body;
     };
     expect(await latestRunnerRelease(blocked(new Response(index)))).toBe("0.1.148");
-    expect(urls).toEqual(["https://github.com/pmdroid/paws-app/releases/latest", packages]);
+    expect(urls).toEqual([packages]);
     expect(await latestRunnerRelease(blocked(new Response("", { status: 503 })))).toBeNull();
     expect(
       await latestRunnerRelease(blocked(new Response(entry("paws-control-plane", "0.1.300")))),
