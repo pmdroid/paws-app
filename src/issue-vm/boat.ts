@@ -7,9 +7,9 @@ import {
   isProvisioningError,
   type BootstrapClock,
   type EnrolledRunner,
-  type ExeDevBootstrap,
-  type ExeDevTokenReader,
-  type ExeDevVmSize,
+  type RunnerBootstrap,
+  type VmTokenReader,
+  type RequestedVmSize,
   type VmState,
 } from "../provisioning";
 import {
@@ -42,10 +42,10 @@ export type PreparedSnapshots = {
 
 export type BoatIssueVmOptions = {
   adapter: IssueBoatVmAdapter;
-  bootstrap: Omit<ExeDevBootstrap, "installKey">;
+  bootstrap: Omit<RunnerBootstrap, "installKey">;
   prepared?: PreparedSnapshots;
   queue: StartQueue;
-  readToken: ExeDevTokenReader;
+  readToken: VmTokenReader;
   rememberedId?: (name: string) => Promise<string | null>;
   remember: (name: string, id: string) => void | Promise<void>;
   clock?: BootstrapClock;
@@ -60,7 +60,7 @@ export type BoatIssueVmCreate = {
   name: string;
   key: string;
   snapshot: string | null;
-  size: ExeDevVmSize;
+  size: RequestedVmSize;
   packages?: string[];
   mintToken: () => Promise<string>;
   recordPackages?: () => Promise<void>;
@@ -190,7 +190,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
   async function createVm(
     name: string,
     budget: CreateBudget,
-    size: ExeDevVmSize,
+    size: RequestedVmSize,
     request: { key: string; from: string | null; ttlSeconds?: number },
   ): Promise<string> {
     const key = await queueKey();

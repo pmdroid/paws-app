@@ -12,9 +12,9 @@ import {
   ProvisioningError,
   type ExeDev,
   type ExeDevCreatedVm,
-  type ExeDevVmSize,
-  type ExeDevExecOptions,
-  type ExeDevExecResult,
+  type RequestedVmSize,
+  type VmExecOptions,
+  type VmExecResult,
   type ExeDevPool,
   type ExeDevVm,
   type ProvisioningErrorCode,
@@ -27,10 +27,10 @@ export const EXE_DEV_EXEC_LIMIT_MS = 30_000;
 
 export type ExeDevFetch = (url: string, init: RequestInit) => Promise<Response>;
 
-export type ExeDevTokenReader = () => string | null | Promise<string | null>;
+export type VmTokenReader = () => string | null | Promise<string | null>;
 
 export type ExeDevOptions = {
-  readToken: ExeDevTokenReader;
+  readToken: VmTokenReader;
   fetch?: ExeDevFetch;
   timeoutMs?: Partial<Record<ProvisioningOperation, number>>;
   maxResponseBytes?: Partial<Record<ProvisioningOperation, number>>;
@@ -291,7 +291,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       return { ...listed, state: exeDevVmState(listed.status) };
     },
 
-    async execVm(name, command, execOptions: ExeDevExecOptions = {}) {
+    async execVm(name, command, execOptions: VmExecOptions = {}) {
       const vm = assertVmName("execVm", name);
       const line = assertCommand(command);
       const requested = execOptions.timeoutMs;
@@ -311,7 +311,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
   };
 }
 
-async function quietToken(read: ExeDevTokenReader): Promise<string | null> {
+async function quietToken(read: VmTokenReader): Promise<string | null> {
   return Promise.resolve()
     .then(() => read())
     .catch((caughtError7) => {
@@ -320,7 +320,7 @@ async function quietToken(read: ExeDevTokenReader): Promise<string | null> {
     });
 }
 
-async function bearer(operation: ProvisioningOperation, read: ExeDevTokenReader): Promise<string> {
+async function bearer(operation: ProvisioningOperation, read: VmTokenReader): Promise<string> {
   let token: string | null;
   try {
     token = await read();
@@ -434,7 +434,7 @@ const MAX_DETAIL = 300;
 
 function sizeRefusal(
   error: unknown,
-  size: ExeDevVmSize | undefined,
+  size: RequestedVmSize | undefined,
 ): error is ProvisioningError & { detail: string } {
   return (
     error instanceof ProvisioningError &&
@@ -582,8 +582,8 @@ async function parseExec(
   status: number,
   contentType: string | null,
   text: string,
-  readToken: ExeDevTokenReader,
-): Promise<ExeDevExecResult> {
+  readToken: VmTokenReader,
+): Promise<VmExecResult> {
   const body = parseJson(text, false);
   if (
     isRecord(body) &&

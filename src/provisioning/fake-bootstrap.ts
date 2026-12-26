@@ -2,7 +2,7 @@ import {
   BootstrapError,
   type BootstrapStep,
   type EnrolledRunner,
-  type ExeDevBootstrap,
+  type RunnerBootstrap,
   type InstallStatus,
   type JoinTailnetResult,
   type StartInstallResult,
@@ -30,7 +30,7 @@ export type FakeBootstrapOptions = {
   tailnet?: JoinTailnetResult;
 };
 
-export type FakeBootstrap = ExeDevBootstrap & {
+export type FakeBootstrap = RunnerBootstrap & {
   readonly calls: FakeBootstrapCall[];
   readonly staged: Map<string, string>;
   readonly tokens: string[];

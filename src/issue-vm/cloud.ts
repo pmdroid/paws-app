@@ -15,7 +15,7 @@ import {
   isBootstrapError,
   ProvisioningError,
   type BootstrapClock,
-  type ExeDevBootstrap,
+  type RunnerBootstrap,
   type ProviderVm,
 } from "../provisioning";
 import { journal } from "../journal";
@@ -27,7 +27,7 @@ import {
   type IssueBoatVmAdapter,
   type PreparedSnapshots,
 } from "./boat";
-import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
+import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
@@ -44,10 +44,10 @@ export type CloudIssueVmDriverOptions = {
   installed?: InstalledVmDrivers;
   setupVms?: readonly SetupVmPlugin[];
   store: Db;
-  exeDevVmAdapter: IssueExeDevVmAdapter;
+  exeDevVmAdapter: RemoteVmAdapter;
   boatVmAdapter: IssueBoatVmAdapter;
   readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
-  bootstrap: (provider: PricedIssueVmProvider) => Promise<ExeDevBootstrap>;
+  bootstrap: (provider: PricedIssueVmProvider) => Promise<RunnerBootstrap>;
   preparedSnapshots?(provider: string): PreparedSnapshots | undefined;
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
@@ -71,8 +71,8 @@ export async function pluginVmId(store: Db, provider: string, name: string) {
 }
 
 export function lazyBootstrap(
-  load: () => Promise<ExeDevBootstrap>,
-): Omit<ExeDevBootstrap, "installKey"> {
+  load: () => Promise<RunnerBootstrap>,
+): Omit<RunnerBootstrap, "installKey"> {
   return {
     startInstall: async (vm, token) => (await load()).startInstall(vm, token),
     installStatus: async (vm, mode) => (await load()).installStatus(vm, mode),
@@ -87,7 +87,7 @@ export function lazyBootstrap(
   };
 }
 
-function recordingJoins(store: Db, now: () => number, bootstrap: ExeDevBootstrap): ExeDevBootstrap {
+function recordingJoins(store: Db, now: () => number, bootstrap: RunnerBootstrap): RunnerBootstrap {
   return {
     ...bootstrap,
     async joinTailnet(vm) {
@@ -204,7 +204,7 @@ export function createCloudIssueVmDrivers(
   const drivers: Record<string, IssueVmDriver> = {
     "exe-dev": createProviderIssueVmDriver(
       { id: exeDevVmDefinition.name, ...exeDevVmDefinition.vm, catalogue: exeDevCatalogue },
-      createExeDevIssueVms({
+      createRemoteIssueVms({
         ...vms("exe-dev"),
         adapter: options.exeDevVmAdapter,
         loadBootstrap: () => options.bootstrap("exe-dev"),
