@@ -32,6 +32,7 @@ export default [
   "follow-ups",
   "issue-intake",
   "issue-sources",
+  "plugins",
   "work-files",
   "mcp",
   "mcp-oauth",

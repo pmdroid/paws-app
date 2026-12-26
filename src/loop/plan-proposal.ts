@@ -2,12 +2,10 @@ import {
   checkSubIssueSections,
   renderSubIssue,
   validateSubIssueDrafts,
-  type FiledSubIssue,
   type PlanProject,
   type SubIssueDraft,
   type SubIssueSections,
 } from "../core";
-import type { QuestionOption } from "../questions";
 
 const TITLE_RULE =
   "Start each title with a capitalized imperative verb and keep it to one line of at most 255 characters.";
@@ -94,10 +92,8 @@ export const PLAN_CREATE_DELEGATE = "Create and delegate the first issue";
 export const PLAN_EDIT = "Edit";
 export const PLAN_DISCARD = "Discard";
 
-export function planOptions(count: number, project = false): QuestionOption[] {
-  return project
-    ? [PLAN_CREATE(count, true), PLAN_CREATE_DELEGATE, PLAN_DISCARD]
-    : [PLAN_CREATE(count), PLAN_EDIT, PLAN_DISCARD];
+export function planOptions(count: number): string[] {
+  return [`Create ${count} step${count === 1 ? "" : "s"} in Paws`, PLAN_EDIT, PLAN_DISCARD];
 }
 
 export type PlanDecision = "create" | "create-delegate" | "discard" | "edit-ask" | "edit";
@@ -108,7 +104,12 @@ function planText(answer: string): string {
 
 export function planDecision(answer: string, count: number, project = false): PlanDecision {
   const text = planText(answer);
-  if (text === "create" || text === PLAN_CREATE(count, project).toLowerCase()) return "create";
+  if (
+    text === "create" ||
+    text === planOptions(count)[0]!.toLowerCase() ||
+    text === PLAN_CREATE(count, project).toLowerCase()
+  )
+    return "create";
   if (project && text === PLAN_CREATE_DELEGATE.toLowerCase()) return "create-delegate";
   if (text === PLAN_DISCARD.toLowerCase()) return "discard";
   if (text === PLAN_EDIT.toLowerCase()) return "edit-ask";
@@ -116,7 +117,7 @@ export function planDecision(answer: string, count: number, project = false): Pl
 }
 
 export const PLAN_EDIT_QUESTION =
-  "What should change in the proposed sub-issues? Your reply starts the next planning turn. You can also reply Create or Discard.";
+  "What should change in the proposed steps? Your reply starts the next planning turn. You can also reply Create or Discard.";
 
 function planDraftLines(plan: PlanResult): string[] {
   const lines: string[] = [];
@@ -145,7 +146,7 @@ export function planSessionResponse(identifier: string, body: string): string {
   ].join("\n");
 }
 
-export function planProposalBody(identifier: string, plan: PlanResult, inPaws = false): string {
+export function planProposalBody(identifier: string, plan: PlanResult): string {
   const { project } = plan;
   const lines = project
     ? [
@@ -155,20 +156,13 @@ export function planProposalBody(identifier: string, plan: PlanResult, inPaws = 
         ...project.mocks.map((url, index) => `\n![Mock ${index + 1}](<${url}>)`),
         ...(plan.summary ? ["", plan.summary] : []),
         "",
-        "Issues, each blocking the next:",
+        "Steps, each blocking the next:",
       ]
-    : [
-        inPaws ? `Proposed steps for ${identifier}:` : `Proposed sub-issues for ${identifier}:`,
-        ...(plan.summary ? ["", plan.summary] : []),
-      ];
+    : [`Proposed steps for ${identifier}:`, ...(plan.summary ? ["", plan.summary] : [])];
   lines.push(...planDraftLines(plan));
   lines.push(
     "",
-    inPaws
-      ? `Create saves the steps as work in Paws under ${identifier}, in this order, and completes ${identifier}. Nothing starts until someone starts it from the dashboard. Edit takes your reply as the next planning turn; Discard saves nothing.`
-      : project
-        ? `Create makes the project in ${identifier}'s team, files the issues in it in this order and completes ${identifier}. Nothing is delegated unless you choose ${PLAN_CREATE_DELEGATE}. Any other reply is the next planning turn; Discard files nothing.`
-        : `Create files the sub-issues under ${identifier} in this order. Nothing is delegated. Edit takes your reply as the next planning turn; Discard files nothing.`,
+    `Create saves the steps as work in Paws under ${identifier}. Nothing starts until someone starts it from the dashboard. Edit changes the plan. Discard saves nothing.`,
   );
   return lines.join("\n");
 }
@@ -179,46 +173,11 @@ export function planEditHandoff(
   project?: PlanProject | null,
 ): string {
   return [
-    "The team asked to change the proposed sub-issues before filing them.",
+    "The team asked to change the proposed sub-issues before saving them in Paws.",
     `Current proposal: ${JSON.stringify(project ? { project, issues: drafts } : { subIssues: drafts })}`,
     `Requested change: ${change.trim()}`,
     "Each current description holds its sections as Markdown headings. Propose the complete revised list using the required fields in the planning instructions: move each heading's text into its own field (problem, evidence, change, hardCases, leaveAlone, sizeBudget) and acceptanceCriteria into acceptance.",
   ].join("\n");
 }
 
-export function planFiledResponse(identifier: string, filed: readonly FiledSubIssue[]): string {
-  const links = filed.map((issue) =>
-    issue.url ? `[${issue.identifier}](<${issue.url}>)` : issue.identifier,
-  );
-  return `Created ${filed.length} sub-issue${filed.length === 1 ? "" : "s"} under ${identifier} in blocks order: ${links.join(", ")}. Nothing was delegated; delegate the first one to start.`;
-}
-
-export function planProjectResponse(
-  project: { name: string; url: string | null },
-  filed: readonly FiledSubIssue[],
-  delegated?: FiledSubIssue | null,
-): string {
-  const link = project.url ? `[${project.name}](<${project.url}>)` : project.name;
-  const issues = filed.map((issue, index) =>
-    issue.url
-      ? `${index + 1}. [${issue.identifier}](<${issue.url}>)`
-      : `${index + 1}. ${issue.identifier}`,
-  );
-  return [
-    `Created the project ${link} with ${filed.length} issue${filed.length === 1 ? "" : "s"} in blocks order:`,
-    ...issues,
-    delegated
-      ? `Delegated ${delegated.identifier} to Paws.`
-      : "Nothing was delegated; delegate the first one to start.",
-  ].join("\n");
-}
-
 export const PLAN_DISCARDED = "Discarded the proposal. Nothing was filed.";
-
-export function planSavedResponse(
-  identifier: string,
-  saved: readonly { identifier: string; title: string }[],
-): string {
-  const names = saved.map((step) => `${step.identifier} ${step.title}`);
-  return `Saved ${saved.length} step${saved.length === 1 ? "" : "s"} under ${identifier} as work in Paws, in blocks order: ${names.join(", ")}. Nothing has started; start the first one from the dashboard.`;
-}

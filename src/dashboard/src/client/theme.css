@@ -3587,8 +3587,12 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   padding: var(--s-1) var(--s-4);
   overflow-y: auto;
 }
-.work-panel .ds-setting:first-child {
+.work-panel .ds-setting:first-child,
+.work-panel-note:empty + .ds-setting {
   border-top: 0;
+}
+.work-panel-note:not(:empty) {
+  padding-block: var(--s-3);
 }
 .work-panel textarea {
   min-height: 72px;

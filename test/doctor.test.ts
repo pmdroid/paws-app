@@ -762,6 +762,36 @@ test("doctor reports the Linear client from the same source Paws resolves", asyn
   }
 });
 
+test("an empty local Paws passes, and a broken one still fails", () => {
+  const site = probe(true);
+  const failing = (override: Partial<ProbeFacts>) =>
+    doctorChecks({
+      ...site,
+      facts: {
+        ...site.facts,
+        repos: [],
+        githubDoctor: { ...redFacts({}).githubDoctor, privateKeyPath: null },
+        pawsConfig: { ok: false, detail: "no repository is chosen" },
+        workspace: "Local Paws",
+        linearInstalled: false,
+        linearConnected: false,
+        local: true,
+        ...override,
+      },
+    }).filter((check) => !check.ok);
+  const names = (override: Partial<ProbeFacts>) => failing(override).map((check) => check.name);
+  expect(failing({})).toEqual([]);
+  expect(names({ local: false })).toEqual(
+    expect.arrayContaining(["github-app", "paws-config", "repository"]),
+  );
+  expect(names({ workspace: undefined })).toEqual(["workspace"]);
+  expect(names({ configError: "settings can't be read" })).not.toEqual([]);
+  expect(names({ codexAdapter: { ok: false, detail: "codex-acp is not installed" } })).toEqual([
+    "codex-acp",
+  ]);
+  expect(names({ repos: ["acme/web"] })).toEqual(["paws-config"]);
+});
+
 test("missing optional Issues events are visible without blocking other work", () => {
   const site = probe(true);
   const detail = "GitHub Issues intake needs Issues events";
