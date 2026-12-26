@@ -18,6 +18,12 @@ const GIT_ENV = {
   GIT_AUTHOR_EMAIL: "ada@example.invalid",
   GIT_COMMITTER_NAME: "Ada",
   GIT_COMMITTER_EMAIL: "ada@example.invalid",
+  // Why: A commit starts Git's own upkeep in the background, and its lock file comes and goes.
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "maintenance.auto",
+  GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_KEY_1: "gc.auto",
+  GIT_CONFIG_VALUE_1: "0",
 };
 
 export const gitIn = (cwd: string, ...args: string[]) => gitFeed(cwd, "", ...args);
