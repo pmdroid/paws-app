@@ -75,6 +75,7 @@ export {
   ISSUE_VM_SWEEP_EVERY_MS,
   ISSUE_VM_SWEEP_JOB,
   issueVmPlacementSteps,
+  itemIssueVmRepositorySteps,
 } from "./dispatch";
 export type { IssueVmDrivers } from "./dispatch";
 export { ISSUE_VM_DELETE_RETRY_MS } from "./delete";

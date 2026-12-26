@@ -87,6 +87,7 @@ test("scheduler ticks read one model catalog per owner without retaining it acro
           workspaceId: workspace.id,
           itemId,
           memberUserId: userId,
+          repository: { kind: "none" },
           providers: ["host"],
           now,
         }),

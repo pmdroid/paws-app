@@ -4,6 +4,7 @@ import {
   afterCommit,
   deleteIssueVmOversizeSteps,
   errorText,
+  getWorkItemRepositorySteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   hasOpenHetznerAllocationSteps,
@@ -11,12 +12,14 @@ import {
   ISSUE_VM_KEEP_ITEM_STATES,
   upsertIssueVmOversizeSteps,
   latestItemIssueVmSteps,
+  listRepositoryCandidatesSteps,
   liveHostIssueVmsSteps,
   liveIssueVmItemsSteps,
   fixWorkPayerSteps,
   reusableIssueVmSteps,
   reuseIssueVmSteps,
   runnerStandingSteps,
+  taskNeedsNoRepositorySteps,
   undeletedFailedIssueVmsSteps,
   workPayerSteps,
   workspaceVmHostsSteps,
@@ -29,6 +32,7 @@ import {
   type VmHostMachine,
   type VmHostRow,
 } from "../db";
+import type { RepositoryBinding } from "../core";
 import { readVmProviderToken, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
 import { vmHostFits } from "../vm-hosts";
@@ -70,7 +74,39 @@ const MAX_SIZED_CANDIDATES = 8;
 
 type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 
-type RepositoryVmSource = { name: string; read: () => RepositoryVm | undefined };
+type RepositoryVmSource = Readonly<{ name: string; read: () => RepositoryVm | undefined }>;
+
+type IssueVmRepository =
+  | Readonly<{ kind: "repository"; source: RepositoryVmSource }>
+  | Readonly<{ kind: "choosing"; candidates: readonly RepositoryVmSource[] }>
+  | Readonly<{ kind: "none" }>;
+
+export function* itemIssueVmRepositorySteps(
+  q: Q,
+  input: {
+    itemId: string;
+    source: (repository: RepositoryBinding) => RepositoryVmSource;
+    /* Why: Null means an intake VM starts before anyone has picked the repository. */
+    admitted?: RepositoryBinding | null;
+    configured: readonly RepositoryBinding[];
+  },
+): Steps<IssueVmRepository> {
+  const { itemId, source, admitted } = input;
+  const bound = yield* getWorkItemRepositorySteps(q, itemId);
+  if (bound) return { kind: "repository", source: source(bound) };
+  if (yield* taskNeedsNoRepositorySteps(q, itemId)) return { kind: "none" };
+  if (admitted) return { kind: "repository", source: source(admitted) };
+  if (admitted === undefined) return { kind: "choosing", candidates: [] };
+  const item = yield* getWorkItemSteps(q, itemId);
+  const candidates = yield* listRepositoryCandidatesSteps(
+    q,
+    item ?? { sessionKey: null },
+    input.configured,
+  );
+  return candidates.length === 0
+    ? { kind: "none" }
+    : { kind: "choosing", candidates: candidates.map(source) };
+}
 
 function largestSpec(specs: IssueVmSpec[]): IssueVmSpec {
   const disks = specs.flatMap((spec) => (spec.diskGb === null ? [] : [spec.diskGb]));
@@ -90,8 +126,7 @@ type IssueVmDispatchInput = {
   providers: readonly IssueVmProvider[];
   hetznerSize?: NonNullable<IssueVm["provisionedSize"]>;
   now: number;
-  repository?: RepositoryVmSource | null;
-  candidates?: readonly RepositoryVmSource[];
+  repository: IssueVmRepository;
   create?: boolean;
 };
 
@@ -288,15 +323,20 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
   let spec = issueVmBuild(latest?.spec ?? DEFAULT_ISSUE_VM);
   let chosen = yield* chosenProviderSteps(q, input, spec, latest);
   if (chosen && (!latest || latest.deletedAt !== null)) {
-    if (input.repository === null) return { prepare: true };
-    if (input.repository) {
-      const { name, read } = input.repository;
+    const { repository } = input;
+    if (repository.kind === "choosing" && repository.candidates.length === 0)
+      return { prepare: true };
+    if (repository.kind === "repository") {
+      const { name, read } = repository.source;
       const file = read();
       if (!file) return { wait: "Reading the repository VM requirements" };
       spec = resolveIssueVm(file);
       chosen = yield* chosenProviderSteps(q, input, spec, latest, name);
-    } else if (input.candidates?.length && input.candidates.length <= MAX_SIZED_CANDIDATES) {
-      const files = input.candidates.map((candidate) => candidate.read());
+    } else if (
+      repository.kind === "choosing" &&
+      repository.candidates.length <= MAX_SIZED_CANDIDATES
+    ) {
+      const files = repository.candidates.map((candidate) => candidate.read());
       if (files.includes(undefined)) return { wait: "Reading the repository VM requirements" };
       const merged = largestSpec(files.map((file) => resolveIssueVm(file!)));
       const sized = yield* chosenProviderSteps(q, input, merged, latest, null);
