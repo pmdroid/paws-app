@@ -15,7 +15,7 @@ import {
   listWorkItems,
   markRun,
 } from "../src/db";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";

@@ -10,7 +10,10 @@ import {
   OutboxDispatcher,
   updateSettingSectionsSteps,
 } from "../src/db";
-import { createFakeGitHub, createFakePullRequestArtifacts } from "../src/github";
+import {
+  createFakeGitHub,
+  createFakePullRequestArtifacts,
+} from "../packages/plugin-github/src/github";
 import { createFakeTracker } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { githubClient, repoLayout, tickWithRestartsPg, writeOk } from "./e2e-harness";

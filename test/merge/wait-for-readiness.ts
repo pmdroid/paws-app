@@ -1,4 +1,4 @@
-import type { readMergeReadiness } from "../../src/github/readiness";
+import type { readMergeReadiness } from "../../packages/plugin-github/src/github/readiness";
 
 type Read = typeof readMergeReadiness;
 

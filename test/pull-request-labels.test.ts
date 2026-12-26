@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { pullRequestDraftKey } from "../src/closeout-spec";
-import { addPullRequestLabels, type GitHubClient } from "../src/github";
+import { addPullRequestLabels, type GitHubClient } from "../packages/plugin-github/src/github";
 import { RunnerEventSchema } from "../src/runner-protocol";
 
 function labelRepository(names: string[], onPull: string[]) {

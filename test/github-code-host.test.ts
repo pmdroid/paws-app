@@ -1,13 +1,8 @@
 import { type GitHubResponse, GitHubHttpError } from "../src/git";
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import {
-  activeCodeHost,
-  CODE_HOST_PARTS,
-  createGitHubCodeHost,
-  hostPart,
-  type CodeHostPart,
-} from "../src/code-host";
+import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
+import { activeCodeHost, CODE_HOST_PARTS, hostPart, type CodeHostPart } from "../src/code-host";
 import {
   createFakeCheckRuns,
   createFakeMergeQueue,
@@ -20,7 +15,7 @@ import {
   fakeWorkflowReads,
   type FakeWorkflows,
   type GitHubClient,
-} from "../src/github";
+} from "../packages/plugin-github/src/github";
 import { publishChange, type PublishChangeInput } from "../src/loop/publish-change";
 import {
   createFakeCodeHost,

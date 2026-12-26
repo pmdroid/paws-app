@@ -23,15 +23,15 @@ import {
   applyLinearCommandSteps,
   type Q,
 } from "../../src/db";
-import { boundGitHubHost } from "../../src/code-host";
-import { createFetchGitHubClient } from "../../src/github";
+import { boundGitHubHost } from "../../packages/plugin-github/src/host";
+import { createFetchGitHubClient } from "../../packages/plugin-github/src/github";
 import { closeStoppedChange } from "../../src/loop/close-change";
 import { createFakeTracker, createFakeLinearIssueLifecycle } from "../../src/linear";
 import { readyItemsSteps, syncItemDependencies } from "../../src/intake";
 import { Orchestrator, type OrchestratorOptions } from "../../src/loop";
 import { confirmFakeMergePg, workspaceAdmission } from "../fake-workspace";
 import { candidateRef, git, mirrorPath, runDir } from "../../src/acp";
-import { guardedGitHub } from "../../src/code-host";
+import { guardedGitHub } from "../../packages/plugin-github/src/host";
 import { publicationGuard } from "../../src/loop/publication";
 import { tempStore } from "../pglite";
 import { forGitHub } from "../github-repository";

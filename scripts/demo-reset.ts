@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { FakeGitHub } from "../src/github";
+import type { FakeGitHub } from "../packages/plugin-github/src/github";
 import { createLinearClient, type FakeTracker, type LinearClient } from "../src/linear";
 import type { DependencyEdge, EpicSnapshot } from "../src/core";
 

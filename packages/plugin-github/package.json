@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-github",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Repositories, pull requests, checks and merging on GitHub",
+  "type": "module",
+  "paws": {
+    "label": "GitHub",
+    "entry": "src/index.ts"
+  }
+}

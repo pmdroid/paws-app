@@ -1,12 +1,16 @@
 import { join } from "node:path";
 import { getConfirmedRemoteMerge, getItemPullRequest, listWorkItems } from "../../src/db";
-import { fakePull } from "../../src/github";
+import { fakePull } from "../../packages/plugin-github/src/github";
 import { ACME_B, type Proof } from "./harness";
 
 const MERGE_SHA = "b".repeat(40);
 
 export default {
-  covers: ["src/github/pulls.ts", "src/loop/publish-change.ts", "src/loop/orchestrator.ts"],
+  covers: [
+    "packages/plugin-github/src/github/pulls.ts",
+    "src/loop/publish-change.ts",
+    "src/loop/orchestrator.ts",
+  ],
   summary:
     "A person merges the Paws pull request on GitHub while the merge lane publishes again and before the closed-PR list shows it; Paws opens no second pull request and finishes the item as merged through the original one. A second item whose head a merged pull request already carries opens none and ends merged through it.",
   ciPending: true,

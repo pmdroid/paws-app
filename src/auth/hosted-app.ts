@@ -1,6 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { ActiveGitHubApp } from "./workspace-app";
-import { createFetchGitHubClient, mintInstallationToken, signAppJwt } from "../github";
+import {
+  createFetchGitHubClient,
+  mintInstallationToken,
+  signAppJwt,
+} from "../../packages/plugin-github/src/github";
 
 export function githubAppAuthorization(input: {
   clientId: string;

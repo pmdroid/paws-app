@@ -8,7 +8,7 @@ import * as closeoutCommands from "../src/closeout-spec/run/exec";
 import { JOB_KIND, systemClock } from "../src/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { JobLoop, OutboxDispatcher, listJobs } from "../src/db";
-import { createFakeGitHub } from "../src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import {

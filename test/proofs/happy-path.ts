@@ -13,7 +13,7 @@ export default {
     "src/merge/**",
     "src/closeout/**",
     "src/git/**",
-    "src/github/**",
+    "packages/plugin-github/src/github/**",
     "src/linear/**",
     "src/scheduler/**",
     "src/runner-backend/**",

@@ -1,9 +1,13 @@
-import { fakeMergeReadiness, fakeWorkflowCheck, fakeWorkflowReads } from "../../src/github";
+import {
+  fakeMergeReadiness,
+  fakeWorkflowCheck,
+  fakeWorkflowReads,
+} from "../../packages/plugin-github/src/github";
 import mainMoved from "./main-moved";
 import type { Proof } from "./harness";
 
 export default {
-  covers: ["src/github/readiness.ts"],
+  covers: ["packages/plugin-github/src/github/readiness.ts"],
   summary: "A successful required job waits for the full pull request workflow before Paws merges.",
   agent: mainMoved.agent,
   async run(proof) {

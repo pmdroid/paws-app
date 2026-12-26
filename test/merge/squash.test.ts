@@ -2,8 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { GitCommandError, GitHubHttpError } from "../../src/git";
-import { fakeMergeReadiness, rebaseOntoMain, type GitHubClient } from "../../src/github";
-import { pushBranch } from "../../src/github";
+import {
+  fakeMergeReadiness,
+  rebaseOntoMain,
+  type GitHubClient,
+} from "../../packages/plugin-github/src/github";
+import { pushBranch } from "../../packages/plugin-github/src/github";
 import { MergeCallError } from "../../src/merge";
 import { readPullFacts, squashPull, type LaneInput } from "./merge-lane";
 import {

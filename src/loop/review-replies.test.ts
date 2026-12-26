@@ -25,7 +25,7 @@ import {
   readReviewThreads,
   type FakeReviewThread,
   type GitHubClient,
-} from "../github";
+} from "../../packages/plugin-github/src/github";
 import type { CodeHost, HostThread, Known } from "../plugins";
 import { answerSteps, findOpenQuestion } from "../questions";
 import { acceptGitHubDelivery } from "./merge-jobs";

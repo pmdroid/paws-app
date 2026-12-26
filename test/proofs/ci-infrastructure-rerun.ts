@@ -6,7 +6,7 @@ import type { Proof } from "./harness";
 export default {
   covers: [
     "src/merge/{advance,ci-rerun}.ts",
-    "src/github/{ci-result,readiness}.ts",
+    "packages/plugin-github/src/github/{ci-result,readiness}.ts",
     "src/db/ci-reruns.ts",
   ],
   summary:

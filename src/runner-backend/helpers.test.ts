@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { DEFAULT_RUN_TIMEOUT_MS, type RunAgentOptions } from "../acp";
 import { RetryableRunnerError, runWithFailover } from "./failover";
 
@@ -20,13 +20,15 @@ function fixture() {
 
 test("Human continuation time does not exhaust the remote execution retry budget", async () => {
   let attempts = 0;
+  let time = 0;
+  using clock = spyOn(performance, "now").mockImplementation(() => time);
   const result = await runWithFailover(
     {
       ...fixture().input,
       timeoutMs: 100,
       askTeam: {
         async ask() {
-          await Bun.sleep(150);
+          time += 150;
           return { answer: "Keep the existing artifact" };
         },
       },
@@ -35,7 +37,7 @@ test("Human continuation time does not exhaust the remote execution retry budget
       if (++attempts === 1) throw new RetryableRunnerError("first", "Interrupted", undefined, true);
       if (attempts === 2) throw new RetryableRunnerError("second", "Quota exhausted");
       expect(input.prompt).toContain("Keep the existing artifact");
-      expect(input.timeoutMs).toBeGreaterThan(0);
+      expect(input.timeoutMs).toBe(100);
       return {
         role: "implementer",
         stopReason: "end_turn",
@@ -49,6 +51,7 @@ test("Human continuation time does not exhaust the remote execution retry budget
     async () => {},
   );
   expect(attempts).toBe(3);
+  expect(clock).toHaveBeenCalled();
   expect(result.stopReason).toBe("end_turn");
 });
 

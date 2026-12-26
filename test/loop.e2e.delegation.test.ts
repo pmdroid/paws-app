@@ -27,7 +27,7 @@ import {
   listEvidence,
   listOutbox,
 } from "../src/db";
-import { createFakeGitHub, type GitHubTokenProvider } from "../src/github";
+import { createFakeGitHub, type GitHubTokenProvider } from "../packages/plugin-github/src/github";
 import { createFakeTracker, createLinearFileTransfer } from "../src/linear";
 import type { SessionUpdate } from "../src/core";
 import { createEvidenceStore } from "../src/evidence";
