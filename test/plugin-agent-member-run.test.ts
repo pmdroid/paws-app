@@ -18,7 +18,6 @@ import { git } from "../src/acp";
 import { createAccountManagement } from "../src/account-management";
 import { createAgentAuth } from "../src/agent-auth";
 import { AGENT_PACKAGES } from "../src/agent-catalog";
-import { writeExperimentalSettings } from "../src/config";
 import {
   beginImplementRun,
   bindAgentAccount,
@@ -249,13 +248,11 @@ for (const scenario of ["api key", "device sign-in", "pasted token", "installed 
         eventKey: Buffer.alloc(32, 7),
         now,
         providerPilot: {
-          home: root,
           credentials: { refresh: (id) => agentAuth.refresh(id) },
           forWorkspace: () => installed,
         },
       });
       try {
-        await writeExperimentalSettings(root, { pluginSystem: true });
         const userId = await putWorkspaceUser(db, {
           id: "ada",
           linearUserId: "ada",

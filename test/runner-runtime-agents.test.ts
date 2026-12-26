@@ -13,7 +13,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentProgramReady, openRunnerAgents } from "../src/runner-runtime";
-import { writeExperimentalSettings } from "../src/config";
 import { createFakeAgentProvider } from "../src/plugins";
 import { programTargets } from "../src/runner-work/provider";
 import {
@@ -345,12 +344,10 @@ test("the runner reports only old inventory until Paws requests implementation r
 test.each(["claude", "codex", "opencode"])(
   "only an approved %s package reaches a capable runner",
   async (agent) => {
-    const { root: home } = host();
-    await writeExperimentalSettings(home, { pluginSystem: true });
     const provider = createFakeAgentProvider(agent, "plugin");
     const approval = { ...implementation, package: `@pmdroid/paws-plugin-${agent}` };
     const approved = new Map([[provider, approval]]);
-    const pilot = { home, approved, forWorkspace: () => ({ resolve: () => provider }) };
+    const pilot = { approved, forWorkspace: () => ({ resolve: () => provider }) };
     const targets = (enabled = true) => programTargets(pilot, "workspace", [agent], enabled);
     provider.program = { ...plugin, agent };
     expect(targets(false).merge([])).toEqual([]);
@@ -376,6 +373,27 @@ test.each(["claude", "codex", "opencode"])(
     expect(() => targets()).toThrow();
   },
 );
+
+test("an agent whose program is wrong leaves the other agents their updates", () => {
+  const agents = new Map(
+    ["acme-agent", "broken"].map((name) => {
+      const provider = createFakeAgentProvider(name, "plugin");
+      provider.definition = {
+        ...provider.definition,
+        configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+      };
+      provider.program = { ...plugin, agent: name };
+      return [name, provider];
+    }),
+  );
+  agents.get("broken")!.program = { ...plugin, agent: "broken", version: "latest" };
+  const pilot = { forWorkspace: () => ({ resolve: (name: string) => agents.get(name)! }) };
+  expect(
+    programTargets(pilot, "workspace", [...agents.keys()], false)
+      .merge([update])
+      .map((target) => target.agent),
+  ).toEqual([update.agent, "acme-agent"]);
+});
 
 test("a program whose files are gone or changed is not ready, asks for a repair and leaves others ready", () => {
   const runner = host();

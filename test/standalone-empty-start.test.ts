@@ -4,8 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CODE_NEEDS_REPOSITORY } from "../src/core";
 import { createHash } from "node:crypto";
-import { seedSettings } from "./saved-settings";
-import { createAgentAccount, insertPluginPackageSteps, type Db } from "../src/db";
+import {
+  chooseWorkspaceAgentSteps,
+  createAgentAccount,
+  insertPluginPackageSteps,
+  workspaceAgentChoiceSteps,
+  type Db,
+} from "../src/db";
 import { startPaws } from "../src/index";
 import { itemAgentSteps, itemAgentWaitSteps } from "../src/loop/workspace-agent";
 import { openRunnerDaemon } from "../src/runner-daemon";
@@ -190,8 +195,6 @@ test("work saved in a Paws without a coding agent waits, and the first installed
   expect(await first.store.run((q) => itemAgentWaitSteps(q, itemId))).toBe("Add a coding agent");
 
   await installSampleAgent(first.store);
-  // Why: An installed agent still needs the experimental switch. PAS-4699 removes this line.
-  await seedSettings(first.store, "[experimental]\nplugin_system = true\n");
   expect(await setup(first)).toBe("restart");
   await first.stop();
 
@@ -216,6 +219,33 @@ test("work saved in a Paws without a coding agent waits, and the first installed
     }),
   );
   expect((await again.read("/api/setup")).body.plugins).toBeUndefined();
+}, 90_000);
+
+test("a workspace on Claude keeps it next to an installed agent until an admin chooses the other", async () => {
+  const env = localEnv(await migratedHome());
+  const first = await started(env);
+  const { workspaceId, userId } = first.session;
+  const selected = async ({ store }: typeof first) =>
+    (await store.run((q) => workspaceAgentChoiceSteps(q, workspaceId))).selected?.agent;
+  const choose = ({ store }: typeof first, agent: string) =>
+    store.transaction(function* (q) {
+      const { revision } = yield* workspaceAgentChoiceSteps(q, workspaceId);
+      return yield* chooseWorkspaceAgentSteps(q, { workspaceId, userId }, { agent, revision }, 1);
+    });
+  expect(await choose(first, "claude")).toBe(200);
+  await installSampleAgent(first.store);
+  await first.stop();
+
+  const again = await started(env);
+  expect(await selected(again)).toBe("claude");
+  expect(await choose(again, "sample-agent")).toBe(200);
+  expect(await selected(again)).toBe("sample-agent");
+  await again.stop();
+
+  const off = await started({ ...env, PAWS_PLUGINS: "off" });
+  const choice = await off.store.run((q) => workspaceAgentChoiceSteps(q, workspaceId));
+  expect(choice.agents.map(({ id }) => id)).toEqual(["claude", "codex", "opencode"]);
+  expect(choice.reason).toBeString();
 }, 90_000);
 
 test("code work without a repository is refused with the sentence New work shows", async () => {

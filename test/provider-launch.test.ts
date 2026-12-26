@@ -39,7 +39,6 @@ import {
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { writeExperimentalSettings } from "../src/config";
 import {
   createAgentProviderRegistry,
   createFakeAgentProvider,
@@ -77,12 +76,10 @@ test("provider commands require a dedicated current binding, frozen profile and 
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
     providerPilot: {
-      home: root,
       forWorkspace: (ws) => (allowed && ws === "ws" ? installed : undefined),
     },
   });
   try {
-    await writeExperimentalSettings(root, { pluginSystem: true });
     const userId = await putWorkspaceUser(db, {
       id: "me",
       linearUserId: "owner",
@@ -192,12 +189,9 @@ test("provider commands require a dedicated current binding, frozen profile and 
     );
     await expect(work.assign(command)).rejects.toThrow(/compatible/);
     await recordRunnerAccountCapability(db, "box", { protocol: 3, bindings: [held] }, now);
-    await writeExperimentalSettings(root, { pluginSystem: false });
-    await expect(work.assign(command)).rejects.toThrow(/disabled/);
     await expect(
       work.assign({ ...command, profile: { agent: "codex", model: null } }),
     ).rejects.toThrow(/Cannot convert/);
-    await writeExperimentalSettings(root, { pluginSystem: true });
     const ref = { ...cap, settingsSnapshotId: pluginInputs[0]!.digest };
     await expect(
       work.assign({
@@ -269,9 +263,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
     allowed = false;
     expect(await poll()).toEqual([]);
     allowed = true;
-    await writeExperimentalSettings(root, { pluginSystem: false });
-    expect(await poll()).toEqual([]);
-    await writeExperimentalSettings(root, { pluginSystem: true });
     provider.definition = { ...provider.definition, implementationVersion: "1.0.0" };
     expect(await poll()).toEqual([]);
     provider.definition = { ...provider.definition, implementationVersion: "0.2.0" };
@@ -330,7 +321,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
         eventKey: Buffer.alloc(32, 7),
         now: () => now,
         providerPilot: {
-          home: root,
           forWorkspace: () => (allowed ? installed : undefined),
           ...(supported
             ? {
