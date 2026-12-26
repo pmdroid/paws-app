@@ -165,3 +165,20 @@ test("admission prices requested capacity on create and actual capacity on wake"
     ),
   ).toMatchObject({ ok: false, reason: "spend_limit" });
 });
+
+test("a quoted size needs the same rate for its exact capacity before admission", async () => {
+  for (const price of [null, { ...size, hourlyUsd: 0.25 }]) {
+    const provider = { ...fake, catalogue: { ...fake.catalogue, price: () => price } };
+    const store = postgresDb(db.orm, undefined, [provider]);
+    expect(
+      await store.run((q) =>
+        issueVmAdmissionSteps(q, {
+          workspaceId: "w",
+          provider: "fake",
+          memberUserId: "ada",
+          at: now,
+        }),
+      ),
+    ).toMatchObject({ ok: false, reason: "spend_limit" });
+  }
+});

@@ -22,7 +22,7 @@ import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmCall, IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { createIssueVmProgressReporter } from "./provider-progress";
-import { DEFAULT_ISSUE_VM, requireIssueVmSize } from "./resources";
+import { confirmedIssueVmQuote, DEFAULT_ISSUE_VM, requireIssueVmSize } from "./resources";
 
 type FirstBootSpec = { cpu: number; memoryGb: number; diskGb: number; startupData: string };
 type FirstBootReceipt = {
@@ -157,14 +157,8 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
             diskGb: spec.diskGb ?? 0,
           });
           if (!selected) throw new Error("No matching first-boot VM size.");
-          const { cpu, memoryGb, diskGb, hourlyUsd } = selected;
-          if (
-            source.billedWhile !== "awake" ||
-            hourlyUsd === null ||
-            !Number.isFinite(hourlyUsd) ||
-            hourlyUsd < 0 ||
-            source.price({ cpu, memoryGb, diskGb })?.hourlyUsd !== hourlyUsd
-          )
+          const { cpu, memoryGb, diskGb } = selected;
+          if (confirmedIssueVmQuote(source, selected) === null)
             throw new Error("Cannot confirm the price of this first-boot VM.");
           size = requireIssueVmSize([{ vcpus: cpu, memoryGb, diskGb }], spec);
         } else size = requireIssueVmSize("vcpus" in source ? [source] : source, spec);
