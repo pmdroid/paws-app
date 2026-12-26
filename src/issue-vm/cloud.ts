@@ -31,9 +31,9 @@ import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
-import { exeDevCatalogue, exeDevVmDefinition } from "../plugins";
+import { exeDevCatalogue, exeDevVmDefinition, type SetupVmPlugin } from "../plugins";
 import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
-import { pluginBilling, type BundledVmPlugin } from "./plugin-billing";
+import { pluginBilling } from "./plugin-billing";
 import { createStartQueue } from "./start-queue";
 
 const ENROLLMENT_MS = 10 * 60_000;
@@ -42,7 +42,7 @@ const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 
 export type CloudIssueVmDriverOptions = {
   installed?: InstalledVmDrivers;
-  bundled?: BundledVmPlugin | null;
+  setupVms?: readonly SetupVmPlugin[];
   store: Db;
   exeDevVmAdapter: IssueExeDevVmAdapter;
   boatVmAdapter: IssueBoatVmAdapter;
@@ -241,16 +241,17 @@ export function createCloudIssueVmDrivers(
       ),
     ),
   };
-  const { installed, bundled } = given;
+  const { installed, setupVms = [] } = given;
   const plugins = [
-    ...(bundled ? [{ plugin: bundled.plugin, shipped: bundled }] : []),
-    ...(installed?.providers ?? []).map((plugin) => ({ plugin, shipped: undefined })),
+    // Invariant: Without settings a plugin gets no driver. One that knew no account could take a server for deleted.
+    ...setupVms.filter(({ setup }) => setup.ready).map((plugin) => ({ plugin, own: true })),
+    ...(installed?.providers ?? []).map((plugin) => ({ plugin, own: false })),
   ];
-  for (const { plugin, shipped } of plugins) {
+  for (const { plugin, own } of plugins) {
     const id = plugin.definition.name;
-    if (id === "host" || (id === "hetzner" && !shipped) || id in drivers) continue;
+    if (id === "host" || (id === "hetzner" && !own) || id in drivers) continue;
     try {
-      const billing = pluginBilling(plugin, store, now, shipped);
+      const billing = pluginBilling(plugin, store, now, own);
       const driver = installedVmDriver(plugin, {
         startupVmOptions: installed?.startupVmOptions,
         billing,

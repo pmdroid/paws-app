@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-hetzner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run Paws work in Hetzner Cloud servers",
+  "type": "module",
+  "paws": {
+    "label": "Hetzner",
+    "entry": "src/index.ts"
+  }
+}

@@ -44,6 +44,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     release: null,
   },
   {
+    kind: "vm-provider",
+    id: "hetzner",
+    label: "Hetzner",
+    package: "@pmdroid/paws-plugin-hetzner",
+    release: null,
+  },
+  {
     kind: "issue-provider",
     id: "jira",
     label: "Jira",

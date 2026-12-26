@@ -173,8 +173,36 @@ export function isVmProviderError(value: unknown): value is VmProviderError {
   return value instanceof Error && VM_ERROR in value;
 }
 
-/* Security: Both answers cover only the provider that the installed package was approved for. */
+/* Security: Every name is kept under the plugin's own provider, so a plugin reaches no other setting or key. */
+export type VmPluginSetupHost = Readonly<{
+  // Why: The operator's PAWS_<PROVIDER>_ISSUE_VM, unread by Paws.
+  operatorProfile: string | undefined;
+  publicUrl: string | null;
+  serverCa: string | null;
+  runner: Readonly<{
+    // Invariant: Null when this Paws takes no runner connections.
+    address: Readonly<{ url: string | null; port: number }> | null;
+    accepts(version: string): boolean;
+    latest(): Promise<string | null>;
+    sha256(version: string, architecture: "amd64" | "arm64"): Promise<string | null>;
+  }>;
+  keyReadable(): boolean;
+  // Invariant: With `first`, refuses to replace a saved key.
+  saveKey(key: string, options?: Readonly<{ first?: boolean }>): Promise<void>;
+  hasOpenVms(): Promise<boolean>;
+  read(name: string): Promise<string | null>;
+  // Invariant: Saves only while the setting still holds `from`, where null means unset. The check for open VMs shares its transaction.
+  replace(
+    name: string,
+    from: string | null,
+    to: string,
+    options?: Readonly<{ onlyWithoutVms?: boolean }>,
+  ): Promise<"saved" | "changed" | "open_vm">;
+}>;
+
+/* Security: All answers cover only the provider that the installed package was approved for. */
 export type VmPluginHost = Readonly<{
+  setup?: VmPluginSetupHost;
   // Invariant: Read it for each request and don't keep it. An admin can replace the key at any time.
   readKey(): Promise<string | null>;
   // Invariant: The provider's own ID of a VM that Paws created through this plugin.
