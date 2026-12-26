@@ -6,6 +6,7 @@ export const ALERT_KINDS = [
   { id: "closeout_policy_missing", label: "A repository has no usable Closeout policy on main" },
   { id: "closeout_slow", label: "Closeout after a turn is slow" },
   { id: "closeout_tests_slow", label: "Closeout tests are slow per file" },
+  { id: "cost_budget", label: "The workspace has used much of its monthly budget" },
   { id: "dead_outbox", label: "Outbox delivery failed permanently" },
   { id: "deploy_lag", label: "Paws deployment is behind" },
   { id: "fix_rounds_spent", label: "Repeated Closeout fix rounds" },

@@ -510,7 +510,12 @@ import {
 } from "./telemetry";
 import { handleVmHostRunnerRequest } from "./vm-hosts";
 import { sweepTemporaryFiles } from "./storage-cleanup";
-import { createCostsHandler } from "./costs";
+import {
+  checkCostBudgets,
+  COST_BUDGET_EVERY_MS,
+  COST_BUDGET_JOB,
+  createCostsHandler,
+} from "./costs";
 import { createRunnerHostMetrics } from "./runner-host-metrics";
 import { itemReviews } from "./dashboard";
 import {
@@ -3757,6 +3762,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         queue: ALERTS_EXPORT_JOB,
         jobKey: ALERTS_EXPORT_JOB,
         recurringEveryMs: ALERTS_EXPORT_EVERY_MS,
+        now: Date.now(),
+      });
+      created.jobs.register(COST_BUDGET_JOB, async () => {
+        await checkCostBudgets(store);
+      });
+      await enqueueJobOnce(store, {
+        queue: COST_BUDGET_JOB,
+        jobKey: COST_BUDGET_JOB,
+        recurringEveryMs: COST_BUDGET_EVERY_MS,
         now: Date.now(),
       });
       created.jobs.register(QUEUE_DEPTH_JOB, () => recordQueueDepths(store));
