@@ -20,6 +20,8 @@ import { createCodexProvider } from "./builtins/codex";
 import { createOpencodeProvider } from "./builtins/opencode";
 import { createJiraIssueSource } from "./builtins/jira";
 
+export { loadHootIntegration, type HootConfig } from "./builtins/hoot/settings";
+export { createHootApp } from "./builtins/hoot";
 export {
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
