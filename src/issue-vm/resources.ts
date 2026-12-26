@@ -1,5 +1,6 @@
-import { vmProviderInfo } from "../config";
-import { boatCatalogue, exeDevCatalogue, exeDevLimits } from "../plugins";
+import type { VmProviderCatalogue, VmCapacity } from "../core";
+import { vmProviders } from "../config";
+import { boatCatalogue, exeDevCatalogue, type VmProviderPlugin } from "../plugins";
 import { RUNNER_TEST_RESERVE, type TestCapacity, type IssueVm, type IssueVmSpec } from "../db";
 import { APT_DPKG_OPTIONS } from "../provisioning";
 import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
@@ -10,6 +11,47 @@ type Size = { vcpus: number; memoryGb: number; diskGb: number };
 function displaySize<T extends { cpu: number }>({ cpu, ...rest }: T) {
   return { vcpus: cpu, ...rest };
 }
+export function buildIssueVmProviders(
+  installed: readonly VmProviderPlugin[],
+): readonly VmProviderCatalogue[] {
+  const providers = new Map<string, VmProviderCatalogue>(vmProviders().map((p) => [p.id, p]));
+  for (const { definition, catalogue } of installed) {
+    const id = definition.name;
+    if (!providers.has(id)) providers.set(id, { id, label: definition.vm?.label ?? id, catalogue });
+  }
+  return [...providers.values()];
+}
+
+export function issueVmCatalog(providers: readonly VmProviderCatalogue[]) {
+  const dates = providers.flatMap(({ catalogue }) => catalogue.pricesCheckedOn ?? []);
+  const capacity = ({ cpu: vcpus, memoryGb, diskGb }: VmCapacity) => ({ vcpus, memoryGb, diskGb });
+  const sizes = new Map<
+    string,
+    (Size & { hourlyUsd: number | null; stoppedHourlyUsd: number | null })[]
+  >();
+  const limits = new Map<string, Size[]>();
+  for (const { id, catalogue } of providers) {
+    const listed = catalogue.sizes();
+    if (listed.length)
+      sizes.set(
+        id,
+        listed.map((row) => ({
+          ...capacity(row),
+          hourlyUsd: row.hourlyUsd,
+          stoppedHourlyUsd: row.stoppedHourlyUsd,
+        })),
+      );
+    if (catalogue.limits) limits.set(id, catalogue.limits.map(capacity));
+  }
+  return {
+    checkedAt: dates.sort()[0] ?? null,
+    labels: Object.fromEntries(providers.map((p) => [p.id, p.label])),
+    sizes: Object.fromEntries(sizes),
+    limits: Object.fromEntries(limits),
+  };
+}
+
+// Why: The bundled drivers still take their concrete size lists directly.
 export const ISSUE_VM_CATALOG = {
   checkedAt: [boatCatalogue.pricesCheckedOn, exeDevCatalogue.pricesCheckedOn].sort()[0]!,
   sizes: {
@@ -17,7 +59,7 @@ export const ISSUE_VM_CATALOG = {
     boat: boatCatalogue.sizes().map(displaySize),
   },
 };
-export const EXE_DEV_ISSUE_VM_LIMITS = exeDevLimits.map(displaySize);
+export const EXE_DEV_ISSUE_VM_LIMITS = exeDevCatalogue.limits.map(displaySize);
 
 const compareSizes = (a: Size, b: Size) =>
   a.vcpus - b.vcpus || a.memoryGb - b.memoryGb || a.diskGb - b.diskGb;
@@ -54,31 +96,33 @@ export function requireIssueVmSize<T extends Size>(sizes: readonly T[], spec: Is
   return size;
 }
 
-function wanted({ vcpus, memoryGb, diskGb }: IssueVmSpec) {
+function wanted({ vcpus, memoryGb, diskGb }: Pick<IssueVmSpec, "vcpus" | "memoryGb" | "diskGb">) {
   return { cpu: vcpus, memoryGb, diskGb: diskGb ?? 0 };
 }
 export function exeDevIssueVmSize(spec: IssueVmSpec) {
   const size = exeDevCatalogue.smallest(wanted(spec));
   return size ? displaySize(size) : undefined;
 }
-export function issueVmHourlyUsd({
-  provider,
-  spec,
-  provisionedSize,
-}: Pick<IssueVm, "provider" | "spec" | "provisionedSize">) {
-  const catalogue = vmProviderInfo(provider)?.catalogue;
+export function issueVmHourlyUsd(
+  { provider, spec, provisionedSize }: Pick<IssueVm, "provider" | "spec" | "provisionedSize">,
+  providers: readonly VmProviderCatalogue[] = vmProviders(),
+) {
+  const catalogue = providers.find((p) => p.id === provider)?.catalogue;
   if (catalogue?.billedWhile !== "awake") return null;
-  if (!provisionedSize)
-    return catalogue.smallest(wanted(spec ?? DEFAULT_ISSUE_VM))?.hourlyUsd ?? null;
-  const { vcpus, memoryGb, diskGb } = provisionedSize;
-  return catalogue.price({ cpu: vcpus, memoryGb, diskGb })?.hourlyUsd ?? null;
+  const price = provisionedSize
+    ? catalogue.price(wanted(provisionedSize))?.hourlyUsd
+    : catalogue.smallest(wanted(spec ?? DEFAULT_ISSUE_VM))?.hourlyUsd;
+  return price != null && Number.isFinite(price) && price >= 0 ? price : null;
 }
 
 export function issueVmAwakeRate(
   interval: Parameters<typeof issueVmHourlyUsd>[0] & { hourlyUsd: number | null },
+  providers: readonly VmProviderCatalogue[] = vmProviders(),
 ) {
-  if (vmProviderInfo(interval.provider)?.billedWhile === "exists") return "allocation";
-  const price = interval.hourlyUsd ?? issueVmHourlyUsd(interval);
+  const provider = providers.find(({ id }) => id === interval.provider);
+  if (provider?.allocationLedger && provider.catalogue.billedWhile === "exists")
+    return "allocation";
+  const price = interval.hourlyUsd ?? issueVmHourlyUsd(interval, providers);
   return price !== null && Number.isFinite(price) && price >= 0 ? price : null;
 }
 

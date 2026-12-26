@@ -35,7 +35,7 @@ export function* followIssueVmSpendSteps(q: Q, id: string, state: IssueVmState, 
 function* openAwakeSteps(q: Q, id: string, now: number) {
   const vm = yield* issueVmByIdSteps(q, id);
   if (vm === null) return;
-  const hourlyUsd = issueVmHourlyUsd(vm);
+  const hourlyUsd = issueVmHourlyUsd(vm, q.vmProviders);
   yield* openIssueVmAwakeSteps(q, { issueVmId: id, hourlyUsd, now });
 }
 

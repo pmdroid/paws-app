@@ -13,29 +13,21 @@ import {
 import type { ExeDevTokenStatus } from "./exe-dev";
 import { pawsPaths } from "./paths";
 
-export const vmProviders = [
-  {
-    id: exeDevVmDefinition.name,
-    ...exeDevVmDefinition.vm,
-    catalogue: exeDevCatalogue,
-    billedWhile: exeDevCatalogue.billedWhile,
-  },
-  {
-    id: boatVmDefinition.name,
-    ...boatVmDefinition.vm,
-    catalogue: boatCatalogue,
-    billedWhile: boatCatalogue.billedWhile,
-  },
-  {
-    id: hetznerVmDefinition.name,
-    ...hetznerVmDefinition.vm,
-    catalogue: undefined,
-    billedWhile: hetznerCatalogue().billedWhile,
-  },
-] as const;
+export function vmProviders() {
+  return [
+    { id: exeDevVmDefinition.name, ...exeDevVmDefinition.vm, catalogue: exeDevCatalogue },
+    { id: boatVmDefinition.name, ...boatVmDefinition.vm, catalogue: boatCatalogue },
+    {
+      id: hetznerVmDefinition.name,
+      ...hetznerVmDefinition.vm,
+      catalogue: hetznerCatalogue(),
+      allocationLedger: true,
+    },
+  ] as const;
+}
 
 export function vmProviderInfo(id: string) {
-  return vmProviders.find((p) => p.id === id);
+  return vmProviders().find((p) => p.id === id);
 }
 
 export function vmProviderTokenPath(home: string, id: string) {
@@ -52,7 +44,7 @@ export function savedVmProviderKeys(home: string) {
   const dir = pawsPaths(home).secretsDir;
   const names = storedSecrets()?.map((s) => s.name) ?? (existsSync(dir) ? readdirSync(dir) : []);
   return [
-    ...vmProviders
+    ...vmProviders()
       .filter((p) => "member" in p && secretFileExists(vmProviderTokenPath(home, p.id)))
       .map((p) => p.id),
     ...names.flatMap((name) => {
