@@ -33,6 +33,7 @@ import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
 import { exeDevCatalogue, exeDevVmDefinition } from "../plugins";
 import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
+import { pluginBilling } from "./plugin-billing";
 import { createStartQueue } from "./start-queue";
 
 const ENROLLMENT_MS = 10 * 60_000;
@@ -235,6 +236,7 @@ export function createCloudIssueVmDrivers(
       const id = plugin.definition.name;
       if (id === "host" || id === "hetzner" || id in drivers) continue;
       try {
+        const billing = pluginBilling(plugin, store, now);
         const driver = installedVmDriver(plugin, {
           startupVmOptions: installed.startupVmOptions,
           store,
@@ -252,7 +254,7 @@ export function createCloudIssueVmDrivers(
           if (plugin.catalogue.billedWhile !== "awake")
             driver.placementProblem =
               "This plugin needs billing for the entire VM lifetime, which Paws cannot track yet.";
-          drivers[id] = driver;
+          drivers[id] = billing.guard(driver);
         }
       } catch {
         journal(`Could not initialize the issue VM driver for ${id}.`);

@@ -1,14 +1,14 @@
 import { z } from "zod";
 import type { EnvSource } from "../config";
-import { hetznerAllocationForUpdateSteps, type Db, type HetznerAllocationIdentity } from "../db";
+import { vmAllocationForUpdateSteps, type Db, type VmAllocationIdentity } from "../db";
 import type { VmRunnerBootstrap } from "../plugins";
 import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
 import { createFirstBootIssueVmDriver, type FirstBootIssueVmAdapter } from "./first-boot";
 import {
   reserveHetznerIssueVmAllocation,
-  recordHetznerIssueVmAllocation,
-  finishHetznerIssueVmAllocation,
-} from "./hetzner-allocation";
+  recordIssueVmAllocation,
+  finishIssueVmAllocation,
+} from "./vm-allocation";
 import type { IssueVmPhaseObserver } from "./lifecycle";
 
 const cloudKey = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
@@ -70,7 +70,7 @@ type HetznerRuntimeAdapter = FirstBootIssueVmAdapter & {
   deleteOwnedAllocation(name: string, identity: ProviderAllocation): Promise<ProviderAllocation>;
 };
 
-const recordOf = (ids: ProviderAllocation): HetznerAllocationIdentity => ({
+const recordOf = (ids: ProviderAllocation): VmAllocationIdentity => ({
   serverId: ids.serverId,
   primaryIpv4Id: ids.ipv4Id,
   primaryIpv6Id: ids.ipv6Id,
@@ -126,7 +126,7 @@ export function createHetznerIssueVmRuntime(
         if (!observed || observed.serverId !== vm.id)
           throw new Error("The Hetzner server and IP ownership could not be verified before boot.");
         call.signal.throwIfAborted();
-        const ok = await recordHetznerIssueVmAllocation(store, {
+        const ok = await recordIssueVmAllocation(store, {
           vmId,
           generation: call.generation,
           now: now(),
@@ -135,7 +135,7 @@ export function createHetznerIssueVmRuntime(
         if (!ok) throw new Error("The Hetzner allocation no longer belongs to this create.");
       },
       async remove(vmId, name, call) {
-        const allocation = await store.transaction((q) => hetznerAllocationForUpdateSteps(q, vmId));
+        const allocation = await store.transaction((q) => vmAllocationForUpdateSteps(q, vmId));
         if (allocation === null || allocation.endedAt !== null) return;
         if (allocation.installationId !== config.installationId)
           throw new Error(
@@ -150,7 +150,7 @@ export function createHetznerIssueVmRuntime(
             );
           call.signal.throwIfAborted();
           const identity = recordOf(seen);
-          const recorded = await recordHetznerIssueVmAllocation(store, {
+          const recorded = await recordIssueVmAllocation(store, {
             vmId,
             generation: call.generation,
             now: now(),
@@ -166,7 +166,7 @@ export function createHetznerIssueVmRuntime(
           ipv6Id: primaryIpv6Id,
         });
         call.signal.throwIfAborted();
-        const closed = await finishHetznerIssueVmAllocation(store, {
+        const closed = await finishIssueVmAllocation(store, {
           vmId,
           generation: call.generation,
           now: now(),

@@ -806,8 +806,10 @@ export function* issueVmAwakeIntervalsSteps(
       })
       .from(a)
       .innerJoin(v, eq(v.id, a.issueVmId))
+      .leftJoin(q.t.hetznerAllocation, eq(q.t.hetznerAllocation.vmId, v.id))
       .where(
         and(
+          isNull(q.t.hetznerAllocation.vmId),
           eq(v.workspaceId, input.workspaceId),
           lt(a.startedAt, input.to),
           or(isNull(a.endedAt), gt(a.endedAt, input.from)),

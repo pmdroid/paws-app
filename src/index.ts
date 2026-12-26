@@ -467,6 +467,7 @@ import {
   issueVmPlacementSteps,
   itemIssueVmRepositorySteps,
   buildIssueVmProviders,
+  vmAllocationChecks,
   issueVmDriverProblem,
   type IssueVmDrivers,
 } from "./issue-vm";
@@ -2669,6 +2670,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           })),
           ...linearAdoptionChecks(linearAdoption),
           ...(await hootChecks(store, hootConfig)),
+          ...(await vmAllocationChecks(
+            store,
+            Object.keys(issueVmDrivers),
+            scope?.workspaceId ?? undefined,
+          )),
           ...movedChecks,
         ];
         const codeHostHealth = (chosen: readonly string[]) =>
