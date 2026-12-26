@@ -38,6 +38,18 @@ Paws has two workspace roles: `admin` and `member`. Admins assign roles on Works
 
 You cannot revoke yourself or remove the last active administrator. Restoring a member does not restore their runners. Their new work runs in issue VMs. Ask an administrator to change members or roles.
 
+### When nobody can sign in
+
+An admin gets in without Linear or GitHub from the server Paws runs on:
+
+```sh
+paws admin-link ada@example.com
+```
+
+It prints a link that signs that person in once, within 15 minutes. Run it as the user Paws runs as, with the same `PAWS_HOME`, `PAWS_DATABASE_URL` and `PAWS_PUBLIC_URL`. Leave out the email when there is one admin. On the built-in database, stop Paws first, run the command, then start Paws and open the link. The link works only for someone who is already an active admin, and Workspace > Audit history records it.
+
+Paws still asks Linear first, so someone removed there stays out. Only when Linear doesn't answer does the link stand in for that membership check. Without Linear, a sign-in lasts until the next check, at most 6 hours after the last one. After that, make another link.
+
 ## Sign in with GitHub, without Linear
 
 Paws can also run with no Linear installation. Without `PAWS_SIGN_IN`, or with `PAWS_SIGN_IN=github`, people sign in with GitHub and only the people an admin invited get in. [Set up Paws with no issue source](setup-without-an-issue-source.md) covers the App callback, the first sign-in, invites and starting work from the dashboard. Linear is optional: a workspace that never connects Linear starts and runs, and Doctor shows no Linear rows for it. A workspace that does connect Linear later keeps the same webhook address and sign-in when its Linear deliveries move to the Linear plugin ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).

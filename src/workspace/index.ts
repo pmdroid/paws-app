@@ -18,6 +18,7 @@ export { createWorkspaceAccess } from "./access";
 export type { WorkspaceAccess, WorkspaceAccessOptions, WorkspaceClient } from "./access";
 export { createRateLimiter, ONBOARDING_RATE_LIMITS } from "./rate-limit";
 export type { RateLimiter, RateLimitRule } from "./rate-limit";
+export { ADMIN_LINK_MINUTES, createAdminLink } from "./admin-link";
 export { startWorkspaceAccess } from "./runtime";
 export { checkLocalRequest, refuseLocalRequest, startLocalWorkspaceAccess } from "./local-access";
 export type { LocalRequestFacts } from "./local-access";
