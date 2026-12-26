@@ -20,11 +20,13 @@ type Installed = Manifest & {
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
 };
+type Moved = Omit<Manifest, "needs" | "version"> & { version: string | null; bundled: boolean };
 export type PluginListing = {
   canInstall: boolean;
   bundled: { id: string; kind: Kind; label: string }[];
   plugins: Installed[];
-  moved: (Omit<Manifest, "needs" | "version"> & { version: string | null; bundled: boolean })[];
+  moved: Moved[];
+  available: Moved[];
 };
 
 const kinds: Record<Kind, string> = {
@@ -128,7 +130,9 @@ function PluginPackages({ engine }: { engine: string }) {
       setName("");
       setVersion("");
       await load();
-      setNote(`${wanted.label} ${wanted.version} is installed. Restart Paws to start it.`);
+      setNote(
+        `${wanted.label} ${wanted.version} is installed. Restart Paws to start it. You can install more before you restart.`,
+      );
     });
   const remove = (plugin: Installed) =>
     run("Removing…", async () => {
@@ -246,6 +250,27 @@ function PluginPackages({ engine }: { engine: string }) {
               </SettingsRow>
             );
           })}
+          {data.available.length > 0 && <SettingsSection>Available</SettingsSection>}
+          {data.available.map((plugin) => (
+            <SettingsRow
+              key={plugin.package}
+              label={plugin.label}
+              hint={`${kinds[plugin.kind]} · ${plugin.package} · version ${plugin.version}`}
+            >
+              {data.canInstall && plugin.version !== null && (
+                <Button
+                  variant="neutral"
+                  size="sm"
+                  type="button"
+                  disabled={!!busy}
+                  aria-label={`Install ${plugin.label}`}
+                  onClick={() => void install({ ...plugin, version: plugin.version! })}
+                >
+                  Install
+                </Button>
+              )}
+            </SettingsRow>
+          ))}
           {data.canInstall && (
             <>
               <SettingsSection>Install a plugin</SettingsSection>

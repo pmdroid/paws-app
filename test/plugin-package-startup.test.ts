@@ -7,6 +7,7 @@ import { insertPluginPackageSteps, pluginPackagesSteps, type Db } from "../src/d
 import { startPaws } from "../src/index";
 import {
   installedPluginChecks,
+  pluginSetup,
   pluginState,
   runPluginCli,
   startInstalledPlugins,
@@ -201,4 +202,20 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
   expect(await check({})).toBe("Version 1.2.0 is running.");
   expect(await check({ PAWS_PLUGINS: "off" })).toBeUndefined();
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
+});
+
+test("a Paws without bundled agents asks for one, then for a restart, and then it's ready", async () => {
+  const { start } = await fixture();
+  const empty = await start();
+  const row = { manifest: { kind: "agent-provider", package: NAME, version: "1.0.0" } };
+  const setup = (installed: typeof empty, stored: (typeof row)[]) =>
+    pluginSetup(installed, stored, "agent-provider", []);
+  expect(setup(empty, [])).toBe("missing");
+  expect(setup(empty, [row])).toBe("restart");
+  expect(pluginSetup(empty, [row], "vm-provider", [])).toBe("missing");
+  const failed = new Map([[NAME, [{ version: "1.0.0", problem: "broken" }]]]);
+  expect(setup({ ...empty, starts: failed }, [row])).toBe("missing");
+  const running = { ...empty, agentProviders: [{} as (typeof empty.agentProviders)[number]] };
+  expect(setup(running, [row])).toBe("ready");
+  expect(pluginSetup(empty, [], "agent-provider")).toBe("ready");
 });
