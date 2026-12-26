@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { FINDING_ISSUE_PATH, handleStatusRequest } from "../src/dashboard";
 import type { StatusReviewFinding } from "../src/dashboard/src/contract";
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
+import { showIssueView } from "../test/dashboard-screens/screen";
 import { localSessionResponse } from "../test/local-session";
 
 const directory = process.argv[2];
@@ -60,7 +61,7 @@ function status() {
             filed
               ? {
                   ...legacy,
-                  filed: { identifier: "PAS-123", url: "https://linear.app/kyku/issue/PAS-123" },
+                  filed: { identifier: "PAWS-123", url: "/dashboard/issues/PAWS-123" },
                 }
               : legacy,
           ],
@@ -104,13 +105,13 @@ const server = Bun.serve({
     if (path === FINDING_ISSUE_PATH && request.method === "POST") {
       if (fail)
         return Response.json(
-          { error: "Linear did not file the issue: Linear rate limit reached. Try again." },
-          { status: 502 },
+          { error: "Paws could not save the follow-up. Try again." },
+          { status: 500 },
         );
       filed = true;
       return Response.json({
-        identifier: "PAS-123",
-        url: "https://linear.app/kyku/issue/PAS-123",
+        identifier: "PAWS-123",
+        url: "/dashboard/issues/PAWS-123",
         filed: true,
       });
     }
@@ -138,9 +139,15 @@ try {
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-100`);
+      const openReview = async () => {
+        await showIssueView(page, "detailed");
+        await page.locator(".issue-actions-menu summary").click();
+        await page.getByRole("button", { name: "Run history" }).click();
+      };
+      await openReview();
       const card = page.locator("section.review-findings");
       await expect(card.getByRole("heading", { name: "Review findings" })).toBeVisible();
-      const buttons = card.getByRole("button", { name: "File an issue" });
+      const buttons = card.getByRole("button", { name: "Save as follow-up" });
       await expect(buttons).toHaveCount(2);
       const shot = async (name: string) => {
         // Why: Away from the button, so the shot shows its resting state, not its hover.
@@ -148,19 +155,23 @@ try {
         await expect
           .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
           .toBe(true);
-        await card.screenshot({ path: join(directory, `findings-${name}-${scheme}-${width}.png`) });
+        await card.locator(".finding-pre-existing").first().scrollIntoViewIfNeeded();
+        await page.locator("#issue-history").screenshot({
+          path: join(directory, `findings-${name}-${scheme}-${width}.png`),
+        });
       };
       await shot("before");
       await buttons.first().click();
-      await expect(card.getByRole("alert")).toContainText("Linear rate limit reached");
+      await expect(card.getByRole("alert")).toContainText("Paws could not save the follow-up");
       await shot("error");
       fail = false;
       await buttons.first().click();
-      await expect(card.getByRole("link", { name: "PAS-123 filed" })).toBeVisible();
+      await expect(card.getByRole("link", { name: "Open PAWS-123" })).toBeVisible();
       await expect(buttons).toHaveCount(1);
       await shot("after");
       await page.reload();
-      await expect(card.getByRole("link", { name: "PAS-123 filed" })).toBeVisible();
+      await openReview();
+      await expect(card.getByRole("link", { name: "Open PAWS-123" })).toBeVisible();
       await page.close();
     }
   expect(errors).toEqual([]);

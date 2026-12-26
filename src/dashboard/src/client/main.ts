@@ -549,7 +549,7 @@ async function fileFindingIssue(
     const problem = field("error");
     if (!response.ok || typeof identifier !== "string")
       throw new Error(
-        typeof problem === "string" ? problem : "The issue was not filed. Try again.",
+        typeof problem === "string" ? problem : "Paws could not save the follow-up. Try again.",
       );
     closeout.filing[key] = {
       state: "filed",
@@ -560,7 +560,8 @@ async function fileFindingIssue(
     journalCaught(caught, "main.fileFindingIssue.fetch", itemId);
     closeout.filing[key] = {
       state: "failed",
-      error: caught instanceof Error ? caught.message : "The issue was not filed. Try again.",
+      error:
+        caught instanceof Error ? caught.message : "Paws could not save the follow-up. Try again.",
     };
   }
   paint();

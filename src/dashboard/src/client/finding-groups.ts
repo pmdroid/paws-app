@@ -99,7 +99,7 @@ function groupActions(group: FindingGroupView, busy: boolean): string {
   const disabled = busy ? " disabled" : "";
   const file =
     !group.action || group.action === "file"
-      ? `<button class="btn primary" type="button" data-group-action="file" data-group-id="${id}"${disabled}>File as one issue</button>`
+      ? `<button class="btn primary" type="button" data-group-action="file" data-group-id="${id}"${disabled}>Save as follow-up</button>`
       : "";
   const add =
     group.suggestedIssue && (!group.action || group.action === "add")
@@ -165,7 +165,7 @@ export function renderFindingGroups(
     repository: group.repository,
     reference: String(group.findings.length),
     age: compactAge(group.createdAt, now),
-    detail: () => groupDetail(group, local, busy),
+    detail: () => groupDetail(group, local && data.canChange, busy),
   }));
   return findingsList(rows, open, true);
 }

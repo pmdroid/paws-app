@@ -119,7 +119,7 @@ function fileIssue(finding: StatusReviewFinding, at: FindingAt): string {
   const filing = at.filing[findingIssueKey(at.itemId, at.reviewId, finding)];
   const filed = finding.filed ?? (filing?.state === "filed" ? filing : undefined);
   if (filed) {
-    const label = `${esc(filed.identifier)} filed`;
+    const label = `${filed.url ? "Open" : "Saved as"} ${esc(filed.identifier)}`;
     return `<div class="row wrap review-file">${
       filed.url
         ? `<a class="btn sm" href="${esc(filed.url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
@@ -131,5 +131,5 @@ function fileIssue(finding: StatusReviewFinding, at: FindingAt): string {
     filing?.state === "failed"
       ? `<span class="review-file-error" role="alert">${esc(filing.error)}</span>`
       : "";
-  return `<div class="row wrap review-file"><button type="button" class="btn sm" data-action="file-finding-issue" data-item="${esc(at.itemId)}" data-attempt="1" data-check="${esc(at.reviewId)}" data-location="${esc(finding.location)}" data-explanation="${esc(finding.explanation)}"${sending ? " disabled" : ""}>${sending ? "Filing…" : "File an issue"}</button>${error}</div>`;
+  return `<div class="row wrap review-file"><button type="button" class="btn sm" data-action="file-finding-issue" data-item="${esc(at.itemId)}" data-attempt="1" data-check="${esc(at.reviewId)}" data-location="${esc(finding.location)}" data-explanation="${esc(finding.explanation)}"${sending ? " disabled" : ""}>${sending ? "Saving…" : "Save as follow-up"}</button>${error}</div>`;
 }
