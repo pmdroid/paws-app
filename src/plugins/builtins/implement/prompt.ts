@@ -71,7 +71,7 @@ export function implementPrompt(input: ImplementTask): string {
       ? [closeoutFocusPrompt(input.closeoutFocus, input.conflictRun, input.ciFailed)]
       : []),
     "When the code change is ready, call open_pull_request with a title and a description of what changed, why, and how you verified it.",
-    "This item ends when its pull request merges. When you split the work into several pull requests, ship one and list up to 3 parts in open_pull_request's `remaining` using the sub-issue fields in the tool schema. Paws files and delegates each part after the merge. For more than 3 parts, call ask_team.",
+    "This item ends when its pull request merges. When you split the work into several pull requests, ship one and list up to 3 parts in open_pull_request's `remaining`. Paws lists each part under Left for later and saves it as a proposed follow-up in Paws after the merge. For more than 3 parts, call ask_team.",
     "Commit your work yourself in reviewable steps, each with a message that says what changed and why. Paws commits anything you leave uncommitted when you finish.",
   ].join("\n");
   const prompt = input.handoff?.trim() ? `${input.handoff.trim()}\n\n${brief}` : brief;
