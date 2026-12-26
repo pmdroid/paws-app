@@ -511,6 +511,7 @@ export function createRunnerWork(options: {
     q: Q,
     command: Extract<RunnerCommand, { type: "run" }>,
     recordAt?: number,
+    delivered = false,
   ) {
     if (options.secretsDir && !options.providerPilot?.credentials)
       throw new RunnerWorkFencedError("This plugin needs a newer runner.");
@@ -518,7 +519,7 @@ export function createRunnerWork(options: {
     if (!standing?.lastSeenAt || standing.lastSeenAt < now() - RUNNER_LIVE_GRACE_MS)
       throw new Error("Provider runner is offline.");
     const snapshot = yield* getRunProfileSteps(q, command.runId);
-    const reference = resolveProviderLaunch(options.providerPilot, command, snapshot);
+    const reference = resolveProviderLaunch(options.providerPilot, command, snapshot, delivered);
     if (
       !runnerReleaseAtLeast(
         yield* runnerHostVersionSteps(q, command.runnerId),
@@ -526,7 +527,9 @@ export function createRunnerWork(options: {
       )
     )
       throw new Error("Upgrade the runner to use this provider.");
+    // Why: The runner may already have the next version while it finishes a turn on this one.
     if (
+      !delivered &&
       reference.program &&
       (yield* runnerAgentCurrentVersionSteps(
         q,
@@ -536,7 +539,7 @@ export function createRunnerWork(options: {
       )) !== reference.program.version
     )
       throw new Error("Waiting for the runner to install the plugin program.");
-    yield* providerAccountSteps(q, { ...command, provider: reference }, recordAt);
+    yield* providerAccountSteps(q, { ...command, provider: reference }, recordAt, delivered);
     return reference;
   }
   function* queueSteps(q: Q, command: RunnerCommand) {
@@ -788,7 +791,8 @@ export function createRunnerWork(options: {
           !(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now(), commandId))
         )
           throw new RunnerWorkFencedError();
-        yield* providerSteps(q, command);
+        // Why: Only a runner that has the command asks for its sign-in without the signed payload.
+        yield* providerSteps(q, command, undefined, expectedPayload === undefined);
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
         if (
