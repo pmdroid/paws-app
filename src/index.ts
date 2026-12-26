@@ -2140,6 +2140,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     plugins: pluginAgent,
   });
+  await agentAuth.backfillMethods();
   periodic.push({
     queue: "agent.auth.refresh",
     everyMs: 60_000,
@@ -3140,6 +3141,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     source: ({ owner, repo }) => ({
                       name: `${owner}/${repo}`,
                       read: () => issueVmRepositoryFile(mirrorPath(paths.home, owner, repo)),
+                      testNeed: () =>
+                        issueVmRepositoryFile.testNeed(mirrorPath(paths.home, owner, repo)),
                     }),
                   }),
                   workspaceId: scope.workspaceId,

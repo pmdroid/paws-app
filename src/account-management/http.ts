@@ -36,6 +36,7 @@ import {
 } from "../runner-protocol";
 import { agentSignIn, type AgentProvider } from "../plugins";
 import {
+  googlePlan,
   accountProvider,
   guardedProvider,
   runnerAgentSignInRefusal,
@@ -96,8 +97,8 @@ export function createAccountManagement(
   } = {},
 ) {
   const now = options.now ?? Date.now;
-  const plan = agentSignIn(accountProvider("opencode"), "subscription", "google-ai-plan");
-  const googleNotice = plan.kind === "browser" ? plan.notice : undefined;
+  const plan = googlePlan();
+  const googleNotice = plan?.method.notice;
   const find =
     options.provider ?? ((id: string) => accountProvider(id, now, options.checkClaudeToken));
   const resolve = (id: string) => (legacyAgent(id) ? find(id) : guardedProvider(find(id)));
@@ -183,7 +184,11 @@ export function createAccountManagement(
         if (!isWorkspaceAdmin(principal.role))
           return json({ error: "Only a workspace admin can accept Google's notice." }, 403);
         await store.transaction((q) =>
-          acceptGoogleTermsSteps(q, { workspaceId, accountId: accountId!, userId, now: now() }),
+          acceptGoogleTermsSteps(
+            q,
+            { workspaceId, accountId: accountId!, userId, now: now() },
+            plan?.agent,
+          ),
         );
         return json({ ok: true, acceptedBy: userId, acceptedAt: now() });
       }

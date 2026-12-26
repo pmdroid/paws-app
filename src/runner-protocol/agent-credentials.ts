@@ -13,7 +13,7 @@ import {
 } from "node:crypto";
 import { z } from "zod";
 import { ProviderCapabilitySchema, type RunnerAccount, type ProviderCapability } from "./accounts";
-import type { RunnerCodingAgent } from "./agents";
+import { legacyAgent, type RunnerCodingAgent } from "./agents";
 
 const API_KEY_FILE = ".paws/api-key.json";
 export const GOOGLE_AI_PLAN_CREDENTIAL_FILE = ".paws/opencode-google-ai-plan.json";
@@ -54,7 +54,7 @@ const ProviderFiles = z.tuple([
 ]);
 
 const ProviderKey = z.strictObject({
-  agent: ProviderCapabilitySchema.shape.providerId,
+  agent: ProviderCapabilitySchema.shape.providerId.refine((agent) => !legacyAgent(agent)),
   kind: z.literal("api_key"),
   key: z
     .string()
@@ -64,7 +64,7 @@ const ProviderKey = z.strictObject({
 });
 
 const ProviderAccess = z.strictObject({
-  agent: ProviderCapabilitySchema.shape.providerId,
+  agent: ProviderCapabilitySchema.shape.providerId.refine((agent) => !legacyAgent(agent)),
   accessToken: z
     .string()
     .min(1)

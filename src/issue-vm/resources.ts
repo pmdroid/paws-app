@@ -1,6 +1,6 @@
 import { vmProviderInfo } from "../config";
 import { boatCatalogue, exeDevCatalogue, exeDevLimits } from "../plugins";
-import type { IssueVm, IssueVmSpec } from "../db";
+import { RUNNER_TEST_RESERVE, type TestCapacity, type IssueVm, type IssueVmSpec } from "../db";
 import { APT_DPKG_OPTIONS } from "../provisioning";
 import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
 
@@ -82,19 +82,34 @@ export function issueVmAwakeRate(
   return price !== null && Number.isFinite(price) && price >= 0 ? price : null;
 }
 
-export function resolveIssueVm(file: RepositoryVm): IssueVmSpec {
+export function resolveIssueVm(file: RepositoryVm, need?: TestCapacity): IssueVmSpec {
   const { maxCpus, maxMemoryGb, pinnedCpus, pinnedMemoryGb } = resolveRepositoryVmSettings(file);
+  // Why: Guests report slightly less RAM than their advertised size.
+  const cpu = need ? Math.ceil(need.cpus + RUNNER_TEST_RESERVE.cpus) : 0;
+  const ram = need ? Math.ceil(need.memoryGb + RUNNER_TEST_RESERVE.memoryGb + 0.5) : 0;
   return {
     vcpus: Math.min(
-      pinnedCpus ?? file.resources?.cpus ?? DEFAULT_ISSUE_VM.vcpus,
+      pinnedCpus ?? Math.max(cpu, file.resources?.cpus ?? DEFAULT_ISSUE_VM.vcpus),
       maxCpus ?? Infinity,
     ),
     memoryGb: Math.min(
-      pinnedMemoryGb ?? file.resources?.memory_gb ?? DEFAULT_ISSUE_VM.memoryGb,
+      pinnedMemoryGb ?? Math.max(ram, file.resources?.memory_gb ?? DEFAULT_ISSUE_VM.memoryGb),
       maxMemoryGb ?? Infinity,
     ),
     diskGb: file.resources?.disk_gb ?? null,
     packages: file.packages,
+  };
+}
+
+export function limitTestGrowth(base: IssueVmSpec, requested: IssueVmSpec, sizes: readonly Size[]) {
+  const suitable = sizes.filter((size) => fits(size, base));
+  if (suitable.some((size) => fits(size, requested))) return requested;
+  const largest = suitable.sort(compareSizes).at(-1);
+  if (!largest) return base;
+  return {
+    ...requested,
+    vcpus: Math.min(requested.vcpus, largest.vcpus),
+    memoryGb: Math.min(requested.memoryGb, largest.memoryGb),
   };
 }
 

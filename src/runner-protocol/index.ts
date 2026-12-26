@@ -200,6 +200,7 @@ export {
 } from "./skills";
 
 export {
+  agentInventory,
   RUNNER_CODING_AGENTS,
   RunnerPluginAgentTargetSchema,
   type RunnerPluginAgentTarget,
