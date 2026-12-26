@@ -71,6 +71,17 @@ export default function contract(plugin: VmProviderPlugin): VmProviderContract {
 }
 `;
 
+const CODE_HOST = `
+import { CONTRACT_BRANCH, runCodeHostContract, type CodeHostFixture, type HostAnswer, type GitAccess } from "@pmdroid/paws-plugin";
+
+export const branch: "paws/contract" = CONTRACT_BRANCH;
+export const access: HostAnswer<GitAccess> = {
+  state: "ready",
+  value: { url: "https://acme.invalid/widgets.git", signIn: null },
+};
+export const check = (fixture: CodeHostFixture) => runCodeHostContract(fixture);
+`;
+
 test("an author outside this repository writes, builds and checks a VM plugin with the package", async () => {
   const folder = mkdtempSync(join(tmpdir(), "paws-plugin-author-"));
   const sdk = join(folder, "node_modules/@pmdroid/paws-plugin");
@@ -84,6 +95,7 @@ test("an author outside this repository writes, builds and checks a VM plugin wi
 
   writeFileSync(join(folder, "index.ts"), PLUGIN);
   writeFileSync(join(folder, "contract.ts"), CONTRACT);
+  writeFileSync(join(folder, "code-host.ts"), CODE_HOST);
   writeFileSync(
     join(folder, "package.json"),
     JSON.stringify({

@@ -119,9 +119,11 @@ export function maxAwakeMsFrom(source: EnvSource = process.env): number {
   return positiveInt(optional(source, "PAWS_MAX_AWAKE_MS")) ?? DEFAULT_MAX_AWAKE_MS;
 }
 
-export function signInModeOf(source: EnvSource): "linear" | "github" | null {
+export type SignInSetting = "linear" | "github" | "local";
+
+export function signInModeOf(source: EnvSource): SignInSetting | null {
   const value = optional(source, "PAWS_SIGN_IN") ?? "linear";
-  return value === "linear" || value === "github" ? value : null;
+  return value === "linear" || value === "github" || value === "local" ? value : null;
 }
 
 export function roleOf(source: EnvSource): PawsRole {

@@ -13,3 +13,4 @@ export {
   type VmProviderContract,
   type VmProviderContractFixture,
 } from "./vm-provider-contract";
+export { CONTRACT_BRANCH, runCodeHostContract, type CodeHostFixture } from "./code-host-contract";

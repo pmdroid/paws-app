@@ -1,6 +1,6 @@
 # Paws agent guide
 
-Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes work started from the dashboard's New work form (`POST /api/work`) and, when Linear is connected, delegated Linear issues. It places that work on a paired remote runner, verifies with Closeout, asks questions in the item's Paws session and, for Linear issues, through Linear elicitations, and opens or merges pull requests with a GitHub App token. People sign in with Linear, or with GitHub when `PAWS_SIGN_IN=github` ([Set up Paws with no issue source](docs/setup-without-an-issue-source.md)).
+Paws runs as a single Bun process by default. Web and worker processes can share a Postgres server. It takes work started from the dashboard's New work form (`POST /api/work`) and, when Linear is connected, delegated Linear issues. It places that work on a paired remote runner, verifies with Closeout, asks questions in the item's Paws session and, for Linear issues, through Linear elicitations, and opens or merges pull requests with a GitHub App token. People sign in with Linear, or with GitHub when `PAWS_SIGN_IN=github` ([Set up Paws with no issue source](docs/setup-without-an-issue-source.md)). `PAWS_SIGN_IN=local` opens a new Paws for one owner on this computer, without sign-in.
 
 The product is Paws. Do not rename it, and do not describe it as a factory.
 
@@ -10,7 +10,7 @@ The loop lives in `src/loop` and is wired from `src/index.ts`. Workspace › Int
 
 ```sh
 bun install
-bun run paws          # 127.0.0.1:8787, data in ~/.paws
+PAWS_SIGN_IN=local bun run paws   # 127.0.0.1:8787, data in ~/.paws
 bun run check         # lint, fmt:check, typecheck, test, build:dashboard, links, raw-sql, graphql, knip, knip:production
 ```
 
@@ -48,6 +48,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/auth`                                               | GitHub App credentials and hosted workspace authentication            |
 | `src/closeout`                                           | Verification gate, reports and independent review                     |
 | `src/closeout-spec`                                      | Closeout policy schema, sessions, retries and evidence approval       |
+| `src/code-host`                                          | The one active code host and the parts that it may lack               |
 | `src/config`                                             | Home paths, environment, saved settings, agent and merge settings     |
 | `src/core`                                               | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                                              | Workspace cost totals and member visibility                           |
@@ -63,6 +64,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/finding-issues`                                     | Linear issues filed from pre-existing review findings                 |
 | `src/follow-ups`                                         | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/git`                                                | Git commands, credentials, temporary repositories and push transport  |
+| `src/git-proxy`                                          | Clones and fetches of runners, streamed from the repository host      |
 | `src/github`                                             | GitHub App API, repository access, pull requests and branch updates   |
 | `src/helper-models`                                      | Workspace helper key, model calls and monthly token budget            |
 | `src/host`                                               | Sleep, wake and process supervision                                   |

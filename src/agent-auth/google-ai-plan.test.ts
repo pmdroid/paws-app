@@ -12,7 +12,7 @@ import {
   createAgentAccountSteps,
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
-import { createAgentAuth, runnerAccessFiles } from "./index";
+import { createAgentAuth, googlePlan, runnerAccessFiles } from "./index";
 import { createOpencodeProvider, createGoogleAiPlanProvider } from "../plugins";
 import { fakeGoogleOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
@@ -44,7 +44,11 @@ async function setup() {
     }),
   );
   await db.transaction((q) =>
-    acceptGoogleTermsSteps(q, { workspaceId: "w", accountId: id, userId: "user", now: time }),
+    acceptGoogleTermsSteps(
+      q,
+      { workspaceId: "w", accountId: id, userId: "user", now: time },
+      googlePlan()?.agent,
+    ),
   );
   const auth = createAgentAuth({
     store: db,

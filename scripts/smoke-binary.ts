@@ -5,7 +5,12 @@ const installer = readFileSync(resolve(import.meta.dir, "../deploy/linux/install
 const dir = mkdtempSync(join(tmpdir(), "paws-binary-"));
 const binary = join(dir, "paws");
 copyFileSync(resolve(process.argv[2] ?? "dist/paws-x64"), binary);
-const env = { ...process.env, PAWS_HOME: join(dir, "home"), PAWS_PORT: "18787" };
+const env = {
+  ...process.env,
+  PAWS_HOME: join(dir, "home"),
+  PAWS_PORT: "18787",
+  PAWS_SIGN_IN: "local",
+};
 const run = async (args: string[]) => {
   const child = Bun.spawn([binary, ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([

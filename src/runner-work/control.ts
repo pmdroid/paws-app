@@ -1,6 +1,6 @@
 import { providerCredentialSteps } from "./provider-credential";
 import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
-import { runnerAccessFiles } from "../agent-auth";
+import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
 import { isResponseTaskMode, RunnerBlockedError, RunnerCapacityWait } from "../core";
@@ -1027,7 +1027,12 @@ export function createRunnerWork(options: {
           const context = agentCredentialContext(command.id, named.account.accountId, at);
           let sealed: string;
           try {
-            const blob = central
+            // Why: A replacement key can outlive the previous device session's auth row.
+            const files =
+              central && RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
+            const needsAccess =
+              files && !(files.length === 1 && agentCredentialAuth(files) === "api_key");
+            const blob = needsAccess
               ? JSON.stringify(
                   runnerAccessFiles(
                     stored.agent,
@@ -1188,6 +1193,9 @@ export function createRunnerWork(options: {
           runnerId,
           version: stored.version + 1,
           blob: JSON.stringify(files),
+          signInMethod:
+            (yield* agentAccountSignInMethodSteps(q, accountId)) ??
+            legacySignInMethod(stored.agent, files),
           now: at,
           auth: "subscription",
         });
@@ -1231,6 +1239,7 @@ export function createRunnerWork(options: {
           blob,
           now: now(),
           auth: agentCredentialAuth(input.files),
+          signInMethod: legacySignInMethod(account.agent, input.files),
         });
         if (result !== "stale_version") return result;
         const stored = yield* readAgentCredentialSteps(q, secretsDir, input.accountId);

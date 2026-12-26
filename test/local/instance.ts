@@ -28,6 +28,7 @@ import { probeBoundaries } from "./probes";
 import { probeRunnerProtocol } from "./runner-protocol";
 import { probeRunnerDaemon } from "./runner-daemon";
 import { probeRunnerRepositoryAccess } from "./runner-repository-access";
+import { localEnv, openLocalPaws } from "../local-paws";
 import { tempStore } from "../pglite";
 
 const root = process.env.PAWS_VERIFY_ROOT;
@@ -417,8 +418,7 @@ async function scenario(
 
 try {
   const fresh = await startPaws({
-    PAWS_HOME: process.env.PAWS_HOME,
-    PAWS_PORT: "0",
+    ...localEnv(process.env.PAWS_HOME!),
     PAWS_DEFAULT_IMPLEMENTER_AGENT: "claude",
     PAWS_DEFAULT_IMPLEMENTER_MODEL: "opus",
     PAWS_DEFAULT_IMPLEMENTER_EFFORT: "medium",
@@ -426,16 +426,17 @@ try {
   });
   try {
     const origin = `http://127.0.0.1:${fresh.server.port}`;
-    const rootResponse = await fetch(origin);
+    const local = await openLocalPaws(fresh.server);
+    const rootResponse = await local.request("/");
     const health = await (await fetch(`${origin}/health`)).json();
-    const status = await (await fetch(`${origin}/api/issues`)).json();
+    const status = await (await local.request("/api/issues")).json();
     const parsed = parseIssueListResponse(status);
     const source = parsed.ok ? parsed.response.source : null;
     const healthy =
       typeof health === "object" && health !== null && "ok" in health && health.ok === true;
-    const page = await fetch(`${origin}/dashboard`);
+    const page = await local.request("/dashboard");
     const pageText = await page.text();
-    const agentSettingsResponse = await fetch(`${origin}/api/settings/agents`);
+    const agentSettingsResponse = await local.request("/api/settings/agents");
     const { defaults, merge } = (await agentSettingsResponse.json()) as Record<string, unknown>;
     const webhook = await fetch(`${origin}/webhooks/linear`, { method: "POST", body: "{}" });
     save("fresh.json", {

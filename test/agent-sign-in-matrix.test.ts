@@ -356,6 +356,10 @@ describePglite((connect) => {
           expect(bare?.credential, cell).toBeUndefined();
         }
 
+        if (row === 1 && mode === "api_key")
+          await db.transaction((q) =>
+            writeAgentAuthSteps(q, accountId, JSON.stringify({ state: "signed-in", version: 0 })),
+          );
         const [sent] = await host.attachCredentials("runner", [envelope]);
         expect(sent?.credential?.sealed, cell).toBeDefined();
         const delivered = RunnerAgentCredentialFilesSchema.parse(
