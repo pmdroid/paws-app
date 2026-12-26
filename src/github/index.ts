@@ -99,6 +99,7 @@ export {
   isGitHubWorkspaceFault,
 } from "./workspace-fault";
 export {
+  headContains,
   latestPerName,
   readCommitChecks,
   readHeadCheckRuns,

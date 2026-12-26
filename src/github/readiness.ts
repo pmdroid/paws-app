@@ -11,6 +11,8 @@ import {
 } from "./auth";
 import { githubCaller } from "./call-metrics";
 import { githubRateLimitResetAt, repoApiPath } from "./client";
+import { compareOnGitHub } from "./merge-reads";
+import { readUpToDateRule } from "./overlap";
 import { GitHubHttpError, type CiCheck, type CiCheckState, type GitHubClient } from "./types";
 
 const pageInfoSchema = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
@@ -504,8 +506,38 @@ function cachedRequiredChecks(
 ): Promise<Set<string> | null> {
   const cacheKey = commit && JSON.stringify([input.owner, input.repo, branch, commit]);
   return requiredChecksCache(input.client, cacheKey, () =>
-    readRequiredChecks(input, token, branch),
+    readRequiredChecks(input, token, branch, rulesPages(input, token, branch, cacheKey)),
   );
+}
+
+function cachedUpToDateRule(
+  input: ReadinessInput,
+  token: string,
+  branch: string,
+  commit: string | undefined,
+): Promise<boolean | null> {
+  const { client, owner, repo } = input;
+  const cacheKey = commit && JSON.stringify([owner, repo, branch, commit]);
+  const rulesPage = rulesPages(input, token, branch, cacheKey);
+  return upToDateCache(client, cacheKey, () =>
+    readUpToDateRule({ client, token, owner, repo, branch, rulesPage }),
+  ).catch((error: unknown) => {
+    journalCaught(error, "readiness.cachedUpToDateRule", null);
+    return null;
+  });
+}
+
+/* Why: Two commits never change, so GitHub's answer for them stays true. */
+export function headContains(
+  repository: Parameters<typeof compareOnGitHub>[0],
+  base: string,
+  head: string,
+): Promise<boolean> {
+  const { client, owner, repo } = repository;
+  return containsCache(client, JSON.stringify([owner, repo, base, head]), async () => {
+    const { contains } = await compareOnGitHub(repository, base, head);
+    return contains;
+  });
 }
 
 const LINEAR_WAIT = /Linear GraphQL: RATELIMITED|Linear publication freshness is pending/;
@@ -621,6 +653,9 @@ function readinessCache<T>() {
 }
 
 const requiredChecksCache = readinessCache<Set<string> | null>();
+const containsCache = readinessCache<boolean>();
+const upToDateCache = readinessCache<boolean | null>();
+const rulesPageCache = readinessCache<unknown>();
 const pullTriggerCache = readinessCache<boolean | null | undefined>();
 
 async function pullChecks(
@@ -1011,10 +1046,40 @@ const rulesSchema = z.array(
   }),
 );
 
+type RulesPage = { status: number; body: unknown };
+
+/* Why: Two answers come from the same rules, so GitHub is asked for them once. */
+function rulesPages(
+  { client, owner, repo }: ReadinessInput,
+  token: string,
+  branch: string,
+  cacheKey: string | undefined,
+): (page: number) => Promise<RulesPage> {
+  const encoded = branch.split("/").map(encodeURIComponent).join("/");
+  return async (page) => {
+    let answer: RulesPage | undefined;
+    const body = await rulesPageCache(
+      client,
+      cacheKey && JSON.stringify([cacheKey, page]),
+      async () => {
+        const suffix = `/rules/branches/${encoded}?per_page=100&page=${page}`;
+        answer = await client.request({
+          method: "GET",
+          path: repoApiPath(owner, repo, suffix),
+          token,
+        });
+        return answer.status === 200 ? answer.body : null;
+      },
+    );
+    return answer ?? (body == null ? { status: 0, body } : { status: 200, body });
+  };
+}
+
 async function readRequiredChecks(
   input: ReadinessInput,
   token: string,
   branch: string,
+  rulesPage: (page: number) => Promise<RulesPage>,
 ): Promise<Set<string> | null> {
   const encoded = branch.split("/").map(encodeURIComponent).join("/");
   const required = new Set<string>();
@@ -1034,15 +1099,7 @@ async function readRequiredChecks(
     for (const check of status.checks ?? []) required.add(check.context);
   }
   for (let page = 1; ; page++) {
-    const response = await input.client.request({
-      method: "GET",
-      path: repoApiPath(
-        input.owner,
-        input.repo,
-        `/rules/branches/${encoded}?per_page=100&page=${page}`,
-      ),
-      token,
-    });
+    const response = await rulesPage(page);
     const rules = rulesSchema.safeParse(response.body);
     if (response.status !== 200 || !rules.success) {
       console.error(`GitHub required checks read failed: rules status ${response.status}`);
@@ -1175,6 +1232,7 @@ export type PullReads = {
   baseChecks: GitHubCheck[];
   threads: PullThread[];
   required: string[] | null;
+  upToDate: boolean | null;
   /* Why: `checks` has the checks that count for this pull request. The others wait for its own run. */
   gated: { checks: GitHubCheck[]; missing: string[] } | null;
 };
@@ -1187,7 +1245,10 @@ export function readPullReads(
     const pages = await readPullPages(input, token);
     if ("stopped" in pages) return pages.stopped.outcome === "sha_moved" ? "moved" : null;
     const { allChecks, baseBranch, baseSha } = pages;
-    const required = await cachedRequiredChecks(input, token, baseBranch, baseSha);
+    const [required, upToDate] = await Promise.all([
+      cachedRequiredChecks(input, token, baseBranch, baseSha),
+      cachedUpToDateRule(input, token, baseBranch, baseSha),
+    ]);
     const gated =
       required && (await pullChecks(input, token, baseBranch, baseSha, required, allChecks));
     return {
@@ -1197,6 +1258,7 @@ export function readPullReads(
       baseChecks: pages.baseChecks,
       threads: pages.threads,
       required: required && [...required],
+      upToDate,
       gated,
     };
   });

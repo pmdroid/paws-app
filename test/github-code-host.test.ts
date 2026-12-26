@@ -391,6 +391,30 @@ describe("GitHub as a code host", () => {
     ]);
   });
 
+  test("a state read asks GitHub again only for what can change", async () => {
+    const checks = [{ name: "test", state: "running" as const }];
+    const { host, change, state, remote } = await opened({ checks, required: ["test"] });
+    const paths = async (read: () => Promise<unknown>) => {
+      const from = remote.requests.length;
+      await read();
+      const asked = remote.requests.slice(from).map(({ method, path }) => `${method} ${path}`);
+      return asked.filter((request) => !request.endsWith("/access_tokens"));
+    };
+    const first = await paths(state);
+    expect(first.filter((path) => path.includes("/rules/branches/main"))).toHaveLength(1);
+    const again = await paths(state);
+    expect(again.sort()).toEqual([
+      "GET /repos/acme/widgets/pulls/1",
+      "POST /graphql",
+      "POST /graphql",
+      "POST /graphql",
+    ]);
+    const review = await paths(async () =>
+      expect(await host.review?.(change.ref)).toEqual({ known: true, value: "none" }),
+    );
+    expect(review).toEqual(["POST /graphql"]);
+  });
+
   test("a push run that passed doesn't stand in for the pull request's own run", async () => {
     const path = ".github/workflows/ci.yml";
     const { state } = await opened(

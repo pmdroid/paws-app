@@ -71,6 +71,8 @@ export async function readPart<T>(
 }
 
 export async function readReview(call: HostCall, head: string): Promise<PullReview> {
+  const { host, change, signal } = call;
+  if (host.review) return reviewOf({ review: await host.review(change, { signal }) });
   const review = await readPart(call, head, (state) => {
     if (state.change.state !== "open") return "none";
     return state.review.known ? state.review.value : null;

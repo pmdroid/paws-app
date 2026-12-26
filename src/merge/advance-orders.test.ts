@@ -1351,7 +1351,7 @@ describe("advanceMerge while the pull request waits for a review", () => {
     await h.moveMain("ok.txt", "from-main\n");
     h.state.lazyMergeable.set(1, 100);
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review" });
-    expect(h.state.pullReads.get(1)).toBe(9);
+    expect(h.state.pullReads.get(1)).toBe(4);
     expect(await resumes(h)).toEqual([]);
     expect(h.bodies("afterPullRequest")).toEqual([NOTICE]);
   });
