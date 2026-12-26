@@ -87,21 +87,24 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       if (upgradingTo !== null) return "upgrading";
       const provider = input.agent && workspaceAgent(q, input.workspaceId, input.agent);
       if (input.agent && !provider) return "agent-removed";
-      if (input.purpose !== "prepare") {
+      if (input.purpose !== "prepare" || (provider && provider.program)) {
         if (
           !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
         )
           return "outdated";
+        if (
+          input.agent &&
+          provider &&
+          provider.program &&
+          !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
+        )
+          return "program-unavailable";
+      }
+      if (input.purpose !== "prepare") {
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
           diskFull ??= filesystemAlmostFull(filesystem) ?? undefined;
         if (diskFull) return "disk-full";
         if (input.agent !== undefined) {
-          if (
-            provider &&
-            provider.program &&
-            !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
-          )
-            return "program-unavailable";
           let expired = false;
           let healthy = false;
           let signInsOnDisk = false;
