@@ -151,7 +151,7 @@ export function pluginSettings(
       if (!enabled() && inputs.some(({ pluginId }) => !isAgent(pluginId)))
         throw new PluginConfigError("Plugin system disabled. Start a new attempt.");
       const id = "agent-provider:" + agent;
-      // Invariant: Only the chosen agent belongs to the run, also after a switch to another one.
+      // Why: Another agent's settings stay saved for a switch back to it, but they can't hold up this run.
       const own = inputs.filter(
         ({ pluginId }) => agent === undefined || !isAgent(pluginId) || pluginId === id,
       );
@@ -163,16 +163,21 @@ export function pluginSettings(
           definition &&
           implementationVersion !== definition.implementationVersion,
       );
-      // Why: A run can outlive an update of its agent. The next turn then starts on the new version.
-      const next =
-        old && definition && !working ? await updatedInput(old, { definition }) : undefined;
-      const current = own.map((input) => (input === old && next) || input);
       await checkPluginInputs(
         installed,
-        current.filter((input) => input !== old),
+        own.filter((input) => input !== old),
         async (slotId, slot, kind) => (await host?.granted?.(itemId, slotId, slot, kind)) ?? false,
       );
-      return next || own.length < inputs.length ? current : inputs;
+      if (!old || !definition || working) return inputs;
+      // Why: A run can outlive an update of its agent. The next turn then starts on the new version.
+      const next = await updatedInput(old, { definition }).catch((error: unknown) => {
+        if (!(error instanceof PluginConfigError)) throw error;
+        throw new PluginConfigError(
+          `The new version of the agent "${agent}" can't use its saved settings. Check them, then start a new attempt.`,
+          { cause: error },
+        );
+      });
+      return next ? inputs.map((input) => (input === old ? next : input)) : inputs;
     },
   };
 }

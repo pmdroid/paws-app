@@ -12885,23 +12885,32 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
+  private async updatePluginInputs(
+    itemId: string,
+    runId: string,
+    saved: ProfileSnapshot,
+    working = false,
+  ): Promise<void> {
+    const pluginInputs = await this.pluginSettings(itemId).launch(
+      itemId,
+      saved.pluginInputs,
+      saved.profiles.implementer.agent,
+      working,
+    );
+    if (pluginInputs === saved.pluginInputs) return;
+    await this.assertJobCurrent(itemId);
+    await this.savePluginInputs(runId, saved, pluginInputs);
+  }
+
   private async checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean> {
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
     try {
       checkPipeline(this.options.pawsRoot, saved.pipeline, this.options.verifyStages);
-      const pluginInputs = await this.pluginSettings(item.id).launch(
-        item.id,
-        saved.pluginInputs,
-        saved.profiles.implementer.agent,
-        await this.store.run((q) =>
-          runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
-        ),
+      const working = await this.store.run((q) =>
+        runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
       );
-      if (pluginInputs !== saved.pluginInputs) {
-        await this.assertJobCurrent(item.id);
-        await this.savePluginInputs(runId, saved, pluginInputs);
-      }
+      await this.updatePluginInputs(item.id, runId, saved, working);
     } catch (error) {
       await this.fail(
         item,
@@ -13362,6 +13371,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
                 const payload = this.leasedJobs.get(itemId)?.payload ?? {};
                 if (item && (await this.heldAtSpend(item, payload, true))) throw new HeldAtLimit();
+                // Why: The turn that kept an earlier version of its agent is over, so the next one takes the new version.
+                const saved =
+                  item?.currentRunId && (await this.readProfileSnapshot(item.currentRunId));
+                if (saved) await this.updatePluginInputs(itemId, item.currentRunId!, saved);
               },
             }
           : {}),

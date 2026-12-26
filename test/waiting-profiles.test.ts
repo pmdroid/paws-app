@@ -587,7 +587,8 @@ test("a waiting run goes on with the new version of its updated agent", async ()
     },
   });
   const internal = f.orchestrator as unknown as {
-    options: { pluginHost?: PluginHost };
+    options: { pluginHost?: PluginHost; remoteExecution?: object };
+    remoteAgentForItem(itemId: string): (options: object) => Promise<void>;
     checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
     savePluginInputs(runId: string, saved: object, pluginInputs: []): Promise<void>;
   };
@@ -626,11 +627,20 @@ test("a waiting run goes on with the new version of its updated agent", async ()
   const switched = { ...before!, profiles };
   await internal.savePluginInputs(run.id, switched, []);
   expect(await stored()).toEqual(before);
+  const saved = async (implementationVersion: string) =>
+    expect(await stored()).toMatchObject({
+      profiles: before!.profiles,
+      pluginInputs: [{ implementationVersion }],
+    });
+  // Why: That turn can still fail and start again without a new check of the run.
+  internal.options.remoteExecution = {
+    agentForItem: () => (options: RunAgentOptions) => options.beforeRecovery?.(),
+  };
+  await internal.remoteAgentForItem(item.id)({ role: "implementer" });
+  await saved("2.0.0");
+  internal.options.pluginHost = { installations: [load("3.0.0")] };
   expect(await check()).toBe(true);
-  expect(await stored()).toMatchObject({
-    profiles: before!.profiles,
-    pluginInputs: [{ implementationVersion: "2.0.0" }],
-  });
+  await saved("3.0.0");
   internal.options.pluginHost = { installations: [] };
   expect(await check()).toBe(false);
   expect((await getWorkItem(f.db, item.id))?.state).toBe("failed");

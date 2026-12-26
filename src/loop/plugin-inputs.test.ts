@@ -339,10 +339,12 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     expect(await updated.launch("task", stored, "sample", true)).toBe(stored);
     // Why: Another agent that was chosen earlier no longer matters. Any other changed plugin needs a new attempt.
     for (const changed of [updated, removed])
-      expect(await changed.launch("task", stored, "claude")).toEqual(builtin);
+      expect(await changed.launch("task", stored, "claude")).toBe(stored);
     await expect(updated.launch("task", stored)).rejects.toThrow("new attempt");
     const strict = settings(true, "3.0.0", ["mode", "region"]);
-    await expect(strict.launch("task", stored, "sample")).rejects.toThrow("invalid");
+    await expect(strict.launch("task", stored, "sample")).rejects.toThrow(
+      "can't use its saved settings",
+    );
     expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
     await expect(removed.prepare(allowed, null)).rejects.toThrow("Unknown plugin");
   } finally {
