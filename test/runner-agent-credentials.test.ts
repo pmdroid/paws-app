@@ -956,6 +956,7 @@ test.each(["worker", "upload", "sibling", "delayed", "queued"])(
       expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
       plane.version++;
       expect((await daemon.pollCommands()).rejected).toEqual([]);
+      if (stage === "queued") await expect(daemon.prepareCredentials("queued")).rejects.toThrow();
     }, true);
   },
   30000,

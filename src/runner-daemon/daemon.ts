@@ -558,7 +558,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       .all()
       .filter((h) => includeActive || h.executionId !== active || !heldCredential(h.id));
   }
-  function returnBlocked(command: RunnerCommand) {
+  function returnBlocked(command: RunnerCommand, launching = false) {
     const binding = runnerCommandAccount(command)?.account.bindingId;
     if (!binding) return false;
     const row = q
@@ -566,6 +566,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       .from(agentCredential)
       .where(eq(agentCredential.bindingId, binding))
       .get();
+    if (launching && row && !heldCredential(command.id)) return true;
     return !!(row?.upload || row?.latest || heldReturn(binding).length);
   }
   function* receiveCredential(tx: Q, command: RunnerCommand, credential: RunnerAgentCredential) {
@@ -719,7 +720,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     const row = heldCredential(commandId);
     const refresh = options.refreshAgentCredential;
     const credentials = options.agentCredentials;
-    if (command && returnBlocked(command)) {
+    if (command && returnBlocked(command, true)) {
       // Invariant: A rejected launch cannot have renewed a sign-in. Its cleanup must not create a second hold.
       if (row && !heldReturn(row.bindingId).some((hold) => hold.id === commandId))
         q.insert(supersededReturn).values({ id: commandId }).onConflictDoNothing().run();
@@ -790,7 +791,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         throw new Error("A refresh token cannot be used for agent work.");
       const expiresAt = accessCredentialExpiry(ready);
       if (expiresAt === null) throw new Error("Missing leased access token expiry.");
-      if (command && returnBlocked(command)) throw new CredentialUnavailable();
+      if (command && returnBlocked(command, true)) throw new CredentialUnavailable();
       if (reply.version < (installedAccess.get(bindingId)?.version ?? row.version)) return;
       const current = heldCredential(commandId);
       if (!current || current.version > reply.version || current.files !== row.files)
