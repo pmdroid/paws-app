@@ -116,8 +116,7 @@ export function createAccountUsage(options: {
     if (stored?.refreshLease) return;
     const live = yield* lockUsageAccountSteps(q, account.id);
     if (!live || live.agent !== account.agent || live.auth === "api_key") return;
-    if (live.signInMethod !== account.signInMethod) return;
-    return stored;
+    return live.signInMethod === account.signInMethod ? stored : undefined;
   }
   async function read(account: Account) {
     const startedAt = now();
