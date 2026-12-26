@@ -85,12 +85,6 @@ async function coordinator(port: number) {
     port,
     transcripts: { objects, key: Buffer.alloc(32, 7) },
     repositoryAccess: {
-      github: {
-        async mintInstallationToken() {
-          throw new Error("A runner gets no repository token");
-        },
-      },
-      installationForRepository: async () => null,
       host: host.access,
     },
     onError: () => {},

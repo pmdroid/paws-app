@@ -1285,18 +1285,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const repository = repositoryBinding(name);
     return repository && gitHub && hostFor(repository, "read");
   };
-  const noRunnerTokens = {
-    github: { mintInstallationToken: async () => Promise.reject(new Error(NO_CODE_HOST)) },
-    installationForRepository: async () => null,
-  };
   const runnerAccess: RunnerRepositoryAccessOptions = {
-    ...(options?.runnerRepositoryAccess ?? gitHub?.runners ?? noRunnerTokens),
+    ...(options?.runnerRepositoryAccess ?? {
+      agentReadToken: gitHub?.access.agentReadToken,
+      revokeToken: gitHub?.revokeToken,
+    }),
     granted: repositoryGrant({ store, codeHost: repositoryHost }),
     listed: listedRepository(store),
     host: gitHubAccess,
   };
   const commitBot = rememberCommitBots({
-    installationForRepository: runnerAccess.installationForRepository,
+    installationForRepository: async (repository) =>
+      (await gitHub?.installationForRepository(repository)) ?? null,
     bot: async (repository) => readyValue(await gitHubAccess.bot(repository)),
   });
   const repositoryReader = createRepositoryReader({

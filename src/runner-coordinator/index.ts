@@ -28,7 +28,6 @@ import { takeRejectedFields, type SignedRunnerCommand } from "../runner-protocol
 import { createRunnerHealth } from "../runner-health";
 import type { WorkspacePrincipal } from "../workspace";
 import { createRunnerWork, createRunnerWorkHttp, runnerFailureStatus } from "../runner-work";
-import type { GitHubApp } from "../github";
 import type { RepositoryAccess } from "../core";
 import { createGitProxyHttp } from "../git-proxy";
 import {
@@ -37,6 +36,7 @@ import {
   createRunnerRepositoryAccess,
 } from "../runner-repository-access";
 import { createRepositoryCommandsHttp } from "../runner-repository-commands";
+import type { CodeHost } from "../plugins";
 import { createRunnerArtifactStore } from "../runner-artifacts";
 import {
   createRunnerTranscripts,
@@ -53,8 +53,8 @@ import {
 } from "../agent-sessions";
 
 export type RunnerRepositoryAccessOptions = {
-  github: GitHubApp;
-  installationForRepository(repository: string): Promise<string | null>;
+  /* Invariant: Absent when the code host has no command line tool for the agent. */
+  agentReadToken?: CodeHost["agentReadToken"];
   revokeToken?: (token: string) => Promise<void>;
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>;
   listed?: (runId: string, repository: string) => Promise<string | null>;
@@ -338,11 +338,11 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       listed: options.repositoryAccess?.listed,
       now: options.now,
     });
-  const revokeToken = options.repositoryAccess?.revokeToken;
+  const { agentReadToken, revokeToken } = options.repositoryAccess ?? {};
   const agentRead =
-    options.repositoryAccess && revokeToken
+    agentReadToken && revokeToken
       ? createAgentReadTokens({
-          ...options.repositoryAccess,
+          tokenFor: agentReadToken,
           revoke: revokeToken,
           store: secretList(join(options.root, AGENT_READ_FILE)),
           now: options.now,

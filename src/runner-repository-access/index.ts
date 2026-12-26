@@ -2,12 +2,7 @@ import type { CommitBot } from "../core";
 import { journal, journalCaught } from "../journal";
 import { readBoundedJson } from "../webhook-body";
 import { z } from "zod";
-import {
-  MAX_TOKEN_TTL_MS,
-  TOKEN_TTL_SKEW_MS,
-  type GitHubApp,
-  type InstallationToken,
-} from "../github";
+import type { AgentReadToken, CodeHost } from "../plugins";
 import { RunnerWorkFencedError, type RunnerWork } from "../runner-work";
 import { RUNNER_HELPER_REPOSITORIES, RunnerRepositoryIdSchema } from "../runner-protocol";
 
@@ -54,9 +49,14 @@ async function credentialRequest(request: Request) {
   return { token, body: await readBoundedJson(request, 4096) };
 }
 
-function usableCredential(credential: InstallationToken, repository: string, checkedAt: number) {
+const MAX_TOKEN_TTL_MS = 60 * 60_000;
+const TOKEN_TTL_SKEW_MS = 30_000;
+// Security: The runner signs in `gh` at this host and no other, so another host's token must not reach it.
+const AGENT_TOOL_HOST = "github.com";
+
+function usableCredential(credential: AgentReadToken, checkedAt: number) {
   return (
-    credential.repository === repository &&
+    credential.hostname === AGENT_TOOL_HOST &&
     /^[\x21-\x7e]{1,4096}$/.test(credential.token) &&
     Number.isFinite(credential.expiresAt) &&
     credential.expiresAt > checkedAt &&
@@ -182,7 +182,6 @@ type AgentReadLease = {
   itemId: string;
   runId: string;
   repository: string;
-  installationId: string;
   current: { token: string; expiresAt: number };
   minted: string[];
   refreshes: number;
@@ -193,8 +192,7 @@ type AgentReadLease = {
 export type AgentReadTokens = ReturnType<typeof createAgentReadTokens>;
 
 export function createAgentReadTokens(options: {
-  github: GitHubApp;
-  installationForRepository(repository: string): Promise<string | null>;
+  tokenFor: NonNullable<CodeHost["agentReadToken"]>;
   revoke(token: string): Promise<void>;
   store?: { read(): readonly string[]; write(tokens: readonly string[]): void | Promise<void> };
   now?: () => number;
@@ -225,15 +223,13 @@ export function createAgentReadTokens(options: {
     }));
   const label = (lease: { itemId: string; runId: string; repository: string }) =>
     `agent-read item=${lease.itemId} run=${lease.runId} repositories=${lease.repository}`;
-  async function mint(repository: string, installationId: string) {
-    const credential = await options.github.mintInstallationToken({
-      access: "agent_read",
-      repository,
-      installationId,
-    });
+  async function mint(repository: string) {
+    const answer = await options.tokenFor(repository);
+    if (answer.state !== "ready") throw new Error(answer.message);
+    const credential = answer.value;
     const checkedAt = now();
-    if (!usableCredential(credential, repository, checkedAt))
-      throw new Error("GitHub returned an unusable read token");
+    if (!usableCredential(credential, checkedAt))
+      throw new Error("the code host returned an unusable read token");
     return {
       token: credential.token,
       expiresAt: Math.min(credential.expiresAt, checkedAt + MAX_TOKEN_TTL_MS),
@@ -249,9 +245,7 @@ export function createAgentReadTokens(options: {
       const lease = { ...input, repository: input.repository ?? "none" };
       try {
         if (!input.repository) throw new Error("the item has no repository");
-        const installationId = await options.installationForRepository(input.repository);
-        if (!installationId) throw new Error("no GitHub App installation covers the repository");
-        const current = await mint(input.repository, installationId);
+        const current = await mint(input.repository);
         if (closed.has(input.commandId)) {
           await options.revoke(current.token);
           return false;
@@ -259,7 +253,6 @@ export function createAgentReadTokens(options: {
         leases.set(input.commandId, {
           ...lease,
           repository: input.repository,
-          installationId,
           current,
           minted: [current.token],
           refreshes: 0,
@@ -278,7 +271,7 @@ export function createAgentReadTokens(options: {
       const lease = leases.get(commandId);
       if (!lease) return null;
       if (lease.current.expiresAt - now() > AGENT_READ_REFRESH_MS + 60_000) return lease.current;
-      lease.refreshing ??= mint(lease.repository, lease.installationId)
+      lease.refreshing ??= mint(lease.repository)
         .then(async (next) => {
           if (leases.get(commandId) !== lease) {
             void options.revoke(next.token).catch((caught) => {
