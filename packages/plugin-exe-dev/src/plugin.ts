@@ -10,7 +10,7 @@ import {
   type VmExecResult,
   type VmLifecycleReporter,
   type VmRunnerBootstrap,
-} from "../../api";
+} from "../../../src/plugins/api";
 
 type ExeDevTransport = {
   createVm(
@@ -34,7 +34,7 @@ export const exeDevVmSettings = {
     { id: "exeDevImage", type: "boolean", label: "Use the Paws runner image" },
     { id: "exeDevStandalone", type: "boolean", label: "Use standalone issue VMs" },
   ],
-} as const satisfies import("../../api").VmSettingsDescription;
+} as const satisfies import("../../../src/plugins/api").VmSettingsDescription;
 
 export const exeDevVmDefinition = definePlugin({
   kind: "vm-provider",

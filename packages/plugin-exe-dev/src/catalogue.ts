@@ -1,4 +1,4 @@
-import type { VmCatalogue, VmCapacity } from "../../api";
+import type { VmCatalogue, VmCapacity } from "../../../src/plugins/api";
 
 const cores = [1, 2, 4, 8, 16, 32];
 const included = 25;

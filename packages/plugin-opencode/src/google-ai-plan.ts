@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { AgentBrowserSignIn } from "../../api";
+import type { AgentBrowserSignIn } from "../../../src/plugins/api";
 const GOOGLE_AI_PLAN_FILE = ".paws/opencode-google-ai-plan.json";
 
 export const GOOGLE_AI_PLAN_NOTICE = {

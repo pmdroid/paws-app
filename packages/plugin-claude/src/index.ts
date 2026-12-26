@@ -1,5 +1,5 @@
 import type { AgentProvider } from "../../../src/plugins/api";
-import { createClaudeProvider } from "../../../src/plugins/builtins/claude";
+import { createClaudeProvider } from "./plugin";
 import { version } from "../package.json";
 import pins from "./pins.json";
 
@@ -30,7 +30,6 @@ const program = {
   review: { "linux-x64": review("linux-x64"), "linux-arm64": review("linux-arm64") },
 } satisfies AgentProvider["program"];
 
-/* Why: One source for both copies while Paws still ships Claude. The code moves here when the bundled copy goes. */
 export default function plugin(
   _host?: unknown,
   ...options: Parameters<typeof createClaudeProvider>

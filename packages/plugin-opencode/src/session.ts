@@ -1,4 +1,4 @@
-import type { AgentCommandSession } from "../../api";
+import type { AgentCommandSession } from "../../../src/plugins/api";
 
 export const opencodeSession: AgentCommandSession = {
   kind: "commands",

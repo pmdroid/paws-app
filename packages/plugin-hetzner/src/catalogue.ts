@@ -1,4 +1,4 @@
-import type { VmCatalogue } from "../../api";
+import type { VmCatalogue } from "../../../src/plugins/api";
 
 export function hetznerCatalogue(
   size?: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>,

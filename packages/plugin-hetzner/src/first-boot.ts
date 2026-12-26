@@ -1,4 +1,4 @@
-import type { VmFirstBootContext, VmRunnerBootstrap } from "../../api";
+import type { VmFirstBootContext, VmRunnerBootstrap } from "../../../src/plugins/api";
 import { HetznerVmError } from "./client";
 
 const IMAGE = "ubuntu-24.04";

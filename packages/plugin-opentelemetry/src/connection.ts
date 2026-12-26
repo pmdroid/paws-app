@@ -16,7 +16,7 @@ import type {
   MonitoringOptions,
   MonitoringResult,
   MonitoringSignal,
-} from "../../api";
+} from "../../../src/plugins/api";
 import {
   OTLP_EXPORTERS,
   type ExporterConfig,

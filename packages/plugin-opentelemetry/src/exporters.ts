@@ -1,7 +1,7 @@
 import type { LogRecordExporter } from "@opentelemetry/sdk-logs";
 import { AggregationTemporality, type PushMetricExporter } from "@opentelemetry/sdk-metrics";
 import type { SpanExporter } from "@opentelemetry/sdk-trace";
-import type { MonitoringConnection } from "../../api";
+import type { MonitoringConnection } from "../../../src/plugins/api";
 
 export type ExporterConfig = {
   url: string;

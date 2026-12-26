@@ -1,5 +1,5 @@
 import { vmContract } from "./vm-provider-contract";
-import { exeDevVmSettings } from "../src/plugins/builtins/exe-dev";
+import { exeDevVmSettings } from "../packages/plugin-exe-dev/src/plugin";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { expect, test } from "bun:test";
 import { createExeDevVmPlugin, createPluginRegistry } from "../src/plugins";

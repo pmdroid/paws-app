@@ -1,4 +1,3 @@
-import { parquetExporter } from "../../../src/plugins/builtins/parquet";
+import { parquetExporter } from "./plugin";
 
-/* Why: One source for both copies while Paws still ships the export. The code moves here when the bundled copy goes. */
 export default () => parquetExporter;

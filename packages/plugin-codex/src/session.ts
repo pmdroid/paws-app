@@ -1,4 +1,4 @@
-import type { AgentFileSession } from "../../api";
+import type { AgentFileSession } from "../../../src/plugins/api";
 
 const rollout =
   /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;

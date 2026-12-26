@@ -6,7 +6,7 @@ import {
   type AgentDeviceSignIn,
   type AgentBrowserSignIn,
   type AgentCredential,
-} from "../../api";
+} from "../../../src/plugins/api";
 import { z } from "zod";
 import { opencodeUsage } from "./usage";
 import { googlePlan, createGoogleAiPlanProvider } from "./google-ai-plan";

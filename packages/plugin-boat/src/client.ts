@@ -5,9 +5,9 @@ import {
   type VmCreateSpec,
   type VmErrorCode,
   type VmOperation,
-} from "../../api";
+} from "../../../src/plugins/api";
 import { abortable, readCapped } from "./response";
-import type { BoatTransport } from ".";
+import type { BoatTransport } from "./plugin";
 
 type VmState = Exclude<ProviderVmState, "missing">;
 type BoatFetch = (url: string, init: RequestInit) => Promise<Response>;

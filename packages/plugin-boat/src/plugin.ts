@@ -15,7 +15,7 @@ import {
   type VmLifecycleReporter,
   type VmRemoteInstall,
   type VmRunnerBootstrap,
-} from "../../api";
+} from "../../../src/plugins/api";
 
 type BoatState = Exclude<ProviderVmState, "missing">;
 export type BoatTransport = Omit<VmSnapshots, "isPlanRefusal"> & {
@@ -76,7 +76,7 @@ export const boatVmSettings = {
       label: "Prepare a snapshot for each Paws version, so new VMs start faster",
     },
   ],
-} as const satisfies import("../../api").VmSettingsDescription;
+} as const satisfies import("../../../src/plugins/api").VmSettingsDescription;
 
 export const boatVmDefinition = definePlugin({
   kind: "vm-provider",

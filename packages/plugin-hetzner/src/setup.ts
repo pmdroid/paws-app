@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { VmPluginSetupHost } from "../../api";
+import type { VmPluginSetupHost } from "../../../src/plugins/api";
 import { loadHetznerIssueVmConfig } from "./profile";
 
 const SETUP = "setup";

@@ -1,4 +1,8 @@
-import { PLUGIN_API_VERSION, defineApiKeySignIn, type AgentProvider } from "../../api";
+import {
+  PLUGIN_API_VERSION,
+  defineApiKeySignIn,
+  type AgentProvider,
+} from "../../../src/plugins/api";
 import { claudeUsage, tokenHealth } from "./usage";
 
 export async function checkClaudeToken(

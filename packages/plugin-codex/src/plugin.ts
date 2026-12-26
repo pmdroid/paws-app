@@ -5,7 +5,7 @@ import {
   type AgentProvider,
   type AgentDeviceSignIn,
   type AgentCredential,
-} from "../../api";
+} from "../../../src/plugins/api";
 import { z } from "zod";
 import { codexUsage } from "./usage";
 export type Tokens = z.infer<typeof shape> & { expiresAt: number };

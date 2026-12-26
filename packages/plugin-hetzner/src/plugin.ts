@@ -9,7 +9,7 @@ import {
   type VmProviderPlugin,
   type VmCreateSpec,
   type VmLifecycleReporter,
-} from "../../api";
+} from "../../../src/plugins/api";
 import {
   createHetznerTransport,
   HetznerVmError,
@@ -90,7 +90,7 @@ export const hetznerVmSettings = {
       help: "Turning this off stops new VMs and still cleans up existing ones.",
     },
   ],
-} as const satisfies import("../../api").VmSettingsDescription;
+} as const satisfies import("../../../src/plugins/api").VmSettingsDescription;
 
 /* Why: An installation configured with PAWS_HETZNER_ISSUE_VM keeps its operator profile; the
  * dashboard only installs the first token for it.
@@ -108,7 +108,7 @@ export const hetznerVmTokenSettings = {
       pattern: "^\\S{1,4096}$",
     },
   ],
-} as const satisfies import("../../api").VmSettingsDescription;
+} as const satisfies import("../../../src/plugins/api").VmSettingsDescription;
 
 export type HetznerServerTypeFacts = Readonly<{
   size: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>;

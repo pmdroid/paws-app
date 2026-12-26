@@ -7,7 +7,7 @@ import {
   type IssueRequestOptions,
   type RepositoryTracker,
   type RepositoryTrackerOptions,
-} from "../../api";
+} from "../../../src/plugins/api";
 
 const defaults = {
   startLabel: "paws:start",

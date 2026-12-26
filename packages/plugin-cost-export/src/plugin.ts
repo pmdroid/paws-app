@@ -7,7 +7,7 @@ import {
   type CostColumn,
   type CostExportBatch,
   type Exporter,
-} from "../../api";
+} from "../../../src/plugins/api";
 
 const TYPES: Record<CostColumn["type"], BasicType | undefined> = {
   boolean: "BOOLEAN",

@@ -1,4 +1,4 @@
-import type { ConnectedApp } from "../../api";
+import type { ConnectedApp } from "../../../src/plugins/api";
 
 export function createHootApp(): ConnectedApp {
   return {

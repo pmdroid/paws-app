@@ -1,5 +1,5 @@
 import type { AgentProvider } from "../../../src/plugins/api";
-import { createOpencodeProvider } from "../../../src/plugins/builtins/opencode";
+import { createOpencodeProvider } from "./plugin";
 import { version } from "../package.json";
 import pins from "./pins.json";
 
@@ -26,9 +26,8 @@ const program = {
 } satisfies AgentProvider["program"];
 
 // Why: The sign-in tests run the package's own Google sign-in against a fake Google.
-export { createGoogleAiPlanProvider } from "../../../src/plugins/builtins/opencode/google-ai-plan";
+export { createGoogleAiPlanProvider } from "./google-ai-plan";
 
-/* Why: One source for both copies while Paws still ships OpenCode. The code moves here when the bundled copy goes. */
 export default function plugin(
   _host?: unknown,
   ...options: Parameters<typeof createOpencodeProvider>

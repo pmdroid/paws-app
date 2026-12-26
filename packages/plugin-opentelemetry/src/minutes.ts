@@ -7,7 +7,7 @@ import {
   type MetricData,
   type MetricProducer,
 } from "@opentelemetry/sdk-metrics";
-import type { MetricMinute, MonitoringConnection } from "../../api";
+import type { MetricMinute, MonitoringConnection } from "../../../src/plugins/api";
 
 type Settings = MonitoringConnection["metrics"];
 

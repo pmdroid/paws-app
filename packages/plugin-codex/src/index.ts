@@ -1,5 +1,5 @@
 import type { AgentProvider } from "../../../src/plugins/api";
-import { createCodexProvider } from "../../../src/plugins/builtins/codex";
+import { createCodexProvider } from "./plugin";
 import { version } from "../package.json";
 import pins from "./pins.json";
 
@@ -33,7 +33,6 @@ const program = {
   },
 } satisfies AgentProvider["program"];
 
-/* Why: One source for both copies while Paws still ships Codex. The code moves here when the bundled copy goes. */
 export default function plugin(
   _host?: unknown,
   ...options: Parameters<typeof createCodexProvider>

@@ -1,4 +1,4 @@
-import type { VmCatalogue } from "../../api";
+import type { VmCatalogue } from "../../../src/plugins/api";
 
 const rows = [
   { cpu: 2, memoryGb: 4, diskGb: 51, hourlyUsd: 0.018, stoppedHourlyUsd: 0 },

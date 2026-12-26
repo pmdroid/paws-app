@@ -1,12 +1,17 @@
 import { readFileSync } from "node:fs";
-import type { PluginHost, SetupVmPlugin, VmPluginSetup, VmProviderPlugin } from "../../api";
+import type {
+  PluginHost,
+  SetupVmPlugin,
+  VmPluginSetup,
+  VmProviderPlugin,
+} from "../../../src/plugins/api";
 import {
   createHetznerVmPlugin,
   hetznerVmSettings,
   hetznerVmTokenSettings,
   inspectHetznerServerType,
   type HetznerVmConfig,
-} from ".";
+} from "./plugin";
 import type { loadHetznerIssueVmConfig } from "./profile";
 import {
   hetznerEndpoints,

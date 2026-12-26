@@ -4,7 +4,7 @@ import {
   usageTokenExpired,
   type AgentCredential,
   type AgentUsageResult,
-} from "../../api";
+} from "../../../src/plugins/api";
 import { z } from "zod";
 
 const RETRY_AFTER_REFUSAL_MS = 300_000;

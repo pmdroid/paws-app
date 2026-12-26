@@ -11,7 +11,7 @@ import {
   type IssueSourceContext,
   type IssueWebhookResult,
   type JsonValue,
-} from "../../api";
+} from "../../../src/plugins/api";
 import { adfParagraph, adfToText } from "./adf";
 import {
   createJiraClient,

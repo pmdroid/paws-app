@@ -1,4 +1,4 @@
-import { PLUGIN_API_VERSION, type Exporter } from "../../api";
+import { PLUGIN_API_VERSION, type Exporter } from "../../../src/plugins/api";
 import type { ExporterLoaders } from "./exporters";
 import type { MinuteTotals } from "./minutes";
 

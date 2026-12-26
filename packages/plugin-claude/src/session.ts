@@ -1,4 +1,4 @@
-import type { AgentFileSession } from "../../api";
+import type { AgentFileSession } from "../../../src/plugins/api";
 
 function matches(project: string, cwd: string) {
   const name = cwd.replace(/[^a-zA-Z0-9]/g, "-");
