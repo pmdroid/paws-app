@@ -36,6 +36,7 @@ import {
 } from "../db";
 import {
   catalogModelId,
+  legacyAgent,
   googleAiPlanModel,
   RunnerHealthResultSchema,
   type RunnerCodingAgent,
@@ -190,6 +191,8 @@ export function* modelRefusalSteps(
   at: number,
 ): Steps<AccountRefusal | null> {
   const version = yield* runnerAgentCurrentVersionSteps(q, runnerId, agent);
+  // Why: Installed plugin programs have no built-in model probe. A named model still needs a catalog.
+  if (version && !model && !legacyAgent(agent) && q.agentProviders?.()?.has(agent)) return null;
   const catalog = yield* runnerModelCatalogSteps(q, runnerId, agent);
   const updating =
     version !== null &&

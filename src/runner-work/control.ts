@@ -1,5 +1,5 @@
 import { providerCredentialSteps } from "./provider-credential";
-import { resolveProviderLaunch, type ProviderPilot } from "./provider";
+import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
 import { runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
@@ -62,6 +62,7 @@ import {
   recordRunnerRuntimesSteps,
   recordRunnerSkillsSteps,
   runnerAgentTargetsSteps,
+  runnerAgentCurrentVersionSteps,
   runnerCancelPendingSteps,
   runnerCheckpointPendingSteps,
   branchHeldByOtherItemSteps,
@@ -121,6 +122,8 @@ import {
   type RunnerCommand,
   RunnerAgentTargetSchema,
   type RunnerAgentTarget,
+  type RunnerPluginAgentTarget,
+  RunnerAgentTargetsSchema,
   type RunnerAccountCapability,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
@@ -487,6 +490,16 @@ export function createRunnerWork(options: {
       )
     )
       throw new Error("Upgrade the runner to use this provider.");
+    if (
+      reference.program &&
+      (yield* runnerAgentCurrentVersionSteps(
+        q,
+        command.runnerId,
+        reference.providerId,
+        reference.program.id,
+      )) !== reference.program.version
+    )
+      throw new Error("Waiting for the runner to install the plugin program.");
     yield* providerAccountSteps(q, { ...command, provider: reference }, recordAt);
     return reference;
   }
@@ -818,6 +831,7 @@ export function createRunnerWork(options: {
     async commands(
       runnerId: string,
       supports: {
+        pluginPrograms?: boolean;
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
         reviewFallback?: boolean;
@@ -864,7 +878,11 @@ export function createRunnerWork(options: {
             const profile = "profile" in payload ? payload.profile : undefined;
             const agent = profile?.agent ?? ("agent" in payload ? payload.agent : null);
             if (payload.type === "run" && payload.provider) {
-              if (!supports.providerLaunch) continue;
+              if (
+                !supports.providerLaunch ||
+                (payload.provider.program && !supports.pluginPrograms)
+              )
+                continue;
               try {
                 yield* providerSteps(q, payload);
               } catch (error) {
@@ -1218,6 +1236,7 @@ export function createRunnerWork(options: {
       liveAfter?: number,
       accounts?: RunnerAccountCapability,
       conversations?: number,
+      pluginPrograms = false,
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -1228,7 +1247,7 @@ export function createRunnerWork(options: {
       );
       let woke = false;
       const reply = await store.transaction(function* (q) {
-        yield* runnerSteps(q, runnerId);
+        const runner = yield* runnerSteps(q, runnerId);
         const aliveAt = yield* lastInstanceHeartbeatSteps(q);
         const offlineCredit =
           aliveAt !== null ? { offlineBudgetMs: RUNNER_OFFLINE_BUDGET_MS, aliveAt } : undefined;
@@ -1252,6 +1271,12 @@ export function createRunnerWork(options: {
         const skills: RunnerSkill[] | undefined = installed && (yield* skillManifestSteps(q));
         if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
+        if (pluginPrograms) {
+          const known = ({ agent }: { agent: string }) =>
+            legacyAgent(agent) || q.agentProviders?.()?.has(agent);
+          agents = agents?.filter(known);
+          if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
+        }
         if (agents) yield* recordRunnerAgentsSteps(q, runnerId, agents, at);
         if (
           repositories !== undefined &&
@@ -1264,12 +1289,24 @@ export function createRunnerWork(options: {
         if ((reconnected || placementChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
           woke = true;
         if (placementChanged) woke = true;
-        let targets: RunnerAgentTarget[] | undefined;
+        let targets: (RunnerAgentTarget | RunnerPluginAgentTarget)[] | undefined;
         if (agents) {
           targets = [];
           for (const target of yield* runnerAgentTargetsSteps(q, runnerId)) {
             const parsed = RunnerAgentTargetSchema.safeParse(target);
             if (parsed.success) targets.push(parsed.data);
+          }
+          if (pluginPrograms) {
+            try {
+              const programs = programTargets(options.providerPilot, runner.workspaceId, [
+                ...(q.agentProviders?.()?.keys() ?? []),
+              ]);
+              const batch = RunnerAgentTargetsSchema.safeParse([...targets, ...programs]);
+              targets = batch.success ? batch.data : undefined;
+            } catch (error) {
+              journalCaught(error, "control.heartbeat.programTargets", null);
+              targets = undefined;
+            }
           }
         }
         /* Invariant: A receipt ACK and an expired command never confirm worker termination. Only

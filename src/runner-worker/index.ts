@@ -48,6 +48,7 @@ import {
   existsSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   constants,
   fchmodSync,
   fchownSync,
@@ -200,6 +201,7 @@ import {
   type RunnerArtifact,
   type RunnerCommand,
   type ProviderCapability,
+  type ProviderLaunchRef,
   sameProvider,
   type RunnerEvent,
   type RunnerHandoverFailure,
@@ -2136,7 +2138,7 @@ export async function executeRunnerCommand(
               }
             : {
                 ...command.profile,
-                agent: provider?.runnerIntegrationId ?? requireRunnerAgent(command.profile.agent),
+                agent: provider ? "codex" : requireRunnerAgent(command.profile.agent),
               },
       role: command.type === "review" ? "reviewer" : "implementer",
       readOnly:
@@ -3003,7 +3005,9 @@ export async function executeRunnerCommand(
     ) {
       run.errorMessage = workerFailure(
         "agent",
-        new Error(run.errorMessage ?? ""),
+        new Error(
+          pluginStopMessage(run.errorMessage ?? "", provider?.program?.program.limitPhrases),
+        ),
         turnEnded(run, lifetime.signal.aborted && !options.signal?.aborted),
         agentKeys(agentEnv.HOME ?? home),
       );
@@ -3398,7 +3402,36 @@ async function installCommandRuntimes(
   return { binPaths: result.binPaths };
 }
 
+export function pluginStopMessage(message: string, phrases: readonly string[] = []) {
+  const lower = message.toLowerCase();
+  return phrases.some((phrase) => lower.includes(phrase.toLowerCase()))
+    ? "usage limit reached. " + message
+    : message;
+}
+
+function installedProgram(provider: ProviderLaunchRef, base: string, status: string) {
+  const { program: target, settingsSnapshotId: _settings, ...identity } = provider;
+  if (!target || target.agent !== provider.providerId) return;
+  const command = join(base, "plugin-bin", target.agent);
+  try {
+    const receipt = JSON.parse(readFileSync(status, "utf8")).agents[target.agent]?.request;
+    if (
+      receipt?.id !== target.id ||
+      receipt.status !== "installed" ||
+      receipt.version !== target.version ||
+      readlinkSync(join(base, "plugin-agents", target.agent, "current")) !== target.version ||
+      !existsSync(command)
+    )
+      return;
+    return { provider: identity, command, args: target.program.args, auth: undefined };
+  } catch (error) {
+    journalCaught(error, "worker.installedProgram", null);
+    return;
+  }
+}
+
 export async function runRunnerWorker(options: {
+  pluginInstallation?: { base: string; status: string };
   // Security: Only the local installation can supply the executable and its sign-in mode.
   providerIntegration?: {
     provider: ProviderCapability;
@@ -3427,7 +3460,16 @@ export async function runRunnerWorker(options: {
   const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
   const binding = executionAccount(job.command);
   const provider = job.command.type === "run" ? job.command.provider : undefined;
-  const installed = provider ? options.providerIntegration : undefined;
+  const installed =
+    provider?.runnerIntegrationId === "plugin"
+      ? installedProgram(
+          provider,
+          options.pluginInstallation?.base ?? "/opt/paws-runner",
+          options.pluginInstallation?.status ?? "/var/lib/paws-runner-agents/status.json",
+        )
+      : provider
+        ? options.providerIntegration
+        : undefined;
   let signInError: string | undefined;
   if (provider) {
     if (
@@ -3439,11 +3481,13 @@ export async function runRunnerWorker(options: {
       signInError = "This runner cannot receive sign-in credentials for plugin agents yet.";
     else if (
       !binding ||
-      !providerSignInReady(options.home, binding.account, owners, {
-        provider: installed.provider,
-        auth: installed.auth,
-        publicFields: {},
-      })
+      !(installed.auth ? [installed.auth] : (["api-key", "access-only"] as const)).some((auth) =>
+        providerSignInReady(options.home, binding.account, owners, {
+          provider: installed.provider,
+          auth,
+          publicFields: {},
+        }),
+      )
     )
       signInError = "Plugin agent sign-in unavailable. Sign in again.";
   } else if (binding && !job.credentials) {

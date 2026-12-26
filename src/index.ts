@@ -1904,6 +1904,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const runnerModels = createRunnerModelCatalog({ store, secretsDir: paths.secretsDir });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
+    ...(agentPlugins
+      ? {
+          providerPilot: {
+            home: paths.home,
+            forWorkspace: () => agentPlugins,
+            credentials: { refresh: (id: string) => agentAuth.refresh(id) },
+          },
+        }
+      : {}),
     db: store,
     discoverModels: false,
     modelCatalog: runnerModels,

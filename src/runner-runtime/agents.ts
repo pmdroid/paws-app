@@ -90,7 +90,7 @@ export function openRunnerAgents(
             answered.version === version &&
             existsSync(join(base, "plugin-bin", agent))
           ) {
-            rows.push({ agent, version, status: "current" });
+            rows.push({ agent, version, status: "current", target: target.id });
             continue;
           }
         }

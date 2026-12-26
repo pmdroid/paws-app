@@ -11,7 +11,21 @@ export interface AgentProvider {
   definition: Omit<PluginDefinition, "kind"> & Readonly<{ kind: "agent-provider" }>;
   label: string;
   settings: PluginSettingsSpec;
-  /* Invariant: Names an integration that ships in the runner. Never a command or a package. */
+  program?: {
+    id: string;
+    agent: string;
+    version: string;
+    integrity: string;
+    nativeVersion: null;
+    packages: { name: string; version: string; integrity: string }[];
+    program: {
+      package: string;
+      command: string;
+      args: string[];
+      limitPhrases: string[];
+      restoresSessions: boolean;
+    };
+  };
   runnerIntegrationId: string;
   signIns: readonly AgentSignIn[];
   defaultSignIn: Readonly<{ subscription?: string; api_key?: string }>;

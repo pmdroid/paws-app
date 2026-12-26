@@ -213,7 +213,7 @@ test("a plugin agent's package and command reach the installer, and its first in
   expect(agents.installed()).toContainEqual(pending);
   mkdirSync(join(runner.base, "plugin-bin"));
   writeFileSync(join(runner.base, "plugin-bin", plugin.agent), "", { mode: 0o755 });
-  expect(agents.installed()).toContainEqual({ agent, version, status: "current" });
+  expect(agents.installed()).toContainEqual({ agent, version, status: "current", target: id });
 });
 
 test("a plugin target with a shell command, a path out of its package or a built-in name is refused", () => {
