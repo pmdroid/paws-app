@@ -35,6 +35,7 @@ const kinds = {
   "vm-provider": "Cloud VMs",
   "code-host": "Code host",
   "connected-app": "Connected app",
+  exporter: "Export",
   stage: "Check",
 };
 const states = {

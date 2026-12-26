@@ -136,10 +136,10 @@ describe("plugin packages", () => {
       "package.json has version 2.0.0, but the plugin says 1.2.0",
     );
 
-    const write = (folder: string, name: string, rest: string) =>
+    const write = (folder: string, name: string, rest: string, kind = "issue-provider") =>
       writeFileSync(
         join(folder, "src/index.ts"),
-        `export default () => ({ definition: { kind: "issue-provider", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [], configSchema: true }${rest} });`,
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [], configSchema: true }${rest} });`,
       );
     const reserved = sample();
     write(
@@ -155,6 +155,10 @@ describe("plugin packages", () => {
     write(incomplete, "half", ', label: "Half", start() {}');
     expect((await paws("build", incomplete)).text).toContain(
       "Missing: callback, disconnect, provider.",
+    );
+    write(incomplete, "half", ', costs: { extension: "../csv" }', "exporter");
+    expect((await paws("build", incomplete)).text).toContain(
+      "Missing: costs.export, costs.extension.",
     );
 
     const outside = sample();
