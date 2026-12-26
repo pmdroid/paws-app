@@ -811,7 +811,12 @@ test("saving a workspace choice uses its revision and refreshes stale choices be
     const { createAgentSettings } = await import("./agent-settings");
     const data: AgentSettings = {
       ...settings(),
-      workspaceChoice: { agents: choices, selected: null, revision: "one", reason: null },
+      workspaceChoice: {
+        agents: choices,
+        selected: { agent: "sample-agent", model: null },
+        revision: "one",
+        reason: null,
+      },
     };
     const writes: unknown[] = [];
     globalThis.fetch = (async (url, init) => {
@@ -832,13 +837,16 @@ test("saving a workspace choice uses its revision and refreshes stale choices be
       return Response.json({ error: "Forbidden" }, { status: 403 });
     }) as typeof fetch;
     win.document.body.innerHTML =
-      '<div id="page-chrome"></div><div class="ws-layout"><div id="settings"></div><div data-ws-summary></div></div>';
+      '<div class="ws-layout settings-body"><div id="workspace-save"></div><div id="settings"></div><div data-ws-summary></div></div>';
     const controller = createAgentSettings(() => {});
     const root = document.querySelector<HTMLElement>("#settings")!;
     const select = () => root.querySelector<HTMLSelectElement>("#workspace-implementer")!;
-    const save = (agent: string) => {
+    const save = async (agent: string) => {
       select().value = agent;
       select().dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+      await waitFor(
+        () => document.querySelector<HTMLButtonElement>("#agent-save")?.disabled === false,
+      );
       root
         .querySelector("form")!
         .dispatchEvent(
@@ -848,8 +856,8 @@ test("saving a workspace choice uses its revision and refreshes stale choices be
     try {
       controller.mount(root, "http://localhost:8787");
       await waitFor(() => select());
-      expect(select().value).toBe("");
-      save("sample-agent");
+      expect(select().value).toBe("sample-agent");
+      await save("second-agent");
       await waitFor(() =>
         document
           .querySelector("#agent-feedback")
@@ -857,16 +865,16 @@ test("saving a workspace choice uses its revision and refreshes stale choices be
       );
       expect(select().value).toBe("second-agent");
       expect(document.querySelector("[data-ws-summary]")?.textContent).toContain("Second agent");
-      save("sample-agent");
+      await save("sample-agent");
       await waitFor(() =>
         document.querySelector("#agent-feedback")?.textContent?.includes("Agent settings saved"),
       );
       expect(writes).toEqual([
-        { workspaceChoice: { agent: "sample-agent", revision: "one" } },
+        { workspaceChoice: { agent: "second-agent", revision: "one" } },
         { workspaceChoice: { agent: "sample-agent", revision: "two" } },
       ]);
       expect(select().value).toBe("sample-agent");
-      save("second-agent");
+      await save("second-agent");
       await waitFor(() => root.textContent?.includes("Only workspace admins"));
       expect(root.querySelector("form")).toBeNull();
     } finally {

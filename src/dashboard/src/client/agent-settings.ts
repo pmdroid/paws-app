@@ -222,7 +222,7 @@ function workspaceImplementer(choice: Choice, pending?: string) {
       : "";
   const select =
     agents.length || current
-      ? `<select id="workspace-implementer" name="workspace-implementer" aria-describedby="workspace-implementer-hint" ${agents.length ? "" : "disabled"}>${empty}${options}</select>`
+      ? `<select id="workspace-implementer" data-saved-value="${esc(agents.find((a) => a.id === selected?.agent)?.id ?? "")}" name="workspace-implementer" aria-describedby="workspace-implementer-hint" ${agents.length ? "" : "disabled"}>${empty}${options}</select>`
       : "";
   const hint =
     problem ??
