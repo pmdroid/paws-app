@@ -10,9 +10,9 @@ import { readBranchTip } from "./pull-head";
 
 type Read = GitHubGitRepository & { signal?: AbortSignal };
 
-export async function readMainOnGitHub(repository: Read): Promise<string> {
-  const main = await readBranchTip({ ...repository, branch: "main" });
-  if (main === null) throw new Error("GitHub has no main branch");
+export async function readMainOnGitHub(repository: Read, branch = "main"): Promise<string> {
+  const main = await readBranchTip({ ...repository, branch });
+  if (main === null) throw new Error(`GitHub has no ${branch} branch`);
   return main;
 }
 

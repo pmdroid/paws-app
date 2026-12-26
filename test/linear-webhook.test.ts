@@ -10,7 +10,7 @@ import {
 } from "../src/linear";
 import { createInboxStore } from "../src/linear";
 import { migratedHome } from "./helpers";
-import { localEnv } from "./local-paws";
+import { localEnv, ownPage } from "./local-paws";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -152,9 +152,12 @@ describe("linear webhooks", () => {
       const now = Date.now();
       const body = agentBody(now, "ses_http", "iss_http");
       const base = `http://${paws.server.hostname}:${paws.server.port}`;
-      const hidden = await fetch(`${base}/webhooks/linear`, signedInit(body, SECRET, "del-http"));
+      const hidden = await send(base, signedInit(body, SECRET, "del-http"));
       expect(hidden.status).toBe(404);
-      const github = await fetch(`${base}/webhooks/github`, { method: "POST" });
+      const github = await fetch(`${base}/webhooks/github`, {
+        method: "POST",
+        headers: ownPage(base),
+      });
       expect(github.status).toBe(404);
       expect(await paws.store.run((q) => q.all(q.orm.select().from(q.t.inboxEvent)))).toEqual([]);
     } finally {
@@ -173,12 +176,9 @@ describe("linear webhooks", () => {
       const now = Date.now();
       const body = agentBody(now, "ses_http", "iss_http");
       const base = `http://${paws.server.hostname}:${paws.server.port}`;
-      const waiting = await fetch(`${base}/webhooks/linear`, signedInit(body, SECRET, "del-http"));
+      const waiting = await send(base, signedInit(body, SECRET, "del-http"));
       expect(waiting.status).toBe(503);
-      const bad = await fetch(
-        `${base}/webhooks/linear`,
-        signedInit(body, "other-secret", "del-bad"),
-      );
+      const bad = await send(base, signedInit(body, "other-secret", "del-bad"));
       expect(bad.status).toBe(401);
       expect(await paws.store.run((q) => q.all(q.orm.select().from(q.t.inboxEvent)))).toEqual([]);
     } finally {
@@ -186,6 +186,12 @@ describe("linear webhooks", () => {
     }
   });
 });
+
+const send = (base: string, init: RequestInit) =>
+  fetch(`${base}/webhooks/linear`, {
+    ...init,
+    headers: { ...(init.headers as Record<string, string>), ...ownPage(base) },
+  });
 
 function agentBody(now: number, sessionId: string, issueId: string): string {
   return JSON.stringify({

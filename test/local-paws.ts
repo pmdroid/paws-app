@@ -11,10 +11,13 @@ export const localEnv = (home: string): Record<string, string> => ({
   PATH: process.env.PATH ?? "",
 });
 
+/* Why: What the browser adds to a request of the dashboard's own page. A local Paws answers only those. */
+export const ownPage = (origin: string) => ({ origin, "sec-fetch-site": "same-origin" });
+
 /* Why: Opens a local Paws the way a browser does: the session route signs the owner in, and later requests carry that cookie. */
 export async function openLocalPaws(server: LocalServer) {
   const origin = `http://127.0.0.1:${server.port}`;
-  const opened = await fetch(`${origin}/api/auth/session`);
+  const opened = await fetch(`${origin}/api/auth/session`, { headers: ownPage(origin) });
   expect(opened.status).toBe(200);
   const cookie = opened.headers
     .getSetCookie()
@@ -35,11 +38,12 @@ export async function openLocalPaws(server: LocalServer) {
       ...init,
       headers: {
         cookie,
+        "sec-fetch-site": "same-origin",
         ...(init.method && init.method !== "GET"
           ? { origin, "x-paws-csrf": session.csrfToken }
           : {}),
         ...(init.headers as Record<string, string> | undefined),
       },
     });
-  return { origin, session, request };
+  return { origin, cookie, session, request };
 }

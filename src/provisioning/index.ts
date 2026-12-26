@@ -76,7 +76,6 @@ export type {
   ProvisioningOperation,
   VmCreateRequest,
   VmProvider,
-  VmProviderId,
   VmState,
 } from "./types";
 

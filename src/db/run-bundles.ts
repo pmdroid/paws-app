@@ -1,10 +1,32 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNull, lte, not, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  ne,
+  not,
+  or,
+  sql,
+} from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import type { RunBundleKind } from "../runner-protocol";
 import { type Q, type Steps } from "./db";
 import type { runBundle } from "./schema-pg/run-bundles";
 
 export type RunBundleRow = typeof runBundle.$inferSelect;
-export type RunBundleAddress = Pick<RunBundleRow, "runId" | "generation" | "kind" | "sequence">;
+export type RunBundleAddress =
+  | {
+      kind: Exclude<RunBundleKind, "rebase">;
+      runId: string;
+      generation: number;
+      sequence: number;
+    }
+  | { kind: "rebase"; commandId: string; sequence: number };
 type RunBundleInsert = typeof runBundle.$inferInsert;
 
 export function* runBundleSteps(q: Q, where: { id: string } | RunBundleAddress, lock = false) {
@@ -13,8 +35,10 @@ export function* runBundleSteps(q: Q, where: { id: string } | RunBundleAddress, 
     "id" in where
       ? eq(b.id, where.id)
       : and(
-          ...[eq(b.runId, where.runId), eq(b.generation, where.generation)],
           ...[eq(b.kind, where.kind), eq(b.sequence, where.sequence)],
+          ...(where.kind === "rebase"
+            ? [eq(b.commandId, where.commandId)]
+            : [eq(b.runId, where.runId), eq(b.generation, where.generation)]),
         );
   const query = q.orm.select().from(b).where(match);
   return (yield* q.one(lock ? query.for("update") : query)) ?? null;
@@ -39,6 +63,21 @@ export function* latestReadyRunBundleSteps(
   return (yield* q.one(query.orderBy(desc(b.generation), desc(b.sequence)).limit(1))) ?? null;
 }
 
+/* Why: The item's ready bundles of these kinds in the order they arrived, with Paws's answers.
+ * They say where Paws itself left the ref that these kinds are pushed to.
+ */
+export function* itemRunPublicationsSteps(q: Q, itemId: string, kinds: readonly RunBundleKind[]) {
+  const b = q.t.runBundle;
+  const { id, runId, commandId, candidateSha, publication } = b;
+  return yield* q.all(
+    q.orm
+      .select({ id, runId, commandId, candidateSha, publication })
+      .from(b)
+      .where(and(eq(b.itemId, itemId), eq(b.status, "ready"), inArray(b.kind, [...kinds])))
+      .orderBy(asc(b.readyAt), asc(b.id)),
+  );
+}
+
 export function* insertRunBundleSteps(q: Q, row: RunBundleInsert): Steps<void> {
   yield* q.exec(q.orm.insert(q.t.runBundle).values(row).onConflictDoNothing());
 }
@@ -48,9 +87,16 @@ export function* updateRunBundleSteps(q: Q, id: string, set: Partial<RunBundleIn
 }
 
 export function* discardStaleRunBundlesSteps(q: Q, at: number) {
-  const { runBundle: b, runnerWork: w, workItem: i } = q.t;
+  const { runBundle: b, runnerWork: w, runnerRepositoryCommand: c, workItem: i } = q.t;
   const one = { one: sql`1` };
-  const live = and(eq(w.runId, b.runId), eq(w.generation, b.generation), isNull(w.endedAt));
+  const working = and(eq(w.runId, b.runId), eq(w.generation, b.generation), isNull(w.endedAt));
+  const open = and(
+    ...[eq(c.id, b.commandId), inArray(c.state, ["pending", "delivered"]), gt(c.expiresAt, at)],
+  );
+  const live = or(
+    and(ne(b.kind, "rebase"), exists(q.orm.select(one).from(w).where(working))),
+    and(eq(b.kind, "rebase"), exists(q.orm.select(one).from(c).where(open))),
+  )!;
   const terminal = and(eq(i.id, b.itemId), inArray(i.state, [...TERMINAL_WORK_ITEM_STATES]));
   const discarded = yield* q.all(
     q.orm
@@ -58,7 +104,7 @@ export function* discardStaleRunBundlesSteps(q: Q, at: number) {
       .set({ status: "discarded", reservedAt: at })
       .where(
         or(
-          and(eq(b.status, "uploading"), not(exists(q.orm.select(one).from(w).where(live)))),
+          and(eq(b.status, "uploading"), not(live)),
           and(eq(b.status, "ready"), exists(q.orm.select(one).from(i).where(terminal))),
         ),
       )

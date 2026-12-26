@@ -50,6 +50,8 @@ export type SerialMergeInput = {
   branch?: string;
   owner: string;
   repo: string;
+  /* Why: `main` when it isn't set. */
+  baseBranch?: string;
   prNumber: number;
   appId: string;
   installationId: string;
@@ -281,7 +283,8 @@ async function adoptOnGitHub(
   if (!descends) return { refused: `it does not descend from main ${heads.base.slice(0, 7)}` };
   const oldBase = (await compareOnGitHub(read, heads.base, heads.head)).mergeBase;
   const onto = heads.ontoFetchedMain
-    ? (await compareOnGitHub(read, await readMainOnGitHub(read), heads.rebased)).mergeBase
+    ? (await compareOnGitHub(read, await readMainOnGitHub(read, input.baseBranch), heads.rebased))
+        .mergeBase
     : heads.base;
   const same = await sameRangePatchesOnGitHub(
     read,
@@ -322,11 +325,14 @@ type GraphqlAnswer = {
 
 const UPDATE_BRANCH_READS = 10;
 
+/* Why: `at` is another head that the branch has, `moved` is where GitHub put it. After `unsure` GitHub may still move it. */
+export type BranchRefusal = { refused: string; moved?: string; at?: string; unsure?: true };
+
 export async function updateBranchOnGitHub(
   input: SerialMergeInput,
   heads: { head: string; base: string },
   signal: AbortSignal,
-): Promise<RebaseResult | { refused: string; moved?: string }> {
+): Promise<RebaseResult | BranchRefusal> {
   const branch = laneBranch(input);
   if (typeof branch !== "string") return { rebased: false, result: branch };
   if (await input.isCancelled?.()) return { rebased: false, result: cancelled(branch) };
@@ -344,7 +350,12 @@ export async function updateBranchOnGitHub(
     const body = (response.body ?? {}) as GraphqlAnswer;
     const errors = (body.errors ?? []).map((error) => error.message ?? "").filter(Boolean);
     if (response.status !== 200 || body.errors?.length)
-      return { body, error: errors.join("; ") || `status ${response.status}` };
+      return {
+        body,
+        error: errors.join("; ") || `status ${response.status}`,
+        /* Why: GitHub answers 200 with these words when its own server failed. */
+        refused: response.status === 200 && !errors.some((error) => /went wrong/i.test(error)),
+      };
     return { body, error: null };
   };
   const readHead = async () => {
@@ -359,8 +370,9 @@ export async function updateBranchOnGitHub(
       : null;
   };
   const read = await readHead();
-  if (!read) return { refused: "GitHub could not read the pull request" };
-  if (read.head !== heads.head) return { refused: `the branch is at ${read.head.slice(0, 7)}` };
+  if (!read) return { refused: "GitHub could not read the pull request", unsure: true };
+  if (read.head !== heads.head)
+    return { refused: `the branch is at ${read.head.slice(0, 7)}`, at: read.head };
   const updated = await ask(updateBranchMutation, { id: read.id, expectedHead: heads.head });
   if (updated.error !== null) {
     if (/conflict/i.test(updated.error))
@@ -374,14 +386,17 @@ export async function updateBranchOnGitHub(
           message: "rebase conflict",
         },
       };
-    return { refused: `GitHub did not update the branch: ${updated.error}` };
+    return {
+      refused: `GitHub did not update the branch: ${updated.error}`,
+      ...(updated.refused ? {} : { unsure: true }),
+    };
   }
   let rebased = updated.body.data?.updatePullRequestBranch?.pullRequest?.headRefOid ?? heads.head;
   for (let reads = 0; rebased === heads.head && reads < UPDATE_BRANCH_READS; reads++) {
     await (input.sleep ?? pause)(1_000);
     rebased = (await readHead())?.head ?? heads.head;
   }
-  if (rebased === heads.head) return { refused: "GitHub did not move the branch" };
+  if (rebased === heads.head) return { refused: "GitHub did not move the branch", unsure: true };
   const adopted = await adoptRunnerRebase(
     input,
     { ...heads, rebased, ontoFetchedMain: true },
