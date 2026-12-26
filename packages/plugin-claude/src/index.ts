@@ -3,12 +3,12 @@ import { createClaudeProvider } from "../../../src/plugins/builtins/claude";
 import { version } from "../package.json";
 import pins from "./pins.json";
 
-const { adapter, native, platforms } = pins;
-const review = (platform: keyof typeof platforms) => {
-  const { name, ...build } = platforms[platform];
+const pinned = (name: string) => pins.packages.find((pin) => pin.name === name)!;
+const review = (platform: string) => {
+  const { name, ...build } = pinned(`${pins.native}-${platform}`);
   return {
     ...build,
-    packages: [platforms[platform]],
+    packages: [{ name, ...build }],
     program: { package: name, command: "claude" },
   };
 };
@@ -16,12 +16,12 @@ const review = (platform: keyof typeof platforms) => {
 const program = {
   id: "claude",
   agent: "claude",
-  version: adapter.version,
-  integrity: adapter.integrity,
+  version: pins.version,
+  integrity: pinned(pins.adapter).integrity,
   nativeVersion: null,
-  packages: [adapter, native, ...Object.values(platforms)],
+  packages: pins.packages,
   program: {
-    package: adapter.name,
+    package: pins.adapter,
     command: "dist/index.js",
     args: [],
     limitPhrases: [],

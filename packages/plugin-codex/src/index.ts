@@ -3,12 +3,12 @@ import { createCodexProvider } from "../../../src/plugins/builtins/codex";
 import { version } from "../package.json";
 import pins from "./pins.json";
 
-const { adapter, native, platforms } = pins;
-const review = (platform: keyof typeof platforms, folder: string) => {
-  const { name, ...build } = platforms[platform];
+// Why: Codex publishes the build for each platform as another version of the same package.
+const review = (platform: string, folder: string) => {
+  const { name, ...build } = pins.packages.find((pin) => pin.version.endsWith(`-${platform}`))!;
   return {
     ...build,
-    packages: [platforms[platform]],
+    packages: [{ name, ...build }],
     program: { package: name, command: `vendor/${folder}/bin/codex` },
   };
 };
@@ -16,12 +16,12 @@ const review = (platform: keyof typeof platforms, folder: string) => {
 const program = {
   id: "codex",
   agent: "codex",
-  version: adapter.version,
-  integrity: adapter.integrity,
+  version: pins.version,
+  integrity: pins.packages.find(({ name }) => name === pins.adapter)!.integrity,
   nativeVersion: null,
-  packages: [adapter, native, ...Object.values(platforms)],
+  packages: pins.packages,
   program: {
-    package: adapter.name,
+    package: pins.adapter,
     command: "dist/index.js",
     args: [],
     limitPhrases: [],
