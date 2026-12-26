@@ -58,7 +58,7 @@ export interface VmProviderPlugin {
   ): Promise<{
     state: "working" | "limited" | "rejected" | "unreachable";
   }>;
-  /** @deprecated Declare a "token" slot in the definition's `settings.secrets`. */
+  // Why: Old way, read until the next plugin API version. Declare a "token" slot in the definition's `settings.secrets`.
   secret?: Readonly<{ name: string; label: string }>;
   capabilities: Readonly<{ sleep: boolean; exec: boolean; snapshot: boolean }>;
   adapter: VmAdapter & {

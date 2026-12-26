@@ -62,19 +62,19 @@ export type PluginDefinition = Readonly<{
     Readonly<{
       label: string;
       member?: boolean;
-      /** @deprecated Declare a "token" slot in `settings.secrets`. */
+      // Why: Old way, read until the next plugin API version. Declare a "token" slot in `settings.secrets`.
       secret?: { name: string; label: string; help?: string };
-      /** @deprecated Use `settings`. */
+      // Why: Old way, read until the next plugin API version. Use `settings`.
       settings?: PluginSettingsSpec;
     }>;
-  /** @deprecated Use `settings`. */
+  // Why: Old way, read until the next plugin API version. Use `settings`.
   configuration?: Readonly<{
     schemaVersion: number;
     defaults?: Readonly<Record<string, JsonValue>>;
     repoOverrideKeys: readonly string[];
     secretSlots?: readonly { id: string; credentialKind: string }[];
   }>;
-  /** @deprecated Use `settings.schema`. An issue source still describes its connection here. */
+  // Why: Old way, read until the next plugin API version. Use `settings.schema`. An issue source still describes its connection here.
   configSchema?: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 

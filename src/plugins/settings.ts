@@ -104,9 +104,10 @@ export function pluginSettingsOf(definition: PluginDefinition): PluginSettingsDe
 }
 
 export function usesOldSettings(definition: PluginDefinition): boolean {
-  if (definition.settings) return false;
+  const { kind, settings, configuration, vm } = definition;
+  if (settings) return false;
   // Why: Every VM provider has a key, so without a declaration it names the key the old way.
-  return definition.kind === "vm-provider" || oldSettings(definition) !== null;
+  return kind === "vm-provider" || !!configuration || !!vm?.settings || !!vm?.secret;
 }
 
 export function vmKeyOf(definition: PluginDefinition): PluginSecretSlot | null {
@@ -118,7 +119,8 @@ export function vmPluginKey(plugin: {
   definition: PluginDefinition;
   secret?: Readonly<{ label: string }>;
 }): Pick<PluginSecretSlot, "label" | "help"> | null {
-  return vmKeyOf(plugin.definition) ?? plugin.secret ?? null;
+  const { settings, vm } = plugin.definition;
+  return settings ? vmKeyOf(plugin.definition) : (vm?.secret ?? plugin.secret ?? null);
 }
 
 /* Why: Every run freezes these settings. A VM provider reads its own when Paws makes a VM, so freezing them too would only stop running work when the provider is updated. */

@@ -88,6 +88,9 @@ test("the new declaration gives a run the same settings as the old fields", () =
   expect(inputs(oldPlugin)).toEqual([now!]);
   expect(usesOldSettings(plugin)).toBe(false);
   expect(usesOldSettings(oldPlugin)).toBe(true);
+  // Why: The startup journal asks this about plugins whose old fields nobody checked.
+  const sloppy = { ...base, configuration: { schemaVersion: 1, secretSlots: [null] } };
+  expect(usesOldSettings(sloppy as unknown as PluginDefinition)).toBe(true);
 });
 
 test("a VM plugin's old form and key read as one declaration", () => {
@@ -155,11 +158,18 @@ test("a VM provider's own key and settings stay out of runs", () => {
   });
   expect(runSettingsOf(own)).toBeNull();
   const shared = { ...own, settings: { ...own.settings!, repoOverrideKeys: ["effort"] } };
+  const required = { ...schema, required: ["effort"] };
+  const unfilled = { ...own, settings: { ...own.settings!, schema: required, defaults: {} } };
+  expect(() => createPluginRegistry([{ definition: unfilled }])).not.toThrow();
   expect(runSettingsOf(shared)?.secrets?.map(({ id }) => id)).toEqual(["access"]);
   expect(vmPluginKey({ definition: own })?.label).toBe("Sample key");
   expect(() =>
     createPluginRegistry([{ definition: { ...own, settings: { ...own.settings!, secrets: [] } } }]),
-  ).toThrow(/Invalid VM provider identity/);
+  ).toThrow('VM provider "sample" needs a secret with the ID "token".');
+  // Invariant: Values that an older version of the plugin saved must not stop a run.
+  const saved = { "vm-provider:sample": { model: "large" } };
+  expect(resolvePluginInputs(createPluginRegistry([{ definition: own }]), saved)).toEqual([]);
+  expect(() => resolvePluginInputs(createPluginRegistry([]), saved)).toThrow("Unknown plugin");
 });
 
 test("a declaration that doesn't fit its own schema is refused", () => {
@@ -169,6 +179,7 @@ test("a declaration that doesn't fit its own schema is refused", () => {
     { schema: { type: "string" } },
     { schema: { type: "object", properties: { "not a key": {} } }, defaults: {} },
     { defaults: { missing: true } },
+    { defaults: { model: 1 } },
     { repoOverrideKeys: ["missing"] },
     { fields: [{ id: "missing" }] },
     { fields: [{ id: "model" }, { id: "model" }] },
