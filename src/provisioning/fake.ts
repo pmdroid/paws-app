@@ -7,7 +7,7 @@ import {
   type ExeDev,
   type CreatedVm,
   type ExeDevCreatedVm,
-  type ExeDevExecResult,
+  type VmExecResult,
   type ExeDevPool,
   type ExeDevVm,
   type ProvisioningErrorCode,
@@ -26,8 +26,8 @@ export type FakeExeDevCall =
   | { operation: "execVm"; vm: string; command: string; timeoutMs: number | null };
 
 export type FakeExecScript =
-  | Partial<ExeDevExecResult>
-  | ((command: string, vm: string) => Partial<ExeDevExecResult>);
+  | Partial<VmExecResult>
+  | ((command: string, vm: string) => Partial<VmExecResult>);
 
 export type FakeFailure = {
   vm?: string;

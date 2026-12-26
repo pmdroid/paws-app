@@ -59,7 +59,7 @@ import {
   tailscaleAuthKeyReader,
   latestRunnerRelease,
   type ExeDev,
-  type ExeDevBootstrap,
+  type RunnerBootstrap,
   type VmProvider,
   type BoatProvider,
 } from "./provisioning";
@@ -672,7 +672,7 @@ export type StartOptions = {
   evidenceObjects?: EvidenceObjects;
   refreshRepositories?: boolean;
   refreshAgentCatalog?: boolean;
-  memberVm?: { exeDev: ExeDev; bootstrap: ExeDevBootstrap };
+  memberVm?: { exeDev: ExeDev; bootstrap: RunnerBootstrap };
   issueVmDrivers?: IssueVmDrivers;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
 };

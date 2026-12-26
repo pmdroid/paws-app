@@ -11,8 +11,8 @@ import type { VmLifecycleReporter } from "../plugins";
 import {
   isProvisioningError,
   type EnrolledRunner,
-  type ExeDevBootstrap,
-  type ExeDevVmSize,
+  type RunnerBootstrap,
+  type RequestedVmSize,
   type ProviderVm,
 } from "../provisioning";
 import type { IssueVmCall, IssueVmDriver, IssueVmFound, IssueVmPhaseObserver } from "./lifecycle";
@@ -32,7 +32,7 @@ export type ProviderIssueVmCreate = {
   call?: IssueVmCall;
   key: string;
   snapshot: string | null;
-  size: ExeDevVmSize;
+  size: RequestedVmSize;
   packages?: string[];
   mintToken: () => Promise<string>;
   recordPackages?: () => Promise<void>;
@@ -75,7 +75,7 @@ export const issueVmName = (
 ) => (providers.find((p) => p.id === provider)?.namePrefix ?? "paws-") + id.toLowerCase();
 
 export async function installFailureMessage(
-  bootstrap: Pick<ExeDevBootstrap, "installFailure">,
+  bootstrap: Pick<RunnerBootstrap, "installFailure">,
   vm: string,
   token: string,
 ): Promise<string> {

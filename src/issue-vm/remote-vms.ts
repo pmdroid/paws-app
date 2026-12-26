@@ -5,10 +5,11 @@ import {
   isProvisioningError,
   enableIssueSwap,
   ProvisioningError,
-  type ExeDevVmSize,
+  type RequestedVmSize,
   type BootstrapClock,
-  type ExeDev,
-  type ExeDevBootstrap,
+  type VmExecResult,
+  type VmProvider,
+  type RunnerBootstrap,
   type ProviderVm,
   type CreatedVm,
 } from "../provisioning";
@@ -22,7 +23,7 @@ const packagesStart = (apt: string) =>
   `rm -f ${PACKAGES}.exit; setsid nohup sh -c '${apt}; echo $? > ${PACKAGES}.tmp && mv ${PACKAGES}.tmp ${PACKAGES}.exit' > ${PACKAGES}.log 2>&1 < /dev/null &`;
 const PACKAGES_POLL = `if [ -s ${PACKAGES}.exit ]; then echo "exited $(cat ${PACKAGES}.exit)"; tail -c 300 ${PACKAGES}.log; else echo running; fi`;
 
-export type IssueExeDevVmAdapter = {
+export type RemoteVmAdapter = {
   bootstrap: Extract<VmRunnerBootstrap, { kind: "remote-exec" }> & {
     start<Runner>(runner: {
       stageToken(): Promise<void>;
@@ -33,7 +34,7 @@ export type IssueExeDevVmAdapter = {
   };
   createIssueVm(
     name: string,
-    size: ExeDevVmSize,
+    size: RequestedVmSize,
     key: string,
     image: {
       runnerVersion: string | undefined;
@@ -46,26 +47,26 @@ export type IssueExeDevVmAdapter = {
   ): Promise<{
     vm: CreatedVm;
     image: "yes" | "no";
-    checkImage?(bootstrap: ExeDevBootstrap): Promise<void>;
+    checkImage?(bootstrap: RunnerBootstrap): Promise<void>;
   }>;
   verifyInbound?(name: string): Promise<void>;
   status(name: string): Promise<ProviderVm["state"] | "missing">;
   inspect(name: string): Promise<Pick<ProviderVm, "state" | "status"> | null>;
-  exec(name: string, command: string, options: { timeoutMs: number }): ReturnType<ExeDev["execVm"]>;
+  exec(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
   sleep(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   wake(name: string, reporter?: VmLifecycleReporter): Promise<void>;
-  delete(name: string, reporter?: VmLifecycleReporter): ReturnType<ExeDev["deleteVm"]>;
+  delete(name: string, reporter?: VmLifecycleReporter): ReturnType<VmProvider["deleteVm"]>;
 };
 
-export function createExeDevIssueVms({
+export function createRemoteIssueVms({
   adapter,
   loadBootstrap,
   loadSettings,
   remember,
   clock = { now: Date.now, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
 }: {
-  adapter: IssueExeDevVmAdapter;
-  loadBootstrap: () => Promise<ExeDevBootstrap>;
+  adapter: RemoteVmAdapter;
+  loadBootstrap: () => Promise<RunnerBootstrap>;
   loadSettings: () => Promise<Pick<IssueVmSettings, "exeDevImage" | "exeDevStandalone">>;
   remember: (name: string, id: string, imageFallback?: boolean) => void | Promise<void>;
   clock?: BootstrapClock;
@@ -105,7 +106,7 @@ export function createExeDevIssueVms({
       const bootstrap = await loadBootstrap();
       const { exeDevImage, exeDevStandalone } = await loadSettings();
       const version = exeDevImage ? bootstrap.runnerVersion : undefined;
-      const size: ExeDevVmSize = exeDevStandalone
+      const size: RequestedVmSize = exeDevStandalone
         ? { ...input.size, standalone: true }
         : input.size;
       const started = clock.now();

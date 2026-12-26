@@ -10,7 +10,6 @@ import {
   boatCatalogue,
   hetznerCatalogue,
 } from "../plugins";
-import type { ExeDevTokenStatus } from "./exe-dev";
 import { pawsPaths } from "./paths";
 
 export function vmProviders() {
@@ -67,7 +66,8 @@ export async function saveVmProviderToken(home: string, id: string, token: strin
   await saveSecret(vmProviderTokenPath(home, id), token, first);
 }
 
-export function vmProviderTokenStatus(home: string, id: string): ExeDevTokenStatus {
+export type VmProviderTokenStatus = "absent" | "empty" | "readable" | "unreadable";
+export function vmProviderTokenStatus(home: string, id: string): VmProviderTokenStatus {
   if (!secretFileExists(vmProviderTokenPath(home, id))) return "absent";
   try {
     return readVmProviderToken(home, id, false) === null ? "empty" : "readable";

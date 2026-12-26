@@ -1,11 +1,11 @@
 import {
-  createExeDevBootstrap,
+  createRunnerBootstrap,
   isTailnetUrl,
   PINNED_MISE,
   PINNED_TAILSCALE,
-  type ExeDevBootstrap,
+  type RunnerBootstrap,
   type VmProvider,
-  type ExeDevBootstrapOptions,
+  type RunnerBootstrapOptions,
 } from "../provisioning";
 
 export type IssueVmBootstrapSource = {
@@ -18,14 +18,14 @@ export type IssueVmBootstrapSource = {
   latestRelease: () => Promise<string | null>;
   tailscaleAuthKey?: () => string | null;
   exeDev: VmProvider;
-  providers?: readonly ExeDevBootstrapOptions["exeDev"][];
+  providers?: readonly RunnerBootstrapOptions["provider"][];
   guardBootstrap?: <T>(provider: string, name: string, action: () => Promise<T>) => Promise<T>;
-  bootstrap?: ExeDevBootstrap;
+  bootstrap?: RunnerBootstrap;
 };
 
 export function createIssueVmBootstrap(
   source: IssueVmBootstrapSource,
-): (provider: string) => Promise<ExeDevBootstrap> {
+): (provider: string) => Promise<RunnerBootstrap> {
   return async (id) => {
     const provider = [source.exeDev, ...(source.providers ?? [])].find((entry) => entry.id === id);
     if (!provider) throw new Error(`Create VM does not support the provider "${id}" yet.`);
@@ -50,7 +50,7 @@ export function createIssueVmBootstrap(
     if (!control) throw new Error("Create VM needs runner control to be configured.");
     const guard = <T>(name: string, action: () => Promise<T>) =>
       source.guardBootstrap ? source.guardBootstrap(id, name, action) : action();
-    const guarded = (bootstrap: ExeDevBootstrap): ExeDevBootstrap => {
+    const guarded = (bootstrap: RunnerBootstrap): RunnerBootstrap => {
       if (!source.guardBootstrap) return bootstrap;
       return {
         ...bootstrap,
@@ -81,8 +81,8 @@ export function createIssueVmBootstrap(
     const runnerApi = new URL(source.runnerUrl ?? controlPlaneUrl);
     if (!source.runnerUrl && control.port !== undefined) runnerApi.port = String(control.port);
     return guarded(
-      createExeDevBootstrap({
-        exeDev: provider,
+      createRunnerBootstrap({
+        provider,
         runnerVersion,
         installer,
         mise: PINNED_MISE["linux-x64"],

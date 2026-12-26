@@ -1,15 +1,15 @@
-import { ProvisioningError, type ExeDevVmSize, type ProvisioningOperation } from "./types";
+import { ProvisioningError, type RequestedVmSize, type ProvisioningOperation } from "./types";
 
 const VM_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export const MAX_EXEC_COMMAND_BYTES = 64 * 1024;
 
-export function isExeDevVmName(name: unknown): name is string {
+export function isVmName(name: unknown): name is string {
   return typeof name === "string" && VM_NAME.test(name);
 }
 
 export function assertVmName(operation: ProvisioningOperation, name: unknown): string {
-  if (isExeDevVmName(name)) return name;
+  if (isVmName(name)) return name;
   throw new ProvisioningError(
     operation,
     "invalid_name",
@@ -55,7 +55,7 @@ export function adoptVmCommand(name: string, pool: string): string {
   return `pool adopt --vm=${assertVmName("adoptVm", name)} --pool=${assertPoolName("adoptVm", pool)}`;
 }
 
-export function newVmCommand(name: string, size: ExeDevVmSize = {}, image?: string): string {
+export function newVmCommand(name: string, size: RequestedVmSize = {}, image?: string): string {
   const vm = assertVmName("createVm", name);
   if (size.standalone && size.pool !== undefined)
     throw new ProvisioningError(

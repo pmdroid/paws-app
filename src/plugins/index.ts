@@ -35,6 +35,7 @@ export {
   type VmPluginHost,
   type VmPluginSetupHost,
   type VmErrorCode,
+  type VmExecResult,
   type VmOperation,
   isVmProviderError,
   VmProviderError,
