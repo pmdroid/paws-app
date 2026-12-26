@@ -47,9 +47,8 @@ import { readFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { createOnboardingReadiness } from "./onboarding-readiness";
 import {
-  boatKeyCheck,
   createVmProviderChecks,
-  exeDevKeyCheck,
+  vmPluginKeyChecks,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
@@ -2125,10 +2124,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     readToken: () => readVmProviderToken(paths.home, "boat"),
     lookup: providerVmId,
   });
-  const boatAdapter = vmPlugins.createBoatVmPlugin(
+  const boatVm = vmPlugins.createBoatVmPlugin(
     boatClient,
     (error) => isProvisioningError(error) && error.code === "missing",
-  ).adapter;
+  );
+  const boatAdapter = boatVm.adapter;
   const boatProvider: BoatProvider = {
     id: "boat",
     createVm: boatAdapter.createRunnerVm,
@@ -2145,17 +2145,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     verifyInbound: boatAdapter.verifyInbound,
   };
   const issueVmExeDev = options?.memberVm?.exeDev ?? exeDevClient;
-  const exeDevVmAdapter = vmPlugins.createExeDevVmPlugin(
+  const exeDevVm = vmPlugins.createExeDevVmPlugin(
     issueVmExeDev,
     (error) => isProvisioningError(error) && error.code === "missing",
-  ).adapter;
+  );
+  const exeDevVmAdapter = exeDevVm.adapter;
   const vmProviderChecks = createVmProviderChecks({
     db: store,
     home: paths.home,
-    checks: {
-      "exe-dev": exeDevKeyCheck(exeDevVmAdapter),
-      boat: boatKeyCheck(boatAdapter),
-    },
+    checks: vmPluginKeyChecks(
+      paths.home,
+      [exeDevVm, boatVm],
+      vmPlugins.experimental ? installedPlugins.vmProviders : [],
+    ),
+    enabled: (id) => !!vmProviderInfo(id) || experimentalSettings(paths.home).pluginSystem,
   });
   const hetznerRuntime =
     vmPlugins.hetzner && vmPlugins.hetznerConfig
@@ -2831,6 +2834,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ];
       },
       vmProviderChecks: {
+        canCheck: vmProviderChecks.canCheck,
         run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),
         nextCheckAt: () => store.run((q) => jobRunAtByKeySteps(q, VM_PROVIDER_CHECK_JOB)),
       },
