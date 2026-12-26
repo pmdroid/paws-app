@@ -290,11 +290,12 @@ export function createFolderCopies(options: { root: string; uid?: number }) {
         signal?.throwIfAborted();
         return read(folder, signal);
       });
-      const settled = next.catch(() => undefined);
+      const settled = next
+        .catch(() => undefined)
+        .then(() => {
+          if (queues.get(folder.id) === settled) queues.delete(folder.id);
+        });
       queues.set(folder.id, settled);
-      void settled.then(() => {
-        if (queues.get(folder.id) === settled) queues.delete(folder.id);
-      });
       return unlessAborted(next, signal);
     },
     async discard(id: LocalRepositoryId): Promise<void> {
