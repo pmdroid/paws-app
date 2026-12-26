@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, ne } from "drizzle-orm";
 import { isLocalRepository, repositoryIdOf, type LocalRepositoryId } from "../core";
 import type { Q, Steps } from "./db";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
@@ -75,6 +75,28 @@ export function* beginLocalAcceptanceSteps(
   return stored.length > 0;
 }
 
+function* previousItemSteps(q: Q, itemId: string): Steps<string | null> {
+  const t = q.t.itemContinuation;
+  const found = yield* q.one(
+    q.orm.select({ id: t.previousItemId }).from(t).where(eq(t.itemId, itemId)),
+  );
+  return found?.id ?? null;
+}
+
+// Invariant: The work that the owner asked for on top of this change.
+export function* moreWorkSteps(q: Q, itemId: string): Steps<{ key: string; title: string } | null> {
+  const { itemContinuation: t, workItem } = q.t;
+  const found = yield* q.one(
+    q.orm
+      .select({ id: workItem.id })
+      .from(t)
+      .innerJoin(workItem, eq(workItem.id, t.itemId))
+      .where(and(eq(t.previousItemId, itemId), ne(workItem.state, "cancelled"))),
+  );
+  const item = found && (yield* getWorkItemSteps(q, found.id));
+  return item ? { key: item.key, title: item.title } : null;
+}
+
 /* Invariant: The receipt and the item's delivered commit are stored together, and from then on work
  * that waits for the item may start. The branch is in the folder by now, so this never refuses.
  */
@@ -97,6 +119,22 @@ export function* finishLocalAcceptanceSteps(
   yield* q.exec(
     q.orm.update(workItem).set({ deliveredHead: row.headSha }).where(eq(workItem.id, row.itemId)),
   );
+  // Why: A change that more work went on from is in this commit too, and other work can wait for it.
+  let from = yield* previousItemSteps(q, row.itemId);
+  while (from !== null) {
+    yield* q.exec(
+      q.orm
+        .update(workItem)
+        .set({ deliveredHead: row.headSha })
+        .where(
+          and(
+            ...[eq(workItem.id, from), eq(workItem.state, "completed")],
+            ...[eq(workItem.delivery, "local_branch"), isNull(workItem.deliveredHead)],
+          ),
+        ),
+    );
+    from = yield* previousItemSteps(q, from);
+  }
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId,
     userId: row.acceptedBy,

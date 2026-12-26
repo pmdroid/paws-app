@@ -113,4 +113,6 @@ export type LocalChangeView = LocalChangeContent &
     // Invariant: `at` is null while Paws can't tell whether the branch has this change.
     accepted: Readonly<{ branch: string; at: number | null }> | null;
     lockFile: string | null;
+    // Invariant: The work that goes on from this change, because the owner asked for more.
+    moreWork: Readonly<{ key: string; title: string }> | null;
   }>;

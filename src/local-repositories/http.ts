@@ -84,21 +84,23 @@ export async function handleLocalChangeRequest(
     return new Response(null, { status: 405, headers: { allow: "GET, POST" } });
   if (method === "POST" && session !== undefined && !validWorkspaceCsrf(request, session))
     return jsonResponse({ error: "A valid CSRF token is required." }, 403);
-  if (principal.role !== "admin" || !folders)
-    return jsonResponse({ error: "Only the owner of a local Paws can see this change." }, 403);
   const { workspaceId, userId } = principal;
+  const mayAccept = principal.role === "admin" && folders;
   try {
     if (method === "GET") {
+      // Why: The page asks this about all finished work, and most of it has no change of a folder.
       const itemId = new URL(request.url).searchParams.get("item") ?? "";
-      const change = await folders.change(workspaceId, itemId, request.signal);
-      return change
-        ? jsonResponse(change)
-        : jsonResponse({ error: "This work has no change to accept." }, 404);
+      return jsonResponse(
+        mayAccept ? await mayAccept.change(workspaceId, itemId, request.signal) : null,
+      );
     }
+    if (!mayAccept)
+      return jsonResponse({ error: "Only the owner of a local Paws can accept a change." }, 403);
     const body = AcceptLocalChangeSchema.safeParse(
       await readBoundedJson(request, MAX_BODY).catch(() => null),
     );
-    if (body.success) return jsonResponse(await folders.accept({ workspaceId, userId }, body.data));
+    if (body.success)
+      return jsonResponse(await mayAccept.accept({ workspaceId, userId }, body.data));
     if (body.error.issues.every(({ path }) => path[0] === "newBranch"))
       return jsonResponse({ outcome: "refused", reason: "bad_name" });
     return jsonResponse({ error: "Send the change and a branch name as JSON." }, 400);

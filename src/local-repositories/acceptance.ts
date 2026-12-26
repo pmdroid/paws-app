@@ -7,6 +7,7 @@ import {
   localAcceptanceSteps,
   localFolderInUseSteps,
   localRepositorySteps,
+  moreWorkSteps,
   openLocalAcceptancesSteps,
   storedWorkspaceModeSteps,
   type Db,
@@ -211,6 +212,7 @@ export function createLocalAcceptance(options: {
         suggestedBranch: suggestedName(item.branchName, item.key),
         accepted: row && { branch: row.branch, at: row.acceptedAt },
         lockFile: row && open ? await writer.leftLock(folder, row.branch) : null,
+        moreWork: await store.run((q) => moreWorkSteps(q, itemId)),
         ...(await content(change.repositoryId, { baseSha, headSha }, signal)),
       };
     },

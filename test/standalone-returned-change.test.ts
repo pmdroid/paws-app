@@ -150,6 +150,47 @@ test("the owner's newer commits, or a rewritten branch, change nothing for work 
   expect(await gitIn(work.copy, "rev-parse", "main")).toBe(now);
 });
 
+test("work that goes on starts at the newest commit of the owner that it holds", async () => {
+  const work = await started();
+  const owner = async (...args: string[]) => {
+    await gitIn(work.folder.path, "commit", "--quiet", ...args);
+    await folders.refresh(work.id);
+    return gitIn(work.folder.path, "rev-parse", "HEAD");
+  };
+  const bringIn = async (commit: string) => {
+    await gitIn(work.checkout, "fetch", "--quiet", work.copy, "main");
+    await gitIn(work.checkout, "merge", "--quiet", "--no-edit", commit);
+    const merged = await gitIn(work.checkout, "rev-parse", "HEAD");
+    const bundle = join(work.checkout, `.git/${merged}`);
+    await gitIn(work.checkout, "bundle", "create", "--quiet", bundle, "HEAD");
+    await gitIn(work.copy, "fetch", "--quiet", bundle, `HEAD:refs/paws/returned/${merged}`);
+    return merged;
+  };
+  const start = (headSha: string, baseSha = work.base) =>
+    folders.returned.start(work.id, { baseSha, headSha });
+
+  const first = await work.commit("work");
+  await handBack(work, first, await work.bundle(first));
+  expect(await start(first)).toBe(work.base);
+  const newer = await owner("--allow-empty", "--message=Newer");
+  expect(await start(first)).toBe(work.base);
+  const second = await bringIn(newer);
+  expect(await start(second)).toBe(newer);
+  // The owner goes on while the work runs. The work holds only the commit before.
+  await owner("--allow-empty", "--message=Newest");
+  expect(await start(second)).toBe(newer);
+  expect(await start(second, newer)).toBe(newer);
+
+  // The owner rewrites the branch, and the work starts there only once it holds all of it.
+  const rewritten = await owner("--allow-empty", "--amend", "--message=Rewritten");
+  await gitIn(work.folder.path, "reset", "--quiet", "--soft", work.base);
+  const other = await owner("--allow-empty", "--message=Another");
+  expect(other).not.toBe(rewritten);
+  expect(await start(second, newer)).toBe(newer);
+  expect(await start(await bringIn(other), newer)).toBe(other);
+  expect(await start("f".repeat(40), newer)).toBe(newer);
+});
+
 /* Why: A pack without one file of the commit, under the header that Git writes. */
 async function withoutFile(work: Work, head: string): Promise<Uint8Array> {
   const blob = await gitIn(work.checkout, "rev-parse", `${head}:work`);

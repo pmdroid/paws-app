@@ -1225,6 +1225,11 @@ export type OrchestratorOptions = {
         change: { baseSha: string; headSha: string },
         signal?: AbortSignal,
       ): Promise<{ state: "ready" } | { state: "refused"; message: string }>;
+      start(
+        repository: string,
+        change: { baseSha: string; headSha: string },
+        signal?: AbortSignal,
+      ): Promise<string>;
     };
   };
   appLogin?: (repository: string) => string | null;
@@ -16153,7 +16158,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async storedCandidateRange(item: WorkItemRecord, head: string) {
     const repository = await this.repositoryForItem(item);
     if (!repository) throw new Error("Candidate repository is unavailable");
-    const base = await this.rulesCommit(item.id);
+    const start = await this.rulesCommit(item.id);
+    const base =
+      start !== undefined && item.continuesBranch
+        ? await this.broughtUpTo(item.id, repository, start, head)
+        : start;
     if (base !== undefined) {
       const signal = await this.signalForItem(item.id);
       const change = await this.options.localRepositories!.returned.check(
@@ -16166,9 +16175,30 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return readRemoteCandidateRange(this.requiredSource(repository), head, base);
   }
 
+  // Why: Work that goes on from an earlier change can bring in commits that the owner made since.
+  private async broughtUpTo(
+    itemId: string,
+    repository: RepositoryBinding,
+    start: string,
+    head: string,
+  ): Promise<string> {
+    const base = await this.options.localRepositories!.returned.start(
+      repositoryIdOf(repository),
+      { baseSha: start, headSha: head },
+      await this.signalForItem(itemId),
+    );
+    if (base === start) return start;
+    await this.store.transaction(function* (q) {
+      const checkpoint = (yield* getWorkItemSteps(q, itemId))?.checkpoint;
+      if (checkpoint?.baseSha === start)
+        yield* saveCheckpointSteps(q, itemId, { ...checkpoint, baseSha: base });
+    });
+    return base;
+  }
+
   /* Security: The commit that a folder's work started from. Its final checks compare with it and
-   * read their rules there, so neither the agent's commits nor the owner's newer ones change them.
-   * Undefined means that they follow the host's main.
+   * read their rules there, so neither the agent's commits nor newer ones that the owner made
+   * meanwhile change them. Undefined means that they follow the host's main.
    */
   private *rulesCommitSteps(q: Q, itemId: string): Steps<string | undefined> {
     const repository = yield* getWorkItemRepositorySteps(q, itemId);
