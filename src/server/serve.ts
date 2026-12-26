@@ -1,6 +1,8 @@
 import { manageHelpers, hasHelperKeySteps } from "../helper-models";
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
+import type { AgentProvider } from "../plugins";
+import { handleInstalledAgentsRequest } from "./installed-agents";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
@@ -68,6 +70,7 @@ import {
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
 import { webhookChecksNeeded, type LinearUsage } from "../linear";
 import {
+  AGENTS_API_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
@@ -241,6 +244,7 @@ export type ServerOptions = {
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
+  installedAgents?: () => readonly AgentProvider[];
   runnerControl?: (
     request: Request,
     principal: WorkspacePrincipal,
@@ -556,6 +560,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
             : {}),
           ...(options.agentAccounts ? { agentAccounts: options.agentAccounts } : {}),
           runnerModels: options.runnerModels,
+          installedAgents: options.installedAgents,
           ...(options.runnerControl ? { runnerControl: options.runnerControl } : {}),
           ...(options.storageUsage ? { storageUsage: options.storageUsage } : {}),
           ...(options.telemetry ? { telemetry: options.telemetry } : {}),
@@ -691,6 +696,7 @@ type Secrets = {
   runnerHostEnrollment?: ServerOptions["runnerHostEnrollment"];
   agentAccounts?: ServerOptions["agentAccounts"];
   runnerModels?: ServerOptions["runnerModels"];
+  installedAgents?: ServerOptions["installedAgents"];
   runnerControl?: ServerOptions["runnerControl"];
   storageUsage?: ServerOptions["storageUsage"];
   telemetry?: ServerOptions["telemetry"];
@@ -993,6 +999,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.agentAccounts(request, access.principal);
         if (response !== null) return response;
       }
+      if (path === AGENTS_API_PATH && secrets.installedAgents)
+        return handleInstalledAgentsRequest(request, access.principal, secrets.installedAgents);
       if (path === "/api/runners/models" && secrets.runnerModels !== undefined)
         return secrets.runnerModels(request, access.principal);
       if (path.startsWith("/api/runners") && secrets.runnerControl !== undefined) {

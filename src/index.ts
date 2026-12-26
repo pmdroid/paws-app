@@ -902,6 +902,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
   const bundledAgents =
     options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
+  const installedAgents = () => {
+    const enabled = experimentalSettings(paths.home).pluginSystem ? agentPlugins : undefined;
+    return [...bundledAgents, ...(enabled?.list().map(({ name }) => enabled.resolve(name)) ?? [])];
+  };
   const providersStore = postgresDb(
     database.store.orm,
     agentProviders
@@ -909,17 +913,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : undefined,
     vmCatalogues,
     createSignInPolicy(pluginAgent),
-    () => {
-      const enabled = experimentalSettings(paths.home).pluginSystem ? agentPlugins : undefined;
-      return [...bundledAgents, ...(enabled?.list().map(({ name }) => enabled.resolve(name)) ?? [])]
+    () =>
+      installedAgents()
         .map((provider) => ({
           id: provider.definition.name,
           label: provider.label,
           version: provider.definition.implementationVersion,
           ...providerProgramPin(provider),
         }))
-        .sort((a, b) => a.id.localeCompare(b.id));
-    },
+        .sort((a, b) => a.id.localeCompare(b.id)),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
@@ -2806,6 +2808,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(workspace ? { workspaceAccess: workspace.access } : {}),
       closed: closedReason,
       runnerModels: runnerModels.browser,
+      installedAgents,
       agentAccounts: accountManagement,
       ...(runnerConfig === null
         ? {}
