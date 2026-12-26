@@ -10,6 +10,7 @@ import {
 
 const NOT_CONNECTABLE =
   "This Paws is local and has one owner. It can't connect Linear or GitHub, or invite people, until it can switch to sign-in.";
+const SOURCES_PATH = "/api/settings/issue-sources";
 const CONNECT_PATHS = [
   "/api/workspaces/github-app",
   "/api/workspaces/github-connect",
@@ -18,11 +19,9 @@ const CONNECT_PATHS = [
   "/api/workspaces/github-attribution",
   "/api/workspaces/invites",
   "/api/settings/linear-client",
-  "/api/settings/issue-sources/linear",
-  "/api/settings/issue-sources/github",
-  "/api/settings/issue-sources/github-issues",
+  ...["linear", "github", "github-issues"].map((source) => `${SOURCES_PATH}/${source}`),
 ];
-const SIGN_IN_PATHS = ["/setup", "/auth", "/onboard"];
+const SIGN_IN_PATH = /^\/(setup|auth|onboard)(\/|$)/;
 const SOURCE_CALLBACK = /^\/api\/settings\/issue-sources\/[a-z][a-z0-9-]*\/callback$/;
 const under = (paths: readonly string[], path: string) =>
   paths.some((entry) => path === entry || path.startsWith(`${entry}/`));
@@ -75,7 +74,7 @@ export function startLocalWorkspaceAccess(options: {
   }
   async function handle(request: Request, client?: WorkspaceClient): Promise<Response | null> {
     const path = new URL(request.url).pathname;
-    if (under(SIGN_IN_PATHS, path)) return refusal("A local Paws has no sign-in.", 404);
+    if (SIGN_IN_PATH.test(path)) return refusal("A local Paws has no sign-in.", 404);
     if (under(CONNECT_PATHS, path)) return refusal(NOT_CONNECTABLE, 409);
     if (path !== "/api/auth/session" || request.method !== "GET")
       return at(request).handle(request, client);
