@@ -710,6 +710,9 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
   };
 }
 
+const LINEAR_UNUSED =
+  "This Paws has a Linear app, but people sign in with GitHub, the default for a new Paws. To finish a Linear setup, set PAWS_SIGN_IN=linear and restart Paws.";
+
 /* Invariant: `PAWS_SIGN_IN` picks how people sign in to the public dashboard: `linear`, or `github`, which runs Paws without a Linear installation and admits only invited people. Null when it is not set. `local` opens a new Paws for one owner on this computer. */
 function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetting | null {
   const value = signInModeOf(envSource);
@@ -721,7 +724,7 @@ function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetti
 }
 
 const storedOrDefaultSignIn = async (store: Db, secretsDir: string) =>
-  defaultSignIn(store, secretsDir, await linearSignInSaved(store, secretsDir));
+  defaultSignIn(store, secretsDir, () => linearSignInSaved(store, secretsDir));
 
 /* Security: Decided once, before anything is served. A refused setting or a database that can't be read stops the start. A Paws without its sign-in settings starts, but opens nothing. */
 async function modeAtStart(
@@ -1540,6 +1543,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       if (components.web && !(await claimed())) {
         await setupToken(secretsDir);
         console.log('Paws is ready for its first admin. Run "paws setup-link" for the setup link.');
+        if (startup.signIn === null && runtime.linearClientId !== null) console.warn(LINEAR_UNUSED);
       }
       workspace = startWorkspaceAccess({
         pluginsEnabled: () =>
@@ -4080,7 +4084,7 @@ if (import.meta.main || compiled()) {
           async (store) =>
             work(
               store === null
-                ? "github"
+                ? null
                 : await storedOrDefaultSignIn(store, pawsPaths(loadEnv(merged).home).secretsDir),
             ),
           null,

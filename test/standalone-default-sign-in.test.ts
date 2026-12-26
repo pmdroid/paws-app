@@ -1,8 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { writeSecretFile } from "../src/credentials";
-import type { Db } from "../src/db";
+import { storedSignInSteps, type Db } from "../src/db";
 import { startPaws } from "../src/index";
 import { defaultSignIn } from "../src/workspace";
 import { githubSignIn } from "./github-sign-in";
@@ -24,7 +24,7 @@ async function fixture() {
   closers.push(close);
   const secrets = join(tempHome(), "secrets");
   mkdirSync(secrets, { recursive: true, mode: 0o700 });
-  return { db, secrets, choose: (saved = false) => defaultSignIn(db, secrets, saved) };
+  return { db, secrets, choose: (saved = false) => defaultSignIn(db, secrets, async () => saved) };
 }
 
 test("a new Paws signs in with GitHub and stores nothing", async () => {
@@ -69,11 +69,33 @@ test("a workspace with GitHub sign-in stays with GitHub, also with the Linear pl
   expect(await stored(db)).toEqual([{ mode: "connected", sign_in: null }]);
 });
 
+test("an abandoned Linear setup doesn't lock out a workspace with GitHub sign-in", async () => {
+  const { db, secrets, choose } = await fixture();
+  writeSecretFile(join(secrets, "linear-setup-pending"), "{}");
+  expect(await choose()).toBe("linear");
+  await githubSignIn(db, secrets);
+  expect(await stored(db)).toEqual(LINEAR);
+  expect(await choose()).toBe("github");
+  expect(await db.run(storedSignInSteps)).toBe("github");
+});
+
+test("a workspace decides without opening the saved Linear sign-in", async () => {
+  const unreadable = () => Promise.reject(new Error("Unreadable"));
+  const linear = await fixture();
+  await sqlRun(linear.db, LINEAR_WORKSPACE);
+  expect(await defaultSignIn(linear.db, linear.secrets, unreadable)).toBe("linear");
+  const github = await fixture();
+  await githubSignIn(github.db, github.secrets);
+  expect(await defaultSignIn(github.db, github.secrets, unreadable)).toBe("github");
+});
+
 for (const existing of [false, true])
   test(`a start without PAWS_SIGN_IN, existing Linear installation=${existing}`, async () => {
     const home = existing ? await migratedHome() : tempHome();
     if (existing) await withHomeStore(home, (db) => sqlRun(db, LINEAR_WORKSPACE));
+    const warn = spyOn(console, "warn");
     const paws = await startPaws({
+      ...(existing ? {} : { LINEAR_CLIENT_ID: "client", LINEAR_CLIENT_SECRET: "secret" }),
       PAWS_HOME: home,
       PAWS_HOST: "127.0.0.1",
       PAWS_PORT: "0",
@@ -82,7 +104,10 @@ for (const existing of [false, true])
       PAWS_PUBLIC_URL: "https://paws.example",
       PATH: process.env.PATH ?? "",
     });
+    const warned = warn.mock.calls.flat().join();
+    warn.mockRestore();
     closers.push(() => paws.stop());
+    expect(warned.includes("set PAWS_SIGN_IN=linear and restart")).toBe(!existing);
     const response = await fetch(`http://127.0.0.1:${paws.server.port}/api/auth/session`, {
       headers: { host: "paws.example" },
     });
