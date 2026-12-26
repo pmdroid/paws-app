@@ -13,6 +13,7 @@ import {
   type IssueSource,
   type VmProviderPlugin,
 } from "../plugins";
+import type { MovedPluginInUse } from "./install";
 import { loadPluginPackage, type LoadedPlugin } from "./load";
 import { PluginPackageError, verifyPluginPackage } from "./manifest";
 
@@ -124,6 +125,16 @@ export function pluginState(
   const start = installed.starts.get(name)?.find((entry) => entry.version === version);
   if (!start) return { state: "waiting_for_restart", problem: null };
   return { state: start.problem === null ? "running" : "failed", problem: start.problem };
+}
+
+export function movedPluginChecks(moved: readonly MovedPluginInUse[]) {
+  return moved
+    .filter(({ bundled }) => !bundled)
+    .map(({ label, package: name, version }) => ({
+      name: `Plugin ${label}`,
+      ok: false,
+      detail: `${label} no longer ships with Paws, but this Paws uses it. Its work waits. An admin has to install ${name}${version === null ? "" : ` ${version}`} under Workspace › Plugins and restart Paws.`,
+    }));
 }
 
 export function installedPluginChecks(installed: InstalledPlugins) {
