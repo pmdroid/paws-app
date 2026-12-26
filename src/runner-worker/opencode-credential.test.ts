@@ -284,8 +284,8 @@ test.each(["opencode", "google-ai-plan"] as const)(
   async (integration) => {
     const plan = integration === "google-ai-plan";
     const path = plan ? GOOGLE_AI_PLAN_CREDENTIAL_FILE : OPENCODE_CREDENTIAL_FILE;
-    const signIn = (access: string, expires: number, refresh = "") =>
-      JSON.stringify({ type: "oauth", access, refresh, expires });
+    const signIn = (access: string, expires: number, renewal = "") =>
+      JSON.stringify({ type: "oauth", access, refresh: renewal, expires });
     const account = home(null);
     mkdirSync(dirname(join(account, path)), { recursive: true });
     const deliver = (value: string) => writeFileSync(join(account, path), value);
