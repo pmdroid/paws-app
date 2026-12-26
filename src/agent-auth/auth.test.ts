@@ -10,6 +10,7 @@ import { seed } from "../../test/pglite-fixtures";
 import {
   agentAccountSignInMethodSteps,
   setAgentAccountSignInMethodSteps,
+  setAgentCredentialRefreshLeaseSteps,
   readAgentAuthSteps,
   writeAgentAuthSteps,
   providerUsageSteps,
@@ -121,7 +122,7 @@ test("the token method reports the renewal window without inspecting a CLI login
   expect(method.tokenHealth!({ files, expiresAt: 0 }, NOW)).toBeNull();
 });
 
-test("usage ignores an unavailable saved method and one removed mid-read", async () => {
+test("usage skips missing methods, methods removed mid-read and runner refresh leases", async () => {
   const s = await setup(true);
   const raw = () => s.db.run((q) => readAgentAuthSteps(q, s.id));
   const before = await raw();
@@ -136,12 +137,8 @@ test("usage ignores an unavailable saved method and one removed mid-read", async
       return { state: "sign-in-refused", retryAfterMs: 0 };
     },
   };
-  const usage = createAccountUsage({
-    store: s.db,
-    secretsDir: s.dir,
-    provider: () => provider,
-    now: s.now,
-  });
+  const options = { store: s.db, secretsDir: s.dir, now: s.now };
+  const usage = createAccountUsage({ ...options, provider: () => provider });
   await usage.tick();
   expect(calls).toBe(0);
   await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, null));
@@ -169,6 +166,13 @@ test("usage ignores an unavailable saved method and one removed mid-read", async
   expect(calls).toBe(1);
   const row = await s.db.run((q) => providerUsageSteps(q, s.id));
   expect(JSON.parse(row!.limitsJson!).unavailable).toBe("Sign in again to see usage");
+  provider.signIns = base.signIns;
+  for (const expiresAt of [s.now() + 1, s.now() - 1]) {
+    const lease = { id: "l", runnerId: "r", commandId: "c", expiresAt, version: 1 };
+    await s.db.transaction((q) => setAgentCredentialRefreshLeaseSteps(q, s.id, lease));
+    await usage.tick();
+    expect(calls).toBe(1);
+  }
   expect(await raw()).toBe(before);
 });
 

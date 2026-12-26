@@ -112,14 +112,11 @@ export function createAccountUsage(options: {
   }
   function* currentCredential(q: Q, account: Account) {
     const stored = yield* readAgentCredentialSteps(q, options.secretsDir, account.id, true);
+    // Security: Even an expired lease may have rotated the token before losing contact.
+    if (stored?.refreshLease) return;
     const live = yield* lockUsageAccountSteps(q, account.id);
-    if (
-      !live ||
-      live.auth === "api_key" ||
-      live.signInMethod !== account.signInMethod ||
-      live.agent !== account.agent
-    )
-      return;
+    if (!live || live.agent !== account.agent || live.auth === "api_key") return;
+    if (live.signInMethod !== account.signInMethod) return;
     return stored;
   }
   async function read(account: Account) {
