@@ -242,6 +242,16 @@ test("without the switch an installed agent keeps its settings and every other p
     await host.launch("task", only);
     await expect(host.launch("task", both)).rejects.toThrow("disabled");
     expect(await host.prepare(file, "claude")).toBeUndefined();
+    const wrong = await readMirrorRepositoryConfig(
+      "sample",
+      createFakeGitReader({
+        ".agents/paws.yaml": `version: 1\nplugins:\n  ${agentId}:\n    unknown: x\n`,
+      }),
+    );
+    // Why: A wrong setting of an agent that isn't chosen must not stop the work of the chosen one.
+    for (const chosen of [null, "claude"])
+      expect(await host.prepare(wrong, chosen)).toBeUndefined();
+    await expect(host.prepare(wrong, "sample")).rejects.toThrow("unknown setting");
     expect(await settings(installations).prepare(file, null)).toBeUndefined();
     await expect(host.read("admin")).rejects.toThrow("unavailable");
   } finally {

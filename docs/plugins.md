@@ -13,7 +13,7 @@ You need to be an admin, and this Paws must have exactly one workspace.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
 4. Restart Paws. Until then the plugin shows **Waiting for restart**.
 
-A tracker then appears under **Workspace › Integrations**, where you connect it. A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent chosen before stays until then. A cloud VM provider can be installed, but not chosen for work yet.
+A tracker then appears under **Workspace › Integrations**, where you connect it. A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent chosen before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them under **Workspace › Plugins**. Paws keeps using them when you turn that off again. A cloud VM provider can be installed, but not chosen for work yet.
 
 ## Update a plugin
 

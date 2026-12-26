@@ -374,6 +374,27 @@ test.each(["claude", "codex", "opencode"])(
   },
 );
 
+test("an agent whose program is wrong leaves the other agents their updates", () => {
+  const agents = new Map(
+    ["acme-agent", "broken"].map((name) => {
+      const provider = createFakeAgentProvider(name, "plugin");
+      provider.definition = {
+        ...provider.definition,
+        configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+      };
+      provider.program = { ...plugin, agent: name };
+      return [name, provider];
+    }),
+  );
+  agents.get("broken")!.program = { ...plugin, agent: "broken", version: "latest" };
+  const pilot = { forWorkspace: () => ({ resolve: (name: string) => agents.get(name)! }) };
+  expect(
+    programTargets(pilot, "workspace", [...agents.keys()], false)
+      .merge([update])
+      .map((target) => target.agent),
+  ).toEqual([update.agent, "acme-agent"]);
+});
+
 test("a program whose files are gone or changed is not ready, asks for a repair and leaves others ready", () => {
   const runner = host();
   runner.install("codex", "1.0.0");

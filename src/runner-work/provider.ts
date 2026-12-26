@@ -74,6 +74,8 @@ export function programTargets(
     if (!pilot || (!agentImplementations && legacyAgent(name))) return [];
     const provider = registry?.resolve(name);
     if (provider?.runnerIntegrationId !== "plugin") return [];
+    // Invariant: An agent that can't launch must not keep the other agents from their updates.
+    if (!legacyAgent(name) && !providerProgramPin(provider).program) return [];
     const target = targetFor(pilot, provider);
     return target.agent === name ? [target] : [];
   });

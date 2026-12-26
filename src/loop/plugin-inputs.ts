@@ -89,19 +89,22 @@ export function pluginSettings(
       const installations = available();
       if (!all && !installations.length) return;
       const trusted = file && trustedPluginOverrides(file);
-      // Why: Without the switch Paws leaves out settings of plugins it doesn't run, instead of refusing the work.
-      const known = new Set(
-        installations.map(({ definition }) => definition.kind + ":" + definition.name),
-      );
-      const running = (values: Record<string, unknown>) =>
-        all ? values : Object.fromEntries(Object.entries(values).filter(([id]) => known.has(id)));
-      const overrides = trusted && { ...trusted, values: running(trusted.values) };
-      if (overrides && overrides.commit !== file?.mainCommit)
+      if (trusted && trusted.commit !== file?.mainCommit)
         throw new PluginConfigError("Plugin settings require matching main");
       // Invariant: Before selection validate explicit overrides. Only the chosen agent belongs to the run.
       const selected = (id: string) =>
         !isAgent(id) || agent === undefined || id === "agent-provider:" + agent;
-      const required = (id: string) => selected(id) || Object.hasOwn(overrides?.values ?? {}, id);
+      // Why: Without the switch only the chosen agent's settings count, so no other plugin's can refuse the work.
+      const known = new Set(
+        installations
+          .map(({ definition }) => definition.kind + ":" + definition.name)
+          .filter(selected),
+      );
+      const running = (values: Record<string, unknown>) =>
+        all ? values : Object.fromEntries(Object.entries(values).filter(([id]) => known.has(id)));
+      const overrides = trusted && { ...trusted, values: running(trusted.values) };
+      const required = (id: string) =>
+        selected(id) || (all && Object.hasOwn(overrides?.values ?? {}, id));
       const installed = createPluginRegistry(
         installations.filter(({ definition }) => required(definition.kind + ":" + definition.name)),
       );
