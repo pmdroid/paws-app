@@ -22,7 +22,7 @@ import {
 import { readRunnerAnswer } from "../../../src/runner-answers";
 import { openRunnerHealthRuntime } from "../../../src/runner-health-runtime";
 import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../../src/runner-protocol";
-import { openRunnerRuntime } from "../../../src/runner-runtime";
+import { openRunnerRuntime, type RunnerAgents } from "../../../src/runner-runtime";
 import { executeRunnerCommand } from "../../../src/runner-worker";
 
 export type PawsAddresses = { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
@@ -71,6 +71,7 @@ async function startVm(input: {
   token: string;
   paws: PawsAddresses;
   steps: AgentSteps;
+  agents?: (root: string) => RunnerAgents;
   ran: (command: RunnerCommand) => void;
   failed: (error: unknown) => void;
 }) {
@@ -168,6 +169,7 @@ async function startVm(input: {
   const runtime = await openRunnerRuntime({
     ...shared,
     root: privateFolder(join(root, "runtime")),
+    agents: input.agents?.(privateFolder(join(root, "agents"))),
     repositoryRoot: privateFolder(join(root, "repositories")),
     home,
   });
@@ -196,6 +198,7 @@ export async function startVmHost(input: {
   token: string;
   paws: PawsAddresses;
   steps: AgentSteps;
+  agents?: (root: string) => RunnerAgents;
 }) {
   const failures: string[] = [];
   const failed = (error: unknown) =>
@@ -224,6 +227,7 @@ export async function startVmHost(input: {
         token: readFileSync(join(tokens, id), "utf8").split("\n")[0]!,
         paws: input.paws,
         steps: input.steps,
+        agents: input.agents,
         ran: (command) => void ran.push({ vm: id, command }),
         failed,
       });
