@@ -11,6 +11,7 @@ import {
   itemVisibleWith,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
+  inheritPersonMergeSteps,
   ITEM_DEPENDENCY,
   MANAGED_KINDS,
   ownerWorkspaceSteps,
@@ -184,6 +185,8 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
     now: input.now,
   });
   if (!saved.ok) return saved;
+  const ids = saved.items.map((item) => item.id);
+  if (input.kind === "plan") yield* inheritPersonMergeSteps(q, origin, ids, input.now);
   yield* groupDraftItemsSteps(q, origin.id, saved.items, {
     drafts: input.drafts,
     group: input.kind === "plan",
@@ -239,6 +242,9 @@ export function* saveAndStartSplitChildrenSteps(
     now: input.now,
   });
   if (!saved.ok) return saved;
+  // Invariant: Moving a split child to another group must not enable automatic merging.
+  const ids = saved.items.map((item) => item.id);
+  yield* inheritPersonMergeSteps(q, origin, ids, input.now);
   yield* groupDraftItemsSteps(q, origin.id, saved.items, {
     drafts: input.drafts,
     group: true,

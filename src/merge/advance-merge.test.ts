@@ -16,9 +16,11 @@ import {
   listMergeQueues,
   listOutbox,
   listRebaseReturns,
-  markHootWorkSteps,
+  inheritPersonMergeSteps,
+  markPersonMergeSteps,
+  personMergeRequiredSteps,
+  claimSettingSteps,
   recordPullReview,
-  reserveHootWrite,
 } from "../db";
 import {
   CLOSEOUT_RECHECK_DIGEST,
@@ -307,12 +309,12 @@ describe("advanceMerge: the lane only merges mergeable(S)", () => {
   });
 });
 
-describe("Hoot review-only merge policy", () => {
+describe("Manual merge policy", () => {
   test("pending CI is not ready; green CI waits for a human and observes their merge", async () => {
     const h = await start();
     const item = await h.addItem("ENG-1");
     const linear = (await getWorkItem(h.db, item.id))!.linearIssueId!;
-    expect(await reserveHootWrite(h.db, linear, "synthetic-payload-digest")).toBe(true);
+    await h.db.transaction((q) => markPersonMergeSteps(q, linear, "example", h.clock.now()));
     h.state.ci = pendingCi;
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
     h.state.ci = () => undefined;
@@ -327,7 +329,7 @@ describe("Hoot review-only merge policy", () => {
       reason: "review",
       queued: true,
       head: item.accepted,
-      message: "Checks passed. Waiting for a person to merge this Hoot pull request in GitHub.",
+      message: "Checks passed. Waiting for a person to merge this pull request in GitHub.",
       manualReview: receipt,
     });
     if (saved.kind !== "wait") throw new Error("Expected the manual merge wait.");
@@ -357,7 +359,15 @@ describe("Hoot review-only merge policy", () => {
     const child = await h.addItem("ENG-2");
     const parent = (await getWorkItem(h.db, "ENG-1"))!;
     const part = (await getWorkItem(h.db, "ENG-2"))!;
-    await reserveHootWrite(h.db, parent.linearIssueId!, "synthetic-parent");
+    await h.db.transaction(function* (q) {
+      yield* markPersonMergeSteps(q, parent.id, "example", h.clock.now());
+      yield* inheritPersonMergeSteps(q, parent, ["child"], h.clock.now());
+      const inherited = { linearIssueId: "child", sessionKey: null };
+      expect(yield* personMergeRequiredSteps(q, inherited)).toBe(true);
+    });
+    await h.db.run((q) =>
+      claimSettingSteps(q, `person-merge:${parent.linearIssueId}`, "example", h.clock.now()),
+    );
     await h.db.transaction(function* (q) {
       yield* q.exec(
         q.orm.insert(q.t.issueSplit).values({
@@ -388,7 +398,7 @@ describe("Hoot review-only merge policy", () => {
   });
 });
 
-describe("Hoot review-only policy for work the source plugin or Paws itself started", () => {
+describe("Manual policy for work the source plugin or Paws itself started", () => {
   async function change(
     h: MergeHarnessPg,
     id: string,
@@ -402,26 +412,58 @@ describe("Hoot review-only policy for work the source plugin or Paws itself star
     );
   }
 
-  test("a Hoot issue started through the source plugin does not squash", async () => {
+  test("a marked issue started through the source plugin does not squash", async () => {
     const h = await start();
     const { accepted } = await h.addItem("ENG-1");
-    await change(h, "ENG-1", { issueExternalId: "hoot-issue" });
-    await reserveHootWrite(h.db, "hoot-issue", "synthetic-payload-digest");
+    await change(h, "ENG-1", { issueExternalId: "external-issue" });
+    await h.db.transaction((q) =>
+      markPersonMergeSteps(q, "external-issue", "example", h.clock.now()),
+    );
     expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review", head: accepted });
     expect(h.github.merged).toEqual([]);
   });
 
-  test("a grandchild of Hoot work does not squash, and other grouped work does", async () => {
+  test("a grandchild of marked work does not squash, and other grouped work does", async () => {
     const h = await start();
     for (const id of ["ENG-1", "ENG-2", "ENG-3", "ENG-4", "ENG-5"]) await h.addItem(id);
     await change(h, "ENG-1", {});
     await change(h, "ENG-2", { parentItemId: "ENG-1" });
     await change(h, "ENG-3", { parentItemId: "ENG-2" });
     await change(h, "ENG-5", { parentItemId: "ENG-4" });
-    await h.db.transaction((q) => markHootWorkSteps(q, "ENG-1", h.clock.now()));
+    await h.db.transaction((q) => markPersonMergeSteps(q, "ENG-1", "example", h.clock.now()));
     expect(await h.pass("ENG-3")).toMatchObject({ kind: "wait", reason: "review" });
     expect(h.github.merged).toEqual([]);
     expect(await h.pass("ENG-5")).toEqual({ kind: "merged" });
+  });
+
+  test("unknown work and a cycle of split issues require a person", async () => {
+    const h = await start();
+    await h.addItem("ENG-1");
+    const item = (await getWorkItem(h.db, "ENG-1"))!;
+    await h.db.transaction(function* (q) {
+      expect(yield* personMergeRequiredSteps(q, { ...item, id: "missing" })).toBe(true);
+      yield* q.exec(
+        q.orm.insert(q.t.issueSplit).values({
+          id: "cycle",
+          itemId: item.id,
+          parentIssueId: item.linearIssueId!,
+          parentIdentifier: item.linearIdentifier!,
+          drafts: [],
+          status: "filed",
+          createdAt: h.clock.now(),
+        }),
+      );
+      yield* q.exec(
+        q.orm.insert(q.t.issueSplitPart).values({
+          issueId: item.linearIssueId!,
+          splitId: "cycle",
+          identifier: item.linearIdentifier!,
+          position: 0,
+        }),
+      );
+    });
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "review" });
+    expect(h.github.merged).toEqual([]);
   });
 
   test("a parent cycle does not squash", async () => {
