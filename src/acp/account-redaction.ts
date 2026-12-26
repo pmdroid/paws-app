@@ -1,6 +1,9 @@
+import type { RunAgentResult } from "./types";
+
 // Security: A sign-in may be removed or renewed by the time a turn reports an error.
 export class AccountRedaction {
   #values: string[] = [];
+  refresh?: () => void;
 
   remember(values: readonly string[]) {
     for (const value of values) {
@@ -24,13 +27,24 @@ export class AccountRedaction {
     return input;
   }
 
-  record<T>(input: T, typed = false): T {
+  turn(input: RunAgentResult): RunAgentResult {
+    const { role, stopReason, failureReason } = input;
+    return {
+      ...this.record(input, "schema"),
+      role,
+      stopReason,
+      ...(failureReason ? { failureReason } : {}),
+    };
+  }
+
+  record<T>(input: T, typed: boolean | "schema" = false): T {
+    this.refresh?.();
     if (!this.active) return input;
     return JSON.parse(
       JSON.stringify(input, (_, value: unknown) => {
         if (typeof value === "string") return this.text(value);
         if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-        if (typed && value === input) return value;
+        if (typed === "schema" || (typed && value === input)) return value;
         // Security: A tool may use an account value as a property name in its output.
         if (Object.keys(value).every((key) => this.text(key) === key)) return value;
         return Object.fromEntries(
@@ -41,6 +55,7 @@ export class AccountRedaction {
   }
 
   caught(error: unknown): unknown {
+    this.refresh?.();
     if (!this.active) return error;
     if (error instanceof SyntaxError) return "Invalid agent response";
     return this.text(error instanceof Error ? error.message : String(error));

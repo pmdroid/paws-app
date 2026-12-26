@@ -30,7 +30,9 @@ async function reviewOnRunner(input: {
   firstRound?: boolean;
   fallback?: true;
   oauthToken?: string;
+  apiKey?: string;
   requireToken?: boolean;
+  failWithToken?: boolean;
   withRuntime?: boolean;
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-review-"));
@@ -60,6 +62,13 @@ async function reviewOnRunner(input: {
   await git(["-C", source, "bundle", "create", repositoryBundle, "--all"]);
   chmodSync(repositoryBundle, 0o600);
   const accountHome = signInRunnerAccount(home, input.agent);
+  if (input.apiKey) {
+    mkdirSync(join(accountHome, ".paws"), { recursive: true });
+    writeFileSync(
+      join(accountHome, ".paws/api-key.json"),
+      JSON.stringify({ kind: "api_key", agent: input.agent, key: input.apiKey }),
+    );
+  }
   if (input.oauthToken !== undefined)
     writeFileSync(
       join(accountHome, ".claude/paws-oauth.json"),
@@ -103,6 +112,14 @@ esac
 `
         : "") +
       `}));\n` +
+      (input.failWithToken
+        ? `require("node:fs").unlinkSync(process.env.HOME + "/.claude/paws-oauth.json");
+        const token = "sk-ant-oat01-synthetic-replacement";
+        require("node:fs").writeFileSync(process.env.HOME + "/.claude/paws-oauth.json", JSON.stringify({ kind: "oauth_token",token }));
+        console.error("provider failure " + process.env.CLAUDE_CODE_OAUTH_TOKEN + "x".repeat(455) + token);
+        process.exit(1);
+        `
+        : "") +
       (input.requireToken
         ? `if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) {\n` +
           `  console.log(JSON.stringify({ type: "result", is_error: true, result: "Not logged in · Please run /login" }));\n` +
@@ -220,6 +237,7 @@ test("a Codex review finds pinned bun in login and non-login shells", async () =
 test("a Codex review command runs codex exec review of base..head in the run's checkout at head", async () => {
   const { result, ran, base, head, accountHome, worktree } = await reviewOnRunner({
     agent: "codex",
+    apiKey: "severity",
     fallback: true,
     events: [
       { type: "thread.started", thread_id: "thread-1" },
@@ -273,6 +291,7 @@ test("a Codex review command runs at the run profile's effort", async () => {
 test("a Claude review command runs /code-review at the profile's level with five findings", async () => {
   const { result, ran, base, head } = await reviewOnRunner({
     agent: "claude",
+    apiKey: "result",
     effort: "low",
     events: [
       { type: "system", subtype: "init", session_id: "session-1", model: "claude-review" },
@@ -391,4 +410,18 @@ test("a Claude review with a corrupt token file names the file and reports that 
   expect(ran).toBeUndefined();
   expect(result.run).toMatchObject({ stopReason: "error", authRequired: true });
   expect(result.run.errorMessage).toContain(".claude/paws-oauth.json is unreadable");
+  expect(result.run.errorMessage).toBe("The account's .claude/paws-oauth.json is unreadable");
 }, 20_000);
+
+test("a review failure scrubs the launch token before shortening stderr", async () => {
+  const { result } = await reviewOnRunner({
+    agent: "claude",
+    oauthToken: "sk-ant-oat01-synthetic-removed",
+    failWithToken: true,
+    events: [],
+  });
+  expect(result.run.stopReason).toBe("error");
+  expect(result.run.errorMessage).toContain("provider failure");
+  expect(result.run.errorMessage).toContain("[redacted]");
+  expect(JSON.stringify(result)).not.toContain("sk-ant-oat");
+});
