@@ -5,9 +5,10 @@ import {
   issueVmByIdSteps,
   noteRunnerSeenSteps,
   recordRunnerHostStatusSteps,
+  vmAllocationForUpdateSteps,
+  type Db,
 } from "../src/db";
 import {
-  createHetznerIssueVmRuntime,
   createIssueVmLifecycle,
   createIssueVmSweep,
   hetznerEndpoints,
@@ -17,6 +18,9 @@ import {
   recordIssueVmSteps,
   type HetznerSetupDeps,
 } from "../src/issue-vm";
+import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
+import { DEFAULT_ISSUE_VM } from "../src/issue-vm/resources";
+import { createHetznerVmPlugin } from "../src/plugins";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -222,145 +226,338 @@ test("an operator profile in PAWS_HETZNER_ISSUE_VM wins over the dashboard", asy
   }
 });
 
+type Config = NonNullable<ReturnType<typeof loadHetznerIssueVmConfig>>;
+type Plugin = ReturnType<typeof createHetznerVmPlugin>;
+type FirstBoot = Plugin["adapter"]["createFirstBoot"];
+
+function hetznerPlugin(config: Config, keyReadable = () => true, now = () => NOW) {
+  return createHetznerVmPlugin(
+    config,
+    {
+      readToken: () => null,
+      keyReadable,
+      firewallClaims: { read: async () => null, claim: async () => false },
+      fetch: () => Promise.reject(new Error("no provider request expected")),
+    },
+    { ...config, serverCa: null, now },
+  );
+}
+
+const unused = async () => {
+  throw new Error("unused");
+};
+
+const driverOptions = (
+  store: Db,
+  now = () => NOW,
+): Parameters<typeof createCloudIssueVmDrivers>[0] => ({
+  store,
+  exeDevVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["exeDevVmAdapter"],
+  boatVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["boatVmAdapter"],
+  readToken: () => null,
+  bootstrap: unused,
+  now,
+});
+
+function hetznerDriver(
+  db: Db,
+  plugin: Plugin,
+  settingsCurrent?: Awaited<ReturnType<typeof openHetznerUiSetup>>["settingsCurrent"],
+  now?: () => number,
+) {
+  return createCloudIssueVmDrivers({
+    ...driverOptions(db, now),
+    bundled: { plugin, settingsCurrent },
+  }).hetzner!;
+}
+
+async function queuedHetznerVm(db: Db, spec?: Parameters<typeof recordIssueVmSteps>[1]["spec"]) {
+  const { queue, workspace, userId } = await workspaceWithRunners(db);
+  await queue("PAS-1");
+  return db.transaction((q) =>
+    recordIssueVmSteps(q, {
+      workspaceId: workspace.id,
+      memberUserId: userId,
+      itemId: "PAS-1",
+      provider: "hetzner",
+      spec,
+      now: NOW,
+    }),
+  );
+}
+
+test("new Hetzner VMs need placement, a readable token and a current quote for the same profile", () => {
+  const config = loadHetznerIssueVmConfig({
+    PAWS_HETZNER_ISSUE_VM: JSON.stringify({ ...input, placement: true }),
+  })!;
+  const places = (change: Partial<Config> = {}, quote: Partial<Config["quote"]> = {}) =>
+    hetznerPlugin({ ...config, ...change, quote: { ...config.quote, ...quote } }).canPlace();
+  expect(places()).toBe(true);
+  expect(places({ placement: false })).toBe(false);
+  expect(places({}, { location: "ash" })).toBe(false);
+  expect(places({}, { serverType: "cpx41" })).toBe(false);
+  expect(places({}, { hourlyCeilingUsdMicros: 41_999 })).toBe(false);
+  expect(places({}, { expiresAt: NOW })).toBe(false);
+  expect(hetznerPlugin(config, () => false).canPlace()).toBe(false);
+  expect(hetznerPlugin(config).catalogue.sizes()).toMatchObject([
+    { cpu: 4, hourlyUsd: 0.042, stoppedHourlyUsd: 0.042 },
+  ]);
+});
+
+test("an installed package cannot take over Hetzner servers yet", () => {
+  const config = loadHetznerIssueVmConfig({ PAWS_HETZNER_ISSUE_VM: JSON.stringify(input) })!;
+  const drivers = createCloudIssueVmDrivers({
+    ...driverOptions({} as Db),
+    installed: { providers: [hetznerPlugin(config)], bootstrap: unused },
+  });
+  expect(drivers.hetzner).toBeUndefined();
+});
+
+// Every case drives the real sweep, driver and reservation. Only the provider's answers are scripted.
+async function createAttempt(options: {
+  preflight?: (stop: () => void, pause: () => void) => void;
+  settingsCurrent?: (stop: () => void) => boolean;
+  stopAfterRecord?: boolean;
+  spec?: Parameters<typeof recordIssueVmSteps>[1]["spec"];
+}) {
+  const { db, close } = await tempStore();
+  try {
+    const vmId = await queuedHetznerVm(db, options.spec);
+    const config = loadHetznerIssueVmConfig({
+      PAWS_HETZNER_ISSUE_VM: JSON.stringify({ ...input, placement: true }),
+    })!;
+    const open = () => db.run((q) => hasOpenHetznerAllocationSteps(q));
+    let placement = true;
+    let paidRequests = 0;
+    let gone = false;
+    let clock = NOW;
+    const now = () => clock;
+    const base = hetznerPlugin(config, () => placement);
+    const plugin: Plugin = {
+      ...base,
+      billing: {
+        ...base.billing,
+        listOwned: async () => (paidRequests > 0 ? ["42", "11", "12"] : null),
+        async deleteOwned(_name, ids) {
+          gone = true;
+          return [...ids];
+        },
+      },
+      adapter: {
+        ...base.adapter,
+        verifyInbound: async () => {},
+        status: async () => (paidRequests > 0 && !gone ? "stopped" : "missing"),
+        async createFirstBoot(name, _spec, _operation, claim) {
+          options.preflight?.(stop, () => (placement = false));
+          await claim.beforeAllocate!();
+          expect(await open()).toBe(true);
+          paidRequests++;
+          await claim.beforePowerOn({ name, id: "42" });
+          throw new Error("The server did not start.");
+        },
+      },
+    };
+    const stoppable: Db = Object.assign(Object.create(db) as Db, {
+      transaction: async (steps: Parameters<Db["transaction"]>[0]) => {
+        const result = await db.transaction(steps);
+        if (options.stopAfterRecord && (await open())) stop();
+        return result;
+      },
+    });
+    const sweep = createIssueVmSweep(db, {
+      drivers: {
+        hetzner: hetznerDriver(stoppable, plugin, function* (q) {
+          yield* hasOpenHetznerAllocationSteps(q);
+          return options.settingsCurrent?.(stop) ?? true;
+        }),
+      },
+      now: () => NOW,
+    });
+    const stop = () => void sweep.stop();
+    await sweep();
+    const recorded = await open();
+    const attempted = paidRequests;
+    const restarted = createIssueVmSweep(db, {
+      drivers: { hetzner: hetznerDriver(db, plugin, undefined, now) },
+      now,
+    });
+    placement = false;
+    for (let pass = 0; pass < 4; pass++) {
+      clock += 600_000;
+      await restarted();
+    }
+    const vm = await db.run((q) => issueVmByIdSteps(q, vmId));
+    return { recorded, paidRequests: attempted, state: vm?.state, open: await open(), vm };
+  } finally {
+    await close();
+  }
+}
+
+test("a Hetzner create stopped before its record is saved sends no paid request", async () => {
+  const nothing = { recorded: false, paidRequests: 0, state: "deleted", open: false };
+  const refused = () => {
+    throw new Error("The firewall has rules.");
+  };
+  expect(await createAttempt({ preflight: refused })).toMatchObject(nothing);
+  expect(await createAttempt({ preflight: (_stop, pause) => pause() })).toMatchObject(nothing);
+  expect(await createAttempt({ settingsCurrent: () => false })).toMatchObject(nothing);
+  expect(
+    await createAttempt({
+      settingsCurrent: (stop) => {
+        stop();
+        return true;
+      },
+    }),
+  ).toMatchObject(nothing);
+}, 20_000);
+
+test("a stop right after the record is saved still ends with a proven deletion and a closed bill", async () => {
+  expect(await createAttempt({ stopAfterRecord: true })).toMatchObject({
+    recorded: true,
+    paidRequests: 1,
+    state: "deleted",
+    open: false,
+  });
+});
+
+test("a request larger than the saved Hetzner server type is refused as too large", async () => {
+  const { vm, ...result } = await createAttempt({
+    spec: { ...DEFAULT_ISSUE_VM, vcpus: 64, memoryGb: 256 },
+  });
+  expect(result).toMatchObject({ recorded: false, paidRequests: 0, open: false });
+  expect(vm?.failure).toContain("larger than any available issue VM");
+});
+
 test("the default-off Hetzner runtime bills only after preflight and holds until exact server and IP deletion", async () => {
   const { db, close } = await tempStore();
   try {
-    const { queue, workspace, userId } = await workspaceWithRunners(db);
-    await queue("PAS-1");
-    const vmId = await db.transaction((q) =>
-      recordIssueVmSteps(q, {
-        workspaceId: workspace.id,
-        memberUserId: userId,
-        itemId: "PAS-1",
-        provider: "hetzner",
-        now: NOW,
-      }),
-    );
+    const vmId = await queuedHetznerVm(db);
     const runnerId = workspaceId(NOW + 1);
     const { deps } = setupDeps();
     await (await openHetznerUiSetup(db, {}, endpoints)).save(form, deps);
     const active = await openHetznerUiSetup(db, {}, endpoints);
     const allocation = () => db.run((q) => hasOpenHetznerAllocationSteps(q));
-    const identity = { serverId: "42", ipv4Id: "11", ipv6Id: "12" };
+    const ids = ["42", "11", "12"];
     let running = false;
     let disappeared = false;
     let allowed = false;
     const calls: string[] = [];
-    const plugin: Parameters<typeof createHetznerIssueVmRuntime>[2] = {
-      runnerBootstrap: {
-        kind: "first-boot",
-        plan: () => ({ image: "ubuntu-24.04", startPoweredOff: true }),
-        render: (request) => request.enrollment.token,
-      },
-      adapter: {
-        async createFirstBoot(name, spec, _operation, claim) {
-          calls.push("preflight");
-          await expect(allocation()).resolves.toBe(false);
-          await claim.beforeAllocate();
-          await expect(allocation()).resolves.toBe(true);
-          await claim.beforePowerOn({ name, id: identity.serverId });
-          calls.push("boot");
-          running = true;
-          await db.transaction(function* (q) {
-            yield* enrollRunnerSteps(q, {
-              tokenHash: workspaceTokenHash(spec.startupData),
-              runnerId,
-              name: `paws-vm-${vmId.toLowerCase()}`,
-              now: NOW,
-              certificate: {
-                fingerprint: "fixture",
-                serial: "1",
-                pem: "fixture",
-                notBefore: NOW,
-                notAfter: NOW + 300_000,
-              },
-            });
-            yield* noteRunnerSeenSteps(q, runnerId, NOW);
-            yield* recordRunnerHostStatusSteps(q, runnerId, { runnerVersion }, NOW);
-          });
-          return { name, id: identity.serverId };
+    const plugin = (config: Config, now = () => NOW): Plugin => {
+      const base = hetznerPlugin(config, () => allowed, now);
+      return {
+        ...base,
+        runnerBootstrap: {
+          kind: "first-boot",
+          runnerVersion,
+          plan: () => ({ image: "ubuntu-24.04", startPoweredOff: true }),
+          render: (request) => request.enrollment.token,
         },
-        async inventoryOwnedAllocation() {
-          return identity;
+        billing: {
+          ...base.billing,
+          listOwned: async () => ids,
+          async deleteOwned(_name, requested) {
+            expect(requested).toEqual(ids);
+            await expect(allocation()).resolves.toBe(true);
+            calls.push("confirm server and IP deletion");
+            running = false;
+            return ids;
+          },
         },
-        async deleteOwnedAllocation(_name, requested) {
-          expect(requested).toEqual(identity);
-          await expect(allocation()).resolves.toBe(true);
-          calls.push("confirm server and IP deletion");
-          running = false;
-          return identity;
+        adapter: {
+          ...base.adapter,
+          createFirstBoot,
+          verifyInbound: async () => void calls.push("verify firewall"),
+          async delete() {
+            throw new Error("raw cloud deletion bypass");
+          },
+          status: async () => (disappeared ? "missing" : running ? "running" : "stopped"),
         },
-        delete() {
-          throw new Error("raw cloud deletion bypass");
-        },
-        status() {
-          return Promise.resolve(disappeared ? "missing" : running ? "running" : "stopped");
-        },
-      },
+      };
     };
-    expect(() =>
-      createHetznerIssueVmRuntime(db, active.config!, { ...plugin, runnerBootstrap: null }),
-    ).toThrow("Missing trusted Hetzner first-boot configuration");
-    expect(calls).toEqual([]);
-    const stale = createHetznerIssueVmRuntime(
-      db,
-      active.config!,
-      plugin,
-      undefined,
-      () => active.config!.quote.expiresAt,
-      () => true,
-    );
-    expect(stale.placement()).toBe(false);
-    const runtime = createHetznerIssueVmRuntime(
-      db,
-      active.config!,
-      plugin,
-      undefined,
-      () => NOW,
-      () => allowed,
-    );
-    expect(runtime.placement()).toBe(false);
+    const createFirstBoot: FirstBoot = async (name, spec, _operation, claim) => {
+      calls.push("preflight");
+      await expect(allocation()).resolves.toBe(false);
+      await claim.beforeAllocate!();
+      await expect(allocation()).resolves.toBe(true);
+      await claim.beforePowerOn({ name, id: ids[0]! });
+      calls.push("boot");
+      running = true;
+      await db.transaction(function* (q) {
+        yield* enrollRunnerSteps(q, {
+          tokenHash: workspaceTokenHash(spec.startupData!),
+          runnerId,
+          name: `paws-vm-${vmId.toLowerCase()}`,
+          now: NOW,
+          certificate: {
+            fingerprint: "fixture",
+            serial: "1",
+            pem: "fixture",
+            notBefore: NOW,
+            notAfter: NOW + 300_000,
+          },
+        });
+        yield* noteRunnerSeenSteps(q, runnerId, NOW);
+        yield* recordRunnerHostStatusSteps(q, runnerId, { runnerVersion }, NOW);
+      });
+      return { name, id: ids[0]! };
+    };
+    expect(plugin(active.config!, () => active.config!.quote.expiresAt).canPlace()).toBe(false);
+    const current = plugin(active.config!);
+    expect(current.canPlace()).toBe(false);
     allowed = true;
-    expect(runtime.placement()).toBe(true);
+    expect(current.canPlace()).toBe(true);
     const sweep = createIssueVmSweep(db, {
-      drivers: { hetzner: runtime.driver },
+      drivers: { hetzner: hetznerDriver(db, current, active.settingsCurrent) },
       now: () => NOW,
-      canPlaceHetzner: runtime.placement,
+      canPlaceHetzner: current.canPlace,
     });
     const row = () => db.run((q) => issueVmByIdSteps(q, vmId));
     await sweep();
     expect((await row())?.state).toBe("awake");
-    expect(calls).toEqual(["preflight", "boot"]);
+    expect(calls).toEqual(["preflight", "verify firewall", "boot"]);
     await expect(allocation()).resolves.toBe(true);
+    // Invariant: Every Paws version reads and writes this form of the record. An open server from before an update is deleted through it.
+    expect(await db.run((q) => vmAllocationForUpdateSteps(q, vmId))).toMatchObject({
+      installationId: active.config!.installationId,
+      serverType: "cpx31",
+      location: "fsn1",
+      hourlyUsdMicros: 42_000,
+      serverId: "42",
+      primaryIpv4Id: "11",
+      primaryIpv6Id: "12",
+    });
     await expect(active.save({ location: "nbg1" }, deps)).rejects.toThrow("still open");
     await expect(active.save({ apiToken: "other-project" }, deps)).rejects.toThrow("still open");
     await active.save({ placement: false }, deps);
     const restarted = await openHetznerUiSetup(db, {}, endpoints);
-    const paused = createHetznerIssueVmRuntime(
-      db,
-      restarted.config!,
-      plugin,
-      undefined,
-      () => NOW,
-      () => allowed,
-    );
-    expect(paused.placement()).toBe(false);
+    const paused = plugin({ ...restarted.config!, serverType: "cpx41" });
+    const other = plugin({ ...restarted.config!, installationId: "another-account" });
+    expect(paused.canPlace()).toBe(false);
     disappeared = true;
     const lifecycle = createIssueVmLifecycle(db, {
-      drivers: { hetzner: paused.driver },
+      drivers: { hetzner: hetznerDriver(db, paused) },
       now: () => NOW,
     });
     await lifecycle.start(vmId);
     expect((await row())?.state).toBe("deleting");
+    const { generation } = (await row())!;
+    await expect(
+      hetznerDriver(db, other).delete(vmId, { generation, signal: AbortSignal.timeout(60_000) }),
+    ).rejects.toThrow("Restore the original VM provider installation");
     await expect(allocation()).resolves.toBe(true);
     await createIssueVmSweep(db, {
-      drivers: { hetzner: paused.driver },
+      drivers: { hetzner: hetznerDriver(db, paused) },
       now: () => NOW,
-      canPlaceHetzner: paused.placement,
+      canPlaceHetzner: paused.canPlace,
     })();
     expect((await row())?.state).toBe("deleted");
     await expect(allocation()).resolves.toBe(false);
-    expect(calls).toEqual(["preflight", "boot", "confirm server and IP deletion"]);
+    expect(calls).toEqual([
+      "preflight",
+      "verify firewall",
+      "boot",
+      "confirm server and IP deletion",
+    ]);
   } finally {
     await close();
   }
