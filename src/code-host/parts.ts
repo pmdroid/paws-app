@@ -20,7 +20,7 @@ export type CodeHostPart = keyof typeof CODE_HOST_PARTS;
 export type NotAvailable = Readonly<{ state: "not_available"; part: CodeHostPart }>;
 
 export function hostPart<P extends CodeHostPart>(
-  host: CodeHost,
+  host: Pick<CodeHost, P>,
   part: P,
 ): NonNullable<CodeHost[P]> | NotAvailable {
   return (host[part] as NonNullable<CodeHost[P]> | undefined) ?? { state: "not_available", part };

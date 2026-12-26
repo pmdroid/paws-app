@@ -26,6 +26,7 @@ async function publish(flag: boolean) {
   const github = createFakeGitHub();
   const artifacts = createFakePullRequestArtifacts();
   const patches: { body: string }[] = [];
+  const opened: string[] = [];
   const journal: string[] = [];
   const { db, close } = await tempStore();
   if (flag)
@@ -57,10 +58,10 @@ async function publish(flag: boolean) {
         async request(request) {
           const answered = artifacts.respond(request);
           if (answered) return answered;
-          if (request.method === "PATCH" && /\/pulls\/\d+$/.test(request.path)) {
+          if (request.method === "PATCH" && /\/pulls\/\d+$/.test(request.path))
             patches.push(request.body as { body: string });
-            return { status: 200, body: { number: 1 } };
-          }
+          if (request.method === "POST" && request.path.endsWith("/pulls"))
+            opened.push((request.body as { body: string }).body);
           return base.request(request);
         },
       },
@@ -88,7 +89,7 @@ async function publish(flag: boolean) {
       if ((await tickWithRestartsPg(jobs, orchestrator, db)) === null) break;
     const item = (await listWorkItems(db)).find((each) => each.linearIdentifier === "ENG-2")!;
     return {
-      opened: github.opened.map((pull) => pull.body),
+      opened,
       artifacts,
       patches,
       journal: journal.filter((line) => line.includes("orchestrator.pullRequestArtifact")),

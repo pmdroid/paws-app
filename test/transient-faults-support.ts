@@ -518,23 +518,12 @@ export function refusingGitHub(bare: string, refusal: string, pulls: { posts: nu
         const [method, route] = [req.method, req.path.split("?")[0]!];
         if (method === "POST" && route.endsWith("/pulls")) {
           pulls.posts += 1;
-          if (/already exists/.test(refusal) && github.opened.length === 0)
-            await github.open({
-              repository: "pmdroid/paws-demo",
-              title: "",
-              head: "",
-              base: "main",
-              body: "",
-            });
+          if (/already exists/.test(refusal) && github.opened.length === 0) {
+            const { head, base } = req.body as { head: string; base: string };
+            await github.open({ repository: "pmdroid/paws-demo", title: "", head, base, body: "" });
+          }
           return { status: 422, body: { errors: [{ message: refusal }] } };
         }
-        if (method === "GET" && route.endsWith("/pulls"))
-          return { status: 200, body: github.opened.map((_, index) => ({ number: index + 1 })) };
-        if (method === "PATCH" && /\/pulls\/1$/.test(route))
-          return {
-            status: 200,
-            body: { number: 1, html_url: "https://github.com/pmdroid/paws-demo/pull/1" },
-          };
         return client.request(req);
       },
     },
