@@ -154,9 +154,10 @@ export async function realProbeFacts(
 }
 
 export function vmProviderKeyFacts(home: string): Pick<ProbeFacts, "vmKeys"> {
-  const defaultProvider = vmProviders().find((p) => "member" in p && p.member);
+  const providers = vmProviders();
+  const defaultProvider = providers.find((p) => "member" in p && p.member);
   return {
-    vmKeys: vmProviders().flatMap((provider) => {
+    vmKeys: providers.flatMap((provider) => {
       const { id, label } = provider;
       const status = vmProviderTokenStatus(home, id);
       return provider === defaultProvider || status !== "absent" ? [{ id, label, status }] : [];
