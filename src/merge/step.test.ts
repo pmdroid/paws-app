@@ -141,6 +141,10 @@ describe("mergeable(S)", () => {
       ok: false,
       block: "protection",
     });
+    expect(mergeable(facts({ protection: "unreadable" }))).toEqual({
+      ok: false,
+      block: "review_unreadable",
+    });
   });
 
   test("under overlap, a head behind main that main's commits do not touch is not behind", () => {
@@ -301,6 +305,26 @@ describe("merge lane turn", () => {
         reason: "ci",
         message: "The pull request head changed before the merge. Reading it again.",
         reread: true,
+        base: MAIN,
+        head: S,
+      },
+      leaveQueue: false,
+    });
+  });
+
+  test("an unreadable review releases the lane: no squash, and the item keeps its place", async () => {
+    const lane = fakeLane(
+      { protection: "unreadable" },
+      { read: pull({}, { review: "unreadable" }) },
+    );
+    const turn = await lane.turn;
+    expect(lane.calls).toEqual(["read"]);
+    expect(stepFor(turn)).toEqual({
+      step: {
+        kind: "wait",
+        reason: "review",
+        queued: true,
+        message: "Could not read the pull request's reviews.",
         base: MAIN,
         head: S,
       },

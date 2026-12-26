@@ -1,11 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { createFakeMergeQueue, fakeMergeReadiness, fakeRequiredChecks } from "./fake";
+import {
+  createFakeMergeQueue,
+  fakeMergeReadiness,
+  fakeRequiredChecks,
+  type FakeCheckContext,
+} from "./fake";
 import { classifyRemoval, githubQueueLine, githubQueueMerge, hasMergeQueue } from "./merge-queue";
 import type { GitHubClient } from "./types";
 
 const HEAD = "a".repeat(40);
 
-function harness(options: { branches?: string[]; failing?: boolean; pending?: boolean } = {}) {
+function harness(
+  options: {
+    branches?: string[];
+    failing?: boolean;
+    pending?: boolean;
+    checks?: FakeCheckContext[];
+  } = {},
+) {
   const queue = createFakeMergeQueue({
     ...(options.branches ? { branches: options.branches } : {}),
     headOf: () => HEAD,
@@ -25,6 +37,8 @@ function harness(options: { branches?: string[]; failing?: boolean; pending?: bo
           body.data.repository.object.statusCheckRollup.contexts.nodes = [
             { name: "test", conclusion: null, detailsUrl: null },
           ];
+        if (options.checks)
+          body.data.repository.object.statusCheckRollup.contexts.nodes = options.checks;
         return { status: 200, body };
       }
       return fakeRequiredChecks(request) ?? { status: 404, body: {} };
@@ -90,6 +104,15 @@ describe("GitHub merge queue", () => {
     const { queue, pass } = harness({ pending: true });
     expect((await pass(false)).outcome).toBe("checks_pending");
     expect(queue.enqueued).toEqual([]);
+  });
+
+  test("a check Paws can't read keeps the pull request out of the queue", async () => {
+    const passed = { name: "test", conclusion: "SUCCESS", detailsUrl: null };
+    for (const unread of [null, { conclusion: "FAILURE", detailsUrl: null }]) {
+      const { queue, pass } = harness({ checks: [passed, unread] });
+      expect((await pass(false)).outcome).toBe("unreadable");
+      expect(queue.enqueued).toEqual([]);
+    }
   });
 
   test("a failing check of its own is reported before queueing", async () => {
