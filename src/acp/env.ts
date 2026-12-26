@@ -1,6 +1,6 @@
-import { readFileSync, existsSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { journal, journalCaught } from "../journal";
-import { join } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
 export const ALLOWED_AGENT_ENV: readonly string[] = [
   "HOME",
   "PATH",
@@ -147,40 +147,104 @@ const API_KEY_ENV: Readonly<Record<string, string>> = {
   opencode: "OPENROUTER_API_KEY",
 };
 
-function readCredential(path: string): Record<string, unknown> | null {
-  if (!existsSync(path)) return null;
+const setup = ".claude/paws-oauth.json";
+const keyFile = ".paws/api-key.json";
+const directoryFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY;
+
+function unreadable(path: typeof setup | typeof keyFile) {
+  return new Error(`The account's ${path} is unreadable`);
+}
+
+// Security: Pin each ancestor until the next directory is open, including the account binding.
+function openHome(home: string): number | null {
+  const invalid = new Error("Invalid account home");
+  if (!isAbsolute(home)) throw invalid;
+  let directory = openSync("/", directoryFlags);
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
-  } catch {
-    journal(`agent account credential ${path} is not valid JSON`);
-    return null;
+    for (const part of home.split(sep).filter(Boolean)) {
+      if (part === "..") throw invalid;
+      const next = openSync(`/proc/self/fd/${directory}/${part}`, directoryFlags);
+      closeSync(directory);
+      directory = next;
+    }
+    return directory;
+  } catch (error) {
+    closeSync(directory);
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw invalid;
+  }
+}
+
+function readCredential(
+  home: number,
+  path: typeof setup | typeof keyFile,
+): Record<string, unknown> | null {
+  const [folder, name] = path.split("/");
+  let parent: number | undefined;
+  let file: number | undefined;
+  try {
+    parent = openSync(`/proc/self/fd/${home}/${folder}`, directoryFlags);
+    file = openSync(
+      `/proc/self/fd/${parent}/${name}`,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    const info = fstatSync(file);
+    if (!info.isFile() || info.nlink !== 1 || info.size > 196_608) throw unreadable(path);
+    const data = Buffer.alloc(info.size + 1);
+    let size = 0;
+    while (size < data.length) {
+      const n = readSync(file, data, size, data.length - size, null);
+      if (!n) break;
+      size += n;
+    }
+    const after = fstatSync(file);
+    if (size !== info.size || after.ctimeMs !== info.ctimeMs || after.nlink !== 1)
+      throw unreadable(path);
+    const parsed: unknown = JSON.parse(data.toString("utf8", 0, size));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw unreadable(path);
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    // Security: JSON parser messages can contain the credential itself.
+    throw unreadable(path);
+  } finally {
+    if (file !== undefined) closeSync(file);
+    if (parent !== undefined) closeSync(parent);
   }
 }
 
 export function accountAgentEnv(agent: string, home: string): Record<string, string> {
-  if (agent === "claude") {
-    const oauthPath = join(home, ".claude/paws-oauth.json");
-    const oauth = existsSync(oauthPath)
-      ? (JSON.parse(readFileSync(oauthPath, "utf8")) as { kind?: unknown; token?: unknown } | null)
-      : null;
-    if (
-      oauth?.kind === "oauth_token" &&
-      typeof oauth.token === "string" &&
-      /^sk-ant-oat01-[A-Za-z0-9_-]+$/.test(oauth.token)
-    )
-      return { CLAUDE_CODE_OAUTH_TOKEN: oauth.token };
-  }
   const variable = Object.hasOwn(API_KEY_ENV, agent) ? API_KEY_ENV[agent] : undefined;
   if (!variable) return {};
-  const path = join(home, ".paws/api-key.json");
-  const credential = readCredential(path);
-  if (credential?.kind !== "api_key" || credential.agent !== agent) return {};
-  if (typeof credential.key !== "string" || !/^\S{1,512}$/.test(credential.key)) {
-    journal(`agent account API key in ${path} is malformed; no key set`);
-    return {};
+  const directory = openHome(home);
+  if (directory === null) return {};
+  try {
+    if (agent === "claude") {
+      const oauth = readCredential(directory, setup);
+      if (oauth) {
+        if (
+          oauth.kind !== "oauth_token" ||
+          typeof oauth.token !== "string" ||
+          !/^sk-ant-oat01-[A-Za-z0-9_-]+$/.test(oauth.token)
+        )
+          throw unreadable(setup);
+        return { CLAUDE_CODE_OAUTH_TOKEN: oauth.token };
+      }
+    }
+    const credential = readCredential(directory, keyFile);
+    if (credential?.kind !== "api_key" || credential.agent !== agent) return {};
+    if (
+      typeof credential.key !== "string" ||
+      credential.key.includes("\0") ||
+      !/^\S{1,512}$/.test(credential.key)
+    ) {
+      journal(`agent account API key in ${join(home, keyFile)} is malformed; no key set`);
+      return {};
+    }
+    return { [variable]: credential.key };
+  } finally {
+    closeSync(directory);
   }
-  return { [variable]: credential.key };
 }
 
 export function openCodeModelEnv(agent: string, model: string | null): Record<string, string> {
