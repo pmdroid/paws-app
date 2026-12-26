@@ -1443,7 +1443,7 @@ test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async
     await plugin.adapter.create(name, {}, "lost-reply");
     const cleanup = { state: "deleting", operation: null, deadlineAt: null };
     await db.run((q) => q.exec(q.orm.update(q.t.issueVm).set(cleanup)));
-    expect((await vms(db))[0]?.providerVmId).toBeNull();
+    expect((await vms(db))[0]).toMatchObject({ providerVmId: null });
   } else {
     await createIssueVmSweep(db, { drivers: drivers() })();
     expect((await vms(db))[0]?.state).toBe("awake");
