@@ -166,7 +166,13 @@ async function verified(
         ? {
             issueVm(q, itemId, now) {
               vm.requests++;
-              return issueVmPlacementSteps(q, { ...owner, itemId, providers: vm.providers, now });
+              return issueVmPlacementSteps(q, {
+                ...owner,
+                itemId,
+                repository: { kind: "none" },
+                providers: vm.providers,
+                now,
+              });
             },
           }
         : {}),

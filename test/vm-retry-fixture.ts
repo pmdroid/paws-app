@@ -77,8 +77,11 @@ export async function vmRetry(db: Db, legacy = false) {
         providers: ["boat"],
         now: now + 2,
         repository: {
-          name: REPOSITORY,
-          read: () => ({ resources: { cpus: 2, memory_gb }, packages: [] }),
+          kind: "repository",
+          source: {
+            name: REPOSITORY,
+            read: () => ({ resources: { cpus: 2, memory_gb }, packages: [] }),
+          },
         },
       }),
     );
