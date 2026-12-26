@@ -19,6 +19,7 @@ import { eq } from "drizzle-orm";
 import { alertKind, readAlerts } from "../src/alerts";
 import {
   insertPluginPackageSteps,
+  clearSyncCursorSteps,
   postgresDb,
   getWorkItemSteps,
   holdIssueVmProviderSteps,
@@ -44,6 +45,7 @@ import {
   handleIssueVmGrantRequest,
   enabledIssueVmProviders,
   createIssueVmDrivers,
+  createVmSnapshots,
   createIssueVmLifecycle,
   createIssueVmSweep,
   issueVmPlacementSteps,
@@ -1470,4 +1472,265 @@ test("first boot receives only options from the workspace that claimed the VM", 
   expect(configurations).toEqual([
     { zoneSettings: { zone: "zone-3" }, startupData: "fixture startup data" },
   ]);
+});
+
+async function snapshotProvider() {
+  const db = await world();
+  await member(db);
+  const { plugin, driver } = fakeVmProvider();
+  let now = Date.now();
+  const clock = { now: () => now, sleep: async (ms: number) => void (now += ms) };
+  const versions = { runnerVersion: "1.2.3" };
+  const bootstrap = createFakeBootstrap({ installKey: "abcdef123456" });
+  const load = async () => ({ ...bootstrap, ...versions });
+  const images = new Map<string, number>();
+  const sources: string[] = [];
+  const creates: { name: string; snapshot?: string; ttlSeconds?: number }[] = [];
+  const refused = new Error("account plan does not allow images");
+  const provider: VmProviderPlugin = {
+    ...plugin,
+    definition: {
+      ...plugin.definition,
+      configSchema: { type: "object", properties: { snapshot: { type: "string" } } },
+    },
+    catalogue: boatCatalogue,
+    capabilities: { ...plugin.capabilities, snapshot: true },
+    adapter: {
+      ...plugin.adapter,
+      async verifyInbound() {},
+      async create(name, spec, key) {
+        creates.push({ name, snapshot: spec.snapshot, ttlSeconds: spec.ttlSeconds });
+        return plugin.adapter.create(name, spec, key);
+      },
+    },
+    runnerBootstrap: {
+      kind: "remote-exec",
+      async install(context) {
+        await context.assertCurrent();
+        let status = await context.begin();
+        while (status === "started" || status === "running") {
+          await context.assertCurrent();
+          status = await context.inspect();
+        }
+        if (status !== "succeeded") throw new Error("Installation failed");
+      },
+    },
+    snapshots: {
+      async saveSnapshot(vm, snapshot) {
+        sources.push(vm);
+        images.set(snapshot, now++);
+      },
+      snapshotState: async (snapshot) => (images.has(snapshot) ? "ready" : "missing"),
+      listSnapshots: async () => [...images].map(([name, createdAt]) => ({ name, createdAt })),
+      deleteSnapshot: async (snapshot) => void images.delete(snapshot),
+      isPlanRefusal: (error) => error === refused,
+    },
+  };
+  const id = await db.transaction((q) =>
+    recordIssueVmSteps(q, {
+      workspaceId: "ws",
+      memberUserId: "owner",
+      itemId: "PAS-1",
+      provider: "fake",
+      registry: { resolveInstalled: () => provider },
+      now,
+    }),
+  );
+  const options = {
+    store: db,
+    plugin: provider,
+    bootstrap: load,
+    readToken: () => "fake",
+    enabled: () => true,
+    controlPlaneUrl: "https://one.example",
+    clock,
+  };
+  const job = createVmSnapshots(options)!;
+  const run = () => job.run(new AbortController().signal);
+  const create = async (awake = true) => {
+    const drivers = createIssueVmDrivers(db, undefined, {
+      ...cloud(),
+      clock,
+      installed: { providers: [provider], bootstrap: load },
+      preparedSnapshots: (name) => (name === "fake" ? job.prepared : undefined),
+    });
+    await createIssueVmLifecycle(db, { drivers: { fake: drivers.fake! } }).sweep();
+    if (awake) expect((await vms(db))[0]?.state).toBe("awake");
+  };
+  return {
+    db,
+    id,
+    job,
+    run,
+    create,
+    images,
+    sources,
+    creates,
+    provider,
+    driver,
+    versions,
+    bootstrap,
+    options,
+    refused,
+    advance: (ms: number) => void (now += ms),
+  };
+}
+
+test("an installed provider seals, restores, checks and prunes only its own images", async () => {
+  const w = await snapshotProvider();
+  w.images.set("paws-runner-deadbeef-other", 1);
+  const snapshots: string[] = [];
+  for (const version of ["1.2.3", "1.2.4", "1.2.5"]) {
+    w.versions.runnerVersion = version;
+    await w.run();
+    snapshots.push((await w.job.prepared.find())!);
+  }
+  expect(snapshots[0]).toMatch(/^paws-runner-[a-f0-9]{8}-1-2-3-abcdef12$/);
+  expect([...w.images.keys()]).toEqual(["paws-runner-deadbeef-other", ...snapshots.slice(1)]);
+  expect(w.driver.vms.size).toBe(0);
+  expect(w.sources).toHaveLength(3);
+  expect(w.creates[0]).toMatchObject({ name: w.sources[0], ttlSeconds: 3600 });
+  expect(w.creates[1]).toMatchObject({ snapshot: snapshots[0], ttlSeconds: 3600 });
+  expect(w.bootstrap.calls.map((call) => call.step)).toEqual(
+    Array(3)
+      .fill(["startInstall", "installStatus", "installStatus", "sealImage", "checkImage"])
+      .flat(),
+  );
+  await w.create();
+  expect(w.creates.at(-1)).toMatchObject({ name: issueVmName(w.id), snapshot: snapshots[2] });
+  const steps = w.bootstrap.calls
+    .filter((call) => call.vm === issueVmName(w.id))
+    .map((call) => call.step);
+  expect(steps[0]).toBe("checkImage");
+  expect(steps).toContain("enroll");
+});
+
+test("an installed provider honors the workspace snapshot and skips further builds", async () => {
+  const w = await snapshotProvider();
+  await w.run();
+  await spendSettings(w.db, { snapshots: { fake: "admin-image" } });
+  await w.create();
+  expect(w.creates.at(-1)?.snapshot).toBe("admin-image");
+  w.versions.runnerVersion = "1.2.4";
+  await w.run();
+  expect(w.sources).toHaveLength(1);
+});
+
+test("a plugin's own refusal classifier selects the seven-day hold", async () => {
+  const w = await snapshotProvider();
+  const api = w.provider.snapshots!;
+  const save = api.saveSnapshot;
+  api.saveSnapshot = async () => {
+    throw w.refused;
+  };
+  await w.run();
+  expect(w.driver.vms.size).toBe(0);
+  api.saveSnapshot = save;
+  w.advance(7 * 24 * 3600_000 - 1);
+  await w.run();
+  expect(w.creates).toHaveLength(1);
+  w.advance(1);
+  await w.run();
+  expect(await w.job.prepared.find()).not.toBeNull();
+});
+
+test("a plugin without the capability is never asked for snapshot operations", async () => {
+  const w = await snapshotProvider();
+  const plugin = {
+    ...w.provider,
+    capabilities: { ...w.provider.capabilities, snapshot: false },
+    get snapshots(): never {
+      throw new Error("unexpected snapshot access");
+    },
+  };
+  expect(
+    createVmSnapshots({
+      ...w.options,
+      plugin: { ...w.provider, catalogue: { ...w.provider.catalogue, billedWhile: "exists" } },
+    }),
+  ).toBeNull();
+  expect(createVmSnapshots({ ...w.options, plugin })).toBeNull();
+  expect(w.driver.calls).toEqual([]);
+});
+
+test("a missing prepared image on a package provider retries from the base VM", async () => {
+  const w = await snapshotProvider();
+  await w.run();
+  const missing = await w.job.prepared.find();
+  expect(missing).not.toBeNull();
+  w.images.clear();
+  const create = w.provider.adapter.create;
+  w.provider.adapter.create = async (name, spec, key, report) => {
+    if (spec.snapshot === missing) throw Object.assign(new Error("missing"), { status: 404 });
+    return create(name, spec, key, report);
+  };
+  await w.create();
+  expect(await w.job.prepared.find()).toBeNull();
+  expect(w.creates.at(-1)?.snapshot).toBeUndefined();
+});
+
+test("the builder keeps the startup snapshot preference until restart", async () => {
+  const w = await snapshotProvider();
+  const settings = {
+    scope: "workspace",
+    restartRequired: true,
+    fields: [{ id: "prepareSnapshot", type: "boolean", label: "Prepare" }],
+  } as const;
+  const definition = { ...w.provider.definition, vm: { ...w.provider.definition.vm!, settings } };
+  const plugin = { ...w.provider, definition };
+  const startupVmOptions = { "workspace:ws": { fake: { prepareSnapshot: false } } };
+  const job = createVmSnapshots({ ...w.options, plugin, startupVmOptions })!;
+  await job.run(new AbortController().signal);
+  expect(w.creates).toEqual([]);
+});
+
+test.each(["source", "trial"])(
+  "a new worker finishes cleanup after a stop during %s deletion",
+  async (phase) => {
+    const w = await snapshotProvider();
+    const stop = new AbortController();
+    const adapter = w.provider.adapter;
+    const remove = adapter.delete;
+    adapter.delete = async (name) => {
+      if (name.endsWith("-check") === (phase === "trial")) {
+        stop.abort();
+        throw new Error("worker stopped during cleanup");
+      }
+      return remove(name);
+    };
+    await w.job.run(stop.signal);
+    const [snapshot] = w.images.keys();
+    const [pending] = w.driver.vms.keys();
+    // Why: A process that dies during cleanup never commits the graceful shutdown hold.
+    await w.db.run((q) => clearSyncCursorSteps(q, `fake-snapshot-hold:${snapshot}`));
+    const worker = createVmSnapshots(w.options)!;
+    const recovered: (string | null)[] = [];
+    adapter.delete = async (name) => {
+      if (name === pending) recovered.push(worker.vmId(name));
+      return remove(name);
+    };
+    await worker.run(new AbortController().signal);
+    expect(recovered).toEqual([pending!]);
+    expect(w.driver.vms.size).toBe(0);
+    expect(await worker.prepared.find()).toBe(snapshot!);
+    expect(w.creates).toHaveLength(2);
+    expect(w.bootstrap.calls.filter((call) => call.step === "checkImage")).toHaveLength(1);
+  },
+);
+
+test("a missing image probe cannot allocate a base VM after the deadline", async () => {
+  const w = await snapshotProvider();
+  await w.run();
+  let requests = 0;
+  w.provider.adapter.create = async () => {
+    requests++;
+    throw Object.assign(new Error("gone"), { status: 404 });
+  };
+  w.provider.snapshots!.snapshotState = async () => {
+    w.advance(24 * 3600_000);
+    return "missing";
+  };
+  await w.create(false);
+  expect(requests).toBe(1);
+  expect(await w.job.prepared.find()).toBeNull();
 });
