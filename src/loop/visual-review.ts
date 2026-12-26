@@ -24,7 +24,7 @@ import {
   listVisualReviewsSteps,
   saveCheckpointSteps,
   saveVisualReviewMarksSteps,
-  workspaceReachesItemSteps,
+  pawsWorkInWorkspaceSteps,
   type Db,
   type Q,
   type Steps,
@@ -383,13 +383,7 @@ export function* visualReviewBindingValidSteps(
     evidenceIds.some((id) => !bound.includes(id))
   )
     return false;
-  if (
-    pawsOnlySession(item) &&
-    !(yield* workspaceReachesItemSteps(q, item, {
-      workspaceId: binding.workspaceId,
-      sessionIds: [],
-    }))
-  )
+  if (pawsOnlySession(item) && !(yield* pawsWorkInWorkspaceSteps(q, item.id, binding.workspaceId)))
     return false;
   for (const mark of input.marks ?? []) {
     if (mark.questionId !== input.questionId || !bound.includes(mark.evidenceId)) return false;
