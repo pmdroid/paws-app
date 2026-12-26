@@ -65,7 +65,7 @@ export function createGitHubRepositoryAccess(options: {
   };
 }
 
-function failedAnswer(
+export function failedAnswer(
   error: unknown,
   now: number,
 ): Exclude<HostAnswer<never>, { state: "ready" }> | null {

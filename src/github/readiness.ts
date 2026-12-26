@@ -80,13 +80,16 @@ const responseSchema = z.object({
           .object({
             nodes: z.array(
               z.object({
+                id: z.string().optional(),
                 isResolved: z.boolean(),
                 comments: z
                   .object({
                     totalCount: z.number(),
                     nodes: z.array(
                       z.object({
-                        author: z.object({ login: z.string() }).nullable(),
+                        author: z
+                          .object({ login: z.string(), type: z.string().optional() })
+                          .nullable(),
                         body: z.string(),
                         url: z.string().optional(),
                       }),
@@ -102,6 +105,14 @@ const responseSchema = z.object({
     }),
   }),
 });
+
+const contextsFragment = `fragment Contexts on StatusCheckRollupContextConnection {
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt databaseId summary checkSuite { app { slug } workflowRun { event url file { path } } } }
+    ... on StatusContext { context state targetUrl createdAt description }
+  }
+}`;
 
 const query = `query MergeReadiness($owner: String!, $repo: String!, $number: Int!, $head: GitObjectID!, $checksCursor: String, $baseChecksCursor: String, $threadsCursor: String, $readChecks: Boolean!, $readBaseChecks: Boolean!, $readThreads: Boolean!) {
   repository(owner: $owner, name: $repo) {
@@ -131,20 +142,36 @@ const query = `query MergeReadiness($owner: String!, $repo: String!, $number: In
         }
       }
       reviewThreads(first: 100, after: $threadsCursor) @include(if: $readThreads) {
-        nodes { isResolved comments(first: 100) { totalCount nodes { author { login } body url } } }
+        nodes { id isResolved comments(first: 100) { totalCount nodes { author { login type: __typename } body url } } }
         pageInfo { hasNextPage endCursor }
       }
     }
   }
 }
 
-fragment Contexts on StatusCheckRollupContextConnection {
-  pageInfo { hasNextPage endCursor }
-  nodes {
-    ... on CheckRun { name status conclusion detailsUrl startedAt completedAt databaseId summary checkSuite { app { slug } workflowRun { event url file { path } } } }
-    ... on StatusContext { context state targetUrl createdAt description }
+${contextsFragment}`;
+
+const commitChecksQuery = `query CommitChecks($owner: String!, $repo: String!, $commit: GitObjectID!, $cursor: String) {
+  repository(owner: $owner, name: $repo) {
+    object(oid: $commit) {
+      ... on Commit { oid statusCheckRollup { contexts(first: 100, after: $cursor) { ...Contexts } } }
+    }
   }
-}`;
+}
+
+${contextsFragment}`;
+
+const commitChecksSchema = z.object({
+  errors: z.array(z.unknown()).optional(),
+  data: z.object({
+    repository: z.object({
+      object: z.object({
+        oid: z.string(),
+        statusCheckRollup: z.object({ contexts: contextsSchema }).nullable(),
+      }),
+    }),
+  }),
+});
 
 export type FailedCheck = {
   name: string;
@@ -186,8 +213,9 @@ export type PassedCheck = { name: string; conclusion: string; url: string | null
 const FAILED = new Set(["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE"]);
 const GREEN = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 
-type Check = {
+export type GitHubCheck = {
   name: string;
+  app: string | null;
   result: string | null;
   status: string | null;
   url: string | null;
@@ -287,125 +315,147 @@ export function readMergeReadiness(input: ReadinessInput): Promise<Readiness> {
   return githubCaller("checks", () => readReadiness(input));
 }
 
+type PullThread = NonNullable<
+  z.infer<typeof responseSchema>["data"]["repository"]["pullRequest"]["reviewThreads"]
+>["nodes"][number];
+
+type PullPages = {
+  allChecks: GitHubCheck[];
+  baseChecks: GitHubCheck[];
+  baseBranch: string;
+  baseSha: string | undefined;
+  pullCreatedAt: number;
+  threads: PullThread[];
+};
+
+async function readPullPages(
+  input: Pick<ReadinessInput, "client" | "owner" | "repo" | "prNumber" | "head">,
+  token: string,
+): Promise<PullPages | { stopped: Readiness }> {
+  const allChecks: GitHubCheck[] = [];
+  const baseChecks: GitHubCheck[] = [];
+  let baseBranch = "";
+  let baseSha: string | undefined;
+  let pullCreatedAt = Number.NaN;
+  const threads: PullThread[] = [];
+  const cursors = {
+    checks: null as string | null,
+    base: null as string | null,
+    threads: null as string | null,
+  };
+  const more = { checks: true, base: true, threads: true };
+  const seen = new Set<string>();
+  const advance = (key: keyof typeof more, info: PageInfo): boolean => {
+    more[key] = info.hasNextPage;
+    if (!info.hasNextPage) return true;
+    if (!info.endCursor || seen.has(`${key}:${info.endCursor}`)) return false;
+    seen.add(`${key}:${info.endCursor}`);
+    cursors[key] = info.endCursor;
+    return true;
+  };
+  while (more.checks || more.base || more.threads) {
+    const response = await input.client.request({
+      method: "POST",
+      path: "/graphql",
+      token,
+      body: {
+        query,
+        variables: {
+          owner: input.owner,
+          repo: input.repo,
+          number: input.prNumber,
+          head: input.head,
+          checksCursor: cursors.checks,
+          baseChecksCursor: cursors.base,
+          threadsCursor: cursors.threads,
+          readChecks: more.checks,
+          readBaseChecks: more.base,
+          readThreads: more.threads,
+        },
+      },
+    });
+    if (response.status >= 500) throw new GitHubHttpError(response);
+    const parsed = responseSchema.safeParse(response.body);
+    const errors = parsed.success
+      ? parsed.data.errors?.filter((error) => !appHiddenByAllowList(error))
+      : [];
+    if (response.status === 200 && !parsed.success) {
+      const path = parsed.error.issues[0]?.path.map(String).join(".") || "<root>";
+      const body = response.body;
+      const keys =
+        body !== null && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
+      console.error(
+        `GitHub readiness read failed: status 200, unexpected response shape at ${JSON.stringify(path)}, top-level keys ${JSON.stringify(keys)}`,
+      );
+      return { stopped: unreadable() };
+    }
+    if (response.status !== 200 || !parsed.success || errors?.length) {
+      console.error(
+        `GitHub readiness read failed: status ${response.status}${
+          parsed.success && errors?.length
+            ? `, ${JSON.stringify(errors).slice(0, 500)}`
+            : parsed.success
+              ? ""
+              : ", unexpected response shape"
+        }`,
+      );
+      return { stopped: unreadable() };
+    }
+    const { object: commit, pullRequest: pull } = parsed.data.data.repository;
+    if (commit.oid !== input.head || pull.headRefOid !== input.head) {
+      return {
+        stopped: { outcome: "sha_moved", message: "pull request head changed before merge" },
+      };
+    }
+    if (pull.state !== "OPEN") {
+      return { stopped: { outcome: "blocked", message: "pull request is no longer open" } };
+    }
+    if (pull.baseRef === null) {
+      return {
+        stopped: { outcome: "blocked", message: "pull request base branch no longer exists" },
+      };
+    }
+    baseBranch = pull.baseRefName;
+    baseSha = pull.baseRef.target.oid;
+    pullCreatedAt = Date.parse(pull.createdAt ?? "");
+    const rollups = {
+      checks: commit.statusCheckRollup,
+      base: pull.baseRef.target.statusCheckRollup ?? null,
+    };
+    for (const key of ["checks", "base"] as const) {
+      if (!more[key]) continue;
+      const rollup = rollups[key];
+      if (rollup === null) {
+        more[key] = false;
+        continue;
+      }
+      if (!rollup.contexts) return { stopped: unreadable() };
+      const checks = toChecks(rollup.contexts.nodes);
+      if (checks === null) return { stopped: unreadable() };
+      (key === "checks" ? allChecks : baseChecks).push(...checks);
+      if (!advance(key, rollup.contexts.pageInfo)) return { stopped: unreadable() };
+    }
+    if (more.threads) {
+      if (!pull.reviewThreads) return { stopped: unreadable() };
+      threads.push(...pull.reviewThreads.nodes);
+      if (!advance("threads", pull.reviewThreads.pageInfo)) return { stopped: unreadable() };
+    }
+  }
+  return { allChecks, baseChecks, baseBranch, baseSha, pullCreatedAt, threads };
+}
+
 async function readReadiness(input: ReadinessInput): Promise<Readiness> {
   try {
     const token = await input.token();
-    const allChecks: Check[] = [];
-    const baseChecks: Check[] = [];
-    let baseBranch = "";
-    let baseSha: string | undefined;
-    let pullCreatedAt = Number.NaN;
-    let unresolved = 0;
-    const threadUrls: string[] = [];
-    const cursors = {
-      checks: null as string | null,
-      base: null as string | null,
-      threads: null as string | null,
-    };
-    const more = { checks: true, base: true, threads: true };
-    const seen = new Set<string>();
-    const advance = (key: keyof typeof more, info: PageInfo): boolean => {
-      more[key] = info.hasNextPage;
-      if (!info.hasNextPage) return true;
-      if (!info.endCursor || seen.has(`${key}:${info.endCursor}`)) return false;
-      seen.add(`${key}:${info.endCursor}`);
-      cursors[key] = info.endCursor;
-      return true;
-    };
-    while (more.checks || more.base || more.threads) {
-      const response = await input.client.request({
-        method: "POST",
-        path: "/graphql",
-        token,
-        body: {
-          query,
-          variables: {
-            owner: input.owner,
-            repo: input.repo,
-            number: input.prNumber,
-            head: input.head,
-            checksCursor: cursors.checks,
-            baseChecksCursor: cursors.base,
-            threadsCursor: cursors.threads,
-            readChecks: more.checks,
-            readBaseChecks: more.base,
-            readThreads: more.threads,
-          },
-        },
-      });
-      if (response.status >= 500) throw new GitHubHttpError(response);
-      const parsed = responseSchema.safeParse(response.body);
-      const errors = parsed.success
-        ? parsed.data.errors?.filter((error) => !appHiddenByAllowList(error))
-        : [];
-      if (response.status === 200 && !parsed.success) {
-        const path = parsed.error.issues[0]?.path.map(String).join(".") || "<root>";
-        const body = response.body;
-        const keys =
-          body !== null && typeof body === "object" && !Array.isArray(body)
-            ? Object.keys(body)
-            : [];
-        console.error(
-          `GitHub readiness read failed: status 200, unexpected response shape at ${JSON.stringify(path)}, top-level keys ${JSON.stringify(keys)}`,
-        );
-        return unreadable();
-      }
-      if (response.status !== 200 || !parsed.success || errors?.length) {
-        console.error(
-          `GitHub readiness read failed: status ${response.status}${
-            parsed.success && errors?.length
-              ? `, ${JSON.stringify(errors).slice(0, 500)}`
-              : parsed.success
-                ? ""
-                : ", unexpected response shape"
-          }`,
-        );
-        return unreadable();
-      }
-      const { object: commit, pullRequest: pull } = parsed.data.data.repository;
-      if (commit.oid !== input.head || pull.headRefOid !== input.head) {
-        return { outcome: "sha_moved", message: "pull request head changed before merge" };
-      }
-      if (pull.state !== "OPEN") {
-        return { outcome: "blocked", message: "pull request is no longer open" };
-      }
-      if (pull.baseRef === null) {
-        return { outcome: "blocked", message: "pull request base branch no longer exists" };
-      }
-      baseBranch = pull.baseRefName;
-      baseSha = pull.baseRef.target.oid;
-      pullCreatedAt = Date.parse(pull.createdAt ?? "");
-      const rollups = {
-        checks: commit.statusCheckRollup,
-        base: pull.baseRef.target.statusCheckRollup ?? null,
-      };
-      for (const key of ["checks", "base"] as const) {
-        if (!more[key]) continue;
-        const rollup = rollups[key];
-        if (rollup === null) {
-          more[key] = false;
-          continue;
-        }
-        if (!rollup.contexts) return unreadable();
-        const checks = toChecks(rollup.contexts.nodes);
-        if (checks === null) return unreadable();
-        (key === "checks" ? allChecks : baseChecks).push(...checks);
-        if (!advance(key, rollup.contexts.pageInfo)) return unreadable();
-      }
-      if (more.threads) {
-        if (!pull.reviewThreads) return unreadable();
-        const open = pull.reviewThreads.nodes.filter(
-          (thread) => !thread.isResolved && !onlyOwnComments(thread.comments, input.ownComment),
-        );
-        unresolved += open.length;
-        threadUrls.push(...open.flatMap((thread) => thread.comments?.nodes[0]?.url ?? []));
-        if (!advance("threads", pull.reviewThreads.pageInfo)) return unreadable();
-      }
-    }
-    const cacheKey = baseSha && JSON.stringify([input.owner, input.repo, baseBranch, baseSha]);
-    const required = await requiredChecksCache(input.client, cacheKey, () =>
-      readRequiredChecks(input, token, baseBranch),
+    const pages = await readPullPages(input, token);
+    if ("stopped" in pages) return pages.stopped;
+    const { allChecks, baseChecks, baseBranch, baseSha, pullCreatedAt } = pages;
+    const open = pages.threads.filter(
+      (thread) => !thread.isResolved && !onlyOwnComments(thread.comments, input.ownComment),
     );
+    const unresolved = open.length;
+    const threadUrls = open.flatMap((thread) => thread.comments?.nodes[0]?.url ?? []);
+    const required = await cachedRequiredChecks(input, token, baseBranch, baseSha);
     if (required === null) return unreadable();
     const publishedAt = (await input.publishedAt?.(input.head)) ?? null;
     const pullRuns = await pullChecks(input, token, baseBranch, baseSha, required, allChecks);
@@ -475,9 +525,21 @@ async function readReadiness(input: ReadinessInput): Promise<Readiness> {
   }
 }
 
+function cachedRequiredChecks(
+  input: ReadinessInput,
+  token: string,
+  branch: string,
+  commit: string | undefined,
+): Promise<Set<string> | null> {
+  const cacheKey = commit && JSON.stringify([input.owner, input.repo, branch, commit]);
+  return requiredChecksCache(input.client, cacheKey, () =>
+    readRequiredChecks(input, token, branch),
+  );
+}
+
 const LINEAR_WAIT = /Linear GraphQL: RATELIMITED|Linear publication freshness is pending/;
 
-function mainCi(checks: readonly Check[]): MainCi | undefined {
+function mainCi(checks: readonly GitHubCheck[]): MainCi | undefined {
   if (checks.length === 0) return undefined;
   if (checks.some((check) => FAILED.has(check.result ?? ""))) return "failed";
   return checks.every((check) => GREEN.has(check.result ?? "")) ? "green" : "pending";
@@ -497,13 +559,14 @@ function appHiddenByAllowList(error: unknown): boolean {
   return parsed.success && parsed.data.path.slice(-2).join(".") === "checkSuite.app";
 }
 
-function toChecks(nodes: z.infer<typeof contextsSchema>["nodes"]): Check[] | null {
-  const checks: Check[] = [];
+function toChecks(nodes: z.infer<typeof contextsSchema>["nodes"]): GitHubCheck[] | null {
+  const checks: GitHubCheck[] = [];
   for (const node of nodes) {
     const name = node?.name ?? node?.context;
     if (!node || !name) return null;
     checks.push({
       name,
+      app: node.checkSuite?.app?.slug ?? null,
       result: node.conclusion ?? node.state ?? null,
       status: node.status ?? node.state ?? null,
       url: node.detailsUrl ?? node.targetUrl ?? null,
@@ -595,8 +658,8 @@ async function pullChecks(
   base: string,
   baseCommit: string | undefined,
   required: Set<string>,
-  all: Check[],
-): Promise<{ checks: Check[]; missing: string[] } | null> {
+  all: GitHubCheck[],
+): Promise<{ checks: GitHubCheck[]; missing: string[] } | null> {
   const cacheKey = baseCommit && JSON.stringify([input.owner, input.repo, base, baseCommit]);
   const paths = new Set(
     all.flatMap((check) =>
@@ -746,8 +809,8 @@ async function workflowRuns(
 }
 
 function judgeChecks(
-  all: Check[],
-  baseChecks: Check[],
+  all: GitHubCheck[],
+  baseChecks: GitHubCheck[],
   required: Set<string>,
   baseBranch: string,
   pushedAt: number | null,
@@ -807,13 +870,13 @@ function judgeChecks(
   return { outcome: "ready", message: `CI passed.${notes}` };
 }
 
-function optional(check: Check, required: Set<string>, checks: Check[]): boolean {
+function optional(check: GitHubCheck, required: Set<string>, checks: GitHubCheck[]): boolean {
   if (required.has(check.name)) return false;
   if (required.size > 0) return true;
   return check.thirdParty && checks.some((other) => !other.thirdParty);
 }
 
-function optionalNote(checks: Check[], required: Set<string>): string {
+function optionalNote(checks: GitHubCheck[], required: Set<string>): string {
   const notGreen = checks.filter(
     (check) => optional(check, required, checks) && !GREEN.has(check.result ?? ""),
   );
@@ -832,7 +895,7 @@ function optionalNote(checks: Check[], required: Set<string>): string {
 
 const CANCELLED = new Set(["CANCELLED", "TIMED_OUT"]);
 
-function onlyCancelled(failed: Check[]): boolean {
+function onlyCancelled(failed: GitHubCheck[]): boolean {
   const cancelled = failed.filter((check) => CANCELLED.has(check.result ?? ""));
   return (
     cancelled.length > 0 &&
@@ -844,7 +907,7 @@ function onlyCancelled(failed: Check[]): boolean {
   );
 }
 
-function ranAfterInSameRun(check: Check, cause: Check): boolean {
+function ranAfterInSameRun(check: GitHubCheck, cause: GitHubCheck): boolean {
   const run = workflowRun(cause.url);
   return (
     run !== null &&
@@ -853,11 +916,11 @@ function ranAfterInSameRun(check: Check, cause: Check): boolean {
   );
 }
 
-function workflowRun(url: string | null): string | null {
+export function workflowRun(url: string | null): string | null {
   return /\/actions\/runs\/(\d+)(?:\/|$)/.exec(url ?? "")?.[1] ?? null;
 }
 
-function skippedNote(checks: Check[]): string {
+function skippedNote(checks: GitHubCheck[]): string {
   const skipped = checks.filter((check) => check.result === "SKIPPED").length;
   if (skipped === 0) return "";
   return ` ${skipped} skipped ${skipped === 1 ? "check counts" : "checks count"} as passed.`;
@@ -870,7 +933,7 @@ function ciState(result: string | null): CiCheckState {
   return "running";
 }
 
-function waitingCheck(check: Check, required: Set<string>): WaitingCiCheck {
+function waitingCheck(check: GitHubCheck, required: Set<string>): WaitingCiCheck {
   const { name, url, startedAt, completedAt, status } = check;
   const state = ciState(check.result);
   const queued =
@@ -892,7 +955,7 @@ async function withLogTails(
   input: ReadinessInput,
   token: string,
   ci: Exclude<Readiness, { outcome: "pending" }>,
-  checks: Check[],
+  checks: GitHubCheck[],
 ): Promise<Readiness> {
   const read: CiCheck[] = [];
   for (const check of checks) {
@@ -928,7 +991,7 @@ async function withLogTails(
 async function readLogTail(
   input: ReadinessInput,
   token: string,
-  check: Check,
+  check: GitHubCheck,
 ): Promise<{ tail: string; source: "actions" | "summary" } | null> {
   if (check.actionsJob !== null) {
     try {
@@ -1152,4 +1215,80 @@ export async function readHeadCheckRuns(
     journalCaught(error, "readiness.readHeadCheckRuns", null);
     return null;
   }
+}
+
+/* Invariant: What GitHub says about one open pull request, before anything decides on it. `required` and `gated` are null when GitHub didn't show them. */
+export type PullReads = {
+  baseBranch: string;
+  baseCommit: string | null;
+  checks: GitHubCheck[];
+  baseChecks: GitHubCheck[];
+  threads: PullThread[];
+  required: string[] | null;
+  /* Why: `checks` has the checks that count for this pull request. The others wait for its own run. */
+  gated: { checks: GitHubCheck[]; missing: string[] } | null;
+};
+
+export function readPullReads(
+  input: Pick<ReadinessInput, "client" | "owner" | "repo" | "prNumber" | "head" | "token">,
+): Promise<PullReads | "moved" | null> {
+  return githubCaller("checks", async () => {
+    const token = await input.token();
+    const pages = await readPullPages(input, token);
+    if ("stopped" in pages) return pages.stopped.outcome === "sha_moved" ? "moved" : null;
+    const { allChecks, baseBranch, baseSha } = pages;
+    const required = await cachedRequiredChecks(input, token, baseBranch, baseSha);
+    const gated =
+      required && (await pullChecks(input, token, baseBranch, baseSha, required, allChecks));
+    return {
+      baseBranch,
+      baseCommit: baseSha ?? null,
+      checks: allChecks,
+      baseChecks: pages.baseChecks,
+      threads: pages.threads,
+      required: required && [...required],
+      gated,
+    };
+  });
+}
+
+/* Invariant: Every check of one commit, or null when GitHub left something out. */
+export function readCommitChecks(input: {
+  client: GitHubClient;
+  owner: string;
+  repo: string;
+  commit: string;
+  token: string;
+  signal?: AbortSignal;
+}): Promise<GitHubCheck[] | null> {
+  return githubCaller("checks", async () => {
+    const all: GitHubCheck[] = [];
+    const seen = new Set<string>();
+    for (let cursor: string | null = null; ;) {
+      const { client, owner, repo, commit, token, signal } = input;
+      const variables = { owner, repo, commit, cursor };
+      const response = await client.request({
+        method: "POST",
+        path: "/graphql",
+        token,
+        body: { query: commitChecksQuery, variables },
+        ...(signal ? { signal } : {}),
+      });
+      if (response.status !== 200) throw new GitHubHttpError(response);
+      const parsed = commitChecksSchema.safeParse(response.body);
+      if (!parsed.success || parsed.data.errors?.some((error) => !appHiddenByAllowList(error)))
+        return null;
+      const { oid, statusCheckRollup } = parsed.data.data.repository.object;
+      if (oid !== commit) return null;
+      if (statusCheckRollup === null) return all;
+      const { nodes, pageInfo } = statusCheckRollup.contexts;
+      const checks = toChecks(nodes);
+      if (checks === null) return null;
+      all.push(...checks);
+      if (!pageInfo.hasNextPage) return all;
+      if (!pageInfo.endCursor || seen.has(pageInfo.endCursor)) return null;
+      seen.add(pageInfo.endCursor);
+      cursor = pageInfo.endCursor;
+    }
+  });
 }
