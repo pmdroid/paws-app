@@ -30,16 +30,13 @@ async function fileFollowUps(
 ): Promise<void> {
   const { itemId, instance, externalId, update, signal } = input;
   const { key, from, repository, drafts, itemIds } = update;
-  if (from === "plan" || from === "left_for_later" || !provider.fileFollowUps) return;
-  const split = from === "split";
+  if (from !== "finding" || !provider.fileFollowUps) return;
   // Invariant: Someone started or dismissed all of it before the source got it.
-  if ((await store.run((q) => unfiledFollowUpsSteps(q, itemIds, split))).length === 0) return;
+  if ((await store.run((q) => unfiledFollowUpsSteps(q, itemIds, false))).length === 0) return;
   const filed = await provider.fileFollowUps(
-    { key, externalId, kind: from === "split" ? "plan" : from, repository, drafts },
+    { key, externalId, kind: from, repository, drafts },
     { signal },
   );
-  if (split && filed.length !== itemIds.length)
-    throw new Error("Some split issues are still missing.");
   await store.transaction(function* (q) {
     const origin = yield* sourceIssueOfItemSteps(q, itemId);
     if (!origin) return;
@@ -55,7 +52,7 @@ async function fileFollowUps(
             key: issue.key,
             ...(issue.url ? { url: issue.url } : {}),
           },
-          split,
+          false,
         );
   });
 }
