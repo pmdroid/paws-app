@@ -30,6 +30,7 @@ import {
   seed,
   withoutForeignKeys,
   type PgliteTestDb,
+  CURRENT_RUNNER_RELEASE,
 } from "./pglite-fixtures";
 import { createRunnerResults } from "../src/runner-results";
 import type { RunnerCommand } from "../src/runner-protocol";
@@ -244,7 +245,7 @@ describePglite((connect) => {
       q.exec(
         q.orm
           .update(q.t.runnerHostStatus)
-          .set({ runnerVersion: "0.1.148" })
+          .set({ runnerVersion: CURRENT_RUNNER_RELEASE })
           .where(eq(q.t.runnerHostStatus.runnerId, "box")),
       ),
     );
@@ -262,7 +263,7 @@ describePglite((connect) => {
       (q) =>
         q.orm.insert(q.t.runnerHostStatus).values({
           runnerId: "box",
-          runnerVersion: "0.1.148",
+          runnerVersion: CURRENT_RUNNER_RELEASE,
           reportedAt: 0,
         }),
       (q) =>
