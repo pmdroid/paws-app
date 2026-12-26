@@ -10,7 +10,7 @@ import { listJobs, pgSchema, type Db, type JobContext, type JobHandler } from ".
 import {
   costExporter,
   createPluginPackages,
-  installedPluginChecks,
+  monitoringExporter,
   movedPluginChecks,
   startInstalledPlugins,
 } from "../src/plugin-packages";
@@ -80,11 +80,7 @@ test("a broken export package leaves the bundled one in place, and the last one 
   });
   const installed = await start();
   expect(costExporter(installed)).toBe(parquetExporter);
-  expect(installedPluginChecks(installed)).toContainEqual({
-    name: "Plugin @acme/monitor",
-    ok: false,
-    detail: "Version 1.0.0: Paws can only run cost exports from a package yet.",
-  });
+  expect(monitoringExporter(installed)!.definition.name).toBe("monitor");
   const part = 'costs: { extension: "csv", async export() {} }';
   await storeExporter(db, "@acme/older", "older", { part }, 1);
   await storeExporter(db, "@acme/newer", "newer", { part }, 2);

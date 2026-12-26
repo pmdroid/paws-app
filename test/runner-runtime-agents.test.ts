@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentProgramReady, openRunnerAgents } from "../src/runner-runtime";
 import { createFakeAgentProvider } from "../src/plugins";
-import { programTargets } from "../src/runner-work/provider";
+import { agentRequestFile, programTargets } from "../src/runner-work/provider";
 import {
   agentInventory,
   RunnerAgentTargetsSchema,
@@ -418,8 +418,15 @@ test("an agent whose program is wrong leaves the other agents their updates", ()
   );
   agents.get("broken")!.program = { ...plugin, agent: "broken", version: "latest" };
   const pilot = { forWorkspace: () => ({ resolve: (name: string) => agents.get(name)! }) };
+  const names = [...agents.keys()];
+  const runner = host();
+  runner.open(() => 0).apply(programTargets(pilot, "workspace", names, false).merge([]));
+  expect(agentRequestFile(pilot, names)).toBe(
+    readFileSync(join(runner.state, "agent-requests.json"), "utf8"),
+  );
+  expect(agentRequestFile(pilot, ["broken"])).toBeNull();
   expect(
-    programTargets(pilot, "workspace", [...agents.keys()], false)
+    programTargets(pilot, "workspace", names, false)
       .merge([update])
       .map((target) => target.agent),
   ).toEqual([update.agent, "acme-agent"]);

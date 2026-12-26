@@ -63,6 +63,8 @@ async function bundle(entry: string): Promise<Uint8Array<ArrayBuffer>> {
     target: "bun",
     format: "esm",
     minify: true,
+    // Why: A bundled CommonJS library would otherwise carry the build machine's folder into the package.
+    define: { __dirname: '"/"', __filename: '"/index.js"' },
     throw: false,
   });
   const [output, ...more] = result.outputs;

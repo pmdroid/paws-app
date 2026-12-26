@@ -20,6 +20,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-agent-sign-in",
     "plugin-agent-packages",
     "plugin-cost-export-package",
+    "plugin-opentelemetry-package",
     "plugin-packages",
     "plugin-package-install",
     "plugin-package-startup",

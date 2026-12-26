@@ -41,6 +41,8 @@ export interface AgentProvider {
   defaultSignIn: Readonly<{ subscription?: string; api_key?: string }>;
   restoresSessions: boolean;
   models?(): readonly AgentModel[];
+  /* Why: Paws adds newer models from models.dev to the list above, so a new model needs no new package. */
+  modelsDev?: Readonly<{ provider: string; prefix: string }>;
   /* Invariant: "sign-in-refused" stops new work on the account. An expired token never does. */
   usage?(credential: AgentCredential): Promise<AgentUsageResult>;
 }
@@ -125,6 +127,8 @@ export type AgentModel = Readonly<{
   label: string;
   efforts: readonly string[];
   fast: boolean;
+  /* Invariant: At most one model of an agent. Paws offers it until a runner reports the real default. */
+  default?: true;
 }>;
 export type AgentUsageResult =
   | Readonly<{
