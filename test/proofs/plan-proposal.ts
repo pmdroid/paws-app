@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { getPlanProposal } from "../../src/db";
+import { getPlanProposal, listWorkItems } from "../../src/db";
 import { subIssueDescription } from "../../src/linear";
 import { findOpenQuestion } from "../../src/questions";
 import { ACME, type Proof } from "./harness";
@@ -21,9 +21,15 @@ const problem = "Sub-issue 2: hardCases must be non-empty text.";
 let plans = 0;
 
 export default {
-  covers: ["src/loop/plan-proposal.ts", "src/loop/orchestrator.ts"],
+  covers: [
+    "src/loop/plan-proposal.ts",
+    "src/loop/plan-steps.ts",
+    "src/loop/question-effects.ts",
+    "src/loop/orchestrator.ts",
+    "src/follow-ups/save.ts",
+  ],
   summary:
-    "Paws asks the agent to fix an invalid plan once per turn and still files stored drafts.",
+    "Paws asks the agent to fix an invalid plan once per turn and replies with the stored steps when the approver has no Paws account.",
   linearTaskModes: true,
   intakeHelper: async ({ purpose }) => (purpose === "classify" ? { mode: "plan" } : null),
   agent(input) {
@@ -55,7 +61,7 @@ export default {
     );
     proof.expect(
       "the corrected plan offers Create",
-      proposal?.options?.includes("Create 2 sub-issues") === true,
+      proposal?.options?.includes("Create 2 steps in Paws") === true,
       proposal?.body,
     );
     if (proposal?.kind !== "plan-approval") return;
@@ -110,19 +116,29 @@ export default {
     );
     await proof.restart();
     await proof.answerInLinear("Create");
-    await proof.waitFor(
-      "the stored proposal is filed",
-      () => proof.linear.subIssueRequests.length === 1,
-    );
-    const request = proof.linear.subIssueRequests[0];
-    const filed = request?.drafts[0];
+    const reply = () =>
+      proof.linear.progress.find(
+        ({ kind, body, sessionId }) =>
+          sessionId === ACME.sessionId && kind === "response" && body.includes(legacy.title),
+      );
+    await proof.waitFor("the original session receives the recovered draft", () => !!reply());
+    const body = reply()?.body;
+    const work = await listWorkItems(proof.store);
     proof.expect(
-      "Create files the recovered legacy draft",
-      request?.drafts.length === 1 &&
-        filed?.title === legacy.title &&
-        filed.description === legacy.description &&
-        filed.acceptanceCriteria[0] === legacy.acceptanceCriteria[0],
-      request,
+      "Create replies with the recovered draft when no member can take the work",
+      body?.includes("No workspace member") === true &&
+        body.includes(legacy.description) &&
+        body.includes(legacy.acceptanceCriteria[0]!) &&
+        work.length === 1 &&
+        work[0]?.state === "completed",
+      { body, items: work.map((item) => item.key) },
+    );
+    proof.expect(
+      "the answer creates no issue, project or child session in Linear",
+      !proof.linear.subIssueRequests.length &&
+        !proof.linear.planProjectRequests.length &&
+        !proof.linear.issueSessions.length,
+      proof.linear.subIssueRequests.length,
     );
   },
 } satisfies Proof;
