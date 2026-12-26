@@ -1,9 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { activeCodeHost, createGitHubCodeHost } from "../src/code-host";
+import {
+  activeCodeHost,
+  CODE_HOST_PARTS,
+  createGitHubCodeHost,
+  hostPart,
+  type CodeHostPart,
+} from "../src/code-host";
 import {
   createFakeCheckRuns,
   createFakeMergeQueue,
+  createFakePullRequestArtifactAttachments,
+  createFakeReviewReplies,
+  createFakeReviewThreads,
   fakeMergeReadiness,
   fakeRequiredChecks,
   fakeWorkflowReads,
@@ -75,7 +84,10 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
   const comments: { id: number; issue: number; body: string }[] = [];
   const requests: Request[] = [];
   const rules = { protection: [...(scenario.required ?? [])] };
-  const queue = createFakeMergeQueue({ branches: scenario.refuses === "queue" ? ["main"] : [] });
+  const queue = createFakeMergeQueue({
+    branches: scenario.refuses === "queue" ? ["main"] : [],
+    headOf: () => branches.get("paws/contract")!,
+  });
   const runs = createFakeCheckRuns();
 
   const show = (pull: Pull) => ({
@@ -288,6 +300,7 @@ function createFakeGitHubRemote(scenario: HostScenario, extra: Extra) {
     branches,
     pulls,
     requests,
+    queue,
     push: (branch: string) => branches.set(branch, commit()),
   };
 }
@@ -505,5 +518,394 @@ describe("GitHub as a code host", () => {
     expect(await host.repositories()).toMatchObject({ state: "refused" });
     expect(await host.checks("acme/widgets", "a".repeat(40))).toMatchObject({ known: false });
     expect(await host.gitAccess("acme/widgets", "read")).toMatchObject({ state: "refused" });
+  });
+});
+
+const HEAD = "a".repeat(40);
+const run = (id: number, over: object = {}) => ({
+  id,
+  run_attempt: 1,
+  path: ".github/workflows/ci.yml",
+  event: "pull_request",
+  head_branch: "paws/contract",
+  head_sha: HEAD,
+  status: "completed",
+  conclusion: "success",
+  run_started_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:01:00Z",
+  html_url: `https://github.com/acme/widgets/actions/runs/${id}`,
+  ...over,
+});
+const actions =
+  (runs: ReturnType<typeof run>[], total = runs.length, post = ok({}, 201)) =>
+  ({ method, path }: Request) => {
+    if (method === "POST" && path.includes("/actions/runs/")) return post;
+    return path.includes("/actions/runs?") ? ok({ total_count: total, workflow_runs: runs }) : null;
+  };
+
+describe("GitHub's optional parts", () => {
+  test("only what comes later is missing", () => {
+    const { plugin, context, connection } = gitHubFixture();
+    const host = plugin.host(context, connection);
+    const parts = Object.keys(CODE_HOST_PARTS) as CodeHostPart[];
+    expect(parts.filter((part) => "state" in hostPart(host, part))).toEqual(["agentReadToken"]);
+  });
+
+  test("a change enters the merge queue at its exact head and leaves it", async () => {
+    const { host, change, remote } = await opened();
+    const enter = (head: string) =>
+      host.mergeQueue!.enter({
+        way: "queue",
+        change: change.ref,
+        head,
+        base: change.base.commit,
+      } as ReadyToMerge<"queue">);
+    expect(await host.mergeQueue!.read(change.ref)).toEqual({
+      known: true,
+      value: { state: "not_queued" },
+    });
+    expect(await enter(HEAD)).toMatchObject({ known: false });
+    expect(remote.queue.enqueued).toEqual([]);
+    expect(await enter(change.head.commit)).toMatchObject({ value: { state: "queued" } });
+    expect(await host.mergeQueue!.leave(change.ref)).toMatchObject({ known: true });
+    expect(remote.queue.isQueued(1)).toBe(false);
+    remote.queue.remove(1, "failed_checks");
+    expect(await host.mergeQueue!.read(change.ref)).toMatchObject({
+      value: { state: "removed", cause: "failed" },
+    });
+    remote.queue.merge(1, HEAD);
+    expect(await host.mergeQueue!.read(change.ref)).toEqual({
+      known: true,
+      value: { state: "merged", commit: HEAD },
+    });
+  });
+
+  test.each<[string, GitHubResponse, object]>([
+    ["a conflict", ok({ errors: [{ message: "merge conflict" }] }), { outcome: "conflict" }],
+    [
+      "a refusal",
+      ok({ errors: [{ message: "No permission" }] }),
+      { outcome: "refused", movedTo: null },
+    ],
+    ["a server error", refuse(502, "Bad Gateway"), { outcome: "unknown" }],
+    [
+      "a server error inside an answer",
+      ok({ errors: [{ message: "Something went wrong while executing your query" }] }),
+      { outcome: "unknown" },
+    ],
+  ])("%s while GitHub updates the branch", async (_name, response, expected) => {
+    const { host, change } = await opened(
+      {},
+      {
+        answer: ({ body }) => {
+          const { query, variables } = (body ?? {}) as { query?: string; variables: object };
+          if (query?.includes("mutation UpdatePullRequestBranch")) {
+            expect(variables).toMatchObject({ expectedHead: "2".padStart(40, "0") });
+            return response;
+          }
+          return query?.includes("query PullRequestBranch")
+            ? ok({
+                data: {
+                  repository: { pullRequest: { id: "PR", headRefOid: "2".padStart(40, "0") } },
+                },
+              })
+            : null;
+        },
+      },
+    );
+    const input = { change: change.ref, base: change.base.commit };
+    const update = (expectedHead: string) => host.updateBranch!({ ...input, expectedHead });
+    expect(await update(HEAD)).toEqual({ outcome: "head_moved", head: change.head.commit });
+    expect(await update(change.head.commit)).toMatchObject(expected);
+  });
+
+  test("an updated branch counts only with the same patch", async () => {
+    for (const same of [true, false]) {
+      let head = "2".padStart(40, "0");
+      const { host, change, remote } = await opened(
+        {},
+        {
+          answer: ({ method, path, body, accept }) => {
+            const { query } = (body ?? {}) as { query?: string };
+            if (method === "GET" && accept === "diff")
+              return ok(
+                `diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-1\n+${same || path.includes(HEAD) ? 2 : 3}\n`,
+              );
+            if (query?.includes("query PullRequestBranch"))
+              return ok({ data: { repository: { pullRequest: { id: "PR", headRefOid: head } } } });
+            if (!query?.includes("mutation UpdatePullRequestBranch")) return null;
+            head = HEAD;
+            remote.branches.set("paws/contract", HEAD);
+            return ok({ data: { updatePullRequestBranch: { pullRequest: { headRefOid: HEAD } } } });
+          },
+        },
+      );
+      const result = await host.updateBranch!({
+        change: change.ref,
+        expectedHead: change.head.commit,
+        base: change.base.commit,
+      });
+      expect(result).toEqual(
+        same
+          ? { outcome: "updated", head: HEAD }
+          : { outcome: "refused", message: expect.stringContaining("patch"), movedTo: HEAD },
+      );
+    }
+  });
+
+  test("it lists, answers and resolves review threads", async () => {
+    const replies = createFakeReviewReplies();
+    const threads = createFakeReviewThreads([
+      { path: "a.ts", line: 3, comments: [{ author: "ada", body: "Why?", databaseId: 11 }] },
+      { path: "b.ts", resolved: true, comments: [{ author: "ada", body: "Ok", databaseId: 12 }] },
+    ] as never);
+    const inline = (id: number, body: string) => ({
+      id,
+      body,
+      user: { login: "ada", type: "User" },
+      html_url: `https://github.com/acme/widgets/pull/1#discussion_r${id}`,
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    let shown = [inline(11, "Why?"), inline(12, "Ok")];
+    const { host, change } = await opened(
+      {},
+      {
+        answer: (request) => {
+          if (request.method === "GET" && request.path.includes("/pulls/1/comments"))
+            return ok(shown);
+          const answer = threads.respond(request) ?? replies.respond(request);
+          return request.path.endsWith("/replies") && answer
+            ? ok(inline(13, replies.replies.at(-1)!.body), 201)
+            : answer;
+        },
+      },
+    );
+    expect(await host.threads!.list(change.ref)).toMatchObject({
+      known: true,
+      value: [
+        { id: "RT_0", path: "a.ts", line: 3, resolved: false, comments: [{ id: "11" }] },
+        { id: "RT_1", path: "b.ts", line: null, resolved: true, comments: [{ id: "12" }] },
+      ],
+    });
+    expect(await host.threads!.reply(change.ref, "RT_0", "Fixed")).toMatchObject({
+      state: "ready",
+      value: { id: "13", body: "Fixed", thread: { id: "RT_0" } },
+    });
+    expect(replies.replies).toEqual([{ prNumber: 1, commentId: 11, body: "Fixed" }]);
+    expect(await host.threads!.reply(change.ref, "RT_9", "Fixed")).toMatchObject({
+      state: "refused",
+    });
+    expect(await host.threads!.resolve(change.ref, "RT_0")).toEqual({
+      state: "ready",
+      value: null,
+    });
+    expect(replies.resolved).toEqual(["RT_0"]);
+    shown = shown.slice(1);
+    expect(await host.threads!.list(change.ref)).toMatchObject({ known: false });
+  });
+
+  test("it adds labels, asks reviewers and attaches a picture", async () => {
+    const attachments = createFakePullRequestArtifactAttachments();
+    const added: unknown[] = [];
+    const { host, change, remote } = await opened(
+      {},
+      {
+        answer: (request) => {
+          const { query, variables } = (request.body ?? {}) as Record<string, never>;
+          if (String(query).includes("query PullRequestLabels"))
+            return ok({
+              data: { repository: { pullRequest: { id: "PR" }, l0: { id: "L_bug" }, l1: null } },
+            });
+          if (String(query).includes("mutation AddPullRequestLabels")) {
+            added.push(variables);
+            return ok({ data: {} });
+          }
+          if (request.path.endsWith("/requested_reviewers")) return ok({}, 201);
+          if (request.path === "/repos/acme/widgets") return ok({ id: 42, default_branch: "main" });
+          return attachments.respond(request);
+        },
+      },
+    );
+    expect(await host.setLabels!(change.ref, ["bug"])).toEqual({ state: "ready", value: null });
+    expect(await host.setLabels!(change.ref, ["bug", "nope"])).toMatchObject({
+      state: "refused",
+      message: expect.stringContaining("nope"),
+    });
+    expect(added).toEqual(Array(2).fill({ id: "PR", labels: ["L_bug"] }));
+    expect(await host.requestReviewers!(change.ref, ["ada"])).toMatchObject({ state: "ready" });
+    expect(remote.requests.at(-1)?.body).toEqual({ reviewers: ["ada"] });
+    const file = { name: "a.png", contentType: "image/png", bytes: new Uint8Array([1]) };
+    expect(await host.attach!(change.ref, file)).toEqual({
+      state: "ready",
+      value: { url: "https://github.com/user-attachments/assets/1" },
+    });
+    expect(attachments.grants[0]?.path).toContain("/repositories/42/pulls/1/");
+    expect(
+      await host.attach!(change.ref, { ...file, name: "a.txt", contentType: "text/plain" }),
+    ).toMatchObject({ state: "refused" });
+  });
+
+  test("it reads code owners and who may push", async () => {
+    let owners = "* @Acme/Core\n/src/ @ada bob@example.com\n/docs/\n";
+    const { host } = await opened(
+      {},
+      {
+        answer: ({ path }) => {
+          if (path.includes("/contents/CODEOWNERS"))
+            return ok({ encoding: "base64", content: Buffer.from(owners).toString("base64") });
+          if (path.includes("/contents/")) return refuse(404, "Not Found");
+          const login = /collaborators\/(\w+)\/permission/.exec(path)?.[1];
+          if (login === "nobody") return refuse(404, "Not Found");
+          if (login === "broken") return refuse(500, "Oops");
+          return login ? ok({ permission: login, role_name: login }) : null;
+        },
+      },
+    );
+    const read = (...paths: string[]) => host.codeOwners!("acme/widgets", HEAD, paths);
+    expect(await read("src/a.ts", "README.md", "docs/a.md")).toEqual({
+      state: "ready",
+      value: ["ada", "bob@example.com", "acme/core"],
+    });
+    owners = "!src @ada";
+    expect(await read("src/a.ts")).toMatchObject({ state: "refused" });
+    const access = async (login: string) => {
+      const answer = await host.memberAccess!("acme/widgets", login);
+      return answer.known ? answer.value : null;
+    };
+    expect(
+      await Promise.all(["maintain", "triage", "none", "nobody", "broken"].map(access)),
+    ).toEqual(["write", "read", "none", "none", null]);
+  });
+
+  test("merged changes are known only when GitHub showed them all", async () => {
+    const since = Date.UTC(2026, 0, 1);
+    const pull = (number: number) => ({
+      number,
+      title: "Done",
+      html_url: `https://github.com/acme/widgets/pull/${number}`,
+      merged_at: "2026-01-01T12:00:00Z",
+      updated_at: "2026-01-01T12:00:00Z",
+    });
+    let page = [pull(4), { ...pull(5), merged_at: null }];
+    const { host } = await opened(
+      {},
+      { answer: ({ path }) => (path.includes("state=closed") ? ok(page) : null) },
+    );
+    expect(await host.mergedSince!("acme/widgets", since)).toEqual({
+      known: true,
+      value: [
+        {
+          change: { repository: "acme/widgets", number: 4 },
+          title: "Done",
+          url: "https://github.com/acme/widgets/pull/4",
+          mergedAt: Date.UTC(2026, 0, 1, 12),
+        },
+      ],
+    });
+    page = Array.from({ length: 100 }, (_, index) => pull(index + 1));
+    expect(await host.mergedSince!("acme/widgets", since)).toMatchObject({ known: false });
+  });
+
+  test("runs and jobs are known only when none is missing", async () => {
+    const jobs = [
+      {
+        id: 70,
+        run_attempt: 2,
+        name: "test",
+        status: "completed",
+        conclusion: "failure",
+        steps: [{ name: "Set up", status: "completed", conclusion: "success" }],
+      },
+    ];
+    let total = 2;
+    const { host } = await opened(
+      {},
+      {
+        answer: (request) =>
+          request.path.includes("/actions/runs/7/attempts/2/jobs?")
+            ? ok({ total_count: total - 1, jobs })
+            : actions([run(7), run(8, { event: "schedule", conclusion: "odd" })], total)(request),
+      },
+    );
+    const { checkRuns } = host;
+    expect(await checkRuns!.runs("acme/widgets", HEAD)).toMatchObject({
+      known: true,
+      value: [
+        { run: { runId: "7" }, event: "change", state: "passed", commit: HEAD },
+        { run: { runId: "8" }, event: "other", state: "unknown" },
+      ],
+    });
+    expect(await checkRuns!.jobs("acme/widgets", { runId: "7" }, 2)).toEqual({
+      known: true,
+      value: [
+        { id: "70", name: "test", state: "failed", steps: [{ name: "Set up", state: "passed" }] },
+      ],
+    });
+    total = 3;
+    expect(await checkRuns!.runs("acme/widgets", HEAD)).toMatchObject({ known: false });
+    expect(await checkRuns!.jobs("acme/widgets", { runId: "7" }, 2)).toMatchObject({
+      known: false,
+    });
+    expect(await checkRuns!.runs("acme/widgets", "b".repeat(40))).toMatchObject({ known: false });
+  });
+
+  test("only the newest failed run starts again, with a token for that", async () => {
+    const failed = { conclusion: "failure" };
+    const lint = { path: ".github/workflows/lint.yml" };
+    const { host, remote } = await opened(
+      {},
+      {
+        answer: actions([
+          run(9, failed),
+          run(7, failed),
+          run(6, { ...failed, ...lint }),
+          run(8, lint),
+        ]),
+      },
+    );
+    expect(await host.checkRuns!.rerunFailed("acme/widgets", HEAD)).toEqual({
+      state: "ready",
+      value: [{ runId: "9" }],
+    });
+    const minted = remote.requests.filter(({ path }) => path.endsWith("/access_tokens"));
+    expect(minted.at(-1)?.body).toMatchObject({ permissions: { actions: "write" } });
+
+    const running = await opened(
+      {},
+      {
+        answer: actions([run(9, failed), run(10, { ...lint, status: "queued", conclusion: null })]),
+      },
+    );
+    expect(await running.host.checkRuns!.rerunFailed("acme/widgets", HEAD)).toMatchObject({
+      state: "refused",
+    });
+  });
+
+  test("a run that is over needs no cancelling, and a refusal shows", async () => {
+    for (const [status, state] of [
+      [202, "ready"],
+      [409, "ready"],
+      [403, "refused"],
+      [502, "unavailable"],
+    ] as const) {
+      const { host } = await opened({}, { answer: actions([], 0, refuse(status, "Said GitHub")) });
+      expect(await host.checkRuns!.cancel("acme/widgets", [{ runId: "7" }])).toMatchObject({
+        state,
+      });
+    }
+  });
+
+  test("a check's log needs its job", async () => {
+    const { host } = await opened(
+      {},
+      {
+        answer: ({ path, accept }) =>
+          path.endsWith("/actions/jobs/70/logs") && accept === "text" ? ok("1 failed") : null,
+      },
+    );
+    const read = (jobId?: string) =>
+      host.checkLogs!("acme/widgets", { runId: "7", ...(jobId ? { jobId } : {}) });
+    expect(await read("70")).toEqual({ state: "ready", value: "1 failed" });
+    expect(await read()).toMatchObject({ state: "refused" });
   });
 });

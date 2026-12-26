@@ -1,12 +1,12 @@
 import { repoApiPath } from "./client";
 import { compareChangedPaths, repositoryGet } from "./compare";
-import type { GitHubClient } from "./types";
+import { GitHubHttpError, type GitHubClient } from "./types";
 
 const LOCATIONS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
 
-type Rule = { pattern: RegExp; owners: string[] };
+export type CodeownersRule = { pattern: RegExp; owners: string[] };
 
-export function parseCodeowners(text: string): Rule[] {
+export function parseCodeowners(text: string): CodeownersRule[] {
   return text.split(/\r?\n/).flatMap((line, index) => {
     const content = line.replace(/(^|\s)#.*$/, "").trim();
     if (!content) return [];
@@ -17,11 +17,16 @@ export function parseCodeowners(text: string): Rule[] {
   });
 }
 
-export function ownsAnyPath(rules: Rule[], login: string, paths: readonly string[]): boolean {
+export const pathOwners = (rules: CodeownersRule[], path: string): readonly string[] =>
+  rules.findLast((rule) => rule.pattern.test(path))?.owners ?? [];
+
+export function ownsAnyPath(
+  rules: CodeownersRule[],
+  login: string,
+  paths: readonly string[],
+): boolean {
   const owner = `@${login.toLowerCase()}`;
-  return paths.some(
-    (path) => rules.findLast((rule) => rule.pattern.test(path))?.owners.includes(owner) ?? false,
-  );
+  return paths.some((path) => pathOwners(rules, path).includes(owner));
 }
 
 function patternRegex(raw: string): RegExp {
@@ -45,28 +50,37 @@ function patternRegex(raw: string): RegExp {
   return new RegExp(`^${anchored ? "" : "(?:.*/)?"}${source}${end}`);
 }
 
-export async function memberOwnsChangedPath(input: {
+type CodeownersInput = {
   client: GitHubClient;
   token: string;
   owner: string;
   repo: string;
   head: string;
-  login: string;
-}): Promise<boolean> {
-  let text: string | null = null;
+  signal?: AbortSignal;
+};
+
+/* Invariant: Null means that the commit has no such file. */
+export async function readCodeowners(input: CodeownersInput): Promise<string | null> {
   for (const location of LOCATIONS) {
     const read = await input.client.request({
       method: "GET",
       path: `${repoApiPath(input.owner, input.repo, `/contents/${location}`)}?ref=${encodeURIComponent(input.head)}`,
       token: input.token,
+      ...(input.signal ? { signal: input.signal } : {}),
     });
     if (read.status === 404) continue;
     const body = read.body as { content?: unknown; encoding?: unknown } | null;
     if (read.status !== 200 || typeof body?.content !== "string" || body.encoding !== "base64")
-      throw new Error(`GitHub answered ${read.status} reading ${location}`);
-    text = Buffer.from(body.content, "base64").toString("utf8");
-    break;
+      throw new GitHubHttpError(read, `GitHub answered ${read.status} reading ${location}`);
+    return Buffer.from(body.content, "base64").toString("utf8");
   }
+  return null;
+}
+
+export async function memberOwnsChangedPath(
+  input: CodeownersInput & { login: string },
+): Promise<boolean> {
+  const text = await readCodeowners(input);
   if (text === null) return false;
   const rules = parseCodeowners(text);
   const { paths } = await compareChangedPaths(repositoryGet(input), "main", input.head);
