@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { bundledAgents } from "../installed-agents-fixture";
 import {
   fullStatusFixture,
   issueList,
@@ -77,6 +78,7 @@ function runner(id: string, name: string, cpuPercent: number) {
 export function statusApi(full: FullStatus = fullStatusFixture()): Record<string, unknown> {
   const readers = questionReaders(full);
   return {
+    "/api/agents": { admin: true, agents: bundledAgents },
     "/api/overview": overviewOf(full),
     "/api/issues": issueList(full),
     "/api/merge-queue": mergeQueueOf(full),

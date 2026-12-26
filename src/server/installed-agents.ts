@@ -31,6 +31,7 @@ function installedAgentView(provider: AgentProvider): InstalledAgent {
     supports: {
       presets: among(SUPPORTED_AGENTS),
       sharedKeys: among(SUPPORTED_AGENTS),
+      extraUsage: among(SUPPORTED_AGENTS),
       skills: among(SKILL_AGENTS),
       hooks: among(HOOK_AGENTS),
     },
