@@ -359,7 +359,7 @@ function accountRow(account: CentralAccount, index: number, count: number, view:
       : "";
   const missing = pluginOf(account, view)?.installed === false;
   if (account.agent === "grok" || missing) {
-    const reason = missing ? "This account can't run" : "Grok is no longer supported";
+    const reason = missing ? "Agent not installed" : "Grok is no longer supported";
     const remove = view.canManage
       ? `<button class="btn compact danger" type="button" data-account-action="remove"${busy}>Remove</button>`
       : "";

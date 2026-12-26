@@ -22,6 +22,7 @@ import {
   issueSourceInstallsSteps,
   latestGitHubDeliverySteps,
   oldestWorkspaceNameSteps,
+  storedWorkspaceModeSteps,
   type Db,
 } from "../db";
 import { createFetchGitHubClient, mintInstallationToken, signAppJwt } from "../github";
@@ -88,6 +89,8 @@ export type ProbeFacts = {
   linearConnected?: boolean;
   /* Invariant: A workspace has a connected Linear install. Its plugin reports the connection itself. */
   linearInstalled?: boolean;
+  /* Invariant: The stored mode is local. A mode that can't be read leaves this unset, so every row stays required. */
+  local?: boolean;
 };
 
 /* Why: The Linear plugin's own health rows report the connection, the viewer, the team and the webhook, so Doctor only decides whether its Linear setup rows apply. */
@@ -148,6 +151,7 @@ export async function realProbeFacts(
     pawsConfig,
     linearClient,
     linearInstalled,
+    local: (await readPawsDb(store, (db) => db.run(storedWorkspaceModeSteps))) === "local",
     ...vmProviderKeyFacts(runtime.env.home),
     tailscaleAuthKey: tailscaleAuthKeyStatus(runtime.env.home),
   };

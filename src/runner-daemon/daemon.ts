@@ -476,22 +476,29 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     if (stored && stored.accountId !== accountId) throw new Error("Agent account binding changed.");
     const moved = stored !== undefined && credential.version > stored.version;
     let held = moved ? undefined : stored;
+    let cleanNewHome = false;
     let written: RunnerAgentCredentialFiles = [];
     try {
       const context = agentCredentialContext(command.id, accountId, credential.version);
       written = credentialFiles(openForRunner(localKey(options.root), credential.sealed, context));
-      if (!written.length) return;
+      if (!written.length) throw new CredentialUnavailable();
+      // Security: Rotating credentials stay sealed and would otherwise skip the file store's validation.
+      files.validate?.(named.agent, written);
       if (held?.files) {
         const previous = openHeld(bindingId, held.files);
         if (
           written.length &&
           accessCredentialExpiry(written) !== null &&
-          credential.version >= held.version
+          credential.version >= held.version &&
+          agentCredentialDigest(written) !== agentCredentialDigest(previous)
         )
           held = undefined;
         else written = previous;
       }
       const rotating = options.refreshAgentCredential && rotatingRunnerCredential(written);
+      // Invariant: Never acknowledge a replacement while the running command still owns the old files.
+      if (!held && files.busy(named.account)) throw new CredentialUnavailable();
+      cleanNewHome = !stored && files.hasHome?.(named.account) === false;
       if (written.length) files.write(named.account, named.agent, rotating ? [] : written);
     } catch (error) {
       const logged = credentialFailures.get(bindingId);
@@ -499,7 +506,14 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         credentialFailures.set(bindingId, now());
         journalCaught(error, "daemon.receiveCredential", null);
       }
-      if (!held) files.remove(named.account, named.agent);
+      // Security: An existing home can contain a pending return even without a daemon row.
+      if (cleanNewHome) {
+        try {
+          if (!files.busy(named.account)) files.remove(named.account, named.agent);
+        } catch (cleanupError) {
+          journalCaught(cleanupError, "daemon.receiveCredential.cleanup", null);
+        }
+      }
       throw new CredentialUnavailable();
     }
     if (held) {

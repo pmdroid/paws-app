@@ -49,6 +49,8 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
     const provider = fakeApiKeyProvider(["sk-first", "sk-next", "sk-latest"]);
     let machine = false;
     let whileChecking: (() => Promise<unknown>) | null = null;
+    let newDefault = false;
+    let removeOriginal = false;
     const api = createAccountManagement({
       canRunWork: async () => {
         await whileChecking?.();
@@ -57,7 +59,19 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
       store: db,
       secretsDir,
       requiredAgents: () => ["claude", "codex", "claude"],
-      provider: (agent) => accountProvider(agent, Date.now, undefined, provider.request),
+      provider: (agent) => {
+        const current = accountProvider(agent, Date.now, undefined, provider.request);
+        const key = current.signIns.find((m) => m.kind === "api-key");
+        if (!key || !newDefault) return current;
+        return {
+          ...current,
+          defaultSignIn: { ...current.defaultSignIn, api_key: "next" },
+          signIns: [
+            ...(removeOriginal ? [] : current.signIns),
+            { ...key, id: "next", check: async () => false },
+          ],
+        };
+      },
     });
     const send = async (method: string, agent = "", body?: unknown, who = admin) => {
       const path =
@@ -89,7 +103,11 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
     expect(await send("GET", "", undefined, member)).toEqual({ status: 200, configured: true });
     for (const agent of ["codex", "opencode"])
       expect((await put(agent, "sk-first")).status).toBe(200);
+    newDefault = true;
     expect(await send("POST")).toEqual({ status: 200, ready: true });
+    removeOriginal = true;
+    expect((await send("POST")).status).toBe(503);
+    newDefault = false;
     expect(new Set(provider.calls.map((call) => new URL(call.url).hostname))).toEqual(
       new Set(["api.anthropic.com", "api.openai.com", "openrouter.ai"]),
     );
