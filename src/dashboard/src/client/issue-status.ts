@@ -1,6 +1,7 @@
 import type { ItemState, StatusCurrentPhase, StatusItem, StatusRun } from "../contract";
 import { esc } from "./format";
-import { detailGlyph } from "./issue-detail";
+import { CircleCheck, CircleDashed, CircleDot } from "lucide-react";
+import { issueIcon } from "./issue-icons";
 import type { Journey, JourneyStepId } from "./journey";
 
 export type IssueStatusKind =
@@ -74,7 +75,6 @@ export interface IssueStage {
   id: IssueStageId;
   name: string;
   state: IssueStageState;
-  glyph: ItemState;
   text: string;
 }
 
@@ -136,26 +136,26 @@ export function issueStages(input: IssueStagesInput): IssueStage[] {
   const ended = status.kind === "stopped" || status.kind === "failed";
   return ORDER.filter((id) => shown.has(id)).map((id) => {
     const index = ORDER.indexOf(id);
-    if (index < at) return { id, name: NAMES[id], state: "done", glyph: "merged", text: "Done" };
+    if (index < at) return { id, name: NAMES[id], state: "done", text: "Done" };
     if (index === at)
       return {
         id,
         name: NAMES[id],
         state: "current",
-        glyph: status.glyph,
         text: CURRENT_TEXT[status.kind],
       };
     return ended
-      ? { id, name: NAMES[id], state: "not_reached", glyph: "queued", text: "Not reached" }
-      : { id, name: NAMES[id], state: "upcoming", glyph: "queued", text: "Not started" };
+      ? { id, name: NAMES[id], state: "not_reached", text: "Not reached" }
+      : { id, name: NAMES[id], state: "upcoming", text: "Pending" };
   });
 }
 
 export function stageStrip(stages: readonly IssueStage[]): string {
-  return `<ol class="issue-stages" aria-label="Issue stages">${stages
-    .map(
-      (stage) =>
-        `<li data-stage="${stage.id}" data-stage-state="${stage.state}"${stage.state === "current" ? ' aria-current="step"' : ""}><span class="issue-stage-name">${detailGlyph(stage.glyph)}${esc(stage.name)}</span><span class="issue-stage-text sr-only">${esc(stage.text)}</span></li>`,
-    )
-    .join("")}</ol>`;
+  if (!stages.length) return "";
+  const rows = stages.map((stage) => {
+    const current = stage.state === "current";
+    const icon = current ? CircleDot : stage.state === "done" ? CircleCheck : CircleDashed;
+    return `<li data-stage="${stage.id}" data-stage-state="${stage.state}"${current ? ' aria-current="step"' : ""}>${issueIcon(icon)}<span>${esc(stage.name)}</span><small>${esc(stage.text)}</small></li>`;
+  });
+  return `<section><h2>Progress</h2><ol class="issue-stages" aria-label="Issue stages">${rows.join("")}</ol></section>`;
 }

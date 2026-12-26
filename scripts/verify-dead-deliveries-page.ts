@@ -73,15 +73,22 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/${item.id}`);
+    await page.locator(".issue-layout").waitFor();
+    const detailed = page.locator('#issue-view-toggle[data-mode="detailed"]');
+    if (await detailed.isVisible()) await detailed.click();
+    await page.locator('.issue-layout[data-issue-view="detailed"]').waitFor();
+    const toggle = page.locator('#issue-rail-toggle[aria-expanded="false"]');
+    if (await toggle.isVisible()) await toggle.click();
     const section = page.locator("#dead-deliveries");
-    await expect(
-      section.getByRole("heading", { name: "Stopped after every attempt" }),
-    ).toBeVisible();
+    await expect(section.getByRole("heading", { name: "Delivery" })).toBeVisible();
     await expect(section.getByText("Linear question")).toBeVisible();
     await expect(section.getByText("Job run.resume")).toBeVisible();
+    await section.locator("li").filter({ hasText: "Linear question" }).locator("summary").click();
     await expect(section.getByText(/Linear returned 503/)).toBeVisible();
     await expect(section.getByText(/From an earlier state of this issue/)).toBeVisible();
-    await expect(section.getByRole("button", { name: "Retry" })).toHaveCount(2);
+    await expect(section.getByRole("button", { name: "Retry delivery" })).toBeVisible();
+    await expect(section.getByRole("button", { name: "Retry job" })).toBeVisible();
+    await expect(section.getByRole("button")).toHaveCount(2);
     await section.scrollIntoViewIfNeeded();
     await page.screenshot({
       path: join(directory, `dead-deliveries-${width}.png`),

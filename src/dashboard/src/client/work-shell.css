@@ -251,7 +251,11 @@
   }
 }
 @media (max-width: 620px) {
-  [data-work-view] .ds-topbar #issue-view-toggle span {
+  [data-work-view] .ds-topbar #issue-view-toggle {
+    font-size: var(--t-meta);
+    padding: 0 4px;
+  }
+  [data-work-view] .ds-topbar #issue-view-toggle svg {
     display: none;
   }
   .workspace-badge {

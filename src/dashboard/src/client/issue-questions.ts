@@ -1,5 +1,6 @@
 import type { StatusQuestion } from "../contract";
 import { CornerDownLeft } from "lucide-react";
+import { reviewDecision } from "./review-decision";
 import { issueIcon } from "./issue-icons";
 import { pruneTextDrafts } from "./draft-store";
 import { esc, linkList, plainTask } from "./format";
@@ -29,6 +30,7 @@ export interface IssueQuestionsOptions {
   linear: boolean;
   sourceless?: boolean;
   inline?: boolean;
+  transcript?: boolean;
   open?: readonly StatusQuestion[];
 }
 
@@ -262,9 +264,12 @@ export function issueQuestions(
   const answerable = plain.filter((question) => question.answerable);
   const decisions = asked
     .filter((question) => question.linkAsk)
-    .map((question) =>
-      linkAskCard(question, { linear: options.linear, sourceless: options.sourceless ?? false }),
-    )
+    .map((question) => {
+      const ask = question.linkAsk!;
+      return options.transcript && ask.kind === "rounds" && ask.rounds
+        ? reviewDecision(question, ask.rounds, options)
+        : linkAskCard(question, options);
+    })
     .join("");
   const cards = `${decisions}${answerable.length ? askForm(answerable, options.linear, options.inline === true) : ""}${plain
     .filter((question) => !question.answerable)
