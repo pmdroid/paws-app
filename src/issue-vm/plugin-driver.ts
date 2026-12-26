@@ -1,0 +1,143 @@
+import type { VmProviderPlugin } from "../plugins";
+import {
+  ACCOUNT_HOMES_TMPFS_COMMAND,
+  ProvisioningError,
+  type BootstrapClock,
+  type ExeDevBootstrap,
+} from "../provisioning";
+import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver";
+import { createExeDevIssueVms, type IssueExeDevVmAdapter } from "./exe-dev";
+import { createFirstBootIssueVmDriver } from "./first-boot";
+import { WakeCheckError } from "./wake-error";
+
+export type InstalledVmDrivers = {
+  providers: readonly VmProviderPlugin[];
+  bootstrap(provider: VmProviderPlugin): Promise<ExeDevBootstrap>;
+  runnerVersion?: string;
+};
+
+export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
+  const { adapter, runnerBootstrap: boot, definition } = plugin;
+  if (typeof adapter.verifyInbound !== "function")
+    return "The plugin cannot verify inbound access.";
+  if (!/^[a-z][a-z0-9-]{0,35}-$/.test(definition.vm?.namePrefix ?? "paws-"))
+    return "The plugin has an invalid VM name prefix.";
+  if (boot?.kind === "first-boot") {
+    try {
+      if (typeof adapter.createFirstBoot !== "function" || boot.plan().startPoweredOff !== true)
+        return "The plugin cannot confirm a protected first boot.";
+      return plugin.catalogue.sizes().length ? null : "The plugin offers no VM sizes.";
+    } catch {
+      return "The plugin could not report its first-boot configuration.";
+    }
+  }
+  if (boot?.kind !== "remote-exec" || typeof adapter.exec !== "function")
+    return "The plugin cannot install a runner.";
+  if (plugin.capabilities.sleep && (!adapter.sleep || !adapter.wake))
+    return "The plugin cannot suspend and resume a VM.";
+  return null;
+}
+
+export function verifyRemoteWake(adapter: Pick<IssueExeDevVmAdapter, "verifyInbound" | "exec">) {
+  return async (name: string) => {
+    try {
+      if (!adapter.verifyInbound) throw new Error("The provider cannot verify inbound access.");
+      await adapter.verifyInbound(name);
+      const result = await adapter.exec(name, ACCOUNT_HOMES_TMPFS_COMMAND, { timeoutMs: 60_000 });
+      if (result.exitCode !== 0) throw new Error("Account homes are not in memory.");
+    } catch (cause) {
+      throw new WakeCheckError(
+        `${name}: could not verify inbound access and memory-only account homes.`,
+        cause,
+      );
+    }
+  };
+}
+
+export function installedVmDriver(
+  plugin: VmProviderPlugin,
+  options: Omit<IssueVmDriverOptions, "getVm" | "snapshot"> & {
+    runnerVersion?: string;
+    clock?: BootstrapClock;
+    loadBootstrap(): Promise<ExeDevBootstrap>;
+    remember(name: string, id: string): Promise<void>;
+  },
+) {
+  const { adapter, runnerBootstrap: boot, definition, catalogue } = plugin;
+  if (!boot || issueVmDriverProblem(plugin)) return null;
+  if (boot.kind === "first-boot") {
+    if (!options.runnerVersion || !adapter.createFirstBoot) return null;
+    return createFirstBootIssueVmDriver({
+      ...options,
+      runnerVersion: options.runnerVersion,
+      bootstrap: boot,
+      adapter: {
+        status: (name) => adapter.status(name),
+        delete: (name) => adapter.delete(name),
+        createFirstBoot: adapter.createFirstBoot.bind(adapter),
+      },
+      verifyInbound: (name) => adapter.verifyInbound!(name),
+      size: catalogue
+        .sizes()
+        .map(({ cpu: vcpus, memoryGb, diskGb }) => ({ vcpus, memoryGb, diskGb })),
+      namePrefix: definition.vm?.namePrefix,
+      canCreate: () => true,
+    });
+  }
+  async function inspect(name: string) {
+    const state = await adapter.status(name);
+    return state === "missing" ? null : { state, status: state };
+  }
+  const remote: IssueExeDevVmAdapter = {
+    async createIssueVm(name, size, key, _image, reporter) {
+      const vm = await adapter.create(name, size, key, reporter);
+      if (vm.name !== name || !vm.id) throw new Error("The provider returned the wrong VM.");
+      await adapter.closeInbound?.(name);
+      await adapter.verifyInbound!(name);
+      return { vm, image: "no" };
+    },
+    inspect,
+    status: (name) => adapter.status(name),
+    exec: (name, command, call) => adapter.exec!(name, command, call),
+    sleep: (name, reporter) => adapter.sleep!(name, reporter),
+    wake: (name, reporter) => adapter.wake!(name, reporter),
+    delete: (name, reporter) => adapter.delete(name, reporter),
+    verifyInbound: (name) => adapter.verifyInbound!(name),
+    bootstrap: {
+      ...boot,
+      async start(runner) {
+        await runner.stageToken();
+        await runner.joinTailnet();
+        const enrolled = await runner.enroll();
+        await runner.start();
+        return enrolled;
+      },
+    },
+  };
+  const vms = createExeDevIssueVms({
+    ...options,
+    adapter: remote,
+    loadSettings: async () => ({ exeDevImage: false, exeDevStandalone: false }),
+  });
+  return createProviderIssueVmDriver(
+    {
+      ...definition.vm,
+      id: definition.name,
+      label: definition.vm?.label ?? definition.name,
+      catalogue,
+      recheckWake: definition.vm?.recheckWake ?? true,
+      reuseSleeping: plugin.capabilities.sleep && definition.vm?.reuseSleeping !== false,
+    },
+    vms,
+    {
+      ...options,
+      snapshot: () => null,
+      verifyWake: verifyRemoteWake(remote),
+      async getVm(name) {
+        const vm = await inspect(name);
+        if (!vm) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+        return { name, ...vm };
+      },
+    },
+  );
+}

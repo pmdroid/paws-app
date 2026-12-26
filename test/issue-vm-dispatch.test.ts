@@ -24,6 +24,8 @@ import {
 } from "../src/db";
 import {
   createFakeIssueVmDriver,
+  issueVmDriverProblem,
+  WakeCheckError,
   handleIssueVmGrantRequest,
   enabledIssueVmProviders,
   createIssueVmDrivers,
@@ -37,7 +39,8 @@ import {
   ISSUE_VM_CATALOG,
   type IssueVmDrivers,
 } from "../src/issue-vm";
-import { createExeDevVmPlugin } from "../src/plugins";
+import { fakeVmProvider } from "./fake-vm-provider";
+import { createExeDevVmPlugin, boatCatalogue, type VmProviderPlugin } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import {
   createExeDev,
@@ -158,6 +161,67 @@ test("production startup builds the VM-host and all cloud drivers", async () => 
   ]);
   const host = createFakeIssueVmDriver();
   expect(createIssueVmDrivers(db, { host }, cloud())).toEqual({ host });
+});
+
+test("plugin drivers verify inbound access and memory-only homes before reusing a VM", async () => {
+  const db = await world();
+  await member(db);
+  const { plugin } = fakeVmProvider();
+  const adapter = { ...plugin.adapter, async verifyInbound() {} };
+  const vm = { label: "Test", secret: plugin.secret, namePrefix: "demo-" };
+  const provider = {
+    ...plugin,
+    definition: { ...plugin.definition, vm },
+    catalogue: boatCatalogue,
+    adapter,
+  };
+  const setup = cloud();
+  const bootstrap = createFakeBootstrap();
+  const drivers = (p: VmProviderPlugin) =>
+    createIssueVmDrivers(db, undefined, {
+      ...setup,
+      installed: { providers: [p], bootstrap: async () => bootstrap },
+    });
+  const unverified = createExeDevVmPlugin(
+    { ...setup.exeDev, verifyInbound: undefined },
+    () => false,
+  );
+  expect(issueVmDriverProblem(unverified)).toContain("inbound");
+  const unsafe = { ...provider, adapter: plugin.adapter };
+  expect(issueVmDriverProblem(unsafe)).toContain("inbound");
+  expect(drivers(unsafe).fake).toBeUndefined();
+  const driver = drivers(provider).fake!;
+  const id = await db.transaction((q) =>
+    recordIssueVmSteps(q, {
+      workspaceId: "ws",
+      memberUserId: "owner",
+      itemId: "PAS-1",
+      provider: "fake",
+      registry: { resolveInstalled: () => provider },
+      now: Date.now(),
+    }),
+  );
+  const name = "demo-" + id.toLowerCase();
+  bootstrap.installed.add(name);
+  await createIssueVmLifecycle(db, { drivers: { fake: driver } }).sweep();
+  expect((await vms(db))[0]).toMatchObject({
+    state: "awake",
+    providerVmId: name,
+    provisionedSize: { vcpus: 4, memoryGb: 8, diskGb: 51 },
+  });
+  const call = { generation: 1, signal: new AbortController().signal };
+  await driver.sleep(id, call);
+  expect(await driver.reconcile(id, call)).toBe("asleep");
+  await driver.wake(id, call);
+  expect(await driver.reconcile(id, call)).toBe("awake");
+  adapter.exec = async () => ({ exitCode: 1, stdout: "", stderr: "" });
+  await expect(driver.recheckWake!(id)).rejects.toBeInstanceOf(WakeCheckError);
+  adapter.verifyInbound = async () => {
+    throw new Error("no readback");
+  };
+  await expect(driver.wake(id, call)).rejects.toBeInstanceOf(WakeCheckError);
+  await driver.delete(id, call);
+  expect(await driver.reconcile(id, call)).toBe("missing");
 });
 
 test("with a VM host on, an item waits for its VM, runs in it and sleeps on awaiting_input", async () => {

@@ -1,4 +1,5 @@
 import { and, asc, eq } from "drizzle-orm";
+import { LINEAR_PROVIDER } from "../core";
 import type { Q, Steps } from "./db";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
 import { ITEM_DEPENDENCY } from "./task-blocks";
@@ -76,7 +77,9 @@ export function* followUpAccessibleSteps(
   itemId: string,
   viewer: { workspaceId: string; userId?: string; sessionIds?: readonly string[] | null },
 ): Steps<boolean> {
-  if (!(yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId)).length) return true;
+  if (!(yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId)).length) {
+    if ((yield* getWorkItemSteps(q, itemId))?.issue?.provider !== LINEAR_PROVIDER) return true;
+  }
   const key = nativeItemVisibilityKey(itemId);
   if (viewer.sessionIds && !viewer.sessionIds.includes(key)) return false;
   if (!viewer.userId) return viewer.sessionIds != null;

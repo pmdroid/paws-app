@@ -12,6 +12,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { LINEAR_PROVIDER } from "../core";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import type { Q, Steps, Db } from "./db";
 import { workspaceMemberUsableWhere } from "./workspace";
@@ -81,6 +82,7 @@ function sessionCandidatesQuery(
 
 function nativeItemsQuery(q: Q, workspaceId: string, userId: string) {
   const { workStart: ws, workItem: i, workspaceMember: m, itemFiledIssue: f } = q.t;
+  const t = q.t.workspaceUserTeam;
   const parent = alias(i, "origin_item");
   return q.orm
     .select({
@@ -94,12 +96,18 @@ function nativeItemsQuery(q: Q, workspaceId: string, userId: string) {
     .innerJoin(i, eq(i.id, ws.itemId))
     .leftJoin(f, and(eq(f.sourceKind, ITEM_DEPENDENCY), eq(f.sourceRef, ws.itemId)))
     .leftJoin(parent, eq(parent.id, f.itemId))
+    .leftJoin(
+      t,
+      and(eq(t.workspaceId, ws.workspaceId), eq(t.userId, userId), eq(t.teamId, i.teamId)),
+    )
     .innerJoin(m, and(eq(m.workspaceId, ws.workspaceId), eq(m.userId, userId)))
     .where(
       and(
         eq(ws.workspaceId, workspaceId),
         isNull(i.sessionKey),
         isNull(i.linearIssueId),
+        // Security: Linear plugin work has no Linear session. Its team limits all descendants.
+        or(isNull(i.issueProvider), not(eq(i.issueProvider, LINEAR_PROVIDER)), isNotNull(t.teamId)),
         workspaceMemberUsableWhere(m),
       ),
     );

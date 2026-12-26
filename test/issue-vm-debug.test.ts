@@ -222,6 +222,7 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
         delegationId: id,
         sessionId: id,
         issueProvider: "linear",
+        teamId: fixtureScope.teamId,
         issueExternalId: issue.id,
         issueKey: "PAS-1",
         issueInstance: `install-${workspace}`,
