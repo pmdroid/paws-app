@@ -219,7 +219,10 @@ export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
     q.orm
       .select({ id: outbox.id, op: outbox.op, error: outbox.error, at: deadAt })
       .from(outbox)
-      .where(and(eq(outbox.status, "dead"), gte(deadAt, since.deadOutbox)))
+      // Security: Admins of every workspace read this list, and a chat failure is one workspace's.
+      .where(
+        and(eq(outbox.status, "dead"), ne(outbox.target, "alert"), gte(deadAt, since.deadOutbox)),
+      )
       .orderBy(outbox.id),
   );
   const queued = yield* q.one(

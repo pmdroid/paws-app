@@ -1,4 +1,5 @@
 import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lt, notInArray } from "drizzle-orm";
+import { enqueueAlertSteps } from "./alert-destinations";
 import type { Q } from "./db";
 import { costBudget, costBudgetLevel } from "./schema-pg";
 
@@ -128,8 +129,21 @@ export function* recordCostBudgetLevelsSteps(
       .onConflictDoNothing()
       .returning({ level: costBudgetLevel.level }),
   );
-  return raised.map((row) => row.level);
+  const levels = raised.map((row) => row.level);
+  // Why: One check can pass several levels at once, and the highest one says it all.
+  const level = Math.max(...levels);
+  if (levels.length > 0)
+    yield* enqueueAlertSteps(
+      q,
+      `cost_budget:${month}:${level}`,
+      { workspaceId, title: costBudgetTitle(month, level), text: detail },
+      input.now,
+    );
+  return levels;
 }
+
+export const costBudgetTitle = (month: string, level: number) =>
+  `${level}% of the ${month} budget is used`;
 
 export function* reachedCostBudgetLevelsSteps(q: Q, workspaceId: string, now: number) {
   return yield* q.all(

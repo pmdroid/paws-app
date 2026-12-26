@@ -5,6 +5,7 @@ import { routeHref } from "./route";
 import { Button } from "./ui/button";
 import { SettingsChoice, SettingsRow, SettingsSection } from "./ui/design";
 import { Input } from "./ui/input";
+import { NativeSelect } from "./ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
 const PRICES = "/api/settings/runner-prices";
@@ -14,6 +15,7 @@ const RUNS = "/api/settings/cost-export/runs";
 const RUN = "/api/settings/cost-export/run";
 const CHECK = "/api/settings/cost-export/check";
 const BUDGET = "/api/settings/cost-budget";
+const DESTINATIONS = "/api/settings/alert-destinations";
 const DAY_MS = 86_400_000;
 
 type RunnerPrice = { runnerId: string; name: string; monthlyUsd: number | null };
@@ -259,6 +261,137 @@ function MonthlyBudget() {
         ends. Paws never stops work over it. Leave the field blank for no budget.
       </p>
       {data ? <BudgetForm initial={data} /> : <ResourceFeedback message={message} retry={retry} />}
+    </section>
+  );
+}
+
+const chatServices = { slack: "Slack", discord: "Discord", teams: "Microsoft Teams" };
+type ChatService = keyof typeof chatServices;
+type LastAlert = { status: string; error: string | null; at: number } | null;
+type Destinations = { chat: { service: ChatService; enabled: boolean; last: LastAlert } | null };
+const loadDestinations = (signal: AbortSignal) => request<Destinations>(DESTINATIONS, { signal });
+
+function ChatAlertsForm({ initial }: { initial: Destinations }) {
+  const [{ chat }, setSaved] = useState(initial);
+  const [service, setService] = useState<ChatService>(chat?.service ?? "slack");
+  const [enabled, setEnabled] = useState(chat?.enabled ?? false);
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
+  const stored = chat?.service === service;
+  const secondary = { type: "button", variant: "neutral", size: "sm" } as const;
+
+  function act(done: string, init: RequestInit) {
+    setBusy(true);
+    setMessage(null);
+    void request<Destinations | { sent: true }>(DESTINATIONS, init)
+      .then((result) => {
+        if (!("sent" in result)) {
+          setSaved(result);
+          setEnabled(result.chat?.enabled ?? false);
+          setUrl("");
+        }
+        setMessage({ text: done });
+      })
+      .catch((cause) => setMessage(failure(cause)))
+      .finally(() => setBusy(false));
+  }
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const next = { service, enabled, ...(url ? { url } : {}) };
+    act("Chat alerts saved.", write("PUT", { chat: next }));
+  }
+
+  return (
+    <form aria-label="Chat alerts" onSubmit={save}>
+      <fieldset disabled={busy}>
+        <SettingsRow
+          label="Send to chat"
+          hint="Sends each budget level once a month, even if the budget changes."
+        >
+          <SettingsChoice
+            kind="toggle"
+            label="Enabled"
+            checked={enabled}
+            onChange={(event) => setEnabled(event.target.checked)}
+          />
+        </SettingsRow>
+        <SettingsRow label="Chat service" controlId="alert-chat-service">
+          <NativeSelect
+            id="alert-chat-service"
+            value={service}
+            onChange={(event) => setService(event.target.value as ChatService)}
+          >
+            {Object.entries(chatServices).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </NativeSelect>
+        </SettingsRow>
+        <SettingsRow
+          label="Webhook address"
+          hint="Create an incoming webhook in the chat service. Paws never shows the address again."
+          controlId="alert-chat-url"
+        >
+          <Input
+            id="alert-chat-url"
+            type="password"
+            autoComplete="off"
+            placeholder={stored ? "Saved" : "https://"}
+            required={!stored}
+            value={url}
+            onInput={(event) => setUrl(event.currentTarget.value)}
+          />
+        </SettingsRow>
+        <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+          <Button type="submit" size="sm">
+            Save chat alerts
+          </Button>
+          {chat && (
+            <>
+              <Button
+                {...secondary}
+                disabled={!stored || url !== ""}
+                onClick={() => act("Test message sent.", write("POST"))}
+              >
+                Send test
+              </Button>
+              <Button
+                {...secondary}
+                onClick={() => act("Chat address removed.", write("PUT", { chat: null }))}
+              >
+                Remove
+              </Button>
+            </>
+          )}
+        </div>
+      </fieldset>
+      <Feedback message={message} />
+      {chat?.last && (
+        <p className="ds-hint">
+          Last alert ({new Date(chat.last.at).toISOString().slice(0, 10)}): {chat.last.status}.{" "}
+          {chat.last.error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function BudgetAlerts() {
+  const { data, message, retry } = useResource(loadDestinations);
+  return (
+    <section aria-label="Budget alerts" className="mb-4">
+      <SettingsSection>Budget alerts</SettingsSection>
+      <p className="ds-hint mb-3">
+        Budget warnings always show on the Alerts page. Paws can also post them to a chat channel,
+        with the workspace name, the amount and the budget.
+      </p>
+      {data ? (
+        <ChatAlertsForm initial={data} />
+      ) : (
+        <ResourceFeedback message={message} retry={retry} />
+      )}
     </section>
   );
 }
@@ -602,6 +735,7 @@ export function CostsSettings({ admin }: { admin: boolean }) {
   return (
     <div className="@container/settings min-w-0">
       {admin && <MonthlyBudget />}
+      {admin && <BudgetAlerts />}
       {admin && <RunnerPrices />}
       <ModelPrices admin={admin} />
       {admin && <ExportToS3 />}

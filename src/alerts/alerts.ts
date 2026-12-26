@@ -41,6 +41,7 @@ import {
   type Steps,
   runnerAgentName,
   workAccountPolicySteps,
+  costBudgetTitle,
 } from "../db";
 import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
@@ -929,7 +930,7 @@ export async function readAlerts(
     ...budget.map(({ month, level, detail, raisedAt }): Alert => ({
       id: `cost_budget:${month}:${level}`,
       severity: level >= 100 ? "critical" : "warning",
-      title: `${level}% of the ${month} budget is used`,
+      title: costBudgetTitle(month, level),
       detail,
       since: raisedAt,
     })),
