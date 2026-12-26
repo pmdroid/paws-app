@@ -26,6 +26,7 @@ import {
   listStartupPausesSteps,
   listWorkItems,
   lockStartupPauseSteps,
+  postgresDb,
   saveStartupPauseSteps,
   type Db,
   type StartupPause,
@@ -279,6 +280,27 @@ test("reviewer preparation receives the configured fallback without adding one t
   ]);
 }, 90_000);
 
+test("a reviewer that isn't installed asks before the work starts and names it", async () => {
+  const result = await runPreflight({ preparation: true, times: 0, installed: ["claude"] });
+  expect(result.state, result.detail).toBe("awaiting_input");
+  expect(result.implemented, result.detail).toBe(false);
+  expect(result.preparations).toEqual([]);
+  expect(result.questions, result.detail).toHaveLength(1);
+  expect(result.questions[0]).toContain("the reviewer is set to Codex");
+  expect(result.questions[0]).toContain("choose Retry");
+}, 90_000);
+
+test("an installed reviewer fallback from the settings lets the work start", async () => {
+  const result = await runPreflight({
+    preparation: true,
+    times: 0,
+    installed: ["codex"],
+    reviewerFallback: true,
+  });
+  expect(result.implemented, result.detail).toBe(true);
+  expect(result.questions, result.detail).toEqual([]);
+}, 90_000);
+
 function failedInsert(code: string, constraint?: string): () => Error {
   return () =>
     new Error(
@@ -366,6 +388,7 @@ async function runPreflight(fault: {
   scope?: string;
   unavailableReviewer?: boolean;
   reviewerFallback?: boolean;
+  installed?: string[];
   pause?: (db: Db) => Promise<unknown>;
   until?: (db: Db) => Promise<boolean>;
 }): Promise<{
@@ -412,7 +435,16 @@ async function runPreflight(fault: {
   const mirror =
     fault.mirror === undefined ? null : await serveMirror(layout, fault.mirror, fault.times);
   const preparations: Array<Pick<RunAgentOptions, "role" | "fallbackProfile">> = [];
-  const { db, close } = await tempStore();
+  const { db: stored, close } = await tempStore();
+  const installed = fault.installed?.map((id) => ({
+    id,
+    label: id,
+    version: "1.0.0",
+    program: undefined,
+  }));
+  const db = installed
+    ? postgresDb(stored.orm, undefined, undefined, undefined, () => installed)
+    : stored;
   const tracker = createFakeTracker([
     {
       linearIssueId: "issue",

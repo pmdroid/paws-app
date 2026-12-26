@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { decideCloseoutGate, evaluateCandidate, PolicyFetchError, type Evaluation } from "./run";
-import type { CodexReviewer } from "./reviewer";
+import type { Reviewer } from "./reviewer";
 import type { CloseoutMirror } from "./types";
 
 const exec = promisify(execFile);
@@ -120,7 +120,7 @@ function candidate() {
   return { session: "impl-session", model: "claude", provider: "anthropic" };
 }
 
-function reviewer(finding?: string): CodexReviewer {
+function reviewer(finding?: string): Reviewer {
   return {
     async review() {
       return {
