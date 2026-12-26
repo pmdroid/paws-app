@@ -254,6 +254,13 @@ describePglite((connect) => {
     );
     const [memory] = await work.attachCredentials("new", [envelope("new", "login_check", "mem")]);
     expect(memory!.credential?.version).toBe(1);
+    for (const invalid of [
+      [...files, ...files],
+      [{ ...files[0]!, path: ".claude/.credentials.json" }],
+    ])
+      await expect(
+        work.storeCredential("new", { accountId: stored, version: 2, files: invalid }),
+      ).rejects.toThrow();
 
     expect(await work.storeCredential("new", { accountId: stored, version: 2, files })).toBe(
       "written",
@@ -657,10 +664,14 @@ describePglite((connect) => {
           leaseId,
           files,
         });
-      if (agent === "codex")
-        await expect(
-          publish(winner, lease.leaseId, signIn(NOW, NOW + 3600_000, "different-device")),
-        ).rejects.toThrow();
+      if (agent === "codex") {
+        for (const invalid of [
+          signIn(NOW, NOW + 3600_000, "different-device"),
+          [...ready, ...ready],
+          [...ready, { ...ready[0]!, path: ".claude/.credentials.json" }],
+        ])
+          await expect(publish(winner, lease.leaseId, invalid)).rejects.toThrow();
+      }
       expect(await publish(winner, lease.leaseId)).toBe("written");
       await expect(publish(winner, lease.leaseId)).rejects.toThrow();
       expect(
