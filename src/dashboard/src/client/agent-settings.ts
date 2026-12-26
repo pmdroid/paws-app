@@ -688,7 +688,10 @@ export function createAgentSettings(
         });
         if (started !== generation) return;
         const { warnings, ...settings } = data;
-        view.data = { ...settings, workspaceChoice: view.data?.workspaceChoice };
+        view.data = {
+          ...settings,
+          workspaceChoice: settings.workspaceChoice ?? view.data?.workspaceChoice,
+        };
         view.presetEdits = false;
         view.presetRows = Object.entries(settings.presets ?? {}).map(([name, preset]) => ({
           name,
