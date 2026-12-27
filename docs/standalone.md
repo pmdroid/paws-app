@@ -140,7 +140,7 @@ What you can rely on:
 
 - **Only committed work is copied.** Changed, staged and new files stay out until you commit them. Paws reads new commits of the branch each time work starts.
 - **What you have stays as it is.** Paws changes none of your files, branches and settings, and starts none of the programs that the folder's Git settings and hooks name.
-- **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is. The list to choose from shows folders, never files, and only on the dashboard of a Paws that runs without sign-in. Everyone with an account on this computer can open that dashboard, and there they can see the names of your folders too.
+- **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is. The list to choose from shows folders, never files, and only on the dashboard of a Paws that runs without sign-in. Everyone with an account on this computer can open that dashboard, and so can the devices of your tailnet if you opened Paws to it. There they can see the names of your folders too.
 
 Commits that Paws makes there have the author `Paws <paws@paws.invalid>`.
 
