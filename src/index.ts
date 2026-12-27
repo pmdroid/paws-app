@@ -776,7 +776,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (ensured.created)
       journal(`Runner authority initialized. Command key: ${ensured.signingKeys[0].keyId}`);
   }
-  const env = { ...runtime.env, host: publicDashboard ? runtime.env.host : LOOPBACK };
+  const env = { ...runtime.env, host: publicDashboard || local ? runtime.env.host : LOOPBACK };
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
   const snapshotJobs = new Map<string, NonNullable<ReturnType<typeof createVmSnapshots>>>();
