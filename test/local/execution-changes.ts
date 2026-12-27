@@ -79,7 +79,6 @@ export async function probeExecutionChanges(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: root,
-    linearTaskModes: true,
     remoteExecution: remote,
     launch: () => {
       throw new Error("Local agent launch is forbidden");

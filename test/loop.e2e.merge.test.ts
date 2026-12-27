@@ -108,7 +108,6 @@ test("Closeout retries when main regains a policy lost during the turn", async (
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -288,7 +287,6 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -401,7 +399,6 @@ test("an unreadable CI read retries the merge job and fails the task with the re
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
     publicationGitExec,
@@ -506,7 +503,6 @@ test.each([
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
       githubForRepository: forGitHub(() => ({
@@ -609,7 +605,6 @@ for (const race of ["token", "merge", "followup"] as const) {
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       githubForRepository: forGitHub(() => ({
         appId: "1",
@@ -892,7 +887,6 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
       admission: workspaceAdmission(db),
       jobs,
       outbox,
-      tracker,
       files,
       secretsDir: path.join(layout.pawsRoot, "secrets"),
       pawsRoot: layout.pawsRoot,

@@ -93,7 +93,6 @@ async function blockedAfterCleanupFailure() {
   ]);
   const orchestrator = attachOrchestrator({
     store: db,
-    tracker,
     pawsRoot: home,
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),

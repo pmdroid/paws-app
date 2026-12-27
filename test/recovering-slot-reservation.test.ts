@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
@@ -28,8 +29,7 @@ import {
   type Job,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
+import { createFakeLinearIssueLifecycle } from "../src/linear";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -80,9 +80,7 @@ test("twenty recovering items share one free runner and do not fail for capacity
             ["failed", "awaiting_input"].includes(item.state),
           ),
         ).toHaveLength(0);
-        const running = (await listWorkItems(db)).filter((item) =>
-          started.has(item.linearIdentifier!),
-        );
+        const running = (await listWorkItems(db)).filter((item) => started.has(item.key!));
         for (const item of running)
           expect(lines.filter((line) => line.includes(`item=${item.id}`)).join("\n")).not.toContain(
             "Waiting for a free slot",
@@ -140,7 +138,7 @@ test("a failed preparation releases its reservation and the next recovering item
         expect(started.size, lines.join("\n")).toBe(1);
         expect(lines.join("\n")).not.toContain("Waiting for a free slot");
         const failed = (await listWorkItems(db)).filter((item) => item.state === "awaiting_input");
-        expect(failed.map((item) => item.linearIdentifier!)).toHaveLength(1);
+        expect(failed.map((item) => item.key!)).toHaveLength(1);
         expect(failed[0]!.id).toBe(failing!);
         expect(started.has(failed[0]!.linearIdentifier!)).toBe(false);
       },
@@ -296,25 +294,22 @@ async function runRecovering(input: {
     },
   });
   const identifiers = Array.from({ length: input.count }, (_, index) => `ENG-${index + 1}`);
-  const tracker = createFakeTracker(
-    identifiers.map((identifier, index) => ({
-      linearIssueId: `issue-${index}`,
-      identifier,
-      title: `Task ${identifier}`,
-      description: null,
-      subIssues: [],
-    })),
-  );
+  const issues: TestIssue[] = identifiers.map((identifier, index) => ({
+    id: `issue-${index}`,
+    identifier,
+    title: `Task ${identifier}`,
+    description: null,
+  }));
   const jobs = new JobLoop(db, input.clock, { concurrency: input.count, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, input.clock);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     clock: input.clock,
     pawsRoot: root,
     home: root,
-    tracker,
+    issues,
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
     scheduling: async () => ({}),
     reviewRequirements: async () => ({
@@ -385,7 +380,7 @@ async function runRecovering(input: {
             const item = (await listWorkItems(db)).find(
               (row) => row.currentRunId === command.runId,
             );
-            if (item) started.add(item.linearIdentifier!);
+            if (item) started.add(item.key!);
           }
         }
       }
@@ -397,20 +392,7 @@ async function runRecovering(input: {
   let loop: Promise<void> | undefined;
   try {
     for (const [index] of identifiers.entries()) {
-      await orchestrator.onLinearEvent({
-        dedupeKey: `created:${index}`,
-        deliveryId: null,
-        source: "webhook",
-        action: "created",
-        sessionId: `session-${index}`,
-        issueId: `issue-${index}`,
-        activityId: null,
-        actorId: null,
-        body: null,
-        signal: null,
-        updatedAtMs: Date.now(),
-        payload: "{}",
-      });
+      await orchestrator.startIssue();
       const item = (await listWorkItems(db)).find((row) => row.sessionKey === `session-${index}`)!;
       await recordLinearInstallation(db, {
         organizationId: "org",
@@ -430,7 +412,7 @@ async function runRecovering(input: {
         itemId: item.id,
         workspaceId: workspace.id,
         expectedGeneration: 0,
-        tracker,
+        issues,
         lifecycle: createFakeLinearIssueLifecycle({
           id: `issue-${index}`,
           teamId: "team",
@@ -469,16 +451,14 @@ async function runRecovering(input: {
           .filter((job) => job.queue === JOB_KIND.resume)
           .map((job) => resumeLine(db, job)),
       ),
-      items: (await listWorkItems(db)).map((item) => `${item.linearIdentifier}:${item.state}`),
+      items: (await listWorkItems(db)).map((item) => `${item.key}:${item.state}`),
       lines: input.lines,
     });
     expect(started.size, detail).toBe(Math.min(input.count, input.capacity));
     if (input.clock instanceof FakeClock) {
       expect(await parked(), detail).toBe(input.count - input.capacity);
     }
-    for (const item of (await listWorkItems(db)).filter((row) =>
-      started.has(row.linearIdentifier!),
-    ))
+    for (const item of (await listWorkItems(db)).filter((row) => started.has(row.key!)))
       expect([...(prepared.get(item.id) ?? [])].sort()).toEqual(["implementer", "reviewer"]);
     await input.assert(started, db);
   } finally {

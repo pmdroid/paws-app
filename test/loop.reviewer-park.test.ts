@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { useFixtureSettings } from "./fixture-agent-defaults";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -24,9 +25,7 @@ import {
   fixRoundsSteps,
 } from "../src/db";
 import { issueVmPlacementSteps } from "../src/issue-vm";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { itemPathId } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { findOpenQuestion } from "../src/questions";
 import type { RuntimeList } from "../src/runtimes";
 import * as h from "./e2e-harness";
@@ -97,7 +96,7 @@ async function verified(
   let settings = reviewWith("gpt-other");
   const { db, close } = await tempStore();
   await withoutForeignKeys(db);
-  const tracker = createFakeTracker([{ ...issue, description: null }]);
+  const issues: TestIssue[] = [{ ...issue, description: null }];
   let elapsed = 0;
   const clock = { now: () => Date.now() + elapsed, mono: () => systemClock.mono() + elapsed };
   const [jobs, outbox] = [new JobLoop(db, clock), new OutboxDispatcher(db, clock)];
@@ -145,8 +144,8 @@ async function verified(
   const owner = { workspaceId: "ws", memberUserId: "owner" };
   const vm = { requests: 0, providers: ["boat"] as ("boat" | "host")[] };
   const attach = (itemRunners: boolean, issueVms = false) =>
-    attachOrchestrator({
-      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, tracker, retryBaseMs: 10 },
+    attachTestWork({
+      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, issues, retryBaseMs: 10 },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
@@ -258,7 +257,7 @@ async function verified(
     },
   };
   try {
-    await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
+    await orchestrator.startIssue();
     const fixes = mode === "enforce" && rulecheck === "findings";
     const blocked = rulecheck === "missing" || (mode === "enforce" && rulecheck === "unjudged");
     const ready = async () => {

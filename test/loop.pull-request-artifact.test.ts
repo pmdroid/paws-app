@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "bun:test";
@@ -14,8 +15,6 @@ import {
   createFakeGitHub,
   createFakePullRequestArtifacts,
 } from "../packages/plugin-github/src/github";
-import { createFakeTracker } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { githubClient, repoLayout, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { fakeAgent, linearEvent, PRIVATE_KEY, reviewReporting } from "./loop-e2e-support";
 import { workspaceAdmission } from "./fake-workspace";
@@ -26,7 +25,7 @@ async function publish(flag: boolean) {
   const layout = await repoLayout("paws-artifact-");
   const subIssues = [{ linearIssueId: "iss-2", identifier: "ENG-2", title: "Export rows" }];
   const parent = { linearIssueId: "parent", identifier: "ENG-1", title: "Add", description: null };
-  const tracker = createFakeTracker([{ ...parent, subIssues }]);
+  const issues: TestIssue[] = [{ ...parent, subIssues }];
   const github = createFakeGitHub();
   const artifacts = createFakePullRequestArtifacts();
   const patches: { body: string }[] = [];
@@ -43,7 +42,7 @@ async function publish(flag: boolean) {
   const base = githubClient(layout.bare, github);
   const jobs = new JobLoop(db, systemClock);
   let launches = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
@@ -51,7 +50,7 @@ async function publish(flag: boolean) {
     pawsRoot: layout.pawsRoot,
     closeoutGate: (gate) => createCloseoutGate({ ...gate, reviewRetryDelaysMs: [0, 0, 0] }),
     home: layout.home,
-    tracker,
+    issues,
     journal: (line) => journal.push(line),
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     githubForRepository: forGitHub(() => ({
@@ -88,10 +87,10 @@ async function publish(flag: boolean) {
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "parent"));
+    await orchestrator.startIssue();
     for (let ticks = 0; ticks < 20 && github.opened.length === 0; ticks += 1)
       if ((await tickWithRestartsPg(jobs, orchestrator, db)) === null) break;
-    const item = (await listWorkItems(db)).find((each) => each.linearIdentifier === "ENG-2")!;
+    const item = (await listWorkItems(db)).find((each) => each.key === "ENG-2")!;
     return {
       opened,
       artifacts,

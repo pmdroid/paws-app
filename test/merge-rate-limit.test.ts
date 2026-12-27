@@ -1,3 +1,4 @@
+import { postedTexts, attachTestWork, type TestIssue } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -7,8 +8,6 @@ import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listJobs, type Db } from "../src/db";
 import { createFakeGitHub, createFetchGitHubClient } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -87,15 +86,14 @@ async function delegate(
   target = "/git/ref/heads/",
 ) {
   const layout = await repoLayout("paws-merge-rate-limit-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "limited",
+      id: "limited",
       identifier: "ENG-11",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -110,14 +108,14 @@ async function delegate(
   let remaining = times;
   let injected = 0;
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
+    issues,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
     githubForRepository: forGitHub(() => ({
@@ -156,22 +154,22 @@ async function delegate(
       return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
     },
   });
-  await orchestrator.onLinearEvent(linearEvent());
+  await orchestrator.startIssue();
   const detail = async () =>
     JSON.stringify({
       state: await stateOfPg(db, "ENG-11"),
       jobs: (await listJobs(db)).map(
         (job) => `${job.queue}:${job.status}:${job.attempts}:${job.lastError ?? ""}`,
       ),
-      progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+      progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
     });
   return {
     db,
     get injected() {
       return injected;
     },
-    progress: (kind: string) =>
-      tracker.progress.filter((update) => update.kind === kind).map((update) => update.body),
+    progress: async (kind: string) =>
+      (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body),
     detail,
     async until(done: () => Promise<boolean>, each?: () => Promise<void>) {
       await waitFor(
@@ -201,21 +199,4 @@ function pendingMerge(db: Db, set: { runAt: number }): Promise<void> {
         .where(and(eq(q.t.job.queue, JOB_KIND.merge), eq(q.t.job.status, "pending"))),
     ),
   );
-}
-
-function linearEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:limited",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "limited",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }

@@ -203,7 +203,6 @@ async function setup(
     outbox,
     pawsRoot: root,
     home,
-    tracker,
     launch,
     linearTaskModes: true,
     files,
@@ -499,7 +498,6 @@ test("clarified parent code requests recover the ordered child queue and every c
       outbox: new OutboxDispatcher(store, systemClock),
       pawsRoot: f.root,
       home: f.home,
-      tracker: f.tracker,
       launch: f.launch,
       linearTaskModes: true,
     });

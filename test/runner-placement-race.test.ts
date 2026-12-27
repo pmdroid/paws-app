@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
@@ -22,8 +23,7 @@ import {
   type Db,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
+import { createFakeLinearIssueLifecycle } from "../src/linear";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -170,24 +170,23 @@ async function runItem(
       };
     },
   });
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue-1",
+      id: "issue-1",
       identifier: "ENG-1",
       title: "Task ENG-1",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const jobs = new JobLoop(db, systemClock, { concurrency: 2, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, systemClock);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     pawsRoot: root,
     home: root,
-    tracker,
+    issues,
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
     scheduling: async () => ({}),
     placementPollMs: 1,
@@ -237,20 +236,7 @@ async function runItem(
   const controller = new AbortController();
   let loop: Promise<void> | undefined;
   try {
-    await orchestrator.onLinearEvent({
-      dedupeKey: "created:1",
-      deliveryId: null,
-      source: "webhook",
-      action: "created",
-      sessionId: "session-1",
-      issueId: "issue-1",
-      activityId: null,
-      actorId: null,
-      body: null,
-      signal: null,
-      updatedAtMs: Date.now(),
-      payload: "{}",
-    });
+    await orchestrator.startIssue();
     const item = (await listWorkItems(db)).find((row) => row.sessionKey === "session-1")!;
     await recordLinearInstallation(db, {
       organizationId: "org",
@@ -268,7 +254,7 @@ async function runItem(
       itemId: item.id,
       workspaceId: workspace.id,
       expectedGeneration: 0,
-      tracker,
+      issues,
       lifecycle: createFakeLinearIssueLifecycle({
         id: "issue-1",
         teamId: "team",

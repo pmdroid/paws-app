@@ -63,7 +63,6 @@ async function setup(active = true) {
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: "/tmp/paws-question-answer-route",
-    tracker: null,
     clock,
   });
   const submit = (body: unknown, sessionIds: readonly string[] | null = ["ses_1"]) =>

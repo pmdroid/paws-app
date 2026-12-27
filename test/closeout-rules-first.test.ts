@@ -119,7 +119,6 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
     clock,
     pawsRoot,
     home,
-    tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
@@ -348,7 +347,6 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
     clock,
     pawsRoot,
     home,
-    tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
@@ -578,7 +576,6 @@ async function runnerChecks(
     clock,
     pawsRoot,
     home,
-    tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({

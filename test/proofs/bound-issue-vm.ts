@@ -171,7 +171,6 @@ export default {
         pawsRoot: layout.pawsRoot,
         home: layout.home,
         admission: workspaceAdmission(store),
-        tracker: proof.linear,
         journal: (line) => journal.push(line),
         linearTaskModes: true,
         intakePlacement: placement,

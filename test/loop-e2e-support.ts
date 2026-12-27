@@ -193,7 +193,6 @@ export async function runGitHubQueue(
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -435,7 +434,6 @@ export async function runCiFix(options: {
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     linearTaskModes: options.linearTaskModes,
     ...options.profiles,
     ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
@@ -542,7 +540,7 @@ export async function runCiFix(options: {
     );
     const filed = options.filed;
     if (filed) {
-      const item = (await listWorkItems(db)).find((row) => row.linearIdentifier === "ENG-94")!;
+      const item = (await listWorkItems(db)).find((row) => row.key === "ENG-94")!;
       await db.run((q) =>
         recordItemFiledIssueSteps(q, {
           ...{
@@ -668,7 +666,6 @@ export async function runRebaseConflict(
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec: checksOnPush(db),
     githubForRepository: forGitHub(() => ({
@@ -725,7 +722,7 @@ export async function runRebaseConflict(
         op: "activity",
         orderingKey: "ses_1",
         delivery: "ordered",
-        idempotencyKey: `pull-request-ready:${(await listWorkItems(db)).find((item) => item.linearIdentifier === identifier)!.id}:${await getLinearSessionGeneration(db, "ses_1")}`,
+        idempotencyKey: `pull-request-ready:${(await listWorkItems(db)).find((item) => item.key === identifier)!.id}:${await getLinearSessionGeneration(db, "ses_1")}`,
         payload: { sessionId: "ses_1", kind: "response", body: "Opened pull request #1." },
       });
       while ((await outbox.tick()).length > 0) await outbox.idle();
@@ -1133,7 +1130,7 @@ export async function queuedSummaries(db: Db): Promise<() => Promise<string[]>> 
 }
 
 export async function itemOf(db: Db, identifier: string) {
-  return (await listWorkItems(db)).find((entry) => entry.linearIdentifier === identifier);
+  return (await listWorkItems(db)).find((entry) => entry.key === identifier);
 }
 
 export async function checkpointBaseOf(db: Db, identifier: string): Promise<string | null> {
@@ -1160,7 +1157,7 @@ export async function debug(layout: { pawsRoot: string }, db: Db): Promise<strin
     );
     const items = (await listWorkItems(db))
       .sort((a, b) => a.position - b.position)
-      .map((item) => ({ linear_identifier: item.linearIdentifier, state: item.state }));
+      .map((item) => ({ linear_identifier: item.key, state: item.state }));
     return JSON.stringify({ paws: layout.pawsRoot, items, jobs });
   } catch {
     return "db closed";

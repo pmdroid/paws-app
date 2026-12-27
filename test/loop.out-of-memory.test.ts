@@ -1,3 +1,4 @@
+import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -5,8 +6,6 @@ import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { OUT_OF_MEMORY_RETRY_BODY, systemClock } from "../src/core";
 import { JobLoop, listWorkItemEventRows, listWorkItems, OutboxDispatcher } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   cloneRunnerPg,
   emptyReview,
@@ -54,27 +53,26 @@ test("a worker killed by signal 9 without an OOM kill still fails", async () => 
 async function killedTurn(failure: { errorMessage: string; failureReason?: "out_of_memory" }) {
   const layout = await repoLayout("paws-oom-loop-");
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-9",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   let sequence = 0;
   let turns = 0;
   const journalLines: string[] = [];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
-    tracker,
+    issues,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     repositories: [{ ...repository, remoteUrl: layout.bare }],
@@ -126,7 +124,7 @@ async function killedTurn(failure: { errorMessage: string; failureReason?: "out_
     },
   });
   try {
-    await orchestrator.onLinearEvent(createdEvent());
+    await orchestrator.startIssue();
     const deadline = Date.now() + 60_000;
     const settled = async () =>
       ["awaiting_input", "failed"].includes((await stateOfPg(db, "ENG-9")) ?? "");
@@ -150,29 +148,14 @@ async function killedTurn(failure: { errorMessage: string; failureReason?: "out_
       turns,
       journal: journalLines,
       state: await stateOfPg(db, "ENG-9"),
-      questions: tracker.questions,
-      detail: JSON.stringify(tracker.progress.map((update) => `${update.kind}: ${update.body}`)),
+      questions: await askedQuestions(db),
+      detail: JSON.stringify(
+        (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
+      ),
     };
   } finally {
     await orchestrator.shutdown().catch(() => undefined);
     await close();
     await layout.cleanup();
   }
-}
-
-function createdEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }

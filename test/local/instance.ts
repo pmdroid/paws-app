@@ -254,7 +254,6 @@ async function scenario(
     outbox,
     pawsRoot,
     home: process.env.HOME,
-    tracker: linear,
     repositories: [{ owner: "local", repo: "fixture", remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
       appId: "",

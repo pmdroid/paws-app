@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import type { GitHubResponse } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -7,9 +8,7 @@ import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
 import { enqueueJob, getJob, JobLoop, OutboxDispatcher, listJobs } from "../src/db";
 import { createFakeGitHub, fakeMergeReadiness } from "../packages/plugin-github/src/github";
-import { createFakeTracker } from "../src/linear";
 import { acceptGitHubDelivery } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   emptyReview,
   githubClient,
@@ -59,29 +58,28 @@ test("a parsed check_suite body wakes its merge job even when the payload has an
 
 test("a green check_suite delivery for the pull request's head merges it before the next poll", async () => {
   const layout = await repoLayout("paws-github-delivery-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "delivery",
+      id: "delivery",
       identifier: "ENG-9",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const client = githubClient(layout.bare, createFakeGitHub());
   let green = false;
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
+    issues,
     ciReadDebounceMs: 0,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec: unownedGitExec,
@@ -127,20 +125,7 @@ test("a green check_suite delivery for the pull request's head merges it before 
         typeof (job.payload as { ciWaitHead?: unknown }).ciWaitHead === "string",
     );
   try {
-    await orchestrator.onLinearEvent({
-      dedupeKey: "created:delivery",
-      deliveryId: null,
-      source: "webhook",
-      action: "created",
-      sessionId: "ses_1",
-      issueId: "delivery",
-      activityId: null,
-      actorId: null,
-      body: null,
-      signal: null,
-      updatedAtMs: Date.now(),
-      payload: "{}",
-    });
+    await orchestrator.startIssue();
     const deadline = Date.now() + 90_000;
     while (
       Date.now() < deadline &&

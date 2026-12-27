@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { rm } from "node:fs/promises";
 import { afterEach, expect, test } from "bun:test";
 import { runAgent } from "../src/acp";
@@ -10,11 +11,8 @@ import {
   listWorkItems,
   openLinkAsks,
   recordAgentUsageSteps,
-  saveTaskMode,
   spendSplitGrantedSteps,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
@@ -34,12 +32,12 @@ async function splitJob(used: boolean, staged: boolean) {
   await pair("agentbox", 1, null);
   const clock: Clock = { now: () => Date.now(), mono: () => Math.floor(performance.now()) };
   const jobs = new JobLoop(db, clock, { concurrency: 1, pollMs: 5 });
-  const issue = { linearIssueId: "issue-0", identifier: "ENG-1", title: "Task", description: null };
+  const issues: TestIssue[] = [{ id: "issue-0", identifier: "ENG-1", title: "Task", mode: "plan" }];
   let dispatched = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     ...{ store: db, admission: workspaceAdmission(db), jobs, clock, pawsRoot },
-    ...{ outbox: new OutboxDispatcher(db, clock), linearTaskModes: true, journal: () => {} },
-    tracker: createFakeTracker([{ ...issue, subIssues: [] }]),
+    ...{ outbox: new OutboxDispatcher(db, clock), journal: () => {} },
+    issues,
     launch: () => ({ command: "false", args: [], env: process.env }),
     remoteExecution: {
       dispatchOnAssignment: true,
@@ -59,20 +57,15 @@ async function splitJob(used: boolean, staged: boolean) {
     await close();
     await rm(pawsRoot, { recursive: true, force: true });
   });
-  await orchestrator.onLinearEvent({
-    ...{ dedupeKey: "created", deliveryId: null, source: "webhook", action: "created" },
-    ...{ sessionId: "session-0", issueId: "issue-0", activityId: null, actorId: null },
-    ...{ body: null, signal: null, updatedAtMs: Date.now(), payload: "{}" },
-  });
+  await orchestrator.startIssue();
   const item = (await listWorkItems(db))[0]!;
-  await saveTaskMode(db, item.id, "plan");
   const now = Date.now();
   await seed(
     db,
     (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }),
     (q) =>
       q.orm.insert(q.t.question).values({
-        ...{ id: "spend-q", itemId: item.id, sessionId: "session-0", body: "Spend?" },
+        ...{ id: "spend-q", itemId: item.id, sessionId: item.sessionId!, body: "Spend?" },
         ...{ status: "answered", createdAt: now },
       }),
   );

@@ -150,7 +150,6 @@ async function fixture(
       admission: workspaceAdmission(db),
       jobs,
       outbox,
-      tracker,
       pawsRoot,
       clock,
       githubInstallation: options.auth,

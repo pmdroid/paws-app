@@ -1,3 +1,4 @@
+import { postedTexts, attachTestWork, type TestIssue } from "./start-work";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
@@ -38,12 +39,7 @@ import { syncItemDependencies } from "../src/intake";
 import { boundGitHubHost } from "../packages/plugin-github/src/host";
 import { BranchMovedError, createFakeRepositoryAccess, createRepositoryReader } from "../src/git";
 import type { GitHubClient } from "../packages/plugin-github/src/github";
-import {
-  createFakeLinearIssueLifecycle,
-  createFakeTracker,
-  createLinearClient,
-} from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
+import { createFakeLinearIssueLifecycle, createLinearClient } from "../src/linear";
 import {
   createRemoteAgentRunner,
   publishBundleHandler,
@@ -674,15 +670,14 @@ async function runRemoteFault(fault: Fault) {
       throw new Error("GitHub git push: the connection closed before the server replied");
   };
   let late: (() => Promise<void>) | null = null;
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-42",
       title: "Write output",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const publishLost = publishBundleHandler(
     db,
     publish,
@@ -801,7 +796,7 @@ async function runRemoteFault(fault: Fault) {
 
     const jobs = new JobLoop(db, systemClock);
     if (fault !== "sealed-restart") jobs.register(PUBLISH_BUNDLE_JOB, recovery);
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
       ...(fault === "sealed-restart" ? { instanceId } : {}),
       ...(offlineIssueVm && {
@@ -815,7 +810,7 @@ async function runRemoteFault(fault: Fault) {
       outbox,
       pawsRoot: root,
       home: root,
-      tracker,
+      issues,
       repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
       publicationGitExec: unownedGitExec,
       githubMirrors: sealed,
@@ -890,7 +885,7 @@ async function runRemoteFault(fault: Fault) {
   async function recoverOnce() {
     if (!runner.faulty) return;
     if (fault === "below-minimum-expired") {
-      if (!tracker.progress.some((update) => update.body.startsWith(BELOW_MINIMUM))) return;
+      if (!(await postedTexts(db)).some((update) => update.body.startsWith(BELOW_MINIMUM))) return;
       runner.faulty = false;
       live.clear();
       await recordRunnerHostStatus(
@@ -1417,20 +1412,7 @@ async function runRemoteFault(fault: Fault) {
         locate: (path) => (path === mirror ? { access: remote, repository: "acme/fixture" } : null),
       }),
     );
-    await worker.orchestrator.onLinearEvent({
-      dedupeKey: "created:issue",
-      deliveryId: null,
-      source: "webhook",
-      action: "created",
-      sessionId: "session",
-      issueId: "issue",
-      activityId: null,
-      actorId: null,
-      body: null,
-      signal: null,
-      updatedAtMs: Date.now(),
-      payload: "{}",
-    });
+    await worker.orchestrator.startIssue();
     const item = (await listWorkItems(db))[0]!;
     await recordLinearInstallation(db, {
       organizationId: "org",
@@ -1450,7 +1432,7 @@ async function runRemoteFault(fault: Fault) {
       itemId: item.id,
       workspaceId: workspace.id,
       expectedGeneration: 0,
-      tracker,
+      issues,
       lifecycle,
     });
     await worker.orchestrator.reconcileExecution();
@@ -1469,13 +1451,13 @@ async function runRemoteFault(fault: Fault) {
       }
     }
     while ((await outbox.tick()).length > 0) await outbox.idle();
-    const progress = (kind: string) =>
-      tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);
+    const progress = async (kind: string) =>
+      (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body);
     return {
       state: (await getWorkItem(db, item.id))?.state ?? null,
-      thoughts: progress("thought"),
-      actions: progress("action"),
-      errors: progress("error"),
+      thoughts: await progress("thought"),
+      actions: await progress("action"),
+      errors: await progress("error"),
       retries: (await listJobs(db))
         .filter((job) => job.queue === JOB_KIND.resume)
         .map((job) => (job.payload as { retry?: number }).retry ?? 0),
@@ -1527,7 +1509,7 @@ async function runRemoteFault(fault: Fault) {
         jobs: (await listJobs(db)).map(
           (job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`,
         ),
-        progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+        progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
         faultedAttempts: runner.faultedAttempts,
         takeOvers: runner.takeOvers,
       }),

@@ -81,7 +81,6 @@ test("a session delegated while every runner slot is busy is queued at once and 
     outbox,
     home,
     pawsRoot: root,
-    tracker,
     linearTaskModes: true,
     launch: () => {
       throw new Error("Remote execution must not launch a local agent");

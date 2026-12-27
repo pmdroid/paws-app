@@ -105,7 +105,6 @@ async function setup(plans: string[]) {
     outbox,
     home,
     pawsRoot: root,
-    tracker,
     secretsDir: join(root, "secrets"),
     linearTaskModes: true,
     repositories: [{ owner: "acme", repo: "app", remoteUrl: source }],

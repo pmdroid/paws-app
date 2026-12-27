@@ -264,7 +264,6 @@ export async function runWithFault(fault: {
     admission: workspaceAdmission(db),
     jobs,
     outbox,
-    tracker,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
@@ -476,7 +475,7 @@ export async function runWithFault(fault: {
       waits,
       detail: JSON.stringify({
         items: (await listWorkItems(db)).map((row) => ({
-          linear_identifier: row.linearIdentifier,
+          linear_identifier: row.key,
           state: row.state,
         })),
         jobs: (await listJobs(db)).map(
@@ -499,7 +498,7 @@ export async function nothingScheduled(db: Db, clock: { now(): number }) {
 }
 
 export async function itemOf(db: Db) {
-  return (await listWorkItems(db)).find((item) => item.linearIdentifier === "ENG-7");
+  return (await listWorkItems(db)).find((item) => item.key === "ENG-7");
 }
 
 export const { privateKey } = generateKeyPairSync("rsa", {

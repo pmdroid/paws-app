@@ -104,7 +104,6 @@ test.each([false, true, "cap"] as const)(
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       launch(input) {
@@ -317,7 +316,6 @@ test("a task retried after failing moves its Linear issue to started again", asy
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     launch(input) {
@@ -401,7 +399,6 @@ test("a first run starts with main fetched, and a retried run with the main that
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
@@ -515,7 +512,6 @@ test("a frontend change without visual proof gets a fix round, publishes 16 scre
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     evidence: {
@@ -697,7 +693,6 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     linearTaskModes: true,
     files: artifactFiles,
     secretsDir: path.join(layout.pawsRoot, "secrets"),
@@ -917,7 +912,6 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     githubForRepository: forGitHub(() => ({
       appId: "",
@@ -1043,7 +1037,6 @@ test.each(["claude", "codex"])(
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       launch,
     });
@@ -1169,7 +1162,6 @@ test.each([false, true])(
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       launch,
       files,
       secretsDir: path.join(layout.pawsRoot, "secrets"),
@@ -1235,7 +1227,6 @@ test("an unconfigured repository halts with an error and never completes the ses
   const orchestrator = attachOrchestrator({
     store: db,
     admission: workspaceAdmission(db),
-    tracker,
     jobs,
     outbox,
     pawsRoot: "/unused",
@@ -1295,7 +1286,6 @@ test("a missing reviewer blocks the item and needs a person", async () => {
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     launch,
   });
@@ -1356,7 +1346,6 @@ test("a failed implementer preparation names the implementer in its question", a
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     launch,
   });
@@ -1473,7 +1462,6 @@ for (const recovery of [
         pawsRoot: layout.pawsRoot,
         home: layout.home,
         publicUrl,
-        tracker,
         launch,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
         publicationGitExec,

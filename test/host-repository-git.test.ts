@@ -265,7 +265,6 @@ test("host credentials reach real host clone and fetch without reaching reposito
       outbox,
       pawsRoot: orchestratedRoot,
       home,
-      linearTaskModes: true,
       repositories: [{ owner: "acme", repo: "private", remoteUrl }],
       linearAccess: new LinearTaskAccess(db, {
         access: access.adapter,

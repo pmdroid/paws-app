@@ -39,7 +39,6 @@ test("acknowledgement retry and duplicate replay preserve one activity UUID", as
   const orchestrator = attachOrchestrator({
     store: db,
     clock,
-    tracker,
     outbox,
     jobs: new JobLoop(db, clock),
     pawsRoot: tempHome(),
@@ -156,7 +155,6 @@ test("a merged item settles its delegation without a delegation summary", async 
   const orchestrator = attachOrchestrator({
     store: db,
     pawsRoot: tempHome(),
-    tracker,
     jobs: new JobLoop(db, systemClock),
     outbox,
   });
@@ -193,7 +191,6 @@ test("shutdown waits for work a Linear event started", async () => {
   const orchestrator = attachOrchestrator({
     store: db,
     pawsRoot: tempHome(),
-    tracker: createFakeTracker(),
     jobs: new JobLoop(db, systemClock),
     outbox,
     authorizeLinearEvent: async () => {

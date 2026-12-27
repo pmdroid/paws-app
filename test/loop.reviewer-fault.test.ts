@@ -284,7 +284,6 @@ async function harness(identifiers: string[], verdict: CloseoutVerdict) {
     clock,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     githubForRepository: forGitHub(() => ({
       appId: "1",

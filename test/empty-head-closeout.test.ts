@@ -1,3 +1,4 @@
+import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -24,9 +25,7 @@ import {
   type Db,
 } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { type AgentLaunch } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { findOpenQuestion } from "../src/questions";
 import { githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -85,15 +84,14 @@ async function scenario(commits: boolean, routed?: object) {
   const clock: Clock = { now: () => Date.now(), mono: () => Math.floor(performance.now()) };
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ACME-7",
       title: "Settings",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const checksRuns: string[] = [];
   const checksRoutes: unknown[] = [];
   const gates: string[] = [];
@@ -138,7 +136,7 @@ async function scenario(commits: boolean, routed?: object) {
     return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
   };
   const github = createFakeGitHub();
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
@@ -146,7 +144,7 @@ async function scenario(commits: boolean, routed?: object) {
     clock,
     pawsRoot,
     home: path.join(root, "home"),
-    tracker,
+    issues,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
@@ -176,7 +174,7 @@ async function scenario(commits: boolean, routed?: object) {
       if (claimed.length === 0) return;
     }
   };
-  await orchestrator.onLinearEvent(event("created", null));
+  await orchestrator.startIssue();
   await seedRows(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
   const turn = jobs.tick();
   await attachRunnerLease(db);
@@ -191,7 +189,7 @@ async function scenario(commits: boolean, routed?: object) {
     gates,
     gateRoutes,
     github,
-    tracker,
+    issues,
     orchestrator,
     flush,
     close: async () => {
@@ -213,10 +211,10 @@ test("a turn that ends at its base completes without a question, a Linear line o
       event: "answer_completed",
     });
     expect(await findOpenQuestion(s.db, "ses_1")).toBeNull();
-    expect(s.tracker.questions).toEqual([]);
-    expect(s.tracker.progress.some((update) => update.body.startsWith("Completed without"))).toBe(
-      false,
-    );
+    expect(await askedQuestions(s.db)).toEqual([]);
+    expect(
+      (await postedTexts(s.db)).some((update) => update.body.startsWith("Completed without")),
+    ).toBe(false);
     expect(s.tracker.issueStateTypes.get("issue")).toBe("completed");
     expect((await getRun(s.db, item.currentRunId!))?.status).toBe("ended");
     expect(s.checksRuns).toEqual([]);

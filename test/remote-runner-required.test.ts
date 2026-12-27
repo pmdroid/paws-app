@@ -1,16 +1,8 @@
+import { askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { expect, spyOn, test } from "bun:test";
 import { systemClock } from "../src/core";
-import {
-  JobLoop,
-  OutboxDispatcher,
-  getWorkItem,
-  listWorkItems,
-  saveTaskMode,
-  setJournalSink,
-} from "../src/db";
+import { JobLoop, OutboxDispatcher, getWorkItem, listWorkItems, setJournalSink } from "../src/db";
 import { unavailableRemoteExecution } from "../src/index";
-import { createFakeTracker } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -19,28 +11,27 @@ import { waitFor } from "./wait-for";
 test("with a workspace and no paired runner a delegated task retries, then asks for a remote runner", async () => {
   const home = tempHome();
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      mode: "answer",
+      id: "issue",
       identifier: "ENG-1",
       title: "Explain the queue",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   const stderr = spyOn(console, "error").mockImplementation(() => {});
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     home,
     pawsRoot: home,
-    tracker,
-    linearTaskModes: true,
+    issues,
     retryBaseMs: 10,
     admission: workspaceAdmission(db),
     launch: () => {
@@ -49,21 +40,8 @@ test("with a workspace and no paired runner a delegated task retries, then asks 
     remoteExecution: unavailableRemoteExecution(),
   });
   try {
-    await orchestrator.onLinearEvent({
-      dedupeKey: "created",
-      deliveryId: null,
-      source: "webhook",
-      action: "created",
-      sessionId: "session",
-      issueId: "issue",
-      activityId: null,
-      body: null,
-      signal: null,
-      updatedAtMs: 1,
-      payload: JSON.stringify({ agentSession: { creatorId: "human" } }),
-    });
+    await orchestrator.startIssue();
     const itemId = (await listWorkItems(db))[0]!.id;
-    await saveTaskMode(db, itemId, "answer");
     await orchestrator.reconcileExecution();
     await waitFor(
       async () => {
@@ -75,7 +53,7 @@ test("with a workspace and no paired runner a delegated task retries, then asks 
     );
     await outbox.idle();
     expect(lines).not.toContain("item ENG-1 failed: answer_error");
-    expect(tracker.questions.map((question) => question.body).join("\n")).toContain(
+    expect((await askedQuestions(db)).map((question) => question.body).join("\n")).toContain(
       "Paws couldn't start the agent after 3 tries: A remote runner is required.",
     );
   } finally {

@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -23,9 +24,7 @@ import {
   takeTestPermit,
 } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { type AgentLaunch } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { defaultRecorder } from "../src/metrics";
 import { cloneRunnerPg, githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -122,15 +121,14 @@ async function runScenario(
   let finish: (() => unknown) | undefined;
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-11",
       title: "Metrics check",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const runner = cloneRunnerPg(
     repository,
@@ -256,7 +254,7 @@ async function runScenario(
     return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
   };
   const github = createFakeGitHub();
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
@@ -264,7 +262,7 @@ async function runScenario(
     clock,
     pawsRoot,
     home,
-    tracker,
+    issues,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
@@ -292,13 +290,7 @@ async function runScenario(
   });
   defaultRecorder.drain(Number.POSITIVE_INFINITY);
   try {
-    await orchestrator.onLinearEvent({
-      dedupeKey: "ev-1",
-      action: "created",
-      sessionId: "ses_1",
-      issueId: "issue",
-      payload: "{}",
-    } as AcceptedLinearEvent);
+    await orchestrator.startIssue();
     await jobs.tick();
     const items = await listWorkItems(db);
     expect(items.length).toBe(1);

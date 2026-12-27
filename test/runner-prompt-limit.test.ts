@@ -1,15 +1,11 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { RunnerCommandRejectedError, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, listOutbox, listWorkItems } from "../src/db";
-import {
-  createFakeTracker,
-  type AcceptedLinearEvent,
-  type LinearActivitySnapshot,
-} from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
+import { type LinearActivitySnapshot } from "../src/linear";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -38,15 +34,14 @@ async function harness(helper: (prompt: string) => Promise<never>) {
   const root = join(home, "paws");
   mkdirSync(root);
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-1",
       title: "Fix the tar extraction",
       description: DESCRIPTION,
-      subIssues: [],
     },
-  ]);
+  ];
   const tarDump = Array.from(
     { length: 400 },
     (_, line) => `tar: source/file-${line}: Cannot open: Function not implemented`,
@@ -61,15 +56,14 @@ async function harness(helper: (prompt: string) => Promise<never>) {
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   let intake = true;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     home,
     pawsRoot: root,
-    tracker,
-    linearTaskModes: true,
+    issues,
     intakeHelper: async ({ prompt }) => {
       helperCalls.push(prompt);
       return helper(prompt);
@@ -103,7 +97,7 @@ async function harness(helper: (prompt: string) => Promise<never>) {
       })),
     }),
   };
-  await orchestrator.onLinearEvent(event);
+  await orchestrator.startIssue();
   intake = false;
   const itemId = (await listWorkItems(db))[0]!.id;
   const tick = async () => {

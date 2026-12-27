@@ -1,3 +1,4 @@
+import { postedTexts, attachTestWork, type TestIssue } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -8,8 +9,6 @@ import { JOB_KIND, journal, setJournalSink, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getPushOutage, listJobs, type Db } from "../src/db";
 import { defaultGitExec, GitCommandError, type GitExec } from "../src/git";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -80,15 +79,14 @@ test("a refusal for the workflows permission is no push outage and fails the ite
 
 async function delegate(refusal: string) {
   const layout = await repoLayout("paws-push-outage-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "outage",
+      id: "outage",
       identifier: "ENG-9",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -106,7 +104,7 @@ async function delegate(refusal: string) {
   const journaled: string[] = [];
   const restoreJournal = setJournalSink((line) => journaled.push(line));
   const client = githubClient(layout.bare, createFakeGitHub());
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     journal,
     store: db,
     admission: workspaceAdmission(db),
@@ -114,7 +112,7 @@ async function delegate(refusal: string) {
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
+    issues,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
     publicationGitExec: gitExec,
@@ -141,9 +139,9 @@ async function delegate(refusal: string) {
       return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
     },
   });
-  await orchestrator.onLinearEvent(linearEvent());
-  const progress = (kind: string) =>
-    tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);
+  await orchestrator.startIssue();
+  const progress = async (kind: string) =>
+    (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body);
   return {
     db,
     journaled,
@@ -173,7 +171,7 @@ async function delegate(refusal: string) {
         jobs: (await listJobs(db)).map(
           (job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`,
         ),
-        progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+        progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
       }),
     async cleanup() {
       await orchestrator.shutdown().catch(() => undefined);
@@ -193,21 +191,4 @@ function pendingMerge(db: Db, set: { maxAttempts?: number; runAt?: number }): Pr
         .where(and(eq(q.t.job.queue, JOB_KIND.merge), eq(q.t.job.status, "pending"))),
     ),
   );
-}
-
-function linearEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:outage",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "outage",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }

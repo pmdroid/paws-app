@@ -20,7 +20,6 @@ test("an intake for an issue with a queued item requests admission without waiti
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: tempHome(),
-    tracker: createFakeTracker([]),
     scheduling: async () => {
       passes += 1;
       await gate;

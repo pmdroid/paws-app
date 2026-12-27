@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { tickWithRestartsPg } from "./e2e-harness";
 import { execFileSync } from "node:child_process";
 import {
@@ -17,10 +18,9 @@ import { JobLoop, OutboxDispatcher, getWorkItem, listWorkItems, openPawsStore } 
 import { systemClock, defaultBriefTemplate } from "../src/core";
 import { useMemorySettings, writeBriefTemplates } from "../src/config";
 import { readConfigText } from "./saved-settings";
-import { createFakeTracker, createLinearTracker, type LinearClient } from "../src/linear";
+import { createLinearTracker, type LinearClient } from "../src/linear";
 import type { EpicSnapshot } from "../src/core";
 import { itemPathId } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { workspaceAdmission } from "./fake-workspace";
 import { copyMigratedPglite } from "./pglite";
 
@@ -83,7 +83,7 @@ test.each([
     git("-C", seed, "commit", "-m", "Seed policy");
     git("-C", seed, "push", "origin", "main");
     const snapshot = await linearSnapshot();
-    const tracker = createFakeTracker([snapshot]);
+    const issues: TestIssue[] = [snapshot];
     tracker.listSessionActivities = async () => [
       {
         id: "immutable-request",
@@ -137,36 +137,19 @@ test.each([
     const repository = { owner: "acme", repo: "widgets", remoteUrl: bare };
     let jobs = new JobLoop(db, systemClock);
     let outbox = new OutboxDispatcher(db, systemClock);
-    let orchestrator = attachOrchestrator({
+    let orchestrator = attachTestWork({
       store: db,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
-      tracker,
+      issues,
       repositories: [repository],
       pawsRoot,
       home: process.env.HOME,
       launch,
     });
     try {
-      await orchestrator.onLinearEvent({
-        dedupeKey: "brief-created",
-        deliveryId: null,
-        source: "poll",
-        action: "created",
-        sessionId: "brief-session",
-        issueId: snapshot.linearIssueId,
-        activityId: null,
-        body: null,
-        signal: null,
-        updatedAtMs: 1,
-        payload: JSON.stringify({
-          promptContext: "Initial mention request",
-          agentSession: { comment: { id: "mention", body: "Comment instruction" } },
-          previousComments: [{ body: "Earlier discussion" }],
-          guidance: [{ body: "Team instruction", origin: { type: "team", id: "team" } }],
-        }),
-      });
+      await orchestrator.startIssue();
       const itemId = (await listWorkItems(db))[0]?.id;
       expect(itemId).toBeDefined();
       await open.close();
@@ -175,12 +158,12 @@ test.each([
       db = open.store;
       jobs = new JobLoop(db, systemClock);
       outbox = new OutboxDispatcher(db, systemClock);
-      orchestrator = attachOrchestrator({
+      orchestrator = attachTestWork({
         store: db,
         admission: workspaceAdmission(db),
         jobs,
         outbox,
-        tracker,
+        issues,
         repositories: [repository],
         pawsRoot,
         home: process.env.HOME,

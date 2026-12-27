@@ -1,3 +1,4 @@
+import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -5,8 +6,6 @@ import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { IDENTITY_REJECTION, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, listWorkItems, saveCheckpoint } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   cloneRunnerPg,
   emptyReview,
@@ -100,15 +99,14 @@ async function handOver(options: {
 }) {
   const layout = await repoLayout("paws-handover-loop-");
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-8",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   let wip = "";
@@ -117,12 +115,12 @@ async function handOver(options: {
   let sequence = 0;
   const prompts: string[] = [];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
-    tracker,
+    issues,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     repositories: [{ ...repository, remoteUrl: layout.bare }],
@@ -253,7 +251,7 @@ async function handOver(options: {
     },
   });
   try {
-    await orchestrator.onLinearEvent(createdEvent());
+    await orchestrator.startIssue();
     const deadline = Date.now() + 60_000;
     const started = () => handed;
     while (Date.now() < deadline && !started()) {
@@ -278,13 +276,13 @@ async function handOver(options: {
       prompts,
       state: await stateOfPg(db, "ENG-8"),
       checkpoint: (await getWorkItem(db, item.id))?.checkpoint,
-      questions: tracker.questions.map((question) => question.body),
+      questions: (await askedQuestions(db)).map((question) => question.body),
       detail: JSON.stringify({
         items: (await listWorkItems(db)).map((row) => ({
-          linear_identifier: row.linearIdentifier,
+          linear_identifier: row.key,
           state: row.state,
         })),
-        progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+        progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
       }),
     };
   } finally {
@@ -292,21 +290,4 @@ async function handOver(options: {
     await close();
     await layout.cleanup();
   }
-}
-
-function createdEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }

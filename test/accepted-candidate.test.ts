@@ -1,3 +1,4 @@
+import { postedTexts, attachTestWork, type TestIssue } from "./start-work";
 import type { GitHubResponse } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -16,8 +17,6 @@ import {
   markRun,
 } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";
 import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
@@ -79,15 +78,14 @@ async function runAccepted(options: {
   detail: string;
 }> {
   const layout = await repoLayout("paws-accepted-candidate-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "accepted",
+      id: "accepted",
       identifier: "ENG-8",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -103,14 +101,14 @@ async function runAccepted(options: {
     handler: () => void,
     ms?: number,
   ) => realSetTimeout(handler, ms === 10_000 ? 1 : ms)) as unknown as typeof setTimeout);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
+    issues,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
     githubForRepository: forGitHub(() => ({
@@ -152,7 +150,7 @@ async function runAccepted(options: {
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent());
+    await orchestrator.startIssue();
     const deadline = Date.now() + 90_000;
     while (
       Date.now() < deadline &&
@@ -164,7 +162,7 @@ async function runAccepted(options: {
           .set({ maxAttempts: 3 })
           .where(and(eq(q.t.job.queue, JOB_KIND.merge), eq(q.t.job.status, "pending"))),
       );
-      const item = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-8");
+      const item = (await listWorkItems(db)).find((entry) => entry.key === "ENG-8");
       if (options.capAfterAcceptance && !capChecked && item?.state === "merge_queue") {
         expect((await getWorkItem(db, item.id))?.acceptedHead).toMatch(/^[0-9a-f]{40}$/);
         const runId = item.currentRunId;
@@ -186,9 +184,9 @@ async function runAccepted(options: {
       }
     }
     while ((await outbox.tick()).length > 0) await outbox.idle();
-    const progress = (kind: string) =>
-      tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);
-    const item = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-8");
+    const progress = async (kind: string) =>
+      (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body);
+    const item = (await listWorkItems(db)).find((entry) => entry.key === "ENG-8");
     const merges = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.merge);
     return {
       state: await stateOfPg(db, "ENG-8"),
@@ -197,14 +195,14 @@ async function runAccepted(options: {
       pullRequests: pullRequestPosts - Math.min(pullRequestPosts, options.failedPullRequests),
       mergeAttempts: merges.reduce((total, job) => total + job.attempts, 0),
       capChecked,
-      errors: progress("error"),
-      questions: progress("elicitation"),
+      errors: await progress("error"),
+      questions: await progress("elicitation"),
       detail: JSON.stringify({
         state: item ? (await getWorkItem(db, item.id))?.state : null,
         jobs: (await listJobs(db)).map(
           (job) => `${job.queue}:${job.status}:${job.attempts}:${job.lastError ?? ""}`,
         ),
-        progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+        progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
       }),
     };
   } finally {
@@ -213,21 +211,4 @@ async function runAccepted(options: {
     await close();
     await layout.cleanup();
   }
-}
-
-function linearEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:accepted",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "accepted",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }

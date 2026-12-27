@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -7,8 +8,6 @@ import { createCloseoutGate } from "../src/closeout";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listJobs, listWorkItems, type Db } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   githubClient,
   repoLayout,
@@ -72,22 +71,22 @@ const invalidReviews: Array<{
 for (const review of invalidReviews) {
   test(`ACP review ${review.name} blocks publication and merge`, async () => {
     const layout = await repoLayout("paws-e2e-");
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "parent",
+        id: "parent",
         identifier: "ENG-1",
         title: "Add export",
         description: null,
-        subIssues: [{ linearIssueId: "iss-2", identifier: "ENG-2", title: "Export rows" }],
+        subIssues: [{ id: "iss-2", identifier: "ENG-2", title: "Export rows" }],
       },
-    ]);
+    ];
     const github = createFakeGitHub();
     const { db, close } = await tempStore();
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
     let reviews = 0;
     let launches = 0;
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
       admission: workspaceAdmission(db),
       jobs,
@@ -95,7 +94,7 @@ for (const review of invalidReviews) {
       pawsRoot: layout.pawsRoot,
       closeoutGate: (options) => createCloseoutGate({ ...options, reviewRetryDelaysMs: [0, 0, 0] }),
       home: layout.home,
-      tracker,
+      issues,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       githubForRepository: forGitHub(() => ({
         appId: "1",
@@ -137,7 +136,7 @@ for (const review of invalidReviews) {
       },
     });
     try {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "parent"));
+      await orchestrator.startIssue();
       for (let ticks = 0; ticks < 20; ticks += 1) {
         if ((await tickWithRestarts(jobs, orchestrator, db)) === null) break;
       }
@@ -152,28 +151,6 @@ for (const review of invalidReviews) {
   }, 30_000);
 }
 
-function linearEvent(
-  action: "created" | "prompted",
-  body: string | null,
-  signal: string | null,
-  issueId: string | null = null,
-): AcceptedLinearEvent {
-  return {
-    dedupeKey: `${action}:${issueId ?? body ?? signal ?? "x"}`,
-    deliveryId: null,
-    source: "webhook",
-    action,
-    sessionId: "ses_1",
-    issueId,
-    activityId: action === "prompted" ? "act-1" : null,
-    actorId: action === "prompted" ? "human-1" : null,
-    body,
-    signal,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
-}
-
 async function debug(layout: { pawsRoot: string }, db: Db): Promise<string> {
   try {
     const jobs = (await listJobs(db)).map(
@@ -181,7 +158,7 @@ async function debug(layout: { pawsRoot: string }, db: Db): Promise<string> {
     );
     const items = (await listWorkItems(db))
       .sort((a, b) => a.position - b.position)
-      .map((item) => ({ linear_identifier: item.linearIdentifier, state: item.state }));
+      .map((item) => ({ linear_identifier: item.key, state: item.state }));
     return JSON.stringify({ paws: layout.pawsRoot, items, jobs });
   } catch {
     return "db closed";

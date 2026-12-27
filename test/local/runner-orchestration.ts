@@ -431,7 +431,6 @@ export async function probeRunnerOrchestration(
       outbox,
       pawsRoot: home,
       home,
-      tracker,
       repositories: [{ owner: "acme", repo: "fixture", remoteUrl: origin }],
       ...(scenario === "success"
         ? {

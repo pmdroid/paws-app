@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { syncSteps } from "../src/runner-backend";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -13,12 +14,7 @@ import {
   createPublicationReadiness,
   hasPendingDelegationChanges,
 } from "../src/intake";
-import {
-  createFakeLinearIssueLifecycle,
-  createFakeTracker,
-  type AcceptedLinearEvent,
-} from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
+import { createFakeLinearIssueLifecycle } from "../src/linear";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";
 import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
@@ -70,15 +66,14 @@ test("a reconcile that keeps failing holds the item in the merge queue without m
 
 async function delegate(failures: number) {
   const layout = await repoLayout("paws-merge-reconcile-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "acme-issue",
+      id: "acme-issue",
       identifier: "ACME-1",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -116,14 +111,14 @@ async function delegate(failures: number) {
   });
   const lines: string[] = [];
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission,
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
+    issues,
     repositories: [{ owner: "acme", repo: "widgets", remoteUrl: layout.bare }],
     retryBaseMs: 10,
     journal: (line) => lines.push(line),
@@ -151,13 +146,13 @@ async function delegate(failures: number) {
       return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
     },
   });
-  await orchestrator.onLinearEvent(linearEvent());
+  await orchestrator.startIssue();
   const [item] = await db.run((q) =>
     q.all(
       q.orm
         .select({ id: q.t.workItem.id, delegationId: q.t.workItem.delegationId })
         .from(q.t.workItem)
-        .where(eq(q.t.workItem.linearIdentifier, "ACME-1")),
+        .where(eq(q.t.workItem.key, "ACME-1")),
     ),
   );
   if (!item) throw new Error("ACME-1 was not taken in");
@@ -221,22 +216,5 @@ async function delegate(failures: number) {
       await close();
       await layout.cleanup();
     },
-  };
-}
-
-function linearEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:acme-issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "acme-session",
-    issueId: "acme-issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
   };
 }

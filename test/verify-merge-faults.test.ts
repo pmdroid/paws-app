@@ -1,3 +1,4 @@
+import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import type { GitHubResponse } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -9,8 +10,6 @@ import { JOB_KIND, systemClock } from "../src/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { JobLoop, OutboxDispatcher, listJobs } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   emptyReview,
   githubClient,
@@ -108,15 +107,14 @@ async function runWithFault(
   detail: string;
 }> {
   const layout = await repoLayout("paws-verify-merge-faults-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "fault",
+      id: "fault",
       identifier: "ENG-7",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -151,14 +149,14 @@ async function runWithFault(
   );
   let sequence = 0;
   let implementations = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
+    issues,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec: unownedGitExec,
     retryBaseMs: 10,
@@ -207,7 +205,7 @@ async function runWithFault(
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent());
+    await orchestrator.startIssue();
     const deadline = Date.now() + 90_000;
     while (
       Date.now() < deadline &&
@@ -232,13 +230,13 @@ async function runWithFault(
       }
     }
     while ((await outbox.tick()).length > 0) await outbox.idle();
-    const progress = (kind: string) =>
-      tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);
+    const progress = async (kind: string) =>
+      (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body);
     return {
       state: await stateOfPg(db, "ENG-7"),
-      errors: progress("error"),
-      questions: progress("elicitation"),
-      asked: tracker.questions.map((question) => question.body),
+      errors: await progress("error"),
+      questions: await progress("elicitation"),
+      asked: (await askedQuestions(db)).map((question) => question.body),
       pending: (await listJobs(db))
         .filter((job) => job.status === "pending" || job.status === "running")
         .map((job) => job.queue),
@@ -250,7 +248,7 @@ async function runWithFault(
         jobs: (await listJobs(db)).map(
           (job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`,
         ),
-        progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+        progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
       }),
     };
   } finally {
@@ -269,21 +267,4 @@ function shortened(ms: number | undefined): boolean {
     REVIEW_RETRY_WAITS.has(ms) &&
     new Error().stack?.includes("reviewWithRetries") === true
   );
-}
-
-function linearEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:fault",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "fault",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }

@@ -1,4 +1,4 @@
-import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
+import { attachTestWork, type TestIssue } from "./start-work";
 import { EMPTY_CLOSEOUT_POLICY } from "./helpers";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -21,7 +21,6 @@ import {
 import {
   createFakeLinearAccessReads,
   createFakeLinearIssueLifecycle,
-  createFakeTracker,
   parseAgentEvent,
 } from "../src/linear";
 import { LinearTaskAccess } from "../src/loop";
@@ -36,15 +35,12 @@ const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app"
 test("a restart with four recovering tasks resumes them one at a time, oldest first", async () => {
   const layout = await repoLayout();
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker(
-    ISSUES.map((id, index) => ({
-      linearIssueId: id,
-      identifier: `ENG-${index + 1}`,
-      title: `Write ${id}.txt`,
-      description: null,
-      subIssues: [],
-    })),
-  );
+  const issues: TestIssue[] = ISSUES.map((id, index) => ({
+    id: id,
+    identifier: `ENG-${index + 1}`,
+    title: `Write ${id}.txt`,
+    description: null,
+  }));
   const access = createFakeLinearAccessReads({
     installation: scope,
     sessions: ISSUES.map((id) => ({
@@ -67,7 +63,7 @@ test("a restart with four recovering tasks resumes them one at a time, oldest fi
   const implementations: string[] = [];
   const attach = (clock: Clock) => {
     const jobs = new JobLoop(db, clock, { concurrency: 4 });
-    let orchestrator: ReturnType<typeof attachOrchestrator>;
+    let orchestrator: ReturnType<typeof attachTestWork>;
     const gate = new LinearTaskAccess(db, {
       access: access.adapter,
       lifecycle,
@@ -76,16 +72,15 @@ test("a restart with four recovering tasks resumes them one at a time, oldest fi
       stopSession: () => syncSteps(() => {}),
       interruptSession: (sessionId) => orchestrator.interruptLinearSession(sessionId),
     });
-    orchestrator = attachOrchestrator({
+    orchestrator = attachTestWork({
       store: db,
       admission: workspaceAdmission(db),
       jobs,
       outbox: new OutboxDispatcher(db, systemClock),
-      tracker,
+      issues,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-      linearTaskModes: true,
       linearAccess: gate,
       scheduling: async () => ({}),
       launch(input) {
@@ -137,7 +132,7 @@ test("a restart with four recovering tasks resumes them one at a time, oldest fi
         Date.now() + index,
       )!;
       expect(await first.gate.accept(event)).toBe(true);
-      await first.orchestrator.onLinearEvent(event);
+      await first.orchestrator.startIssue();
       await Bun.sleep(5);
     }
     await until(
@@ -215,7 +210,7 @@ async function until(
 
 async function detail(db: Db): Promise<string> {
   return JSON.stringify({
-    items: (await listWorkItems(db)).map((item) => `${item.linearIdentifier}:${item.state}`),
+    items: (await listWorkItems(db)).map((item) => `${item.key}:${item.state}`),
     jobs: (await listJobs(db)).map(
       (job) => `${job.queue}:${job.status}:${job.runAt}:${job.lastError ?? ""}`,
     ),

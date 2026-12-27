@@ -184,7 +184,6 @@ export async function probePublicationStop(
       outbox: new OutboxDispatcher(db, clock),
       clock,
       pawsRoot: root,
-      tracker: createFakeTracker(),
       repositories: [repository],
       githubForRepository: forGitHub(() => github),
       admission: workspaceAdmission(db, {

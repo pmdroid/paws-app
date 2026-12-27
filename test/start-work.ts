@@ -1,6 +1,12 @@
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { RepositoryBinding, TaskMode } from "../src/core";
-import { sessionActivitySteps, type Db, type SessionActivityEntry, type WorkItemRecord } from "../src/db";
+import {
+  listWorkItems,
+  pgSchema,
+  type Db,
+  type SessionActivityKind,
+  type WorkItemRecord,
+} from "../src/db";
 import { attachOrchestrator, type OrchestratorOptions } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { saveAndStartWork } from "../src/work-start";
@@ -110,6 +116,11 @@ export async function startTestWork(
   return started.item;
 }
 
+/* The work started from the test issue with this key, such as "ENG-7". */
+export async function testWorkItem(db: Db, key: string): Promise<WorkItemRecord | undefined> {
+  return (await listWorkItems(db)).find((item) => item.key === key);
+}
+
 /* Why: Answers the oldest open question the way the Paws session page does. */
 export async function answerOpenQuestion(
   orchestrator: Pick<ReturnType<typeof attachOrchestrator>, "answerFromPaws">,
@@ -119,16 +130,18 @@ export async function answerOpenQuestion(
 ): Promise<"answered" | "rejected"> {
   const session =
     sessionId ??
-    (await db.run((q) =>
-      q.one(
-        q.orm
-          .select({ id: q.t.question.sessionId })
-          .from(q.t.question)
-          .where(eq(q.t.question.status, "open"))
-          .orderBy(q.t.question.createdAt)
-          .limit(1),
-      ),
-    ))?.id;
+    (
+      await db.run((q) =>
+        q.one(
+          q.orm
+            .select({ id: q.t.question.sessionId })
+            .from(q.t.question)
+            .where(eq(q.t.question.status, "open"))
+            .orderBy(q.t.question.createdAt)
+            .limit(1),
+        ),
+      )
+    )?.id;
   const open = session === undefined ? null : await findOpenQuestion(db, session);
   if (!open) throw new Error("No open question");
   return orchestrator.answerFromPaws({
@@ -139,12 +152,32 @@ export async function answerOpenQuestion(
   });
 }
 
-/* The texts Paws posted on the session page of an item, oldest first. */
-export async function sessionPosts(
+/* What Paws posted on the session pages, oldest first. */
+export function postedTexts(
   db: Db,
-  item: Pick<WorkItemRecord, "id" | "sessionId">,
-): Promise<SessionActivityEntry[]> {
-  return db.run((q) => sessionActivitySteps(q, { itemId: item.id, sessionIds: [item.sessionId] }));
+  kind?: SessionActivityKind,
+): Promise<{ itemId: string | null; kind: string; body: string }[]> {
+  return db.run((q) => {
+    const { sessionActivity } = q.t;
+    return q.all(
+      q.orm
+        .select({
+          itemId: sessionActivity.itemId,
+          kind: sessionActivity.kind,
+          body: sessionActivity.body,
+        })
+        .from(sessionActivity)
+        .where(kind && eq(sessionActivity.kind, kind))
+        .orderBy(asc(sessionActivity.id)),
+    );
+  });
+}
+
+/* Every question Paws asked, answered or not, oldest first. */
+export function askedQuestions(db: Db): Promise<(typeof pgSchema.question.$inferSelect)[]> {
+  return db.run((q) =>
+    q.all(q.orm.select().from(q.t.question).orderBy(asc(q.t.question.createdAt))),
+  );
 }
 
 export type TestWorkOrchestrator = ReturnType<typeof attachOrchestrator> & {
@@ -169,7 +202,7 @@ export function attachTestWork(
           : issues.find((entry) => entry.id === id || entry.identifier === id);
       if (!issue) throw new Error(`No test issue ${id ?? "given"}`);
       const item = await startTestWork(options.store, issue, options.repositories ?? []);
-      orchestrator.requestExecution();
+      await orchestrator.reconcileExecution();
       return item;
     },
     answerQuestion: (answer: string, sessionId?: string) =>

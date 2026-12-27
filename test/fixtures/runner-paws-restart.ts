@@ -169,7 +169,6 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     pawsRoot: home,
     home,
     admission: workspaceAdmission(store),
-    linearTaskModes: true,
     outboxWaitMs: 50,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl }],
     repositoryToken: async () => "fixture",

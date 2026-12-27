@@ -410,7 +410,6 @@ async function askOnce(
       outbox: dispatcher,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       githubForRepository: forGitHub(() => ({
         appId: "1",
@@ -630,7 +629,6 @@ test("the implementer's prompt includes the project overview with its mock links
     pawsRoot: layout.pawsRoot,
     closeoutGate: (options) => createCloseoutGate({ ...options, reviewRetryDelaysMs: [0, 0, 0] }),
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     githubForRepository: forGitHub(() => ({
       appId: "1",

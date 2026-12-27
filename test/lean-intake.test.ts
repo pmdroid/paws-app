@@ -158,7 +158,6 @@ async function setup(
     outbox,
     pawsRoot: root,
     home,
-    tracker,
     launch,
     linearTaskModes: true,
     ...(noRunner ? { itemRunners: () => syncSteps(() => null) } : {}),

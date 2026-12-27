@@ -1,7 +1,7 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { expect, test } from "bun:test";
 import { FakeClock, JOB_KIND } from "../src/core";
 import { JobLoop, OutboxDispatcher, ensureLinearSession, listJobs } from "../src/db";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { tempHome } from "./helpers";
 import { seed } from "./pglite-fixtures";
@@ -10,22 +10,21 @@ import { tempStore } from "./pglite";
 test("orchestrator resumes the session item through session_key alone", async () => {
   const { db, close } = await tempStore();
   const clock = new FakeClock(5_000);
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-1",
       title: "Work",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const orchestrator = new Orchestrator({
     store: db,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: tempHome(),
-    tracker,
+    issues,
   });
   try {
     await ensureLinearSession(db, {
@@ -54,20 +53,7 @@ test("orchestrator resumes the session item through session_key alone", async ()
         })),
       ),
     );
-    await orchestrator.onLinearEvent({
-      dedupeKey: "turn-1",
-      deliveryId: null,
-      source: "poll",
-      action: "prompted",
-      sessionId: "session",
-      issueId: "issue",
-      activityId: "activity-1",
-      actorId: "human",
-      body: "continue",
-      signal: null,
-      updatedAtMs: clock.now(),
-      payload: "{}",
-    });
+    await orchestrator.startIssue();
     expect(await db.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(2);
     expect(
       (await listJobs(db))

@@ -1,3 +1,4 @@
+import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
@@ -38,9 +39,7 @@ import {
 } from "../src/closeout";
 import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { type AgentLaunch } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { recoverStalledCloseout } from "../src/loop/closeout-stall";
 import { findOpenQuestion } from "../src/questions";
 import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
@@ -169,7 +168,7 @@ test("a job that ends without a Closeout result re-verifies the same head after 
     });
     expect(retry!.runAt - before).toBeGreaterThanOrEqual(60_000);
     expect(retry!.runAt - Date.now()).toBeLessThanOrEqual(60_000);
-    expect(f.tracker.progress.map((update) => update.body)).toContain(
+    expect((await postedTexts(f.db)).map((update) => update.body)).toContain(
       "Closeout stopped without a result; retrying in 1 min.",
     );
     expect(await restartReasons(f.db, item.id)).toEqual([]);
@@ -216,7 +215,7 @@ test("repeated Closeout faults on one head back off further and the fourth asks 
     expect(await closeoutFaultJobs(f.db)).toHaveLength(3);
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
     expect((await findOpenQuestion(f.db, "ses_1"))?.kind).toBe("closeout-help");
-    const asks = f.tracker.questions.filter((question) =>
+    const asks = (await askedQuestions(f.db)).filter((question) =>
       question.body.includes("Verification stopped without moving the task on"),
     );
     expect(asks).toHaveLength(1);
@@ -1066,7 +1065,7 @@ test("running out of review attempts asks on the item page instead of failing", 
     expect((await listCloseoutRecoveries(f.db, item.id)).map((entry) => entry.questionId)).toEqual([
       question.id,
     ]);
-    const asked = f.tracker.questions.at(-1)!;
+    const asked = (await askedQuestions(f.db)).at(-1)!;
     expect(asked.options).toContain("Split the issue");
     expect(asked.body).toContain(
       "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#review-rounds",
@@ -1150,7 +1149,7 @@ test("a broken approve rule waits for a person on the item page and uses no fix 
     expect((await listCloseoutRecoveries(f.db, item.id))[0]?.failedChecks).toEqual([
       "api-contract",
     ]);
-    const asked = f.tracker.questions.at(-1)!;
+    const asked = (await askedQuestions(f.db)).at(-1)!;
     expect(asked.options).toContain("Send back to the agent");
     expect(asked.body).toContain("Rule api-contract broke: No removed field or route.");
     expect(asked.body).toContain(
@@ -1271,15 +1270,14 @@ async function verifyingWithHeldGate(
   options: { publicUrl?: string; remote?: boolean; instanceId?: string } = {},
 ) {
   const layout = await repoLayout();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-7",
       title: "Settings screen",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
   const { db, close: closeDb } = await tempStore();
   const jobs = new JobLoop(db, clock);
@@ -1317,7 +1315,7 @@ async function verifyingWithHeldGate(
   };
   const github = createFakeGitHub();
   const attach = () =>
-    attachOrchestrator({
+    attachTestWork({
       store: db,
       admission: workspaceAdmission(db),
       jobs,
@@ -1325,7 +1323,7 @@ async function verifyingWithHeldGate(
       clock,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
+      issues,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec: unownedGitExec,
       githubForRepository: forGitHub(() => ({
@@ -1344,7 +1342,7 @@ async function verifyingWithHeldGate(
       ...(options.instanceId ? { instanceId: options.instanceId } : {}),
     });
   let orchestrator = attach();
-  await orchestrator.onLinearEvent(created());
+  await orchestrator.startIssue();
   await seed(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
   const turn = jobs.tick();
   await attachRunnerLease(db);
@@ -1355,7 +1353,7 @@ async function verifyingWithHeldGate(
         JSON.stringify({
           items: await listWorkItems(db),
           lines,
-          progress: tracker.progress,
+          progress: await postedTexts(db),
         }),
       );
     await Bun.sleep(20);
@@ -1378,7 +1376,7 @@ async function verifyingWithHeldGate(
       thrown = error;
     },
     turn,
-    tracker,
+    issues,
     async interrupt() {
       const live = (
         orchestrator as unknown as { live: Map<string, { controller: AbortController }> }
@@ -1647,7 +1645,7 @@ test("a setup step the runner's checks left without a record asks instead of res
 
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
     expect(await restartReasons(f.db, item.id)).toEqual([]);
-    expect(f.tracker.questions.at(-1)!.body).toContain(
+    expect((await askedQuestions(f.db)).at(-1)!.body).toContain(
       "Setup step install has no record from the runner's checks",
     );
   } finally {

@@ -1,3 +1,4 @@
+import { askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
@@ -13,8 +14,6 @@ import {
   listWorkItems,
   OutboxDispatcher,
 } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { recordIssueVmSteps, markIssueVmAwakeSteps } from "../src/issue-vm";
 import { questionEffects } from "../src/loop/question-effects";
 import { answerSteps } from "../src/questions";
@@ -58,7 +57,7 @@ for (const load1 of [32.5, 3])
     const { db, close } = await tempStore();
     const execute = (query: SQL) => db.run((q) => q.exec(q.orm.execute(query)));
     await withoutForeignKeys(db);
-    const tracker = createFakeTracker([{ ...issue, description: null }]);
+    const issues: TestIssue[] = [{ ...issue, description: null }];
     const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
     const repository = { owner: "pmdroid", repo: "paws-demo" };
     const runner = h.cloneRunnerPg(
@@ -88,8 +87,8 @@ for (const load1 of [32.5, 3])
       },
       db,
     );
-    const orchestrator = attachOrchestrator({
-      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, tracker, retryBaseMs: 10 },
+    const orchestrator = attachTestWork({
+      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, issues, retryBaseMs: 10 },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1 },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
@@ -117,17 +116,21 @@ for (const load1 of [32.5, 3])
         last_seen_at) VALUES('box','w','o','box','active',0,${Date.now()})`);
       await execute(sql`INSERT INTO runner_host_status(runner_id,load_1,cpu_count,reported_at)
         VALUES('box',${load1},16,0)`);
-      await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
+      await orchestrator.startIssue();
       await until(async () => (await state()) === "awaiting_input" || (await resumed("findings")));
       if (load1 <= 16) {
-        expect([await resumed("findings"), tracker.questions]).toEqual([true, []]);
+        expect([await resumed("findings"), await askedQuestions(db)]).toEqual([true, []]);
         return;
       }
       expect(await state()).toBe("awaiting_input");
-      expect(tracker.questions[0]!.body).toStartWith(
+      expect((await askedQuestions(db))[0]!.body).toStartWith(
         "Closeout timed out running slow on box: its load (32.5) was above its 16 CPUs. Retry here, retry in a new VM, or stop? This VM used 16 vCPU and 32 GB of memory.",
       );
-      expect(tracker.questions[0]!.options).toEqual(["Retry here", "Retry in a new VM", "Stop"]);
+      expect((await askedQuestions(db))[0]!.options).toEqual([
+        "Retry here",
+        "Retry in a new VM",
+        "Stop",
+      ]);
       const reply = { sessionId: "ses_1", deliveryId: "r", body: "Retry in a new VM" };
       await db.transaction((q) =>
         answerSteps(

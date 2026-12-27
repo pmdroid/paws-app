@@ -50,7 +50,6 @@ for (const [answer, restartFrom, kind] of [
       admission: workspaceAdmission(db),
       jobs,
       outbox,
-      tracker,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
       repositories: [{ owner: "acme", repo: "widgets", remoteUrl: layout.bare }],

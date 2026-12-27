@@ -1190,7 +1190,6 @@ async function pausedForReview(
     clock,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     files,
     evidence: {
       store: {

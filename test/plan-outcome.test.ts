@@ -174,7 +174,6 @@ async function setupPlan() {
     outbox,
     home,
     pawsRoot: root,
-    tracker,
     secretsDir: join(root, "secrets"),
     linearTaskModes: true,
     repositories: [repository],

@@ -142,7 +142,6 @@ async function waitingTask(
   process.env.FOLLOW_UP_TEST_TOKEN = TOKEN;
   const orchestrator = attachOrchestrator({
     store: db,
-    tracker,
     pawsRoot: home,
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),

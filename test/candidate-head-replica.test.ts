@@ -177,7 +177,6 @@ function instance(input: {
     clock,
     pawsRoot,
     home,
-    tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: input.bare }],
     githubForRepository: forGitHub(() => ({

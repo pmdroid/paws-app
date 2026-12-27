@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
@@ -24,8 +25,7 @@ import {
   type Q,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
+import { createFakeLinearIssueLifecycle } from "../src/linear";
 import { createFakeRepositoryAccess } from "../src/git";
 import type { GitHubClient } from "../packages/plugin-github/src/github";
 import { createRemoteAgentRunner, type GitHubCommits } from "../src/runner-backend";
@@ -209,15 +209,12 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     },
   });
 
-  const tracker = createFakeTracker(
-    identifiers.map((identifier, index) => ({
-      linearIssueId: `issue-${index}`,
-      identifier,
-      title: `Task ${identifier}`,
-      description: null,
-      subIssues: [],
-    })),
-  );
+  const issues: TestIssue[] = identifiers.map((identifier, index) => ({
+    id: `issue-${index}`,
+    identifier,
+    title: `Task ${identifier}`,
+    description: null,
+  }));
   const jobs = new JobLoop(db, clock, { concurrency: 2, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, clock);
   const binding = {
@@ -227,14 +224,14 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     client,
     tokenProvider: { mode: "app" as const, tokenFor: async () => "ghs_test" },
   };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     clock,
     pawsRoot: root,
     home: root,
-    tracker,
+    issues,
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
     scheduling: async () => ({}),
     githubMirrors: false,
@@ -306,20 +303,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   let loop: Promise<void> | undefined;
   try {
     for (const [index] of identifiers.entries()) {
-      await orchestrator.onLinearEvent({
-        dedupeKey: `created:${index}`,
-        deliveryId: null,
-        source: "webhook",
-        action: "created",
-        sessionId: `session-${index}`,
-        issueId: `issue-${index}`,
-        activityId: null,
-        actorId: null,
-        body: null,
-        signal: null,
-        updatedAtMs: Date.now(),
-        payload: "{}",
-      });
+      await orchestrator.startIssue();
       const item = (await listWorkItems(db)).find((row) => row.sessionKey === `session-${index}`)!;
       await recordLinearInstallation(db, {
         organizationId: "org",
@@ -344,7 +328,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
         itemId: item.id,
         workspaceId: workspace.id,
         expectedGeneration: 0,
-        tracker,
+        issues,
         lifecycle: createFakeLinearIssueLifecycle({
           id: `issue-${index}`,
           teamId: "team",

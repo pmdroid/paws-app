@@ -1,3 +1,4 @@
+import { askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { useFixtureSettings } from "./fixture-agent-defaults";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -6,8 +7,6 @@ import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp"
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { systemClock } from "../src/core";
 import { claimSettingSteps, JobLoop, listWorkItems, OutboxDispatcher, postgresDb } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { questionEffects } from "../src/loop/question-effects";
 import { answerSteps } from "../src/questions";
 import * as h from "./e2e-harness";
@@ -72,7 +71,7 @@ for (const [name, setup] of cases)
       ? postgresDb(stored.orm, undefined, undefined, undefined, () => installed.map(agent))
       : stored;
     await withoutForeignKeys(db);
-    const tracker = createFakeTracker([{ ...issue, description: null }]);
+    const issues: TestIssue[] = [{ ...issue, description: null }];
     const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
     const repository = { owner: "pmdroid", repo: "paws-demo" };
     const reviewed: (string | null | undefined)[] = [];
@@ -86,8 +85,8 @@ for (const [name, setup] of cases)
       },
       db,
     );
-    const orchestrator = attachOrchestrator({
-      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, tracker, retryBaseMs: 10 },
+    const orchestrator = attachTestWork({
+      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, issues, retryBaseMs: 10 },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1 },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
@@ -108,7 +107,7 @@ for (const [name, setup] of cases)
       for (let index = 0; index < 20; index++) await outbox.tick().then(() => outbox.idle());
     };
     try {
-      await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
+      await orchestrator.startIssue();
       await db.run(function* (q) {
         const one = (table: typeof q.t.workspace | typeof q.t.workItem) =>
           q.one(q.orm.select({ id: table.id }).from(table));
@@ -140,22 +139,24 @@ for (const [name, setup] of cases)
       if (setup.removed) {
         await until(async () => ["awaiting_input", "failed"].includes((await state()) ?? ""));
         expect([await state(), reviewed]).toEqual(["awaiting_input", []]);
-        expect(tracker.questions.map(({ body }) => body).join()).toContain(
+        expect((await askedQuestions(db)).map(({ body }) => body).join()).toContain(
           "the reviewer is set to Codex",
         );
         return;
       }
       if (setup.reviewer !== "implemented") {
         await until(async () => reviewed.length > 0 || (await state()) === "failed");
-        expect([reviewed.length, tracker.questions]).toEqual([1, []]);
+        expect([reviewed.length, await askedQuestions(db)]).toEqual([1, []]);
         if (setup.reviewer) expect(reviewed).toEqual([setup.reviewer]);
         return;
       }
       await until(async () => ["awaiting_input", "failed"].includes((await state()) ?? ""));
       expect([await state(), reviewed]).toEqual(["awaiting_input", []]);
-      expect(tracker.questions[0]!.body).toStartWith("ENG-9 was implemented with implemented");
+      expect((await askedQuestions(db))[0]!.body).toStartWith(
+        "ENG-9 was implemented with implemented",
+      );
       const answer = setup.unsupported ? "Retry" : "codex gpt-other";
-      expect(tracker.questions[0]!.options).toEqual([answer, "Stop"]);
+      expect((await askedQuestions(db))[0]!.options).toEqual([answer, "Stop"]);
       const firstRun = (await listWorkItems(db))[0]?.currentRunId;
       const reply = { sessionId: "ses_1", deliveryId: "r", body: answer.toUpperCase() };
       const effects = questionEffects(db, { now: Date.now() });
@@ -163,14 +164,16 @@ for (const [name, setup] of cases)
         answerSteps(q, { ...reply, answeredBy: "pascal", now: Date.now() }, effects),
       );
       if (setup.unsupported) {
-        await until(async () => tracker.questions.length > 1 || (await state()) === "failed");
-        expect([reviewed, tracker.questions.length]).toEqual([[], 2]);
+        await until(
+          async () => (await askedQuestions(db)).length > 1 || (await state()) === "failed",
+        );
+        expect([reviewed, (await askedQuestions(db)).length]).toEqual([[], 2]);
         expect(await state()).toBe("awaiting_input");
         expect((await listWorkItems(db))[0]?.currentRunId).toBe(firstRun);
         return;
       }
       await until(async () => (await state()) !== "verifying");
-      expect([reviewed, tracker.questions.length]).toEqual([["gpt-other"], 1]);
+      expect([reviewed, (await askedQuestions(db)).length]).toEqual([["gpt-other"], 1]);
       expect(await state()).not.toBeOneOf(["failed", "awaiting_input"]);
     } finally {
       await orchestrator.shutdown().catch(() => undefined);

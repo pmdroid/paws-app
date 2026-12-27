@@ -175,7 +175,6 @@ export async function probeWorkspaceLinearDirect(root: string, observe: Observe)
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: root,
-    tracker: createFakeTracker(),
     clock,
     authorizeLinearEvent: decide(access.authorizeLinearEvent),
     recheckLinearEvent: access.recheckLinearEvent,
@@ -333,7 +332,6 @@ export async function probeWorkspaceLinearDirect(root: string, observe: Observe)
       jobs: new JobLoop(db, clock),
       outbox: new OutboxDispatcher(db, clock),
       pawsRoot: root,
-      tracker: createFakeTracker(),
       clock,
       authorizeLinearEvent: async (event) => {
         calls++;
@@ -371,7 +369,6 @@ export async function probeWorkspaceLinearDirect(root: string, observe: Observe)
       jobs: new JobLoop(db, clock),
       outbox: new OutboxDispatcher(db, clock),
       pawsRoot: root,
-      tracker: createFakeTracker(),
       clock,
       authorizeLinearEvent: async (event) => {
         followupCalls++;

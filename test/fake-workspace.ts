@@ -1,27 +1,18 @@
 import { isBlockerSatisfied, type WorkItemState } from "../src/core";
 import {
-  bindLinearSessionTaskSteps,
   getTaskModeSteps,
   getConfirmedRemoteMergeSteps,
   recordConfirmedRemoteMerge,
-  recordLinearInstallationSteps,
   type Db,
   type Q,
   type ReadinessInputs,
   type Steps,
 } from "../src/db";
-import { and, asc, desc, eq, inArray, isNotNull, notExists, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notExists, notInArray, sql } from "drizzle-orm";
 import { itemDependenciesCurrentSteps, recordItemDependenciesSteps } from "../src/intake";
 import { createAdmission, dispatch, type ItemAdmission } from "../src/scheduler";
 
 type AdmissionOptions = Omit<Parameters<typeof createAdmission>[0], "db">;
-type Session = {
-  sessionId: string;
-  organizationId: string | null;
-  clientId: string | null;
-  appUserId: string | null;
-  teamId: string | null;
-};
 
 export function workspaceAdmission(store: Db, options: AdmissionOptions = {}): ItemAdmission {
   const admission = createAdmission({ db: store, ...options });
@@ -88,68 +79,31 @@ function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void>
     ? (yield* q.one(q.orm.select({ id: item.delegationId }).from(item).where(eq(item.id, id))))?.id
     : id;
   if (delegationId === undefined) return;
-  const fallback =
-    (yield* q.one(
-      q.orm
-        .select({ org: q.t.workspace.linearOrganizationId })
-        .from(q.t.workspace)
-        .orderBy(asc(q.t.workspace.createdAt), asc(q.t.workspace.id))
-        .limit(1),
-    ))?.org ?? "org";
   const items = yield* q.all(
     q.orm
-      .select({ id: item.id, sessionId: item.sessionKey })
+      .select({ id: item.id, workspaceId: q.t.workStart.workspaceId })
       .from(item)
+      .leftJoin(q.t.workStart, eq(q.t.workStart.itemId, item.id))
       .where(and(eq(item.delegationId, delegationId), open(q), present(q))),
   );
   if (items.length === 0) return;
-  const unbound = items.filter((row) => row.sessionId === null).map((row) => row.id);
-  const started =
-    unbound.length > 0 &&
-    (yield* q.one(
-      q.orm
-        .select({ itemId: q.t.workStart.itemId })
-        .from(q.t.workStart)
-        .where(inArray(q.t.workStart.itemId, unbound))
-        .limit(1),
-    ));
-  if (started) return;
-  if (items.every((row) => row.sessionId === null)) {
-    const sessionId = `session-${delegationId}`;
-    yield* installSteps(q, { sessionId, organizationId: fallback });
-    yield* bindLinearSessionTaskSteps(q, sessionId, delegationId);
-  }
-  const session = q.t.linearSession;
-  const sessions: Session[] = yield* q.all(
-    q.orm
-      .selectDistinct({
-        sessionId: sql<string>`${item.sessionKey}`,
-        organizationId: session.organizationId,
-        clientId: session.oauthClientId,
-        appUserId: session.appUserId,
-        teamId: session.teamId,
-      })
-      .from(item)
-      .leftJoin(session, eq(session.sessionId, item.sessionKey))
-      .where(and(eq(item.delegationId, delegationId), isNotNull(item.sessionKey), open(q))),
-  );
-  for (const row of sessions) {
-    const organizationId = row.organizationId ?? fallback;
-    yield* ensureWorkspaceSteps(q, organizationId);
-    if (row.organizationId && row.clientId && row.appUserId && row.teamId) continue;
-    yield* installSteps(q, { ...row, organizationId });
-  }
-  for (const { id: itemId } of items) {
-    const workspaceId = (yield* q.one(
-      q.orm
-        .select({ id: q.t.workspace.id })
-        .from(item)
-        .innerJoin(session, eq(session.sessionId, item.sessionKey))
-        .innerJoin(q.t.workspace, eq(q.t.workspace.linearOrganizationId, session.organizationId))
-        .where(eq(item.id, itemId)),
-    ))?.id;
-    if (workspaceId === undefined) continue;
-    const target = { itemId, workspaceId };
+  const unstarted = items.filter((row) => row.workspaceId === null);
+  const workspaceId = unstarted.length > 0 ? yield* fakeWorkspaceSteps(q) : null;
+  for (const row of unstarted)
+    yield* q.exec(
+      q.orm.insert(q.t.workStart).values({
+        itemId: row.id,
+        workspaceId: workspaceId!,
+        idempotencyKey: `fake:${row.id}`,
+        mode: "code",
+        proposedBy: FAKE_STARTER,
+        proposedAt: 0,
+        startedBy: FAKE_STARTER,
+        startedAt: 0,
+      }),
+    );
+  for (const { id: itemId, workspaceId: own } of items) {
+    const target = { itemId, workspaceId: own ?? workspaceId! };
     const fresh = yield* readsSteps(q, itemId);
     const snapshot = q.t.itemDependencySnapshot;
     const saved = yield* q.one(
@@ -180,33 +134,36 @@ function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void>
   }
 }
 
-function* installSteps(
-  q: Q,
-  session: Partial<Session> & { sessionId: string; organizationId: string },
-): Steps<void> {
-  yield* ensureWorkspaceSteps(q, session.organizationId);
-  yield* recordLinearInstallationSteps(q, {
-    sessionId: session.sessionId,
-    organizationId: session.organizationId,
-    oauthClientId: session.clientId ?? "client",
-    appUserId: session.appUserId ?? "app",
-    teamId: session.teamId ?? "team",
-    observedAtMs: 0,
-  });
-}
+const FAKE_STARTER = "fake-starter";
 
-function* ensureWorkspaceSteps(q: Q, organizationId: string): Steps<void> {
+function* fakeWorkspaceSteps(q: Q): Steps<string> {
+  const { workspace, workspaceUser } = q.t;
   yield* q.exec(
     q.orm
-      .insert(q.t.workspace)
+      .insert(workspaceUser)
       .values({
-        id: organizationId === "org" ? "workspace" : `workspace-${organizationId}`,
-        linearOrganizationId: organizationId,
-        name: "Workspace",
-        createdAt: 0,
+        id: FAKE_STARTER,
+        linearUserId: null,
+        githubId: null,
+        name: "Starter",
+        email: "starter@example.invalid",
       })
-      .onConflictDoNothing({ target: q.t.workspace.linearOrganizationId }),
+      .onConflictDoNothing(),
   );
+  const first = yield* q.one(
+    q.orm
+      .select({ id: workspace.id })
+      .from(workspace)
+      .orderBy(asc(workspace.createdAt), asc(workspace.id))
+      .limit(1),
+  );
+  if (first) return first.id;
+  yield* q.exec(
+    q.orm
+      .insert(workspace)
+      .values({ id: "workspace", linearOrganizationId: null, name: "Workspace", createdAt: 0 }),
+  );
+  return "workspace";
 }
 
 function* readsSteps(q: Q, itemId: string) {

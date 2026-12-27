@@ -56,7 +56,6 @@ test.each([
     outbox: new OutboxDispatcher(db, systemClock),
     pawsRoot: join(home, "paws"),
     home,
-    tracker,
     linearTaskModes: true,
     linearAccess: gate,
     launch: () => {

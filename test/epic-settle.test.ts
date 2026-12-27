@@ -222,7 +222,6 @@ test("a follow-up session turn routes by the item's task key without the epic ro
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: tempHome(),
-    tracker,
     linearTaskModes: true,
     launch: () => {
       throw new Error("task routing launched an agent");

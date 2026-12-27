@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
@@ -27,8 +28,7 @@ import {
   type Q,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
+import { createFakeLinearIssueLifecycle } from "../src/linear";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -241,25 +241,22 @@ async function capacity(mixed: boolean) {
     },
   });
 
-  const tracker = createFakeTracker(
-    identifiers.map((identifier, index) => ({
-      linearIssueId: `issue-${index}`,
-      identifier,
-      title: `Task ${identifier}`,
-      description: null,
-      subIssues: [],
-    })),
-  );
+  const issues: TestIssue[] = identifiers.map((identifier, index) => ({
+    id: `issue-${index}`,
+    identifier,
+    title: `Task ${identifier}`,
+    description: null,
+  }));
   const jobs = new JobLoop(db, clock, { concurrency: 4, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, clock);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     clock,
     pawsRoot: root,
     home: root,
-    tracker,
+    issues,
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
     scheduling: async () => ({}),
     launch() {
@@ -316,20 +313,7 @@ async function capacity(mixed: boolean) {
   let loop: Promise<void> | undefined;
   try {
     for (const [index] of identifiers.entries()) {
-      await orchestrator.onLinearEvent({
-        dedupeKey: `created:${index}`,
-        deliveryId: null,
-        source: "webhook",
-        action: "created",
-        sessionId: `session-${index}`,
-        issueId: `issue-${index}`,
-        activityId: null,
-        actorId: null,
-        body: null,
-        signal: null,
-        updatedAtMs: Date.now(),
-        payload: "{}",
-      });
+      await orchestrator.startIssue();
       const item = (await listWorkItems(db)).find((row) => row.sessionKey === `session-${index}`)!;
       await recordLinearInstallation(db, {
         organizationId: "org",
@@ -354,7 +338,7 @@ async function capacity(mixed: boolean) {
         itemId: item.id,
         workspaceId: workspace.id,
         expectedGeneration: 0,
-        tracker,
+        issues,
         lifecycle: createFakeLinearIssueLifecycle({
           id: `issue-${index}`,
           teamId: "team",
@@ -366,7 +350,7 @@ async function capacity(mixed: boolean) {
       });
     }
     if (mixed) {
-      const item = (await listWorkItems(db)).find((row) => row.linearIdentifier === "ENG-1")!;
+      const item = (await listWorkItems(db)).find((row) => row.key === "ENG-1")!;
       await beginImplementRun(db, item.id, now);
       return await expect(
         backend.forItem(item.id)({
@@ -404,7 +388,7 @@ async function capacity(mixed: boolean) {
       observe: parked,
     });
     const items = await listWorkItems(db);
-    const identifierOf = new Map(items.map((item) => [item.id, item.linearIdentifier]));
+    const identifierOf = new Map(items.map((item) => [item.id, item.key]));
     const itemJob = (job: Job) =>
       identifierOf.get((job.payload as { itemId: string }).itemId) ?? "";
     const executions = (await listJobs(db)).filter((job) =>
@@ -413,7 +397,7 @@ async function capacity(mixed: boolean) {
     const detail = JSON.stringify({
       started: [...started],
       jobs: executions.map((job) => `${itemJob(job)}:${job.queue}:${job.status}`),
-      items: items.map((item) => `${item.linearIdentifier}:${item.state}`),
+      items: items.map((item) => `${item.key}:${item.state}`),
     });
     expect([...started], detail).toEqual(["ENG-5"]);
     expect(

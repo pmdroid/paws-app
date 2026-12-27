@@ -1,3 +1,4 @@
+import { attachTestWork } from "./start-work";
 import { boundHeartbeat, boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
@@ -34,9 +35,8 @@ import {
   type Db,
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
+import { createFakeLinearIssueLifecycle } from "../src/linear";
 import { stopUndelegatedIssue } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -278,13 +278,13 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   });
   const jobs = new JobLoop(db, systemClock, { concurrency: 2, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, systemClock);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     pawsRoot: root,
     home: root,
-    tracker,
+    issues,
     repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
     scheduling: async () => ({}),
     runnersUrl: RUNNERS_URL,
@@ -352,20 +352,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
     }
   })();
 
-  await orchestrator.onLinearEvent({
-    dedupeKey: "created:1",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "session-1",
-    issueId: "issue-1",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  });
+  await orchestrator.startIssue();
   const item = (await listWorkItems(db)).find((row) => row.sessionKey === "session-1")!;
   await recordLinearInstallation(db, {
     organizationId: "org",
@@ -381,7 +368,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
     itemId: item.id,
     workspaceId: workspace.id,
     expectedGeneration: 0,
-    tracker,
+    issues,
     lifecycle: createFakeLinearIssueLifecycle({
       id: "issue-1",
       teamId: "team",
@@ -415,7 +402,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
     itemId: item.id,
     memberId,
     memberRunner,
-    tracker,
+    issues,
     linearWhileHeld,
     linearCalls,
     thoughts: async () =>

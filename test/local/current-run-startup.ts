@@ -82,7 +82,6 @@ export async function probeCurrentRunStartup(root: string) {
             },
           }
         : {}),
-      linearTaskModes: true,
       launch: () => {
         launches++;
         throw new Error("An unavailable installation must prevent agent launch");

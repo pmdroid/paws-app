@@ -69,7 +69,6 @@ async function setup(tracker: TrackerAdapter | null = null) {
     jobs: new JobLoop(db, clock),
     outbox,
     pawsRoot: "/tmp/paws-question-lifecycle",
-    tracker,
     clock,
   });
   return { db, close, item, question, orchestrator, outbox };
@@ -391,7 +390,6 @@ test("a reply to the review wait question restarts the item that waits in the me
       jobs: new JobLoop(db, clock),
       outbox: new OutboxDispatcher(db, clock),
       pawsRoot: "/tmp/paws-question-lifecycle",
-      tracker: null,
       clock,
     });
     await orchestrator.onLinearEvent(prompt(NOW + 1, "review-guidance"));

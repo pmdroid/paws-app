@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { execFile } from "node:child_process";
 import { writeFixturePolicy } from "./helpers";
 import { generateKeyPairSync } from "node:crypto";
@@ -10,8 +11,6 @@ import { runAgent, type RunAgentResult } from "../src/acp";
 import type { Clock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listRuns, registerInstance, runOwner } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { cloneRunner } from "./helpers";
@@ -51,15 +50,14 @@ test("a run the orchestrator starts records the instance that started it", async
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ACME-7",
       title: "Widgets",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const repository = { owner: "acme", repo: "widgets" };
   let dispatched = 0;
   const runner = cloneRunner(repository, async (): Promise<RunAgentResult> => {
@@ -67,7 +65,7 @@ test("a run the orchestrator starts records the instance that started it", async
     throw new Error("the fake runner stops after the dispatch");
   });
   const github = createFakeGitHub();
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     instanceId: instance.id,
     admission: workspaceAdmission(db),
@@ -75,7 +73,7 @@ test("a run the orchestrator starts records the instance that started it", async
     outbox,
     clock,
     pawsRoot,
-    tracker,
+    issues,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
@@ -89,7 +87,7 @@ test("a run the orchestrator starts records the instance that started it", async
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
   });
   try {
-    await orchestrator.onLinearEvent(created());
+    await orchestrator.startIssue();
     await db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" })));
     await jobs.tick();
     expect(dispatched).toBe(1);

@@ -216,7 +216,6 @@ for (const sameModel of [true, false]) {
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
       githubForRepository: forGitHub(() => ({
@@ -301,7 +300,6 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
       githubForRepository: forGitHub(() => ({
@@ -404,7 +402,6 @@ test("a verifying candidate with no commit and no session model restarts impleme
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -508,7 +505,6 @@ for (const movedHead of [false, true]) {
         outbox: new OutboxDispatcher(db, systemClock),
         pawsRoot: layout.pawsRoot,
         home: layout.home,
-        tracker,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
         publicationGitExec,
         githubForRepository: forGitHub(() => ({
@@ -691,7 +687,6 @@ test("the active task merges while a later task in its session also waits to mer
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -790,7 +785,6 @@ test.each(["pending", "merged"] as const)(
         outbox,
         pawsRoot: layout.pawsRoot,
         home: layout.home,
-        tracker,
         ciReadDebounceMs: 0,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
         publicationGitExec,
@@ -956,7 +950,6 @@ test("post_update posts one Linear thought and refuses a second update within a 
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -1041,7 +1034,6 @@ test("reply posts each answer as a Linear response and refuses a sixth in one tu
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -1130,7 +1122,6 @@ test.each([false, true])(
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
       githubForRepository: forGitHub(() => ({

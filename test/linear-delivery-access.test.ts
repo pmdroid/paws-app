@@ -85,7 +85,6 @@ async function fixture() {
     jobs: new JobLoop(db, systemClock),
     outbox,
     pawsRoot: join(tempHome(), "paws"),
-    linearTaskModes: true,
     linearAccess: gate,
   });
   const enqueue = async (op: "activity" | "status", stop = false) =>

@@ -762,7 +762,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       missingStage: proof.missingStage,
       ciReadDebounceMs: proof.ciReadDebounceMs,
       retryBaseMs: proof.retryBaseMs,
-      linearSessionDetail: proof.linearSessionDetail,
       modelCatalogs: proof.modelCatalogs,
       remoteExecution: proof.remoteExecution?.(db),
       ...(proof.remoteFollowUp ? { remoteFollowUp: proof.remoteFollowUp } : {}),

@@ -60,7 +60,6 @@ async function fixture(launch?: AgentLaunch) {
     outbox,
     pawsRoot: home,
     clock,
-    tracker,
     githubInstallation: host,
     linearTaskModes: true,
     launch,

@@ -81,7 +81,6 @@ test("the running keepalive names the agent's current plan step, never a bare Wo
     clock,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     launch(input) {
       const scriptPath = path.join(layout.root, `keep-${input.purpose}-${input.role}.json`);

@@ -13,7 +13,7 @@ import {
   type QuestionReply,
   type StoredQuestion,
 } from "../src/questions";
-import { confirmDecisionSteps, suggestDecisionsSteps } from "../src/decisions";
+import { suggestDecisionsSteps } from "../src/decisions";
 
 type AskArgs = Parameters<typeof askSteps> extends [unknown, unknown, ...infer Rest] ? Rest : never;
 
@@ -59,11 +59,4 @@ export function cancelItemQuestionsPg(db: Db, ...args: CancelArgs) {
 
 export function suggestDecisionsPg(db: Db, questionId: string, text: string) {
   return db.run((q) => suggestDecisionsSteps(q, questionId, text));
-}
-
-export function confirmDecisionPg(
-  db: Db,
-  ...args: Parameters<typeof confirmDecisionSteps> extends [unknown, ...infer Rest] ? Rest : never
-) {
-  return db.transaction((q) => confirmDecisionSteps(q, ...args));
 }

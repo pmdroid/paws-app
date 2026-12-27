@@ -77,7 +77,6 @@ for (const delivered of [true, false, "completed"] as const)
       outbox,
       pawsRoot,
       home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: bare }],
       githubForRepository: forGitHub(() => ({
         appId: "1",

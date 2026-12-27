@@ -129,7 +129,6 @@ test("40 tasks stay under 680 Linear requests and spend one per 25 minutes while
     outbox,
     home,
     pawsRoot: root,
-    tracker,
     clock,
     linearTaskModes: true,
     scheduling: async () => ({}),

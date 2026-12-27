@@ -159,7 +159,6 @@ test("a second session for an active issue is rejected and a prompt still hydrat
   const { db, close } = await tempStore();
   const orchestrator = attachOrchestrator({
     store: db,
-    tracker: createFakeTracker([snapshot]),
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
     pawsRoot: "/tmp/unused-identity-fixture",
@@ -232,7 +231,6 @@ test("a redirect cancels the previous item before the replacement is inserted", 
   const { db, close } = await tempStore();
   const orchestrator = attachOrchestrator({
     store: db,
-    tracker: createFakeTracker([snapshot]),
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
     pawsRoot: "/tmp/unused-redirect-fixture",
@@ -307,23 +305,6 @@ test("intake sets the session owner's workspace user on each new solo item and l
   };
   const orchestrator = attachOrchestrator({
     store: db,
-    tracker: createFakeTracker([
-      parent,
-      {
-        linearIssueId: "ghost-issue",
-        identifier: "G",
-        title: "Ghost",
-        description: null,
-        subIssues: [],
-      },
-      {
-        linearIssueId: "human-issue",
-        identifier: "H",
-        title: "Human",
-        description: null,
-        subIssues: [],
-      },
-    ]),
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
     pawsRoot: "/tmp/unused-owner-fixture",

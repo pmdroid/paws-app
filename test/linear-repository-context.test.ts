@@ -178,7 +178,6 @@ test.each(
         outbox,
         home,
         pawsRoot: root,
-        tracker,
         files,
         secretsDir: join(root, "secrets"),
         linearTaskModes: true,

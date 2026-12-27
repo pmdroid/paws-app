@@ -256,7 +256,6 @@ test("created events replace a failed start, bind the new session and fence repl
   const { db, tracker } = await fixture();
   const orchestrator = attachOrchestrator({
     store: db,
-    tracker,
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
     pawsRoot: "/tmp/unused-empty-retry-fixture",
