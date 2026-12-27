@@ -46,7 +46,14 @@ export {
   type AcpConversationEntry,
 } from "./lifecycle";
 export { agentAccessProfile } from "./access-profiles";
-export { nativeAccountValues, accountAgentEnv, accountHomeEnv, minimalAgentEnv } from "./env";
+export { checkRoutedWorkspace, routedBaseEnv } from "./routed-turn";
+export {
+  nativeAccountValues,
+  accountSecretValues,
+  accountAgentEnv,
+  accountHomeEnv,
+  minimalAgentEnv,
+} from "./env";
 export { executeItem } from "./executor";
 export {
   readGoogleAiPlanCredential,

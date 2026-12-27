@@ -73,6 +73,7 @@ export type FakeStep =
     };
 
 export interface FakeScript {
+  inspectRoute?: boolean;
   protocolVersion?: number;
   promptCapabilities?: { image?: boolean; embeddedContext?: boolean };
   sessionId?: string;
@@ -101,6 +102,7 @@ export interface FakeScript {
 }
 
 export interface FakeResult {
+  route?: Record<string, string | boolean | undefined>;
   methods: string[];
   prompts?: unknown[];
   modelSelection?: unknown;
