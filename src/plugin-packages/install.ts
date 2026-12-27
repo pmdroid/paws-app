@@ -207,14 +207,12 @@ export function createPluginPackages(options: {
   /* Why: A tracker that can't start can't be disconnected either, so then its package can go. */
   running?: (name: string) => boolean;
   clone?: PluginClone;
-  /* Why: What this Paws can't use, so it isn't offered. */
-  refused?: (plugin: Readonly<{ kind: string; id: string }>) => boolean;
 }) {
   const { store, registry, now = Date.now, timeoutMs = 60_000 } = options;
   const request = options.fetch ?? ((url, init) => fetch(url, init));
   const { moved = MOVED_PLUGINS, savedVmKeys = () => [] } = options;
   const { usedExporters = async () => [], running = () => true } = options;
-  const { clone = createPluginClone(), refused = () => false } = options;
+  const { clone = createPluginClone() } = options;
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
 
   async function fetchPackage(
@@ -259,7 +257,7 @@ export function createPluginPackages(options: {
   async function offered(plugin: MovedPlugin) {
     const { package: name, release } = plugin;
     if (release !== null) return { version: release.version, source: "npm" as const };
-    const version = refused(plugin) ? null : await clone.version(name);
+    const version = await clone.version(name);
     return version === null
       ? { version: null, source: null }
       : { version, source: "clone" as const };
@@ -341,7 +339,6 @@ export function createPluginPackages(options: {
           const keyed = kind === "vm-provider" && keys.includes(id);
           const exporting = kind === "exporter" && exporters.includes(id);
           const used = keyed || exporting || (yield* pluginInUseSteps(q, kind, id));
-          if (!used && refused(plugin)) continue;
           (used ? inUse : available).push({
             kind,
             id,

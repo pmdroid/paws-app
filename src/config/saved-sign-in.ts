@@ -1,22 +1,14 @@
 import { join } from "node:path";
 import { secretFileExists } from "../credentials";
-import type { EnvSource } from "./env";
-import { envSettingVariable } from "./env-settings";
 
-const SIGN_IN_FILES = [
+// Invariant: Only Linear sign-in writes these. `linear-client.json` isn't one of them, because Settings can save that for the Linear plugin. A GitHub App isn't one either, because a local Paws has it for its repositories.
+const LINEAR_SIGN_IN_FILES = [
   "linear-oauth.json",
   "linear-browser-client.json",
   "linear-setup-pending",
-  "github-browser-app.json",
-  "github-app.json",
-  "github-app.pem",
 ];
 
-/* Why: SQL can't see these. Names the first credential that people sign in with, or that of a GitHub App, never its value. An issue source's own client isn't one. */
-export function signInCredential(env: EnvSource, secretsDir: string): string | null {
-  return (
-    envSettingVariable(env, "github", ["appId", "clientId", "clientSecret", "privateKeyPath"]) ??
-    SIGN_IN_FILES.find((name) => secretFileExists(join(secretsDir, name))) ??
-    null
-  );
+/* Why: SQL can't see these. Names the first file that only a Paws with sign-in saves, never what is in it. */
+export function savedSignInFile(secretsDir: string): string | null {
+  return LINEAR_SIGN_IN_FILES.find((name) => secretFileExists(join(secretsDir, name))) ?? null;
 }

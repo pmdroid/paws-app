@@ -97,9 +97,13 @@ const MODE_LABELS: Record<string, string> = {
   plan: "Write a plan",
 };
 
-// Why: Work on a folder opens no pull request, and a local Paws has only folders.
-const modeLabel = (mode: string, local: boolean): string =>
-  mode === "code" && local ? "Change code" : (MODE_LABELS[mode] ?? mode);
+// Why: Only work on a connected repository opens a pull request. Work on a folder doesn't.
+const modeLabel = (mode: string, folder: boolean): string =>
+  mode === "code" && folder ? "Change code" : (MODE_LABELS[mode] ?? mode);
+
+const onFolder = (repository: string | null, folders?: readonly LocalFolder[]): boolean =>
+  folders !== undefined &&
+  (repository === null ? folders.length > 0 : repository.startsWith("local:"));
 
 /* Why: An older issue names a folder the way people see it, so its name finds it too. */
 function offeredRepository(options: NewWorkOptions, wanted: string | null): string {
@@ -288,7 +292,7 @@ export function renderTemplateList(
   folders?: readonly LocalFolder[],
 ): string {
   const rows = templates.length
-    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${templates.map((template) => `<li class="row" data-template-item="${esc(template.id)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(template.name)}</strong><span class="muted">${esc(template.title)}</span></div><p class="muted">${esc(repositoryLabel(template.repository, folders))} · ${esc(modeLabel(template.mode, folders !== undefined))}</p></div><div class="row wrap"><button type="button" class="btn sm" data-template-action="reuse">Reuse</button><button type="button" class="btn sm" data-template-action="edit">Edit</button><button type="button" class="btn sm" data-template-action="remove">Remove</button></div></li>`).join("")}</ul>`
+    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${templates.map((template) => `<li class="row" data-template-item="${esc(template.id)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(template.name)}</strong><span class="muted">${esc(template.title)}</span></div><p class="muted">${esc(repositoryLabel(template.repository, folders))} · ${esc(modeLabel(template.mode, onFolder(template.repository, folders)))}</p></div><div class="row wrap"><button type="button" class="btn sm" data-template-action="reuse">Reuse</button><button type="button" class="btn sm" data-template-action="edit">Edit</button><button type="button" class="btn sm" data-template-action="remove">Remove</button></div></li>`).join("")}</ul>`
     : `<p class="muted" data-templates-empty>No templates yet. Save this brief as a template to reuse it later.</p>`;
   return `<section data-templates aria-label="Task templates"><h3>Templates</h3>${rows}</section>`;
 }
@@ -303,7 +307,7 @@ export function renderProposalList(
       typeof proposal.proposedByName === "string" && proposal.proposedByName.length > 0
         ? `<p class="muted" data-proposal-proposer>Proposed by ${esc(proposal.proposedByName)}</p>`
         : "";
-    return `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span><span class="muted" data-proposal-priority>${esc(PRIORITY_LABELS[priority])}</span></div><p class="muted">${esc(repositoryLabel(proposal.repository, folders))} · ${esc(modeLabel(proposal.mode, folders !== undefined))}</p>${proposer}</div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
+    return `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span><span class="muted" data-proposal-priority>${esc(PRIORITY_LABELS[priority])}</span></div><p class="muted">${esc(repositoryLabel(proposal.repository, folders))} · ${esc(modeLabel(proposal.mode, onFolder(proposal.repository, folders)))}</p>${proposer}</div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
   };
   const ordered = [...proposals].sort(compareProposals);
   const rows = ordered.length
@@ -347,11 +351,14 @@ function renderMissing(local: LocalWork | undefined): string {
     : "";
 }
 
-function repositoryHint({ local }: NewWorkOptions): string {
+function repositoryHint({ local, repositories }: NewWorkOptions): string {
   if (local?.codeRefusal)
-    return "This Paws has no repository yet. Add a folder of this computer below.";
+    return "This Paws has no repository yet. Add a folder of this computer below, or connect GitHub in Workspace › Integrations.";
   const later = "Leave it on Choose later and Paws asks which one to use.";
-  return local?.folders.length ? `Only committed work is copied. ${later}` : later;
+  if (!local?.folders.length) return later;
+  return repositories.length
+    ? `Only committed work of a folder is copied. ${later}`
+    : `Only committed work is copied. ${later}`;
 }
 
 /* Why: The only choice there is starts selected. */
@@ -370,14 +377,20 @@ function repositoryOptions({ repositories, local }: NewWorkOptions): string {
   return `<option value=""${only ? "" : " selected"}>Choose later</option>${rows.join("")}`;
 }
 
-const modeHint = ({ local }: NewWorkOptions): string =>
-  local ? (local.codeRefusal ?? "Code is changed in Paws' copy, not in your folder.") : "";
+function modeHint({ local, repositories }: NewWorkOptions): string {
+  if (!local) return "";
+  if (local.codeRefusal !== null) return local.codeRefusal;
+  if (!local.folders.length) return "Paws opens a pull request in the repository.";
+  return repositories.length
+    ? "In a repository, Paws opens a pull request. In a folder, code is changed in Paws' copy, not in your folder."
+    : "Code is changed in Paws' copy, not in your folder.";
+}
 
 const modeOptions = (options: NewWorkOptions): string =>
   options.modes
     .map(
       (mode) =>
-        `<option value="${esc(mode)}"${mode === defaultNewWorkMode(options) ? " selected" : ""}>${esc(modeLabel(mode, options.local !== undefined))}</option>`,
+        `<option value="${esc(mode)}"${mode === defaultNewWorkMode(options) ? " selected" : ""}>${esc(modeLabel(mode, (options.local?.folders.length ?? 0) > 0))}</option>`,
     )
     .join("");
 

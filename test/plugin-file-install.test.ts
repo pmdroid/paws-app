@@ -98,7 +98,7 @@ async function fixture() {
       store,
       folder: scratch(),
       off: false,
-      githubSignIn: true,
+      githubPeople: true,
       runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
       runsLinear: (plugin) => linearEngineOf(plugin) !== null,
     });

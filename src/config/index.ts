@@ -66,7 +66,7 @@ export {
   saveGitHubWebhookSecrets,
   savedGitHubWebhookSecrets,
 } from "./github-app";
-export { signInCredential } from "./saved-sign-in";
+export { savedSignInFile } from "./saved-sign-in";
 export {
   ENV_SETTINGS,
   envSetting,

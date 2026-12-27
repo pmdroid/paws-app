@@ -52,11 +52,12 @@ function answerSession(response: () => Response) {
   globalThis.fetch = (async () => response()) as unknown as typeof fetch;
 }
 
-test("a local Paws opens for its owner and offers no sign-in or connections", async () => {
+test("a local Paws opens for its owner, offers GitHub and no sign-in", async () => {
   answerSession(() => localSessionResponse("csrf-local"));
   expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
   const text = window.document.body.textContent;
-  expect(text).toContain("so it can't connect GitHub yet.");
+  expect(text).toContain("Link GitHub to start work from your GitHub issues");
+  expect(window.document.querySelector('[data-settings-page="integrations"]')).not.toBeNull();
   expect(text).not.toContain("Sign out");
   expect(window.document.querySelector('meta[name="paws-csrf"]')!.getAttribute("content")).toBe(
     "csrf-local",
