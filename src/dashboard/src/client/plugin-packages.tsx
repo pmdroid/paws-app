@@ -27,6 +27,7 @@ export type PluginListing = {
   bundled: { id: string; kind: Kind; label: string; version: string | null }[];
   plugins: Installed[];
   moved: Moved[];
+  outdatedRunners: string[];
   available: Moved[];
 };
 
@@ -80,6 +81,24 @@ function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean):
   return `${state} Install ${plugin.package} ${plugin.version} to keep using it.`;
 }
 
+type Offered = Moved & { version: string };
+
+const names = (plugins: readonly Moved[]) => plugins.map(({ label }) => label).join(", ");
+
+function agentsHint(agents: readonly Offered[], data: PluginListing): string {
+  const waiting = agents.filter(({ bundled }) => !bundled);
+  const [these, packages] =
+    agents.length === 1 ? ["This agent", "its package"] : ["These agents", "their packages"];
+  const state = waiting.length
+    ? `Work for ${names(waiting)} waits until the package is installed.`
+    : `${these} will no longer ship with Paws.`;
+  if (!data.canInstall) return `${state} An admin has to install ${packages}.`;
+  const update = data.outdatedRunners.length
+    ? ` These runners can't run packages yet: ${data.outdatedRunners.join(", ")}. Update them first. A VM made for an issue can't be updated. Paws deletes it some time after its work ends.`
+    : "";
+  return `${state}${update} Install ${packages}, then restart Paws once. Accounts, models and prices stay as they are.`;
+}
+
 function PluginPackages({ engine }: { engine: string }) {
   const [data, setData] = useState<PluginListing>();
   const [name, setName] = useState("");
@@ -129,15 +148,31 @@ function PluginPackages({ engine }: { engine: string }) {
       const wanted = { package: name.trim(), version: version.trim() };
       setPreview((await request("POST", { ...wanted, preview: true })).preview);
     });
-  const install = (wanted: Pick<Manifest, "package" | "version" | "label">) =>
+  const install = (...wanted: Pick<Manifest, "package" | "version" | "label">[]) =>
     run("Installing…", async () => {
-      await request("POST", { package: wanted.package, version: wanted.version });
-      setPreview(undefined);
-      setName("");
-      setVersion("");
+      const done: string[] = [];
+      const problems: string[] = [];
+      for (const plugin of wanted)
+        try {
+          await request("POST", { package: plugin.package, version: plugin.version });
+          done.push(`${plugin.label} ${plugin.version}`);
+        } catch (caught) {
+          journalCaught(caught, "plugin-packages.install", null);
+          const problem = caught instanceof Error ? caught.message : "Try again.";
+          problems.push(wanted.length === 1 ? problem : `${plugin.label}: ${problem}`);
+        }
+      setError(problems.join(" "));
+      if (problems.length === 0) {
+        setPreview(undefined);
+        setName("");
+        setVersion("");
+      }
       await load();
+      if (done.length === 0) return;
+      const installed = done.join(", ");
+      const [are, them] = done.length === 1 ? ["is", "it"] : ["are", "them"];
       setNote(
-        `${wanted.label} ${wanted.version} is installed. Restart Paws to start it. You can install more before you restart.`,
+        `${installed} ${are} installed. Restart Paws to start ${them}. You can install more before you restart.`,
       );
     });
   const remove = (plugin: Installed) =>
@@ -152,6 +187,10 @@ function PluginPackages({ engine }: { engine: string }) {
       );
     });
 
+  const agents = (data?.moved ?? []).filter(
+    (plugin): plugin is Offered => plugin.kind === "agent-provider" && plugin.version !== null,
+  );
+  const agentNames = names(agents);
   const groups = byPackage(data?.plugins ?? []);
   const shipped =
     preview?.kind === "agent-provider" &&
@@ -176,8 +215,24 @@ function PluginPackages({ engine }: { engine: string }) {
       {data && (
         <>
           {data.moved.length > 0 && <SettingsSection>Needs its own package</SettingsSection>}
+          {agents.length > 0 && (
+            <SettingsRow label={agentNames} hint={agentsHint(agents, data)}>
+              {data.canInstall && (
+                <Button
+                  size="sm"
+                  type="button"
+                  disabled={!!busy}
+                  aria-label={`Install ${agentNames}`}
+                  onClick={() => void install(...agents)}
+                >
+                  {agents.length === 1 ? "Install" : "Install all"}
+                </Button>
+              )}
+            </SettingsRow>
+          )}
           {data.moved.map((plugin) => {
             const { version: offered } = plugin;
+            if (plugin.kind === "agent-provider" && offered !== null) return null;
             return (
               <SettingsRow
                 key={plugin.package}

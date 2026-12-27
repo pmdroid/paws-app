@@ -89,8 +89,12 @@ const RunnerPluginProgramSchema = z.strictObject({
 /* Invariant: This runner and older ones can't install the Claude, Codex and OpenCode packages, and they refuse every target sent with OpenCode's. Work stays on the copies that ship with Paws until the minimum is newer. */
 const LAST_RUNNER_WITHOUT_AGENT_PACKAGES = "0.1.149";
 
+export function runnerInstallsAgentPackages(version: string) {
+  return Bun.semver.order(version, LAST_RUNNER_WITHOUT_AGENT_PACKAGES) > 0;
+}
+
 export function runnersInstallAgentPackages(minimum: RunnerVersion = MINIMUM_RUNNER_VERSION) {
-  return Bun.semver.order(minimum.join("."), LAST_RUNNER_WITHOUT_AGENT_PACKAGES) > 0;
+  return runnerInstallsAgentPackages(minimum.join("."));
 }
 
 export const AgentPackageSchema = z.strictObject({

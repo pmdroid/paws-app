@@ -17,7 +17,7 @@ A tracker then appears under **Workspace › Integrations**, where you connect i
 
 A check verifies finished work. It runs once a repository [names it in its Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and **Workspace › Experimental › Plugin system** is on. For now, Paws can't install a check that runs commands, reads CI results or starts a reviewer. The Plugins page says so when you select **Check package**.
 
-Claude, Codex and OpenCode ship with Paws. Only our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`, may take their place. For now, work stays on the copy that ships with Paws even when one of them is installed, and the Plugins page shows which version is in use. Another plugin can still choose a similar label, so check the package name before you install it.
+Claude, Codex and OpenCode ship with Paws. Only our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`, may take their place. For now, work stays on the copy that ships with Paws even when one of them is installed, and the Plugins page shows which version is in use. When a new Paws names agents under **Needs its own package**, first update the runners that it lists; a VM made for an issue can't be updated, and Paws deletes it some time after its work ends. Then one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
 ## Update a plugin
 
