@@ -1,4 +1,4 @@
-/* Why: The package of GitHub or Linear carries its own copy of the code it shares with Paws. Both copies find one value here, so what one sets the other sees. */
+/* Why: An installed package carries its own copy of the Paws code it uses. Both copies find one value here, so what one sets the other sees. */
 export function sharedWithPlugins<T>(name: string, create: () => T): T {
   const values = globalThis as unknown as Record<symbol, T | undefined>;
   return (values[Symbol.for(`paws.${name}`)] ??= create());
@@ -18,7 +18,8 @@ export function sharedInstance(sharedName: string) {
   return Object.assign(isInstance, { sharedName });
 }
 
-function sharedNameOf(type: Function): string | undefined {
+function sharedNameOf(type: unknown): string | undefined {
+  if (typeof type !== "function") return undefined;
   const check = Object.getOwnPropertyDescriptor(type, Symbol.hasInstance)?.value;
   return (check as { sharedName?: string } | undefined)?.sharedName;
 }
