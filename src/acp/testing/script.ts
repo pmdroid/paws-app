@@ -81,6 +81,7 @@ export interface FakeScript {
   models?: string[];
   modelOptions?: Array<{ value: string; name: string; description?: string }>;
   modelError?: string;
+  titleError?: string;
   confirmModel?: string;
   effort?: string;
   efforts?: string[];
@@ -106,6 +107,7 @@ export interface FakeResult {
   methods: string[];
   prompts?: unknown[];
   modelSelection?: unknown;
+  sessionTitle?: unknown;
   effortSelection?: unknown;
   fastSelection?: unknown;
   argv?: string[];

@@ -358,6 +358,7 @@ import {
   fixChangedPaths,
   samePatch,
   reviewRequirements,
+  reviewIndependenceFailure,
   PolicyReadUnavailable,
   trustedPolicyFiles,
   trustedProbePassIds,
@@ -12746,15 +12747,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
     const [implementer, reviewer] = identities;
     for (const check of requirements) {
-      if (check.independence.differentSession && implementer!.session === reviewer!.session)
+      const failure = reviewIndependenceFailure(check.independence, implementer!, reviewer!);
+      if (failure === "differentSession")
         throw new Error(
           `reviewer preparation failed: Closeout ${check.id} requires a different reviewer session`,
         );
-      if (
-        check.independence.differentModel &&
-        reviewer!.fallback !== true &&
-        implementer!.model === reviewer!.model
-      )
+      if (failure === "differentModel")
         throw new Error(
           `reviewer preparation failed: Closeout ${check.id} requires a different reviewer model; choose another reviewer profile`,
         );
