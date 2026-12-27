@@ -33,7 +33,8 @@ import {
 } from "../packages/plugin-github/src/github";
 import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, itemPathId } from "../src/loop";
+import { itemPathId } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { testFromCandidateCi } from "../src/loop/ci-recheck";
 import {
   CLOSEOUT_POLICY,

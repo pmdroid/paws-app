@@ -26,7 +26,8 @@ import { createFakeTracker } from "../src/linear";
 
 import { findOpenQuestion } from "../src/questions";
 
-import { attachOrchestrator, createAcpReviewer, FakeGitHubIntegration } from "../src/loop";
+import { createAcpReviewer, FakeGitHubIntegration } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   emptyReview,
   githubClient,

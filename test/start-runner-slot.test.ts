@@ -24,7 +24,7 @@ import {
   type Db,
 } from "../src/db";
 import { createFakeTracker } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { createRunnerPlacement, PlacementRaceError } from "../src/runner-placement";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";

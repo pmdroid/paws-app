@@ -10,7 +10,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { JobLoop, OutboxDispatcher, listJobs } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   emptyReview,
   githubClient,

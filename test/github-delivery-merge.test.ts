@@ -8,7 +8,8 @@ import { JOB_KIND, systemClock } from "../src/core";
 import { enqueueJob, getJob, JobLoop, OutboxDispatcher, listJobs } from "../src/db";
 import { createFakeGitHub, fakeMergeReadiness } from "../packages/plugin-github/src/github";
 import { createFakeTracker } from "../src/linear";
-import { acceptGitHubDelivery, attachOrchestrator } from "../src/loop";
+import { acceptGitHubDelivery } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   emptyReview,
   githubClient,

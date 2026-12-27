@@ -16,7 +16,7 @@ import {
   type Db,
 } from "../src/db";
 import { createFakeTracker } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";

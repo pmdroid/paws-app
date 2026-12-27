@@ -25,7 +25,8 @@ import {
 } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { type AgentLaunch } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { findOpenQuestion } from "../src/questions";
 import { githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";

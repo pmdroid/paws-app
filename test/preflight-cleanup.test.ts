@@ -92,7 +92,6 @@ for await (const line of createInterface({ input: process.stdin })) {
           outbox: new OutboxDispatcher(db, systemClock),
           pawsRoot,
           home: root,
-          tracker: createFakeTracker(),
           repositories: [{ owner: "acme", repo: "app", remoteUrl: bare }],
           launch(input) {
             launches++;

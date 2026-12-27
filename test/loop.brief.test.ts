@@ -19,7 +19,8 @@ import { useMemorySettings, writeBriefTemplates } from "../src/config";
 import { readConfigText } from "./saved-settings";
 import { createFakeTracker, createLinearTracker, type LinearClient } from "../src/linear";
 import type { EpicSnapshot } from "../src/core";
-import { attachOrchestrator, itemPathId } from "../src/loop";
+import { itemPathId } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { workspaceAdmission } from "./fake-workspace";
 import { copyMigratedPglite } from "./pglite";
 

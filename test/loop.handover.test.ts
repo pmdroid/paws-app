@@ -6,7 +6,7 @@ import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp"
 import { IDENTITY_REJECTION, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, listWorkItems, saveCheckpoint } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   cloneRunnerPg,
   emptyReview,

@@ -8,7 +8,7 @@ import { JOB_KIND, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listJobs, type Db } from "../src/db";
 import { createFakeGitHub, createFetchGitHubClient } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";

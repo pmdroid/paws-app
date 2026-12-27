@@ -168,7 +168,6 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     outbox,
     pawsRoot: home,
     home,
-    tracker,
     admission: workspaceAdmission(store),
     linearTaskModes: true,
     outboxWaitMs: 50,

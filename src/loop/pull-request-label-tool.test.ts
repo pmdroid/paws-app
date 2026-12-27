@@ -88,7 +88,6 @@ async function setup(options: { switchOn: boolean; pull: boolean; mode?: string 
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot,
-    tracker: createFakeTracker(),
     repositories: [repository],
     githubForRepository: forGitHub(() => binding),
   }) as unknown as {

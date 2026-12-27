@@ -8,7 +8,8 @@ import {
   createFakeLinearIssueLifecycle,
   createFakeTracker,
 } from "../src/linear";
-import { attachOrchestrator, LinearTaskAccess } from "../src/loop";
+import { LinearTaskAccess } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 

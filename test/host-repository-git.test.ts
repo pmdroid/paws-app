@@ -263,7 +263,6 @@ test("host credentials reach real host clone and fetch without reaching reposito
       admission: workspaceAdmission(db),
       jobs,
       outbox,
-      tracker,
       pawsRoot: orchestratedRoot,
       home,
       linearTaskModes: true,

@@ -84,7 +84,6 @@ async function fixture() {
     store: db,
     jobs: new JobLoop(db, systemClock),
     outbox,
-    tracker,
     pawsRoot: join(tempHome(), "paws"),
     linearTaskModes: true,
     linearAccess: gate,

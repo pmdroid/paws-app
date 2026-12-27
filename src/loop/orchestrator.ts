@@ -854,8 +854,7 @@ import {
   type EvidenceSink,
 } from "./artifacts";
 import { createReviewMarkLoader } from "./input-files";
-import { createTaskPlanner } from "./task-planner";
-import { createIntakeHelper, type IntakeHelper } from "./task-classifier";
+import { createIntakeHelper, type IntakeHelper } from "./intake-helper";
 import { boundRunnerError } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import { pawsPlanPrompt, planSessionResponse } from "./plan-proposal";
@@ -1213,7 +1212,6 @@ export class Orchestrator {
   private readonly replies = new Map<string, { turn: string; count: number }>();
 
   private readonly intakeHelper: IntakeHelper;
-  private readonly taskPlanner: ReturnType<typeof createTaskPlanner>;
 
   private readonly closing = new AbortController();
   private readonly admission: ItemAdmission;
@@ -1246,7 +1244,6 @@ export class Orchestrator {
     this.intakeHelper =
       options.intakeHelper ??
       createIntakeHelper(this.store, options.secretsDir ?? join(options.pawsRoot, "secrets"));
-    this.taskPlanner = createTaskPlanner({ store: this.store, helper: this.intakeHelper });
     this.bus.subscribe((command) => {
       this.abortItem(command.itemId);
       void this.deleteCiBranch(command.itemId).catch((error: unknown) =>
@@ -1318,7 +1315,6 @@ export class Orchestrator {
     const owned = [...this.live.values()];
     for (const live of owned) live.controller.abort(new PawsShutdown());
     const joined = await Promise.allSettled([
-      this.stopTaskPlanning(),
       ...owned.map((live) => live.done),
     ]);
     for (const held of this.heldFlushes) clearTimeout(held);
@@ -1335,8 +1331,6 @@ export class Orchestrator {
     const failure = joined.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
   }
-
-  stopTaskPlanning = (sessionId?: string): Promise<void> => this.taskPlanner.stop(sessionId);
 
   private async forItem<T>(payload: unknown, run: () => T | Promise<T>): Promise<T> {
     const itemId = readString(payload, "itemId");
@@ -13476,7 +13470,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           issueContext: inferFromIssue === true,
           candidates: offered,
           offered: original,
-          sessionId: undefined,
           workspaceId: await this.store.run((q) =>
             delegationWorkspaceIdSteps(q, item.delegationId),
           ),

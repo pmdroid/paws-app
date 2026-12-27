@@ -65,7 +65,6 @@ async function fixture(
   });
   const clock = new FakeClock(1000);
   const orchestrator = new Orchestrator({
-    tracker: createFakeTracker(),
     store: db,
     pawsRoot: root,
     jobs: new JobLoop(db, clock),

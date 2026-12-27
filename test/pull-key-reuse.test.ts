@@ -22,7 +22,7 @@ import {
   type GitHubClient,
 } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   emptyReview,
   githubClient,

@@ -71,7 +71,6 @@ export async function probeCurrentRunStartup(root: string) {
       outbox: new OutboxDispatcher(db, clock),
       pawsRoot: home,
       home,
-      githubInstallation: host,
       repositories: [repository],
       ...(mode === "clarified-artifact"
         ? {

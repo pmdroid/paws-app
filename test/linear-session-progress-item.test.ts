@@ -23,7 +23,6 @@ test("a session progress row sent by a plain outbox tick counts under its task",
     outbox,
     clock,
     pawsRoot: tempHome(),
-    tracker,
   });
   try {
     const item = await insertQueuedItem(db, { id: "task", now: 1_000, sessionKey: "session" });

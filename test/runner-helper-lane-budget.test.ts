@@ -5,7 +5,7 @@ import type { runAgent } from "../src/acp";
 import { RunnerSlotsBusyError, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getTaskMode, listWorkItems } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";

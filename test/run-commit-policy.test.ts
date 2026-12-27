@@ -42,7 +42,6 @@ test("a task keeps the commit policy it started with when credit changes mid-fli
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: root,
-    tracker: createFakeTracker(),
     repositories: [
       {
         owner: "pmdroid",

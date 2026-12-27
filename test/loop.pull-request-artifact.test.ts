@@ -15,7 +15,7 @@ import {
   createFakePullRequestArtifacts,
 } from "../packages/plugin-github/src/github";
 import { createFakeTracker } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { githubClient, repoLayout, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { fakeAgent, linearEvent, PRIVATE_KEY, reviewReporting } from "./loop-e2e-support";
 import { workspaceAdmission } from "./fake-workspace";

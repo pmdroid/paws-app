@@ -17,7 +17,8 @@ import {
   listWorkItems,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { type AgentLaunch } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { forGitHub } from "./github-repository";

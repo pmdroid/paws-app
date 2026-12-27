@@ -25,7 +25,8 @@ import {
 } from "../src/db";
 import { issueVmPlacementSteps } from "../src/issue-vm";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, itemPathId } from "../src/loop";
+import { itemPathId } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { findOpenQuestion } from "../src/questions";
 import type { RuntimeList } from "../src/runtimes";
 import * as h from "./e2e-harness";

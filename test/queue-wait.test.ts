@@ -230,7 +230,6 @@ test("a runner-queued item names its place in the title and plan, and a restart 
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: tempHome(),
-    tracker: createFakeTracker(),
     scheduling: async () => ({}),
   });
   try {
@@ -314,7 +313,6 @@ test("paused and recovering items get a waiting title and no ephemeral", async (
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: tempHome(),
-    tracker: createFakeTracker(),
     scheduling: async () => ({}),
   });
   try {

@@ -40,12 +40,8 @@ import {
   createLinearFileTransfer,
   type AcceptedLinearEvent,
 } from "../src/linear";
-import {
-  attachOrchestrator,
-  VISUAL_REVIEW_NEEDS_LINK,
-  VISUAL_REVIEW_REPLY_NOTE,
-  type AgentLaunch,
-} from "../src/loop";
+import { VISUAL_REVIEW_NEEDS_LINK, VISUAL_REVIEW_REPLY_NOTE, type AgentLaunch } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   findOpenQuestion,
   getQuestion,

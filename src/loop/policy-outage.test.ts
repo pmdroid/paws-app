@@ -174,7 +174,6 @@ describe("settings that break just as work starts", () => {
       store: db,
       jobs: new JobLoop(db, systemClock),
       outbox: new OutboxDispatcher(db, systemClock),
-      tracker: createFakeTracker([]),
       pawsRoot: "/tmp/paws-settings-at-start-test",
       repositories: [
         { owner: "acme", repo: "monorepo", remoteUrl: "https://github.com/acme/monorepo" },
@@ -362,7 +361,6 @@ test("an invalid repository config holds a new start while an existing run stays
     store: db,
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
-    tracker: createFakeTracker([]),
     pawsRoot: "/tmp/paws-policy-outage-test",
     repositories: [repository],
     readRepositoryConfig: () => fake.read(REPOSITORY),
@@ -419,7 +417,6 @@ test.each([
     store: db,
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
-    tracker: createFakeTracker([]),
     pawsRoot: home,
     repositories: [
       { owner: "acme", repo: "monorepo", remoteUrl: "https://github.com/acme/monorepo" },

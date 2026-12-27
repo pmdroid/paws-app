@@ -33,7 +33,7 @@ import {
 } from "../src/db";
 import { startupPauseLine } from "../src/intake";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { RemotePreparationTimeout } from "../src/runner-backend";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";

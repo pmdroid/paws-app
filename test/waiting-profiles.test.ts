@@ -123,7 +123,6 @@ async function fixture() {
   const tracker = createFakeTracker();
   const journal: string[] = [];
   const orchestrator = new Orchestrator({
-    tracker,
     journal: (line) => journal.push(line),
     store: db,
     pawsRoot: root,

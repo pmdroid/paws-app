@@ -99,7 +99,6 @@ async function delegatedIssue() {
     outbox,
     clock,
     pawsRoot: tempHome(),
-    tracker,
     scheduling: async () => ({}),
   });
   const item = async () => (await db.run((q) => q.one(q.orm.select().from(q.t.workItem))))!;

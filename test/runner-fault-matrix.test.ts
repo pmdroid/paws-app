@@ -43,7 +43,7 @@ import {
   createFakeTracker,
   createLinearClient,
 } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   createRemoteAgentRunner,
   publishBundleHandler,

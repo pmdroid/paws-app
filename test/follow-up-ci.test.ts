@@ -24,7 +24,7 @@ import {
   type Db,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import type { CodeHost, HostCheck, Known } from "../src/plugins";
 import { createCiHost, hostCheck } from "./ci-host";
 import { seed } from "./pglite-fixtures";

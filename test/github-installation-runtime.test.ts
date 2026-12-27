@@ -17,7 +17,8 @@ import {
   type Db,
 } from "../src/db";
 import { createFakeTracker, parseAgentEvent } from "../src/linear";
-import { FakeGitHubIntegration, attachOrchestrator, type AgentLaunch } from "../src/loop";
+import { FakeGitHubIntegration, type AgentLaunch } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { tempHome } from "./helpers";
 import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";

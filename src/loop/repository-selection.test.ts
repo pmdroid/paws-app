@@ -3,7 +3,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { manageHelpers } from "../helper-models";
 import { recordLinearInstallation } from "../db";
 import { interpretRepositoryAnswer } from "./repository-selection";
-import { classifyTask, createIntakeHelper, type TaskClassification } from "./task-classifier";
+import { classifyTask, createIntakeHelper, type TaskClassification } from "./intake-helper";
 import { tempStore } from "../../test/pglite";
 import { tempHome } from "../../test/helpers";
 

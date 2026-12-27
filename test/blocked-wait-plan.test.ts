@@ -33,7 +33,6 @@ test("a blocked item's plan keeps one wait step whatever order its blockers come
     outbox,
     clock,
     pawsRoot: tempHome(),
-    tracker,
     scheduling: async () => ({}),
   });
   const noteWaits = (waits: ItemWait[]) =>

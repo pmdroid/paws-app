@@ -38,15 +38,6 @@ beforeEach(async () => {
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: root,
-    tracker: createFakeTracker([
-      {
-        linearIssueId: "issue",
-        identifier: "ENG-1",
-        title: "Export rows",
-        description: null,
-        subIssues: [],
-      },
-    ]),
   });
 });
 

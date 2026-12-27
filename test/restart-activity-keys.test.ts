@@ -20,7 +20,7 @@ import {
   type Db,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { emptyReview, repoLayout } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { migratedHome } from "./helpers";

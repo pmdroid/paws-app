@@ -7,7 +7,7 @@ import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spe
 import { systemClock } from "../src/core";
 import { claimSettingSteps, JobLoop, listWorkItems, OutboxDispatcher, postgresDb } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { questionEffects } from "../src/loop/question-effects";
 import { answerSteps } from "../src/questions";
 import * as h from "./e2e-harness";

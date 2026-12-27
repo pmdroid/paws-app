@@ -10,7 +10,7 @@ import {
   listOutbox,
   openPawsStore,
 } from "../src/db";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { tempHome } from "./helpers";
 import { copyMigratedPglite, tempStore } from "./pglite";

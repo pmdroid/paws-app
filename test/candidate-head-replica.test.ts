@@ -43,7 +43,8 @@ import {
 } from "../packages/plugin-github/src/github";
 import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, itemPathId, type AgentLaunch } from "../src/loop";
+import { itemPathId, type AgentLaunch } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { findOpenQuestion } from "../src/questions";
 import { githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";

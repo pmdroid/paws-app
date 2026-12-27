@@ -42,7 +42,6 @@ async function hungTurn() {
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: root,
     clock,
-    tracker,
     journal: (line) => lines.push(line),
   });
   await insertQueuedItem(db, { id: ITEM, sessionKey: "", now: clock.now() });

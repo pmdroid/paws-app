@@ -19,7 +19,7 @@ import {
 import { intakeDelegatedIssue, type IntakeResult } from "../src/intake";
 import { acknowledgeNewSession, createFakeTracker } from "../src/linear";
 import { systemClock } from "../src/core";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { jsonValue, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 

@@ -21,7 +21,8 @@ import {
 } from "../src/db";
 import { createFakeTracker } from "../src/linear";
 import { intakeDelegatedIssue } from "../src/intake";
-import { attachOrchestrator, itemPathId } from "../src/loop";
+import { itemPathId } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { systemClock } from "../src/core";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";

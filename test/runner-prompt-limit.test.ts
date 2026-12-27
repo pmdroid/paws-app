@@ -9,7 +9,7 @@ import {
   type AcceptedLinearEvent,
   type LinearActivitySnapshot,
 } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";

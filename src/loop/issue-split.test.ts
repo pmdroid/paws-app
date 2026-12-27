@@ -526,7 +526,6 @@ test("splits do not treat an outside non-Linear issue as native work", async () 
   expect(
     await splitToolsFor({
       store: db,
-      tracker: null,
       item: external,
       runId: parent.run.id,
       repository: "acme/app",

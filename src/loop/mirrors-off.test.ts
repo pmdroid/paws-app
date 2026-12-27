@@ -103,7 +103,6 @@ async function mirrorsOff() {
     admission: workspaceAdmission(db),
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
-    tracker: createFakeTracker([]),
     pawsRoot,
     home: join(root, "home"),
     repositories: [REPOSITORY],

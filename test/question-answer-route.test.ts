@@ -15,7 +15,8 @@ import {
   type Db,
 } from "../src/db";
 import { createFakeTracker, parseAgentEvent } from "../src/linear";
-import { attachOrchestrator, deliverLinearOutbox } from "../src/loop";
+import { deliverLinearOutbox } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { QUESTION_ANSWER_PATH, getQuestion, handleQuestionAnswer } from "../src/questions";
 import { openLinkAskPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";

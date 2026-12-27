@@ -87,7 +87,6 @@ export async function probeResponseTaskRecovery(root: string) {
       outbox: new OutboxDispatcher(db, clock),
       pawsRoot: home,
       home,
-      tracker: createFakeTracker(),
       linearTaskModes: true,
       launch: () => {
         launches++;

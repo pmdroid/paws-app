@@ -41,7 +41,6 @@ beforeEach(async () => {
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: root,
-    tracker: createFakeTracker(),
     journal: (line) => lines.push(line),
   });
 });

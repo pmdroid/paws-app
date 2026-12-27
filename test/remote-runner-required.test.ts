@@ -10,7 +10,7 @@ import {
 } from "../src/db";
 import { unavailableRemoteExecution } from "../src/index";
 import { createFakeTracker } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";

@@ -48,7 +48,6 @@ export async function probeExecutionLifecycle(
       clock,
       pawsRoot: root,
       scheduling,
-      tracker: createFakeTracker(),
     });
   let orchestrator = create();
   const state = async (id: string) => {

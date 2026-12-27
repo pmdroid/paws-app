@@ -39,7 +39,8 @@ import {
 
 import { findOpenQuestion, getQuestion } from "../src/questions";
 
-import { attachOrchestrator, itemPathId, LinearTaskAccess, type AgentLaunch } from "../src/loop";
+import { itemPathId, LinearTaskAccess, type AgentLaunch } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   emptyReview,
   githubClient,

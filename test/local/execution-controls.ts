@@ -173,7 +173,6 @@ async function executionControlsFixture(
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: root,
-    tracker: createFakeTracker(),
     scheduling: async () => ({}),
   });
   let joining: Promise<void> | null = null;

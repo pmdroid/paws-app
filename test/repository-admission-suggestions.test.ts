@@ -49,7 +49,6 @@ async function fixture(confidence: number) {
   const tracker = createFakeTracker();
   const read: string[] = [];
   const orchestrator = new Orchestrator({
-    tracker,
     store: db,
     pawsRoot: root,
     jobs: new JobLoop(db, clock),

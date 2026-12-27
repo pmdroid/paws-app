@@ -42,7 +42,6 @@ async function fixture() {
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: root,
     clock,
-    tracker,
     journal: (line) => lines.push(line),
   });
   const item = await insertQueuedItem(db, { id: "item-715", sessionKey: "" });

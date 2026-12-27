@@ -64,7 +64,6 @@ async function fixture(client?: GitHubClient) {
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: layout.pawsRoot,
-    tracker: createFakeTracker(),
     repositories: [repository],
     githubForRepository: forGitHub(() => ({
       appId: "1",
@@ -252,7 +251,6 @@ async function storedFixture(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: path.join("/tmp", "paws-stored-attribution"),
-    tracker: createFakeTracker(),
     repositories: [repository],
     remoteExecution: {} as NonNullable<
       ConstructorParameters<typeof Orchestrator>[0]["remoteExecution"]

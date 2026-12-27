@@ -25,7 +25,8 @@ import {
 import { findOpenQuestion, handoffNote } from "../src/questions";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { worktreePath } from "../src/acp";
-import { attachOrchestrator, itemPathId, type AgentLaunch } from "../src/loop";
+import { itemPathId, type AgentLaunch } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { repoLayout as e2eRepoLayout } from "./e2e-harness";
 import { forGitHub } from "./github-repository";
 

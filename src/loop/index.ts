@@ -1,4 +1,3 @@
-export { classification } from "./task-classifier";
 export { parsePlanResult, planDecision } from "./plan-proposal";
 export { highRiskPathsFileAt } from "./candidate-risk";
 export {
@@ -37,7 +36,6 @@ export { TASK_ACCESS_TTL_MS } from "./github-integration";
 export { createRepositoryGit } from "./repository-git";
 export { listedRepository, repositoryGrant } from "./repositories";
 export { inputSources } from "./input-files";
-export { createTaskPlanner } from "./task-planner";
 export { createLinearSessionProgress } from "./session-progress";
 export {
   createEvidenceArtifactPublisher,

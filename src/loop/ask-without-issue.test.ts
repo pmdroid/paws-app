@@ -101,7 +101,6 @@ function orchestratorFor(db: Db, extra: Partial<Parameters<typeof attachOrchestr
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: "/tmp/paws-ask-without-issue",
-    tracker: null,
     clock,
     ...extra,
   });

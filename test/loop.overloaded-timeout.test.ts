@@ -14,7 +14,7 @@ import {
   OutboxDispatcher,
 } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { recordIssueVmSteps, markIssueVmAwakeSteps } from "../src/issue-vm";
 import { questionEffects } from "../src/loop/question-effects";
 import { answerSteps } from "../src/questions";

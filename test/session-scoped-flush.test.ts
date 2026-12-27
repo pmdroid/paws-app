@@ -38,7 +38,6 @@ async function fixture(outboxWaitMs?: number) {
   const outbox = new OutboxDispatcher(db, systemClock);
   const orchestrator = attachOrchestrator({
     store: db,
-    tracker,
     pawsRoot: tempHome(),
     jobs: new JobLoop(db, systemClock),
     outbox,

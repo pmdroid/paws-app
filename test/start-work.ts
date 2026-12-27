@@ -1,0 +1,178 @@
+import { eq } from "drizzle-orm";
+import type { RepositoryBinding, TaskMode } from "../src/core";
+import { sessionActivitySteps, type Db, type SessionActivityEntry, type WorkItemRecord } from "../src/db";
+import { attachOrchestrator, type OrchestratorOptions } from "../src/loop";
+import { findOpenQuestion } from "../src/questions";
+import { saveAndStartWork } from "../src/work-start";
+import { seed } from "./pglite-fixtures";
+
+export const TEST_WORKSPACE = "ws";
+export const TEST_STARTER = "starter";
+
+/* What the New work form would hold, with the key a tracker plugin gives an issue. */
+export type TestIssue = {
+  id: string;
+  identifier: string;
+  title: string;
+  description?: string | null;
+  acceptanceCriteria?: string | null;
+  mode?: TaskMode;
+  /* Null leaves the repository open, so Paws asks for it. Left out, it is the only repository there is. */
+  repository?: string | null;
+  blockedBy?: readonly string[];
+};
+
+export function testIssue(identifier: string, input: Partial<TestIssue> = {}): TestIssue {
+  return { id: `issue-${identifier}`, identifier, title: "Add the export header", ...input };
+}
+
+export async function seedTestWorkspace(
+  db: Db,
+  repositories: readonly RepositoryBinding[] = [],
+): Promise<void> {
+  const now = Date.now();
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: TEST_WORKSPACE, linearOrganizationId: null, name: "Acme", createdAt: now })
+        .onConflictDoNothing(),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({
+          id: TEST_STARTER,
+          linearUserId: null,
+          githubId: 1,
+          name: "Ada",
+          email: "ada@example.invalid",
+        })
+        .onConflictDoNothing(),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceMember)
+        .values({
+          workspaceId: TEST_WORKSPACE,
+          userId: TEST_STARTER,
+          role: "admin",
+          source: "invite",
+          active: 1,
+          checkedAt: now,
+        })
+        .onConflictDoNothing(),
+    ...repositories.map(
+      (repository) => (q: Parameters<Parameters<typeof seed>[1]>[0]) =>
+        q.orm
+          .insert(q.t.repositoryCatalog)
+          .values({
+            repository: `${repository.owner}/${repository.repo}`,
+            owner: repository.owner,
+            repo: repository.repo,
+            remoteUrl: repository.remoteUrl,
+            defaultBranch: "main",
+            refreshedAt: now,
+          })
+          .onConflictDoNothing(),
+    ),
+  );
+}
+
+/* Why: Starts work the way the New work form and an installed tracker plugin do. */
+export async function startTestWork(
+  db: Db,
+  issue: TestIssue,
+  repositories: readonly RepositoryBinding[] = [],
+): Promise<WorkItemRecord> {
+  await seedTestWorkspace(db, repositories);
+  const only = repositories.length === 1 ? repositories[0]! : null;
+  const started = await saveAndStartWork(db, {
+    actor: { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER },
+    title: issue.title,
+    brief: issue.description || issue.title,
+    acceptanceCriteria: issue.acceptanceCriteria ?? null,
+    repository:
+      issue.repository === undefined ? only && `${only.owner}/${only.repo}` : issue.repository,
+    mode: issue.mode ?? "code",
+    source: { provider: "tracker", externalId: issue.id, key: issue.identifier },
+    sourceInstance: "tracker",
+    ...(issue.blockedBy
+      ? {
+          sourceBlockers: {
+            issues: issue.blockedBy.map((externalId) => ({ externalId, hold: null })),
+            readAt: Date.now(),
+          },
+        }
+      : {}),
+    idempotencyKey: `start:${issue.id}`,
+  });
+  if (!started.ok) throw new Error(started.refusal.message);
+  return started.item;
+}
+
+/* Why: Answers the oldest open question the way the Paws session page does. */
+export async function answerOpenQuestion(
+  orchestrator: Pick<ReturnType<typeof attachOrchestrator>, "answerFromPaws">,
+  db: Db,
+  answer: string,
+  sessionId?: string,
+): Promise<"answered" | "rejected"> {
+  const session =
+    sessionId ??
+    (await db.run((q) =>
+      q.one(
+        q.orm
+          .select({ id: q.t.question.sessionId })
+          .from(q.t.question)
+          .where(eq(q.t.question.status, "open"))
+          .orderBy(q.t.question.createdAt)
+          .limit(1),
+      ),
+    ))?.id;
+  const open = session === undefined ? null : await findOpenQuestion(db, session);
+  if (!open) throw new Error("No open question");
+  return orchestrator.answerFromPaws({
+    questionId: open.id,
+    answer,
+    answeredBy: TEST_STARTER,
+    answeredByName: "Ada",
+  });
+}
+
+/* The texts Paws posted on the session page of an item, oldest first. */
+export async function sessionPosts(
+  db: Db,
+  item: Pick<WorkItemRecord, "id" | "sessionId">,
+): Promise<SessionActivityEntry[]> {
+  return db.run((q) => sessionActivitySteps(q, { itemId: item.id, sessionIds: [item.sessionId] }));
+}
+
+export type TestWorkOrchestrator = ReturnType<typeof attachOrchestrator> & {
+  /* Starts one of `issues`: the one with this id or identifier, or the only one. */
+  startIssue(issue?: string): Promise<WorkItemRecord>;
+  /* Answers the oldest open question, or the one of this session. */
+  answerQuestion(answer: string, sessionId?: string): Promise<"answered" | "rejected">;
+};
+
+export function attachTestWork(
+  options: OrchestratorOptions & { issues?: readonly TestIssue[] },
+): TestWorkOrchestrator {
+  const { issues = [], ...attached } = options;
+  const orchestrator = attachOrchestrator({ intakeHelper: async () => null, ...attached });
+  return Object.assign(orchestrator, {
+    async startIssue(id?: string) {
+      const issue =
+        id === undefined
+          ? issues.length === 1
+            ? issues[0]
+            : undefined
+          : issues.find((entry) => entry.id === id || entry.identifier === id);
+      if (!issue) throw new Error(`No test issue ${id ?? "given"}`);
+      const item = await startTestWork(options.store, issue, options.repositories ?? []);
+      orchestrator.requestExecution();
+      return item;
+    },
+    answerQuestion: (answer: string, sessionId?: string) =>
+      answerOpenQuestion(orchestrator, options.store, answer, sessionId),
+  });
+}

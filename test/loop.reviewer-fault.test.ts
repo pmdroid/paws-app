@@ -15,7 +15,8 @@ import { JobLoop, OutboxDispatcher, getRunProfileSteps, listJobs, listWorkItems 
 import { createFakeCloseoutGate, type CloseoutVerdict } from "../src/closeout";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, itemPathId, questionEffects, type AgentLaunch } from "../src/loop";
+import { itemPathId, questionEffects, type AgentLaunch } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { findOpenQuestion } from "../src/questions";
 import { copySeededRepo, githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";

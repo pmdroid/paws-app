@@ -71,7 +71,6 @@ async function fixture(frozen: object = codex, agent = "codex", labels?: Map<str
     rmSync(root, { recursive: true, force: true });
   });
   const orchestrator = new Orchestrator({
-    tracker: createFakeTracker(),
     store: db,
     pawsRoot: root,
     jobs: new JobLoop(db, clock),

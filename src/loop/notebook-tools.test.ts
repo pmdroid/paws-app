@@ -254,7 +254,6 @@ async function orchestratorFor(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: mkdtempSync(join(tmpdir(), "paws-notebook-tools-")),
-    tracker,
     repositories: [repository],
     journal: (line) => journal.push(line),
   });

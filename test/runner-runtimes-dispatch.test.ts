@@ -11,7 +11,7 @@ import type { Clock } from "../src/core";
 import { JobLoop, OutboxDispatcher } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import type { RuntimeList } from "../src/runtimes";
 import { githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";

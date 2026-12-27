@@ -33,7 +33,8 @@ import type { SessionUpdate } from "../src/core";
 import { createEvidenceStore } from "../src/evidence";
 import { findOpenQuestion, getQuestion } from "../src/questions";
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
-import { attachOrchestrator, createAcpReviewer, KEEPALIVE_MS, type AgentLaunch } from "../src/loop";
+import { createAcpReviewer, KEEPALIVE_MS, type AgentLaunch } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   CLOSEOUT_POLICY,
   emptyReview,

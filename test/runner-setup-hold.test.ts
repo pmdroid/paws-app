@@ -35,7 +35,8 @@ import {
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
 import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { attachOrchestrator, stopUndelegatedIssue } from "../src/loop";
+import { stopUndelegatedIssue } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";

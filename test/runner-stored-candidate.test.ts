@@ -25,7 +25,7 @@ import {
 } from "../src/db";
 import { syncItemDependencies } from "../src/intake";
 import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { createFakeRepositoryAccess } from "../src/git";
 import type { GitHubClient } from "../packages/plugin-github/src/github";
 import { createRemoteAgentRunner, type GitHubCommits } from "../src/runner-backend";

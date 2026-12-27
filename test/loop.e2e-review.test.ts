@@ -8,7 +8,7 @@ import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, listJobs, listWorkItems, type Db } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import {
   githubClient,
   repoLayout,

@@ -158,7 +158,6 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     outbox,
     pawsRoot: home,
     home,
-    tracker: options.tracker ?? null,
     ...(options.publicationReady ? { publicationReady: options.publicationReady } : {}),
     admission: createAdmission({
       db: store,

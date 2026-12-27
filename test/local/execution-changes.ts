@@ -79,7 +79,6 @@ export async function probeExecutionChanges(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: root,
-    tracker,
     linearTaskModes: true,
     remoteExecution: remote,
     launch: () => {

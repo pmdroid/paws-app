@@ -7,7 +7,8 @@ import { candidateRef, mirrorPath, runAgent, type RunAgentOptions } from "../src
 import { SavedWorkNotOnBranch, SavedWorkRewritten, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, saveCheckpoint } from "../src/db";
 import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, createRepositoryGit } from "../src/loop";
+import { createRepositoryGit } from "../src/loop";
+import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { restartCandidateFrom } from "../src/runner-backend";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";

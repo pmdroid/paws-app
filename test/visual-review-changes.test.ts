@@ -744,7 +744,6 @@ test("native marks resolve one review on the Paws session and deliver once", asy
       jobs: new JobLoop(db, clock),
       outbox: new OutboxDispatcher(db, clock),
       pawsRoot: join(home, "paws"),
-      tracker: null,
       clock,
     });
     const send = async (note: string, marked: Uint8Array) => {

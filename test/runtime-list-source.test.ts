@@ -74,7 +74,6 @@ async function runtimesFor(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: fixture.pawsRoot,
-    tracker: createFakeTracker(),
     repositories: [fixture.repository],
     readRepositoryConfig: async () => parseRepositoryConfig("version: 1"),
     ...(options.remote
