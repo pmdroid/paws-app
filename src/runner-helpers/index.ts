@@ -1,3 +1,4 @@
+import { evidenceModel } from "../core";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   acknowledgeRunnerHelperSteps,
@@ -239,7 +240,7 @@ export function createRunnerHelpers(options: {
           workspaceId: command.workspaceId,
           repository: null,
           agent: command.profile.agent,
-          model: parsed.identity?.model ?? command.profile.model ?? null,
+          model: evidenceModel(parsed.identity, command.profile.model),
           accountId: command.account?.accountId ?? null,
           observedAt: now(),
           agentLimits: parsed.agentLimits,

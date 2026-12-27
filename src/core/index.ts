@@ -4,6 +4,13 @@ export function isRoutedAccount(agent: string, method: string | null, modelPin: 
     modelPin !== null || ((agent === "claude" || agent === "codex") && method === "openrouter")
   );
 }
+export function evidenceModel(
+  identity: { provider: string; model: string } | undefined,
+  requested?: string | null,
+) {
+  if (identity?.provider.trim().toLowerCase() === "openrouter") return null;
+  return identity?.model ?? requested ?? null;
+}
 export type { IssueBrief, WorkBrief } from "./brief";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";

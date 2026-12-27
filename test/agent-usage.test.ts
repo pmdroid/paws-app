@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import {
   itemAgentSpendSteps,
   listModelPricesSteps,
+  listItemAgentUsageSteps,
   postgresDb,
   recordAgentUsageSteps,
   saveProviderUsageSteps,
@@ -108,6 +109,31 @@ const usage = (input: number, output: number, total: number, amount: number) => 
 });
 
 describePglite((connect) => {
+  test("an OpenRouter alias cannot borrow a native price or turn a missing charge into zero", async () => {
+    const { db, submit } = await fixture(connect);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.modelPrice).values({
+        workspaceId: "workspace",
+        agent: "claude",
+        model: "opus",
+        inputMicros: 1_000_000,
+        cachedReadMicros: 0,
+        outputMicros: 0,
+      }),
+    );
+    const tokens = { input: 32, output: 0, total: 32 };
+    for (const [index, provider] of ["openrouter", "OpenRouter", "anthropic"].entries()) {
+      const identity = { session: "s" + index, model: "opus", provider };
+      const cost = index === 0 ? { amount: 0, currency: "USD" } : undefined;
+      await submit(runCommand(index + 1), { identity, usage: { tokens, cost } });
+    }
+    const rows = await db.run((q) => listItemAgentUsageSteps(q, ["item"]));
+    const turn = (id: number) => rows.find((row) => row.commandId === "command-" + id);
+    expect(turn(1)).toMatchObject({ costMicros: 0, estimateMicros: null, estimable: false });
+    expect(turn(2)).toMatchObject({ costMicros: null, estimateMicros: null, estimable: false });
+    expect(turn(3)).toMatchObject({ costMicros: null, estimateMicros: 32, estimable: true });
+  });
+
   test("metrics count positive session deltas once per turn", async () => {
     const { submit, incrementUsage } = await fixture(connect);
     const first = {
