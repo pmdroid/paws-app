@@ -9,7 +9,6 @@ import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
-import { boatCatalogue } from "../../packages/plugin-boat/src/catalogue";
 import { hetznerCatalogue } from "../../packages/plugin-hetzner/src/catalogue";
 import { createHetznerPackage, isHetznerVmPlugin } from "../../packages/plugin-hetzner/src/package";
 import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
@@ -179,18 +178,6 @@ export {
   POST_UPDATE_PROMPT,
 } from "./builtins/implement/prompt";
 export { reviewStage } from "./builtins/review";
-export {
-  BOAT_ENDPOINT,
-  createBoat,
-  createBoatVmPlugin,
-  hasBoatCode,
-  type BoatOptions,
-  type BoatTransport,
-  type BoatVmPlugin,
-  boatVmDefinition,
-  boatSettings,
-  type BoatVmBootstrap,
-} from "../../packages/plugin-boat/src/plugin";
 
 /* Why: These VM providers keep their own settings for the whole installation, so Paws starts them with access to those. */
 export const SETUP_VM_PACKAGES = [
@@ -302,7 +289,7 @@ export function createAgentProviderRegistry(options: {
 /* Why: Only the runner uses it, to renew a Codex sign-in. */
 export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
 export { defineApiKeySignIn } from "./key-check";
-export { boatCatalogue, hetznerCatalogue };
+export { hetznerCatalogue };
 
 export {
   runVmProviderContract,

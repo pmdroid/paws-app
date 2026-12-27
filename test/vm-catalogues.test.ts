@@ -1,7 +1,8 @@
 import { TEST_VMS } from "./vm-providers";
 import { expect, test } from "bun:test";
 import { exeDevCatalogue } from "../packages/plugin-exe-dev/src/catalogue";
-import { boatCatalogue, hetznerCatalogue, createHetznerVmPlugin } from "../src/plugins";
+import { boatCatalogue } from "../packages/plugin-boat/src/catalogue";
+import { hetznerCatalogue, createHetznerVmPlugin } from "../src/plugins";
 import {
   buildIssueVmProviders,
   issueVmCatalog,
