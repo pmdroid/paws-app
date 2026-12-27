@@ -1,4 +1,4 @@
-export { handleAgentSettingsRequest, json, localRequest, readJson, sameToken } from "./handler";
+export { handleQueueSettingsRequest, json, localRequest, readJson, sameToken } from "./handler";
 export {
   PLUGINS_SETTINGS_PATH,
   PLUGIN_PACKAGES_PATH,
@@ -8,8 +8,7 @@ export {
 } from "./plugin-administration";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
-export type { AgentSettingsOptions } from "./handler";
-export { activeRunnerReadiness } from "./reviewer-runners";
+export type { QueueSettingsOptions } from "./handler";
 export { SKILL_SETTINGS_PATH, handleSkillSettingsRequest } from "./skills";
 export type { SkillSettingsOptions } from "./skills";
 export { handleMergeSettingsRequest } from "./merging";

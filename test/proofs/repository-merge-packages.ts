@@ -1,3 +1,4 @@
+import { agentsYaml } from "../fixture-agents";
 import { join } from "node:path";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import mainMoved from "./main-moved";
@@ -12,7 +13,7 @@ export default {
   config: '[merge]\nmain_moved = "overlap"\n',
   files: { "apps/widgets/README.md": "# Widgets\n" },
   readRepositoryConfig: async () =>
-    parseRepositoryConfig("version: 1\nmerge:\n  packages: ['apps/*']\n"),
+    parseRepositoryConfig(`${agentsYaml()}merge:\n  packages: ['apps/*']\n`),
   agent: (input) =>
     input.purpose === "implement"
       ? [

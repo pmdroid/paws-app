@@ -162,7 +162,7 @@ export function viewOverview(
 ) {
   const helperNotice =
     setup?.role === "admin" && setup.helperKey === false && !setup.local
-      ? '<p class="muted">New requests default to code. Choose a mode in New work or <a href="/workspace/agents#helper-settings">add a helper key</a> for automatic selection.</p>'
+      ? '<p class="muted">New requests default to code. Choose a mode in New work or <a href="/workspace/helpers">add a helper key</a> for automatic selection.</p>'
       : "";
   const warnings = `${renderSetupChecklist(setup)}${helperNotice}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
   return (

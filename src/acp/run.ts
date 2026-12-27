@@ -23,7 +23,7 @@ import {
   type AnyMessage,
   type Stream,
 } from "@agentclientprotocol/sdk";
-import { loadSettings, resolveAgentProfiles } from "../config";
+import { loadSettings, type AgentProfile } from "../config";
 import { loadImplementationSkills } from "./skills";
 import { buildAgentPrompt, snapshotAgentInputs } from "./input-files";
 import { commitCheckpoint } from "./checkpoint";
@@ -116,8 +116,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     guard.skillRoots = skills.roots;
     if (skills.prompt) preparedInput.prompt += `\n\n${skills.prompt}`;
   }
-  const agents = config.agents;
-  const profile = options.profile ?? resolveAgentProfiles(config)[options.role];
+  const profile: AgentProfile = options.profile ?? {
+    agent: options.role === "reviewer" ? "codex" : "claude",
+    model: null,
+  };
   const { route } = options;
   const sourceEnv = options.env ?? process.env;
   if (route) {
@@ -156,7 +158,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         route || options.requireProviderSession ? {} : sourceEnv,
         undefined,
         undefined,
-        agents,
         profile.agent,
       );
   const graceMs = options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;

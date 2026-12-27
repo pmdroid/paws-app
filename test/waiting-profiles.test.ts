@@ -1,4 +1,4 @@
-import { writeAgentSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -25,18 +25,9 @@ import { Orchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion, answerSteps } from "../src/questions";
 import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { postedTexts } from "./start-work";
 import { workspaceSettings } from "./plugin-values";
 import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs } from "../src/plugins";
 import type { PluginHost } from "../src/loop/plugin-inputs";
-
-const basis = expect.any(String);
-const profilesAt = expect.any(Number);
-const workspaceSnapshot = {
-  basis,
-  profilesAt,
-  sources: { implementer: "workspace", reviewer: "workspace" },
-};
 
 const oldProfiles = {
   implementer: { agent: "claude", model: "old" },
@@ -61,9 +52,6 @@ type StoredProfile = {
     implementer: { agent: string; model?: string };
     [role: string]: unknown;
   };
-  settingsSwitch?: unknown;
-  basis?: unknown;
-  profilesAt?: unknown;
   candidate?: unknown;
 };
 
@@ -77,19 +65,6 @@ const storedProfile = async (db: Db, root: string, runId: string) => {
 const setRun = (db: Db, id: string, status: string) =>
   seedRows(db, (q) => q.orm.update(q.t.run).set({ status }).where(eq(q.t.run.id, id)));
 
-const leaseRun = (db: Db, runId: string, commandId: string, leaseUntil: number, endedAt?: number) =>
-  seedRows(db, (q) =>
-    q.orm.insert(q.t.runnerWork).values({
-      runId,
-      runnerId: "runner",
-      workspaceId: "workspace",
-      generation: 1,
-      runnerFence: 0,
-      commandId,
-      leaseUntil,
-      endedAt,
-    }),
-  );
 async function fixture() {
   const { db, close } = await tempStore(),
     root = tempHome(),
@@ -141,124 +116,13 @@ async function fixture() {
     if (snapshot) writeFileSync(file, JSON.stringify({ profiles: oldProfiles, candidate }));
     return { item, run, file, candidate, stored: () => storedProfile(db, root, run.id) };
   };
-  const save = async (applyToWaiting?: boolean) => {
-    await writeAgentSettings(root, { defaults: profiles });
-    const waitingRuns = applyToWaiting ? await orchestrator.applyAgentSettingsToWaiting() : 0;
-    return Response.json({ waitingRuns });
-  };
-  return { db, root, orchestrator, seed, save, calls, tracker, journal };
+  return { db, root, orchestrator, seed, calls, tracker, journal };
 }
 
-test("saving without the toggle leaves all snapshots byte-for-byte unchanged", async () => {
-  const f = await fixture();
-  const waiting = await f.seed("awaiting_input");
-  const before = await waiting.stored();
-  for (const apply of [undefined, false]) {
-    expect((await f.save(apply))!.status).toBe(200);
-    expect(await waiting.stored()).toEqual(before);
-  }
-});
-
-test("only unfinished runs without live work leases change; queued items still resolve at start", async () => {
-  const f = await fixture();
-  const waiting = [];
-  for (const s of ["awaiting_input", "running", "verifying", "paused", "recovering"])
-    waiting.push(await f.seed(s));
-  const expired = await f.seed("running"),
-    ended = await f.seed("running"),
-    executing = await f.seed("running");
-  await withoutForeignKeys(f.db);
-  for (const [entry, lease, end] of [
-    [expired, 1000, undefined],
-    [ended, 2000, 999],
-    [executing, 2000, undefined],
-  ] as const)
-    await leaseRun(f.db, entry.run.id, entry.run.id, lease, end);
-  const untouched = [executing];
-  for (const s of ["completed", "merged", "cancelled", "queued"]) untouched.push(await f.seed(s));
-  const original = await Promise.all(untouched.map((entry) => entry.stored()));
-  const queued = await insertQueuedItem(f.db, { id: "not-started" });
-  const noSnapshot = await f.seed("recovering", false);
-  const response = await f.save(true);
-  expect(await response!.json()).toMatchObject({ waitingRuns: 7 });
-  for (const entry of [...waiting, expired, ended])
-    expect(await entry.stored()).toMatchObject({
-      profiles,
-      candidate: entry.candidate,
-    });
-  for (const [index, entry] of untouched.entries())
-    expect(await entry.stored()).toEqual(original[index]!);
-  expect(await noSnapshot.stored()).toBeNull();
-  expect((await getWorkItem(f.db, queued.id))!.currentRunId).toBeNull();
-  const internals = f.orchestrator as unknown as {
-    ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
-    profileSnapshot(id: string): unknown;
-  };
-  const next = await internals.ensureRun(queued);
-  expect(await internals.profileSnapshot(next.id)).toEqual(profiles);
-});
-
-test("agent change announces once at session start, including after a new run", async () => {
-  const f = await fixture();
-  const waiting = await f.seed("awaiting_input");
-  await f.save(true);
-  const internal = f.orchestrator as unknown as {
-    ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
-    remoteAgentForItem(id: string): (input: RunAgentOptions) => Promise<RunAgentResult>;
-  };
-  await setRun(f.db, waiting.run.id, "ended");
-  await setItem(f.db, waiting.item.id, { state: "running" });
-  const run = await internal.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
-  const input: RunAgentOptions = {
-    role: "implementer",
-    runId: run.id,
-    itemId: waiting.item.id,
-    pawsRoot: f.root,
-    worktreePath: f.root,
-    prompt: "Continue",
-    profile: oldProfiles.implementer,
-  };
-  await internal.remoteAgentForItem(waiting.item.id)(input);
-  await internal.remoteAgentForItem(waiting.item.id)(input);
-  expect(f.calls.map((c) => c.profile)).toEqual([profiles.implementer, profiles.implementer]);
-  const lines = (await postedTexts(f.db)).filter((post) => post.body.startsWith("Switched to"));
-  expect(lines.map((post) => post.body)).toEqual(["Switched to codex new as set in Settings."]);
-});
-
-test("applying Settings refreshes the reviewer while keeping the repository implementer", async () => {
-  const f = await fixture();
-  const waiting = await f.seed("awaiting_input");
-  const implementer = { agent: "opencode", model: "repo" };
-  writeFileSync(
-    waiting.file,
-    JSON.stringify({
-      profiles: { ...oldProfiles, implementer },
-      sources: { implementer: "repository", reviewer: "workspace" },
-      repositoryConfig: {
-        vm: { packages: [] },
-        agents: { implementer },
-        mainCommit: "a".repeat(40),
-      },
-    }),
-  );
-  await f.save(true);
-  expect(await waiting.stored()).toMatchObject({
-    profiles: { implementer, reviewer: profiles.reviewer },
-    sources: { implementer: "repository", reviewer: "workspace" },
-  });
-  const reviewer = { agent: "opencode", model: "repo" } as const;
-  await writeAgentSettings(f.root, { defaults: { implementer: profiles.implementer, reviewer } });
-  await f.orchestrator.applyAgentSettingsToWaiting();
-  expect(await waiting.stored()).toMatchObject({
-    profiles: { implementer: profiles.implementer, reviewer },
-    sources: { implementer: "workspace", reviewer: "workspace" },
-  });
-});
-
-test("a retry resolves profiles from Settings, not the previous run's snapshot", async () => {
+test("a retry takes the agents that the installation's paws.yaml names now", async () => {
   const f = await fixture();
   const failed = await f.seed("running");
-  await writeAgentSettings(f.root, { defaults: profiles });
+  useFixtureAgents(f.root, profiles);
   await setRun(f.db, failed.run.id, "lost");
   const internals = f.orchestrator as unknown as {
     ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
@@ -269,7 +133,7 @@ test("a retry resolves profiles from Settings, not the previous run's snapshot",
   expect((await getWorkItem(f.db, failed.item.id))!.currentRunId).toBe(next.id);
   expect(await internals.readProfileSnapshot(next.id)).toEqual({
     profiles,
-    ...workspaceSnapshot,
+    sources: { implementer: "workspace", reviewer: "workspace" },
   });
   expect(await f.db.run((q) => getRunProfileSteps(q, failed.run.id))).toEqual({
     profiles: oldProfiles,
@@ -277,141 +141,9 @@ test("a retry resolves profiles from Settings, not the previous run's snapshot",
   });
 });
 
-test("a pending agent switch announcement carries to a retry's new run", async () => {
+test("a new run saves the named agents and asks nothing", async () => {
   const f = await fixture();
-  const waiting = await f.seed("awaiting_input");
-  await f.save(true);
-  const internals = f.orchestrator as unknown as {
-    ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
-    readProfileSnapshot(id: string): Promise<{
-      profiles?: unknown;
-      settingsSwitch?: unknown;
-      basis?: unknown;
-      profilesAt?: unknown;
-    } | null>;
-  };
-  const pending = (await internals.readProfileSnapshot(waiting.run.id))!.settingsSwitch;
-  expect(pending).toMatchObject({ previousAgent: "claude" });
-  await setRun(f.db, waiting.run.id, "lost");
-  await setItem(f.db, waiting.item.id, { state: "running" });
-  const next = await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
-  expect(await internals.readProfileSnapshot(next.id)).toEqual({
-    profiles,
-    settingsSwitch: pending,
-    ...workspaceSnapshot,
-  });
-  await writeAgentSettings(f.root, { defaults: oldProfiles });
-  await setRun(f.db, next.id, "lost");
-  const back = await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
-  expect(await internals.readProfileSnapshot(back.id)).toEqual({
-    profiles: oldProfiles,
-    ...workspaceSnapshot,
-  });
-});
-
-test("model-only changes preserve candidate and do not announce an agent switch", async () => {
-  const f = await fixture();
-  const waiting = await f.seed("paused");
-  await writeAgentSettings(f.root, {
-    defaults: { ...oldProfiles, implementer: { agent: "claude", model: "new" } },
-  });
-  expect(await f.orchestrator.applyAgentSettingsToWaiting()).toBe(1);
-  expect(await waiting.stored()).toEqual({
-    profiles: { ...oldProfiles, implementer: { agent: "claude", model: "new" } },
-    candidate: waiting.candidate,
-    basis,
-    profilesAt,
-  });
-});
-
-test("an existing remote invocation resolves each role's updated waiting profile", async () => {
-  const f = await fixture();
-  await writeAgentSettings(f.root, { defaults: oldProfiles });
-  const waiting = await f.seed("running");
-  const internal = f.orchestrator as unknown as {
-    remoteAgentForItem(id: string): (input: RunAgentOptions) => Promise<RunAgentResult>;
-  };
-  for (const role of ["implementer", "reviewer"] as const)
-    await internal.remoteAgentForItem(waiting.item.id)({
-      role,
-      runId: waiting.run.id,
-      itemId: waiting.item.id,
-      pawsRoot: f.root,
-      worktreePath: f.root,
-      prompt: "Continue",
-    });
-  expect(await f.calls[0]!.resolveProfile!()).toEqual(oldProfiles.implementer);
-  await writeAgentSettings(f.root, { defaults: profiles });
-  expect(await f.orchestrator.applyAgentSettingsToWaiting()).toBe(1);
-  expect(await f.calls[0]!.resolveProfile!()).toEqual(profiles.implementer);
-  expect(await f.calls[1]!.resolveProfile!()).toEqual(profiles.reviewer);
-});
-
-test.each([false, true])(
-  "config edits reconcile a waiting run before it starts, prior observation=%s",
-  async (observed) => {
-    const f = await fixture();
-    await writeAgentSettings(f.root, { defaults: oldProfiles });
-    const waiting = await f.seed("paused");
-    const internals = f.orchestrator as unknown as {
-      ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
-      remoteAgentForItem(id: string): (input: RunAgentOptions) => Promise<RunAgentResult>;
-    };
-    if (observed) await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
-    await writeAgentSettings(f.root, { defaults: profiles });
-    await setItem(f.db, waiting.item.id, { state: "running" });
-    expect((await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!)).id).toBe(
-      waiting.run.id,
-    );
-    await internals.remoteAgentForItem(waiting.item.id)({
-      role: "implementer",
-      runId: waiting.run.id,
-      itemId: waiting.item.id,
-      pawsRoot: f.root,
-      worktreePath: f.root,
-      prompt: "Continue",
-      profile: oldProfiles.implementer,
-    });
-    expect(f.calls.map((call) => call.profile)).toEqual([profiles.implementer]);
-    expect(await waiting.stored()).toMatchObject({
-      profiles,
-      candidate: waiting.candidate,
-    });
-  },
-);
-
-test("automatic reconciliation waits for a live runner lease to end", async () => {
-  const f = await fixture();
-  const waiting = await f.seed("running");
-  await writeAgentSettings(f.root, { defaults: profiles });
-  await withoutForeignKeys(f.db);
-  await leaseRun(f.db, waiting.run.id, "command", 2000);
-  const internals = f.orchestrator as unknown as {
-    ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
-  };
-  await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
-  expect((await waiting.stored())!.profiles).toEqual(oldProfiles);
-  await seedRows(f.db, (q) =>
-    q.orm
-      .update(q.t.runnerWork)
-      .set({ endedAt: 1000 })
-      .where(eq(q.t.runnerWork.runId, waiting.run.id)),
-  );
-  await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
-  expect((await waiting.stored())!.profiles).toEqual(profiles);
-});
-
-test("a new run saves the Settings profiles and asks nothing, even with presets saved", async () => {
-  const f = await fixture();
-  await writeAgentSettings(f.root, {
-    defaults: oldProfiles,
-    presets: {
-      Opus: {
-        implementer: { agent: "claude", model: "opus" },
-        reviewer: { agent: "codex", model: "review" },
-      },
-    },
-  });
+  useFixtureAgents(f.root, oldProfiles);
   const failed = await f.seed("running");
   await setItem(f.db, failed.item.id, { sessionKey: "acme-session" });
   await setRun(f.db, failed.run.id, "lost");
@@ -447,14 +179,7 @@ test("a run stored with no reviewer model gets the runner's default when its pro
   const f = await fixture();
   codexCatalog(f);
   const waiting = await f.seed("verifying");
-  await f.db.run((q) =>
-    saveRunProfileSteps(
-      q,
-      waiting.run.id,
-      { profiles: stale, basis: "settings before the deploy", profilesAt: 1000 },
-      1000,
-    ),
-  );
+  await f.db.run((q) => saveRunProfileSteps(q, waiting.run.id, { profiles: stale }, 1000));
   const internals = f.orchestrator as unknown as {
     profileSnapshot(runId: string): Promise<unknown>;
   };
@@ -465,23 +190,6 @@ test("a run stored with no reviewer model gets the runner's default when its pro
   expect((await waiting.stored())!.profiles.reviewer).toEqual({
     agent: "codex",
     model: "gpt-6.2-sol",
-  });
-});
-
-test("a reviewer left on the agent's default model is stored with the runner's default", async () => {
-  const f = await fixture();
-  const waiting = await f.seed("verifying");
-  await writeAgentSettings(f.root, { defaults: stale });
-  await f.orchestrator.applyAgentSettingsToWaiting();
-  expect((await waiting.stored())!.profiles.reviewer).toEqual({ agent: "codex", model: null });
-  codexCatalog(f);
-  await seedRows(f.db, (q) =>
-    q.orm.update(q.t.runProfile).set({ snapshot: { profiles: oldProfiles, basis: "older" } }),
-  );
-  await f.orchestrator.applyAgentSettingsToWaiting();
-  expect((await waiting.stored())!.profiles).toEqual({
-    implementer: { agent: "claude", model: null as unknown as string },
-    reviewer: { agent: "codex", model: "gpt-6.2-sol" },
   });
 });
 
@@ -608,4 +316,19 @@ test("a waiting run goes on with the new version of its updated agent", async ()
   internal.options.pluginHost = { installations: [] };
   expect(await check()).toBe(false);
   expect((await getWorkItem(f.db, item.id))?.state).toBe("failed");
+});
+
+test("an edited paws.yaml leaves a run that is under way with its agents", async () => {
+  const f = await fixture();
+  useFixtureAgents(f.root, oldProfiles);
+  const waiting = await f.seed("paused");
+  const before = await waiting.stored();
+  useFixtureAgents(f.root, profiles);
+  await setItem(f.db, waiting.item.id, { state: "running" });
+  const internals = f.orchestrator as unknown as {
+    ensureRun(item: WorkItemRecord): Promise<{ id: string }>;
+  };
+  const run = await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
+  expect(run.id).toBe(waiting.run.id);
+  expect(await waiting.stored()).toEqual(before);
 });

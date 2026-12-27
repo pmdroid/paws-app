@@ -4,6 +4,7 @@ import type { FakeStep } from "../../src/acp/testing/script";
 import { getWorkItemSteps, type WorkItemRecord } from "../../src/db";
 import { ISSUE_VM_SWEEP_JOB } from "../../src/issue-vm";
 import type { createLocalRepositories } from "../../src/local-repositories";
+import { agentsYaml, CLAUDE_ONLY } from "../fixture-agents";
 import { folderState, gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
@@ -55,15 +56,12 @@ export default {
     const closers: (() => Promise<unknown>)[] = [];
     try {
       const { path } = await ownersFolder(join(process.env.PAWS_VERIFY_ROOT!, "owner", "shelf"), {
-        ".agents/paws.yaml": "version: 1\n",
+        ".agents/paws.yaml": agentsYaml(CLAUDE_ONLY),
         ".agents/closeout.yaml": POLICY,
       });
       const home = await homeWithClaude(root);
       const paws = await openPaws({
         ...machineEnv(root, home, network.path),
-        // Why: The owner signs in one agent, which then also reviews.
-        PAWS_DEFAULT_REVIEWER_AGENT: "claude",
-        PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
       });
       closers.push(paws.paws.stop);
       const { store } = paws.paws;

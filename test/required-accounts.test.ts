@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { loadDeploymentDefaults, useMemorySettings } from "../src/config";
+import { rmSync } from "node:fs";
 import { agentCredentialAuth } from "../src/credentials";
 import { accountRequirementState, readRequiredAccountsSteps, updateSetting } from "../src/db";
 import { handleRequiredAccountsRequest, REQUIRED_ACCOUNTS_PATH } from "../src/settings";
 import { startDashboardFixture } from "./dashboard-fixture";
+import { useFixtureAgents } from "./fixture-agents";
+import { tempHome } from "./helpers";
 import { seed, seedCredential } from "./pglite-fixtures";
 
 for (const [agent, path, type] of [
@@ -131,17 +133,11 @@ test("workspace admins can set requirements and see only active members and thei
     const refreshed = (await (await send()).json()) as { members: { states: { codex: string } }[] };
     expect(refreshed.members[1]?.states.codex).toBe("ready");
 
-    const home = origin + "/changed-defaults";
-    const settings = useMemorySettings(
-      home,
-      undefined,
-      loadDeploymentDefaults({
-        PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
-        PAWS_DEFAULT_IMPLEMENTER_MODEL: "writing",
-        PAWS_DEFAULT_REVIEWER_AGENT: "codex",
-        PAWS_DEFAULT_REVIEWER_MODEL: "review",
-      }),
-    );
+    const home = tempHome();
+    const settings = useFixtureAgents(home, {
+      implementer: { agent: "codex", model: "writing" },
+      reviewer: { agent: "codex", model: "review" },
+    });
     try {
       const next = await handleRequiredAccountsRequest(
         new Request(origin + REQUIRED_ACCOUNTS_PATH),
@@ -155,6 +151,7 @@ test("workspace admins can set requirements and see only active members and thei
       expect(await next.json()).toMatchObject({ ...change, suggested: ["codex"] });
     } finally {
       settings.release();
+      rmSync(home, { recursive: true, force: true });
     }
     for (const update of [
       { role: "observer" },

@@ -12,7 +12,6 @@ export const SETTINGS_SECTIONS = [
   "merge",
   "queue",
   "findings",
-  "agents",
   "vm_sizes",
   "issue_vm",
   "vm_options",
@@ -25,7 +24,12 @@ export const SETTINGS_SECTIONS = [
   "linear_session",
 ] as const;
 
-export const RETIRED_SETTINGS_SECTIONS: readonly string[] = ["splits", "planning", "github_access"];
+export const RETIRED_SETTINGS_SECTIONS: readonly string[] = [
+  "agents",
+  "splits",
+  "planning",
+  "github_access",
+];
 
 export const SAVED_SETTINGS_SECTIONS = [
   ...SETTINGS_SECTIONS,

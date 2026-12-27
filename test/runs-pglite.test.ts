@@ -8,7 +8,6 @@ import {
   getRunSteps,
   insertRunSteps,
   listRunsSteps,
-  listWaitingProfileRunsSteps,
   markRunSteps,
   releaseRunCapacitySteps,
   runOwnerSteps,
@@ -153,46 +152,6 @@ describePglite((open) => {
         return { status: (yield* getRunSteps(q, run.id))!.status, endedAt: work!.endedAt, grants };
       });
       expect(after).toEqual({ status: "ended", endedAt: 9, grants: [] });
-    } finally {
-      await close();
-    }
-  });
-
-  test("runs wait for a profile update unless queued, finished, stopping or leased", async () => {
-    const { db, close } = await open();
-    try {
-      await withoutForeignKeys(db);
-      const runs = await db.run(function* (q) {
-        const ids: Record<string, string> = {};
-        for (const [item, state, cancelRequested] of [
-          ["queued", "queued", 0],
-          ["running", "running", 0],
-          ["stopping", "running", 1],
-          ["leased", "running", 0],
-          ["merged", "merged", 0],
-        ] as const) {
-          yield* q.exec(
-            q.orm.insert(q.t.workItem).values({
-              id: item,
-              delegationId: item,
-              linearIssueId: item,
-              linearIdentifier: item,
-              title: item,
-              state,
-              branchName: item,
-              position: 0,
-              createdAt: 0,
-              cancelRequested,
-            }),
-          );
-          ids[item] = (yield* insertRunSteps(q, { itemId: item, now: 1 })).id;
-        }
-        yield* lease(q, ids.leased!, 100);
-        return ids;
-      });
-      expect(
-        (await db.run((q) => listWaitingProfileRunsSteps(q, 50))).map((run) => run.id),
-      ).toEqual([runs.running!]);
     } finally {
       await close();
     }

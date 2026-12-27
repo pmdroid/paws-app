@@ -57,7 +57,6 @@ async function withCommands<T>(
       {},
       undefined,
       undefined,
-      undefined,
       requireRunnerAgent(command.profile.agent),
     ).command;
   if (!isAbsolute(program)) throw new Error("Session program unavailable");

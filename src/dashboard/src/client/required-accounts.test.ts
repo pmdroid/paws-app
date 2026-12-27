@@ -96,7 +96,7 @@ test("without any agent the page only points to the plugins page", async () => {
 
 test("members stay listed when no installed agent can be required", async () => {
   const [agent] = bundledAgents;
-  installed = [{ ...agent!, supports: { ...agent!.supports, presets: false } }];
+  installed = [{ ...agent!, supports: { ...agent!.supports, accountRules: false } }];
   requirements = {};
   await open();
   expect(rows()).toEqual([]);

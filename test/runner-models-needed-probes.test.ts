@@ -208,7 +208,7 @@ test("a VM without saved profiles probes its agent's models first, as before", a
   ]);
 });
 
-test("a new VM is placed with what both roles need, the repository's choice first", async () => {
+test("a new VM is placed with what both roles need, the implementer first", async () => {
   const { db, close } = await tempStore();
   closers.push(close);
   const { queue } = await workspaceWithRunners(db);
@@ -217,16 +217,10 @@ test("a new VM is placed with what both roles need, the repository's choice firs
     implementer: { agent: "claude", model: "opus", effort: "high" },
     reviewer: { agent: "codex", model: "gpt-6.2-sol" },
   };
-  const asks = { agent: "claude", model: "sonnet", effort: "high" };
   const asked: unknown[] = [];
   const state = {
     now: () => NOW,
-    repositoryAdmissions: new Map([
-      [
-        "one",
-        { version: 1, repository: null, expires: 0, file: { agents: { implementer: asks } } },
-      ],
-    ]),
+    repositoryAdmissions: new Map(),
     admissionProfilesSteps: () => syncSteps(() => profiles),
     options: {
       issueVm: (_q: unknown, _id: string, _now: number, options: unknown) =>
@@ -238,6 +232,6 @@ test("a new VM is placed with what both roles need, the repository's choice firs
   } as unknown as IssueVmPlacementState;
   await db.transaction((q) => placeAndReportIssueVmSteps(state, q, "one"));
   expect(asked).toEqual([
-    { probeAgent: "claude", probeProfiles: [asks, { ...OPUS, effort: "high" }, SOL] },
+    { probeAgent: "claude", probeProfiles: [{ ...OPUS, effort: "high" }, SOL] },
   ]);
 });

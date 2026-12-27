@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSettings, readMergeSettings, useMemorySettings } from "../src/config";
-import { handleAgentSettingsRequest, handleMergeSettingsRequest } from "../src/settings";
+import { handleMergeSettingsRequest } from "../src/settings";
 import { handleStatusRequest } from "../src/dashboard";
 import { fixtureProvider, fullStatusFixture } from "../src/dashboard/test/fixtures";
 import { localSessionResponse } from "../test/local-session";
@@ -42,7 +42,6 @@ const server = Bun.serve({
       repos: ["acme/platform"],
     };
     return (
-      (await handleAgentSettingsRequest(request, options)) ??
       (await handleMergeSettingsRequest(request, options)) ??
       (await handleStatusRequest(request, {
         provider: fixtureProvider(snapshot),
@@ -65,21 +64,12 @@ try {
     for (const scheme of ["light", "dark"] as const) {
       useMemorySettings(
         configPath,
-        `[agents.defaults.implementer]\nagent = "claude"\n\n[agents.defaults.reviewer]\nagent = "codex"\n\n[merge]\norder = "queue"\nmain_moved = "overlap"\nci_fix_attempts = 3\n`,
+        `[merge]\norder = "queue"\nmain_moved = "overlap"\nci_fix_attempts = 3\n`,
       );
       const page = await browser.newPage({ viewport: { width, height: 1000 } });
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
       const checks = page.getByRole("heading", { name: "Pull request checks" });
-
-      await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/agents`);
-      await expect(page.getByRole("heading", { name: "Global defaults" })).toBeVisible();
-      if (!before) await expect(checks).toHaveCount(0);
-      await page.evaluate(() => scrollTo(0, 0));
-      await page.screenshot({
-        path: join(directory, `${prefix}-agents-${width}-${scheme}.png`),
-        fullPage: true,
-      });
 
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
       await expect(page.locator("#default-order")).toBeVisible();

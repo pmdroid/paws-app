@@ -1,5 +1,5 @@
 import { askedQuestions, attachTestWork, postedTexts, type TestIssue } from "./start-work";
-import { useFixtureSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
@@ -180,11 +180,13 @@ for (const sameModel of [true, false]) {
   test(`configured Codex role models ${sameModel ? "block identical models before implementation" : "use the global profiles and retain their candidate snapshot"}`, async () => {
     const layout = await repoLayout("paws-e2e-");
     const configPath = layout.pawsRoot;
-    useFixtureSettings(
+    const agent = "codex";
+    useFixtureAgents(
       configPath,
-      `[agents.defaults.implementer]\nagent = "codex"\nmodel = "model-a"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "model-b"\n`,
+      sameModel
+        ? { implementer: { agent, model: null }, reviewer: { agent, model: "model-a" } }
+        : { implementer: { agent, model: "model-a" }, reviewer: { agent, model: "model-b" } },
     );
-    if (sameModel) useFixtureSettings(configPath, `[agents]\nimplementer = "codex"\n`);
     const issues: TestIssue[] = [
       {
         id: "profile-item",
@@ -228,7 +230,7 @@ for (const sameModel of [true, false]) {
         };
         writeFileSync(scriptPath, JSON.stringify(script));
         if (input.purpose === "implement")
-          useFixtureSettings(configPath, `[agents]\nimplementer = "opencode"\n`);
+          useFixtureAgents(configPath, { implementer: { agent: "opencode", model: null } });
         return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
       },
     });
@@ -347,10 +349,10 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       expect(question.body).not.toContain("Checks you can bypass");
       expect(question.options).toEqual(["Restart implementation"]);
       expect(question.body).not.toContain("Retry Closeout");
-      useFixtureSettings(
-        layout.pawsRoot,
-        `[agents.defaults.implementer]\nagent = "codex"\nmodel = "test-new-implementer"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "test-codex-model"\n`,
-      );
+      useFixtureAgents(layout.pawsRoot, {
+        implementer: { agent: "claude", model: "test-new-implementer" },
+        reviewer: { agent: "codex", model: "test-codex-model" },
+      });
       expect(
         await orchestrator.answerQuestion("Restart implementation using the configured profiles"),
       ).toBe("answered");
@@ -360,7 +362,10 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       expect((await getWorkItem(db, item.id))?.currentRunId).toBe(initialRun);
       expect(launched.filter((purpose) => purpose === "implement")).toHaveLength(2);
       expect(github.merged).toHaveLength(1);
-      expect(implementerProfiles.at(-1)).toEqual({ agent: "codex", model: "test-new-implementer" });
+      expect(implementerProfiles.at(-1)).toEqual({
+        agent: "claude",
+        model: "test-new-implementer",
+      });
     } finally {
       await close();
       await layout.cleanup();
