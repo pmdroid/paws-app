@@ -7,16 +7,12 @@ import {
   pawsPaths,
   tailscaleAuthKeyPath,
   tailscaleAuthKeyStatus,
+  readVmProviderToken,
   vmProviderTokenPath,
   vmProviderTokenStatus,
 } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
-import {
-  exeDevTokenReader,
-  isTailnetUrl,
-  ProvisioningError,
-  tailscaleAuthKeyReader,
-} from "../src/provisioning";
+import { isTailnetUrl, ProvisioningError, tailscaleAuthKeyReader } from "../src/provisioning";
 import { createFakeExeDev, FAKE_UNSCRIPTED_EXIT } from "./fake-exe-dev";
 
 async function code(promise: Promise<unknown>): Promise<string> {
@@ -172,7 +168,7 @@ test("the fake fails an operation when told to", async () => {
 test("the token reader reads ~/.paws/secrets/exe-dev-token through readSecretFile", () => {
   const home = mkdtempSync(join(tmpdir(), "paws-exe-dev-"));
   ensureLayout(pawsPaths(home));
-  const read = exeDevTokenReader(home);
+  const read = () => readVmProviderToken(home, "exe-dev");
   expect(vmProviderTokenStatus(home, "exe-dev")).toBe("absent");
   expect(read()).toBeNull();
 

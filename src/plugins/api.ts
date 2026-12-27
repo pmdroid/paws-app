@@ -58,6 +58,7 @@ export type PluginDefinition = Readonly<{
   implementationVersion: string;
   needs: readonly string[];
   settings?: PluginSettingsDeclaration;
+  tools?: readonly import("./stage-api").StageTool[];
   vm?: import("./vm-api").VmLifecyclePolicy &
     Readonly<{
       label: string;

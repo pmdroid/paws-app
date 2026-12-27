@@ -125,7 +125,7 @@ Summary: Paws remote Linux runner
 License: Proprietary
 URL: https://github.com/pmdroid/paws-app
 AutoReqProv: no
-Requires: {', '.join((*REQUIRES, 'git', '/usr/bin/openssl', '/usr/bin/python3', '/usr/bin/flock', '/usr/sbin/runuser'))}
+Requires: {', '.join((*REQUIRES, 'git', '/usr/bin/openssl', '/usr/bin/python3', '/usr/bin/flock', '/usr/sbin/runuser', 'bubblewrap', 'tar'))}
 %description
 Runs paired coding agents and isolated verification for Paws.
 
