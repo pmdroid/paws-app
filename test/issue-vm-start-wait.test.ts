@@ -12,6 +12,7 @@ import {
 } from "../src/db";
 import { itemIssueVmStatusSteps } from "../src/issue-vm";
 import { reportIssueVmPhaseSteps } from "../src/loop";
+import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
@@ -114,3 +115,76 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
     await close();
   }
 });
+
+for (const mode of ["answer", "code"] as const)
+  test(`an awake VM waits for its Codex reviewer only for code work (${mode})`, async () => {
+    const { db, close } = await tempStore();
+    try {
+      const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
+      const runnerId = await pair("own-vm", 1, null);
+      await queue("work");
+      await seed(db, (q) => q.orm.insert(q.t.workItemTask).values({ itemId: "work", mode }));
+      await db.run(function* (q) {
+        const id = yield* insertIssueVmSteps(q, {
+          workspaceId: workspace.id,
+          memberUserId: userId,
+          itemId: "work",
+          provider: "boat",
+          now: NOW,
+        });
+        yield* setIssueVmRunnerSteps(q, { id, runnerId });
+        yield* updateLiveIssueVmStateSteps(q, { id, state: "awake", now: NOW });
+      });
+      let probing = true;
+      const state = {
+        repositoryAdmissions: new Map(),
+        now: () => NOW,
+        admissionProfilesSteps: () =>
+          syncSteps(
+            () =>
+              ({
+                implementer: { agent: "claude", model: null },
+                reviewer: { agent: "codex", model: "review-model" },
+              }) as const,
+          ),
+      };
+      const pass = () =>
+        dispatch(db, {
+          now: NOW,
+          admission: workspaceAdmission(db),
+          issueVm: () => syncSteps(() => ({ runnerId })),
+          itemRunners: (q, itemId) =>
+            itemRunnersSteps(
+              state,
+              q,
+              itemId,
+              (_, __, profile) =>
+                syncSteps(() => ({
+                  agent: profile.agent,
+                  repository: REPOSITORY,
+                  runners: [
+                    {
+                      id: runnerId,
+                      name: "own-vm",
+                      hostConfig: null,
+                      rejection:
+                        profile.role === "reviewer" && probing
+                          ? modelsNotProbedReason("codex")
+                          : null,
+                    },
+                  ],
+                })),
+              {} as never,
+              new Map(),
+            ),
+        });
+      if (mode === "code") {
+        expect(await pass()).toEqual([]);
+        probing = false;
+      }
+      expect(await pass()).toEqual(["work"]);
+      expect(await pass()).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
