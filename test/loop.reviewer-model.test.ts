@@ -195,7 +195,7 @@ for (const [name, setup] of cases)
         );
         expect(prepared).toEqual(["implementer", "reviewer"]);
         expect(await state()).toBe("awaiting_input");
-        expect(tracker.questions[0]?.body).toContain(
+        expect((await askedQuestions(db))[0]?.body).toContain(
           setup.preparation.session.trim() === "author"
             ? "different reviewer session"
             : "different reviewer model",
