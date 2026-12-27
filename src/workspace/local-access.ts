@@ -122,7 +122,6 @@ function isIssueSourceCallback(request: Request): boolean {
 /* Invariant: How a local Paws opens. The session route signs the one owner in, and every other request needs that session. */
 export function startLocalWorkspaceAccess(options: {
   store: Db;
-  pluginsEnabled?: () => boolean;
   linearMissing?: boolean;
   secretsDir?: string;
   interruptItem?: (itemId: string) => Promise<void>;

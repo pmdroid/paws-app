@@ -11,7 +11,7 @@ import {
   hetznerVmDefinition,
   hetznerVmTokenDefinition,
 } from "../packages/plugin-hetzner/src/plugin";
-import type { SetupVmPlugin } from "../src/plugins";
+import { PluginConfigError, type SetupVmPlugin } from "../src/plugins";
 import { definePlugin } from "../src/plugins/api";
 import { handlePluginSettings, type PluginAdministration } from "../src/settings";
 import { fakeVmProvider } from "./fake-vm-provider";
@@ -51,7 +51,6 @@ const setupBase = {
   save: async () => null,
 } satisfies VmPluginSetup;
 
-/* Why: The settings route with the plugin system off, as most installations run it. */
 async function forms(vms: NonNullable<PluginAdministration["vms"]>) {
   const { db, close } = await tempStore();
   const home = tempHome();
@@ -100,13 +99,12 @@ async function forms(vms: NonNullable<PluginAdministration["vms"]>) {
           teamIds: [],
         },
         plugins: {
-          loaded: false,
           installations: [],
           vms,
           forWorkspace: () => ({
             current: async () => ({}),
             update: async () => {
-              throw new Error("a VM provider saves through its form");
+              throw new PluginConfigError("a VM provider saves through its form");
             },
           }),
         },
@@ -165,7 +163,7 @@ test("VM provider settings check declared fields, name the wrong one and refuse 
       secret: "private-marker",
     }),
   );
-  expect((await save("removed", { values: {} })).status).toBe(404);
+  expect((await save("removed", { values: {} })).status).toBe(400);
   expect((await entry("boat")).workspace).toEqual({});
 
   expect(await (await save("boat", { values: { snapshot: "bsh_1" } })).json()).toEqual({

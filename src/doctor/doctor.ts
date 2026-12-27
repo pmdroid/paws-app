@@ -13,7 +13,6 @@ import {
   type TailscaleAuthKeyStatus,
 } from "../config";
 import type { Db } from "../db";
-import { doctorAgentProfiles, type DoctorAgentConfig } from "./agents";
 import {
   linearConnected,
   realProbeFacts,
@@ -32,7 +31,6 @@ export type DoctorCheck = {
 };
 
 export type DoctorContext = {
-  config?: DoctorAgentConfig;
   deployLagUnavailable?: string | null;
 };
 
@@ -57,7 +55,6 @@ const FIX = {
     'Run "paws setup-link", open the link and sign in with GitHub to become the first admin.',
   localWorkspace:
     "Restart Paws with PAWS_SIGN_IN=local, then read its log if the owner is still missing.",
-  adapter: "Run bun install in the paws checkout.",
   closeout: "Fix .agents/closeout.yaml on origin/main.",
   pawsConfig: "Add a valid .agents/paws.yaml on origin/main (at least `version: 1`)",
   repo: "Connect GitHub and choose repositories in workspace settings.",
@@ -107,7 +104,6 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   }
   checks.push(...codeHostRows(probe, facts));
   checks.push(
-    ...agentChecks(facts, context),
     closeoutCheck(facts),
     ...(facts.local && facts.repos.length === 0
       ? [note("repository", "no repository yet; questions, files and plans need none")]
@@ -311,25 +307,6 @@ function githubAppCheck(probe: DoctorProbe, github: GitHubDoctorFacts): DoctorCh
     return check("github-app", false, "GitHub App private key is not a usable key", FIX.githubApp);
   const ok = appId !== null && keyStat !== null && (mode === 0o600 || mode === 0o400);
   return check("github-app", ok, githubDetail(appId, keyStat !== null, mode), FIX.githubApp);
-}
-
-function agentChecks(facts: ProbeFacts, context: DoctorContext): DoctorCheck[] {
-  const profiles = context.config
-    ? doctorAgentProfiles(context.config)
-    : (facts.agentProfiles ?? doctorAgentProfiles());
-  const agents = new Set(
-    profiles.flatMap((profile) => [profile.implementer.agent, profile.reviewer.agent]),
-  );
-  const unused = "not required by configured agent profiles";
-  const checks = [
-    agents.has("claude")
-      ? check("claude-acp", facts.claudeAdapter.ok, facts.claudeAdapter.detail, FIX.adapter)
-      : note("claude-acp", unused),
-    agents.has("codex")
-      ? check("codex-acp", facts.codexAdapter.ok, facts.codexAdapter.detail, FIX.adapter)
-      : note("codex-acp", unused),
-  ];
-  return checks;
 }
 
 function providerKeyCheck(

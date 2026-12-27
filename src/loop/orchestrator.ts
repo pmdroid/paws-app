@@ -5527,7 +5527,6 @@ export class Orchestrator {
         : undefined;
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
       verifyStages: closeoutStages(this.options.verifyStages ?? [], {
-        pluginsOn: experimentalSettings(this.options.pawsRoot).pluginSystem,
         missing: this.options.missingStage,
         store: this.store,
         evidence: this.options.evidence?.store,
@@ -10562,7 +10561,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private pluginSettings(itemId: string) {
     return pluginSettings(
       this.store,
-      this.options.pawsRoot,
       async () =>
         (await this.store.run((q) => itemOwnerScopeRowSteps(q, itemId)))?.workspaceId ?? null,
       this.options.pluginHost,

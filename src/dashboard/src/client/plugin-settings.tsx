@@ -44,7 +44,7 @@ type Entry = {
   bindings: { id: string; label: string; help?: string; version: number }[];
   canCheck: boolean;
 };
-type Listing = { admin: boolean; pluginSystem?: boolean; entries: Entry[] };
+type Listing = { admin: boolean; entries: Entry[] };
 type Health = {
   state: "working" | "limited" | "rejected" | "unreachable";
   facts: { name: string; text: string }[];
@@ -327,17 +327,7 @@ function PluginPage({
       {!data && busy && <p role="status">Loading the plugin’s settings…</p>}
       {data && !plugin && (
         <p className="settings-empty">
-          {kind !== "vm-provider" && !data.pluginSystem && data.admin ? (
-            <>
-              Turn on the plugin system under{" "}
-              <a href={routeHref({ view: "workspace", page: "experimental" })}>
-                Workspace › Experimental
-              </a>{" "}
-              and restart Paws to see this plugin’s settings. Your saved settings are kept.
-            </>
-          ) : (
-            "This plugin isn’t running, so its settings can’t be shown. Your saved settings are kept."
-          )}
+          This plugin isn’t running, so its settings can’t be shown. Your saved settings are kept.
         </p>
       )}
       {data && plugin && (

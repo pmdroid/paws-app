@@ -98,7 +98,6 @@ import {
   ignoredAgentDefaults,
   savedVmProviderKeys,
   readVmProviderToken,
-  experimentalSettings,
   resolveTimeLimits,
   loadRunnerRoles,
   loadRunnerControl,
@@ -557,7 +556,7 @@ export type StartOptions = {
   pluginInstallations?: readonly PluginInstallation[];
   agentProviders?: Pick<
     Parameters<typeof import("./plugins").createAgentProviderRegistry>[0],
-    "experimental" | "allowed"
+    "installed" | "allowed"
   >;
   /* Invariant: Agents to use besides the installed packages, for tests. Without it only installed packages bring agents. */
   ownAgents?: readonly AgentProvider[];
@@ -819,8 +818,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const packageTargets = agentPackageTargets(installedPlugins.agentPackages);
   const agentProviders = installedPlugins.agentProviders.length
     ? {
-        experimental: () => [
-          ...(options?.agentProviders?.experimental?.() ?? []),
+        installed: () => [
+          ...(options?.agentProviders?.installed?.() ?? []),
           ...installedPlugins.agentProviders,
         ],
         allowed: new Set([
@@ -1032,7 +1031,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ...agentProviders,
         integrations: AGENT_PACKAGES,
         builtins: [],
-        pluginSystem: true,
       });
       agentLabels = agentPlugins.labels();
     }
@@ -1047,13 +1045,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
       ...(githubSignIn && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
-    const experimental = experimentalSettings(paths.home).pluginSystem
-      ? pluginModule.createPluginRegistry(installations)
-      : null;
     return {
       ...registry,
       vms: ownVmPlugins,
-      experimental,
+      installed: pluginModule.createPluginRegistry(installations),
       installations,
     };
   }).catch(async (error: unknown) => {
@@ -1423,8 +1418,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }
       workspace = startWorkspaceAccess({
         linearMissing: !hasLinear,
-        pluginsEnabled: () =>
-          vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
         store,
         publicUrl: runtime.publicUrl!,
         clientId: "",
@@ -1454,8 +1447,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } else if (local) {
     workspace = startLocalWorkspaceAccess({
       linearMissing: !hasLinear,
-      pluginsEnabled: () =>
-        vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
       store,
       secretsDir: paths.secretsDir,
       interruptItem: async (itemId) => {
@@ -1479,8 +1470,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     try {
       workspace = startWorkspaceAccess({
         linearMissing: !hasLinear,
-        pluginsEnabled: () =>
-          vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
         onMemberRevoked: async () => {
           await runnerReady;
           await runnerHttp?.control.expireConnections();
@@ -1720,11 +1709,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     checks: vmPluginKeyChecks(
       paths.home,
       [exeDevVm, boatVm].filter((plugin) => plugin !== null),
-      vmPlugins.experimental ? installedPlugins.vmProviders : [],
+      installedPlugins.vmProviders,
     ),
-    enabled: (id) => !!knownVm(id) || experimentalSettings(paths.home).pluginSystem,
   });
-  const installedVms = vmPlugins.experimental ? installedPlugins.vmProviders : [];
+  const installedVms = installedPlugins.vmProviders;
   const startupPlugins = await store.run(startupPluginSettingsSteps);
   for (const plugin of [...(boatVm ? [boatVm] : []), ...installedVms]) {
     const id = plugin.definition.name;
@@ -1761,9 +1749,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     options?.issueVmDrivers
       ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
       : [
-          ...enabledIssueVmProviders(issueVmDrivers, paths.home, vmSizeSettings()).filter(
-            (id) => id === "host" || knownVm(id) || experimentalSettings(paths.home).pluginSystem,
-          ),
+          ...enabledIssueVmProviders(issueVmDrivers, paths.home, vmSizeSettings()),
           ...setupVms.filter((vm) => vm.canPlace()).map(({ definition }) => definition.name),
         ];
   const issueVmBootstrap = createIssueVmBootstrap({
@@ -2120,7 +2106,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearClient,
   });
   const forWorkspace = (id: string) =>
-    pluginSettings(store, paths.home, async () => id, { installations: vmPlugins.installations });
+    pluginSettings(store, async () => id, { installations: vmPlugins.installations });
   const githubIssues =
     githubSignIn && bundled && issueTracker
       ? createGitHubIssueRoutes(
@@ -2212,24 +2198,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         } catch (error) {
           journalCaught(error, "index.doctor.issueSources", null);
         }
-        const pluginChecks =
-          vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem
-            ? [
-                {
-                  name: "Experimental plugins",
-                  ok: true,
-                  detail:
-                    vmPlugins.experimental
-                      .list()
-                      .map(
-                        ({ kind, name, implementationVersion }) =>
-                          `${kind}:${name}@${implementationVersion}`,
-                      )
-                      .join(", ") || "None installed",
-                },
-                ...installedPluginChecks(installedPlugins),
-              ]
-            : installedPluginChecks(installedPlugins);
+        const pluginChecks = installedPluginChecks(installedPlugins);
         const movedChecks = movedPluginChecks(await pluginPackages.moved(scope?.workspaceId));
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
@@ -2285,15 +2254,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         );
       },
       vmPluginCatalogue: () => {
-        const extra = experimentalSettings(paths.home).pluginSystem ? vmPlugins.experimental : null;
         const entries = [];
         for (const { kind, name: id } of [
           ...vmPlugins.list(),
-          ...(extra?.list() ?? []).filter(({ name }) => !knownVm(name)),
+          ...vmPlugins.installed.list().filter(({ name }) => !knownVm(name)),
         ]) {
           if (kind !== "vm-provider") continue;
           const builtin = vmPlugins.resolveInstalled(kind, id);
-          const definition = builtin ?? extra?.resolveInstalled(kind, id);
+          const definition = builtin ?? vmPlugins.installed.resolveInstalled(kind, id);
           const vm = definition?.vm;
           const plugin = installedVms.find((p) => p.definition.name === id);
           const key = definition && vmKeyOf(definition);
@@ -2525,7 +2493,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             installed: installedPlugins,
           }),
         plugins: {
-          loaded: vmPlugins.experimental !== null,
           availableSources: issueSources.available,
           installations: vmPlugins.installations,
           vms: vmPlugins.vms,
@@ -2699,16 +2666,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ),
         missingStage: async (id) =>
           missingStage(installedPlugins, await store.run(pluginPackagesSteps), id),
-        pluginHost:
-          vmPlugins.experimental || agentPlugins
-            ? {
-                agentsOnly: vmPlugins.experimental === null,
-                installations: vmPlugins.installations.filter(({ definition }) =>
-                  runSettingsOf(definition),
-                ),
-                granted: options?.pluginGrant,
-              }
-            : undefined,
+        pluginHost: {
+          installations: vmPlugins.installations.filter(({ definition }) =>
+            runSettingsOf(definition),
+          ),
+          granted: options?.pluginGrant,
+        },
         accountChecks: signInChecks,
         store,
         instanceId: instance.id,

@@ -31,7 +31,6 @@ type Summaries = {
 const SWITCH_NAMES: Record<string, string> = {
   prLabelTool: "Pull request label tool",
   pullRequestArtifacts: "Pull request artifacts",
-  pluginSystem: "Plugin system",
 };
 
 const empty = (): Summaries => ({ flags: null, doctor: null });

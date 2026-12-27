@@ -235,14 +235,10 @@ export function sessionFor(agent: string) {
 export function createAgentProviderRegistry(options: {
   integrations: Readonly<Record<string, unknown>>;
   builtins: readonly AgentProvider[];
-  pluginSystem: boolean;
-  experimental?: () => readonly AgentProvider[];
+  installed?: () => readonly AgentProvider[];
   allowed: ReadonlySet<string>;
 }) {
-  const providers = [
-    ...options.builtins,
-    ...(options.pluginSystem ? (options.experimental?.() ?? []) : []),
-  ];
+  const providers = [...options.builtins, ...(options.installed?.() ?? [])];
   const registry = createPluginRegistry(providers);
   const available = new Map<string, AgentProvider>();
   for (const provider of providers) {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { experimentalSettings, pawsPaths } from "../config";
+import { pawsPaths } from "../config";
 import { openSecret, sealSecret } from "../credentials";
 import {
   auditWorkspaceAccess,
@@ -37,15 +37,13 @@ export const PLUGIN_PACKAGES_PATH = "/api/settings/plugin-packages";
 type Health = { state: VmProviderCheckState; facts: readonly { name: string; text: string }[] };
 type Values = Record<string, unknown>;
 export type PluginAdministration = {
-  /* Why: Turning the plugin system on takes a restart, so the saved switch can be ahead of what this process loaded. */
-  loaded: boolean;
   availableSources?: () => readonly { id: string; label: string }[];
   githubIssues?: {
     enabled(workspaceId: string): Promise<string[]>;
     toggle(workspaceId: string, repository: string, enabled: boolean): Promise<boolean>;
   };
   installations: readonly PluginInstallation[];
-  /* Why: The VM providers that work without the plugin system. Their settings show with or without it. */
+  /* Why: Our own VM plugins start through their own wiring, so they aren't in `installations`. */
   vms?: readonly VmFormPlugin[];
   forWorkspace(workspaceId: string): {
     current(): Promise<Record<string, { revision: number; values: Values }>>;
@@ -114,7 +112,6 @@ function bindingName(workspace: string, id: string, slot: string, kind: string) 
 export async function handlePluginSettings(request: Request, options: RequestOptions) {
   const { store, home, principal, plugins } = options;
   const unavailable = () => json({ error: "Plugins unavailable." }, 404);
-  const enabled = plugins?.loaded === true && experimentalSettings(home).pluginSystem;
   if (!plugins) return unavailable();
   const { workspaceId, userId } = principal;
   const denied = () => json({ error: "Workspace access denied." }, 403);
@@ -127,7 +124,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     (!admin || !sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
   )
     return denied();
-  const installations = enabled ? plugins.installations : [];
+  const { installations } = plugins;
   const vms = new Map<string, VmFormPlugin>();
   for (const { definition } of installations)
     if (isVmProvider(definition)) vms.set(pluginIdOf(definition), { definition });
@@ -172,7 +169,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       };
     });
     if (request.method === "GET") {
-      const saved = enabled ? await settings.current() : {};
+      const saved = await settings.current();
       // Why: One plugin whose saved settings no longer fit must not take the other plugins' pages down, nor its own, where an admin repairs it.
       const problems = new Map<string, string>();
       for (const installation of installations) {
@@ -245,7 +242,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const githubIssues = admin ? await plugins.githubIssues?.enabled(workspaceId) : undefined;
       const repositories =
         githubIssues && (await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId)));
-      return json({ admin, pluginSystem: enabled, entries, githubIssues, repositories, switches });
+      return json({ admin, entries, githubIssues, repositories, switches });
     }
     const body = await readJson(request).catch(() => null);
     if (request.method === "PUT") {
@@ -282,7 +279,6 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         return json({ saved: true });
       }
     }
-    if (!enabled && !forms.has(String((body as { id?: unknown } | null)?.id))) return unavailable();
     if (request.method === "PUT") {
       const parsed = save.safeParse(body);
       if (!parsed.success) return invalid();
