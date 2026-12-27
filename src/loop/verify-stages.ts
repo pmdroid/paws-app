@@ -10,6 +10,7 @@ import {
 } from "../db";
 import {
   checksStage,
+  type JsonValue,
   missingStageNeeds,
   reviewStage,
   type StageNeed,
@@ -55,6 +56,8 @@ export function verifyRegistrations(
 type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
   pluginsOn: boolean;
   tools?: StageHost["tools"];
+  pages?(config: JsonValue): StageHost["pages"];
+  pageBlocked?: string;
   /* Why: The reason that a stage isn't registered, as the end of a sentence about its plugin. */
   missing?(stageId: string): Promise<string>;
   signal?: AbortSignal;
@@ -88,9 +91,15 @@ export function closeoutStages(
           "which is turned off. An admin can turn on Plugin system under Workspace › Experimental.",
         );
       const { needs } = entry.plugin.definition;
+      if (!entry.capabilities && needs.includes("visitPages") && host.pageBlocked)
+        return hold(host.pageBlocked);
       const lacking = entry.capabilities
         ? []
-        : missingStageNeeds(needs).filter((need) => !(need === "runTool" && host.tools));
+        : missingStageNeeds(needs).filter(
+            (need) =>
+              !(need === "runTool" && host.tools) &&
+              !((need === "visitPages" || need === "launchTrustedCandidate") && host.pages),
+          );
       if (lacking.length)
         return hold(`which needs ${lacking.join(" and ")}. Paws can't give a check that yet.`);
       if (needs.includes("storeEvidence") && !host.evidence)
@@ -177,6 +186,7 @@ export function closeoutStages(
               },
             },
             ...(host.tools ? { tools: host.tools } : {}),
+            ...(host.pages && needs.includes("visitPages") ? { pages: host.pages(config) } : {}),
             ...entry.capabilities?.(input, candidate.itemId),
             signal,
             assertCurrent: host.assertCurrent,
