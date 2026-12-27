@@ -7380,14 +7380,16 @@ export class Orchestrator {
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
-    const pipeline =
-      item.currentRunId && experimentalSettings(this.options.pawsRoot).pluginSystem
-        ? checkPipeline(
-            this.options.pawsRoot,
-            (await this.readProfileSnapshot(item.currentRunId))?.pipeline,
-            this.options.verifyStages,
-          )
-        : undefined;
+    const saved = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
+    if (this.pipelineUnread(saved) && (await this.currentPipeline(item)))
+      throw new PluginConfigError(
+        `This attempt started before Paws read the checks in ${REPOSITORY_CONFIG_PATH}. Retry to start a new attempt.`,
+      );
+    const pipeline = checkPipeline(
+      this.options.pawsRoot,
+      saved?.pipeline,
+      this.options.verifyStages,
+    );
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
       verifyStages: closeoutStages(this.options.verifyStages ?? [], {
         pluginsOn: experimentalSettings(this.options.pawsRoot).pluginSystem,
@@ -12487,16 +12489,35 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async pipelineOutdated(item: WorkItemRecord): Promise<boolean> {
     const runId = item.currentRunId;
     if (!runId) return false;
-    const saved = (await this.readProfileSnapshot(runId))?.pipeline;
-    if (!changedStage(this.options.pawsRoot, saved, this.options.verifyStages)) return false;
+    const saved = await this.readProfileSnapshot(runId);
+    const changed = changedStage(this.options.pawsRoot, saved?.pipeline, this.options.verifyStages);
+    if (!changed && !this.pipelineUnread(saved)) return false;
     const now = this.now();
     // Invariant: Unfinished runner work keeps its run, or the commits it still has to publish are lost. Closeout checks the versions before it accepts them.
-    return this.store.run(function* (q) {
+    const free = await this.store.run(function* (q) {
       if (yield* runnerHoldsRunWorkSteps(q, runId, now, item.cancelRequested)) return false;
       if (item.cancelRequested) return true;
       const held = yield* publicationHeldWorkSteps(q, runId, now);
       return held === null || held.endedAt !== null;
     });
+    return free && (changed !== undefined || (await this.currentPipeline(item)) !== undefined);
+  }
+
+  // Why: A run can start before its repository is known or while GitHub is down, and then it has no list of checks.
+  private pipelineUnread(saved: ProfileSnapshot | null): boolean {
+    const file = saved?.repositoryConfig;
+    return (
+      experimentalSettings(this.options.pawsRoot).pluginSystem &&
+      !saved?.pipeline &&
+      (!file || (file.error !== undefined && !file.missing))
+    );
+  }
+
+  private async currentPipeline(item: WorkItemRecord): Promise<Pipeline | undefined> {
+    const file = await this.readRunRepositoryConfig(item);
+    if (file?.kind === "unavailable")
+      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    return resolvePipeline(this.options.pawsRoot, file, this.options.verifyStages);
   }
 
   private async ensureRun(item: WorkItemRecord, fresh = false): Promise<{ id: string }> {

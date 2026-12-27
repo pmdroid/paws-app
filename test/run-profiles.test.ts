@@ -8,6 +8,7 @@ import {
   JobLoop,
   OutboxDispatcher,
   beginImplementRun,
+  bindWorkItemRepository,
   postgresDb,
   finishRunnerWorkSteps,
   insertRunnerResultSteps,
@@ -32,6 +33,7 @@ import { readMirrorRepositoryConfig } from "../src/repository-config";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { runnerWorkFixture } from "./runner-work-fixture";
 import { stage } from "./stage-fixture";
+import { repositoryBinding } from "./repository-binding";
 import { packaged } from "./agent-package";
 import { tempStore } from "./pglite";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
@@ -175,6 +177,41 @@ test("a run keeps its old check until its work is saved, then a new one pins the
     pipeline: [{ stageId: "verify-widgets", implementationVersion: "2" }],
   });
 }, 30_000);
+
+test("a run from before its repository was known gives way to one with the repository's checks", async () => {
+  const db = await store();
+  const root = home("[experimental]\nplugin_system = true\n");
+  await writeAgentSettings(root, { defaults: first });
+  let yaml = "version: 1\npipeline:\n  - use: verify-widgets\n";
+  const resume = () =>
+    worker(db, root, 1000, {
+      verifyStages: [{ plugin: stage([], async () => ({ kind: "pass", evidence: [] })) }],
+      readRepositoryConfig: (path) =>
+        readMirrorRepositoryConfig(path, createFakeGitReader({ ".agents/paws.yaml": yaml })),
+    });
+  await insertQueuedItem(db, { id: "late", now: 1000 });
+  const run = async () => resume().ensureRun((await getWorkItem(db, "late"))!);
+
+  const early = await run();
+  expect(await run()).toMatchObject({ id: early.id });
+  expect(await profileOf(db, early.id)).not.toHaveProperty("pipeline");
+
+  await bindWorkItemRepository(
+    db,
+    "late",
+    repositoryBinding({ id: "fixture/repository", baseSha: "a".repeat(40) }),
+  );
+  const checks = yaml;
+  yaml = "version: 1\n";
+  expect(await run()).toMatchObject({ id: early.id });
+  yaml = checks;
+  const next = await run();
+  expect(next.id).not.toBe(early.id);
+  expect(await profileOf(db, next.id)).toMatchObject({
+    pipeline: [{ stageId: "verify-widgets", implementationVersion: "1" }],
+  });
+  expect(await run()).toMatchObject({ id: next.id });
+});
 
 test("a second worker with a fresh home recovers the saved identity after the defaults changed", async () => {
   const db = await store();

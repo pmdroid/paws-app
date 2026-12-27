@@ -1,4 +1,5 @@
 import { createFakeGitReader } from "../../src/closeout-spec";
+import { getRunProfileSteps, saveRunProfileSteps } from "../../src/db";
 import { readMirrorRepositoryConfig } from "../../src/repository-config";
 import { stage } from "../stage-fixture";
 import fixRound from "./closeout-fix-round";
@@ -44,7 +45,31 @@ items:
       );
     await proofRun.delegate();
     await reaches("awaiting_input");
+    const early = (await proofRun.itemRunId())!;
+    // Why: A run saved before its repository was known has neither the settings nor the checks.
+    await proofRun.store.transaction(function* (q) {
+      const {
+        repositoryConfig: _,
+        pipeline: __,
+        ...saved
+      } = (yield* getRunProfileSteps(q, early)) as Record<string, unknown>;
+      yield* saveRunProfileSteps(q, early, saved, Date.now());
+    });
+    await proofRun.answerInLinear("Retry Closeout");
+    await reaches("failed", "merged");
+    await proofRun.flushLinear();
+    proofRun.expect(
+      "An attempt without its list of checks stops and says what to do",
+      (await proofRun.itemState()) === "failed" &&
+        JSON.stringify(proofRun.linear.progress).includes(
+          "This attempt started before Paws read the checks",
+        ),
+      proofRun.linear.progress,
+    );
+    await proofRun.answerInLinear("Please try again");
+    await reaches("awaiting_input");
     const first = await proofRun.itemRunId();
+    proofRun.expect("The next attempt has the check", first !== early, { early, first });
     proof.verifyStages = release("2");
     await proofRun.restart();
     await proofRun.answerInLinear("Retry Closeout");
