@@ -175,6 +175,9 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
       async launchTrustedCandidate(on = "head") {
         if (on !== "head" && on !== "base") throw new Error("Unknown candidate side");
         if (host.pages) {
+          if (needs.includes("runIndependentVerifier"))
+            throw new Error("Page and independent verifier hosts cannot be combined");
+          if (observations.size >= 2) throw new Error("Candidate launch limit exceeded");
           const opened = await host.pages.launch(on);
           observations.add(opened);
           return opened;
