@@ -79,6 +79,7 @@ export async function handlePluginPackages(
       moved: moved.inUse.map(({ vms: _vms, ...plugin }) => plugin),
       available: moved.available,
       canInstall: admin && (await packages.mayInstall(actor)),
+      pluginsOff: options.installed.off,
       needsRestart: pluginsNeedRestart(options.installed, plugins),
       plugins: plugins.map(({ manifest, source, installedAt }) => ({
         package: manifest.package,

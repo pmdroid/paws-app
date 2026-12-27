@@ -51,6 +51,7 @@ beforeEach(() => {
   listing = {
     canInstall: true,
     needsRestart: false,
+    pluginsOff: false,
     plugins: [],
     moved: [],
     available: [],

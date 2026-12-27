@@ -346,7 +346,15 @@ function PluginPage({
             <p className="ds-hint">The operator of this Paws manages these settings.</p>
           )}
           {admin && plugin.canEdit && plugin.restartRequired && (
-            <RestartPaws engine={engine} hint="Changes here apply after a restart." />
+            <RestartPaws
+              engine={engine}
+              hint={
+                dirty
+                  ? "Save your changes first. They apply after a restart."
+                  : "Saved changes apply after a restart."
+              }
+              disabled={dirty}
+            />
           )}
           {fields.length === 0 && !plugin.secrets?.length && (
             <p className="settings-empty">This plugin has no settings.</p>

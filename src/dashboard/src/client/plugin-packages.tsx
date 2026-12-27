@@ -35,6 +35,7 @@ type Moved = Omit<Manifest, "needs" | "version"> & {
 export type PluginListing = {
   canInstall: boolean;
   needsRestart: boolean;
+  pluginsOff: boolean;
   plugins: Installed[];
   moved: Moved[];
   available: Moved[];
@@ -316,6 +317,11 @@ function PluginPackages({ engine }: { engine: string }) {
         data.needsRestart
           ? "Your plugin changes apply after a restart. You can make more changes first."
           : "Starts Paws again with the same settings and plugins."
+      }
+      byHand={
+        data.pluginsOff
+          ? "Paws was started with PAWS_PLUGINS=off. To run plugins again, stop Paws and start it without that."
+          : undefined
       }
     />
   );

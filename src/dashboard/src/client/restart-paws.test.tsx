@@ -122,6 +122,21 @@ test("waits until every process of Paws has restarted", async () => {
   await waitFor(() => reloads === 1);
 });
 
+test("says so when one of the processes doesn't come back", async () => {
+  await ask();
+  current = () => Response.json(state("two"));
+  pressed = () => Response.json(state("one", { live: ["one", "worker"] }), { status: 202 });
+  const asked = calls.length;
+  button("Restart now")!.click();
+  await waitFor(() => calls.length >= asked + 3);
+  setSystemTime(Date.now() + 61_000);
+  await shows("Not all of Paws came back");
+  expect(text()).toContain("1 of 2 processes didn’t restart.");
+  expect(reloads).toBe(0);
+  button("Reload")!.click();
+  expect(reloads).toBe(1);
+});
+
 test("says so when Paws doesn't come back, and still notices when it does", async () => {
   await ask();
   current = gone;
@@ -132,6 +147,20 @@ test("says so when Paws doesn't come back, and still notices when it does", asyn
   expect(root.querySelector('[role="alert"]')?.textContent).toContain("PAWS_PLUGINS=off");
   current = () => Response.json(state("two"));
   await waitFor(() => reloads === 1);
+});
+
+test("waits for unsaved changes, and says when a restart wouldn't help", async () => {
+  const show = (change: object) =>
+    renderMarkup(
+      root,
+      <RestartPaws engine="https://paws.example.test" hint="After a change." {...change} />,
+      { preserveEdits: false },
+    );
+  show({ disabled: true });
+  await waitFor(() => button("Restart Paws")?.disabled);
+  show({ byHand: "Start it without PAWS_PLUGINS=off." });
+  await shows("After a change. Start it without PAWS_PLUGINS=off.");
+  expect(root.querySelector("button")).toBeNull();
 });
 
 test("a sign-in that the new Paws asks for ends the wait", async () => {

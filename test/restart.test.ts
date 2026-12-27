@@ -9,7 +9,7 @@ import {
   runOwner,
   type Db,
 } from "../src/db";
-import { handleRestart, startAgain, watchForRestart } from "../src/restart";
+import { createShutdown, handleRestart, startAgain, watchForRestart } from "../src/restart";
 import { commandToStartAgain } from "../src/restart/exec";
 import { workspaceId } from "../src/workspace";
 import { startFakeS3 } from "./fake-s3";
@@ -308,4 +308,45 @@ test("a Paws that can't start again ends with an error, so a service starts it",
     (code) => exits.push(code),
   );
   expect(exits).toEqual([1]);
+});
+
+function stops(stop: Parameters<typeof createShutdown>[0]["stop"]) {
+  const ends: string[] = [];
+  const { shutdown } = createShutdown({
+    stop,
+    exit: (code) => ends.push(`exit ${code}`),
+    startAgain: () => ends.push("start"),
+    limitMs: 20,
+  });
+  return { ends, shutdown };
+}
+
+test("a signal that comes while Paws stops for a restart stops it for good", async () => {
+  const { ends, shutdown } = stops(async (code, done) => {
+    setTimeout(() => shutdown(), 0);
+    done(code);
+  });
+  shutdown(0, true);
+  await waitFor(() => ends.length > 0);
+  expect(ends).toEqual(["exit 0"]);
+});
+
+test("a restart can't undo a stop, and a second one changes nothing", async () => {
+  const stopped = stops(async (code, done) => done(code));
+  stopped.shutdown();
+  stopped.shutdown(0, true);
+  await waitFor(() => stopped.ends.length > 0);
+  expect(stopped.ends).toEqual(["exit 0"]);
+  const twice = stops(async (code, done) => done(code));
+  twice.shutdown(0, true);
+  twice.shutdown(0, true);
+  await waitFor(() => twice.ends.length > 0);
+  expect(twice.ends).toEqual(["start"]);
+});
+
+test("a stop that hangs doesn't keep Paws from starting again", async () => {
+  const { ends, shutdown } = stops(() => new Promise(() => {}));
+  shutdown(0, true);
+  await waitFor(() => ends.length > 0);
+  expect(ends).toEqual(["start"]);
 });

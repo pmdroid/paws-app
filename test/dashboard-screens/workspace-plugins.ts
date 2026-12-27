@@ -42,6 +42,7 @@ const packages = {
     })),
   ],
   needsRestart: true,
+  pluginsOff: false,
   available: [
     {
       package: "@acme/paws-lantern",
@@ -186,6 +187,7 @@ const local = {
   [PACKAGES]: {
     canInstall: true,
     needsRestart: false,
+    pluginsOff: false,
     moved: [],
     plugins: [],
     available: own.map(([id, label, kind]) => ({
