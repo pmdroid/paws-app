@@ -204,6 +204,9 @@ test("a run from before its repository was known gives way to one with the repos
   const checks = yaml;
   yaml = "version: 1\n";
   expect(await run()).toMatchObject({ id: early.id });
+  // Why: A broken file can still name a check, so the work waits for a readable one.
+  yaml = checks + "bogus: 1\n";
+  await expect(run()).rejects.toThrow("bogus");
   yaml = checks;
   const next = await run();
   expect(next.id).not.toBe(early.id);
@@ -212,6 +215,29 @@ test("a run from before its repository was known gives way to one with the repos
   });
   expect(await run()).toMatchObject({ id: next.id });
 });
+
+test("a retry of a run without its checks reads them again", async () => {
+  const f = await runnerWorkFixture();
+  cleanups.push(() => f.close());
+  const root = home("[experimental]\nplugin_system = true\n");
+  await writeAgentSettings(root, { defaults: first });
+  const yaml = "version: 1\npipeline:\n  - use: verify-widgets\n";
+  const paws = worker(f.db, root, f.clock.at, {
+    verifyStages: [{ plugin: stage([], async () => ({ kind: "pass", evidence: [] })) }],
+    readRepositoryConfig: (path) =>
+      readMirrorRepositoryConfig(path, createFakeGitReader({ ".agents/paws.yaml": yaml })),
+  });
+  await f.db.run((q) => saveRunProfileSteps(q, f.run.id, { profiles: first }, f.clock.at));
+  await f.admit(1);
+  await f.db.run((q) => markRunSteps(q, f.run.id, "lost", f.clock.at));
+  const payload = { reason: "transient_failure", runId: f.run.id };
+  paws.leasedJobs.set(f.item.id, { payload });
+  const next = await paws.ensureRun((await getWorkItem(f.db, f.item.id))!);
+  expect(next.id).not.toBe(f.run.id);
+  expect(await profileOf(f.db, next.id)).toMatchObject({
+    pipeline: [{ stageId: "verify-widgets" }],
+  });
+}, 30_000);
 
 test("a second worker with a fresh home recovers the saved identity after the defaults changed", async () => {
   const db = await store();

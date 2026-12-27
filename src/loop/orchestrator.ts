@@ -12517,6 +12517,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const file = await this.readRunRepositoryConfig(item);
     if (file?.kind === "unavailable")
       throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    // Why: The file of the commit that a folder's work started from never changes, so stopping can't help.
+    if (file?.error && !file.missing && (await this.rulesCommit(item.id)) === undefined)
+      throw new PluginConfigError(file.error);
     return resolvePipeline(this.options.pawsRoot, file, this.options.verifyStages);
   }
 
@@ -12572,7 +12575,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       refusals,
     );
     const pipeline =
-      retry && previous
+      retry && previous && !this.pipelineUnread(previous)
         ? previous.pipeline
         : resolvePipeline(
             this.options.pawsRoot,
