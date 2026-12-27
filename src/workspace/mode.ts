@@ -37,14 +37,14 @@ const SIGN_IN_NOT_CHOSEN = {
 const credentialsFound = (credential: string) =>
   ({
     refused: "already_connected",
-    message: `A local Paws can't use Linear or GitHub, but ${credential} is set or saved. Remove it, or set up the public dashboard with sign-in.`,
+    message: `A local Paws can't use GitHub or a sign-in, but ${credential} is set or saved. Remove it, or set up the public dashboard with sign-in.`,
   }) as const;
 
 export async function decideWorkspaceMode(input: {
   store: Db;
   local: boolean;
   publicDashboard: boolean;
-  /* Why: SQL can't see saved Linear or GitHub App files. Names what it finds, or null. */
+  /* Why: SQL can't see saved sign-in or GitHub App files. Names what it finds, or null. */
   credential: () => Promise<string | null>;
   now?: number;
 }): Promise<WorkspaceModeAtStart> {

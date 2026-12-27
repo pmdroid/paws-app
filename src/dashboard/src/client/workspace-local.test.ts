@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { localSessionResponse } from "../../../../test/local-session";
+import { waitFor } from "../../../../test/wait-for";
 import { unmountReactRoots } from "./react-roots";
 import { renderPerformance } from "./performance";
 import { setSettingsAdmin } from "./settings-pages";
@@ -55,11 +56,30 @@ test("a local Paws opens for its owner and offers no sign-in or connections", as
   answerSession(() => localSessionResponse("csrf-local"));
   expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
   const text = window.document.body.textContent;
-  expect(text).toContain("so it can't connect Linear or GitHub yet.");
+  expect(text).toContain("so it can't connect GitHub yet.");
   expect(text).not.toContain("Sign out");
   expect(window.document.querySelector('meta[name="paws-csrf"]')!.getAttribute("content")).toBe(
     "csrf-local",
   );
+});
+
+test("the owner of a local Paws links their account in a connected issue source", async () => {
+  const sent: [string, string | null][] = [];
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    if (init?.method === "POST") sent.push([input, new Headers(init.headers).get("x-paws-csrf")]);
+    if (!input.startsWith("/api/settings/issue-sources")) return localSessionResponse("csrf-local");
+    if (init?.method === "POST") return Response.json({ error: "Try again." }, { status: 503 });
+    return Response.json({ sources: [{ source: "tracker", label: "Tracker", linked: false }] });
+  }) as unknown as typeof fetch;
+  expect(await initializeWorkspaceAccess(() => "account")).toBe(true);
+  const button = () =>
+    [...window.document.querySelectorAll("#account-settings button")].find(({ textContent }) =>
+      textContent?.includes("Link"),
+    ) as unknown as HTMLButtonElement | undefined;
+  await waitFor(() => button() !== undefined);
+  button()!.click();
+  await waitFor(() => sent.length > 0);
+  expect(sent).toEqual([["/api/settings/issue-sources/tracker/link", "csrf-local"]]);
 });
 
 test("GitHub sign-in works without a Linear plugin and leaves its settings hidden", async () => {

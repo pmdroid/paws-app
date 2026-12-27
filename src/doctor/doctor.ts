@@ -63,6 +63,7 @@ const FIX = {
 } as const;
 
 const NOT_CONNECTED = "not connected; a local Paws can't connect it yet";
+const SOURCE_NOT_CONNECTED = "not connected; connect it in Settings › Integrations if you use it";
 
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
   const env = loadEnv(probe.env);
@@ -85,7 +86,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   ];
   if (facts.configError !== null)
     checks.push(check("config", false, facts.configError, FIX.config));
-  if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", NOT_CONNECTED));
+  if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", SOURCE_NOT_CONNECTED));
   else checks.push(workspaceCheck(facts));
   checks.push(...codeHostRows(facts));
   checks.push(

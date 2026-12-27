@@ -21,8 +21,12 @@ export type RuntimeConfig = {
   publicUrl: string | null;
   maxAwakeMs: number;
   webhooks: boolean;
+  localWebhooks: LocalWebhooks | null;
   databaseUrl: string | null;
 };
+
+/* Invariant: Where a local Paws takes signed webhooks: a port of its own on this computer, and the public address that leads there. */
+export type LocalWebhooks = Readonly<{ port: number; url: string }>;
 
 const RETIRED_CONFIG_FILE = "config.toml";
 
@@ -87,8 +91,28 @@ export function loadRuntime(source: EnvSource = process.env): RuntimeConfig {
     publicUrl: optional(source, "PAWS_PUBLIC_URL"),
     maxAwakeMs: maxAwakeMsFrom(source),
     webhooks: resolveWebhooks(source),
+    localWebhooks: localWebhooksOf(source, env.port),
     databaseUrl,
   };
+}
+
+/* Security: The dashboard's port is refused, because whoever reaches a local dashboard is its owner. */
+function localWebhooksOf(source: EnvSource, dashboardPort: number): LocalWebhooks | null {
+  const port = optional(source, "PAWS_WEBHOOK_PORT");
+  const address = optional(source, "PAWS_WEBHOOK_URL");
+  if (port === null && address === null) return null;
+  if (port === null || address === null)
+    throw new Error("Set PAWS_WEBHOOK_PORT and PAWS_WEBHOOK_URL together.");
+  const number = Number(port);
+  if (!Number.isInteger(number) || number < 0 || number > 65535)
+    throw new Error(`PAWS_WEBHOOK_PORT must be an integer from 0 to 65535, got ${port}`);
+  if (number !== 0 && number === dashboardPort)
+    throw new Error("PAWS_WEBHOOK_PORT must differ from the dashboard's port.");
+  const url = URL.parse(address);
+  if (url?.protocol !== "https:" || url.username !== "" || url.href !== `${url.origin}/`)
+    throw new Error("PAWS_WEBHOOK_URL must be an https address without a path.");
+  if (["0", "false"].includes(optional(source, "PAWS_WEBHOOKS") ?? "")) return null;
+  return { port: number, url: url.origin };
 }
 
 export function maxAwakeMsFrom(source: EnvSource = process.env): number {

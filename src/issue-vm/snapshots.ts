@@ -11,9 +11,15 @@ import {
   type Db,
   type Q,
 } from "../db";
-import { journal } from "../journal";
+import { journal, journalCaught, journalReason } from "../journal";
 import { vmPluginValuesSteps, type StartupPluginSettings } from "../plugin-settings";
-import { type BootstrapClock, type RunnerBootstrap, type VmTokenReader } from "../provisioning";
+import {
+  isBootstrapError,
+  isProvisioningError,
+  type BootstrapClock,
+  type RunnerBootstrap,
+  type VmTokenReader,
+} from "../provisioning";
 import { workspaceSecret } from "../workspace";
 import { knownVm, type JsonValue, type VmProviderPlugin } from "../plugins";
 import { createRemoteVmLifecycle, type PreparedSnapshots } from "./prepared-vms";
@@ -265,9 +271,13 @@ export function createVmSnapshots(options: SnapshotOptions) {
       await build(snapshot, source, values, agents, signal);
     } catch (error) {
       const wait = signal.aborted ? 0 : api.isPlanRefusal(error) ? PLAN_RETRY_MS : RETRY_MS;
+      const cause = isBootstrapError(error) ? error.cause : error;
+      const detail = isProvisioningError(cause) ? cause.detail : null;
+      journal(
+        `${provider}_snapshot_failed snapshot=${snapshot} retry_in_ms=${wait} reason=${journalReason(error)}${detail ? ` detail=${journalReason(detail)}` : ""}`,
+      );
       await hold(snapshot, wait);
       if (!signal.aborted) await drop(snapshot);
-      journal(`${provider}_snapshot_failed snapshot=${snapshot} retry_in_ms=${wait}`);
       return;
     }
     journal(`${provider}_snapshot_ready snapshot=${snapshot} ms=${clock.now() - began}`);
@@ -299,4 +309,22 @@ export function createVmSnapshots(options: SnapshotOptions) {
   };
 
   return { prepared, run, vmId: (vm: string) => ids.get(vm) ?? null };
+}
+
+export async function runVmSnapshots(
+  jobs: ReadonlyMap<string, { run(signal: AbortSignal): Promise<void> }>,
+  signal: AbortSignal,
+): Promise<void> {
+  let failed = false;
+  await Promise.all(
+    [...jobs].map(async ([provider, job]) => {
+      try {
+        await job.run(signal);
+      } catch (error) {
+        failed = true;
+        journalCaught(error, `vm-snapshots.${provider}`);
+      }
+    }),
+  );
+  if (failed) throw new Error("Failed to prepare one or more VM snapshots.");
 }

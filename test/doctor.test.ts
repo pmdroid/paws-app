@@ -570,7 +570,7 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
 
 test("an empty local Paws passes, and a broken one still fails", () => {
   const site = probe(true);
-  const failing = (override: Partial<ProbeFacts>) =>
+  const checks = (override: Partial<ProbeFacts>) =>
     doctorChecks({
       ...site,
       facts: {
@@ -582,7 +582,8 @@ test("an empty local Paws passes, and a broken one still fails", () => {
         local: true,
         ...override,
       },
-    }).filter((check) => !check.ok);
+    });
+  const failing = (override: Partial<ProbeFacts>) => checks(override).filter((check) => !check.ok);
   const names = (override: Partial<ProbeFacts>) => failing(override).map((check) => check.name);
   expect(failing({})).toEqual([]);
   expect(names({ local: false })).toEqual(
@@ -590,5 +591,17 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   );
   expect(names({ workspace: undefined })).toEqual(["workspace"]);
   expect(names({ configError: "settings can't be read" })).not.toEqual([]);
+  expect(checks({}).find((item) => item.name === "linear")?.detail).toContain(
+    "Settings › Integrations",
+  );
+  const connected = [{ name: "linear", ok: true, detail: "connected" }];
+  expect(withSourceChecks(checks({}), connected).filter((item) => item.name === "linear")).toEqual(
+    connected,
+  );
+  expect(
+    withSourceChecks(checks({ workspace: undefined }), connected)
+      .filter((item) => !item.ok)
+      .map((item) => item.name),
+  ).toEqual(["workspace"]);
   expect(names({ repos: ["acme/web"] })).toEqual(["paws-config"]);
 });

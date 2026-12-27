@@ -64,6 +64,7 @@ export type SourceWiringOptions = {
   paths: Pick<PawsPaths, "home" | "secretsDir">;
   env: EnvSource;
   publicUrl: string | null;
+  local?: Parameters<typeof createIssueSources>[0]["local"];
   runsJobs: boolean;
   acts: SessionMirrorActs;
   closeIssue: (closed: IssueClosedEvent) => Promise<void>;
@@ -211,6 +212,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     mirror: sessionMirror,
     secrets: installSecrets,
     publicUrl: options.publicUrl,
+    ...(options.local ? { local: options.local } : {}),
     now,
   });
   const linearInstanceFor = async (workspaceId: string | null): Promise<string | null> => {

@@ -221,6 +221,7 @@ describe("a local Paws", () => {
     ["a request with Forwarded", { forwarded: "for=127.0.0.1" }],
     ["a request with X-Forwarded-For", { "x-forwarded-for": "127.0.0.1" }],
     ["a request with X-Forwarded-Proto", { "x-forwarded-proto": "http" }],
+    ["a request with a Tailscale header", { "tailscale-user-login": "ada@example.com" }],
   ])("gives %s no data and no session", async (_who, headers) => {
     const before = await sessions();
     for (const path of ["/api/auth/session", "/api/issues", "/api/settings/issue-sources"]) {

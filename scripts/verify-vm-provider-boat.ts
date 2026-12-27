@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { BOAT_ENDPOINT, createBoat, createBoatVmPlugin } from "../packages/plugin-boat/src/plugin";
 import { ProvisioningError } from "../src/provisioning";
 
-const ORG = /^team_[a-zA-Z0-9]{1,64}$/;
+const ORG = /^(?:team_[a-zA-Z0-9]{1,64}|personal)$/;
 const ID = /^bx_[a-zA-Z0-9]{1,64}$/;
 const TTL = 600;
 const SIZE = { cpu: 2, memoryGb: 4 };
@@ -42,13 +42,14 @@ export function boatOptions(args: string[], env: NodeJS.ProcessEnv): Options | n
   const maxUsd = Number(values["max-usd"]);
   if (
     env.PAWS_VM_SMOKE_CONFIRM !== "create-one-disposable-vm" ||
-    env.PAWS_VM_SMOKE_BOAT_WALLET !== "dedicated-no-auto-top-up" ||
+    env.PAWS_VM_SMOKE_BOAT_WALLET !==
+      (org === "personal" ? "personal-included-time" : "dedicated-no-auto-top-up") ||
     !token ||
     /\s/.test(token) ||
     !org ||
     !ORG.test(org)
   )
-    throw new Error("Explicit consent, dedicated token and organization wallet are required.");
+    throw new Error("Explicit consent, dedicated token and matching wallet are required.");
   budget(hourlyUsd, maxUsd);
   return { token, org, hourlyUsd, maxUsd };
 }
@@ -173,16 +174,31 @@ export async function verifyBoat(
 
   try {
     deps.report(
-      `Two 600-second starts estimate: USD ${budget(config.hourlyUsd, config.maxUsd)} (not a charge cap)`,
+      `Two 600-second starts estimate: USD ${budget(config.hourlyUsd, config.maxUsd).toFixed(6)} (not a charge cap)`,
     );
-    const limits = await get("/limits");
-    const remaining = row(row(limits?.starts).minute).remaining;
-    if (limits?.canStart !== true || typeof remaining !== "number" || remaining < 2)
-      throw new Error("Boat wallet cannot authorize both starts.");
-    if ((await inventory("limit=1")).length) throw new Error("Use an empty test organization.");
-    deps.report(
-      `Recovery organization: ${config.org}; name: ${name}; label: paws-smoke=${deps.uuid}`,
-    );
+    const personal = config.org === "personal";
+    const limits = await get(personal ? "/limits?include=features" : "/limits");
+    if (limits?.canStart !== true) throw new Error("Boat cannot start a sandbox.");
+    const starts = row(limits.starts);
+    for (const period of personal ? ["minute", "hour", "day"] : ["minute"]) {
+      const remaining = row(starts[period]).remaining;
+      if (typeof remaining !== "number" || remaining < 2)
+        throw new Error("Boat wallet cannot authorize both starts.");
+    }
+    if (personal) {
+      if (
+        typeof limits.subscriptionRemainingSeconds !== "number" ||
+        limits.subscriptionRemainingSeconds < 2 * TTL
+      )
+        throw new Error("Insufficient included time for both starts.");
+      if (
+        !Array.isArray(limits.features) ||
+        !limits.features.some((f) => row(f).key === "networkControls" && row(f).available === true)
+      )
+        throw new Error("Network controls unavailable.");
+    }
+    if ((await inventory("limit=1")).length) throw new Error("Use an empty test wallet.");
+    deps.report(`Recovery wallet: ${config.org}; name: ${name}; label: paws-smoke=${deps.uuid}`);
     phase("create");
     const vm = await plugin.adapter.create(name, SIZE, name);
     const observed = await exact();
@@ -230,7 +246,7 @@ if (import.meta.main) {
     const config = boatOptions(process.argv.slice(2), process.env);
     if (!config)
       console.log(
-        "DRY RUN: Boat small sandbox; no provider requests. Live runs require explicit consent and --org, --hourly-usd and --max-usd.",
+        "Boat dry run made no provider requests. A live run requires explicit consent, --org (team ID or personal), --hourly-usd and --max-usd.",
       );
     else {
       const result = await verifyBoat(config, {

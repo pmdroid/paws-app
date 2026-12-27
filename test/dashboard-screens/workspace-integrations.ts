@@ -113,7 +113,78 @@ const connected = {
   },
 };
 
+const local = {
+  "/api/auth/session": {
+    mode: "local",
+    signIn: null,
+    role: "admin",
+    userId: "owner",
+    csrfToken: "",
+    user: { name: "Owner", email: "owner@paws.invalid" },
+    workspaceId: "workspace",
+    workspaces: [{ id: "workspace", name: "Paws", role: "admin" }],
+    setup: { repositories: 1, complete: true, local: true },
+  },
+  "/api/settings/doctor": {
+    checks: [
+      ...PASSING.slice(0, 3),
+      { name: "workspace", ok: true, detail: "Paws" },
+      { name: "linear-client", ok: true, detail: "OAuth client configured (settings)" },
+      { name: "linear-webhook", ok: true, detail: "secret configured (settings)" },
+      {
+        name: "github",
+        ok: true,
+        note: true,
+        detail: "not connected; a local Paws can't connect it yet",
+      },
+    ],
+  },
+  "/api/settings/issue-sources": {
+    sources: [
+      {
+        source: "linear",
+        label: "Linear",
+        state: "connected",
+        account: { id: "acme", name: "Acme" },
+        connectedAt: now - 86_400_000,
+        problem: null,
+        webhookPath: "/webhooks/issues/linear",
+        webhookUrl: "https://agentbox.example.ts.net/webhooks/issues/linear",
+        settings: {
+          schema: {
+            type: "object",
+            properties: {
+              clientId: { type: "string", title: "OAuth client ID" },
+              clientSecret: { type: "string", title: "OAuth client secret", writeOnly: true },
+              webhookSecret: { type: "string", title: "Webhook signing secret", writeOnly: true },
+            },
+          },
+          values: { clientId: "paws-example" },
+          secretsSet: ["clientSecret", "webhookSecret"],
+          problem: null,
+        },
+      },
+    ],
+  },
+};
+
 export default [
+  {
+    name: "workspace-integrations-local",
+    path: "/workspace/integrations",
+    api: { ...statusApi(), ...local },
+  },
+  {
+    name: "settings-account-local",
+    path: "/settings/account",
+    api: {
+      ...statusApi(),
+      ...local,
+      "/api/settings/issue-sources/identities": {
+        sources: [{ source: "linear", label: "Linear", linked: false }],
+      },
+    },
+  },
   {
     name: "workspace-github-issues",
     path: "/workspace/integrations",

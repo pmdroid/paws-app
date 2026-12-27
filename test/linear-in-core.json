@@ -20,7 +20,7 @@
   "src/config/file.ts": 1,
   "src/config/index.ts": 9,
   "src/config/linear-session.ts": 21,
-  "src/config/saved-sign-in.ts": 10,
+  "src/config/saved-sign-in.ts": 8,
   "src/config/settings-store.ts": 2,
   "src/core/commands.ts": 2,
   "src/core/delegation.ts": 3,
@@ -70,8 +70,8 @@
   "src/dashboard/src/client/work-panel.ts": 1,
   "src/dashboard/src/client/workspace-identity.ts": 2,
   "src/dashboard/src/client/workspace-members.ts": 1,
-  "src/dashboard/src/client/workspace.ts": 6,
-  "src/dashboard/src/contract.ts": 30,
+  "src/dashboard/src/client/workspace.ts": 5,
+  "src/dashboard/src/contract.ts": 29,
   "src/dashboard/src/live/follow-ups.ts": 4,
   "src/dashboard/src/live/overview.ts": 6,
   "src/dashboard/src/live/provider.ts": 44,
@@ -279,7 +279,7 @@
   "src/workspace/administration.ts": 10,
   "src/workspace/eligibility.ts": 14,
   "src/workspace/linear-actions.ts": 22,
-  "src/workspace/local-access.ts": 3,
+  "src/workspace/local-access.ts": 1,
   "src/workspace/member-sync.ts": 25,
-  "src/workspace/mode.ts": 3
+  "src/workspace/mode.ts": 1
 }

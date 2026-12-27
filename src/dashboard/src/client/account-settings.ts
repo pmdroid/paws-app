@@ -74,7 +74,7 @@ export function initializeAccountSettings(
 }
 
 type Tracker = { source: string; label: string; linked: boolean };
-function initializeTrackers(root: HTMLElement, csrf: string, admin: boolean) {
+export function initializeTrackers(root: HTMLElement, csrf: string, admin?: boolean) {
   let updatesShown = false;
   const section = document.createElement("section");
   section.hidden = true;
@@ -86,7 +86,11 @@ function initializeTrackers(root: HTMLElement, csrf: string, admin: boolean) {
     const response = await fetch(path + "/identities", { cache: "no-store" });
     if (!response.ok) throw new Error();
     const { sources }: { sources: Tracker[] } = await response.json();
-    if (!updatesShown && sources.some((tracker) => tracker.source === "linear")) {
+    if (
+      admin !== undefined &&
+      !updatesShown &&
+      sources.some((tracker) => tracker.source === "linear")
+    ) {
       initializeLinearSettings(root, csrf, admin);
       updatesShown = true;
     }
