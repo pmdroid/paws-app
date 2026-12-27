@@ -5,6 +5,7 @@ import { pluginEntry, statusApi, type Screen } from "./screen";
 import { boat, hetzner, providers, rejected } from "./workspace-runner-vms";
 
 const PACKAGES = "/api/settings/plugin-packages";
+const RESTART = { refusal: null, instance: "one", live: ["one"], working: 2 };
 const path = "/workspace/plugins";
 const tracker = {
   package: "@acme/paws-tracker",
@@ -40,6 +41,7 @@ const packages = {
       label,
     })),
   ],
+  needsRestart: true,
   available: [
     {
       package: "@acme/paws-lantern",
@@ -124,6 +126,7 @@ const hetznerEntry = pluginEntry(
 const api = {
   ...statusApi(),
   [PACKAGES]: packages,
+  "/api/settings/restart": RESTART,
   "/api/settings/plugins": {
     admin: true,
     switches: {
@@ -182,6 +185,7 @@ const local = {
   "/api/settings/plugins": { admin: true, entries: [] },
   [PACKAGES]: {
     canInstall: true,
+    needsRestart: false,
     moved: [],
     plugins: [],
     available: own.map(([id, label, kind]) => ({
@@ -202,6 +206,17 @@ export default [
     widths: [1440, 1024, 390],
     api,
     ready: "#plugin-package-name",
+  },
+  {
+    name: "workspace-plugin-restart",
+    path,
+    widths: [1440, 390],
+    api,
+    ready: "#plugin-package-name",
+    async act(tab) {
+      await tab.getByRole("button", { name: "Restart Paws" }).click();
+      await tab.getByRole("button", { name: "Restart now" }).waitFor();
+    },
   },
   {
     name: "workspace-plugin-packages-local",

@@ -40,6 +40,7 @@ export const routes: readonly string[] = `
 /api/settings/plugins
 /api/settings/probes/collect
 /api/settings/required-accounts
+/api/settings/restart
 /api/settings/runner-prices
 /api/settings/runner-vm-keys
 /api/settings/skills

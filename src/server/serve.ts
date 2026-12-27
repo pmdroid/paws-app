@@ -385,6 +385,10 @@ export type ServerOptions = {
       request: Request,
       context: { principal: WorkspacePrincipal; csrfToken: string; trustedOrigin?: string },
     ) => Promise<Response>;
+    restart?: (
+      request: Request,
+      context: { principal: WorkspacePrincipal; csrfToken: string; trustedOrigin?: string },
+    ) => Promise<Response>;
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
   };
   skillSettings?: {
@@ -1537,6 +1541,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === PLUGIN_PACKAGES_PATH && principal && secrets.agentSettings?.pluginPackages)
     return secrets.agentSettings.pluginPackages(request, {
+      principal,
+      csrfToken,
+      trustedOrigin: workspace?.origin,
+    });
+  if (path === "/api/settings/restart" && principal && secrets.agentSettings?.restart)
+    return secrets.agentSettings.restart(request, {
       principal,
       csrfToken,
       trustedOrigin: workspace?.origin,

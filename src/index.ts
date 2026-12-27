@@ -27,6 +27,7 @@ import {
   registerFindingGrouping,
   workspaceGroupingSources,
 } from "./finding-groups";
+import { canStartAgain, handleRestart, startAgain, watchForRestart } from "./restart";
 import { shutdownPaws, stopPawsComponents } from "./shutdown";
 import { journalCaught } from "./journal";
 import { workScheduleJobHandler } from "./work-start";
@@ -579,6 +580,8 @@ export type StartOptions = {
   refreshAgentCatalog?: boolean;
   issueVmDrivers?: IssueVmDrivers;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
+  /* Why: Stops this Paws and starts it again. Without it the dashboard says how to restart by hand. */
+  restart?: () => void;
 };
 
 const LOOPBACK = "127.0.0.1";
@@ -789,6 +792,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     vmId: async (provider, name) =>
       snapshotJobs.get(provider)?.vmId(name) ?? (await pluginVmId(database.store, provider, name)),
   });
+  // Invariant: Read before the plugins load, so a restart asked for from here on is never missed.
+  const restartWhenAsked =
+    options?.restart && (await watchForRestart(database.store, options.restart));
   const startedPlugins = await startInstalledPlugins({
     store: database.store,
     folder: paths.tmpDir,
@@ -2497,6 +2503,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             packages: pluginPackages,
             installed: installedPlugins,
           }),
+        restart: (request, context) =>
+          handleRestart(request, {
+            ...context,
+            store,
+            instanceId: instance.id,
+            mayRestart: pluginPackages.mayInstall,
+            restart: options?.restart,
+          }),
         plugins: {
           availableSources: issueSources.available,
           installations: vmPlugins.installations,
@@ -3147,6 +3161,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const instanceTimer = setInterval(() => {
     const now = Date.now();
+    void restartWhenAsked?.().catch((error: unknown) =>
+      journalCaught(error, "index.startPaws.restartWhenAsked", null),
+    );
     void store
       .run((q) => heartbeatInstanceSteps(q, instance.id, now))
       .catch((error: unknown) => journalCaught(error, "index.startPaws.heartbeatInstance", null));
@@ -3598,13 +3615,20 @@ if (import.meta.main || compiled()) {
     refreshRepositories: true,
     refreshAgentCatalog: true,
     linearPlugin: true,
+    restart: canStartAgain() ? () => shutdown(0, true) : undefined,
   });
   let exiting = false;
-  const shutdown = (exitCode = 0) => {
+  let startsAgain = false;
+  const shutdown = (exitCode = 0, restart = false) => {
+    // Invariant: Ctrl+C and SIGTERM stop Paws for good, also while it stops for a restart.
+    startsAgain = restart && (startsAgain || !exiting);
     if (exiting) return;
     exiting = true;
     void starting.then(
-      (started) => shutdownPaws(started, exitCode),
+      (started) =>
+        shutdownPaws(started, exitCode, (code) =>
+          startsAgain ? startAgain() : process.exit(code),
+        ),
       () => undefined,
     );
   };

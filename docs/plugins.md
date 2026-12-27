@@ -11,7 +11,7 @@ You need to be an admin, and this Paws must have exactly one workspace.
 1. Open **Workspace › Plugins**.
 2. Under **Install a plugin**, enter the package name and an exact version, then select **Check package**.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
-4. Restart Paws. Until then the plugin shows **Waiting for restart**.
+4. Select **Restart Paws** at the top of the page. Until then the plugin shows **Waiting for restart**. You can install more plugins first and [restart once](#restart-paws).
 
 A tracker then appears under **Workspace › Integrations**, where you connect it. People keep signing in with GitHub after you install or connect Linear. [Linear sign-in](workspace-access.md) is a choice for a new Paws. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent that Paws worked with before stays until then. If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
 
@@ -39,7 +39,7 @@ These plugins have their own packages:
 | Cost export   | `packages/plugin-cost-export`   | `@pmdroid/paws-plugin-cost-export`   |
 | OpenTelemetry | `packages/plugin-opentelemetry` | `@pmdroid/paws-plugin-opentelemetry` |
 
-The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, then restart Paws once. The page says where a plugin comes from:
+The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, then [restart Paws](#restart-paws) once. The page says where a plugin comes from:
 
 - **A version alone:** the package comes from npm, and its checksum has to match the one that this Paws knows.
 - **Built from this Paws' source:** the plugin isn't on npm yet, and Paws runs from a clone of this repository. Paws builds the plugin from the folder in that clone, with the same code that Paws itself runs from. Building takes a few seconds. After you pull new commits or change the plugin's folder, select **Update** to build it again.
@@ -81,7 +81,7 @@ What happens in the tracker meanwhile depends on the tracker:
 
 ## Update a plugin
 
-Paws never updates a plugin by itself. Select **Update** next to the plugin, enter the new version and restart Paws. For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. An agent that is working finishes its turn on the old version, and its next turn uses the new one. If the new version can't use the saved settings, the work stops and says so.
+Paws never updates a plugin by itself. Select **Update** next to the plugin, enter the new version and [restart Paws](#restart-paws). For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. An agent that is working finishes its turn on the old version, and its next turn uses the new one. If the new version can't use the saved settings, the work stops and says so.
 
 ## Install a plugin from a file
 
@@ -90,7 +90,7 @@ Use a file to try a plugin that you are building, without publishing it.
 1. Run `paws plugin pack <folder>` with the plugin's source folder. It builds the plugin and writes one `.tgz` file to the `dist` folder.
 2. Open **Workspace › Plugins** and choose that file under **Install a plugin**.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
-4. Restart Paws.
+4. [Restart Paws](#restart-paws).
 
 On the computer that runs Paws, `paws plugin install <folder>` does steps 1 to 3. It also takes the file. Run it as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`. If Paws keeps its database itself, stop Paws first. With your own Postgres, Paws can keep running.
 
@@ -100,7 +100,15 @@ Raise the version of a check for each new build, because Closeout keeps a check'
 
 ## Remove a plugin
 
-Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
+Select **Remove**, then [restart Paws](#restart-paws). Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
+
+## Restart Paws
+
+An admin can select **Restart Paws** under **Workspace › Plugins**, and on the page of a plugin whose settings need a restart. Paws is away for a few seconds, and the page comes back on its own. Running work goes on after the restart.
+
+The button works however you started Paws, in a terminal or as a service, and Ctrl+C or the service still stops it. If several Paws processes share one database, all of them restart. It starts the same program with the same environment variables. After you change a variable or install another version of Paws, stop Paws and start it yourself. The button isn't there when this Paws has more than one workspace.
+
+If Paws doesn't come back within a minute, the page says so. The reason is in the terminal or the service log where Paws runs.
 
 ## When a plugin keeps Paws from starting
 
