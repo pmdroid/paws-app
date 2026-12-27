@@ -1,6 +1,14 @@
-import type { VmProviderPlugin, VmRunnerBootstrap, VmSnapshots } from "../plugins";
+import {
+  knownVm,
+  type SetupVmPlugin,
+  type VmProviderPlugin,
+  type VmRunnerBootstrap,
+  type VmSnapshots,
+} from "../plugins";
 import type { ProviderVm, RequestedVmSize } from "../provisioning";
+import { issueVmDriverProblem } from "./plugin-driver";
 import type { RemoteVmAdapter } from "./remote-vms";
+import { supportsVmBilling } from "./resources";
 
 type RemoteExec = Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
 type InstallContext = Parameters<RemoteExec["install"]>[0];
@@ -63,10 +71,33 @@ export function isBoatVm(plugin: VmProviderPlugin): plugin is VmProviderPlugin &
   );
 }
 
+/* Why: Its servers cost money until they are deleted. Paws finds, books and deletes them by these parts, so a plugin without them could lose sight of one. */
+export function isHetznerVm(plugin: VmProviderPlugin): plugin is SetupVmPlugin {
+  const { billing, canPlace, catalogue, definition, runnerBootstrap, setup } = plugin;
+  return (
+    definition.name === "hetzner" &&
+    definition.vm?.namePrefix === knownVm("hetzner")?.namePrefix &&
+    works(setup?.note, setup?.values, setup?.save, canPlace) &&
+    (!setup?.ready ||
+      (issueVmDriverProblem(plugin) === null &&
+        runnerBootstrap?.kind === "first-boot" &&
+        catalogue.sizes().length > 0 &&
+        catalogue.billedWhile === "exists" &&
+        supportsVmBilling(billing) &&
+        !!billing?.allocation &&
+        // Why: Settings from the form can change while Paws runs, so the plugin must be able to tell.
+        (setup.firstKeyOnly || works(setup.current))))
+  );
+}
+
 /* Why: Paws runs these through steps that the general VM interface doesn't have, so a copy without them can't run here. */
 export function lacksOwnVmParts(plugin: VmProviderPlugin): boolean {
   const { name } = plugin.definition;
-  return (name === "exe-dev" && !isExeDevVm(plugin)) || (name === "boat" && !isBoatVm(plugin));
+  return (
+    (name === "exe-dev" && !isExeDevVm(plugin)) ||
+    (name === "boat" && !isBoatVm(plugin)) ||
+    (name === "hetzner" && !isHetznerVm(plugin))
+  );
 }
 
 type Driven<T extends ExeDevVm | BoatVm> = Pick<T, "definition" | "catalogue" | "adapter"> | null;

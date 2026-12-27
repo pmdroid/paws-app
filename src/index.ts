@@ -3,7 +3,6 @@ import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
   createVmPluginHost,
-  startSetupVms,
   ownVms,
 } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
@@ -621,12 +620,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     vmHost,
     github: githubSignIn && options?.codeHosts?.length !== 0,
     runsLinear: (plugin) => linearEngineOf(plugin) !== null,
-  })
-    .then((started) => startSetupVms(started, vmHost))
-    .catch(async (error: unknown) => {
-      await database.close().catch(() => undefined);
-      throw error;
-    });
+  }).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
   const { knownVm } = await import("./plugins");
   if (options?.linearPlugin) useLinearEngine(startedPlugins.linear ?? null);
   const hasLinear = hasLinearEngine();

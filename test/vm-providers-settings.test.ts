@@ -1,6 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { readVmProviderToken, loadSettings, useSettingsStore } from "../src/config";
+import {
+  readVmProviderToken,
+  loadSettings,
+  saveVmProviderToken,
+  useSettingsStore,
+} from "../src/config";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { createFakeExeDev } from "./fake-exe-dev";
 import {
@@ -13,6 +18,10 @@ import { fakeVmProvider } from "./fake-vm-provider";
 import { createVmProviderChecks, vmPluginKeyChecks } from "../src/vm-provider-checks";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
+import { insertHetznerPackageSteps } from "./hetzner-setup";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { recordIssueVmSteps } from "../src/issue-vm";
 import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
 
 const base = "http://127.0.0.1:8787/api/settings";
@@ -245,6 +254,48 @@ test("a declared credential can be saved, replaced and cleared after uninstall",
   expect((await keys(send("DELETE", "/runner-vm-keys?key=fixture", {}))).status).toBe(200);
   expect(readVmProviderToken(configPath, "fixture")).toBeNull();
   expect(await view(() => [])).toMatchObject({ plugins: [] });
+});
+
+test("the Hetzner token stays while its plugin is there or a server may exist", async () => {
+  const { db, keys, providers, configPath } = await instance();
+  await saveVmProviderToken(configPath, "hetzner", "hetzner-token-1");
+  const { queue, workspace, userId } = await workspaceWithRunners(db);
+  await queue("PAS-1");
+  const vmId = await db.transaction((q) =>
+    recordIssueVmSteps(q, {
+      ...{ workspaceId: workspace.id, memberUserId: userId, itemId: "PAS-1" },
+      ...{ provider: "hetzner", now: NOW },
+    }),
+  );
+  const running = () => [{ id: "hetzner", label: "Hetzner Cloud", canPlace: false }];
+  const clear = (catalogue: VmPluginCatalogue) =>
+    keys(send("DELETE", "/runner-vm-keys?key=hetzner", {}), "admin", catalogue);
+  const offered = async () => {
+    const request = new Request(base + "/vm-providers");
+    const response = await providers(request, "admin", undefined, () => []);
+    const body = (await response.json()) as { plugins: { credential?: { key: string } }[] };
+    return body.plugins.map(({ credential }) => credential?.key);
+  };
+  expect((await clear(() => [])).status).toBe(400);
+  expect(await offered()).toEqual([undefined]);
+  await seed(db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted", deletedAt: NOW }));
+  await seed(db, (q) =>
+    q.orm.insert(q.t.hetznerAllocation).values({
+      ...{ vmId, generation: 1, installationId: "paws-1", serverType: "cpx22" },
+      ...{ location: "hel1", hourlyUsdMicros: 42_000, startedAt: NOW },
+    }),
+  );
+  expect((await clear(() => [])).status).toBe(400);
+  await seed(db, (q) => q.orm.delete(q.t.hetznerAllocation));
+  await db.transaction(insertHetznerPackageSteps);
+  expect((await clear(() => [])).status).toBe(400);
+  expect(await offered()).toEqual([undefined]);
+  await seed(db, (q) => q.orm.delete(q.t.pluginPackage));
+  expect((await clear(running)).status).toBe(400);
+  expect(readVmProviderToken(configPath, "hetzner")).toBe("hetzner-token-1");
+  expect(await offered()).toEqual(["hetzner"]);
+  expect((await clear(() => [])).status).toBe(200);
+  expect(readVmProviderToken(configPath, "hetzner")).toBeNull();
 });
 
 test("an installed VM check runs after save, on schedule and on demand without exposing the key", async () => {

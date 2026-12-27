@@ -173,6 +173,12 @@ test("production startup builds the VM-host and all cloud drivers", async () => 
     "exe-dev",
     "boat",
   ]);
+  // Why: A new Paws has no VM plugin, and work still runs on its own KVM machine.
+  expect(
+    Object.keys(
+      createIssueVmDrivers(db, undefined, { ...cloud(), remoteVms: [], preparedVms: [] }),
+    ),
+  ).toEqual(["host"]);
   const host = createFakeIssueVmDriver();
   expect(createIssueVmDrivers(db, { host }, cloud())).toEqual({ host });
 });

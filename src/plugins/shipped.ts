@@ -120,7 +120,4 @@ export const BUNDLED_PLUGINS: readonly {
   id: string;
   kind: PluginDefinition["kind"];
   label: string;
-}[] = [
-  { id: "github", kind: "code-host", label: "GitHub" },
-  { id: "hetzner", kind: "vm-provider", label: "Hetzner" },
-];
+}[] = [{ id: "github", kind: "code-host", label: "GitHub" }];

@@ -7,11 +7,18 @@ import {
   type Db,
   type StoredPluginPackage,
 } from "../db";
-import { isBoatVm, isExeDevVm, lacksOwnVmParts, type BoatVm, type ExeDevVm } from "../issue-vm";
+import {
+  isBoatVm,
+  isExeDevVm,
+  isHetznerVm,
+  lacksOwnVmParts,
+  type BoatVm,
+  type ExeDevVm,
+} from "../issue-vm";
 import { journal, journalCaught } from "../journal";
 import {
-  BUNDLED_PLUGINS,
   createAgentProviderRegistry,
+  knownVm,
   MOVED_PLUGINS,
   SHIPPED_PLUGIN_IDS,
   type AgentProvider,
@@ -19,6 +26,7 @@ import {
   type Exporter,
   type IssueSource,
   type RepositoryTracker,
+  type SetupVmPlugin,
   type StageNeed,
   type StagePlugin,
   type VmPluginHost,
@@ -234,17 +242,16 @@ export async function startInstalledPlugins(options: {
   return result;
 }
 
-/* Why: Boat and exe.dev have drivers of their own, so they aren't among the other providers. */
+/* Why: Paws drives exe.dev, Boat and Hetzner itself, so they aren't among the other providers. */
 export function takeInstalledVms<T extends Pick<InstalledPlugins, "vmProviders">>(
   installed: T,
-): T & { boat: BoatVm | null; exeDev: ExeDevVm | null } {
+): T & { boat: BoatVm | null; exeDev: ExeDevVm | null; setupVms: readonly SetupVmPlugin[] } {
   return {
     ...installed,
     boat: installed.vmProviders.find(isBoatVm) ?? null,
     exeDev: installed.vmProviders.find(isExeDevVm) ?? null,
-    vmProviders: installed.vmProviders.filter(
-      ({ definition }) => definition.name !== "boat" && definition.name !== "exe-dev",
-    ),
+    setupVms: installed.vmProviders.filter(isHetznerVm),
+    vmProviders: installed.vmProviders.filter(({ definition }) => !knownVm(definition.name)),
   };
 }
 
@@ -351,10 +358,9 @@ export function pluginSetup(
     manifest: Pick<PluginManifest, "kind" | "package" | "version" | "sha256">;
   }>[],
   kind: "agent-provider" | "vm-provider",
-  bundled: readonly Readonly<{ kind: string }>[] = BUNDLED_PLUGINS,
 ): PluginSetup {
   const running = kind === "agent-provider" ? installed.agentProviders : installed.vmProviders;
-  if (running.length > 0 || bundled.some((plugin) => plugin.kind === kind)) return "ready";
+  if (running.length > 0) return "ready";
   return stored.some(
     ({ manifest }) =>
       manifest.kind === kind &&
