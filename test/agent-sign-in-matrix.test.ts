@@ -332,6 +332,7 @@ describePglite((connect) => {
         command: command as unknown as RunnerCommand,
       });
 
+    const pending: SignedRunnerCommand[] = [];
     for (const [row, path] of launchPaths.entries())
       for (const { agent, mode, accountId, bindingId } of cells) {
         const cell = `${path} ${agent} ${mode}`;
@@ -368,6 +369,7 @@ describePglite((connect) => {
           );
         const [sent] = await host.attachCredentials("runner", [envelope]);
         expect(sent?.credential?.sealed, cell).toBeDefined();
+        if (mode === "api_key" && (agent === "claude" || agent === "codex")) pending.push(envelope);
         const delivered = RunnerAgentCredentialFilesSchema.parse(
           JSON.parse(
             openForRunner(
@@ -462,5 +464,24 @@ describePglite((connect) => {
           }
         }
       }
+    for (const { agent, mode, accountId } of cells) {
+      if (mode !== "api_key" || (agent !== "claude" && agent !== "codex")) continue;
+      expect(
+        await db.transaction((q) =>
+          writeAgentCredentialSteps(q, secretsDir, {
+            accountId,
+            runnerId: null,
+            version: 2,
+            now: NOW,
+            blob: JSON.stringify(apiKey(agent)),
+            auth: "api_key",
+            signInMethod: "openrouter",
+            modelPin: "vendor/test:free",
+          }),
+        ),
+      ).toBe("written");
+    }
+    expect(pending).toHaveLength(2 * launchPaths.length);
+    expect(await host.attachCredentials("runner", pending)).toEqual([]);
   }, 60_000);
 });
