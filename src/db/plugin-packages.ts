@@ -93,6 +93,24 @@ export function* onlyWorkspaceSteps(q: Q) {
   return rows.length === 1 ? rows[0]!.id : null;
 }
 
+export function* liveIssueVmIdsSteps(q: Q, provider: string, workspaceId?: string | null) {
+  const v = q.t.issueVm;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: v.id })
+      .from(v)
+      .where(
+        and(
+          eq(v.provider, provider),
+          isNull(v.deletedAt),
+          workspaceId ? eq(v.workspaceId, workspaceId) : undefined,
+        ),
+      )
+      .orderBy(asc(v.id)),
+  );
+  return rows.map(({ id }) => id);
+}
+
 export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
   const { issueSourceInstall: s, issueVm: v, agentAccount: a, setting } = q.t;
   // Why: Exports are switched on in settings files, so the database can't tell.

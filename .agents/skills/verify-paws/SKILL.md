@@ -21,6 +21,18 @@ Use fake Linear and GitHub providers and the scripted ACP agent for automated te
 
 Run `bun run verify:issue-contract --list` for the adapters, `bun run verify:issue-contract jira` for one, or omit the name for all. The tests use synthetic deliveries and credentials. For the host checks, run `bun --no-env-file test test/issue-intake.test.ts test/issue-sources.test.ts test/source-wiring.test.ts`. Use `bun run verify:proof fake-issue-provider` to trace an issue through a question answered in Paws and a simulated pull request.
 
+## Workflow matrix
+
+Use the [workflow matrix](matrix.md) to choose a scenario by its stable ID. Keep IDs when revising a row. Append a new ID for new behavior. Link the focused tests and scripted proofs that exercise the row, then run the matrix test and the affected IDs.
+
+```sh
+bun --no-env-file test test/workflow-matrix.test.ts src/dashboard/src/live/issues.test.ts
+evidence=$(mktemp -d /tmp/paws-matrix.XXXXXXXX)
+PAWS_EVIDENCE_DIR="$evidence" PAWS_PROOF_CONCURRENCY=1 bun --no-env-file .agents/skills/verify-paws/matrix.ts F07 F09
+```
+
+The tests check the catalog, all state and event pairs, dashboard labels and startup decisions. F51–F54 separate routing acceptance criteria from the linked baseline checks. The ID command runs each selected test file and proof once, including checks shared between rows. Read the proof reports and test output. Identify the exact variants exercised when reporting results. Follow the browser and live trial sections separately for those observations.
+
 ## Behavioral proofs
 
 Start with the proof scenarios covering the changed behavior:

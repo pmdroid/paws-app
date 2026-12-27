@@ -1,4 +1,4 @@
-import { vmProviders } from "../../src/config";
+import { TEST_VMS } from "../vm-providers";
 import { issueVmCatalog } from "../../src/issue-vm/resources";
 import { statusApi, type Screen } from "./screen";
 
@@ -101,7 +101,7 @@ const shared = {
     spentUsd: 128.4,
     monthlyLimitUsd: 500,
     prices: { "exe-dev": 0.21, boat: 0.036 },
-    catalog: issueVmCatalog(vmProviders()),
+    catalog: issueVmCatalog(TEST_VMS),
   },
 };
 const admin = {

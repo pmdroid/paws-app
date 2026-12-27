@@ -19,12 +19,13 @@ import {
 import { journal } from "../journal";
 import { recordTailnetJoin } from "../vm-provider-checks";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
+import type { PreparedVmAdapter } from "./own-vms";
 import { createPreparedIssueVms, type PreparedSnapshots } from "./prepared-vms";
 import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
 import { vmPluginValuesSteps } from "../plugin-settings";
-import type { PreparedVmAdapter, SetupVmPlugin, VmProviderPlugin } from "../plugins";
+import type { SetupVmPlugin, VmProviderPlugin } from "../plugins";
 import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
 import { pluginBilling } from "./plugin-billing";
 import { createStartQueue } from "./start-queue";

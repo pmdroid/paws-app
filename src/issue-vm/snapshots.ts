@@ -15,7 +15,7 @@ import { journal } from "../journal";
 import { vmPluginValuesSteps, type StartupPluginSettings } from "../plugin-settings";
 import { type BootstrapClock, type RunnerBootstrap, type VmTokenReader } from "../provisioning";
 import { workspaceSecret } from "../workspace";
-import { vmProviderExceptions, type JsonValue, type VmProviderPlugin } from "../plugins";
+import { knownVm, type JsonValue, type VmProviderPlugin } from "../plugins";
 import { createRemoteVmLifecycle, type PreparedSnapshots } from "./prepared-vms";
 import { createStartQueue } from "./start-queue";
 
@@ -74,7 +74,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
   const ids = new Map<string, string>();
   // Security: Two installations can share an account, and their snapshots keep the origin hash they were named with.
   const origin = options.controlPlaneUrl;
-  const scope = vmProviderExceptions(provider).bareSnapshotScope ? origin : `${provider}:${origin}`;
+  const scope = knownVm(provider)?.bareSnapshotScope ? origin : `${provider}:${origin}`;
   const prefix = `paws-runner-${digest(scope).slice(0, 8)}-`;
 
   const idKey = (vm: string) =>

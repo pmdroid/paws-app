@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
-import { JOB_KIND } from "../src/core";
+import { FakeClock, JOB_KIND } from "../src/core";
 import {
   failWorkItemSteps,
   applyWorkItemEvent,
@@ -18,6 +18,8 @@ import {
   insertQueuedItem,
   insertRun,
   listOutbox,
+  listWorkItemEventRows,
+  OutboxDispatcher,
   markRun,
   recordConfirmedRemoteMerge,
   saveTaskMode,
@@ -254,6 +256,33 @@ test("a merge result for a cancelled, superseded or unconfirmed task changes not
   expect((await getWorkItem(db, item.id))?.state).toBe("cancelled");
   expect((await getWorkItem(db, other.id))?.state).toBe("merge_queue");
   expect(announced).toEqual([]);
+});
+
+test("a lost answer receipt retries the same publication without completing twice", async () => {
+  const db = await store();
+  const clock = new FakeClock(100);
+  const { id } = await insertQueuedItem(db, { id: "answer", sessionKey: "session", now: 1 });
+  const { run } = await beginImplementRun(db, id, 2);
+  await saveTaskMode(db, id, "answer");
+  await completeAnswerTask(db, id, "The total is 42.", 3, { runId: run.id });
+  const dispatcher = new OutboxDispatcher(db, clock);
+  const attempts: string[] = [];
+  dispatcher.setHandler(async (message) => {
+    attempts.push(message.idempotencyKey);
+    if (attempts.length === 1) throw new Error("Lost receipt after publication");
+  });
+  await dispatcher.tick();
+  await dispatcher.idle();
+  const [retry] = await listOutbox(db, "session");
+  expect(retry?.status).toBe("pending");
+  clock.advance(retry!.notBefore - clock.now());
+  await dispatcher.tick();
+  await dispatcher.idle();
+  expect(attempts).toEqual([`answer-completed:${id}`, `answer-completed:${id}`]);
+  expect((await listOutbox(db, "session")).map((row) => row.status)).toEqual(["sent"]);
+  expect(
+    (await listWorkItemEventRows(db, id)).filter((row) => row.event === "answer_completed"),
+  ).toHaveLength(1);
 });
 
 test("an answer from a superseded run cannot complete the task", async () => {
