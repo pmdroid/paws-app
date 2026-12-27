@@ -15,6 +15,7 @@ import { openRunnerAgents } from "../../src/runner-runtime";
 import { installPackage, packaged } from "../agent-package";
 import { migratedHome, withHomeStore } from "../helpers";
 import { installPackagedPlugin } from "../packaged-plugin";
+import { runPluginCli } from "../../src/plugin-packages";
 import { ADMIN_TRAILER, gitForGitHub, gitHubOverFetch } from "./fixtures/github-over-fetch";
 import { machineEnv, reachable, spaced, waitCalmly } from "./fixtures/standalone-paws";
 import { startVmHost, type PawsAddresses } from "./fixtures/standalone-vms";
@@ -23,6 +24,7 @@ import type { Proof } from "./harness";
 const PUBLIC = "https://paws.example";
 const PRICES = ["https://models.dev", "https://openrouter.ai"];
 const PACKAGE = { package: "@acme/paws-sample-agent", version: "0.2.0" };
+const GITHUB = "@pmdroid/paws-plugin-github";
 const COUNT = `echo 12 > widgets.txt && git add -A && git commit -q -m 'Count widgets per shelf' -m '${ADMIN_TRAILER}'`;
 const { implementation: _package, ...PROGRAM } = packaged("sample-agent");
 const CODE = `
@@ -199,6 +201,7 @@ export default {
   covers: [
     "packages/plugin-claude/src/**",
     "packages/plugin-codex/src/**",
+    "packages/plugin-github/src/**",
     "packages/plugin-opencode/src/**",
     "src/plugin-packages/**",
     "src/plugins/**",
@@ -207,7 +210,7 @@ export default {
     "test/proofs/fixtures/standalone-vms.ts",
   ],
   summary:
-    "Paws starts with no agent. Its first admin signs in with GitHub, connects a repository and saves work, which waits. The admin installs an agent's package and restarts Paws, and that agent's work on the same item is merged",
+    "Paws starts with no plugin. Its first admin signs in with GitHub. With the GitHub plugin installed and Paws restarted, the admin connects a repository and saves work, which waits. The admin installs an agent's package and restarts Paws, and that agent's work on the same item is merged",
   agent: () => [],
   async run(proof) {
     const root = join(process.env.PAWS_VERIFY_ROOT!, "standalone");
@@ -244,10 +247,40 @@ export default {
       };
       const setupOf = async (paws: Opened) => (await paws.send("/api/setup")).plugins?.agent;
 
+      const empty = await open(env);
+      closers.push(empty.stop);
+      const link = new URL(setupLink(join(home, "secrets"), PUBLIC));
+      const admin = await empty.signIn(link.pathname + link.search);
+      const entered = await empty.send("/api/auth/session");
+      const { codeHost } = (await empty.send("/api/setup")).plugins;
+      const listed = (await empty.send("/api/settings/plugin-packages")).available;
+      const offered = listed.some(({ package: name }: { package: string }) => name === GITHUB);
+      const connecting = await empty.ask("/api/workspaces/github-setup", { method: "POST" });
+      proof.expect(
+        "the first admin of an empty Paws gets in and is asked to install the GitHub plugin",
+        entered.setup.complete && codeHost === "missing" && offered && !connecting.ok,
+        { setup: entered.setup, codeHost, offered, connecting: connecting.status },
+      );
+      await empty.stop();
+      closers.shift();
+      const said: string[] = [];
+      const say = (line: string) => void said.push(line);
+      const added = await withHomeStore(home, (store) =>
+        runPluginCli(
+          ["install", join(import.meta.dir, "../../packages/plugin-github")],
+          say,
+          say,
+          async () => ({
+            store,
+            close: async () => {},
+          }),
+        ),
+      );
+      proof.expect("paws plugin install takes the GitHub plugin", added === 0, said);
+
       const first = await open(env);
       closers.push(first.stop);
-      const link = new URL(setupLink(join(home, "secrets"), PUBLIC));
-      const admin = await first.signIn(link.pathname + link.search);
+      await first.signIn("/auth/github");
       await connectGitHub(first, admin.workspaceId);
       const { itemId } = await first.send("/api/work", {
         ...{ clientToken: "first", title: "Count widgets per shelf", acceptanceCriteria: "" },

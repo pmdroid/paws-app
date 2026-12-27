@@ -18,12 +18,7 @@ import {
   handlePluginPackages,
   movedPluginChecks,
 } from "../src/plugin-packages";
-import {
-  BUNDLED_PLUGINS,
-  MOVED_PLUGINS,
-  SHIPPED_PLUGIN_IDS,
-  type MovedPlugin,
-} from "../src/plugins";
+import { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS, type MovedPlugin } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
 import { refreshCloseoutPolicySummary } from "../src/loop";
 import { archive, type Entry } from "./packaged-plugin";
@@ -67,10 +62,7 @@ function packageFiles(
 }
 
 async function fixture(
-  moved: Pick<
-    Parameters<typeof createPluginPackages>[0],
-    "moved" | "bundled" | "savedVmKeys" | "running"
-  > = {},
+  moved: Pick<Parameters<typeof createPluginPackages>[0], "moved" | "savedVmKeys" | "running"> = {},
 ) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
@@ -167,7 +159,7 @@ test("a bad package is refused and nothing is stored", async () => {
   publish(packageFiles({ manifest: { version: "2.0.0" } }));
   await refuse("names another package or version");
   publish(packageFiles({ manifest: { id: "sample-host", kind: "code-host" } }));
-  await refuse("can't install plugins of this kind yet");
+  await refuse("can only use its own GitHub plugin");
   publish(packageFiles({ manifest: { id: "parquet", kind: "exporter" } }));
   await refuse("belongs to one of Paws' own plugins");
   publish(packageFiles({ manifest: { id: "github", kind: "code-host" } }));
@@ -425,10 +417,6 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
   expect(await stored(db)).not.toBeNull();
 });
 
-test("every plugin listed as included is one that no package can replace", () => {
-  for (const { kind, id } of BUNDLED_PLUGINS) expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
-});
-
 test("a moved plugin keeps its reserved ID", () => {
   for (const { kind, id } of MOVED_PLUGINS) expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
 });
@@ -457,54 +445,39 @@ const integrity = `sha512-${sha("sha512", archive(packageFiles()), "base64")}`;
 
 test("a moved plugin is offered only while it is used and its package isn't installed", async () => {
   const release = { version: "1.0.0", integrity };
-  for (const ships of [true, false]) {
-    const { db, actor, packages, publish } = await fixture({
-      moved: [movedTracker(release)],
-      bundled: ships ? [{ kind: "issue-provider", id: "acme-tracker" }] : [],
-    });
-    publish(packageFiles());
-    const before = await packages.moved();
-    expect(before.inUse).toEqual([]);
-    expect(before.available.map(({ package: name }) => name)).toEqual(ships ? [] : [NAME]);
-    await connect(db, actor.workspaceId);
-    const { inUse: offered, stopped } = await packages.moved();
-    expect(offered).toEqual([
-      {
-        kind: "issue-provider",
-        id: "acme-tracker",
-        label: "Acme",
-        package: NAME,
-        version: "1.0.0",
-        source: "npm",
-        bundled: ships,
-      },
-    ]);
-    expect(movedPluginChecks({ inUse: offered, stopped }).map(({ ok }) => ok)).toEqual(
-      ships ? [] : [false],
-    );
-    await packages.install(actor, wanted);
-    expect(await packages.moved()).toEqual({ inUse: [], available: [], stopped: [] });
-    const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
-    expect(kept.map(({ state }) => state)).toEqual(["connected"]);
-  }
+  const { db, actor, packages, publish } = await fixture({ moved: [movedTracker(release)] });
+  publish(packageFiles());
+  const before = await packages.moved();
+  expect(before.inUse).toEqual([]);
+  expect(before.available.map(({ package: name }) => name)).toEqual([NAME]);
+  await connect(db, actor.workspaceId);
+  const { inUse: offered, stopped } = await packages.moved();
+  expect(offered).toEqual([
+    {
+      kind: "issue-provider",
+      id: "acme-tracker",
+      label: "Acme",
+      package: NAME,
+      version: "1.0.0",
+      source: "npm",
+    },
+  ]);
+  expect(movedPluginChecks({ inUse: offered, stopped }).map(({ ok }) => ok)).toEqual([false]);
+  await packages.install(actor, wanted);
+  expect(await packages.moved()).toEqual({ inUse: [], available: [], stopped: [] });
+  const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
+  expect(kept.map(({ state }) => state)).toEqual(["connected"]);
 });
 
-test("a moved plugin without a release is named only once Paws no longer ships it", async () => {
-  for (const ships of [true, false]) {
-    const { db, actor, packages } = await fixture({
-      moved: [movedTracker(null)],
-      bundled: ships ? [{ kind: "issue-provider", id: "acme-tracker" }] : [],
-    });
-    expect((await packages.moved()).available.map(({ version }) => version)).toEqual(
-      ships ? [] : [null],
-    );
-    await connect(db, actor.workspaceId);
-    const { inUse, stopped } = await packages.moved();
-    expect(inUse.map(({ version }) => version)).toEqual(ships ? [] : [null]);
-    expect(movedPluginChecks({ inUse, stopped }).map(({ detail }) => detail)).toEqual(
-      ships ? [] : [expect.stringContaining(`install ${NAME} from a file`)],
-    );
-  }
+test("a moved plugin without a release asks for its file", async () => {
+  const { db, actor, packages } = await fixture({ moved: [movedTracker(null)] });
+  expect((await packages.moved()).available.map(({ version }) => version)).toEqual([null]);
+  await connect(db, actor.workspaceId);
+  const { inUse, stopped } = await packages.moved();
+  expect(inUse.map(({ version }) => version)).toEqual([null]);
+  expect(movedPluginChecks({ inUse, stopped }).map(({ detail }) => detail)).toEqual([
+    expect.stringContaining(`install ${NAME} from a file`),
+  ]);
 });
 
 test("a saved key counts as use of a VM provider", async () => {

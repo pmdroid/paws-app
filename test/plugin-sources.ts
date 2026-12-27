@@ -15,6 +15,7 @@ export {
   githubIssuesDefinition,
   githubIssuesTracker,
 } from "../packages/plugin-github-issues/src/plugin";
+export { gitHub } from "../packages/plugin-github/src";
 export { createHootApp } from "../packages/plugin-hoot/src/plugin";
 export { parquetExporter } from "../packages/plugin-cost-export/src/plugin";
 export {

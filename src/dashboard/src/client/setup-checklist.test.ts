@@ -122,7 +122,7 @@ const steps = (checklist: Awaited<ReturnType<typeof overview>>["checklist"]) =>
   ]);
 
 test("a Paws without plugins first asks for a coding agent and a place to run work", async () => {
-  const plugins = { agent: "missing", place: "missing" };
+  const plugins = { codeHost: "ready", agent: "missing", place: "missing" };
   const { checklist } = await overview(Response.json({ ...admin, plugins }));
   expect(steps(checklist).slice(2, 4)).toEqual([
     ["Add a place to run work", "/workspace/plugins"],
@@ -132,14 +132,14 @@ test("a Paws without plugins first asks for a coding agent and a place to run wo
 });
 
 test("installed plugins ask for a restart, and then the usual steps follow", async () => {
-  const waiting = { agent: "restart", place: "restart" };
+  const waiting = { codeHost: "ready", agent: "restart", place: "restart" };
   const { checklist } = await overview(Response.json({ ...admin, plugins: waiting }));
   expect(steps(checklist).slice(2, 4)).toEqual([
     ["Add a place to run work", null],
     ["Add a coding agent", null],
   ]);
   expect(checklist?.textContent).toContain("Restart Paws to start it.");
-  const running = { agent: "ready", place: "ready" };
+  const running = { codeHost: "ready", agent: "ready", place: "ready" };
   const after = await overview(Response.json({ ...admin, plugins: running }));
   expect(steps(after.checklist).slice(2, 4)).toEqual([
     ["Set up issue VMs", "/workspace/issue-vms"],
@@ -147,8 +147,24 @@ test("installed plugins ask for a restart, and then the usual steps follow", asy
   ]);
 });
 
+test("without the GitHub plugin, installing it comes before the GitHub connection", async () => {
+  const plugins = { codeHost: "missing", agent: "ready", place: "ready" };
+  const gitHubSteps = async (state: string) => {
+    const setup = { ...admin, github: false, plugins: { ...plugins, codeHost: state } };
+    const { checklist } = await overview(Response.json(setup));
+    return steps(checklist).filter(([title]) => title?.includes("GitHub"));
+  };
+  expect(await gitHubSteps("missing")).toEqual([
+    ["Install the GitHub plugin", "/workspace/plugins"],
+  ]);
+  expect(await gitHubSteps("restart")).toEqual([["Install the GitHub plugin", null]]);
+  expect(await gitHubSteps("ready")).toEqual([
+    ["Connect the GitHub App", "/workspace/integrations"],
+  ]);
+});
+
 test("a machine of your own is a place to run work, and needs no plugin", async () => {
-  const plugins = { agent: "ready", place: "missing" };
+  const plugins = { codeHost: "ready", agent: "ready", place: "missing" };
   const { checklist } = await overview(Response.json({ ...admin, issueVms: true, plugins }));
   expect(checklist?.textContent).not.toContain("Add a place to run work");
 });
@@ -160,7 +176,7 @@ test.each([
 ])(
   "a member learns that an admin has to add a coding agent (workspace pays %s, work saved %s)",
   async (workspacePays, delegated) => {
-    const plugins = { agent: "missing", place: "ready" };
+    const plugins = { codeHost: "ready", agent: "missing", place: "ready" };
     const member = { ...admin, role: "member", workspacePays, delegated, plugins };
     const { checklist } = await overview(Response.json(member));
     expect(checklist?.textContent).toContain("An admin has to add a coding agent.");
