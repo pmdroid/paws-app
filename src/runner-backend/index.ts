@@ -1483,9 +1483,6 @@ export function createRemoteAgentRunner(options: {
                   ...run,
                   role: input.role,
                   transcriptPath: transcript,
-                  ...(input.reviewFallback && run.identity
-                    ? { identity: { ...run.identity, fallback: true } }
-                    : {}),
                 };
               }
               await delay(interval, undefined, { signal });
@@ -2204,9 +2201,6 @@ export function createRemoteAgentRunner(options: {
                           turnNeeds(input).workspace === "read-only"
                             ? ("review" as const)
                             : ("run" as const),
-                        ...(turnNeeds(input).workspace === "read-only" && input.reviewFallback
-                          ? { fallback: true as const }
-                          : {}),
                         ...(turnNeeds(input).workspace === "read-only" && input.reviewCommand
                           ? {
                               reviewCommand: reviewContext(input.reviewCommand),

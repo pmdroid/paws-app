@@ -707,7 +707,7 @@ export function reviewIndependenceFailure(
       !producer.provider.trim() ||
       !implementation ||
       !review ||
-      (producer.fallback !== true && implementation === review)
+      implementation === review
     )
       return "differentModel";
   }

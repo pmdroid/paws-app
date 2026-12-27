@@ -92,7 +92,6 @@ export function createRunnerWorkHttp(
             pluginPrograms: searchParams.get("pluginPrograms") === "1",
             providerLaunch: searchParams.get("providerLaunch") === "1",
             closeoutStopLimits: searchParams.get("closeoutStopLimits") === "1",
-            reviewFallback: searchParams.get("reviewFallback") === "1",
             testRetries: searchParams.get("testRetries") === "1",
           }),
         });

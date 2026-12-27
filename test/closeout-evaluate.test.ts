@@ -903,20 +903,17 @@ describe("closeout evaluate", () => {
   });
 
   test.each([
-    ["openrouter", "openai", false],
-    ["anthropic", "openrouter", false],
-    ["OpenRouter", "openrouter", true],
-    ["openrouter", "openai", true],
-    ["anthropic", "openrouter", true],
+    ["openrouter", "openai"],
+    ["anthropic", "openrouter"],
+    ["OpenRouter", "openrouter"],
   ] as const)(
-    "reported aliases from %s and %s cannot prove differentModel (fallback %j)",
-    (provider, reviewer, fallback) => {
+    "reported aliases from %s and %s cannot prove differentModel",
+    (provider, reviewer) => {
       const candidate = { session: "implementer", model: "opus", provider };
       const record = reviewRecord("review", [], {
         provider: reviewer,
         model: "recursive/flint-v1.1:free",
       });
-      if (fallback) record.producer.fallback = true;
       const decide = (model: boolean) =>
         run(repo({ items: [review("review", "P1", { model })] }), [record], { candidate });
       expect(decide(true).items[0]).toMatchObject({

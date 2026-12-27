@@ -19,7 +19,6 @@ let file: ReturnType<typeof parseRepositoryConfig>;
 const OPUS = "claude-opus-5-5";
 const implementer: AgentProfile = { agent: "claude", model: "opus", effort: "high" };
 const reviewer: AgentProfile = { agent: "codex", model: "gpt-6.1-sol" };
-const reviewerFallback = { agent: "claude", model: "sonnet" } as const;
 const presetImplementer: AgentProfile = { agent: "opencode", model: null };
 const override: AgentProfile = { agent: "opencode", model: null };
 export default {
@@ -67,7 +66,7 @@ export default {
       }),
     });
     await writeAgentSettings(process.env.PAWS_HOME!, {
-      defaults: { implementer: override, reviewer, reviewerFallback },
+      defaults: { implementer: override, reviewer },
       presets: { preset: { implementer: presetImplementer, reviewer } },
     });
     file = parseRepositoryConfig(`version: 1
@@ -95,9 +94,8 @@ agents:
       Bun.deepEquals(first.profiles, {
         implementer: { ...implementer, model: OPUS },
         reviewer,
-        reviewerFallback: { agent: "claude", model: "haiku" },
       }) &&
-        Object.values(first.sources).join() === "repository,repository,repository" &&
+        Object.values(first.sources).join() === "repository,repository" &&
         (first.profileThoughts ?? []).length === 0,
       first,
     );
@@ -117,7 +115,6 @@ agents:
         Bun.deepEquals((second as { sources: unknown }).sources, {
           implementer: "workspace",
           reviewer: "repository",
-          reviewerFallback: "environment",
         }),
       second,
     );

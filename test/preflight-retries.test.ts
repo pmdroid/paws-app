@@ -1,12 +1,10 @@
 import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
-import { writeAgentSettings } from "./fixture-agent-defaults";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { runAgent, type RunAgentOptions } from "../src/acp";
 import { reviewRequirements } from "../src/closeout-spec";
-import { useMemorySettings } from "../src/config";
 import {
   FakeClock,
   IDENTITY_REJECTION,
@@ -20,7 +18,6 @@ import {
 import {
   JobLoop,
   OutboxDispatcher,
-  getRunProfileSteps,
   listItemHolds,
   listJobs,
   listOutbox,
@@ -269,16 +266,6 @@ test("an unconditional review still requires its reviewer to prepare", async () 
   expect(result.questions.join("\n")).toContain("reviewer preparation failed");
 }, 90_000);
 
-test("reviewer preparation receives the configured fallback without adding one to implementation", async () => {
-  const result = await runPreflight({ preparation: true, times: 0, reviewerFallback: true });
-  expect(result.implemented, result.detail).toBe(true);
-  expect(result.snapshot?.profiles.reviewer.model).toBeNull();
-  expect(result.preparations).toEqual([
-    { role: "implementer", fallbackProfile: undefined },
-    { role: "reviewer", fallbackProfile: { agent: "codex", model: "fallback-review" } },
-  ]);
-}, 90_000);
-
 test("a reviewer that isn't installed asks before the work starts and names it", async () => {
   const result = await runPreflight({ preparation: true, times: 0, installed: ["claude"] });
   expect(result.state, result.detail).toBe("awaiting_input");
@@ -287,17 +274,6 @@ test("a reviewer that isn't installed asks before the work starts and names it",
   expect(result.questions, result.detail).toHaveLength(1);
   expect(result.questions[0]).toContain("the reviewer is set to Codex");
   expect(result.questions[0]).toContain("choose Retry");
-}, 90_000);
-
-test("an installed reviewer fallback from the settings lets the work start", async () => {
-  const result = await runPreflight({
-    preparation: true,
-    times: 0,
-    installed: ["codex"],
-    reviewerFallback: true,
-  });
-  expect(result.implemented, result.detail).toBe(true);
-  expect(result.questions, result.detail).toEqual([]);
 }, 90_000);
 
 function failedInsert(code: string, constraint?: string): () => Error {
@@ -386,7 +362,6 @@ async function runPreflight(fault: {
   times: number;
   scope?: string;
   unavailableReviewer?: boolean;
-  reviewerFallback?: boolean;
   installed?: string[];
   pause?: (db: Db) => Promise<unknown>;
   until?: (db: Db) => Promise<boolean>;
@@ -400,8 +375,7 @@ async function runPreflight(fault: {
   failures: string[];
   questions: string[];
   detail: string;
-  preparations: Array<Pick<RunAgentOptions, "role" | "fallbackProfile">>;
-  snapshot?: { profiles: { reviewer: { model?: string | null } } };
+  preparations: Array<Pick<RunAgentOptions, "role">>;
 }> {
   const layout = await repoLayout("paws-preflight-");
   if (fault.scope) {
@@ -421,19 +395,9 @@ async function runPreflight(fault: {
         fault.scope.startsWith("paths") ? { paths: ["src/**"] } : { minChangedLines: 100 },
       );
   }
-  if (fault.reviewerFallback) {
-    useMemorySettings(layout.pawsRoot);
-    await writeAgentSettings(layout.pawsRoot, {
-      defaults: {
-        implementer: { agent: "codex", model: "test-claude-model" },
-        reviewer: { agent: "claude", model: null },
-        reviewerFallback: { agent: "codex", model: "fallback-review" },
-      },
-    });
-  }
   const mirror =
     fault.mirror === undefined ? null : await serveMirror(layout, fault.mirror, fault.times);
-  const preparations: Array<Pick<RunAgentOptions, "role" | "fallbackProfile">> = [];
+  const preparations: Array<Pick<RunAgentOptions, "role">> = [];
   const { db: stored, close } = await tempStore();
   const installed = fault.installed?.map((id) => ({
     id,
@@ -494,23 +458,10 @@ async function runPreflight(fault: {
                     : fault.preparation();
                 }
                 if (options.prepareOnly) {
-                  preparations.push({
-                    role: options.role,
-                    fallbackProfile: options.fallbackProfile,
-                  });
+                  preparations.push({ role: options.role });
                   if (fault.unavailableReviewer && options.role === "reviewer")
                     throw new Error("Claude quota exhausted");
-                  const prepared = await runAgent(options);
-                  return fault.reviewerFallback && options.role === "reviewer"
-                    ? {
-                        ...prepared,
-                        identity: {
-                          session: "fallback-session",
-                          provider: "openai",
-                          model: "fallback-review",
-                        },
-                      }
-                    : prepared;
+                  return await runAgent(options);
                 }
                 if (fault.startup && !fault.startup.atLaunch && remaining > 0) {
                   remaining -= 1;
@@ -602,15 +553,7 @@ async function runPreflight(fault: {
       await Bun.sleep(10);
     }
     const items = await listWorkItems(db);
-    const runId = items.find((item) => item.key === "ENG-7")?.currentRunId;
     return {
-      ...(runId
-        ? {
-            snapshot: (await db.run((q) => getRunProfileSteps(q, runId))) as {
-              profiles: { reviewer: { model?: string | null } };
-            },
-          }
-        : {}),
       state: await stateOfPg(db, "ENG-7"),
       implemented,
       preparations,

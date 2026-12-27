@@ -63,8 +63,7 @@ export type FailoverAttempt = (
 
 export type UsageLimitWait = {
   now(): number;
-  label?(agent: string): Promise<string>;
-  pause(limit: UsageLimitPause, profilesChanged?: () => Promise<boolean>): Promise<void>;
+  pause(limit: UsageLimitPause, profileChanged?: () => Promise<boolean>): Promise<void>;
 };
 
 export type FailoverLedger = {
@@ -127,25 +126,15 @@ export async function runWithFailover(
       throw new RecoveryBudgetExhausted(stops.length, [...stops], repeated, cause);
   };
   let profile = input.profile;
-  let fallback = input.fallbackProfile;
-  let reviewFallback: true | undefined;
-  const profileKey = (profiles: {
-    profile?: RunAgentOptions["profile"];
-    fallbackProfile?: RunAgentOptions["fallbackProfile"];
-  }) =>
-    JSON.stringify([
-      ...[profiles.profile, profiles.fallbackProfile].map((value) =>
-        value ? [value.agent, value.model, value.effort] : null,
-      ),
-      null,
-    ]);
-  let configuredProfilesKey = profileKey(input);
-  const profilesChanged = async () =>
-    input.resolveProfiles !== undefined &&
-    profileKey(await input.resolveProfiles()) !== configuredProfilesKey;
+  const profileKey = (value: RunAgentOptions["profile"]) =>
+    JSON.stringify(value ? [value.agent, value.model, value.effort] : null);
+  let configuredProfileKey = profileKey(profile);
+  const profileChanged = async () =>
+    input.resolveProfile !== undefined &&
+    profileKey(await input.resolveProfile()) !== configuredProfileKey;
   const resume = async () => {
     if (!ledger) return;
-    const history = await ledger.load(configuredProfilesKey);
+    const history = await ledger.load(configuredProfileKey);
     excluded.push(...history.excluded);
     if (stops.length === 0 && history.stops) {
       stops.push(...history.stops.map(({ where, reason }) => ({ where, reason })));
@@ -175,14 +164,7 @@ export async function runWithFailover(
       const remaining = Math.floor(deadline - performance.now());
       if (remaining <= 0) throw new Error("Remote runner request timed out during failover");
       const result = await attempt(
-        {
-          ...input,
-          profile,
-          fallbackProfile: fallback,
-          reviewFallback,
-          prompt,
-          timeoutMs: remaining,
-        },
+        { ...input, profile, prompt, timeoutMs: remaining },
         excluded,
         limit,
         (selected) => {
@@ -196,44 +178,17 @@ export async function runWithFailover(
       await ledger?.finish();
       return result;
     } catch (error) {
-      if (
-        error instanceof UsageLimitPause &&
-        fallback &&
-        profile?.agent === error.agent &&
-        fallback.agent !== error.agent
-      ) {
-        spend(error);
-        pendingUsage = undefined;
-        const label = async (agent: string) => (await usageLimits?.label?.(agent)) ?? agent;
-        await input.onEvent?.({
-          type: "progress",
-          text: `${await label(error.agent)} reached its usage limit on every runner. Reviewing with ${await label(fallback.agent)}${fallback.model ? ` ${fallback.model}` : ""} instead.`,
-        });
-        journalCaught(
-          error,
-          "failover.runWithFailover.fallback",
-          input.itemId,
-          "moving to the fallback profile",
-        );
-        profile = fallback;
-        fallback = undefined;
-        if (turnNeeds(input).workspace === "read-only") reviewFallback = true;
-        limit = undefined;
-        continue;
-      }
       if (error instanceof UsageLimitPause && usageLimits) {
         if (error.resumeAt <= usageLimits.now()) spend(error);
         const waitingAt = performance.now();
-        await usageLimits.pause(error, profilesChanged);
+        await usageLimits.pause(error, profileChanged);
         if (!pendingUsage && usageLimits.now() < error.resumeAt) spend(error);
-        if (input.resolveProfiles) {
-          const latest = await input.resolveProfiles();
+        if (input.resolveProfile) {
+          const latest = await input.resolveProfile();
           const latestKey = profileKey(latest);
-          if (latestKey !== configuredProfilesKey) {
-            profile = latest.profile;
-            fallback = latest.fallbackProfile;
-            reviewFallback = undefined;
-            configuredProfilesKey = latestKey;
+          if (latestKey !== configuredProfileKey) {
+            profile = latest;
+            configuredProfileKey = latestKey;
             excluded.length = 0;
             await resume();
           }
@@ -268,7 +223,7 @@ export async function runWithFailover(
       const reason = redactAgentText(error.message).slice(0, 1000);
       if (!error.runnerFault)
         await ledger?.record({
-          policyKey: configuredProfilesKey,
+          policyKey: configuredProfileKey,
           outcome: usageLimit ? "usage_limit" : error.handedOver ? "handed_over" : "failed",
           runnerId: error.runnerId,
           excludedKey,
@@ -302,7 +257,7 @@ export async function runWithFailover(
             limit.resetsAt,
             limit.runnerId,
           );
-          await usageLimits!.pause(pause, profilesChanged);
+          await usageLimits!.pause(pause, profileChanged);
           input.signal?.throwIfAborted();
           deadline += performance.now() - waitingAt;
           limit = undefined;

@@ -44,14 +44,6 @@ const settings: AgentSettings = {
 };
 const withPresets: AgentSettings = {
   ...settings,
-  defaults: {
-    ...settings.defaults,
-    reviewerFallback: {
-      agent: "opencode",
-      model: null,
-      source: source("REVIEWER_FALLBACK"),
-    },
-  },
   presets: {
     "Small changes": {
       implementer: { agent: "claude", model: "claude-sonnet-4-8", effort: "medium" },
