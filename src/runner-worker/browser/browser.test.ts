@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sealedCheckCommand } from "../sealed-launch";
-import { RunnerBrowserSchema } from "../../runner-protocol";
+import { RunnerBrowserSchema, RunnerCommandSchema } from "../../runner-protocol";
 import { browserSandboxArgs } from "./index";
 import { assertIsolatedCheckGuest, trustedCheckInstall } from "../isolated-guest";
 
@@ -19,6 +19,33 @@ const browser = {
 
 test("only relative pages, capped script and bounded viewport are accepted", () => {
   expect(RunnerBrowserSchema.safeParse(browser).success).toBe(true);
+  const checks = {
+    id: "command",
+    runnerId: "runner",
+    workspaceId: "workspace",
+    issuedAt: 1000,
+    expiresAt: 2000,
+    type: "checks",
+    runId: "run",
+    itemId: "item",
+    generation: 1,
+    repository: { id: "acme/project", baseSha: "a".repeat(40), mainSha: "b".repeat(40) },
+    closeoutRulesFirst: true,
+    rulecheckMode: "enforce",
+    browser,
+  };
+  expect(RunnerCommandSchema.safeParse(checks).success).toBe(true);
+  expect(
+    RunnerCommandSchema.safeParse({ ...checks, browser: { ...browser, on: "base" } }).success,
+  ).toBe(false);
+  expect(
+    RunnerCommandSchema.safeParse({
+      ...checks,
+      browser: { ...browser, on: "base", head: "b".repeat(40) },
+    }).success,
+  ).toBe(true);
+  expect(RunnerCommandSchema.safeParse({ ...checks, account: true }).success).toBe(false);
+
   for (const value of [
     { ...browser, paths: ["//outside.example"] },
     { ...browser, paths: Array.from({ length: 21 }, (_, i) => `/${i}`) },
