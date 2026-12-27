@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { runAgent } from "../src/acp";
 import { startInstalledPlugins } from "../src/plugin-packages";
-import { useSettingsStore, vmProviderTokenPath, vmProviders } from "../src/config";
+import { useSettingsStore, vmProviderTokenPath } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
 import { tempHome } from "./helpers";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
@@ -51,13 +51,12 @@ import {
 } from "../src/issue-vm";
 import { movePluginSettingsSteps, startupPluginSettingsSteps } from "../src/plugin-settings";
 import { fakeVmProvider } from "./fake-vm-provider";
+import { createExeDevVmPlugin, exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
+import { TEST_VMS, testOwnVms } from "./vm-providers";
 import {
   boatCatalogue,
-  createExeDevVmPlugin,
-  exeDevVmDefinition,
   type PluginSettingsDeclaration,
   type VmProviderPlugin,
-  builtInVms,
 } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import {
@@ -163,7 +162,7 @@ function cloud(bootstrap = createFakeBootstrap(), boat = createFakeBoat()) {
   return {
     exeDev,
     boat,
-    ...builtInVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(boat) }),
+    ...testOwnVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(boat) }),
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,
     clock: { now: Date.now, sleep: async () => undefined },
@@ -356,7 +355,7 @@ test.each([
   const drivers = { "exe-dev": createIssueVmDrivers(db, undefined, options)["exe-dev"]! };
   await tick(db, drivers, repository(3, 5, requested));
   const hourlyUsd = 0.21 + ((diskGb - 25) * 0.08) / 730.5;
-  expect(issueVmHourlyUsd((await vms(db))[0]!)).toBeCloseTo(hourlyUsd, 12);
+  expect(issueVmHourlyUsd((await vms(db))[0]!, TEST_VMS)).toBeCloseTo(hourlyUsd, 12);
   await createIssueVmSweep(db, { drivers })();
   expect((await vms(db))[0]).toMatchObject({
     provider: "exe-dev",
@@ -368,7 +367,7 @@ test.each([
   const [interval] = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
   expect(interval?.hourlyUsd).toBeCloseTo(hourlyUsd, 12);
   if (requested === undefined)
-    expect(issueVmSizes(vmProviders())["exe-dev"]?.[2]?.stoppedHourlyUsd).toBeCloseTo(
+    expect(issueVmSizes(TEST_VMS)["exe-dev"]?.[2]?.stoppedHourlyUsd).toBeCloseTo(
       (25 * 0.08) / 730.5,
       12,
     );
@@ -461,7 +460,7 @@ test("a standalone refusal fails issue VM creation without trying pool placement
   const drivers = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...cloud(bootstrap),
-      ...builtInVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(createFakeBoat()) }),
+      ...testOwnVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(createFakeBoat()) }),
     })["exe-dev"]!,
   };
   await tick(db, drivers);
@@ -487,7 +486,7 @@ test("exe.dev plugin refusal holds the provider", async () => {
   const drivers = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...cloud(),
-      ...builtInVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(createFakeBoat()) }),
+      ...testOwnVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(createFakeBoat()) }),
     })["exe-dev"]!,
   };
   await tick(db, drivers);
@@ -534,7 +533,7 @@ test("reconcile a lost exe.dev response after rebuilding the plugin driver", asy
   const after = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...options,
-      ...builtInVms({ exeDev: exeDevAdapter(provider), boat: fakeBoatAdapter(createFakeBoat()) }),
+      ...testOwnVms({ exeDev: exeDevAdapter(provider), boat: fakeBoatAdapter(createFakeBoat()) }),
     })["exe-dev"]!,
   };
   await createIssueVmSweep(db, { drivers: after })();
@@ -1402,7 +1401,8 @@ test("a packaged provider quota refusal holds only that provider", async () => {
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
   const providers = await installFake(original, home);
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const catalogues = [...TEST_VMS, ...buildIssueVmProviders(providers)];
+  const db = postgresDb(original.orm, undefined, catalogues);
   await member(db);
   providers[0]!.adapter.create = async () => {
     throw Object.assign(new Error("quota"), { status: 402 });

@@ -7,18 +7,15 @@ import {
   type Db,
   type StoredPluginPackage,
 } from "../db";
+import { isBoatVm, isExeDevVm, lacksOwnVmParts, type BoatVm, type ExeDevVm } from "../issue-vm";
 import { journal, journalCaught } from "../journal";
 import {
   BUNDLED_PLUGINS,
   createAgentProviderRegistry,
-  isBoatVmPlugin,
-  isExeDevVmPlugin,
   MOVED_PLUGINS,
   SHIPPED_PLUGIN_IDS,
   type AgentProvider,
-  type BoatVmPlugin,
   type ConnectedApp,
-  type ExeDevVmPlugin,
   type Exporter,
   type IssueSource,
   type RepositoryTracker,
@@ -205,8 +202,13 @@ export async function startInstalledPlugins(options: {
           package: name,
         });
       else if (kind === "agent-provider") agentProviders.push(plugin as AgentProvider);
-      else if (kind === "vm-provider") vmProviders.push(plugin as VmProviderPlugin);
-      else if (kind === "exporter") exporters.push(plugin as Exporter);
+      else if (kind === "vm-provider") {
+        if (lacksOwnVmParts(plugin as VmProviderPlugin))
+          throw new PluginPackageError(
+            "This version lacks parts that Paws needs. Install another version.",
+          );
+        vmProviders.push(plugin as VmProviderPlugin);
+      } else if (kind === "exporter") exporters.push(plugin as Exporter);
       else if (kind === "stage") {
         const stage = plugin as StagePlugin<StageNeed>;
         if (stage.phase !== "verify")
@@ -232,25 +234,14 @@ export async function startInstalledPlugins(options: {
   return result;
 }
 
-/* Invariant: An installed Boat or exe.dev takes the bundled copy's place, so it isn't also a provider of its own. */
+/* Why: Boat and exe.dev have drivers of their own, so they aren't among the other providers. */
 export function takeInstalledVms<T extends Pick<InstalledPlugins, "vmProviders">>(
   installed: T,
-): T & { boat: BoatVmPlugin | null; exeDev: ExeDevVmPlugin | null } {
-  function take<P extends VmProviderPlugin>(
-    name: string,
-    label: string,
-    complete: (plugin: VmProviderPlugin) => plugin is P,
-  ): P | null {
-    const found = installed.vmProviders.find(({ definition }) => definition.name === name);
-    if (!found) return null;
-    if (complete(found)) return found;
-    journal(`The installed ${label} plugin is incomplete. Paws uses its own copy.`);
-    return null;
-  }
+): T & { boat: BoatVm | null; exeDev: ExeDevVm | null } {
   return {
     ...installed,
-    boat: take("boat", "Boat", isBoatVmPlugin),
-    exeDev: take("exe-dev", "exe.dev", isExeDevVmPlugin),
+    boat: installed.vmProviders.find(isBoatVm) ?? null,
+    exeDev: installed.vmProviders.find(isExeDevVm) ?? null,
     vmProviders: installed.vmProviders.filter(
       ({ definition }) => definition.name !== "boat" && definition.name !== "exe-dev",
     ),
@@ -374,14 +365,28 @@ export function pluginSetup(
     : "missing";
 }
 
-export function movedPluginChecks(moved: readonly MovedPluginInUse[]) {
-  return moved
+export function movedPluginChecks({
+  inUse,
+  stopped,
+}: {
+  inUse: readonly MovedPluginInUse[];
+  stopped: readonly Readonly<{ label: string; vms: readonly string[] }>[];
+}) {
+  const missing = inUse
     .filter(({ bundled }) => !bundled)
-    .map(({ kind, label, package: name, version }) => ({
+    .map(({ kind, label, package: name, version, vms }) => ({
       name: `Plugin ${label}`,
       ok: false,
-      detail: `${label} no longer ships with Paws, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${version === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs, and restart Paws.`,
+      detail: `${label} no longer ships with Paws, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${version === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs, and restart Paws.${vms ? ` These VMs still exist: ${vms.join(", ")}.` : ""}`,
     }));
+  return [
+    ...missing,
+    ...stopped.map(({ label, vms }) => ({
+      name: `${label} VMs`,
+      ok: false,
+      detail: `The ${label} plugin is installed but isn't running, so Paws can't wake or delete its VMs. These still exist: ${vms.join(", ")}.`,
+    })),
+  ];
 }
 
 /* Why: Paws doesn't try to start a plugin while they are off, so no other check tells why an installed one does nothing. */

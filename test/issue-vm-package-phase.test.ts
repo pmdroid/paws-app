@@ -1,4 +1,4 @@
-import { createExeDevVmPlugin } from "../src/plugins";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { expect, test } from "bun:test";
 import { createPreparedIssueVms, createRemoteIssueVms, createStartQueue } from "../src/issue-vm";

@@ -3,8 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFakeGitReader } from "../src/closeout-spec";
-import { emptyConfigFile, loadDeploymentDefaults, useSettingsStore } from "../src/config";
-import { saveSecret, useDatabaseSecrets } from "../src/credentials";
+import {
+  emptyConfigFile,
+  loadDeploymentDefaults,
+  useSettingsStore,
+  vmProviderTokenPath,
+} from "../src/config";
+import { saveSecret, useDatabaseSecrets, writeSecretFile } from "../src/credentials";
 import {
   doctorChecks,
   formatDoctor,
@@ -168,17 +173,16 @@ test("doctor names the plugin in the recovery advice for a broken key", () => {
   });
 });
 
-test("doctor checks the default provider", () => {
+test("doctor checks a VM provider's key only once one is saved", () => {
   const home = mkdtempSync(join(tmpdir(), "paws-doctor-vm-"));
   try {
+    expect(vmProviderKeyFacts(home)).toEqual({ vmKeys: [] });
+    writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "exe-dev-key");
     const ready = probe(true);
     Object.assign(ready.facts, vmProviderKeyFacts(home));
     const names = doctorChecks(ready).map((item) => item.name);
     expect(names).toContain("exe-dev");
     expect(names).not.toContain("boat");
-    expect(vmProviderKeyFacts(home)).toEqual({
-      vmKeys: [{ id: "exe-dev", label: "exe.dev", status: "absent" }],
-    });
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -11,14 +12,20 @@ import {
   readHootStateSteps,
   setIssueSourceValueSteps,
   updateSettingSteps,
+  type Db,
 } from "../src/db";
+import { ISSUE_VM_SWEEP_JOB, issueVmName } from "../src/issue-vm";
+import { setJournalSink } from "../src/journal";
+import { vmProviderTokenPath } from "../src/config";
+import { writeSecretFile } from "../src/credentials";
 import { startPaws } from "../src/index";
 import { itemAgentSteps, itemAgentWaitSteps } from "../src/loop/workspace-agent";
 import { runPluginCli } from "../src/plugin-packages";
+import { createFakeExeDevApi } from "./fake-exe-dev-api";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
-import { seed, seedCredential } from "./pglite-fixtures";
+import { insertWorkItem, seed, seedCredential } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
 const closers: (() => Promise<void> | void)[] = [];
@@ -41,19 +48,18 @@ async function installFromSource(home: string, names: string[]) {
   });
 }
 
-/* Why: The package calls the global fetch, so this answers for Jira and no test reaches the real one. */
-function fakeJira() {
+/* Why: The packages call the global fetch, so this answers for one service and no test reaches the real one. */
+function fakeService(
+  host: string,
+  respond: (url: URL, init?: RequestInit) => Response | Promise<Response>,
+) {
   const real = globalThis.fetch;
-  const asked: string[] = [];
   const answer = async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
-    if (url.hostname !== JIRA) return real(input, init);
-    asked.push(url.pathname);
-    return new Response("{}", { status: 503 });
+    return url.hostname === host ? respond(url, init) : real(input, init);
   };
   globalThis.fetch = Object.assign(answer, { preconnect: real.preconnect });
   closers.push(() => void (globalThis.fetch = real));
-  return asked;
 }
 
 async function running(env: Record<string, string>) {
@@ -78,7 +84,11 @@ async function running(env: Record<string, string>) {
 }
 
 test("Paws starts without the packages of plugins in use, names each one, and goes on once they are installed", async () => {
-  const jiraCalls = fakeJira();
+  const jiraCalls: string[] = [];
+  fakeService(JIRA, ({ pathname }) => {
+    jiraCalls.push(pathname);
+    return new Response("{}", { status: 503 });
+  });
   const home = await migratedHome();
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const first = await running(localEnv(home));
@@ -234,3 +244,65 @@ test("work and accounts of an agent without its package wait, and go on once it 
   expect(await choice(installed)).toMatchObject({ profile: { agent: "codex" } });
   expect(await accounts(installed)).toEqual([{ id, agent: "codex" }]);
 }, 90_000);
+
+test("a sleeping exe.dev VM is named and kept without its package, and wakes once it is installed", async () => {
+  const api = createFakeExeDevApi();
+  fakeService("exe.dev", (url, init) => api.fetch(url, init));
+  const home = await migratedHome();
+  closers.push(() => rmSync(home, { recursive: true, force: true }));
+  writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "exe-dev-key");
+  const first = await running(localEnv(home));
+  const { workspaceId, userId } = first.session;
+  const id = "01SLEEPINGVM";
+  const name = issueVmName(id, "exe-dev");
+  api.vms.set(name, "paused");
+  await insertWorkItem(first.paws.store, "PAS-7");
+  await seed(first.paws.store, (q) =>
+    q.orm.insert(q.t.issueVm).values({
+      ...{ id, workspaceId, itemId: "PAS-7", memberUserId: userId, provider: "exe-dev" },
+      ...{ state: "asleep", want: "awake", createdAt: Date.now(), stateAt: Date.now() },
+    }),
+  );
+  await first.stop();
+
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  closers.push(() => restore());
+  const without = await running(localEnv(home));
+  const named = (await without.failing()).map(({ detail }) => detail);
+  const expected = expect.stringMatching(
+    new RegExp(`install @pmdroid/paws-plugin-exe-dev .*These VMs still exist: ${name}\\.`),
+  );
+  expect(named).toContainEqual(expected);
+  expect(lines).toContainEqual(expected);
+  // Why: Paws looks at its VMs every few seconds. The next look is made due, so the test doesn't wait for it.
+  const look = (db: Db) =>
+    seed(db, (q) =>
+      q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.queue, ISSUE_VM_SWEEP_JOB)),
+    );
+  await look(without.paws.store);
+  await waitFor(() => lines.some((line) => line.includes("No issue VM driver for exe-dev")), {
+    timeoutMs: 20_000,
+  });
+  const stored = (db: Db) => db.run((q) => q.one(q.orm.select().from(q.t.issueVm)));
+  expect(await stored(without.paws.store)).toMatchObject({
+    ...{ state: "asleep", want: "awake", deletedAt: null, failure: null },
+  });
+  expect(api.commands).toEqual([]);
+  await without.stop();
+
+  await installFromSource(home, ["exe-dev"]);
+  const off = await running({ ...localEnv(home), PAWS_PLUGINS: "off" });
+  expect((await off.failing()).map(({ detail }) => detail)).toContainEqual(
+    expect.stringContaining(`These still exist: ${name}.`),
+  );
+  await off.stop();
+
+  const installed = await running(localEnv(home));
+  await look(installed.paws.store);
+  await waitFor(async () => (await stored(installed.paws.store))?.state === "awake", {
+    timeoutMs: 20_000,
+  });
+  expect([...api.vms]).toEqual([[name, "running"]]);
+  expect((await installed.failing()).map(({ detail }) => detail).join("\n")).not.toContain(name);
+}, 60_000);

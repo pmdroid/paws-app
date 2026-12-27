@@ -75,7 +75,7 @@ It is ready when it prints `Paws is ready for its first admin.` If your hosting 
 
 ## Install plugins
 
-Paws needs at least one coding agent to work: Claude, Codex or OpenCode. Its reviewer is Codex by default, so install that too or [set another](configuration.md#deployment-defaults). GitHub, exe.dev, Boat and Hetzner ship with Paws. Linear, Jira, GitHub Issues and the other plugins in this repository are up to you.
+Paws needs at least one coding agent to work: Claude, Codex or OpenCode. Its reviewer is Codex by default, so install that too or [set another](configuration.md#deployment-defaults). GitHub, Boat and Hetzner ship with Paws. exe.dev, Linear, Jira, GitHub Issues and the other plugins in this repository are up to you.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
 2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it:
@@ -108,7 +108,7 @@ Then set up the rest in the dashboard:
 
 Work runs in VMs. Set up one of these:
 
-- **exe.dev:** save a [token that may also run `share show`](create-vm.md#give-paws-an-exedev-token) on the exe.dev page under **Workspace › Plugins**.
+- **exe.dev:** [install its plugin](#install-plugins), `packages/plugin-exe-dev`. Then save a [token that may also run `share show`](create-vm.md#give-paws-an-exedev-token) on the exe.dev page under **Workspace › Plugins**.
 - **Boat:** save a [key](create-vm.md#boat) on the Boat page. Paws makes its own snapshot once you have used a Boat VM, with two small VMs that Boat bills. You don't need to make one.
 - **Hetzner Cloud:** follow [its steps](create-vm.md#hetzner-cloud-issue-vms) with a project of its own.
 - **Your own computer with KVM:**

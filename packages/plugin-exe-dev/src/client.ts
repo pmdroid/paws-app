@@ -33,7 +33,7 @@ type VmTokenReader = () => string | null | Promise<string | null>;
 
 export type ExeDevOptions = {
   readToken: VmTokenReader;
-  /* Security: Adds the check that a VM isn't public. It needs a token that may run `share show`, which older saved tokens may not, so the copy that ships with Paws works without it. */
+  /* Security: Adds the check that a VM isn't public. It needs a token that may run `share show`. The installed plugin always makes it. */
   checkSharing?: boolean;
   fetch?: ExeDevFetch;
   timeoutMs?: Partial<Record<ExeDevOperation, number>>;
@@ -152,7 +152,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
 
   async function verifyInbound(
     name: string,
-    operation: "closeInbound" | "createVm" = "closeInbound",
+    operation: "closeInbound" | "createVm" | "resumeVm" = "closeInbound",
   ): Promise<void> {
     const vm = assertVmName(operation, name);
     try {
@@ -176,12 +176,15 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
     }
   }
 
-  /* Why: Paws deletes a new VM that it can't check, so a token that may not check one never creates it. Any other answer is fine here, since the VM doesn't exist yet. */
-  async function checkSharingAllowed(name: string): Promise<void> {
+  /* Why: Paws deletes a VM that it can't check after creating or waking it, so a token that may not check one never creates or wakes it. Any other answer is fine here, since the VM is checked again when it runs. */
+  async function checkSharingAllowed(
+    name: string,
+    operation: "createVm" | "resumeVm" = "createVm",
+  ): Promise<void> {
     try {
-      await verifyInbound(name, "createVm");
+      await verifyInbound(name, operation);
     } catch (error) {
-      if (error instanceof VmProviderError && error.operation === "createVm") throw error;
+      if (error instanceof VmProviderError && error.operation === operation) throw error;
       caught(error, "client.checkSharingAllowed");
     }
   }

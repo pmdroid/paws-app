@@ -1,6 +1,7 @@
 import { ownAgents } from "./plugin-sources";
 import "./linear-engine";
 import { createLinearBrowserSignIn } from "../src/linear";
+import { TEST_VMS } from "./vm-providers";
 import { createCostsHandler } from "../src/costs";
 import { useMemorySettings, experimentalSettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -51,7 +52,7 @@ export async function startDashboardFixture(
     : undefined;
   let statements = 0;
   const pg = await pgliteDb({ logger: { logQuery: () => void statements++ } });
-  const db = postgresDb(pg);
+  const db = postgresDb(pg, undefined, TEST_VMS);
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)

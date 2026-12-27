@@ -467,7 +467,7 @@ test("a moved plugin is offered only while it is used and its package isn't inst
     expect(before.inUse).toEqual([]);
     expect(before.available.map(({ package: name }) => name)).toEqual(ships ? [] : [NAME]);
     await connect(db, actor.workspaceId);
-    const offered = (await packages.moved()).inUse;
+    const { inUse: offered, stopped } = await packages.moved();
     expect(offered).toEqual([
       {
         kind: "issue-provider",
@@ -478,9 +478,11 @@ test("a moved plugin is offered only while it is used and its package isn't inst
         bundled: ships,
       },
     ]);
-    expect(movedPluginChecks(offered).map(({ ok }) => ok)).toEqual(ships ? [] : [false]);
+    expect(movedPluginChecks({ inUse: offered, stopped }).map(({ ok }) => ok)).toEqual(
+      ships ? [] : [false],
+    );
     await packages.install(actor, wanted);
-    expect(await packages.moved()).toEqual({ inUse: [], available: [] });
+    expect(await packages.moved()).toEqual({ inUse: [], available: [], stopped: [] });
     const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
     expect(kept.map(({ state }) => state)).toEqual(["connected"]);
   }
@@ -496,9 +498,9 @@ test("a moved plugin without a release is named only once Paws no longer ships i
       ships ? [] : [null],
     );
     await connect(db, actor.workspaceId);
-    const { inUse } = await packages.moved();
+    const { inUse, stopped } = await packages.moved();
     expect(inUse.map(({ version }) => version)).toEqual(ships ? [] : [null]);
-    expect(movedPluginChecks(inUse).map(({ detail }) => detail)).toEqual(
+    expect(movedPluginChecks({ inUse, stopped }).map(({ detail }) => detail)).toEqual(
       ships ? [] : [expect.stringContaining(`install ${NAME} from a file`)],
     );
   }

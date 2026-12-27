@@ -2,6 +2,12 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-27: exe.dev no longer ships with Paws
+
+### Changed
+
+- **Install the exe.dev plugin to use exe.dev VMs.** If you use them, finish or stop running work before you update, then install `@pmdroid/paws-plugin-exe-dev` [from a file](docs/plugins.md#update-a-paws-that-already-uses-these-plugins) and restart Paws. The saved token must also be allowed to run [`share show`](docs/create-vm.md#give-paws-an-exedev-token). Until then Doctor and the log name each exe.dev VM that still exists. Paws doesn't make, wake or delete any, and keeps its record of them. A VM that is on keeps costing money.
+
 ## 2026-12-27: Plugin pages no longer show repository values
 
 ### Changed
