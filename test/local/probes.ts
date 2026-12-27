@@ -2,8 +2,6 @@ import { probeRunnerInputsClock } from "./runner-inputs-clock";
 import { tempStore } from "../pglite";
 import { probeSchedulerRuntime } from "./scheduler-runtime";
 import { probeScheduler } from "./scheduler";
-import { probeEpicReconciliation } from "./intake-reconciliation";
-import { probePublicationReadiness } from "./publication-readiness";
 import { probeExecutionLifecycle } from "./execution-lifecycle";
 import { probeExecutionChanges } from "./execution-changes";
 import { probePublicationStop } from "./publication-stop";
@@ -12,7 +10,6 @@ import { probeRunnerPlacement } from "./runner-placement";
 import { probeRunnerPolicyBrowser } from "./runner-policy-browser";
 import { probeExecutionControls } from "./execution-controls";
 import { probeExecutionStopStates } from "./execution-stop-states";
-import { probeLinearActivityBudget } from "./linear-activity-budget";
 import { probeRunnerJournal } from "./runner-journal";
 import { probeRunnerDaemonHealth } from "./runner-daemon-health";
 import { probeRunnerControlStartup } from "./runner-control-startup";
@@ -60,10 +57,6 @@ export async function probeBoundaries(
   for (const result of (await probeRunnerInputsClock(join(root, "runner-inputs-clock")))
     .observations)
     observe(result.name, result.passed, result.observed);
-  for (const result of await probeEpicReconciliation(join(root, "epic-reconciliation")))
-    observe(result.name, result.passed, result.observed);
-  for (const result of await probePublicationReadiness(join(root, "publication-readiness")))
-    observe(result.name, result.passed, result.observed);
   await probeExecutionLifecycle(join(root, "execution-lifecycle"), observe);
   await probeExecutionChanges(join(root, "execution-changes"), observe);
   await probePublicationStop(join(root, "publication-stop"), observe);
@@ -74,7 +67,6 @@ export async function probeBoundaries(
     observe(result.name, result.passed, result.observed);
   for (const result of await probeExecutionStopStates(join(root, "execution-stop-states")))
     observe(result.name, result.passed, result.observed);
-  await probeLinearActivityBudget(join(root, "linear-activity-budget"), observe);
   await probeRunnerOrchestration(join(root, "runner-orchestration"), observe);
   await probeHostAcp(root, observe);
   await probeCloseoutCommandRunner(join(root, "closeout-command-runner"), observe);

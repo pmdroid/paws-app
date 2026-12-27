@@ -34,8 +34,7 @@ export default {
   summary:
     "From an empty GitHub workspace, answer a question after restart and merge on an issue VM.",
   env: { PAWS_SIGN_IN: "github" },
-  forbidLinear: true,
-  startupGates: merged.startupGates,
+  admission: merged.admission,
   runnerSetup: () => ({
     eligibleRunner: async () => null,
     issueVm: function* (q, itemId, now, options) {

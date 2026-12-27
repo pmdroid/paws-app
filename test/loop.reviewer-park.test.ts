@@ -1,3 +1,10 @@
+import {
+  askedQuestions,
+  attachTestWork,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "./start-work";
 import { useFixtureSettings } from "./fixture-agent-defaults";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -6,6 +13,7 @@ import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp"
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
+  createAgentAccount,
   enqueueJob,
   insertIssueVmSteps,
   JobLoop,
@@ -24,19 +32,16 @@ import {
   fixRoundsSteps,
 } from "../src/db";
 import { issueVmPlacementSteps } from "../src/issue-vm";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, itemPathId } from "../src/loop";
-import { findOpenQuestion } from "../src/questions";
+import { itemPathId } from "../src/loop";
 import type { RuntimeList } from "../src/runtimes";
 import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
 import { tempStore } from "./pglite";
-import { withoutForeignKeys } from "./pglite-fixtures";
+import { seedCredential, withoutForeignKeys } from "./pglite-fixtures";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
-const issue = { linearIssueId: "issue", identifier: "ENG-9", title: "Ok", subIssues: [] };
-const created = { dedupeKey: "c", action: "created", sessionId: "ses_1", issueId: "issue" };
+const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
 setDefaultTimeout(120_000);
 
 async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
@@ -96,7 +101,6 @@ async function verified(
   let settings = reviewWith("gpt-other");
   const { db, close } = await tempStore();
   await withoutForeignKeys(db);
-  const tracker = createFakeTracker([{ ...issue, description: null }]);
   let elapsed = 0;
   const clock = { now: () => Date.now() + elapsed, mono: () => systemClock.mono() + elapsed };
   const [jobs, outbox] = [new JobLoop(db, clock), new OutboxDispatcher(db, clock)];
@@ -141,11 +145,18 @@ async function verified(
     db,
   );
   const offered: { refusal: Refusal } = { refusal: null };
-  const owner = { workspaceId: "ws", memberUserId: "owner" };
+  const owner = { workspaceId: TEST_WORKSPACE, memberUserId: TEST_STARTER };
   const vm = { requests: 0, providers: ["boat"] as ("boat" | "host")[] };
   const attach = (itemRunners: boolean, issueVms = false) =>
-    attachOrchestrator({
-      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, tracker, retryBaseMs: 10 },
+    attachTestWork({
+      ...{
+        store: db,
+        admission: workspaceAdmission(db),
+        jobs,
+        outbox,
+        issues: [issue],
+        retryBaseMs: 10,
+      },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
@@ -211,6 +222,16 @@ async function verified(
     },
     async reverifyWithIssueVms(refusal: Refusal) {
       offered.refusal = refusal;
+      for (const agent of ["claude", "codex"] as const) {
+        const { id } = await createAgentAccount(db, {
+          ownerUserId: TEST_STARTER,
+          workspaceId: TEST_WORKSPACE,
+          agent,
+          label: agent,
+          now: clock.now(),
+        });
+        await seedCredential(db, id, agent, clock.now());
+      }
       await this.reattach(true);
       await db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state: "verifying" })));
       const jobId = await this.enqueueReverify();
@@ -218,7 +239,7 @@ async function verified(
       return (await this.reverifyJobs()).find((job) => job.id === jobId)!;
     },
     async thoughts() {
-      return (await listOutbox(db, created.sessionId)).flatMap(({ payload }) => {
+      return (await listOutbox(db, (await state()).sessionId!)).flatMap(({ payload }) => {
         const { kind, body } = payload as { kind?: string; body?: string };
         return kind === "thought" && body ? [body] : [];
       });
@@ -257,7 +278,7 @@ async function verified(
     },
   };
   try {
-    await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
+    await orchestrator.startIssue();
     const fixes = mode === "enforce" && rulecheck === "findings";
     const blocked = rulecheck === "missing" || (mode === "enforce" && rulecheck === "unjudged");
     const ready = async () => {
@@ -450,9 +471,7 @@ test("Fail sends Rulecheck findings back in a single fix round", async () => {
 test("Fail asks once when Rulecheck cannot judge the head", async () => {
   await using f = await verified("unjudged", "enforce");
   expect(await f.verdict()).toMatchObject({ outcome: "blocked" });
-  expect(await findOpenQuestion(f.db, created.sessionId)).toMatchObject({
-    reason: "blocked_check",
-  });
+  expect(await askedQuestions(f.db)).toMatchObject([{ reason: "blocked_check" }]);
   expect(await listOpenQuestions(f.db)).toEqual([
     expect.objectContaining({ options: ["Retry Closeout", "Stop"] }),
   ]);

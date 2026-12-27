@@ -94,7 +94,6 @@ function orchestratorFor(db: Db, followUps: { itemId: string; body: string }[] =
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: "/tmp/paws-session-controls",
-    tracker: null,
     clock,
     remoteFollowUp: (itemId, body) => {
       followUps.push({ itemId, body });

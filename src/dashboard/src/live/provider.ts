@@ -33,7 +33,6 @@ import type {
 import {
   readSettingSectionsSteps,
   archiveEligibleItemIdsSteps,
-  blockerCheckedAtForItemsSteps,
   commentsWaitingLineSteps,
   getLinearConversationSourcesSteps,
   getTaskModesSteps,
@@ -49,7 +48,7 @@ import {
   listEvidenceForItemsSteps,
   listRunsForItemsSteps,
   listLinearTurnsForItemsSteps,
-  listTaskBlockersForIssuesSteps,
+  listTaskBlockersOfSteps,
   listVisualReviewMarksForQuestionsSteps,
   listVisualReviewsForItemsSteps,
   listWorkItemEventRowsForItemsSteps,
@@ -91,7 +90,6 @@ import {
   listCloseoutRoundsSteps,
   listDashboardOutboxSteps,
   listDeadDeliveriesForItemsSteps,
-  listIntakeQueueSteps,
   listItemHoldsSteps,
   listJobsForItemsSteps,
   listJobsSteps,
@@ -201,7 +199,6 @@ import {
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
-  type StatusIntakeEntry,
   type StatusLinearBudget,
   type StatusLinearWebhook,
   type StatusPushOutage,
@@ -1154,7 +1151,6 @@ export async function readIntake(
   store: Db,
   options: LiveStatusOptions,
 ): Promise<{
-  intake: StatusIntakeEntry[];
   linearBudget?: StatusLinearBudget;
   linearWebhook?: StatusLinearWebhook;
 }> {
@@ -1171,24 +1167,9 @@ export async function readIntake(
             lastVerifiedAt: iso(warning.lastVerifiedMs),
           },
         };
-  const intake = (await store.run(listIntakeQueueSteps))
-    .filter(
-      (entry) =>
-        options.sessionIds === undefined ||
-        (entry.sessionId !== null && options.sessionIds.includes(entry.sessionId)),
-    )
-    .map((entry) => ({
-      issue: entry.issue,
-      title: entry.title,
-      receivedAt: iso(entry.receivedAt),
-      attempts: entry.attempts,
-      nextAttemptAt: at(entry.nextAttemptAt),
-      lastError: entry.lastError,
-    }));
   const usage = await options.linearUsage?.();
-  if (usage === undefined) return { intake, ...webhook };
+  if (usage === undefined) return webhook;
   return {
-    intake,
     ...webhook,
     linearBudget: {
       requestsRemaining: usage.budget?.requestsRemaining ?? null,
@@ -1338,7 +1319,8 @@ async function readIssueScope(
       )
     : await outboxForRecords(store, records);
   const jobs = await store.run((q) => listJobsForItemsSteps(q, ids));
-  const itemsByIssue = latestByLinearIssue(visible, facts);
+  const itemsByIssue = latestByIssue(visible, facts);
+  const itemsByRef = latestByDependencyRef(visible, facts);
   const visibleIds = new Set(visible.map((record) => record.id));
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const env = options.env ?? process.env;
@@ -1361,7 +1343,7 @@ async function readIssueScope(
     itemReadsSteps(
       q,
       records,
-      itemsByIssue,
+      itemsByRef,
       now.getTime(),
       !issuesOnly,
       visibleIds,
@@ -1383,7 +1365,7 @@ async function readIssueScope(
       jobs,
       storedRuns.get(record.id)?.length ?? 0,
     );
-    const held = heldOf(record, holds, reads.checkedAt);
+    const held = heldOf(record, holds);
     const session = sessionAttempt(reads, record, visible, itemsByIssue, storedRuns, facts);
     const history = historyFrom(
       record,
@@ -1541,7 +1523,10 @@ async function readIssueScope(
         ),
       );
   }
-  const blocks = only === undefined ? [] : await blockedBy(store, only, visible, itemsByIssue);
+  const blocks =
+    only === undefined
+      ? []
+      : await blockedBy(store, only, visible, latestByDependencyRef(visible, facts));
   const current = records[0]!;
   return {
     scope,
@@ -1723,7 +1708,7 @@ type ItemReads = ReturnType<typeof itemReadsSteps> extends Generator<unknown, in
 function* itemReadsSteps(
   q: Q,
   records: readonly WorkItemRecord[],
-  itemsByIssue: ReadonlyMap<string, WorkItemRecord>,
+  itemsByRef: ReadonlyMap<string, WorkItemRecord>,
   now: number,
   withRelations = false,
   visibleIds: ReadonlySet<string> = new Set(),
@@ -1733,11 +1718,8 @@ function* itemReadsSteps(
   const ids = records.map((record) => record.id);
   const reviews = yield* listVisualReviewsForItemsSteps(q, ids);
   const questions = [...reviews.values()].flat().map((review) => review.questionId);
-  const edges = yield* listTaskBlockersForIssuesSteps(
-    q,
-    records.flatMap((record) => record.linearIssueId ?? []),
-  );
-  const blockers = [...edges.values()].flat().flatMap((issue) => itemsByIssue.get(issue)?.id ?? []);
+  const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
+  const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
   const running = records.flatMap((record) => record.currentRunId ?? []);
   return {
     reviews,
@@ -1746,13 +1728,12 @@ function* itemReadsSteps(
     fixes: yield* latestRiskFixesSteps(q, ids),
     risks: yield* latestCandidateRisksSteps(q, ids),
     blocked: new Set((yield* listBlockedConversationsSteps(q)).map((row) => row.itemId)),
-    checkedAt: yield* blockerCheckedAtForItemsSteps(q, ids),
     sources: yield* getLinearConversationSourcesSteps(
       q,
       records.flatMap((record) => record.sessionKey ?? []),
     ),
     edges,
-    items: itemsByIssue,
+    items: itemsByRef,
     modes: yield* getTaskModesSteps(q, blockers),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
@@ -2098,17 +2079,14 @@ export function questionLine(body: string): string {
 export function heldOf(
   record: WorkItemRecord,
   holds: ReadonlyMap<string, ItemHold>,
-  checked?: ReadonlyMap<string, number>,
 ): { held?: StatusHeld } {
   const hold = record.state === "queued" ? holds.get(record.id) : undefined;
-  const checkedAt = hold?.reason === "blocked" ? (checked?.get(record.id) ?? null) : null;
   return hold
     ? {
         held: {
           reason: hold.reason,
           blockers: hold.blockers,
           ...(hold.files ? { files: hold.files } : {}),
-          ...(checkedAt === null ? {} : { checkedAt: new Date(checkedAt).toISOString() }),
         },
       }
     : {};
@@ -2364,12 +2342,12 @@ async function blockedBy(
   store: Db,
   only: string,
   visible: readonly WorkItemRecord[],
-  itemsByIssue: ReadonlyMap<string, WorkItemRecord>,
+  itemsByRef: ReadonlyMap<string, WorkItemRecord>,
 ): Promise<string[]> {
   const blocked = new Set<string>();
   const satisfied = new Map<string, boolean>();
   for (const edge of await store.run((q) => listTaskBlocksSteps(q))) {
-    const blocker = itemsByIssue.get(edge.blocker);
+    const blocker = itemsByRef.get(edge.blocker);
     if (blocker === undefined || publicId(blocker) !== only) continue;
     if (!satisfied.has(blocker.id))
       satisfied.set(blocker.id, await blockerSatisfied(store, blocker));
@@ -2379,8 +2357,7 @@ async function blockedBy(
   for (const record of visible)
     if (
       publicId(record) !== only &&
-      record.linearIssueId !== null &&
-      blocked.has(record.linearIssueId) &&
+      dependencyRefs(record).some((ref) => blocked.has(ref)) &&
       !blocks.includes(publicId(record))
     )
       blocks.push(publicId(record));
@@ -2398,10 +2375,8 @@ export function blockersFrom(
   record: WorkItemRecord,
 ): string[] {
   const ids: string[] = [];
-  for (const issueId of record.linearIssueId === null
-    ? []
-    : (reads.edges.get(record.linearIssueId) ?? [])) {
-    const blocker = reads.items.get(issueId);
+  for (const ref of dependencyRefs(record).flatMap((own) => reads.edges.get(own) ?? [])) {
+    const blocker = reads.items.get(ref);
     if (blocker === undefined) continue;
     const mode = reads.modes.get(blocker.id) ?? null;
     const mergeSha = reads.merges.get(blocker.id) ?? null;
@@ -2412,23 +2387,45 @@ export function blockersFrom(
   return ids;
 }
 
+/* Why: The refs that a stored dependency can name this item by: its own id, and its tracker issue. */
+export function dependencyRefs(
+  record: Pick<WorkItemRecord, "id" | "issue" | "linearIssueId">,
+): string[] {
+  const issue = record.issue?.externalId ?? record.linearIssueId;
+  return issue === null ? [record.id] : [record.id, issue];
+}
+
+/* Why: Attempts of one tracker issue share a group; work without an issue is its own group. */
 function issueGroupKey(record: Pick<WorkItemRecord, "id" | "linearIssueId">): string {
   return record.linearIssueId ?? record.id;
 }
 
-export function latestByLinearIssue(
+export function latestByIssue(
   records: readonly WorkItemRecord[],
   facts: ReadonlyMap<string, WorkItemFact>,
 ): Map<string, WorkItemRecord> {
-  const itemsByIssue = new Map<string, WorkItemRecord>();
-  for (const record of records) {
-    const key = issueGroupKey(record);
-    const current = itemsByIssue.get(key);
-    if (current === undefined || newerItem(record, current, facts)) {
-      itemsByIssue.set(key, record);
+  return latestBy(records, facts, (record) => [issueGroupKey(record)]);
+}
+
+export function latestByDependencyRef(
+  records: readonly WorkItemRecord[],
+  facts: ReadonlyMap<string, WorkItemFact>,
+): Map<string, WorkItemRecord> {
+  return latestBy(records, facts, dependencyRefs);
+}
+
+function latestBy(
+  records: readonly WorkItemRecord[],
+  facts: ReadonlyMap<string, WorkItemFact>,
+  keys: (record: WorkItemRecord) => string[],
+): Map<string, WorkItemRecord> {
+  const byKey = new Map<string, WorkItemRecord>();
+  for (const record of records)
+    for (const key of keys(record)) {
+      const current = byKey.get(key);
+      if (current === undefined || newerItem(record, current, facts)) byKey.set(key, record);
     }
-  }
-  return itemsByIssue;
+  return byKey;
 }
 
 function newerItem(

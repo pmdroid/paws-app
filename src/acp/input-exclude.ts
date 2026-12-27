@@ -4,11 +4,11 @@ import { lstat, mkdir, open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { git } from "./git";
 
-// Security: Paws' folder for Linear attachments in a task worktree. It is never committed.
-export const LINEAR_INPUT_DIRECTORY = ".paws-linear-inputs";
+// Security: Paws' folder for attached files in a task worktree. It is never committed.
+export const INPUT_DIRECTORY = ".paws-linear-inputs";
 
 /* Invariant: Where the files a person attached to work with no issue go. The prompt names them and the agent reads them from disk; they are never embedded in the prompt. */
-export const WORK_FILE_INPUT_DIRECTORY = `${LINEAR_INPUT_DIRECTORY}/files`;
+export const WORK_FILE_INPUT_DIRECTORY = `${INPUT_DIRECTORY}/files`;
 
 export async function excludeInputs(workspace: string, name: string): Promise<void> {
   let info;

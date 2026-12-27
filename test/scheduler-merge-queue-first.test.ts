@@ -14,9 +14,9 @@ import {
   type Db,
 } from "../src/db";
 import { eq, sql, type SQL } from "drizzle-orm";
-import { saveSchedulingContextSteps } from "../src/scheduler";
 import { workspaceDispatchPg as workspaceDispatch } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { saveSchedulingContext } from "./scheduling-context";
 
 const NOW = 1_000_000;
 const BACKOFF = NOW + 4 * 60_000;
@@ -61,11 +61,11 @@ async function fixture() {
   }
 
   await insertQueuedItem(db, { id: "N", now: 1 });
-  await db.run((q) => saveSchedulingContextSteps(q, { itemId: "N", priority: 1 }));
+  await saveSchedulingContext(db, { itemId: "N", priority: 1 });
 
   const mergeItem = async (id: string, readyAt: number) => {
     await insertQueuedItem(db, { id, now: 2 });
-    await db.run((q) => saveSchedulingContextSteps(q, { itemId: id, priority: 4 }));
+    await saveSchedulingContext(db, { itemId: id, priority: 4 });
     await applyWorkItemEvent(db, id, "dispatched");
     const runId = (await insertRun(db, { itemId: id, now: 2, status: "ended" })).id;
     await exec(db, sql`UPDATE work_item SET current_run_id=${runId} WHERE id=${id}`);
@@ -195,7 +195,7 @@ test("a fix sent back by a first Closeout goes ahead of a new item with a higher
   const { db, close, free } = await fixture();
   try {
     await insertQueuedItem(db, { id: "F", now: 2 });
-    await db.run((q) => saveSchedulingContextSteps(q, { itemId: "F", priority: 4 }));
+    await saveSchedulingContext(db, { itemId: "F", priority: 4 });
     await applyWorkItemEvent(db, "F", "dispatched");
     const runId = (await insertRun(db, { itemId: "F", now: 2, status: "ended" })).id;
     await exec(db, sql`UPDATE work_item SET current_run_id=${runId} WHERE id='F'`);

@@ -1,3 +1,10 @@
+import {
+  attachTestWork,
+  seedTestWorkspace,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "./start-work";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
@@ -13,22 +20,15 @@ import { FakeClock, JOB_KIND } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  bindLinearSessionTask,
-  consumeWorkspaceBootstrap,
   getWorkItem,
   insertQueuedItem,
   insertRun,
   beginImplementRun,
   listJobs,
   listWorkItems,
-  putWorkspaceUser,
-  recordLinearInstallation,
   type Job,
   type Q,
 } from "../src/db";
-import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -38,11 +38,12 @@ import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
-import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
+const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
 const previousGitConfig = gitConfig.map((key) => process.env[key]);
 
@@ -93,27 +94,7 @@ async function capacity(mixed: boolean) {
   const { db, close } = await tempStore();
   const now = Date.now();
   const clock = new FakeClock(now);
-  const userId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  const workspace = await consumeWorkspaceBootstrap(db, {
-    id: workspaceId(),
-    organizationId: "org",
-    name: "Fixture",
-    userId,
-    tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now)),
-    now,
-  });
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .insert(q.t.workspaceRepository)
-        .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "team" }),
-    ),
-  );
+  await seedTestWorkspace(db, [REPOSITORY]);
   const runnerRow = (q: Q, id: string, values: Partial<typeof q.t.runner.$inferInsert>) =>
     q.exec(q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, id)));
   const issuer = join(root, "issuer");
@@ -123,8 +104,8 @@ async function capacity(mixed: boolean) {
     disconnect() {},
   });
   const owner = {
-    workspaceId: workspace.id,
-    userId,
+    workspaceId: TEST_WORKSPACE,
+    userId: TEST_STARTER,
     role: "admin" as const,
     authenticatedAt: now,
     teamIds: [],
@@ -151,10 +132,18 @@ async function capacity(mixed: boolean) {
   const otherRun = await insertRun(db, { itemId: other.id, now, status: "active" });
   await db.run((q) =>
     q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({ state: "running", currentRunId: otherRun.id })
+        .where(eq(q.t.workItem.id, other.id)),
+    ),
+  );
+  await db.run((q) =>
+    q.exec(
       q.orm.insert(q.t.runnerWork).values({
         runId: otherRun.id,
         runnerId: busyRunner,
-        workspaceId: workspace.id,
+        workspaceId: TEST_WORKSPACE,
         generation: 1,
         runnerFence: 0,
         commandId: "other",
@@ -180,7 +169,7 @@ async function capacity(mixed: boolean) {
     runId: otherRun.id,
     generation: 1,
     runnerId: busyRunner,
-    workspaceId: workspace.id,
+    workspaceId: TEST_WORKSPACE,
     issuedAt: now - 120_000,
     expiresAt: now - 60_000,
   });
@@ -207,9 +196,7 @@ async function capacity(mixed: boolean) {
     placement: {
       ...placement,
       async candidates(request) {
-        const want = waiting.has(
-          (await getWorkItem(db, request.itemId ?? ""))?.linearIdentifier ?? "",
-        )
+        const want = waiting.has((await getWorkItem(db, request.itemId ?? ""))?.key ?? "")
           ? busyRunner
           : freeRunner;
         if (mixed && want === busyRunner) {
@@ -241,26 +228,23 @@ async function capacity(mixed: boolean) {
     },
   });
 
-  const tracker = createFakeTracker(
-    identifiers.map((identifier, index) => ({
-      linearIssueId: `issue-${index}`,
-      identifier,
-      title: `Task ${identifier}`,
-      description: null,
-      subIssues: [],
-    })),
-  );
+  const issues: TestIssue[] = identifiers.map((identifier, index) => ({
+    id: `issue-${index}`,
+    identifier,
+    title: `Task ${identifier}`,
+    description: null,
+  }));
   const jobs = new JobLoop(db, clock, { concurrency: 4, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, clock);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     clock,
     pawsRoot: root,
     home: root,
-    tracker,
-    repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
+    issues,
+    repositories: [REPOSITORY],
     scheduling: async () => ({}),
     launch() {
       return { command: "/forbidden-local-agent", args: [] };
@@ -315,58 +299,9 @@ async function capacity(mixed: boolean) {
   const controller = new AbortController();
   let loop: Promise<void> | undefined;
   try {
-    for (const [index] of identifiers.entries()) {
-      await orchestrator.onLinearEvent({
-        dedupeKey: `created:${index}`,
-        deliveryId: null,
-        source: "webhook",
-        action: "created",
-        sessionId: `session-${index}`,
-        issueId: `issue-${index}`,
-        activityId: null,
-        actorId: null,
-        body: null,
-        signal: null,
-        updatedAtMs: Date.now(),
-        payload: "{}",
-      });
-      const item = (await listWorkItems(db)).find((row) => row.sessionKey === `session-${index}`)!;
-      await recordLinearInstallation(db, {
-        organizationId: "org",
-        oauthClientId: "app",
-        appUserId: "app-user",
-        sessionId: `session-${index}`,
-        teamId: "team",
-        observedAtMs: now,
-      });
-      await bindLinearSessionTask(db, `session-${index}`, item.delegationId, {
-        actorId: "owner",
-      });
-      await db.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.workItem)
-            .set({ ownerUserId: userId })
-            .where(eq(q.t.workItem.id, item.id)),
-        ),
-      );
-      await syncItemDependencies(db, {
-        itemId: item.id,
-        workspaceId: workspace.id,
-        expectedGeneration: 0,
-        tracker,
-        lifecycle: createFakeLinearIssueLifecycle({
-          id: `issue-${index}`,
-          teamId: "team",
-          assigneeId: "owner",
-          delegateId: "app-user",
-          stateType: "started",
-          projectId: "project",
-        }),
-      });
-    }
+    for (const identifier of identifiers) await orchestrator.startIssue(identifier);
     if (mixed) {
-      const item = (await listWorkItems(db)).find((row) => row.linearIdentifier === "ENG-1")!;
+      const item = (await listWorkItems(db)).find((row) => row.key === "ENG-1")!;
       await beginImplementRun(db, item.id, now);
       return await expect(
         backend.forItem(item.id)({
@@ -404,7 +339,7 @@ async function capacity(mixed: boolean) {
       observe: parked,
     });
     const items = await listWorkItems(db);
-    const identifierOf = new Map(items.map((item) => [item.id, item.linearIdentifier]));
+    const identifierOf = new Map(items.map((item) => [item.id, item.key]));
     const itemJob = (job: Job) =>
       identifierOf.get((job.payload as { itemId: string }).itemId) ?? "";
     const executions = (await listJobs(db)).filter((job) =>
@@ -413,7 +348,7 @@ async function capacity(mixed: boolean) {
     const detail = JSON.stringify({
       started: [...started],
       jobs: executions.map((job) => `${itemJob(job)}:${job.queue}:${job.status}`),
-      items: items.map((item) => `${item.linearIdentifier}:${item.state}`),
+      items: items.map((item) => `${item.key}:${item.state}`),
     });
     expect([...started], detail).toEqual(["ENG-5"]);
     expect(

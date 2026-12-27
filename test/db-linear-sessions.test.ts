@@ -2,27 +2,21 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
-  activateLinearItemSteps,
+  advanceLinearSessionGenerationSteps,
   applyLinearTurnsSteps,
-  bindLinearSessionTaskSteps,
   delegatedLinearUserIdSteps,
-  discardLinearTurnsSteps,
   ensureLinearSessionSteps,
   getLinearSessionGenerationSteps,
   getLinearSessionSteps,
-  getLinearTurnGenerationSteps,
   linearSessionClientIdSteps,
-  linearSessionInWorkspaceSteps,
   listLinearTurnsForItemSteps,
   listPendingLinearTurnsSteps,
-  recordLinearTurnSteps,
   releaseIdleSessionItemSteps,
-  sessionActiveRunsSteps,
   workItemForSessionSteps,
   type Db,
   type Q,
 } from "../src/db";
-import { describePglite, insertWorkItemSteps, type PgliteTestDb } from "./pglite-fixtures";
+import { describePglite, insertWorkItemSteps, seed, type PgliteTestDb } from "./pglite-fixtures";
 
 function* setItem(q: Q, id: string, values: Partial<Q["t"]["workItem"]["$inferInsert"]>) {
   yield* q.exec(q.orm.update(q.t.workItem).set(values).where(eq(q.t.workItem.id, id)));
@@ -33,11 +27,10 @@ function turn(eventKey: string, createdAtMs: number) {
     eventKey,
     activityId: `activity-${eventKey}`,
     sessionId: "session",
-    actorId: null,
     body: `body ${eventKey}`,
-    payload: JSON.stringify({ eventKey }),
+    payload: { eventKey },
     createdAtMs,
-    now: 1,
+    receivedAt: 1,
   };
 }
 
@@ -91,7 +84,7 @@ describePglite((open) => {
       expect(await db.run((q) => getLinearSessionGenerationSteps(q, "missing"))).toBe(0);
     }));
 
-  test("binding a task routes its items, owner and delegator to the session", () =>
+  test("a session finds its item, and the item its delegator", () =>
     withDb(async (db) => {
       await db.transaction(function* (q) {
         yield* insertWorkItemSteps(q, "item");
@@ -107,7 +100,7 @@ describePglite((open) => {
           sessionId: "session",
           creatorId: "creator",
         });
-        yield* bindLinearSessionTaskSteps(q, "session", "delegation-item");
+        yield* setItem(q, "item", { sessionKey: "session" });
       });
       expect(await db.run((q) => workItemForSessionSteps(q, "session"))).toEqual({
         id: "item",
@@ -121,65 +114,52 @@ describePglite((open) => {
       );
     }));
 
-  test("activating an item refuses while the previous item is in flight", () =>
-    withDb(async (db) => {
-      await db.transaction(function* (q) {
-        yield* insertWorkItemSteps(q, "first");
-        yield* insertWorkItemSteps(q, "second");
-        yield* setItem(q, "second", { delegationId: "delegation-first" });
-        yield* ensureLinearSessionSteps(q, { sessionId: "session" });
-        yield* activateLinearItemSteps(q, "session", "first");
-        yield* setItem(q, "first", { state: "running" });
-      });
-      await expect(
-        db.transaction((q) => activateLinearItemSteps(q, "session", "second")),
-      ).rejects.toThrow("Previous Linear task is still active");
-      await db.run((q) => setItem(q, "first", { state: "merged" }));
-      await db.transaction((q) => activateLinearItemSteps(q, "session", "second"));
-      expect((await db.run((q) => getLinearSessionSteps(q, "session")))?.activeItemId).toBe(
-        "second",
-      );
-    }));
-
-  test("turns are recorded once, applied to an item and discarded", () =>
+  test("saved turns are applied only on their session's item, and kept in order", () =>
     withDb(async (db) => {
       await db.run((q) => insertWorkItemSteps(q, "item"));
-      const first = await db.transaction((q) => recordLinearTurnSteps(q, turn("a", 10)));
-      await db.transaction((q) => recordLinearTurnSteps(q, turn("b", 20)));
-      await db.transaction((q) => recordLinearTurnSteps(q, turn("c", 30)));
-      const again = await db.transaction((q) =>
-        recordLinearTurnSteps(q, { ...turn("a", 10), actorId: "actor" }),
+      await db.transaction((q) => ensureLinearSessionSteps(q, { sessionId: "session", now: 0 }));
+      await seed(db, (q) =>
+        q.orm.insert(q.t.linearTurn).values([turn("b", 20), turn("a", 10), turn("c", 30)]),
       );
-      expect(first).toMatchObject({
-        eventKey: "a",
-        state: "pending",
-        actorId: null,
-      });
-      expect(JSON.parse(first.payload)).toEqual({ eventKey: "a" });
-      expect(again).toMatchObject({
-        eventKey: "a",
-        actorId: "actor",
-        ordinal: first.ordinal,
-      });
-      expect(
-        (await db.run((q) => listPendingLinearTurnsSteps(q, "session"))).map((t) => t.eventKey),
-      ).toEqual(["a", "b", "c"]);
-
-      await expect(
-        db.transaction((q) => applyLinearTurnsSteps(q, "session", ["a"], "item")),
-      ).rejects.toThrow("Linear turn route is no longer active");
+      const pending = async () =>
+        (await db.run((q) => listPendingLinearTurnsSteps(q, "session"))).map((t) => t.eventKey);
+      const applied = () => db.run((q) => listLinearTurnsForItemSteps(q, "item"));
+      expect(await pending()).toEqual(["a", "b", "c"]);
+      const apply = (keys: string[]) =>
+        db.transaction((q) => applyLinearTurnsSteps(q, "session", keys, "item"));
+      await expect(apply(["a"])).rejects.toThrow("Linear turn route is no longer active");
       await db.run((q) => setItem(q, "item", { sessionKey: "session" }));
-      await db.transaction((q) => applyLinearTurnsSteps(q, "session", ["a"], "item"));
-      await db.transaction((q) => discardLinearTurnsSteps(q, "session", ["b"]));
-      expect(
-        (await db.run((q) => listLinearTurnsForItemSteps(q, "item"))).map((t) => t.eventKey),
-      ).toEqual(["a"]);
+      await apply(["b"]);
+      await apply(["a"]);
+      expect((await applied()).map((t) => t.eventKey)).toEqual(["a", "b"]);
+      expect(JSON.parse((await applied())[0]!.payload)).toEqual({ eventKey: "a" });
+      expect(await db.run((q) => listLinearTurnsForItemSteps(q, "other"))).toEqual([]);
+      expect(await pending()).toEqual(["c"]);
+    }));
+
+  test("a new generation rolls back with its transaction, and a stop cancels earlier pending turns", () =>
+    withDb(async (db) => {
+      const advance = (options: { stop?: boolean; now: number }) =>
+        db.transaction((q) => advanceLinearSessionGenerationSteps(q, "session", options));
+      const session = () => db.run((q) => getLinearSessionSteps(q, "session"));
+      expect(await advance({ now: 1 })).toBe(1);
+      await expect(
+        db.transaction(function* (q) {
+          yield* advanceLinearSessionGenerationSteps(q, "session", { now: 2 });
+          throw new Error("rollback");
+        }),
+      ).rejects.toThrow("rollback");
+      expect((await session())?.generation).toBe(1);
+      await seed(db, (q) =>
+        q.orm.insert(q.t.linearTurn).values([turn("early", 10), turn("late", 30)]),
+      );
+      expect(await advance({ stop: true, now: 20 })).toBe(2);
+      expect(await session()).toMatchObject({ generation: 2, stoppedAt: 20 });
       expect(
         (await db.run((q) => listPendingLinearTurnsSteps(q, "session"))).map((t) => t.eventKey),
-      ).toEqual(["c"]);
-      expect(
-        await db.run((q) => getLinearTurnGenerationSteps(q, "session", "x", "activity-c")),
-      ).toBeNull();
+      ).toEqual(["late"]);
+      expect(await advance({ now: 40 })).toBe(3);
+      expect((await session())?.stoppedAt).toBeNull();
     }));
 
   test("an idle session item is released only without live runs or jobs", () =>
@@ -187,7 +167,7 @@ describePglite((open) => {
       await db.transaction(function* (q) {
         yield* insertWorkItemSteps(q, "item");
         yield* ensureLinearSessionSteps(q, { sessionId: "session" });
-        yield* activateLinearItemSteps(q, "session", "item");
+        yield* q.exec(q.orm.update(q.t.linearSession).set({ activeItemId: "item" }));
         yield* q.exec(
           q.orm.insert(q.t.job).values({
             queue: JOB_KIND.start,
@@ -207,42 +187,14 @@ describePglite((open) => {
       expect(await active()).toBeNull();
     }));
 
-  test("a session reports its client, workspace and active runs", () =>
+  test("a session reports its OAuth client", () =>
     withDb(async (db) => {
-      await db.transaction(function* (q) {
-        yield* insertWorkItemSteps(q, "item");
-        yield* setItem(q, "item", {
-          sessionKey: "session",
-          state: "running",
-          currentRunId: "run",
-        });
-        yield* q.exec(
-          q.orm.insert(q.t.workspace).values({
-            id: "workspace",
-            linearOrganizationId: "org",
-            name: "Paws",
-            createdAt: 0,
-          }),
-        );
-        yield* ensureLinearSessionSteps(q, {
-          sessionId: "session",
-          organizationId: "org",
-        });
-        yield* q.exec(
-          q.orm
-            .update(q.t.linearSession)
-            .set({ oauthClientId: "client" })
-            .where(eq(q.t.linearSession.sessionId, "session")),
-        );
-      });
+      await seed(db, (q) =>
+        q.orm
+          .insert(q.t.linearSession)
+          .values({ sessionId: "session", oauthClientId: "client", createdAt: 0 }),
+      );
       expect(await db.run((q) => linearSessionClientIdSteps(q, "session"))).toBe("client");
       expect(await db.run((q) => linearSessionClientIdSteps(q, "missing"))).toBeNull();
-      expect(await db.run((q) => linearSessionInWorkspaceSteps(q, "session", "workspace"))).toBe(
-        true,
-      );
-      expect(await db.run((q) => linearSessionInWorkspaceSteps(q, "session", "other"))).toBe(false);
-      expect(await db.run((q) => sessionActiveRunsSteps(q, "session"))).toEqual([
-        { itemId: "item", runId: "run" },
-      ]);
     }));
 });

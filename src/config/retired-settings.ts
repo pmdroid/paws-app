@@ -99,7 +99,7 @@ function retireMergeSettings(sections: SettingSections): SettingSections {
 
 const RETIRED_KEYS: Record<string, readonly string[]> = {
   time_limits: ["fixes_minutes", "closeout_minutes"],
-  experimental: ["move_stored_sessions"],
+  experimental: ["move_stored_sessions", "plugin_system"],
   agents: ["allowed", "failover_context"],
   merge: ["lanes", "lane", "no_project", "comment_quiet_seconds", "comment_max_wait_seconds"],
 };

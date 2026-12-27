@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { insertSavedWork } from "../../test/saved-work-item";
+import { tempStore } from "../../test/pglite";
 import type { LinkAsk, LinkAskRounds } from "../db";
-import { linkAskChoices, linkAskHandoff, reviewRoundsDetail } from "./link-ask";
+import { linkAskHandoff, openLinkAskSteps, reviewRoundsDetail } from "./link-ask";
 
 const ROUNDS: LinkAskRounds = {
   rounds: [
@@ -42,16 +44,31 @@ test("without a class the open findings lead, up to three", () => {
   }
 });
 
-test("a recommended Split leads the options with the same labels, and the detail says why", () => {
-  const labels = (rounds: Partial<LinkAskRounds>) =>
-    linkAskChoices("rounds", "bbb", [], rounds).map(({ label }) => label);
+test("a recommended Split leads the options with the same labels, and the detail says why", async () => {
+  const { db, close } = await tempStore();
+  const { id: itemId, sessionId } = await insertSavedWork(db, { id: "ENG-7" });
+  const labels = async (rounds: Partial<LinkAskRounds>) => {
+    const { question } = await db.transaction((q) =>
+      openLinkAskSteps(q, {
+        asker: { itemId, runId: null, sessionId },
+        kind: "rounds",
+        head: "bbb",
+        link: "",
+        detail: "Review rounds",
+        answerers: [],
+        rounds: { ...ROUNDS, ...rounds },
+        now: 1,
+      }),
+    );
+    return question.options;
+  };
   const plain = ["Allow more rounds", "Rethink the approach", "Split the issue", "Stop"];
-  expect(labels({ split: 3 })).toEqual(plain);
-  expect(labels({ split: 3, recommendSplit: "The last round found new P1s." })).toEqual([
+  expect(await labels({ split: 3 })).toEqual(plain);
+  expect(await labels({ split: 3, recommendSplit: "The last round found new P1s." })).toEqual([
     "Split the issue",
     ...plain.filter((label) => label !== "Split the issue"),
   ]);
-  expect(labels({ recommendSplit: "The last round found new P1s." })).toEqual(
+  expect(await labels({ recommendSplit: "The last round found new P1s." })).toEqual(
     plain.filter((label) => label !== "Split the issue"),
   );
   const reason = "The last round's diff is 840 lines.";
@@ -59,4 +76,5 @@ test("a recommended Split leads the options with the same labels, and the detail
     `split the issue, or stop.\n\nRecommended: split. ${reason}`,
   );
   expect(reviewRoundsDetail({ ...ROUNDS, recommendSplit: reason })).toEndWith("or stop.");
+  await close();
 });

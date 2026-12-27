@@ -1,3 +1,10 @@
+import {
+  askedQuestions,
+  attachTestWork,
+  type TestIssue,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+} from "./start-work";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,16 +25,12 @@ import {
   getWorkItem,
   listCloseoutProgress,
   listWorkItems,
-  putWorkspaceUser,
   recordAgentCloseout,
-  syncWorkspaceMember,
   type AgentCloseoutProgress,
   type Db,
 } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, type AgentLaunch } from "../src/loop";
-import { findOpenQuestion } from "../src/questions";
+import { type AgentLaunch } from "../src/loop";
 import { CLOSEOUT_LIVE_OUTPUT_MAX_BYTES } from "../src/runner-protocol";
 import { cloneRunnerPg, githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -58,15 +61,14 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-7",
       title: "Settings screen",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const checksRuns: Array<boolean | undefined> = [];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
   const runner = cloneRunnerPg(
@@ -110,15 +112,15 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
     return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
   };
   const github = createFakeGitHub();
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     clock,
     pawsRoot,
     home,
-    tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
@@ -138,8 +140,7 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
     }
   };
   try {
-    await orchestrator.onLinearEvent(created());
-    await seedRows(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
+    await orchestrator.startIssue();
     const turn = jobs.tick();
     await attachRunnerLease(db);
     await turn;
@@ -149,17 +150,18 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
     expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
     expect(checksRuns).toEqual([true]);
     expect(existsSync(checkMark)).toBe(false);
-    const question = (await findOpenQuestion(db, "ses_1"))!;
+    const question = (await openQuestion(db))!;
     expect((await getLinkAsk(db, question.id))?.kind).toBe("rule");
-    expect(tracker.questions.at(-1)?.body).toContain("Rule api-contract broke");
+    expect((await askedQuestions(db)).at(-1)?.body).toContain("Rule api-contract broke");
 
     expect(
       await orchestrator.decideLinkAsk({
         questionId: question.id,
         decision: "approve",
         note: "The field moved to a new route.",
-        answeredBy: "delegator-1",
-        actor: { workspaceId: "ws-1", userId: "user-1", name: "Owner" },
+        answeredBy: TEST_STARTER,
+        actor: { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" },
+        workspaceAdmin: true,
       }),
     ).toBe("answered");
     while ((await jobs.tick([JOB_KIND.reverify])) !== null);
@@ -188,15 +190,14 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
   const clock: Clock = { now: () => Date.now() + elapsed, mono: () => performance.now() };
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-8",
       title: "Settings screen",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   let ready!: () => void;
   const idle = new Promise<void>((resolve) => {
     ready = resolve;
@@ -290,7 +291,7 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
               elapsed += 20 * 60_000;
               await orchestrator.recoverStalledCloseout();
               expect(ended).toBe(1);
-              expect(await findOpenQuestion(db, "ses_1")).toBeNull();
+              expect(await openQuestion(db)).toBeNull();
             }
             if (event.type === "finished") {
               const before = (await listCloseoutProgress(db)).at(-1);
@@ -339,15 +340,15 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
     return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
   };
   const github = createFakeGitHub();
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     clock,
     pawsRoot,
     home,
-    tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
@@ -370,7 +371,7 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
       elapsed += 14 * 60_000;
       await orchestrator.recoverStalledCloseout();
       expect(checksCommands).toBe(0);
-      expect(await findOpenQuestion(db, "ses_1")).toBeNull();
+      expect(await openQuestion(db)).toBeNull();
       elapsed -= 14 * 60_000;
     },
   });
@@ -382,7 +383,7 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
     }
   };
   try {
-    await orchestrator.onLinearEvent(created());
+    await orchestrator.startIssue();
     const turn = jobs.tick();
     await attachRunnerLease(db);
     await idle;
@@ -390,7 +391,7 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
     await orchestrator.recoverStalledCloseout();
     await turn;
     expect(ended).toBe(1);
-    expect(await findOpenQuestion(db, "ses_1")).toBeNull();
+    expect(await openQuestion(db)).toBeNull();
     await jobs.tick([JOB_KIND.reverify]);
     await flush();
     expect(checksCommands).toBe(2);
@@ -513,15 +514,14 @@ async function runnerChecks(
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-7",
       title: "Settings screen",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const checksCommands: Array<readonly string[]> = [];
   const checksRan: string[][] = [];
   const repository = { owner: "pmdroid", repo: "paws-demo" };
@@ -569,15 +569,15 @@ async function runnerChecks(
   };
   const runner = wrap(inner, db, pawsRoot);
   const github = createFakeGitHub();
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     clock,
     pawsRoot,
     home,
-    tracker,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
@@ -590,7 +590,7 @@ async function runnerChecks(
     remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
   });
   try {
-    await orchestrator.onLinearEvent(created());
+    await orchestrator.startIssue();
     const turn = jobs.tick();
     await attachRunnerLease(db);
     await turn;
@@ -688,38 +688,23 @@ async function originWithPolicy(root: string, checkMark: string): Promise<string
   return bare;
 }
 
+async function openQuestion(db: Db) {
+  return (await askedQuestions(db)).find((question) => question.status === "open") ?? null;
+}
+
 async function attachRunnerLease(db: Db): Promise<void> {
   for (let attempt = 0; attempt < 2000; attempt += 1) {
     const item = (await listWorkItems(db))[0];
     const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
     if (run?.status === "active") {
       const now = Date.now();
-      const userId = await putWorkspaceUser(db, {
-        id: "user-1",
-        linearUserId: "user-linear",
-        name: "Owner",
-        email: "owner@example.invalid",
-      });
-      await seedRows(db, (q) =>
-        q.orm
-          .insert(q.t.workspace)
-          .values({ id: "ws-1", linearOrganizationId: "org-1", name: "Workspace", createdAt: now }),
-      );
-      await syncWorkspaceMember(db, {
-        workspaceId: "ws-1",
-        userId,
-        role: "admin",
-        active: true,
-        teamIds: [],
-        now,
-      });
       await seedRows(
         db,
         (q) =>
           q.orm.insert(q.t.runner).values({
             id: "runner-1",
-            workspaceId: "ws-1",
-            ownerUserId: userId,
+            workspaceId: TEST_WORKSPACE,
+            ownerUserId: TEST_STARTER,
             name: "Runner",
             status: "active",
             createdAt: now,
@@ -730,7 +715,7 @@ async function attachRunnerLease(db: Db): Promise<void> {
           q.orm.insert(q.t.runnerWork).values({
             runId: run.id,
             runnerId: "runner-1",
-            workspaceId: "ws-1",
+            workspaceId: TEST_WORKSPACE,
             generation: 1,
             runnerFence: 0,
             commandId: `cmd-${run.id}`,
@@ -742,21 +727,4 @@ async function attachRunnerLease(db: Db): Promise<void> {
     await Bun.sleep(10);
   }
   throw new Error("implement run did not become active");
-}
-
-function created(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }

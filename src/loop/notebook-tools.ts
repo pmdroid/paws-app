@@ -18,7 +18,7 @@ import {
   renderNotebook,
   type NotebookMarkCounts,
 } from "../notebook";
-import { delegatorSteps, type HostTools } from "./linear-tools";
+import { workStarterSteps, type HostTools } from "./host-tools";
 
 export { NOTEBOOK_PARAMETER_DESCRIPTIONS, NOTEBOOK_TOOL_DESCRIPTION } from "../notebook";
 
@@ -70,7 +70,7 @@ export const NOTEBOOK_BRIEF_NOTE =
 
 export async function notebookBrief(input: NotebookToolsInput): Promise<string> {
   const { store, item } = input;
-  const member = await store.run((q) => delegatorSteps(q, item));
+  const member = await store.run((q) => workStarterSteps(q, item));
   if (!member) return "";
   const name = repositoryIdOf(input.repository);
   const read = async (kind: "repository" | "project", id: string) => {
@@ -104,9 +104,9 @@ export async function notebookBrief(input: NotebookToolsInput): Promise<string> 
 export async function notebookToolsFor(input: NotebookToolsInput): Promise<HostTools | undefined> {
   const { store, item } = input;
   const now = input.now ?? Date.now;
-  const delegator = () => store.run((q) => delegatorSteps(q, item));
+  const starter = () => store.run((q) => workStarterSteps(q, item));
   const mode = await store.run((q) => getTaskModeSteps(q, item.id));
-  if ((mode !== null && mode !== "code") || !(await delegator())) return undefined;
+  if ((mode !== null && mode !== "code") || !(await starter())) return undefined;
   const repository = repositoryIdOf(input.repository).toLowerCase();
   return notebookHostTool({
     db: store,
@@ -115,8 +115,8 @@ export async function notebookToolsFor(input: NotebookToolsInput): Promise<HostT
       { kind: "project", id: item.projectId ?? null, absent: NO_PROJECT_NOTEBOOK },
     ],
     actor: async () => {
-      const member = await delegator();
-      if (!member) throw new Error("The person who delegated this issue is no longer a member.");
+      const member = await starter();
+      if (!member) throw new Error("The person who started this work is no longer a member.");
       return { workspaceId: member.workspaceId, actorId: member.userId, itemId: item.id };
     },
     now,

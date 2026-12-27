@@ -13,7 +13,7 @@ export default {
   agent: mainMoved.agent,
   async run(proof) {
     proof.github.ci.failed = true;
-    await proof.delegate();
+    await proof.start();
     const waiting = await proof.waitFor(
       "the lane reads failed and running CI",
       async () =>

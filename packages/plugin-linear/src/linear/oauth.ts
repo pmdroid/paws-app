@@ -96,6 +96,9 @@ export async function refreshLinearToken(input: {
   return requestToken(body, input.fetch ?? fetch, input.now ?? Date.now());
 }
 
+/* Invariant: Shorter than the install's refresh lock, so a stalled refresh ends before another reader may spend the same token. */
+const TOKEN_TIMEOUT_MS = 15_000;
+
 async function requestToken(
   body: URLSearchParams,
   fetchImpl: FetchLike,
@@ -105,6 +108,7 @@ async function requestToken(
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
+    signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new LinearHttpError(

@@ -2,21 +2,15 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { probeRunnerOrchestration } from "./runner-orchestration";
+import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../../src/core";
-import {
-  JobLoop,
-  OutboxDispatcher,
-  bindLinearSessionTask,
-  enqueueJob,
-  getWorkItem,
-  listJobs,
-  recordLinearInstallation,
-} from "../../src/db";
+import { JobLoop, OutboxDispatcher, enqueueJob, getWorkItem, listJobs } from "../../src/db";
 import { Orchestrator } from "../../src/loop";
 import { createAdmission } from "../../src/scheduler";
 import { seed } from "../pglite-fixtures";
 import { tempStore } from "../pglite";
 import { forGitHub } from "../github-repository";
+import { startTestWork, testIssue } from "../start-work";
 
 export async function probeMergeDependencyYield(
   root: string,
@@ -24,43 +18,24 @@ export async function probeMergeDependencyYield(
 ) {
   await probeRunnerOrchestration(root, observe, true);
   for (const guard of [undefined, () => false]) {
-    const label = guard ? "rejected" : "missing";
+    const label = guard ? "rejected" : "waiting";
     const directory = join(root, label);
     mkdirSync(directory, { recursive: true });
     const { db, close } = await tempStore();
     const clock = new FakeClock(1000);
-    await seed(
+    const repository = {
+      owner: "owner",
+      repo: "repo",
+      remoteUrl: "https://example.invalid/repo.git",
+    };
+    const { id: itemId } = await startTestWork(
       db,
-      (q) =>
-        q.orm.insert(q.t.workspace).values({
-          id: "workspace",
-          linearOrganizationId: "org",
-          name: "Workspace",
-          createdAt: 1000,
-        }),
-      (q) =>
-        q.orm.insert(q.t.workItem).values({
-          id: "item",
-          delegationId: "epic",
-          linearIssueId: "issue",
-          linearIdentifier: "WS-2",
-          title: "Guarded",
-          state: "merge_queue",
-          branchName: "paws/ws-2",
-          position: 0,
-          createdAt: 1000,
-          sessionKey: "session",
-        }),
+      testIssue("WS-2", { title: "Guarded", ...(guard ? {} : { blockedBy: ["outside"] }) }),
+      [repository],
     );
-    await recordLinearInstallation(db, {
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      sessionId: "session",
-      teamId: "team",
-      observedAtMs: 1000,
-    });
-    await bindLinearSessionTask(db, "session", "epic");
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ state: "merge_queue" }).where(eq(q.t.workItem.id, itemId)),
+    );
     const jobs = new JobLoop(db, clock);
     let gitHubCalls = 0;
     const orchestrator = new Orchestrator({
@@ -70,9 +45,7 @@ export async function probeMergeDependencyYield(
       clock,
       pawsRoot: directory,
       ...(guard ? { admission: createAdmission({ db: db, authority: guard }) } : {}),
-      repositories: [
-        { owner: "owner", repo: "repo", remoteUrl: "https://example.invalid/repo.git" },
-      ],
+      repositories: [repository],
       githubForRepository: forGitHub(() => ({
         appId: "",
         installationId: "",
@@ -88,7 +61,7 @@ export async function probeMergeDependencyYield(
     try {
       await enqueueJob(db, {
         queue: JOB_KIND.merge,
-        payload: { itemId: "item" },
+        payload: { itemId },
         now: clock.now(),
       });
       await jobs.tick();
@@ -97,11 +70,11 @@ export async function probeMergeDependencyYield(
           .filter((job) => job.status === "pending")
           .map(({ queue, status }) => ({ queue, status }))[0] ?? null;
       observe(
-        `workspace publication fails closed with a ${label} canonical dependency guard`,
-        (await getWorkItem(db, "item"))?.state === "merge_queue" &&
+        `workspace publication fails closed while its dependency guard is ${label}`,
+        (await getWorkItem(db, itemId))?.state === "merge_queue" &&
           gitHubCalls === 0 &&
           successor !== null,
-        { state: (await getWorkItem(db, "item"))?.state, gitHubCalls, successor },
+        { state: (await getWorkItem(db, itemId))?.state, gitHubCalls, successor },
       );
     } finally {
       await orchestrator.shutdown();

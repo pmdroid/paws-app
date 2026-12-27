@@ -20,7 +20,6 @@ import {
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
 import type { SessionUpdate } from "../src/core";
 import { Orchestrator } from "../src/loop";
 import { createLiveStatusProvider } from "../src/dashboard";
@@ -230,7 +229,6 @@ test("a runner-queued item names its place in the title and plan, and a restart 
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: tempHome(),
-    tracker: createFakeTracker(),
     scheduling: async () => ({}),
   });
   try {
@@ -255,14 +253,6 @@ test("a runner-queued item names its place in the title and plan, and a restart 
       content: "Wait for a runner",
       status: "inProgress",
     });
-
-    clock.advance(25 * 60_000);
-    await orchestrator.reconcileExecution();
-    expect(
-      (await listOutbox(db, "session"))
-        .map((row) => row.payload as { body?: string; ephemeral?: boolean })
-        .filter((payload) => payload.ephemeral),
-    ).toEqual([expect.objectContaining({ body: "Still 2nd in line for a runner." })]);
 
     const version = (await getWorkItem(db, "waiting"))!.version;
     await seed(db, (q) =>
@@ -314,7 +304,6 @@ test("paused and recovering items get a waiting title and no ephemeral", async (
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: tempHome(),
-    tracker: createFakeTracker(),
     scheduling: async () => ({}),
   });
   try {

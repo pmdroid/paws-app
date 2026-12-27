@@ -33,7 +33,7 @@ export default {
         return Promise.resolve({ status: 200, body: { check_suites: [] } });
       return fake(request);
     };
-    await proof.delegate();
+    await proof.start();
     const opened = await proof.waitFor(
       "Paws opens the pull request",
       () => proof.github.opened.length === 1,

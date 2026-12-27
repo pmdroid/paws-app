@@ -21,7 +21,7 @@ export default {
   async run(proof) {
     const configPath = process.env.PAWS_HOME!;
     useMemorySettings(configPath, `${readConfigText(configPath)}\n[merge]\nmain_moved = "green"\n`);
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "Closeout accepts and the item waits in the merge queue on CI",
       async () =>

@@ -1,7 +1,6 @@
 import { askSteps, restartSteps } from "./operations";
 import { JOB_KIND } from "../core";
 import {
-  outboxKeyExistsSteps,
   setQuestionHandoffVersionSteps,
   applyLinearTurnsSteps,
   applyWorkItemEventSteps,
@@ -12,7 +11,6 @@ import {
   delegatedLinearUserIdSteps,
   emitJobReady,
   enqueueJobOnceSteps,
-  enqueueOutboxOnceSteps,
   failWorkItemSteps,
   getLinkAskSteps,
   getWorkItemSteps,
@@ -48,18 +46,12 @@ import {
   getQuestionSteps,
   getVisualReviewSteps,
   LINK_ASK_ANCHORS,
-  LINK_ASK_REMINDER_MS,
-  LINK_ASK_REPLY,
   linkAskDecidedNote,
   linkAskHandoff,
-  linkAskReminderBody,
   openLinkAskSteps,
-  pawsOnlySession,
-  removeLinkAskUrlSteps,
   shortCommit,
   type StoredQuestion,
 } from "../questions";
-import { BYPASS_REPLY } from "./closeout-recovery";
 import type { VisualReviewBinding } from "../evidence";
 import { worktreeBranch } from "./sources";
 import {
@@ -67,24 +59,17 @@ import {
   mayDecideMcpRiskSteps,
   postRiskActivitySteps,
   riskDecidedNote,
-  riskReplyHandoff,
-  RISK_REPLY_NOTE,
   stopForRiskSteps,
 } from "./risk-approval";
 import {
   decideVisualReviewSteps,
   postNoteSteps,
-  VISUAL_REVIEW_REPLY_NOTE,
   visualReviewBindingValidSteps,
 } from "./visual-review";
 import { dashboardIssuePath } from "../dashboard-links";
-import { questionSession } from "./item-reads";
 
 export const LINK_ASK_NEEDS_PUBLIC_URL =
   "Asking with a link needs a dashboard link a person can open. Set PAWS_PUBLIC_URL.";
-
-export const REVIEW_ROUNDS_REPLY_NOTE =
-  "Sent your reply to the agent: it rethinks the approach with the open findings and a new round budget.";
 
 const ENDED = new Set(["cancelled", "merged", "failed", "completed"]);
 
@@ -123,7 +108,6 @@ export function* askWithLinkSteps(
   if (!linkAskAvailable(input.publicUrl) && input.kind !== "spend" && !input.linkOptional)
     throw new Error(LINK_ASK_NEEDS_PUBLIC_URL);
   const { item } = input;
-  if (questionSession(item) === null) throw new Error("Question owner is stale");
   const answerers = [
     yield* delegatedLinearUserIdSteps(q, item.id),
     yield* schedulingProjectLeadSteps(q, item.id),
@@ -162,42 +146,7 @@ export function* askWithLinkSteps(
       : {}),
     now: input.now,
   });
-  yield* enqueueJobOnceSteps(q, {
-    queue: JOB_KIND.linkAskReminder,
-    jobKey: `link-ask-reminder:${opened.question.id}`,
-    payload: { questionId: opened.question.id },
-    runAt: input.now + LINK_ASK_REMINDER_MS,
-    now: input.now,
-  });
   return opened;
-}
-
-export async function remindLinkAsk(store: Db, questionId: string, now: number): Promise<boolean> {
-  return await store.transaction(function* (q) {
-    const question = yield* getQuestionSteps(q, questionId);
-    const linkAsk = yield* getLinkAskSteps(q, questionId);
-    if (question?.status !== "open" || linkAsk === null || linkAsk.closedAt !== null) return false;
-    const item = yield* getWorkItemSteps(q, question.itemId);
-    if (item === null || item.cancelRequested || ENDED.has(item.state)) return false;
-    if (pawsOnlySession(item)) return false;
-    if (yield* outboxKeyExistsSteps(q, `link-ask-reminder:${questionId}`)) return false;
-    yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: question.sessionId,
-      delivery: "ordered",
-      idempotencyKey: `link-ask-reminder:${questionId}`,
-      payload: {
-        id: crypto.randomUUID(),
-        sessionId: question.sessionId,
-        questionId,
-        body: linkAskReminderBody(linkAsk),
-        options: question.options,
-      },
-      now,
-    });
-    return true;
-  });
 }
 
 export type LinkAskEffectResult = { applied: boolean; jobReady: boolean };
@@ -211,13 +160,7 @@ export type LinkAskEffects = Partial<
 
 export type LinkAskBypass = { checkId: string; reason: string };
 
-export const BYPASS_REPLY_NOTE =
-  "A reply in Linear cannot bypass a Closeout check. I sent it to the agent as guidance. Bypass a check with a reason on the item page in Paws:";
-
-export const RULE_REPLY_NOTE =
-  "A reply in Linear cannot approve a rule break. I sent the finding back to the agent with your reply. Approve a break with a reason on the item page in Paws:";
-
-export function linkAskAnswerAllowed(linkAsk: LinkAsk, answeredBy: string): boolean {
+function linkAskAnswerAllowed(linkAsk: LinkAsk, answeredBy: string): boolean {
   return canAnswer({ kind: "link", allowedIds: linkAsk.answerers }, { id: answeredBy });
 }
 
@@ -254,8 +197,7 @@ export async function decideLinkAsk(
       linkAsk.kind === "risk" && input.eventKey === undefined
         ? yield* mcpWorkOriginSteps(q, item.id)
         : null;
-    const boundNativeReview =
-      input.binding !== undefined && pawsOnlySession(item) && item.issue === null;
+    const boundNativeReview = input.binding !== undefined && item.issue === null;
     const allowed = origin
       ? yield* mayDecideMcpRiskSteps(q, origin, input.actor)
       : boundNativeReview
@@ -265,7 +207,7 @@ export async function decideLinkAsk(
             userId: input.actor.userId,
           })
         : linkAskAnswerAllowed(linkAsk, input.answeredBy) ||
-          (input.workspaceAdmin === true && pawsOnlySession(item)) ||
+          input.workspaceAdmin === true ||
           (item.issue === null &&
             input.eventKey === undefined &&
             (yield* sourcelessItemDeciderSteps(q, {
@@ -348,7 +290,6 @@ export async function decideLinkAsk(
       subject: [item.key, shortCommit(linkAsk.headCommit), ...(note ? [note] : [])].join(" · "),
       now,
     });
-    yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
     /* Why: A risk ask comes after the pull request response, so it posts through the risk gate's
      * keys.
      */
@@ -495,7 +436,6 @@ function* stopRiskAskSteps(
     ),
     now,
   });
-  yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
   if (
     !(yield* stopForRiskSteps(
       q,
@@ -562,112 +502,6 @@ export function* reverifyBypassedSteps(
   return { applied: true, jobReady: inserted };
 }
 
-export async function guideLinkAsk(
-  store: Db,
-  input: { questionId: string; eventKey: string; body: string; answeredBy: string; now: number },
-): Promise<boolean> {
-  const notifications = { ready: false };
-  const guided = await store.transaction(function* (q) {
-    const { now } = input;
-    const linkAsk = yield* getLinkAskSteps(q, input.questionId);
-    const question = yield* getQuestionSteps(q, input.questionId);
-    if (linkAsk === null || linkAsk.closedAt !== null || question?.status !== "open") return false;
-    const item = yield* getWorkItemSteps(q, linkAsk.itemId);
-    if (item === null || item.cancelRequested || ENDED.has(item.state)) return false;
-    const rethink = linkAsk.kind === "rounds";
-    const split = rethink && !!linkAsk.rounds?.split && /^\s*split[.!]?\s*$/i.test(input.body);
-    const answered = yield* answerQuestionSteps(q, question.id, {
-      answer: `${split ? "split" : rethink ? "rethink" : "guidance"}: ${input.body}`,
-      answeredBy: input.answeredBy,
-      eventKey: input.eventKey,
-      now,
-    });
-    if (answered === null) return false;
-    if (rethink)
-      yield* recordLinkAskDecisionSteps(q, linkAsk.questionId, {
-        decision: split ? "split" : "rethink",
-        note: input.body,
-        decidedBy: input.answeredBy,
-        now,
-      });
-    else
-      yield* closeLinkAskSteps(q, linkAsk.questionId, {
-        reason: "guidance",
-        note: input.body,
-        by: input.answeredBy,
-        now,
-      });
-    yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
-    if (item.sessionId === question.sessionId)
-      yield* applyLinearTurnsSteps(q, question.sessionId, [input.eventKey], item.id);
-    if (linkAsk.kind === "risk") {
-      yield* postRiskActivitySteps(q, {
-        sessionId: question.sessionId,
-        item,
-        kind: "thought",
-        body: RISK_REPLY_NOTE,
-        key: `reply:${linkAsk.questionId}`,
-        now,
-      });
-      yield* handBackSteps(
-        q,
-        (yield* getWorkItemSteps(q, item.id))!,
-        question,
-        riskReplyHandoff(linkAsk, input.body),
-        now,
-        notifications,
-        "review",
-      );
-      return true;
-    }
-    const changes =
-      linkAsk.kind === "screenshots" &&
-      (yield* decideVisualReviewSteps(
-        q,
-        {
-          linkAsk,
-          decision: "changes",
-          feedback: input.body,
-          answeredBy: input.answeredBy,
-          now,
-        },
-        notifications,
-      ));
-    yield* postNoteSteps(
-      q,
-      question.sessionId,
-      item,
-      rethink
-        ? REVIEW_ROUNDS_REPLY_NOTE
-        : changes
-          ? VISUAL_REVIEW_REPLY_NOTE
-          : linkAsk.kind === "bypass" && BYPASS_REPLY.test(input.body)
-            ? `${BYPASS_REPLY_NOTE} ${linkAsk.link}`
-            : linkAsk.kind === "rule"
-              ? `${RULE_REPLY_NOTE} ${linkAsk.link}`
-              : LINK_ASK_REPLY,
-      `link-ask-guidance:${linkAsk.questionId}`,
-      now,
-    );
-    if (changes) return true;
-    yield* handBackSteps(
-      q,
-      (yield* getWorkItemSteps(q, item.id))!,
-      question,
-      linkAskHandoff(linkAsk, {
-        decision: split ? "split" : "guidance",
-        note: split ? null : input.body,
-        ...(yield* ruleFindingsSteps(q, linkAsk)),
-      }),
-      now,
-      notifications,
-    );
-    return true;
-  });
-  if (notifications.ready) emitJobReady(store);
-  return guided;
-}
-
 export async function closeLinkAsksOnHead(
   store: Db,
   itemId: string,
@@ -685,7 +519,6 @@ export async function closeLinkAsksOnHead(
       const question = yield* getQuestionSteps(q, linkAsk.questionId);
       if (question?.status === "open" || question?.status === "queued")
         yield* cancelQuestionSteps(q, linkAsk.questionId, now);
-      yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
       if (item !== null && question !== null && question.status === "open")
         yield* postNoteSteps(
           q,
@@ -750,7 +583,6 @@ export async function keepGoingUnderLimit(
       ...{ userId: null, action: "decision.spend.continue", now },
       subject: [label, shortCommit(linkAsk.headCommit), LIMIT_RAISED_NOTE].join(" · "),
     });
-    yield* removeLinkAskUrlSteps(q, questionId, now);
     const key = `link-ask-decided:${questionId}`;
     yield* postNoteSteps(q, question.sessionId, item, LIMIT_RAISED_NOTE, key, now);
     const current = (yield* getWorkItemSteps(q, item.id))!;

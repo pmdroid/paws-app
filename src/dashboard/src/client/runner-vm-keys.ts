@@ -224,7 +224,7 @@ export function createRunnerVmKeys() {
         : "";
     const rowHint =
       definition?.installed === false
-        ? "Reinstall the plugin to manage VMs. Removing the key keeps remote VMs intact."
+        ? `Reinstall the plugin to manage VMs.${connected(id) ? " Removing the key keeps remote VMs intact." : ""}`
         : !definition
           ? "The key that joins runner VMs to your tailnet. Required before a new cloud runner can enroll."
           : `Cloud runner VMs on ${title(id)}.${credential(id) && !summary ? " Default is on once a key is saved." : ""}`;

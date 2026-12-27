@@ -18,15 +18,15 @@ import {
   lines,
 } from "./loop-e2e-support";
 
-test("a work run shows the latest tool call as one live line per window and skips a repeat", async () => {
+test("a work run posts nothing private from its tool calls and asks the agent to post its own updates", async () => {
   const result = await runCiFix({
     failRounds: 0,
     liveLineMs: LIVE_LINE_MS,
     implement: (_run, worktree) => [
       ...Array.from({ length: 9 }, (_, index) => toolCall("read", `src/a/file${index}.ts`)),
-      toolCall("read", "src/linear/webhook.ts", LIVE_LINE_MS * 2),
-      toolCall("edit", "src/linear/webhook.ts", LIVE_LINE_MS * 2),
-      toolCall("edit", "src/linear/webhook.ts", LIVE_LINE_MS * 2),
+      toolCall("read", "src/tracker/webhook.ts", LIVE_LINE_MS * 2),
+      toolCall("edit", "src/tracker/webhook.ts", LIVE_LINE_MS * 2),
+      toolCall("edit", "src/tracker/webhook.ts", LIVE_LINE_MS * 2),
       writeOk(worktree, "ok\n"),
       { type: "end" },
     ],
@@ -35,37 +35,7 @@ test("a work run shows the latest tool call as one live line per window and skip
   expect(result.prompts[0]).toContain(
     "Call post_update when a step of your plan completes or changes, when you find something that matters (a cause, a constraint, a failing or passing check), and when you are blocked.",
   );
-  expect(result.live, result.detail).toEqual([
-    { action: "Reading", parameter: "linear/webhook.ts" },
-    { action: "Editing", parameter: "linear/webhook.ts" },
-  ]);
   expect(JSON.stringify(result.activities)).not.toContain("private");
-}, 120_000);
-
-test("tool calls after the pull request response post no live line", async () => {
-  const result = await runCiFix({
-    failRounds: 1,
-    liveLineMs: LIVE_LINE_MS,
-    implement: (run, worktree) => [
-      toolCall(run === 1 ? "read" : "edit", `src/round${run}.ts`, LIVE_LINE_MS * 2),
-      toolCall("execute", `src/round${run}.ts`, LIVE_LINE_MS * 2),
-      writeOk(worktree, `ok-${run}\n`),
-      { type: "end" },
-    ],
-  });
-  expect(result.state, result.detail).toBe("merged");
-  expect(result.implementRuns, result.detail).toBe(2);
-  expect(result.live, result.detail).toEqual([
-    { action: "Reading", parameter: "src/round1.ts" },
-    { action: "Running", parameter: "a command" },
-  ]);
-  const opened = result.activities.findIndex(
-    (activity) => activity.kind === "response" && activity.body.includes("Opened"),
-  );
-  expect(
-    result.activities.slice(opened + 1).filter((activity) => activity.kind === "action"),
-    result.detail,
-  ).toEqual([]);
 }, 120_000);
 
 test("a CI restart hands the below-failOn finding as a suggestion, and list_checks lists it apart from pending", async () => {

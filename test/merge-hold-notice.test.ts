@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import {
-  enqueueOutbox,
   getWorkItem,
-  listOutbox,
   recordRebaseReturn,
+  recordSessionActivitySteps,
   restart,
   type Db,
 } from "../src/db";
 import { joinFakeWorkspacePg, workspaceDispatchPg } from "./fake-workspace";
 import { saveChangedPaths } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { postedTexts } from "./start-work";
 
 const NOW = 30 * 24 * 60 * 60 * 1000;
 const ONCE = { conflicts: 1, days: 7 };
@@ -67,14 +67,17 @@ async function hot(db: Db, files: string[]): Promise<void> {
 }
 
 async function respond(db: Db, id: string): Promise<void> {
-  await enqueueOutbox(db, {
-    target: "linear",
-    op: "activity",
-    orderingKey: `session-${id}`,
-    delivery: "ordered",
-    idempotencyKey: `pull-request-ready:${id}:0`,
-    payload: { sessionId: `session-${id}`, kind: "response", body: "Opened #7." },
-  });
+  const { sessionId } = (await getWorkItem(db, id))!;
+  await db.run((q) =>
+    recordSessionActivitySteps(q, {
+      sessionId,
+      itemId: id,
+      kind: "response",
+      body: "Opened #7.",
+      sourceKey: `post:pull-request-ready:${id}:0`,
+      now: 1,
+    }),
+  );
 }
 
 async function sendBack(db: Db, id: string, reason: "conflict" | "ci"): Promise<void> {
@@ -87,14 +90,9 @@ async function sendBack(db: Db, id: string, reason: "conflict" | "ci"): Promise<
 }
 
 async function holds(db: Db, id: string) {
-  return (await listOutbox(db, `session-${id}`))
-    .filter((row) => row.idempotencyKey.startsWith("merge-hold:"))
-    .map((row) => ({
-      key: row.idempotencyKey,
-      delivery: row.delivery,
-      kind: (row.payload as { kind: string }).kind,
-      body: (row.payload as { body: string }).body,
-    }));
+  return (await postedTexts(db, "response"))
+    .filter((post) => post.itemId === id && post.body !== "Opened #7.")
+    .map((post) => post.body);
 }
 
 async function held(
@@ -119,12 +117,7 @@ test("an item sent back to rebase and held behind another posts one line naming 
       await workspaceDispatchPg(db, { now: NOW + offset, conflictProne: ONCE });
 
     expect(await holds(db, "ACME-2")).toEqual([
-      {
-        key: "merge-hold:0:ACME-1:ACME-2",
-        delivery: "ordered",
-        kind: "response",
-        body: "Waiting for ACME-1 to merge first (both change toolkit.py, pyproject.toml), then rebasing.",
-      },
+      "Waiting for ACME-1 to merge first (both change toolkit.py, pyproject.toml), then rebasing.",
     ]);
   } finally {
     await close();

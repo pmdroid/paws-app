@@ -2,10 +2,17 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { candidateRef, mirrorPath, type RunAgentOptions, type RunAgentResult } from "../src/acp";
-import { openPawsStore, type Db } from "../src/db";
+import { isNotNull } from "drizzle-orm";
+import { copyLinearStateToPluginSteps, openPawsStore, type Db } from "../src/db";
 import { pawsPaths } from "../src/config";
 import { copyMigratedPglite } from "./pglite";
-import { writeStoredToken, type StoredLinearToken } from "../src/linear";
+import {
+  currentLinearSignInSteps,
+  linearSignInSecrets,
+  saveLinearSignInSteps,
+  type StoredLinearToken,
+} from "../src/linear";
+import { createLinearSignInAuth } from "../src/source-wiring";
 
 export function tempHome(): string {
   return mkdtempSync(join(tmpdir(), "paws-"));
@@ -127,5 +134,57 @@ export async function withHomeStore<T>(home: string, work: (store: Db) => Promis
 }
 
 export async function storeHomeLinearToken(home: string, token: StoredLinearToken): Promise<void> {
-  await withHomeStore(home, (store) => writeStoredToken(store, join(home, "secrets"), token));
+  await withHomeStore(home, (store) => saveLinearSignIn(store, join(home, "secrets"), token));
+}
+
+/* Why: A Linear sign-in in the Linear install of the first Linear workspace, which is made when there is none. */
+export async function saveLinearSignIn(
+  db: Db,
+  secretsDir: string,
+  token: StoredLinearToken,
+): Promise<void> {
+  await db.transaction(function* (q) {
+    const { workspace } = q.t;
+    const found = yield* q.one(
+      q.orm.select().from(workspace).where(isNotNull(workspace.linearOrganizationId)).limit(1),
+    );
+    const id = found?.id ?? "ws";
+    const organizationId = found?.linearOrganizationId ?? "org";
+    if (!found)
+      yield* q.exec(
+        q.orm
+          .insert(workspace)
+          .values({ id, linearOrganizationId: organizationId, name: "Org", createdAt: 1 }),
+      );
+    const installId = yield* copyLinearStateToPluginSteps(q, id, 1);
+    yield* saveLinearSignInSteps(q, {
+      installId: installId!,
+      token,
+      installation: { organizationId, organizationName: "Org", appUserId: "app" },
+      secrets: linearSignInSecrets(secretsDir),
+      now: 1,
+    });
+  });
+}
+
+export async function readLinearSignIn(db: Db, secretsDir: string) {
+  const saved = await db.run((q) => currentLinearSignInSteps(q, secretsDir));
+  if (saved === null) return null;
+  const { clientId: _, ...token } = saved as StoredLinearToken & { clientId?: unknown };
+  return token;
+}
+
+/* Why: The Linear token core calls Linear with, from the sign-in saved in the Linear install. */
+export function linearSignInAuth(
+  db: Db,
+  secretsDir: string,
+  options: Partial<Parameters<typeof createLinearSignInAuth>[0]> = {},
+) {
+  return createLinearSignInAuth({
+    db,
+    secrets: linearSignInSecrets(secretsDir),
+    env: { LINEAR_CLIENT_ID: "client-1", LINEAR_CLIENT_SECRET: "secret-1" },
+    now: Date.now,
+    ...options,
+  });
 }

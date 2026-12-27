@@ -1,64 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
-import { listTaskBlockers, listTaskBlocksSteps, saveTaskBlocks, type TaskBlock } from "../src/db";
+import { listTaskBlockersOfSteps } from "../src/db";
+import { blockIssues } from "./pglite-fixtures";
 import { rows, tempStore } from "./pglite";
 
-function edge(blockerLinearIssueId: string, blockedLinearIssueId: string): TaskBlock {
-  return { blockerLinearIssueId, blockedLinearIssueId };
-}
-
 describe("task blocks", () => {
-  test("saves and lists blockers sorted", async () => {
+  test("lists the blockers of the asked issues in order", async () => {
     const { db, close } = await tempStore();
-    await saveTaskBlocks(
-      db,
-      ["a", "b"],
-      [edge("m", "a"), edge("a-blocker", "a"), edge("a-blocker", "a"), edge("z", "b")],
-    );
-    expect(await listTaskBlockers(db, "a")).toEqual(["a-blocker", "m"]);
-    expect(await listTaskBlockers(db, "b")).toEqual(["z"]);
-    expect(await listTaskBlockers(db, "missing")).toEqual([]);
-    await close();
-  });
-
-  test("saving again replaces the old blockers", async () => {
-    const { db, close } = await tempStore();
-    await saveTaskBlocks(db, ["a", "b"], [edge("x", "a"), edge("y", "a"), edge("z", "b")]);
-    await saveTaskBlocks(db, ["a"], [edge("y", "a")]);
-    expect(await listTaskBlockers(db, "a")).toEqual(["y"]);
-    expect(await listTaskBlockers(db, "b")).toEqual(["z"]);
-    expect(
-      (await db.run((q) => listTaskBlocksSteps(q))).toSorted((x, y) =>
-        x.blocked.localeCompare(y.blocked),
-      ),
-    ).toEqual([
-      { blocker: "y", blocked: "a" },
-      { blocker: "z", blocked: "b" },
-    ]);
-    await saveTaskBlocks(db, ["a"], []);
-    expect(await listTaskBlockers(db, "a")).toEqual([]);
-    expect(await listTaskBlockers(db, "b")).toEqual(["z"]);
-    await close();
-  });
-
-  test("rejects an edge whose blocked issue is outside the set", async () => {
-    const { db, close } = await tempStore();
-    await saveTaskBlocks(db, ["a"], [edge("x", "a")]);
-    await expect(saveTaskBlocks(db, ["a"], [edge("y", "a"), edge("z", "b")])).rejects.toThrow(
-      "blocked issue b is outside the replaced set",
-    );
-    expect(await listTaskBlockers(db, "a")).toEqual(["x"]);
-    expect(await listTaskBlockers(db, "b")).toEqual([]);
+    await blockIssues(db, ["m", "a"], ["a-blocker", "a"], ["z", "b"]);
+    const blockers = await db.run((q) => listTaskBlockersOfSteps(q, ["a", "missing"]));
+    expect([...blockers]).toEqual([["a", ["a-blocker", "m"]]]);
     await close();
   });
 
   test("rejects a self block", async () => {
     const { db, close } = await tempStore();
-    await saveTaskBlocks(db, ["a"], [edge("x", "a")]);
-    await expect(saveTaskBlocks(db, ["a"], [edge("a", "a")])).rejects.toMatchObject({
+    await expect(blockIssues(db, ["a", "a"])).rejects.toMatchObject({
       cause: { message: expect.stringContaining("violates check constraint") },
     });
-    expect(await listTaskBlockers(db, "a")).toEqual(["x"]);
     await close();
   });
 

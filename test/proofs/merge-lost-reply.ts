@@ -19,7 +19,7 @@ export default {
       }
       return result;
     };
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor("the candidate is published", () => proof.ageCandidate());
     await proof.waitFor("the host commits and loses the reply", async () => !!lost);
     await proof.sweepHandMerges();
@@ -29,13 +29,13 @@ export default {
       120_000,
     );
     await proof.sweepHandMerges();
-    await proof.flushLinear();
+    await proof.flushPosts();
     const [item] = await listWorkItemsByStates(proof.store, ["merged"]);
     const recorded = item && (await getConfirmedRemoteMerge(proof.store, item.id));
     const sent = proof.github.calls.filter(
       (call) => call.method === "PUT" && call.path.endsWith("/pulls/1/merge"),
     );
-    const announcements = proof.linear.progress.filter((entry) =>
+    const announcements = (await proof.posts()).filter((entry) =>
       entry.body.startsWith("Merged #1"),
     );
     proof.expect(

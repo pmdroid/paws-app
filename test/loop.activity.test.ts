@@ -1,23 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { type AcpEvent } from "../src/acp";
-import { createLinearTracker, type LinearClient } from "../src/linear";
 import type { ActionDetails, ProgressUpdate } from "../src/core";
 import {
   KEEPALIVE_MS,
   LINEAR_STALE_MS,
   activityFromAcpEvent,
   createAcpActivityReporter,
-  deliverLinearOutbox,
 } from "../src/loop";
-import type { OutboxRow } from "../src/db";
 
 describe("activity mapping", () => {
-  test("posts a keepalive inside Linear's stale window", () => {
+  test("posts a keepalive inside the stale window", () => {
     expect(KEEPALIVE_MS).toBeGreaterThan(0);
     expect(KEEPALIVE_MS).toBeLessThan(LINEAR_STALE_MS);
   });
 
-  test("keeps reasoning and agent narration out of Linear", () => {
+  test("keeps reasoning and agent narration out of the session", () => {
     expect(
       activityFromAcpEvent({
         type: "session_update",
@@ -80,7 +77,7 @@ describe("streamed activity", () => {
     expect(posted).toEqual([{ kind: "thought", body: "Reading the selected repository." }]);
   });
 
-  test("agent narration stays out of Linear and the final message stays the result", () => {
+  test("agent narration stays out of the session and the final message stays the result", () => {
     const posted: Omit<ProgressUpdate, "sessionId">[] = [];
     const reporter = createAcpActivityReporter((activity) => posted.push(activity));
     for (const text of ["Set", "ting", " ", "up."])
@@ -170,7 +167,7 @@ describe("streamed activity", () => {
     expect(JSON.stringify(posted)).not.toContain("private-output-value");
   });
 
-  test("tool calls and their output post nothing to Linear", () => {
+  test("tool calls and their output post nothing", () => {
     const posted: unknown[] = [];
     const reporter = createAcpActivityReporter((activity) => posted.push(activity));
     reporter.onEvent({
@@ -195,7 +192,7 @@ describe("streamed activity", () => {
     expect(posted).toEqual([]);
   });
 
-  test("an allowed tool permission posts nothing to Linear", () => {
+  test("an allowed tool permission posts nothing", () => {
     const posted: Omit<ProgressUpdate, "sessionId">[] = [];
     const reporter = createAcpActivityReporter((activity) => posted.push(activity));
     for (const decision of ["allow", "cancelled"] as const)
@@ -211,7 +208,7 @@ describe("streamed activity", () => {
     expect(posted).toEqual([]);
   });
 
-  test("a refused tool call still tells Linear why", () => {
+  test("a refused tool call still says why", () => {
     expect(
       activityFromAcpEvent({
         type: "permission",
@@ -247,193 +244,6 @@ describe("streamed activity", () => {
   });
 });
 
-describe("linear outbox dispatch", () => {
-  test("posts activity through the Linear client and runs catch-up", async () => {
-    const inputs: unknown[] = [];
-    const client: LinearClient = {
-      async query(_query, variables) {
-        inputs.push(variables?.["input"]);
-        return { agentActivityCreate: { success: true, agentActivity: { id: "activity" } } };
-      },
-    };
-    const tracker = createLinearTracker(client);
-    let caughtUp = 0;
-    await deliverLinearOutbox(
-      row("activity", { sessionId: "ses", kind: "thought", body: "hello" }),
-      tracker,
-      async () => {
-        caughtUp += 1;
-      },
-    );
-    await deliverLinearOutbox(row("linear.catchup", {}), tracker, async () => {
-      caughtUp += 1;
-    });
-    expect(inputs[0]).toEqual({
-      agentSessionId: "ses",
-      content: { type: "thought", body: "hello" },
-    });
-    expect(caughtUp).toBe(1);
-  });
-  test("delivers rich progress, selection and auth through the actual GraphQL adapter", async () => {
-    const inputs: unknown[] = [];
-    const tracker = createLinearTracker({
-      async query(_query, variables) {
-        inputs.push(variables?.["input"]);
-        return {
-          agentActivityCreate: {
-            success: true,
-            agentActivity: { id: (variables?.["input"] as { id: string } | undefined)?.id },
-          },
-        };
-      },
-    });
-    const id = "22222222-2222-4222-8222-222222222222";
-    await deliverLinearOutbox(
-      row("activity", {
-        sessionId: "ses",
-        kind: "action",
-        body: "Run checks",
-        id,
-        ephemeral: true,
-        action: { action: "Run checks", parameter: "bun test", result: "passed" },
-      }),
-      tracker,
-      async () => {},
-    );
-    await deliverLinearOutbox(
-      row("elicitation", {
-        sessionId: "ses",
-        body: "Which repository?",
-        id,
-        options: ["Other", { label: "Paws", value: "https://github.com/pmdroid/paws-app" }],
-      }),
-      tracker,
-      async () => {},
-    );
-    await deliverLinearOutbox(
-      row("elicitation", {
-        sessionId: "ses",
-        body: "Link your account",
-        id,
-        auth: { url: "https://example.com/link", userId: "human", providerName: "GitHub" },
-      }),
-      tracker,
-      async () => {},
-    );
-    expect(inputs).toEqual([
-      {
-        agentSessionId: "ses",
-        id,
-        ephemeral: true,
-        content: { type: "action", action: "Run checks", parameter: "bun test", result: "passed" },
-      },
-      {
-        agentSessionId: "ses",
-        id,
-        content: { type: "elicitation", body: "Which repository?" },
-        signal: "select",
-        signalMetadata: {
-          options: [
-            { label: "Other", value: "Other" },
-            { label: "Paws", value: "https://github.com/pmdroid/paws-app" },
-          ],
-        },
-      },
-      {
-        agentSessionId: "ses",
-        id,
-        content: { type: "elicitation", body: "Link your account" },
-        signal: "auth",
-        signalMetadata: {
-          url: "https://example.com/link",
-          userId: "human",
-          providerName: "GitHub",
-        },
-      },
-    ]);
-  });
-
-  test.each([
-    { op: "activity", payload: { kind: "action", body: "bad", action: "lost" } },
-    { op: "activity", payload: { kind: "thought", body: "bad", ephemeral: "true" } },
-    { op: "activity", payload: { kind: "error", body: "bad", ephemeral: true } },
-    {
-      op: "elicitation",
-      payload: { sessionId: "ses", body: "bad", options: [{ label: "Missing value" }] },
-    },
-    { op: "elicitation", payload: { sessionId: "ses", body: "bad", auth: {} } },
-  ])(
-    "rejects malformed rich activity rather than silently losing fields",
-    async ({ op, payload }) => {
-      let calls = 0;
-      const tracker = createLinearTracker({
-        async query() {
-          calls += 1;
-          return {};
-        },
-      });
-      await expect(
-        deliverLinearOutbox(row(op, payload), tracker, async () => {}),
-      ).rejects.toThrow();
-      expect(calls).toBe(0);
-    },
-  );
-
-  test("a superseded claimed row cannot call the tracker", async () => {
-    let calls = 0;
-    const tracker = createLinearTracker({
-      async query() {
-        calls += 1;
-        return {};
-      },
-    });
-    await expect(
-      deliverLinearOutbox(
-        row("activity", { kind: "thought", body: "stale" }),
-        tracker,
-        async () => {},
-        {
-          signal: new AbortController().signal,
-          isCurrent: async () => false,
-        },
-      ),
-    ).rejects.toThrow("superseded");
-    expect(calls).toBe(0);
-  });
-
-  test.each([undefined, "unknown", "prompt"])("rejects invalid activity kind %s", async (kind) => {
-    const tracker = createLinearTracker({
-      async query() {
-        return { agentActivityCreate: { success: true, agentActivity: { id: "activity" } } };
-      },
-    });
-    await expect(
-      deliverLinearOutbox(row("activity", { body: "Legacy text", kind }), tracker, async () => {}),
-    ).rejects.toThrow("valid kind");
-  });
-});
-
-function row(op: string, payload: unknown): OutboxRow {
-  return {
-    id: 1,
-    target: "linear",
-    op,
-    orderingKey: "ses",
-    idempotencyKey: op,
-    payload,
-    priority: 5,
-    notBefore: 0,
-    attempts: 0,
-    maxAttempts: 5,
-    status: "pending",
-    createdAt: 0,
-    sentAt: null,
-    lockedBy: "test",
-    lockedUntil: 1,
-    error: null,
-  };
-}
-
 describe("live tool line", () => {
   function details(update: Record<string, unknown>) {
     const tools: ActionDetails[] = [];
@@ -459,7 +269,7 @@ describe("live tool line", () => {
     return tools;
   }
 
-  const path = "/home/x/work/repo/src/linear/webhook.ts";
+  const path = "/home/x/work/repo/src/export/webhook.ts";
 
   test.each([
     ["read", "Reading"],
@@ -468,7 +278,7 @@ describe("live tool line", () => {
     ["move", "Moving"],
   ])("%s names the last two path segments", (kind, action) => {
     expect(details({ kind, locations: [{ path }, { path: "/other/file.ts" }] })).toEqual([
-      { action, parameter: "linear/webhook.ts" },
+      { action, parameter: "export/webhook.ts" },
     ]);
     expect(details({ kind })).toEqual([{ action, parameter: "files" }]);
   });
@@ -488,6 +298,6 @@ describe("live tool line", () => {
   test("tool call updates map the same way", () => {
     expect(
       details({ sessionUpdate: "tool_call_update", kind: "edit", locations: [{ path }] }),
-    ).toEqual([{ action: "Editing", parameter: "linear/webhook.ts" }]);
+    ).toEqual([{ action: "Editing", parameter: "export/webhook.ts" }]);
   });
 });

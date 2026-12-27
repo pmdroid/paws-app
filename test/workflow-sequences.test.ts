@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { JOB_KIND, isTerminalWorkItemState } from "../src/core";
 import { and, eq, isNull } from "drizzle-orm";
-import { applyLinearCommand, claimNextJob, completeJob, getWorkItem, pgSchema } from "../src/db";
+import { applyWorkCommand, claimNextJob, completeJob, getWorkItem, pgSchema } from "../src/db";
 import { questionEffects } from "../src/loop";
 import { answerPg } from "./questions";
 import {
@@ -142,7 +142,7 @@ async function apply(w: World, sequence: Sequence, action: Action): Promise<void
       return;
     }
     case "stop":
-      await applyLinearCommand(w.db, {
+      await applyWorkCommand(w.db, {
         type: "stop",
         itemId: id(action.item),
         source: "linear",

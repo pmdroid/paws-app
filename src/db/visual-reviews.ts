@@ -1,9 +1,14 @@
 import { journalCaught } from "../journal";
 import { LINEAR_PROVIDER } from "../core";
-import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql, type Column } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 import { getLinearConversationSourceSteps } from "./linear-session-url";
+
+// Invariant: an answerer is stored as "paws:<workspace user id>" or as the issue tracker's user id.
+function answeredByUser(user: Q["t"]["workspaceUser"], answeredBy: Column | string) {
+  return or(eq(user.linearUserId, answeredBy), eq(sql`'paws:' || ${user.id}`, answeredBy));
+}
 
 export type VisualReviewRecord = {
   questionId: string;
@@ -52,7 +57,7 @@ export function* listVisualReviewsForItemsSteps(
         carried: jsonText(visualReview.carried),
       })
       .from(visualReview)
-      .leftJoin(workspaceUser, eq(workspaceUser.linearUserId, visualReview.answeredBy))
+      .leftJoin(workspaceUser, answeredByUser(workspaceUser, visualReview.answeredBy))
       .where(and(inArray(visualReview.itemId, [...itemIds]), eq(visualReview.kind, "review")))
       .orderBy(asc(visualReview.createdAt), asc(visualReview.questionId)),
   );
@@ -83,7 +88,7 @@ function* carriedFilesSteps(q: Q, value: string | null) {
       q.orm
         .select({ name: workspaceUser.name })
         .from(workspaceUser)
-        .where(and(eq(workspaceUser.linearUserId, entry.approvedBy), ne(workspaceUser.name, ""))),
+        .where(and(answeredByUser(workspaceUser, entry.approvedBy), ne(workspaceUser.name, ""))),
     );
     files.push({ ...entry, approvedBy: user?.name ?? entry.approvedBy });
   }

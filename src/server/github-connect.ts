@@ -5,8 +5,6 @@ import {
   auditWorkspaceAccessSteps,
   claimGithubOAuthSteps,
   completeGithubOAuthSteps,
-  emitJobReady,
-  enqueueJobSteps,
   ensureGithubConnectionSteps,
   failGithubOAuthSteps,
   githubConnectionSteps,
@@ -38,7 +36,7 @@ import {
   githubAppAuthorization,
   hash,
   newGitHubOAuthSecret,
-  verifyHostedGitHubApp,
+  authorizeHostedGitHubUser,
   GitHubSetupRefusedError,
   type ActiveGitHubApp,
 } from "../auth";
@@ -629,16 +627,23 @@ export function createHostedGitHubConnect(options: {
     if (!pending) return denied();
     try {
       const intent = activation.read<Intent>(pending.secret_id);
-      const human = await verifyHostedGitHubApp({
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30000)]);
+      const human = await authorizeHostedGitHubUser({
         ...intent,
         code,
         redirectUri: origin + CALLBACK,
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
+        signal,
         ...(options.fetch ? { fetch: options.fetch } : {}),
       });
+      const refused = await options.github.verify(
+        { ...intent.app, installationId: intent.installationId },
+        intent.repositories,
+        human.token,
+        signal,
+      );
+      if (refused) throw new GitHubSetupRefusedError(refused.reason, refused.repository);
       const secretId = randomUUID();
       await activation.save(secretId, { ...intent.app, installationId: intent.installationId });
-      const job = { ready: false };
       const response = await store.transaction(function* (q) {
         const currentApp = activation.template();
         if (
@@ -673,8 +678,6 @@ export function createHostedGitHubConnect(options: {
           subject: `${intent.app.appId}:${intent.installationId}:${human.id}`,
           now: now(),
         });
-        yield* enqueueJobSteps(q, { queue: "github.auth.recover", now: now() });
-        job.ready = true;
         return new Response(null, {
           status: 303,
           headers: {
@@ -683,7 +686,6 @@ export function createHostedGitHubConnect(options: {
           },
         });
       });
-      if (job.ready) emitJobReady(store);
       return response;
     } catch (caughtError7) {
       journalCaught(caughtError7, "github-connect.createHostedGitHubConnect.read", null);

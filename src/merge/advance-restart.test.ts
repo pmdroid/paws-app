@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { CommandBus, JOB_KIND } from "../core";
 import {
   enqueueJob,
-  applyLinearCommand,
+  applyWorkCommand,
   completeMergedItem,
   drainCommands,
   listOutbox,
@@ -13,7 +13,7 @@ import {
   mergeCallInFlight,
   prepareShutdown,
   recoverOnStartup,
-  applyLinearCommandSteps,
+  applyWorkCommandSteps,
   beginMergeCall,
 } from "../db";
 import { eq } from "drizzle-orm";
@@ -260,7 +260,7 @@ test("a stop after the last squash guard defers until the remote merge completes
   }
   expect(
     (
-      await applyLinearCommand(h.db, {
+      await applyWorkCommand(h.db, {
         type: "stop",
         source: "linear",
         itemId: item.id,
@@ -303,7 +303,7 @@ test("a stop during the final squash reads still prevents the GitHub call", asyn
       stopped = true;
       stops.push(
         h.db.transaction((q) =>
-          applyLinearCommandSteps(q, {
+          applyWorkCommandSteps(q, {
             type: "stop",
             source: "linear",
             itemId: item.id,

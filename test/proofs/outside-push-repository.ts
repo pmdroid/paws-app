@@ -1,5 +1,4 @@
-import { listOutbox } from "../../src/db";
-import { ACME, type Proof } from "./harness";
+import { type Proof } from "./harness";
 import mainMoved from "./main-moved";
 
 export default {
@@ -7,7 +6,7 @@ export default {
   covers: ["src/loop/outside-push.ts"],
   summary: "Only a synchronize delivery from the base repository queues an outside-push thought.",
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const queued = await proof.waitFor(
       "the published PR waits for CI",
       async () =>
@@ -35,13 +34,15 @@ export default {
       });
     }
 
-    const thoughts = (await listOutbox(proof.store, ACME.sessionId)).filter(
-      (entry) => entry.op === "activity" && entry.idempotencyKey.startsWith("outside-push:"),
-    );
+    const thoughts = (
+      await proof.store.run((q) =>
+        q.all(q.orm.select().from(q.t.sessionActivity).orderBy(q.t.sessionActivity.id)),
+      )
+    ).filter((entry) => entry.sourceKey.includes("outside-push:"));
     proof.expect(
       "only the same-repository push queues a session thought",
-      thoughts.length === 1 && thoughts[0]?.idempotencyKey.endsWith(`:${"c".repeat(40)}`) === true,
-      thoughts.map((entry) => entry.payload),
+      thoughts.length === 1 && thoughts[0]?.sourceKey.endsWith(`:${"c".repeat(40)}`) === true,
+      thoughts.map((entry) => entry.body),
     );
   },
 } satisfies Proof;

@@ -74,6 +74,8 @@ import {
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   latestItemIssueVmSteps,
+  dedicatedCheckRunnerSteps,
+  DEDICATED_CHECK_RUNNER_REQUIRED,
   workspaceKeyWaitLine,
   saveCheckpoint,
   saveCheckpointSteps,
@@ -148,10 +150,8 @@ import type { RunnerInputStore } from "../runner-inputs";
 import { CandidateMismatch, fastForwardToBranchTip, restartCandidateFrom } from "./candidate";
 import { agentName, usageLimitWait } from "./usage-limit-wait";
 import { createRemoteCancellation } from "./cancel";
-import { conversationTurns } from "./conversation";
 import { ZodError } from "zod";
 import { commandRejected, HELPER_LANE_BUSY, noRunnerError } from "./helpers";
-import type { RunnerHelpers } from "../runner-helpers";
 import { createRemoteCheckpoint, recordRunnerCheckpoint } from "./checkpoint";
 import {
   CheckpointLookupFailed,
@@ -310,6 +310,7 @@ export function restoreForRun(runId: string, agent: string) {
 
 type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0] & {
   checks?: boolean;
+  requiredRunnerId?: string;
   testNeed?: RunAgentOptions["testNeed"];
 };
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
@@ -602,7 +603,12 @@ export function createRemoteAgentRunner(options: {
       try {
         return await select(itemId, placement, limit);
       } catch (error) {
-        if (error instanceof UsageLimitPause || placement.signal?.aborted) throw error;
+        if (
+          placement.requiredRunnerId ||
+          error instanceof UsageLimitPause ||
+          placement.signal?.aborted
+        )
+          throw error;
         journalCaught(
           error,
           "runner-backend.selectAfterHandover",
@@ -761,6 +767,10 @@ export function createRemoteAgentRunner(options: {
             },
           })
         : await store.run((q) => onlineMemberRunnersSteps(q, now() - 60_000));
+    if (placement.requiredRunnerId) {
+      candidates = candidates.filter((runner) => runner.id === placement.requiredRunnerId);
+      if (!candidates.length) throw new Error("The pinned browser check runner is unavailable.");
+    }
     if (moved) {
       rejected.push(...moved.unfit);
       candidates = candidates.filter(
@@ -983,6 +993,16 @@ export function createRemoteAgentRunner(options: {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
         const isChecks = input.checksCommand !== undefined;
+        const isolatedCheck =
+          isChecks &&
+          (input.checkToolHead !== undefined || input.checksCommand?.tool?.stage !== undefined);
+        if (isolatedCheck) {
+          const dedicated = await store.run(function* (q) {
+            const vm = yield* latestItemIssueVmSteps(q, itemId);
+            return vm?.runnerId && (yield* dedicatedCheckRunnerSteps(q, itemId, vm.runnerId));
+          });
+          if (!dedicated) throw new Error(DEDICATED_CHECK_RUNNER_REQUIRED);
+        }
         if (!input.profile && !isChecks) throw new Error("Remote agent profile is required");
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
         const mode = await store.run((q) => getTaskModeSteps(q, itemId));
@@ -1098,6 +1118,7 @@ export function createRemoteAgentRunner(options: {
         const placementRequest: WorkPlacement = {
           itemId,
           checks: isChecks,
+          ...(input.checkRunnerId ? { requiredRunnerId: input.checkRunnerId } : {}),
           ...(isChecks && input.testNeed ? { testNeed: input.testNeed } : {}),
           ...(profile ? { profile } : {}),
           role: input.role,
@@ -1128,6 +1149,12 @@ export function createRemoteAgentRunner(options: {
               isChecks
                 ? (open) =>
                     open.rulecheckMode === input.checksCommand!.rulecheckMode &&
+                    Bun.deepEquals(open.tool, input.checksCommand!.tool) &&
+                    Bun.deepEquals(open.browser, input.checksCommand!.browser) &&
+                    (!input.checkRunnerId || open.runnerId === input.checkRunnerId) &&
+                    (!input.checkToolHead ||
+                      (open.repository.baseSha === input.checkToolHead &&
+                        (open.repository.mainSha ?? open.repository.baseSha) === input.mainSha)) &&
                     Bun.deepEquals(open.testRetries, input.checksCommand!.testRetries) &&
                     Bun.deepEquals(open.fromCi ?? [], input.fromCi ?? []) &&
                     Bun.deepEquals(open.carried ?? [], input.carried ?? []) &&
@@ -1242,7 +1269,8 @@ export function createRemoteAgentRunner(options: {
         function* assertOwner(q: Q) {
           if (
             claimLost ||
-            !(yield* lockRunnerReservationSteps(q, selected.runId, instanceId, now()))
+            !(yield* lockRunnerReservationSteps(q, selected.runId, instanceId, now())) ||
+            (isolatedCheck && !(yield* dedicatedCheckRunnerSteps(q, itemId, selected.id)))
           )
             throw lose();
         }
@@ -1803,6 +1831,8 @@ export function createRemoteAgentRunner(options: {
                 await owned((q) =>
                   saveCheckpointSteps(q, itemId, { phase: "running", baseSha, wipCommit: baseSha }),
                 );
+              if (input.checkToolHead && baseSha !== input.checkToolHead)
+                throw new Error("The check tool candidate moved before dispatch.");
               const checkpointBase = (await store.run((q) => getWorkItemSteps(q, itemId)))
                 ?.checkpoint?.baseSha;
               /* Why: The owner can commit while the work runs. The work of a folder keeps the
@@ -2970,6 +3000,26 @@ export function createRemoteAgentRunner(options: {
                     error: `${event.artifact.path} was not published: ${event.dropped}.`,
                   }),
                 });
+              } else if (
+                event.type === "artifact" &&
+                !answered &&
+                assigned.type === "checks" &&
+                (assigned.tool || assigned.browser)
+              ) {
+                const expected = assigned.browser ? "browser.out" : assigned.tool!.name + ".out";
+                if (!options.artifacts || event.artifact.path !== expected)
+                  throw new Error("Unexpected check tool output artifact");
+                await options.artifacts.snapshot(
+                  assigned.runId,
+                  assigned.generation,
+                  event.artifact,
+                );
+                await answerOwned({
+                  runId: assigned.runId,
+                  generation: assigned.generation,
+                  sequence: row.sequence,
+                  answer: JSON.stringify({ ok: true }),
+                });
               } else if (event.type === "artifact" && !answered) {
                 if (!input.publishArtifact || !options.artifacts)
                   throw new Error("Remote artifact publication is unavailable");
@@ -3596,11 +3646,28 @@ export function createRemoteAgentRunner(options: {
             const { lostCommits: _sent, ...rest } = delivered;
             await owned((q) => saveCheckpointSteps(q, itemId, rest));
           }
+          const checkToolOutput =
+            assigned.type === "checks" && (assigned.tool || assigned.browser) && complete.toolReport
+              ? await options.artifacts?.snapshot(
+                  assigned.runId,
+                  assigned.generation,
+                  complete.toolReport.output,
+                )
+              : undefined;
+          if (complete.toolReport && !checkToolOutput)
+            throw new Error("The check tool output artifact is missing.");
           await work.finish(assigned.runId, assigned.generation, ownedStore);
           command = undefined;
           await emit({ type: "prompt_complete", stopReason: complete.stopReason });
           const { usage: _usage, ...run } = scrub(complete);
-          return { ...run, transcriptPath: transcript };
+          return {
+            ...run,
+            ...(checkToolOutput ? { checkToolOutput: checkToolOutput.bytes } : {}),
+            ...(assigned.type === "checks" && assigned.browser
+              ? { checkRunnerId: selected.id }
+              : {}),
+            transcriptPath: transcript,
+          };
         } catch (caught) {
           let error = questionError instanceof StaleQuestionOwner ? questionError : caught;
           if (question && questionSession !== null && !(error instanceof StaleQuestionOwner)) {
@@ -3790,14 +3857,6 @@ export type StoredCheckpoint = {
   baseSha: string;
   publish(ref: string, expected: string | null, beforePush: () => Promise<void>): Promise<boolean>;
 };
-
-export function createConversationTurns(options: {
-  store: Db;
-  helpers: RunnerHelpers;
-  now?: () => number;
-}) {
-  return conversationTurns({ ...options, holder: sessionHolderSteps });
-}
 
 export { fastForwardToBranchTip, fetchRunnerCandidate, restartCandidateFrom } from "./candidate";
 export { recordRunnerCheckpoint } from "./checkpoint";

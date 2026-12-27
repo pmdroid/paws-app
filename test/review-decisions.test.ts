@@ -103,14 +103,14 @@ async function runReviewScenario(options: { askQuestion: boolean }) {
       return commitChange(input.worktree);
     },
     async run(run) {
-      await run.delegate();
+      await run.start();
       if (options.askQuestion) {
         await run.waitFor(
           "the item waits for the human decision",
           async () => (await run.itemState()) === "awaiting_input",
           30_000,
         );
-        await run.answerInLinear(chosenLabel);
+        await run.answer(chosenLabel);
       }
       await run.waitFor(
         "the item finishes verification",

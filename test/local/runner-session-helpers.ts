@@ -3,7 +3,6 @@ import { and, eq, sql } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
-  advanceLinearSessionGeneration,
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
@@ -151,7 +150,7 @@ export async function probeRunnerSessionHelpers(
       purpose: "conversation" as const,
       conversation: { itemId: "item", runId: "run", resumeSessionId: "resume" },
       profile: { agent: "codex" as const, model: null },
-      prompt: "Explain this Linear request",
+      prompt: "Explain this request",
     };
     assert.deepEqual(
       await db.run((q) => q.all(q.orm.select({ id: q.t.workItem.id }).from(q.t.workItem))),
@@ -234,7 +233,12 @@ export async function probeRunnerSessionHelpers(
       candidateDenied: true,
       persisted: true,
     });
-    await advanceLinearSessionGeneration(db, "session");
+    await write(db, (q) =>
+      q.orm
+        .update(q.t.linearSession)
+        .set({ generation: sql`${q.t.linearSession.generation} + 1` })
+        .where(eq(q.t.linearSession.sessionId, "session")),
+    );
     assert.equal((await call(`/v1/helper-commands/${first.command.id}/lease`, {})).status, 409);
     assert.equal(
       (await call(`/v1/helper-commands/${first.command.id}/result`, result)).status,
@@ -242,7 +246,7 @@ export async function probeRunnerSessionHelpers(
     );
     await assert.rejects(coordinator.helpers.result(first.command.id), /authority changed/);
     await coordinator.helpers.finish(first.command.id);
-    observe("a newer Linear request fences the old helper and its result", true, {
+    observe("a newer request in the session fences the old helper and its result", true, {
       oldGeneration: first.command.sessionGeneration,
       leaseStatus: 409,
       resultStatus: 409,

@@ -20,7 +20,6 @@ import {
 import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { createFakeRepositoryAccess, createRepositoryReader } from "../git";
 import type { GitHubClient } from "../../packages/plugin-github/src/github";
-import { createFakeTracker } from "../linear";
 import { getQuestion } from "../questions";
 import { askCloseoutHelp } from "./closeout-help";
 import { attachOrchestrator } from "./orchestrator";
@@ -103,7 +102,6 @@ async function mirrorsOff() {
     admission: workspaceAdmission(db),
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
-    tracker: createFakeTracker([]),
     pawsRoot,
     home: join(root, "home"),
     repositories: [REPOSITORY],

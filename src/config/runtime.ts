@@ -20,12 +20,7 @@ export type RuntimeConfig = {
   role: PawsRole;
   file: PawsConfigFile;
   configError: string | null;
-  linearTeam: string | null;
-  linearTeamId: string | null;
   linearViewerId: string | null;
-  linearAccessToken: string | null;
-  linearRefreshToken: string | null;
-  linearTokenFile: string;
   linearClientId: string | null;
   linearClientSecret: string | null;
   linearOrganizationId: string | null;
@@ -98,12 +93,7 @@ export function loadRuntime(source: EnvSource = process.env): RuntimeConfig {
     role: readRole(optional(source, "PAWS_ROLE")),
     file,
     configError,
-    linearTeam: optional(source, "LINEAR_TEAM"),
-    linearTeamId: optional(source, "LINEAR_TEAM_ID"),
     linearViewerId: optional(source, "LINEAR_APP_USER_ID") ?? optional(source, "LINEAR_VIEWER_ID"),
-    linearAccessToken: optional(source, "LINEAR_ACCESS_TOKEN"),
-    linearRefreshToken: optional(source, "LINEAR_REFRESH_TOKEN"),
-    linearTokenFile: join(env.home, "secrets/linear-oauth.json"),
     linearClientId: optional(source, "LINEAR_CLIENT_ID"),
     linearClientSecret: optional(source, "LINEAR_CLIENT_SECRET"),
     linearOrganizationId: optional(source, "LINEAR_ORGANIZATION_ID"),

@@ -8,8 +8,7 @@ import { join } from "node:path";
 import { createLiveStatusProvider, parseIssueDetailResponse } from "../src/dashboard";
 import {
   closesIssue,
-  type ConnectionChangedEvent,
-  type LinearCommand,
+  type WorkCommand,
   type WorkBrief,
   publishedPullRequestBody,
 } from "../src/core";
@@ -44,9 +43,8 @@ const CALLBACK = `https://paws.example.test${ISSUE_SOURCES_PATH}/${NAME}/callbac
 let home: string;
 let store: { db: Db; close(): Promise<void> };
 let skew = 0;
-let accessChanges: ConnectionChangedEvent[] = [];
 let messages: { itemId: string; userId: string; body: string }[] = [];
-let notify: (command: LinearCommand) => void;
+let notify: (command: WorkCommand) => void;
 let wiring: Awaited<ReturnType<typeof createSourceWiring>> | null;
 
 beforeEach(async () => {
@@ -55,7 +53,6 @@ beforeEach(async () => {
   wiring = null;
   notify = () => {};
   skew = 0;
-  accessChanges = [];
   messages = [];
 });
 
@@ -89,7 +86,6 @@ async function wire(issueSources?: readonly IssueSource[]) {
     closeIssue: async (closed) => {
       await closeClosedIssueTasks(store.db, closed, { notify });
     },
-    connectionChanged: async (changed) => void accessChanges.push(changed),
     issueSources,
     now: () => Date.now() + skew,
     linearWebhooks: false,
@@ -521,9 +517,6 @@ for (const path of ["webhook", "poll"] as const)
     await issueIntake.drain();
 
     expect(await items()).toEqual(running);
-    expect(accessChanges).toEqual([
-      { kind: "connection_changed", source: NAME, change: "revoked" },
-    ]);
     const problem = "Fake source removed Paws. Disconnect and connect Fake source again.";
     expect((await issueSources.list("workspace"))[0]).toMatchObject({
       state: "connected",
@@ -560,7 +553,6 @@ test("a notification reads its issue again, and changed access needs no issue", 
   await issueIntake.pollOnce(NAME);
   await issueIntake.drain();
   expect((await item()).text).toBe("New text");
-  expect(accessChanges.map(({ change }) => change)).toEqual(["access_changed", "notification"]);
 });
 
 test("a changed issue without open work isn't read", async () => {

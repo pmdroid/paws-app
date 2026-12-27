@@ -1,10 +1,7 @@
 import * as db from "../../src/db";
-import { findOpenQuestion, getQuestion } from "../../src/questions";
-import { seed } from "../pglite-fixtures";
+import { getQuestion } from "../../src/questions";
 import repositoryLimit from "./item-turn-limit";
-import { ACME, type Proof } from "./harness";
-
-const LEAD = { id: "lead", linearUserId: "acme-user", name: "Lea", email: "lea@example.test" };
+import { type Proof } from "./harness";
 
 const turnLimit = (turns: number) => (q: db.Q) =>
   db.updateSettingSectionsSteps(q, ["item_limits"], () => ({ item_limits: { turns } }));
@@ -13,21 +10,19 @@ export default {
   ...repositoryLimit,
   covers: ["src/loop/spend-budget.ts", "src/db/link-asks.ts", "src/db/settings.ts"],
   summary:
-    "With the workspace turn limit at 1, a recovery after the first turn asks in Linear; saving the limit as 2 answers the question as Keep going without raising the allowance, runs one more turn and the item merges with no second question.",
+    "With the workspace turn limit at 1, a recovery after the first turn asks; saving the limit as 2 answers the question as Keep going without raising the allowance, runs one more turn and the item merges with no second question.",
   files: { "widgets.txt": "round 0\n" },
   async run(proof) {
-    await seed(proof.store, (q) => q.orm.insert(q.t.workspaceUser).values(LEAD));
     await proof.store.transaction(turnLimit(1));
-    await proof.delegate();
-    await db.syncWorkspaceMember(proof.store, {
-      ...{ workspaceId: "workspace", userId: "lead", active: true, role: "member" },
-      ...{ teamIds: ["team"], now: Date.now() },
-    });
-    await seed(proof.store, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "acme-user" }));
-    const asks = () =>
-      proof.linear.questions.filter((ask) => ask.body.includes("turn limit")).length;
-    const asked = await proof.waitFor("the turn question is asked", () => asks() > 0, 120_000);
-    const question = (await findOpenQuestion(proof.store, ACME.sessionId))!;
+    await proof.start();
+    const asks = async () =>
+      (await proof.questions()).filter((ask) => ask.body.includes("turn limit")).length;
+    const asked = await proof.waitFor(
+      "the turn question is asked",
+      async () => (await asks()) > 0,
+      120_000,
+    );
+    const question = (await proof.openQuestion())!;
     proof.expect("a recovery after one turn asks", asked);
     await proof.store.transaction(turnLimit(2));
     const done = async () =>
@@ -40,7 +35,7 @@ export default {
         ask?.decidedBy === "paws" &&
         ask.spend?.turns?.granted === 0,
     );
-    proof.expect("no second question is asked", asks() === 1);
+    proof.expect("no second question is asked", (await asks()) === 1);
     proof.expect("the item is merged", merged && (await proof.itemState()) === "merged");
   },
 } satisfies Proof;

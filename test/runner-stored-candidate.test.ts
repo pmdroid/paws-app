@@ -1,3 +1,10 @@
+import {
+  attachTestWork,
+  seedTestWorkspace,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "./start-work";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
@@ -14,18 +21,11 @@ import { FakeClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  bindLinearSessionTask,
-  consumeWorkspaceBootstrap,
   getItemCandidate,
   getWorkItem,
   listWorkItems,
-  putWorkspaceUser,
-  recordLinearInstallation,
   type Q,
 } from "../src/db";
-import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import { createFakeRepositoryAccess } from "../src/git";
 import type { GitHubClient } from "../packages/plugin-github/src/github";
 import { createRemoteAgentRunner, type GitHubCommits } from "../src/runner-backend";
@@ -37,11 +37,12 @@ import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
-import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { forGitHub } from "./github-repository";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
+const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
 const previousGitConfig = gitConfig.map((key) => process.env[key]);
 
@@ -93,27 +94,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const { db, close } = await tempStore();
   const now = Date.now();
   const clock = new FakeClock(now);
-  const userId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  const workspace = await consumeWorkspaceBootstrap(db, {
-    id: workspaceId(),
-    organizationId: "org",
-    name: "Fixture",
-    userId,
-    tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now)),
-    now,
-  });
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .insert(q.t.workspaceRepository)
-        .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "team" }),
-    ),
-  );
+  await seedTestWorkspace(db, [REPOSITORY]);
   const runnerRow = (q: Q, id: string, values: Partial<typeof q.t.runner.$inferInsert>) =>
     q.exec(q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, id)));
   const issuer = join(root, "issuer");
@@ -123,8 +104,8 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     disconnect() {},
   });
   const owner = {
-    workspaceId: workspace.id,
-    userId,
+    workspaceId: TEST_WORKSPACE,
+    userId: TEST_STARTER,
     role: "admin" as const,
     authenticatedAt: now,
     teamIds: [],
@@ -209,15 +190,12 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     },
   });
 
-  const tracker = createFakeTracker(
-    identifiers.map((identifier, index) => ({
-      linearIssueId: `issue-${index}`,
-      identifier,
-      title: `Task ${identifier}`,
-      description: null,
-      subIssues: [],
-    })),
-  );
+  const issues: TestIssue[] = identifiers.map((identifier, index) => ({
+    id: `issue-${index}`,
+    identifier,
+    title: `Task ${identifier}`,
+    description: null,
+  }));
   const jobs = new JobLoop(db, clock, { concurrency: 2, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, clock);
   const binding = {
@@ -227,15 +205,15 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     client,
     tokenProvider: { mode: "app" as const, tokenFor: async () => "ghs_test" },
   };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     clock,
     pawsRoot: root,
     home: root,
-    tracker,
-    repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
+    issues,
+    repositories: [REPOSITORY],
     scheduling: async () => ({}),
     githubMirrors: false,
     githubForRepository: forGitHub(() => binding),
@@ -305,56 +283,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const controller = new AbortController();
   let loop: Promise<void> | undefined;
   try {
-    for (const [index] of identifiers.entries()) {
-      await orchestrator.onLinearEvent({
-        dedupeKey: `created:${index}`,
-        deliveryId: null,
-        source: "webhook",
-        action: "created",
-        sessionId: `session-${index}`,
-        issueId: `issue-${index}`,
-        activityId: null,
-        actorId: null,
-        body: null,
-        signal: null,
-        updatedAtMs: Date.now(),
-        payload: "{}",
-      });
-      const item = (await listWorkItems(db)).find((row) => row.sessionKey === `session-${index}`)!;
-      await recordLinearInstallation(db, {
-        organizationId: "org",
-        oauthClientId: "app",
-        appUserId: "app-user",
-        sessionId: `session-${index}`,
-        teamId: "team",
-        observedAtMs: now,
-      });
-      await bindLinearSessionTask(db, `session-${index}`, item.delegationId, {
-        actorId: "owner",
-      });
-      await db.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.workItem)
-            .set({ ownerUserId: userId })
-            .where(eq(q.t.workItem.id, item.id)),
-        ),
-      );
-      await syncItemDependencies(db, {
-        itemId: item.id,
-        workspaceId: workspace.id,
-        expectedGeneration: 0,
-        tracker,
-        lifecycle: createFakeLinearIssueLifecycle({
-          id: `issue-${index}`,
-          teamId: "team",
-          assigneeId: "owner",
-          delegateId: "app-user",
-          stateType: "started",
-          projectId: "project",
-        }),
-      });
-    }
+    for (const identifier of identifiers) await orchestrator.startIssue(identifier);
     await dispatch(db, { now: clock.now() });
     loop = jobs.run(controller.signal, (ms) => Bun.sleep(ms));
     const deadline = Date.now() + 20_000;

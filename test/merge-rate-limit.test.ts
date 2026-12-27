@@ -1,3 +1,4 @@
+import { askedQuestions, attachTestWork, postedTexts, type TestIssue } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -5,10 +6,8 @@ import { expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, listJobs, type Db } from "../src/db";
+import { JobLoop, OutboxDispatcher, listJobs, type Db, type SessionActivityKind } from "../src/db";
 import { createFakeGitHub, createFetchGitHubClient } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -30,7 +29,7 @@ test.each([
 ] as const)(
   "%s GitHub rate-limits waits for the reset without spending attempts, then merges",
   async (_, target, times) => {
-    const run = await delegate(SPENT, times, target);
+    const run = await runWork(SPENT, times, target);
     try {
       const clock = new Date(RESET_AT).toISOString().slice(11, 16);
       let checked = 0;
@@ -57,8 +56,8 @@ test.each([
         },
       );
       expect(run.injected).toBe(times);
-      expect(run.progress("error"), await run.detail()).toEqual([]);
-      expect(run.progress("elicitation"), await run.detail()).toEqual([]);
+      expect(await run.progress("error"), await run.detail()).toEqual([]);
+      expect(await askedQuestions(run.db), await run.detail()).toEqual([]);
     } finally {
       await run.cleanup();
     }
@@ -67,11 +66,11 @@ test.each([
 );
 
 test("ten merge failures that are not a spent rate limit still fail the item", async () => {
-  const run = await delegate({ ...SPENT, "x-ratelimit-remaining": "40" }, Infinity);
+  const run = await runWork({ ...SPENT, "x-ratelimit-remaining": "40" }, Infinity);
   try {
     await run.until(async () => (await stateOfPg(run.db, "ENG-11")) === "failed");
     expect(run.injected).toBe(10);
-    const errors = run.progress("error");
+    const errors = await run.progress("error");
     expect(errors.length, await run.detail()).toBe(1);
     expect(errors[0]).toStartWith(
       "Stopped after 10 attempts. GitHub HTTP 403: API rate limit exceeded for installation ID 2.",
@@ -81,21 +80,16 @@ test("ten merge failures that are not a spent rate limit still fail the item", a
   }
 }, 150_000);
 
-async function delegate(
-  headers: Record<string, string>,
-  times: number,
-  target = "/git/ref/heads/",
-) {
+async function runWork(headers: Record<string, string>, times: number, target = "/git/ref/heads/") {
   const layout = await repoLayout("paws-merge-rate-limit-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "limited",
+      id: "limited",
       identifier: "ENG-11",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -110,14 +104,14 @@ async function delegate(
   let remaining = times;
   let injected = 0;
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
+    issues,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
     githubForRepository: forGitHub(() => ({
@@ -156,22 +150,22 @@ async function delegate(
       return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
     },
   });
-  await orchestrator.onLinearEvent(linearEvent());
+  await orchestrator.startIssue();
   const detail = async () =>
     JSON.stringify({
       state: await stateOfPg(db, "ENG-11"),
       jobs: (await listJobs(db)).map(
         (job) => `${job.queue}:${job.status}:${job.attempts}:${job.lastError ?? ""}`,
       ),
-      progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+      progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
     });
   return {
     db,
     get injected() {
       return injected;
     },
-    progress: (kind: string) =>
-      tracker.progress.filter((update) => update.kind === kind).map((update) => update.body),
+    progress: async (kind: SessionActivityKind) =>
+      (await postedTexts(db, kind)).map((update) => update.body),
     detail,
     async until(done: () => Promise<boolean>, each?: () => Promise<void>) {
       await waitFor(
@@ -201,21 +195,4 @@ function pendingMerge(db: Db, set: { runAt: number }): Promise<void> {
         .where(and(eq(q.t.job.queue, JOB_KIND.merge), eq(q.t.job.status, "pending"))),
     ),
   );
-}
-
-function linearEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:limited",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "limited",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }

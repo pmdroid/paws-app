@@ -51,13 +51,13 @@ export default {
   }),
   agent: () => [],
   async run(proof) {
-    await proof.delegate();
-    await proof.waitFor("the limit question", () => !!proof.linear.questions[0]);
-    const [question] = proof.linear.questions;
+    await proof.start();
+    await proof.waitFor("the limit question", async () => !!(await proof.questions())[0]);
+    const [question] = await proof.questions();
     const breakdown = "Counted: implementation 3 h. Not counted: Closeout 3 h 20 min.";
     proof.expect(
-      "Linear asks once and reports both totals",
-      proof.linear.questions.length === 1 && !!question?.body.includes(breakdown),
+      "The session asks once and reports both totals",
+      (await proof.questions()).length === 1 && !!question?.body.includes(breakdown),
       question?.body,
     );
   },

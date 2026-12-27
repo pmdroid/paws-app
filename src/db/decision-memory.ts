@@ -262,26 +262,3 @@ export function* recordDecisionSuggestionSteps(q: Q, suggestion: NewSuggestion) 
   );
   return saved!.id;
 }
-
-export function* openDecisionSuggestionSteps(q: Q, id: string, questionId: string) {
-  const { decisionSuggestion: s } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ decisionId: s.decisionId, revision: s.revision, statement: s.statement })
-      .from(s)
-      .where(and(eq(s.id, id), eq(s.questionId, questionId), isNull(s.acceptedAt))),
-  );
-  return row ?? null;
-}
-
-export function* acceptDecisionSuggestionSteps(q: Q, id: string, acceptedBy: string, now: number) {
-  const { decisionSuggestion: s } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(s)
-      .set({ acceptedBy, acceptedAt: now })
-      .where(and(eq(s.id, id), isNull(s.acceptedAt)))
-      .returning({ id: s.id }),
-  );
-  return rows.length > 0;
-}

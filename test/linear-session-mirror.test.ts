@@ -915,7 +915,6 @@ describe("the Linear plugin in Paws", () => {
       jobs: new JobLoop(db, fake),
       outbox: new OutboxDispatcher(db, fake),
       pawsRoot: "/tmp/paws-linear-session-mirror",
-      tracker: null,
       clock: fake,
       remoteFollowUp: (itemId, body) => {
         followUps.push({ itemId, body });

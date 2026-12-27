@@ -150,6 +150,7 @@ test("Continue at the time limit starts a fresh budget and resumes it", async ()
   expect(fresh.map((row) => row.payload)).toEqual([
     {
       sessionId: "ses",
+      itemId: item.id,
       kind: "thought",
       body: "Starting on your request with a fresh 30-minute fixes time limit.",
     },

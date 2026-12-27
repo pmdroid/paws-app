@@ -107,8 +107,6 @@ describe("config", () => {
     const runtime = loadRuntime({ PAWS_HOME: home });
     expect(runtime.configError).toBeNull();
     expect(runtime.databaseUrl).toBeNull();
-    expect(runtime.linearTeam).toBeNull();
-    expect(runtime.linearTeamId).toBeNull();
     expect(runtime.linearViewerId).toBeNull();
     expect(runtime.repos).toEqual([]);
     expect(runtime.publicUrl).toBeNull();
@@ -118,23 +116,17 @@ describe("config", () => {
     const set = loadRuntime({
       PAWS_HOME: home,
       PAWS_DATABASE_URL: "postgres://env@localhost/paws",
-      LINEAR_TEAM: "OPS",
-      LINEAR_TEAM_ID: "team_ops",
       LINEAR_APP_USER_ID: "viewer_2",
       PAWS_WEBHOOKS: "1",
       PAWS_GITHUB_REPOS: "acme/env",
       PAWS_PUBLIC_URL: "https://env.example",
-      LINEAR_ACCESS_TOKEN: "lin_oauth_from_env",
     });
     expect(set).toMatchObject({
       databaseUrl: "postgres://env@localhost/paws",
-      linearTeam: "OPS",
-      linearTeamId: "team_ops",
       linearViewerId: "viewer_2",
       webhooks: true,
       repos: ["acme/env"],
       publicUrl: "https://env.example",
-      linearAccessToken: "lin_oauth_from_env",
     });
   });
 

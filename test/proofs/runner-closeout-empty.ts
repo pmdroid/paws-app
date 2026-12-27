@@ -10,7 +10,6 @@ export default {
   covers: ["src/loop/orchestrator.ts", "src/loop/incomplete-report.ts"],
   summary:
     "An empty checks command report completes an unchanged head without asking and asks for a Closeout retry on a changed head.",
-  secondIssue: true,
   files: {
     ".agents/paws.yaml": "version: 1\nrulecheck: { mode: enforce }\n",
     ".rulecheck/rules/test.rule.ts": "export {};\n",
@@ -60,7 +59,7 @@ export default {
       ),
   }),
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const completed = await proof.waitFor(
       "Paws completes the unchanged head without asking",
       async () => (await proof.itemState(ACME)) === "completed",
@@ -76,33 +75,35 @@ export default {
         unchangedCheck.command &&
         unchangedCheck.atBase &&
         unchangedCheck.mode === "enforce" &&
-        !proof.linear.questions.some(({ sessionId }) => sessionId === ACME.sessionId) &&
+        (await proof.questions(ACME)).length === 0 &&
         transitions.at(-1)?.event === "answer_completed" &&
         transitions.at(-1)?.from === "verifying" &&
-        proof.linear.issueStateTypes.get(ACME.issueId) === "completed" &&
+        proof.issueUpdates.some(
+          ({ update }) => update.kind === "status" && update.status === "done",
+        ) &&
         proof.github.opened.length === 0,
       { checks: [...checks], transitions },
     );
 
-    await proof.delegate(ACME_B);
+    await proof.start(ACME_B);
     const blocked = await proof.waitFor(
       "Paws asks how to proceed after the changed head gets an empty report",
       async () => (await proof.itemState(ACME_B)) === "awaiting_input",
     );
     const changedChecks = () => checks.filter(({ item }) => item.startsWith(ACME_B.identifier));
-    const retry = proof.linear.questions.find(({ sessionId }) => sessionId === ACME_B.sessionId);
+    const retry = (await proof.questions(ACME_B))[0];
     proof.expect(
       "The changed head has no check result and Paws offers a Closeout retry",
       blocked &&
         changedChecks().length === 1 &&
         changedChecks().every(({ command, atBase }) => command && !atBase) &&
         retry?.body.includes("the runner's Closeout listed no checks") === true &&
-        retry.options?.includes("Retry Closeout") === true &&
+        (retry.options as string[] | null)?.includes("Retry Closeout") === true &&
         proof.github.opened.length === 0,
       { checks: changedChecks(), retry },
     );
 
-    await proof.answerInLinear("Retry Closeout", ACME_B);
+    await proof.answer("Retry Closeout", ACME_B);
     proof.expect(
       "Retry Closeout runs another checks command and publishes the changed head",
       (await proof.waitFor(

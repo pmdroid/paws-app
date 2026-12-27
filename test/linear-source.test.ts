@@ -7,15 +7,10 @@ import { join } from "node:path";
 import { sealSecret } from "../src/credentials";
 import {
   beginImplementRun,
-  copyLinearStateToPluginSteps,
-  effectiveLinearPluginPathSteps,
   getWorkItemSteps,
   standaloneWorkspaceSteps,
   applyWorkItemEventSteps,
   recordSessionActivitySteps,
-  setLinearPathDefaultSteps,
-  setLinearPluginPathSteps,
-  setSyncCursor,
   writeSecretSteps,
   type Db,
 } from "../src/db";
@@ -23,8 +18,6 @@ import {
   createLinearSource,
   isLinearSource,
   linearSourceSettings,
-  writeStoredToken,
-  type LinearAuth,
   type LinearSourceOptions,
 } from "../src/linear";
 import {
@@ -35,7 +28,7 @@ import {
 } from "../src/plugins";
 import { startServer } from "../src/server";
 import { createWorkspaceAccess, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
-import { tempHome } from "./helpers";
+import { saveLinearSignIn, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 import { wireSourceHost } from "./wire-sources";
@@ -501,72 +494,6 @@ describe("Linear source connect flow", () => {
     expect(linear.tokenRequests).toEqual([]);
   });
 
-  test("an existing workspace's token is adopted with no new Linear sign-in", async () => {
-    const linear = fakeLinear();
-    const source = sourceWith(linear, {
-      adopt: async (workspaceId) =>
-        workspaceId === "workspace"
-          ? {
-              token: {
-                accessToken: "existing",
-                refreshToken: "existing-refresh",
-                expiresAtMs: NOW + 3_600_000,
-                scope: null,
-                actor: "app",
-              },
-              clientId: "client-1",
-            }
-          : null,
-    });
-    const context = contextOf();
-    expect(await source.start(context, { callbackUrl: CALLBACK, state: "state" })).toEqual({
-      kind: "connected",
-      account: { id: "org", name: "Acme" },
-    });
-    expect(linear.tokenRequests).toEqual([]);
-    expect(linear.queries[0]!.token).toBe("existing");
-  });
-
-  const oldPath = (token: string | null): LinearAuth => ({
-    hasToken: async () => token !== null,
-    ensureFresh: async () => token!,
-    forceRefresh: async () => token!,
-  });
-
-  test("the old path's token connects with no new Linear sign-in and is not copied", async () => {
-    const linear = fakeLinear();
-    const source = sourceWith(linear, { sharedAuth: () => oldPath("old-path") });
-    const context = contextOf();
-    expect(await source.start(context, { callbackUrl: CALLBACK, state: "state" })).toEqual({
-      kind: "connected",
-      account: { id: "org", name: "Acme" },
-    });
-    expect(linear.queries.map((query) => query.token)).toEqual(["old-path"]);
-    expect(context.stored.secrets.has("token")).toBe(false);
-    expect(await source.provider(context).connection()).toEqual({ connected: true });
-  });
-
-  test("an install that signed in itself never goes back to the old path's token", async () => {
-    const linear = fakeLinear();
-    let old: string | null = null;
-    const { context, provider } = await connected(linear, { sharedAuth: () => oldPath(old) });
-    old = "old-path";
-    linear.queries.length = 0;
-    await provider.resolveActor({ id: "linear-ada" });
-    expect(linear.queries.map((query) => query.token)).toEqual(["access-1"]);
-    context.stored.secrets.delete("token");
-    expect(await provider.connection()).toMatchObject({ connected: false });
-  });
-
-  test("an old path's token that Linear refuses leads to a new sign-in", async () => {
-    const linear = fakeLinear();
-    linear.refused.add("old-path");
-    const { provider } = await connected(linear, { sharedAuth: () => oldPath("old-path") });
-    linear.queries.length = 0;
-    await provider.resolveActor({ id: "linear-ada" });
-    expect(linear.queries.map((query) => query.token)).toEqual(["access-1"]);
-  });
-
   test("a token from the environment connects without the browser", async () => {
     const linear = fakeLinear();
     const source = sourceWith(linear, { env: { LINEAR_ACCESS_TOKEN: "from-env" } });
@@ -812,7 +739,7 @@ describe("Linear source Doctor rows", () => {
 });
 
 describe("Linear source in the source host", () => {
-  test("an existing workspace upgrades with no reconnect, and its rows reach Doctor", async () => {
+  test("a workspace connects with the token from the environment, and its rows reach Doctor", async () => {
     const store = await tempStore();
     const linear = fakeLinear();
     let intake: IssueIntake | undefined;
@@ -822,18 +749,7 @@ describe("Linear source in the source host", () => {
           .insert(q.t.workspace)
           .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
       );
-      const source = sourceWith(linear, {
-        adopt: async () => ({
-          token: {
-            accessToken: "existing",
-            refreshToken: "existing-refresh",
-            expiresAtMs: NOW + 3_600_000,
-            scope: null,
-            actor: "app",
-          },
-          clientId: "client-1",
-        }),
-      });
+      const source = sourceWith(linear, { env: { LINEAR_ACCESS_TOKEN: "existing" } });
       const wired = await wireSourceHost(store.db, {
         issueSources: [source],
         secrets: {
@@ -906,15 +822,6 @@ describe("Linear source in the source host", () => {
           revokedAt: null,
         }),
     );
-    if (!options.githubSignIn)
-      await db.transaction((q) =>
-        setLinearPluginPathSteps(q, {
-          workspaceId: "workspace",
-          mode: "plugin",
-          changedBy: "ada",
-          now: Date.now(),
-        }),
-      );
     const wiring = await wireSourceHost(db, {
       env: { LINEAR_WEBHOOK_SECRET: WEBHOOK_SECRET },
       linearPlugin: !options.githubSignIn,
@@ -1024,9 +931,6 @@ describe("Linear source in the source host", () => {
       const native = await start("before-connect");
       if (!native.ok) throw new Error(native.refusal.message);
       const { item } = await beginImplementRun(db, native.item.id, Date.now());
-      expect((await db.run((q) => effectiveLinearPluginPathSteps(q, "workspace"))).mode).toBe(
-        "plugin",
-      );
       await signInToLinear();
       expect(await db.run(standaloneWorkspaceSteps)).toMatchObject({
         id: "workspace",
@@ -1916,7 +1820,7 @@ describe("Linear source in the source host", () => {
     }
   });
 
-  test("a workspace on the plugin path takes over what the setup link connected", async () => {
+  test("a workspace uses what the setup link connected", async () => {
     const store = await tempStore();
     const home = tempHome();
     const secretsDir = join(home, "secrets");
@@ -1931,10 +1835,6 @@ describe("Linear source in the source host", () => {
     const start = () =>
       wireSourceHost(store.db, { ...options, linearPlugin: true, linearWebhooks: true });
     try {
-      await store.db.transaction((q) =>
-        setLinearPathDefaultSteps(q, { mode: "plugin", changedBy: null, now: 1 }),
-      );
-      await writeStoredToken(store.db, secretsDir, token);
       const sealed = sealSecret(secretsDir, "linear-webhook", WEBHOOK_SECRET);
       await store.db.run((q) => writeSecretSteps(q, "linear-webhook", sealed, null));
       await seed(store.db, (q) =>
@@ -1942,6 +1842,7 @@ describe("Linear source in the source host", () => {
           .insert(q.t.workspace)
           .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
       );
+      await saveLinearSignIn(store.db, secretsDir, token);
       const first = await start();
       await first.host.start();
       const [listing] = await first.host.list("workspace");
@@ -1949,7 +1850,7 @@ describe("Linear source in the source host", () => {
       expect(await first.linearSource!.webhookSecrets()).toEqual([WEBHOOK_SECRET]);
       await waitFor(async () =>
         (await first.host.health("workspace")).some(
-          (row) => row.label === "linear-workspace" && row.detail === "Acme",
+          (row) => row.label === "linear-workspace" && row.detail === "Org",
         ),
       );
       await first.host.disconnect("workspace", "linear");
@@ -1961,84 +1862,6 @@ describe("Linear source in the source host", () => {
       expect(await second.host.list("workspace")).toMatchObject([{ state: "disconnected" }]);
       await second.host.stop();
       await second.intake.stop();
-    } finally {
-      await store.close();
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
-
-  test("every workspace moves to the plugin at the first start, with fresh state, and stays there", async () => {
-    const store = await tempStore();
-    const home = tempHome();
-    const secretsDir = join(home, "secrets");
-    const effective = (id: string) => store.db.run((q) => effectiveLinearPluginPathSteps(q, id));
-    const catchUp = () =>
-      store.db.run((q) =>
-        q.all(
-          q.orm
-            .select({ value: q.t.issueSourceState.value })
-            .from(q.t.issueSourceState)
-            .where(eq(q.t.issueSourceState.key, "catch-up")),
-        ),
-      );
-    const boot = async (at: number) => {
-      const wired = await wireSourceHost(store.db, {
-        env: {},
-        paths: { home, secretsDir },
-        linearFetch: fakeLinear().fetch,
-        linearPlugin: true,
-        linearWebhooks: true,
-        now: () => at,
-      });
-      await wired.host.stop();
-      await wired.intake.stop();
-    };
-    try {
-      await writeStoredToken(store.db, secretsDir, {
-        accessToken: "access",
-        refreshToken: "refresh",
-        expiresAtMs: Date.now() + 86_400_000,
-        scope: null,
-        actor: "app" as const,
-      });
-      await seed(store.db, (q) =>
-        q.orm.insert(q.t.workspace).values([
-          { id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 },
-          { id: "stays", linearOrganizationId: "org-2", name: "Stays", createdAt: 1 },
-        ]),
-      );
-      await store.db.transaction(function* (q) {
-        yield* copyLinearStateToPluginSteps(q, "workspace", 5);
-        yield* setLinearPluginPathSteps(q, {
-          workspaceId: "stays",
-          mode: "builtin",
-          changedBy: null,
-          now: 1,
-        });
-      });
-      await setSyncCursor(store.db, "linear", 700);
-      await boot(1_000);
-      expect(await catchUp()).toEqual([{ value: { v: "700" } }, { value: { v: "700" } }]);
-      expect(await effective("workspace")).toMatchObject({
-        mode: "plugin",
-        override: null,
-        default: { mode: "plugin", changedAt: 1_000 },
-      });
-      expect(await effective("stays")).toMatchObject({ mode: "plugin", override: null });
-
-      await setSyncCursor(store.db, "linear", 900);
-      await boot(2_000);
-      expect(await catchUp()).toEqual([{ value: { v: "700" } }, { value: { v: "700" } }]);
-      expect((await effective("workspace")).default.changedAt).toBe(1_000);
-
-      await store.db.transaction((q) =>
-        setLinearPathDefaultSteps(q, { mode: "builtin", changedBy: "ada", now: 3_000 }),
-      );
-      await boot(4_000);
-      expect(await effective("workspace")).toMatchObject({
-        mode: "plugin",
-        default: { mode: "plugin", changedAt: 4_000 },
-      });
     } finally {
       await store.close();
       rmSync(home, { recursive: true, force: true });

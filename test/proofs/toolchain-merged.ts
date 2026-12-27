@@ -32,7 +32,7 @@ export default {
             },
           ],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the toolchain question is asked and the item waits for input",
       async () => (await proof.itemState()) === "awaiting_input",

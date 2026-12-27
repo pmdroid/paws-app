@@ -14,7 +14,6 @@ export default {
   ],
   summary:
     "A blocked verifier retries the same head without spending a round. Its finding restarts the implementer and the new candidate passes.",
-  config: "[experimental]\nplugin_system = true\n",
   policy: `specVersion: "0.1"
 items:
   - id: shelves
@@ -48,20 +47,22 @@ items:
   agent: fixRound.agent,
   async run(proof) {
     attempts.length = 0;
-    await proof.delegate();
+    await proof.start();
     const blocked = await proof.waitFor(
       "the verifier asks for a retry",
       async () => (await proof.itemState()) === "awaiting_input",
     );
-    await proof.flushLinear();
-    const retry = proof.linear.questions.find((q) => q.options?.includes("Retry Closeout"));
+    await proof.flushPosts();
+    const retry = (await proof.questions()).find((q) =>
+      (q.options as string[] | null)?.includes("Retry Closeout"),
+    );
     proof.expect(
       "The blocked stage offers a retry before a pull request",
       blocked && !!retry && proof.github.opened.length === 0,
-      { attempts, questions: proof.linear.questions },
+      { attempts, questions: await proof.questions() },
     );
     if (!retry) return;
-    await proof.answerInLinear("Retry Closeout");
+    await proof.answer("Retry Closeout");
     const done = await proof.waitFor(
       "the corrected candidate merges",
       async () => (await proof.itemState()) === "merged",

@@ -15,7 +15,6 @@ import {
   type WorkItemRecord,
 } from "../db";
 import type { GitHubBinding, GitHubClient } from "../../packages/plugin-github/src/github";
-import { createFakeTracker } from "../linear";
 import { validHostToolDefinitions } from "../../test/host-tool-definitions";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
@@ -88,7 +87,6 @@ async function setup(options: { switchOn: boolean; pull: boolean; mode?: string 
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot,
-    tracker: createFakeTracker(),
     repositories: [repository],
     githubForRepository: forGitHub(() => binding),
   }) as unknown as {

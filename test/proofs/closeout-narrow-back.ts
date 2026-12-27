@@ -104,7 +104,7 @@ items:
       : [];
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const merged = await proof.waitFor(
       "the item is merged",
       async () =>

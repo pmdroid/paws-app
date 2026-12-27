@@ -7,8 +7,6 @@ import { JOB_KIND, ulid } from "../core";
 export type ItemHoldReason =
   | "blocked"
   | "project"
-  | "reconciling"
-  | "snapshot"
   | "cap"
   | "slot"
   | "workspace"

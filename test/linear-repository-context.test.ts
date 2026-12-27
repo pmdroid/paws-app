@@ -1,4 +1,3 @@
-import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -8,29 +7,16 @@ import {
   JobLoop,
   OutboxDispatcher,
   getWorkItem,
-  getLinearSessionGeneration,
   getWorkItemRepository,
+  listOutbox,
   taskRequiresRepositorySteps,
-  type Db,
 } from "../src/db";
-import {
-  createFakeTracker,
-  createLinearFileTransfer,
-  type AcceptedLinearEvent,
-} from "../src/linear";
 import { type AgentLaunch } from "../src/loop";
-import { findOpenQuestion } from "../src/questions";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
-import { workspaceAdmission } from "./fake-workspace";
+import { askedQuestions, attachTestWork, postedTexts, testIssue } from "./start-work";
 
-const scenarios = [
-  "answer",
-  "artifact",
-  "clarify",
-  "repository_choice",
-  "repository_freeform",
-] as const;
+const scenarios = ["answer", "artifact", "open_repository"] as const;
 
 test.each(
   scenarios.flatMap((scenario) => [
@@ -38,10 +24,11 @@ test.each(
     { scenario, execution: "remote" },
   ]),
 )(
-  "repository-backed $scenario uses $execution execution across restart",
+  "result work ($scenario) reads only its own repository, on $execution execution across restart",
   async ({ scenario, execution }) => {
     const mode = scenario === "artifact" ? "artifact" : "answer";
-    const repositoryChoice = scenario.startsWith("repository_");
+    // Invariant: Result work with its repository left open needs none, so Paws asks for none.
+    const bound = scenario !== "open_repository";
     const home = tempHome();
     const root = join(home, "paws");
     const source = join(home, "source");
@@ -61,71 +48,36 @@ test.each(
       "Seed",
     ]);
     const initialHead = (await git(["-C", source, "rev-parse", "HEAD"])).trim();
-    const open = await tempStore();
-    const db: Db = open.db;
-    const tracker = createFakeTracker([
-      {
-        linearIssueId: "issue",
-        identifier: "ENG-1",
-        title: "Explain or screenshot this repository",
-        description: null,
-        subIssues: [],
-      },
-    ]);
+    const { db, close } = await tempStore();
     const repository = { owner: "acme", repo: "app", remoteUrl: source };
-    let uploads = 0;
-    const files = createLinearFileTransfer({
-      client: {
-        query: async () => ({
-          fileUpload: {
-            success: true,
-            uploadFile: {
-              uploadUrl: "https://storage.example/upload",
-              assetUrl: "https://uploads.linear.app/workspace/result.txt",
-              headers: [],
-            },
-          },
-        }),
-      },
-      auth: { ensureFresh: async () => "host-only-token" },
-      fetch: async (_url, request) => {
-        expect(request?.method).toBe("PUT");
-        uploads++;
-        return new Response(null, { status: 200 });
-      },
-    });
     const purposes: string[] = [];
     const reads: string[] = [];
     const launchFixture: AgentLaunch = (input) => {
       purposes.push(input.purpose);
-      const classifier = input.purpose === "classify";
-      const choosing = input.purpose === "select_repository";
-      if (!classifier && !choosing) {
-        expect(input.purpose).toBe(mode);
+      expect(input.purpose).toBe(mode);
+      if (bound) {
         expect(input.prompt).toContain("./repository");
         expect(input.prompt).toContain(initialHead);
         expect(readFileSync(join(input.worktree, "repository", "app.txt"), "utf8")).toBe(
           "Application source",
         );
-        expect(existsSync(join(input.worktree, "repository", ".git"))).toBe(false);
+      } else {
+        expect(input.prompt).not.toContain("./repository");
+        expect(existsSync(join(input.worktree, "repository"))).toBe(false);
       }
-      const script = join(home, `${purposes.length}.script.json`);
-      const trace = join(home, `${purposes.length}.trace.json`);
+      expect(existsSync(join(input.worktree, "repository", ".git"))).toBe(false);
+      const script = join(home, "script.json");
       writeFileSync(
         script,
         JSON.stringify({
           steps: [
-            ...(!classifier && !choosing
-              ? [
-                  { type: "fs_read", path: "repository/app.txt" },
-                  {
-                    type: "fs_write",
-                    path: "repository/app.txt",
-                    content: "Private scratch source",
-                  },
-                ]
-              : []),
-            ...(!classifier && !choosing && mode === "artifact"
+            { type: "fs_read", path: "repository/app.txt" },
+            {
+              type: "fs_write",
+              path: "repository/app.txt",
+              content: "Private scratch source",
+            },
+            ...(mode === "artifact"
               ? [
                   {
                     type: "fs_write",
@@ -144,18 +96,7 @@ test.each(
               type: "update",
               update: {
                 sessionUpdate: "agent_message_chunk",
-                content: {
-                  type: "text",
-                  text: classifier
-                    ? JSON.stringify(
-                        scenario === "clarify" && purposes.length === 1
-                          ? { mode: "clarify", question: "What should I prepare?" }
-                          : { mode, repository: true },
-                      )
-                    : choosing
-                      ? JSON.stringify({ repositoryFullName: "acme/app" })
-                      : "Complete repository result.",
-                },
+                content: { type: "text", text: "Complete repository result." },
               },
             },
             { type: "end" },
@@ -164,33 +105,40 @@ test.each(
       );
       return {
         command: process.execPath,
-        args: [resolve(import.meta.dir, "../src/acp/testing/fake-agent.ts"), trace, script],
+        args: [
+          resolve(import.meta.dir, "../src/acp/testing/fake-agent.ts"),
+          join(home, "trace.json"),
+          script,
+        ],
         env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home },
       };
     };
     const attach = () => {
       const jobs = new JobLoop(db, systemClock);
       const outbox = new OutboxDispatcher(db, systemClock);
-      const orchestrator = attachOrchestrator({
+      const orchestrator = attachTestWork({
         store: db,
-        admission: workspaceAdmission(db),
         jobs,
         outbox,
         home,
         pawsRoot: root,
-        tracker,
-        files,
         secretsDir: join(root, "secrets"),
-        linearTaskModes: true,
-        repositories: repositoryChoice
-          ? [{ ...repository, repo: "other" }, repository]
-          : [repository],
+        publicUrl: "https://paws.example",
+        workFiles: { root: join(home, "work-files"), secrets: async () => false },
+        repositories: bound ? [repository] : [{ ...repository, repo: "other" }, repository],
         repositoryAccess: async (selected, _signal, access) => {
           expect(selected.owner).toBe(repository.owner);
           expect(access).toBe("read");
-          reads.push(access!);
+          reads.push(selected.repo);
           return true;
         },
+        issues: [
+          testIssue("ENG-1", {
+            title: "Explain or screenshot this repository",
+            mode,
+            ...(bound ? {} : { repository: null }),
+          }),
+        ],
         launch:
           execution === "local"
             ? launchFixture
@@ -200,21 +148,6 @@ test.each(
         remoteExecution:
           execution === "remote"
             ? {
-                agentForSession(sessionId, purpose) {
-                  expect(sessionId).toBe("session");
-                  return async (options) =>
-                    runAgent({
-                      ...options,
-                      ...launchFixture({
-                        purpose,
-                        role: options.role,
-                        profile: options.profile,
-                        itemId: options.itemId,
-                        worktree: options.worktreePath,
-                        prompt: options.prompt,
-                      }),
-                    });
-                },
                 agentForItem(itemId) {
                   return async (options) => {
                     expect((await getWorkItem(db, itemId))?.currentRunId).not.toBeNull();
@@ -238,89 +171,43 @@ test.each(
     };
     let f = attach();
     try {
-      const event: AcceptedLinearEvent = {
-        dedupeKey: "created",
-        deliveryId: null,
-        source: "webhook",
-        action: "created",
-        sessionId: "session",
-        issueId: "issue",
-        activityId: null,
-        body: null,
-        signal: null,
-        updatedAtMs: 1,
-        payload: JSON.stringify({ agentSession: { creatorId: "human" } }),
-      };
-      await f.orchestrator.onLinearEvent(event);
-      const itemId = (await db.run((q) =>
-        q.one(q.orm.select({ id: q.t.workItem.id }).from(q.t.workItem)),
-      ))!.id;
+      const { id } = await f.orchestrator.startIssue();
       expect(purposes).toEqual([]);
-      if (scenario === "clarify") {
-        await f.jobs.tick();
-        expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
-        await f.orchestrator.onLinearEvent({
-          ...event,
-          dedupeKey: "clarification",
-          action: "prompted",
-          activityId: "clarification",
-          body: "Explain the repository source",
-          payload: JSON.stringify({ agentActivity: { userId: "human" } }),
-          updatedAtMs: Date.now() + 1,
-          activityCreatedAtMs: Date.now() + 1,
-          actorId: "human",
-        });
-      }
-      if (repositoryChoice) {
-        await f.jobs.tick();
-        expect((await findOpenQuestion(db, "session"))?.options).toHaveLength(2);
-        expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
-      }
+      await f.orchestrator.shutdown();
       await f.outbox.idle();
       f = attach();
-      if (repositoryChoice) {
-        await f.orchestrator.onLinearEvent({
-          ...event,
-          dedupeKey: "repository-answer",
-          action: "prompted",
-          activityId: "repository-answer",
-          body: scenario === "repository_freeform" ? "Use app, not other." : "2",
-          payload: JSON.stringify({ agentActivity: { userId: "human" } }),
-          updatedAtMs: Date.now() + 1,
-          activityCreatedAtMs: Date.now() + 1,
-          actorId: "human",
-        });
-        expect(await getLinearSessionGeneration(db, "session")).toBe(0);
-      }
       await f.jobs.tick();
-      expect((await getWorkItem(db, itemId))?.state).toBe("completed");
-      expect(await getWorkItemRepository(db, itemId)).toEqual(repository);
-      expect(await db.run((q) => taskRequiresRepositorySteps(q, itemId))).toBe(true);
-      expect(purposes).toEqual(
-        scenario === "clarify"
-          ? ["classify", "classify", mode]
-          : scenario === "repository_freeform"
-            ? ["classify", "select_repository", mode]
-            : ["classify", mode],
-      );
-      expect(reads).toEqual(Array(repositoryChoice ? 5 : 1).fill("read"));
-      expect(tracker.statuses).toEqual(
-        mode === "artifact" ? [{ linearIssueId: "issue", stateType: "completed" }] : [],
-      );
-      expect(uploads).toBe(mode === "artifact" ? 1 : 0);
+      expect((await getWorkItem(db, id))?.state).toBe("completed");
+      expect(await getWorkItemRepository(db, id)).toEqual(bound ? repository : null);
+      expect(await db.run((q) => taskRequiresRepositorySteps(q, id))).toBe(bound);
+      expect(await askedQuestions(db)).toEqual([]);
+      expect(purposes).toEqual([mode]);
+      expect(reads).toEqual(bound ? ["app"] : []);
+      expect(
+        (await listOutbox(db))
+          .filter((row) => row.target === "issue_source" && row.op === "status")
+          .map((row) => (row.payload as { update: { status: string } }).update.status),
+      ).toEqual(["started", "done"]);
+      const responses = await postedTexts(db, "response");
+      expect(responses).toHaveLength(1);
+      expect(responses[0]!.body).toContain("Complete repository result.");
+      if (mode === "artifact")
+        expect(responses[0]!.body).toMatch(/- \[result\.txt\]\(<https:\/\/paws\.example\/[^>]+>\)/);
       expect(readFileSync(join(source, "app.txt"), "utf8")).toBe("Application source");
       expect((await git(["-C", source, "rev-parse", "HEAD"])).trim()).toBe(initialHead);
       expect((await git(["-C", source, "branch", "--format=%(refname:short)"])).trim()).toBe(
         "main",
       );
       expect(existsSync(join(root, "worktrees"))).toBe(false);
-      const trace = JSON.parse(readFileSync(join(home, `${purposes.length}.trace.json`), "utf8"));
-      expect(trace.fs[0]).toMatchObject({ op: "read", ok: true, content: "Application source" });
+      const trace = JSON.parse(readFileSync(join(home, "trace.json"), "utf8"));
+      expect(trace.fs[0]).toMatchObject(
+        bound ? { op: "read", ok: true, content: "Application source" } : { op: "read", ok: false },
+      );
       expect(trace.fs[1].ok).toBe(mode === "artifact");
-      expect(tracker.progress.some((update) => update.kind === "response")).toBe(true);
     } finally {
+      await f.orchestrator.shutdown();
       await f.outbox.idle();
-      await open.close();
+      await close();
     }
   },
   20_000,

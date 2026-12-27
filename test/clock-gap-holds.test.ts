@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { and, asc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { FakeClock, JOB_KIND, type Checkpoint } from "../src/core";
 import {
-  JobLoop,
-  OutboxDispatcher,
   applyWorkItemEvent,
   beginImplementRun,
   bindWorkItemRepository,
@@ -20,15 +18,13 @@ import {
   type Db,
 } from "../src/db";
 import { HostSupervisor, WakeDetector } from "../src/host";
-import { askSteps, attachOrchestrator, questionEffects } from "../src/loop";
+import { askSteps, questionEffects } from "../src/loop";
 import {
   answerSteps,
   findOpenQuestion,
   type AnswerEffects,
   type QuestionReply,
 } from "../src/questions";
-import { workspaceAdmission } from "./fake-workspace";
-import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
 const loopAsk = (
@@ -142,9 +138,12 @@ async function snapshot(db: Db) {
       cancelRequested: item.cancelRequested,
     },
     run: item.currentRunId ? (await getRun(db, item.currentRunId))?.status : null,
-    jobs: (await listJobs(db))
-      .filter((job) => job.queue !== JOB_KIND.catchup)
-      .map((job) => ({ id: job.id, queue: job.queue, status: job.status, runAt: job.runAt })),
+    jobs: (await listJobs(db)).map((job) => ({
+      id: job.id,
+      queue: job.queue,
+      status: job.status,
+      runAt: job.runAt,
+    })),
     questions: await db.run((q) =>
       q.all(
         q.orm
@@ -158,26 +157,12 @@ async function snapshot(db: Db) {
           .orderBy(asc(q.t.question.id)),
       ),
     ),
-    activities: (await listOutbox(db)).filter((message) => message.op !== "linear.catchup").length,
+    activities: (await listOutbox(db)).length,
   };
-}
-
-function orchestrate(db: Db, clock: FakeClock) {
-  const jobs = new JobLoop(db, clock);
-  attachOrchestrator({
-    store: db,
-    jobs,
-    outbox: new OutboxDispatcher(db, clock),
-    pawsRoot: tempHome(),
-    admission: workspaceAdmission(db),
-    clock,
-  });
-  return jobs;
 }
 
 async function observeGaps(db: Db, clock: FakeClock, gapMs: number): Promise<void> {
   const host = new HostSupervisor(db, clock, new WakeDetector(clock), 250);
-  const jobs = orchestrate(db, clock);
   const since = clock.now();
   try {
     await host.tick();
@@ -186,7 +171,6 @@ async function observeGaps(db: Db, clock: FakeClock, gapMs: number): Promise<voi
       await host.tick();
       clock.advance(250);
       await host.tick();
-      await jobs.tick([JOB_KIND.catchup]);
     }
   } finally {
     host.stop();

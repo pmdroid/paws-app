@@ -91,7 +91,7 @@ import {
   REPLY_MAX_LENGTH,
   validateCandidateAttribution,
   excludeInputs,
-  LINEAR_INPUT_DIRECTORY,
+  INPUT_DIRECTORY,
   assertDescendsFromAny,
   candidateBases,
   checkpointStart,
@@ -230,6 +230,8 @@ import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
 import { runTool, type ToolTransport } from "./tool";
+import { runBrowser } from "./browser";
+import { assertIsolatedCheckGuest } from "./isolated-guest";
 import { compactAcpEvent } from "./compact";
 import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
 import {
@@ -1584,6 +1586,15 @@ export async function executeRunnerCommand(
   const previewStart = new AbortController();
   try {
     enterPhase("checkout");
+    if (checks && command.browser) assertIsolatedCheckGuest(ISSUE_VM_MARKER);
+    if (checks && command.tool?.stage) {
+      if (options.toolTransport?.dedicatedIssueVm) {
+        if (!options.toolTransport.dedicatedIssueVm())
+          throw new Error("This isolated check requires a dedicated issue VM.");
+      } else {
+        assertIsolatedCheckGuest(ISSUE_VM_MARKER);
+      }
+    }
     if (
       issueVm &&
       (issueOpenCode ||
@@ -1762,7 +1773,7 @@ export async function executeRunnerCommand(
     } else if (!task) {
       mkdirSync(worktree, { mode: 0o700 });
     }
-    if (repository) await excludeInputs(worktree, LINEAR_INPUT_DIRECTORY);
+    if (repository) await excludeInputs(worktree, INPUT_DIRECTORY);
     const repositories = commandRepositories(
       command,
       emit,
@@ -1838,7 +1849,7 @@ export async function executeRunnerCommand(
     if (
       repository &&
       command.type !== "review" &&
-      !(checks && command.tool) &&
+      !(checks && (command.tool || command.browser)) &&
       command.repository.mainSha &&
       (checks || !resumed)
     ) {
@@ -1884,31 +1895,95 @@ export async function executeRunnerCommand(
         ]);
       }
     }
+    if (checks && command.tool?.stage?.requiresFullHistory) {
+      // Security: Hydrate only signed candidate/base history via the already-authorized Git relay.
+      // Security: No remote from repository config, credentials or relay address enters the scanner sandbox.
+      try {
+        const head = command.repository.baseSha;
+        const base = command.repository.mainSha ?? head;
+        if (
+          (await invokeGit(["-C", worktree, "rev-parse", "--is-shallow-repository"])).trim() !==
+          "false"
+        )
+          throw new Error("Shallow history");
+        const complete = (commit: string, bases: string[]) =>
+          fillMissingObjects({
+            worktree,
+            head: commit,
+            bases,
+            remoteUrl: options.codeAddress?.(),
+            env,
+            verifyComplete: true,
+            ...(options.signal ? { signal: options.signal } : {}),
+          });
+        for (const commit of new Set([base, head])) {
+          const tree = (await invokeGit(["-C", worktree, "rev-parse", commit + "^{tree}"])).trim();
+          if (!/^[a-f0-9]{40}$/.test(tree)) throw new Error("Tree unavailable");
+          await complete(tree, []);
+        }
+        if (base !== head) await complete(head, [base]);
+      } catch {
+        throw new Error(
+          "The check requires complete candidate history; the Git relay could not supply it.",
+        );
+      }
+    }
+    if (checks && command.tool?.stage?.on === "base") {
+      const base = command.repository.mainSha ?? command.repository.baseSha;
+      await invokeGit(["-C", worktree, "checkout", "--detach", base]);
+    }
     phase("checkout");
     enterPhase("mise");
-    const installed = options.preserveStalled
-      ? { binPaths: [] }
-      : await installCommandRuntimes(command, job.executionId, options, emit);
+    const installed =
+      options.preserveStalled ||
+      (checks && (command.tool !== undefined || command.browser !== undefined))
+        ? { binPaths: [] }
+        : await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
     if (installed.failure !== undefined) throw new RuntimeInstallFailure(installed.failure);
-    if (checks && command.tool) {
+    if (checks && (command.tool || command.browser)) {
       enterPhase("tool");
       runTemp = join(options.workRoot, ".paws", "runs", job.executionId, "tmp");
       mkdirSync(runTemp, { recursive: true, mode: 0o700 });
-      const ran = await runTool({
-        tool: command.tool,
-        cwd: worktree,
-        store: join(options.home, ".paws-tools"),
-        temporary: runTemp,
-        signal: options.signal!,
-        ...options.toolTransport,
-      });
+      const name = command.browser ? "browser" : command.tool!.name;
+      const started = Date.now();
+      if (command.browser) {
+        assertIsolatedCheckGuest(ISSUE_VM_MARKER);
+        const expected = command.browser.head;
+        if (command.browser.on === "base")
+          await invokeGit(["-C", worktree, "checkout", "--detach", expected]);
+        if ((await invokeGit(["-C", worktree, "rev-parse", "HEAD"])).trim() !== expected)
+          throw new Error("Browser candidate commit mismatch");
+      }
+      const ran = command.browser
+        ? {
+            bytes: await runBrowser(command.browser, worktree, options.signal!),
+            exitCode: 0,
+            durationMs: Date.now() - started,
+            stderrTail: "",
+          }
+        : await runTool({
+            tool: command.tool!,
+            cwd: worktree,
+            store: join(options.home, ".paws-tools"),
+            temporary: runTemp,
+            signal: options.signal!,
+            ...options.toolTransport,
+          });
       options.signal!.throwIfAborted();
+      if (
+        command.browser &&
+        ((await invokeGit(["-C", worktree, "rev-parse", "HEAD"])).trim() !== command.browser.head ||
+          (
+            await invokeGit(["-C", worktree, "status", "--porcelain", "--untracked-files=no"])
+          ).trim())
+      )
+        throw new Error("Browser candidate changed while it was being checked");
       const { bytes, ...report } = ran;
       const output = RunnerArtifactSchema.parse({
         id: randomUUID(),
-        path: `${command.tool.name}.out`,
-        displayName: `${command.tool.name}.out`,
+        path: `${name}.out`,
+        displayName: `${name}.out`,
         mimeType: "application/octet-stream",
         sizeBytes: bytes.length,
         sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -1936,7 +2011,7 @@ export async function executeRunnerCommand(
           timedOut: false,
           authRequired: false,
           agentExited: true,
-          toolReport: { name: command.tool.name, ...report, output },
+          toolReport: { name, ...report, output },
         },
       };
       finishResult(JSON.stringify(result));

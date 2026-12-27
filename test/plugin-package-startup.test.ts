@@ -1,4 +1,3 @@
-import { seedSettings } from "./saved-settings";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -377,7 +376,7 @@ test("a new Paws asks for a coding agent, then for a restart, and then it's read
     pluginSetup(installed, stored, "agent-provider");
   expect(setup(empty, [])).toBe("missing");
   expect(setup(empty, [row])).toBe("restart");
-  expect(pluginSetup(empty, [row], "vm-provider", [])).toBe("missing");
+  expect(pluginSetup(empty, [row], "vm-provider")).toBe("missing");
   const failed = new Map([[NAME, [{ version: "1.0.0", sha256: "a", problem: "broken" }]]]);
   expect(setup({ ...empty, starts: failed }, [row])).toBe("missing");
   const running = { ...empty, agentProviders: [{} as (typeof empty.agentProviders)[number]] };
@@ -424,11 +423,10 @@ test("installed VM cards explain unsupported billing and missing inbound checks"
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, async (db) => {
-    await seedSettings(db, "[experimental]\nplugin_system = true\n");
     for (const id of ["safe", "unverified", "metered"]) {
       const code = `
         import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
-        import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
+        import { boatCatalogue } from "${import.meta.resolve("../packages/plugin-boat/src/catalogue")}";
         export default () => {
           const { plugin } = fakeVmProvider();
           return { ...plugin, catalogue: { ...boatCatalogue, billedWhile: "${id === "metered" ? "exists" : "awake"}" },

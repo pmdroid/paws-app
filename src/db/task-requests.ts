@@ -36,13 +36,6 @@ export function* getTaskClassificationSteps(q: Q, taskKey: string) {
   return row.classification as StoredTaskClassification;
 }
 
-export async function getTaskClassification(
-  store: Db,
-  taskKey: string,
-): Promise<StoredTaskClassification | null> {
-  return store.run((q) => getTaskClassificationSteps(q, taskKey));
-}
-
 export function* saveTaskClassificationSteps(
   q: Q,
   taskKey: string,
@@ -63,25 +56,4 @@ export async function saveTaskClassification(
   classification: StoredTaskClassification,
 ): Promise<void> {
   await store.run((q) => saveTaskClassificationSteps(q, taskKey, classification));
-}
-
-export function* resolveTaskClassificationSteps(
-  q: Q,
-  input: { taskKey: string; itemId: string; context: string },
-) {
-  const { taskRequest } = q.t;
-  const taskKey = `resolved:${input.taskKey}`;
-  yield* saveTaskClassificationSteps(q, taskKey, {
-    mode: "code",
-    context: input.context,
-    sourceItemId: input.itemId,
-  });
-  yield* q.exec(
-    q.orm
-      .update(taskRequest)
-      .set({
-        classification: stored(q, { mode: "code", redirect: { taskKey, itemId: input.itemId } }),
-      })
-      .where(eq(taskRequest.taskKey, input.taskKey)),
-  );
 }

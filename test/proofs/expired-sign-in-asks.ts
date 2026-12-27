@@ -24,13 +24,13 @@ export default {
     ];
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const asked = await proof.waitFor(
       "Paws asks about the sign-in",
       async () => (await proof.itemState()) === "awaiting_input",
       120_000,
     );
-    const question = proof.linear.questions.at(-1);
+    const question = (await proof.questions()).at(-1);
     proof.expect(
       "the question names the expired sign-in and offers Retry and Stop",
       asked &&
@@ -42,7 +42,7 @@ export default {
     await proof.waitFor("no retry follows", () => false, 3_000);
     const turns = () => proof.launches.filter((launch) => launch.purpose === "implement");
     proof.expect("the turn ran once before the question", turns().length === 1, turns().length);
-    await proof.answerInLinear("Retry");
+    await proof.answer("Retry");
     await proof.waitFor(
       "the item passes Closeout or stops",
       async () =>

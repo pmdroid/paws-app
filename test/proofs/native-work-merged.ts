@@ -7,14 +7,12 @@ import {
   listJobs,
   workspaceSessionIdsSteps,
 } from "../../src/db";
-import { createPublicationGate } from "../../src/intake";
-import { createAdmission, workspaceAdmitsStarts } from "../../src/scheduler";
+import { createAdmission, type ItemAdmission } from "../../src/scheduler";
 import { saveAndStartWorkSteps } from "../../src/work-start";
 import type { Proof } from "./harness";
 
-const checks: { phase: "publish" | "merge"; ready: boolean }[] = [];
+const checks: boolean[] = [];
 export default {
-  forbidLinear: true,
   covers: [
     "test/proofs/harness.ts",
     "src/work-start/**",
@@ -28,28 +26,19 @@ export default {
     "src/intake/readiness.ts",
     "test/fake-workspace.ts",
     "src/scheduler/admission.ts",
-    "src/intake/publication.ts",
     "test/proofs/fixtures/standalone-workspace.ts",
   ],
   summary:
-    "An admin of a workspace with no Linear organization, as a GitHub sign-in makes it, starts work in Paws on a connected repository. The scheduler admits it as Paws does with GitHub sign-in and no Linear, and it is built, verified, pushed and merged past the publication check, shown to the workspace's members, with nothing posted to Linear.",
+    "An admin of a workspace with no Linear organization, as a GitHub sign-in makes it, starts work in Paws on a connected repository. The scheduler admits it as Paws does with GitHub sign-in and no Linear, and it is built, verified, pushed and merged past the admission check, shown to the workspace's members, with nothing posted to Linear.",
   agent: widgetAgent,
-  startupGates(db) {
-    const admission = createAdmission({
-      db,
-      workspace: workspaceAdmitsStarts({ workspace: true, githubSignIn: true, linear: null }),
-    });
-    const gate = createPublicationGate({
-      store: db,
-      linear: () => null,
-      canMerge: async (itemId) => (await admission.canMerge(itemId)).ok,
-    });
+  admission(db): ItemAdmission {
+    const admission = createAdmission({ db, workspace: true });
     return {
-      admission,
-      publicationReady: async (itemId, phase, signal, candidate) => {
-        const ready = await gate.publicationReady(itemId, phase, signal, candidate);
-        checks.push({ phase, ready });
-        return ready;
+      ...admission,
+      async canMerge(itemId) {
+        const admitted = await admission.canMerge(itemId);
+        checks.push(admitted.ok);
+        return admitted;
       },
     };
   },
@@ -93,10 +82,8 @@ export default {
       { visible },
     );
     proof.expect(
-      "the push, pull request write and merge passed the publication check",
-      checks.some((check) => check.phase === "publish") &&
-        checks.some((check) => check.phase === "merge") &&
-        checks.every((check) => check.ready),
+      "the push and the merge passed the admission check",
+      checks.length > 0 && checks.every((ready) => ready),
       { checks },
     );
     const mergeJobs = async () =>
@@ -113,9 +100,11 @@ export default {
       merges.every((job) => job.status !== "pending" && job.status !== "running"),
       { merges: merges.map((job) => ({ status: job.status, attempts: job.attempts })) },
     );
-    await proof.flushLinear();
-    proof.expect("nothing was posted to Linear", proof.linear.questions.length === 0, {
-      questions: proof.linear.questions,
-    });
+    await proof.flushPosts();
+    proof.expect(
+      "nothing was posted to Linear",
+      (await proof.rowsForLinear()).length === 0,
+      await proof.rowsForLinear(),
+    );
   },
 } satisfies Proof;

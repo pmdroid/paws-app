@@ -79,7 +79,6 @@ function orchestratorFor(db: Db) {
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: "/tmp/paws-session-page-questions",
-    tracker: null,
     clock,
   });
 }

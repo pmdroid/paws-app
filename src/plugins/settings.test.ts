@@ -97,7 +97,7 @@ test("a VM provider's own key and settings stay out of runs", () => {
   ).toThrow('VM provider "sample" needs a secret with the ID "token".');
   const saved = { "vm-provider:sample": { model: "large" } };
   expect(() => resolvePluginInputs(createPluginRegistry([{ definition: own }]), saved)).toThrow(
-    "Unknown plugin",
+    "vm-provider:sample isn't installed",
   );
 });
 

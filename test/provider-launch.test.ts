@@ -61,8 +61,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
   const installed = createAgentProviderRegistry({
     integrations: AGENT_PACKAGES,
     builtins: [],
-    pluginSystem: true,
-    experimental: () => [provider],
+    installed: () => [provider],
     allowed: new Set([agent]),
   });
   const db = postgresDb(store.db.orm, installed.labels);

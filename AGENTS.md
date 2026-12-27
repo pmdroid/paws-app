@@ -56,7 +56,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/config`                     | Home paths, environment, saved settings, agent and merge settings     |
 | `src/core`                       | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                      | Workspace cost totals and member visibility                           |
-| `src/credentials`                | Secret file access and credential refresh                             |
+| `src/credentials`                | Secret files and sealed secrets                                       |
 | `src/dashboard`                  | Dashboard client, server contract and build                           |
 | `src/dashboard-links`            | Canonical dashboard paths and links                                   |
 | `src/db`                         | Postgres schema, migrations, domain rows, jobs, outbox and writes     |
@@ -151,7 +151,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 
 Import another module only through its `index.ts`. `test/boundaries.test.ts` fails the build otherwise. A new npm dependency is fine; a deep import is not.
 
-Each plugin's source lives in its own folder in `packages/`. Paws ships exe.dev, Boat and Hetzner through the imports in `src/plugins/index.ts`, the only file in `src` that may import these packages. Claude, Codex, OpenCode, Jira, GitHub Issues, Hoot, the cost export and OpenTelemetry don't ship: an admin installs their packages, and nothing in `src` may import them. The only exception is what the runner needs of Claude, Codex and OpenCode, in `src/plugins/index.ts`. `plugin.ts` holds the plugin; `index.ts` is the entry of the npm package, built with `bun src/index.ts plugin build packages/<name>`. `MOVED_PLUGINS` in `src/plugins/shipped.ts` names the only package that may use the ID of a plugin that ships or used to ship. The runner uses this code too, so `deploy/linux/package.py` puts each package's `src` in the runner's archive.
+Each plugin's source lives in its own folder in `packages/`. Claude, Codex, OpenCode, exe.dev, Boat, Hetzner, Linear, Jira, GitHub Issues, Hoot, the cost export and OpenTelemetry don't ship: an admin installs their packages, and nothing in `src` may import them. The only exception is what the runner needs of Claude, Codex and OpenCode, in `src/plugins/index.ts`. `plugin.ts` holds the plugin; `index.ts` is the entry of the npm package, built with `bun src/index.ts plugin build packages/<name>`. `MOVED_PLUGINS` in `src/plugins/shipped.ts` names the only package that may use the ID of a plugin that ships or used to ship. The runner uses this code too, so `deploy/linux/package.py` puts each package's `src` in the runner's archive.
 
 `bun run plugin:prepare [name…]` builds, checks and packs the packages that Paws can install, on an unchanged, current `main` with the locked libraries, and prints the publish commands for what isn't on npm yet; it never publishes. `bun run plugin:verify [name…]` compares them with npm afterwards and prints each `release` entry for `MOVED_PLUGINS`. A published version can't be replaced, so a later change needs a new version in the package and its plugin.
 
@@ -161,9 +161,11 @@ A plugin may import files in its own directory, the plugin API at `src/plugins/a
 
 GitHub lives only in `packages/plugin-github` and is bundled with Paws. `src/code-host/bundled.ts` is the one place that imports it; ask the active code host everywhere else. The package may import its own files, `src/plugins/api.ts` and `src/plugins/bundled-host.ts`, which holds what an in-process host shares with Paws, such as Git, the journal and metrics. `test/boundaries.test.ts` checks both directions.
 
-Linear's code lives in `packages/plugin-linear` under the same import rule. Only `src/linear` imports it. `src/linear` keeps the parts that use the Paws database and passes the rest on.
+A built package carries its own copy of every Paws file it imports. Keep state that Paws and a package must share in `sharedWithPlugins`, and give an error that Paws checks with `instanceof` a `sharedInstance` check, both in `src/core/shared.ts`.
 
-Run the exe.dev plugin adapter by itself with `bun test test/vm-provider-exe-dev.test.ts`. It builds the package and answers exe.dev's commands with `test/fake-exe-dev-api.ts`; no Paws server, database, enrolled runner, account credentials, or cloud VM is needed. Run `bun test test/issue-vm-dispatch.test.ts test/plugin-startup.test.ts` separately for host wiring and restart parity with a disposable database. The disabled startup path keeps the legacy driver. Changes to the plugin switch take effect for VM routing at restart.
+Linear's code lives in `packages/plugin-linear` under the same import rule. Only `src/linear` imports it. `src/linear` keeps the parts that use the Paws database and passes the rest on. `test/linear-in-core.test.ts` counts the mentions of Linear in each file outside the package against `test/linear-in-core.json`; a new file or a new mention fails. Put Linear code in the package and name general code for issue sources. Lower a count when you remove mentions; never raise one.
+
+Run the exe.dev plugin adapter by itself with `bun test test/vm-provider-exe-dev.test.ts`. It builds the package and answers exe.dev's commands with `test/fake-exe-dev-api.ts`; no Paws server, database, enrolled runner, account credentials, or cloud VM is needed. Run `bun test test/issue-vm-dispatch.test.ts test/plugin-startup.test.ts` separately for host wiring and restart parity with a disposable database.
 
 VM plugins own provider lifecycle calls and the runner setup strategy. A remote-exec bootstrap starts and polls the host-bound shared installer; a first-boot bootstrap renders the provider payload from trusted inputs. Paws owns the create claim, deadlines, enrollment, and worker eligibility. A return from installation isn't proof of a registered runner. A create-only payload is immutable for that provider resource during recovery: track the original non-secret issuance reference and expiry, not the bearer or payload, and never boot a recovered VM as if a new token had been installed.
 

@@ -14,8 +14,7 @@ import {
   type VmState,
 } from "../provisioning";
 import {
-  vmProviderExceptions,
-  type PreparedVmAdapter,
+  knownVm,
   type VmLifecycleReporter,
   type VmProviderPlugin,
   type VmRunnerBootstrap,
@@ -24,6 +23,7 @@ import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { createBudget, type CreateBudget } from "./budget";
 import { installFailureMessage } from "./driver";
 import { issueVmAptCommand } from "./resources";
+import type { PreparedVmAdapter } from "./own-vms";
 import type { StartQueue } from "./start-queue";
 
 import { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
@@ -217,7 +217,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
       budget.check("stopping");
       await stop(name, options.sleepMs ?? 60_000, budget);
     } catch (error) {
-      const { deletedOnStop } = vmProviderExceptions(options.provider);
+      const deletedOnStop = knownVm(options.provider)?.deletedOnStop;
       if (deletedOnStop && error instanceof IssueVmLifecycleError && error.code === "lost")
         throw new IssueVmLifecycleError(
           "retention",

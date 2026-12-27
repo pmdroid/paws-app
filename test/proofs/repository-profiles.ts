@@ -1,10 +1,11 @@
 import { writeAgentSettings } from "../fixture-agent-defaults";
 import { AgentServiceError } from "../../src/core";
-import { getRunProfileSteps, listWorkItems, syncSteps } from "../../src/db";
+import { getRunProfileSteps, syncSteps } from "../../src/db";
 import { setJournalSink } from "../../src/journal";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { seed } from "../pglite-fixtures";
 import { workspaceWithRunners } from "../runner-slot-fixture";
+import type { TestIssue } from "../start-work";
 import { ACME, ACME_B, type Proof } from "./harness";
 
 const initial = "a".repeat(40);
@@ -20,7 +21,6 @@ export default {
   covers: ["src/repository-config/**", "src/runner-models/index.ts", "src/loop/orchestrator.ts"],
   summary:
     "Trusted repository profiles survive a retry and unusable profiles produce one thought per role.",
-  secondIssue: true,
   ownerHasRunner: (_q, _id, agent) => syncSteps(() => agent === availableAgent),
   itemRunners: (_q, _id, profile) =>
     syncSteps(() => ({
@@ -62,8 +62,8 @@ agents:
     const { pair } = await workspaceWithRunners(proof.store);
     runnerId = await pair("test", 2, null);
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
-    const snapshot = async (issueId: string) => {
-      const item = (await listWorkItems(proof.store)).find((row) => row.linearIssueId === issueId);
+    const snapshot = async (issue: TestIssue) => {
+      const item = await proof.item(issue);
       return proof.store.run(function* (q) {
         return (yield* getRunProfileSteps(q, item!.currentRunId!)) as Record<
           string,
@@ -71,9 +71,9 @@ agents:
         > | null;
       });
     };
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor("first issue retries", () => turns === 2);
-    const first = await snapshot(ACME.issueId);
+    const first = await snapshot(ACME);
     proof.expect(
       "both roles use the first main commit after the retry, with one read",
       reads === 1 &&
@@ -87,22 +87,22 @@ agents:
       { reads, first },
     );
     availableAgent = "claude";
-    const thoughts = () =>
-      proof.linear.progress.filter(
+    const thoughts = async () =>
+      (await proof.posts()).filter(
         ({ kind, body }) => kind === "thought" && body.startsWith("`.agents/paws.yaml` asks for "),
       );
     const lines: string[] = [];
     const restore = setJournalSink((line) => void lines.push(line));
     try {
-      await proof.delegate(ACME_B);
+      await proof.start(ACME_B);
       await proof.waitFor(
         "second issue starts and reports both fallbacks",
-        () => turns >= 3 && thoughts().length === 2,
+        async () => turns >= 3 && (await thoughts()).length === 2,
       );
     } finally {
       restore();
     }
-    const second = await snapshot(ACME_B.issueId);
+    const second = await snapshot(ACME_B);
     proof.expect(
       "the second issue reads the updated file, uses both workspace defaults and explains why",
       Bun.deepEquals(second?.profiles, {
@@ -111,9 +111,9 @@ agents:
       }) &&
         Bun.deepEquals(second?.sources, { implementer: "workspace", reviewer: "workspace" }) &&
         second?.mainCommit === updated &&
-        thoughts().some(({ body }) => body.includes("the model is missing")) &&
-        thoughts().some(({ body }) => body.includes("no usable agent account")),
-      { second, thoughts: thoughts() },
+        (await thoughts()).some(({ body }) => body.includes("the model is missing")) &&
+        (await thoughts()).some(({ body }) => body.includes("no usable agent account")),
+      { second, thoughts: await thoughts() },
     );
     const refused = lines.filter((line) => line.startsWith("repository profile refused "));
     proof.expect(
@@ -140,7 +140,7 @@ agents:
     availableAgent = "opencode";
     reviewerAvailable = true;
     await proof.waitFor("replacement retry picks up Settings", () => turns >= 4);
-    const retried = await snapshot(ACME_B.issueId);
+    const retried = await snapshot(ACME_B);
     proof.expect(
       "the retry uses current Settings and accepts the now-available repository reviewer",
       reads === 2 &&

@@ -22,7 +22,6 @@ import {
 } from "../db";
 import { isPawsAnswerKind } from "./answer-route";
 import type { QuestionOption } from "./channel";
-import { addLinkAskUrlSteps, removeLinkAskUrlSteps } from "./link-ask";
 import { elicitationBody } from "./note";
 import type { VisualReviewShown } from "./visual-review";
 import {
@@ -210,12 +209,7 @@ export function* cancelQuestionSteps(q: Q, id: string, now = Date.now()): Steps<
   if (question?.status !== "open" && question?.status !== "queued") return;
   yield* setQuestionCancelledSteps(q, id, now);
   yield* dropQuestionElicitationsSteps(q, id, "Question cancelled.");
-  if (
-    question.kind === "link" &&
-    (yield* closeLinkAskSteps(q, id, { reason: "cancelled", now })) &&
-    question.status === "open"
-  )
-    yield* removeLinkAskUrlSteps(q, id, now);
+  if (question.kind === "link") yield* closeLinkAskSteps(q, id, { reason: "cancelled", now });
   yield* promoteNextSteps(q, question.sessionId, now);
 }
 
@@ -266,11 +260,8 @@ export function* cancelItemQuestionsSteps(
   for (const question of questions) {
     yield* setQuestionCancelledSteps(q, question.id, now);
     yield* dropQuestionElicitationsSteps(q, question.id, "Question cancelled.");
-    if (
-      question.kind === "link" &&
-      (yield* closeLinkAskSteps(q, question.id, { reason: "cancelled", now }))
-    )
-      yield* removeLinkAskUrlSteps(q, question.id, now);
+    if (question.kind === "link")
+      yield* closeLinkAskSteps(q, question.id, { reason: "cancelled", now });
   }
   for (const sessionId of new Set(questions.map((question) => question.sessionId)))
     yield* promoteNextSteps(q, sessionId, now);
@@ -300,9 +291,7 @@ function* staleReasonSteps(q: Q, question: StoredQuestion): Steps<string | null>
   if (item.cancelRequested || ENDED_STATES.has(item.state)) return `its task is ${item.state}`;
   if (question.runId !== null && item.currentRunId !== question.runId)
     return "its run is no longer current";
-  // Invariant: Old questions may be keyed by the item's Linear issue, from before sessions were recorded.
-  if (item.sessionId !== question.sessionId && item.linearIssueId !== question.sessionId)
-    return "its session moved";
+  if (item.sessionId !== question.sessionId) return "its session moved";
   if (question.kind === "closeout-help")
     return yield* closeoutCandidateMovedSteps(q, question, item);
   if (question.kind === "link") {
@@ -352,7 +341,6 @@ function* deliverSteps(q: Q, question: StoredQuestion, now: number): Steps<void>
       now,
     });
   }
-  if (question.kind === "link") yield* addLinkAskUrlSteps(q, question, now);
   const linearSessionId = yield* linearSessionForQuestionSteps(q, question);
   if (linearSessionId === null) return;
   yield* enqueueOutboxOnceSteps(q, {

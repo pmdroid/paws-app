@@ -1,5 +1,4 @@
 import "../linear-engine";
-import { migratedHome } from "../helpers";
 import { eq } from "drizzle-orm";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -9,7 +8,6 @@ import { createConnection } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { join } from "node:path";
 import {
-  consumeWorkspaceBootstrap,
   putWorkspaceUser,
   refreshRepositoryCatalog,
   syncWorkspaceMember,
@@ -27,13 +25,8 @@ import { createRunnerKey } from "../../src/runner-identity";
 import { initializeRunnerCoordinator } from "../../src/runner-coordinator";
 import { readSecretFile, secretFileExists } from "../../src/credentials";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
-import {
-  issueWorkspaceBootstrap,
-  issueWorkspaceSession,
-  workspaceId,
-  workspaceTokenHash,
-  WORKSPACE_COOKIE,
-} from "../../src/workspace";
+import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
+import { addLinearAdministrator, signedInLinearHome } from "./linear-sign-in";
 import { runtimeLinear, runtimeNativeFetch } from "./workspace-runtime-linear";
 
 const mode = process.argv[2]!;
@@ -95,7 +88,7 @@ if (mode === "transcripts-later") {
   source.GITHUB_APP_ID = "99";
   source.GITHUB_APP_INSTALLATION_ID = "1";
   source.GITHUB_APP_PRIVATE_KEY_PATH = source.PAWS_TLS_KEY_PATH;
-  await migratedHome(root);
+  await signedInLinearHome(root);
   const paws = await startPaws(source, { server: browserServer });
   try {
     const health = await runtimeNativeFetch(`https://127.0.0.1:${browserPort}/health`, {
@@ -137,7 +130,7 @@ if (mode === "proxy") {
   });
   mkdirSync(join(root, "secrets"), { recursive: true, mode: 0o700 });
   await initializeRunnerCoordinator(join(root, "secrets", "runner-identity"));
-  await migratedHome(root);
+  await signedInLinearHome(root);
   const paws = await startPaws(source, {
     runnerRepositoryAccess: {},
     runnerTranscriptObjects: createFakeRunnerTranscriptObjects(),
@@ -215,7 +208,7 @@ if (mode === "missing") {
   mkdirSync(join(root, "secrets", "runner-identity", "inputs"), { recursive: true, mode: 0o700 });
   writeFileSync(join(root, "secrets", "runner-identity", "agent-read-tokens.json"), "{}");
 }
-await migratedHome(root);
+await signedInLinearHome(root);
 const paws = await startPaws(source, {
   server: browserServer,
   ...(enabled
@@ -326,20 +319,7 @@ try {
   } else {
     await paws.ready;
     const now = Date.now();
-    const userId = await putWorkspaceUser(paws.store, {
-      id: workspaceId(),
-      linearUserId: "owner",
-      name: "Owner",
-      email: "owner@example.invalid",
-    });
-    const workspace = await consumeWorkspaceBootstrap(paws.store, {
-      id: workspaceId(),
-      organizationId: "org",
-      name: "Fixture",
-      userId,
-      tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(paws.store, "org", now)),
-      now,
-    });
+    const { userId, workspace } = await addLinearAdministrator(paws.store, now);
     const issued = await issueWorkspaceSession(paws.store, {
       userId,
       workspaceId: workspace.id,

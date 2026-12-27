@@ -16,7 +16,6 @@ import type { Proof, ProofContext } from "./harness";
 
 const NAME = "@acme/paws-shelf-check";
 const VERSION = "1.0.0";
-const ON = "[experimental]\nplugin_system = true\n";
 const runs: unknown[] = [];
 Object.assign(globalThis, { shelfCheckRuns: runs });
 const CODE = `export default () => ({
@@ -97,17 +96,17 @@ async function install() {
 
 async function heldFor(proof: ProofContext, reason: string) {
   const text = `shelves needs the shelf-check plugin, ${reason}`;
-  const seen = proof.linear.questions.length;
+  const seen = (await proof.questions()).length;
   const held = await proof.waitFor(`the work waits because ${reason}`, async () => {
-    await proof.flushLinear();
+    await proof.flushPosts();
     return (
       (await proof.itemState()) === "awaiting_input" &&
-      proof.linear.questions.some(({ body }) => body.includes(text))
+      (await proof.questions()).some(({ body }) => body.includes(text))
     );
   });
   proof.expect(`The work waits and names the plugin, ${reason}`, held && runs.length === 0, {
     seen,
-    questions: proof.linear.questions,
+    questions: await proof.questions(),
     runs,
   });
   return held;
@@ -121,8 +120,7 @@ export default {
     "src/closeout-spec/verify.ts",
   ],
   summary:
-    "Work whose check is missing or turned off waits and says why. After the plugin is installed and Paws restarts, the check runs and the work merges.",
-  config: ON,
+    "Work whose check is missing waits and says why. After the plugin is installed and Paws restarts, the check runs and the work merges.",
   policy: `specVersion: "0.1"
 items:
   - id: shelves
@@ -139,19 +137,15 @@ items:
     runs.length = 0;
     store = proof.store;
     await load();
-    await proof.delegate();
+    await proof.start();
     if (!(await heldFor(proof, "which isn't installed"))) return;
     await install();
-    await proof.answerInLinear("Retry Closeout");
+    await proof.answer("Retry Closeout");
     if (!(await heldFor(proof, "which is installed but runs only after Paws restarts"))) return;
+    proof.expect("No pull request opens while the check waits", proof.github.opened.length === 0);
     await load();
     await proof.restart();
-    proof.setConfig("");
-    await proof.answerInLinear("Retry Closeout");
-    if (!(await heldFor(proof, "which is turned off"))) return;
-    proof.expect("No pull request opens while the check waits", proof.github.opened.length === 0);
-    proof.setConfig(ON);
-    await proof.answerInLinear("Retry Closeout");
+    await proof.answer("Retry Closeout");
     const merged = await proof.waitFor(
       "the checked candidate merges",
       async () => (await proof.itemState()) === "merged",

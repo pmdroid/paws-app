@@ -1,30 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
   getLinkAsk,
   getWorkItem,
-  insertQueuedItem,
   listCloseoutBypassChecks,
   listJobs,
-  listOutbox,
   saveCheckpoint,
 } from "../db";
-import { findOpenQuestion, getQuestion } from "../questions";
-import { saveSchedulingContextSteps } from "../scheduler";
+import { findOpenQuestion, getQuestion, pawsAnswererId } from "../questions";
 import { askCloseoutHelp } from "./closeout-help";
 import { recoveryOptions } from "./closeout-recovery";
-import {
-  decideLinkAsk,
-  guideLinkAsk,
-  reverifyBypassedSteps,
-  RULE_REPLY_NOTE,
-  type LinkAskEffects,
-} from "./link-ask";
-import { seed } from "../../test/pglite-fixtures";
+import { decideLinkAsk, reverifyBypassedSteps, type LinkAskEffects } from "./link-ask";
 import { tempStore } from "../../test/pglite";
+import { addTestMember, insertSavedWork } from "../../test/saved-work-item";
+import { postedTexts, TEST_STARTER, TEST_WORKSPACE } from "../../test/start-work";
 
 const NOW = 1_700_000_000_000;
 const HEAD = "7f65200aa1b2c3d4e5f6";
@@ -41,11 +32,8 @@ afterEach(async () => {
 async function held(publicUrl: string | null = "https://paws.example") {
   const { db, close } = await tempStore();
   open.push(close);
-  const item = await insertQueuedItem(db, {
-    id: "PAS-633",
-    sessionKey: "ses_1",
-    title: "Signed URLs",
-  });
+  const item = await insertSavedWork(db, { id: "PAS-633", title: "Signed URLs", now: NOW - 20 });
+  await addTestMember(db, "colleague", NOW);
   await beginImplementRun(db, item.id, NOW - 10);
   await applyWorkItemEvent(db, item.id, "turn_ended");
   await saveCheckpoint(db, item.id, {
@@ -53,31 +41,9 @@ async function held(publicUrl: string | null = "https://paws.example") {
     baseSha: "base",
     wipCommit: HEAD,
   });
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ delegatedBy: "delegator" })
-        .where(eq(q.t.workItem.id, item.id)),
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: NOW }),
-    (q) =>
-      q.orm.insert(q.t.workspaceUser).values({
-        id: "user-lead",
-        linearUserId: "lead",
-        name: "Lea Lead",
-        email: "lea@example.com",
-      }),
-  );
-  await db.run((q) =>
-    saveSchedulingContextSteps(q, { itemId: item.id, projectId: "project", projectLeadId: "lead" }),
-  );
   await askCloseoutHelp(
     db,
-    "ses_1",
+    item.sessionId,
     {
       itemId: item.id,
       taskId: "PAS-633",
@@ -112,11 +78,12 @@ async function held(publicUrl: string | null = "https://paws.example") {
       ],
     },
   );
-  const question = (await findOpenQuestion(db, "ses_1"))!;
+  const question = (await findOpenQuestion(db, item.sessionId))!;
   return { db, itemId: item.id, question };
 }
 
-const actor = { workspaceId: "ws", userId: "user-lead", name: "Lea Lead" };
+const actor = { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" };
+const starter = pawsAnswererId(TEST_STARTER);
 const effects: LinkAskEffects = { rule: reverifyBypassedSteps };
 
 test("a broken approve rule is a rule link ask with its summary and the link", async () => {
@@ -127,7 +94,6 @@ test("a broken approve rule is a rule link ask with its summary and the link", a
     kind: "rule",
     headCommit: HEAD,
     link: LINK,
-    answerers: ["delegator", "lead"],
   });
   expect(question.body).toContain("**A rule broke on 7f65200 and needs your decision.**");
   expect(question.body).toContain(
@@ -151,7 +117,7 @@ test("Approve records who and why and verifies the same head again", async () =>
         questionId: question.id,
         decision: "approve",
         note: " The contract change is intended for v2. ",
-        answeredBy: "lead",
+        answeredBy: starter,
         actor,
         now: NOW + 100,
       },
@@ -169,8 +135,8 @@ test("Approve records who and why and verifies the same head again", async () =>
   expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.resume)).toBe(false);
   expect((await listCloseoutBypassChecks(db, question.id))[0]).toMatchObject({
     reason: "The contract change is intended for v2.",
-    approvedBy: "lead",
-    approvedByName: "Lea Lead",
+    approvedBy: starter,
+    approvedByName: "Ada",
     approvedAt: NOW + 100,
   });
   expect((await recoveryOptions(db, itemId)).bypasses).toEqual([
@@ -181,8 +147,8 @@ test("Approve records who and why and verifies the same head again", async () =>
       head: HEAD,
       policyDigest: "sha256:0eadf4c",
       checkIds: ["api-contract"],
-      actor: "lead",
-      actorName: "Lea Lead",
+      actor: starter,
+      actorName: "Ada",
       reason: "The contract change is intended for v2.",
     },
   ]);
@@ -202,11 +168,8 @@ test("Approve records who and why and verifies the same head again", async () =>
       subject: "PAS-633 · 7f65200 · The contract change is intended for v2.",
     },
   ]);
-  const notes = (await listOutbox(db)).filter((row) =>
-    row.idempotencyKey.startsWith("link-ask-decided:"),
-  );
-  expect(notes.map((row) => (row.payload as { body: string }).body)).toEqual([
-    "Lea Lead approved the rule break on 7f65200 in Paws: The contract change is intended for v2.",
+  expect((await postedTexts(db)).map(({ body }) => body)).toEqual([
+    "Ada approved the rule break on 7f65200 in Paws: The contract change is intended for v2.",
   ]);
 });
 
@@ -216,7 +179,14 @@ test("Approve needs a reason and a person who may decide", async () => {
     expect(
       await decideLinkAsk(
         db,
-        { questionId: question.id, decision: "approve", note, answeredBy: "lead", actor, now: NOW },
+        {
+          questionId: question.id,
+          decision: "approve",
+          note,
+          answeredBy: starter,
+          actor,
+          now: NOW,
+        },
         effects,
       ),
     ).toBe("rejected");
@@ -227,8 +197,8 @@ test("Approve needs a reason and a person who may decide", async () => {
         questionId: question.id,
         decision: "approve",
         note: "Fine by me",
-        answeredBy: "agent-bot",
-        actor,
+        answeredBy: pawsAnswererId("colleague"),
+        actor: { ...actor, userId: "colleague", name: "colleague" },
         now: NOW,
       },
       effects,
@@ -248,7 +218,7 @@ test("Send back restarts the agent with the finding", async () => {
         questionId: question.id,
         decision: "changes",
         note: "Keep Task.title; add the new field beside it.",
-        answeredBy: "delegator",
+        answeredBy: starter,
         actor,
         now: NOW + 100,
       },
@@ -271,41 +241,7 @@ test("Send back restarts the agent with the finding", async () => {
   });
 });
 
-test("a reply in Linear sends the finding back and approves nothing", async () => {
-  const { db, itemId, question } = await held();
-  expect(
-    await guideLinkAsk(db, {
-      questionId: question.id,
-      eventKey: "activity:approve",
-      body: "Approved, ship it",
-      answeredBy: "lead",
-      now: NOW + 100,
-    }),
-  ).toBe(true);
-  expect(await getLinkAsk(db, question.id)).toMatchObject({
-    decision: null,
-    closedReason: "guidance",
-  });
-  expect((await getWorkItem(db, itemId))?.state).toBe("queued");
-  expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.reverify)).toBe(false);
-  const handoff = (
-    (await listJobs(db)).find((job) => job.queue === JOB_KIND.resume)!.payload as {
-      handoff: string;
-    }
-  ).handoff;
-  expect(handoff).toContain("The reply is guidance and approves nothing");
-  expect(handoff).toContain("removed field Task.title");
-  expect((await listCloseoutBypassChecks(db, question.id))[0]?.approvedAt).toBeNull();
-  expect((await recoveryOptions(db, itemId)).bypasses).toEqual([]);
-  const notes = (await listOutbox(db)).filter((row) =>
-    row.idempotencyKey.startsWith("link-ask-guidance:"),
-  );
-  expect(notes.map((row) => (row.payload as { body: string }).body)).toEqual([
-    `${RULE_REPLY_NOTE} ${LINK}`,
-  ]);
-});
-
-test("without a public link the rule is a Linear question a reply sends back", async () => {
+test("without a public link the rule is a question that cannot approve it", async () => {
   const { db, itemId, question } = await held(null);
   expect(question.kind).toBe("closeout-help");
   expect(await getLinkAsk(db, question.id)).toBeNull();

@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import type { AgentProfile } from "../../src/config";
 import { getRunProfileSteps, syncSteps } from "../../src/db";
-import { findOpenQuestion } from "../../src/questions";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { ACME, type Proof } from "./harness";
 
@@ -25,7 +24,6 @@ export default {
   covers: ["src/loop/route-escalation.ts", "src/loop/question-effects.ts"],
   summary:
     "A routed item whose review fails on a second head asks whether to restart on the default implementer; Restart starts a fresh unrouted run with the findings and the item merges.",
-  linearTaskModes: true,
   config: [
     "[agents.defaults.implementer]",
     'agent = "claude"',
@@ -77,17 +75,16 @@ items:
       differentSession: true
       differentModel: true
 `,
-  intakeHelper: async ({ purpose }) => (purpose === "classify" ? { mode: "code", estimate } : null),
   agent: (input) => (["implement", "fix"].includes(input.purpose) ? commit(input.worktree) : []),
   async run(proof) {
     reviews = 0;
     commits = 0;
-    await proof.delegate();
+    await proof.start(ACME, { estimate });
     const turns = () =>
       proof.launches.filter((launch) => ["implement", "fix"].includes(launch.purpose));
-    const asked = () => proof.linear.questions.filter((ask) => ask.body.includes(ASKED));
-    await proof.waitFor("the route question", () => asked().length > 0, 120_000);
-    const question = (await findOpenQuestion(proof.store, ACME.sessionId))!;
+    const asked = async () => (await proof.questions()).filter((ask) => ask.body.includes(ASKED));
+    await proof.waitFor("the route question", async () => (await asked()).length > 0, 120_000);
+    const question = (await proof.openQuestion())!;
     proof.expect(
       "the second failed review asks once with both options and no findings restart",
       reviews === 2 &&
@@ -101,7 +98,7 @@ items:
       turns().every((launch) => launch.profile?.model === "sonnet"),
       turns().map((launch) => launch.profile),
     );
-    await proof.answerInLinear(RESTART);
+    await proof.answer(RESTART);
     await proof.waitFor("merge", async () => (await proof.itemState()) === "merged", 120_000);
     const fresh = turns().at(-1);
     proof.expect(

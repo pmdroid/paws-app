@@ -1,12 +1,6 @@
 import { expect, test } from "bun:test";
 
-import {
-  FakeClock,
-  JOB_KIND,
-  MAX_STARTUP_RETRIES,
-  RunnerCapacityWait,
-  RunnerSlotsBusyError,
-} from "../src/core";
+import { FakeClock, JOB_KIND, MAX_STARTUP_RETRIES, RunnerCapacityWait } from "../src/core";
 
 import { timeout, HOUR_MS, busyRunner, runWithFault } from "./transient-faults-support";
 
@@ -16,18 +10,6 @@ test("15 placement attempts against a busy runner do not fail the task", async (
     error: () => new RunnerCapacityWait(["runner-1"]),
     times: 15,
     clock,
-  });
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.states, result.detail).not.toContain("failed");
-}, 90_000);
-
-test("15 helper placements against a busy slot do not fail the task or spend its attempts", async () => {
-  const result = await runWithFault({
-    error: () => new RunnerSlotsBusyError(),
-    times: 15,
-    clock: new FakeClock(Date.now()),
-    atClassify: true,
   });
   expect(result.state, result.detail).toBe("merge_queue");
   expect(result.errors, result.detail).toEqual([]);
@@ -51,14 +33,14 @@ test("a failure before the agent starts that keeps coming back asks after its re
 
 test("a non-transient error while the start is prepared retries, then asks", async () => {
   const result = await runWithFault({
-    error: () => new Error("Linear refused the issue start"),
+    error: () => new Error("The runner refused the issue start"),
     times: Infinity,
   });
   expect(result.state, result.detail).toBe("awaiting_input");
   expect(result.retries, result.detail).toEqual([1, 2, 3]);
   expect(result.errors, result.detail).toEqual([]);
   expect(result.questions.map((question) => question.body).join("\n")).toContain(
-    `Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: Linear refused the issue start`,
+    `Paws couldn't start the agent after ${MAX_STARTUP_RETRIES} tries: The runner refused the issue start`,
   );
 }, 90_000);
 

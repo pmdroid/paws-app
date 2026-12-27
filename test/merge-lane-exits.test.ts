@@ -3,7 +3,7 @@ import { count, eq } from "drizzle-orm";
 import { CommandBus, JOB_KIND } from "../src/core";
 import { askSteps } from "../src/loop";
 import {
-  applyLinearCommand,
+  applyWorkCommand,
   applyWorkItemEvent,
   beginMergeCall,
   completeMergedItem,
@@ -47,7 +47,7 @@ for (const exit of ["cancel", "ask", "fail"] as const) {
         now: 1,
         runAt: 300_000,
       });
-    if (exit === "cancel") await applyLinearCommand(db, command, 10);
+    if (exit === "cancel") await applyWorkCommand(db, command, 10);
     if (exit === "ask")
       await db.transaction((q) =>
         askSteps(
@@ -131,7 +131,7 @@ test("a deferred stop cancels when the squash did not succeed", async () => {
   await beginMergeCall(db, "holder", "head", 5);
   expect(
     (
-      await applyLinearCommand(db, command, 10, "Stopped by test.", {
+      await applyWorkCommand(db, command, 10, "Stopped by test.", {
         keepPullRequest: true,
       })
     ).deferred,

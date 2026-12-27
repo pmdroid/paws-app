@@ -24,7 +24,7 @@ import {
   type Db,
 } from "../../src/db";
 import { createExecutionControls, type ExecutionControlPort } from "../../src/execution-controls";
-import { createFakeTracker, createLinearMembershipReads } from "../../src/linear";
+import { createLinearMembershipReads } from "../../src/linear";
 import { Orchestrator } from "../../src/loop";
 import { startServer } from "../../src/server";
 import {
@@ -173,7 +173,6 @@ async function executionControlsFixture(
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: root,
-    tracker: createFakeTracker(),
     scheduling: async () => ({}),
   });
   let joining: Promise<void> | null = null;

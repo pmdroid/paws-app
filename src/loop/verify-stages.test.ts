@@ -23,7 +23,6 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
     const row = await insertQueuedItem(db, { id: attempt.itemId, branchName: attempt.branch });
     const { item, run } = await beginImplementRun(db, row.id, 1);
     const host = {
-      pluginsOn: true,
       store: db,
       item,
       repository: attempt.repository,
@@ -115,7 +114,6 @@ test("a check whose plugin can't run says which plugin it needs and why", async 
     const row = await insertQueuedItem(db, { id: attempt.itemId, branchName: attempt.branch });
     const { item } = await beginImplementRun(db, row.id, 1);
     const host = {
-      pluginsOn: true,
       store: db,
       item,
       repository: attempt.repository,
@@ -136,9 +134,6 @@ test("a check whose plugin can't run says which plugin it needs and why", async 
         closeoutStages([], { ...host, missing: async () => "which didn't start: Broken." }),
       ),
     ).toEqual({ hold: "shelves needs the verify-widgets plugin, which didn't start: Broken." });
-    expect(await hold(closeoutStages(stages, { ...host, pluginsOn: false }))).toEqual({
-      hold: "shelves needs the verify-widgets plugin, which is turned off. An admin can turn on Plugin system under Workspace › Experimental.",
-    });
     expect(await hold(closeoutStages(BUILTIN_VERIFY_STAGES, host), "checks")).toEqual({
       hold: "shelves needs the checks plugin, which needs readCheckResults and runChecks. Paws can't give a check that yet.",
     });

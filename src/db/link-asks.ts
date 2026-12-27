@@ -225,30 +225,6 @@ export function* recordLinkAskDecisionSteps(q: Q, questionId: string, input: Lin
   return rows.length > 0;
 }
 
-export function* setPendingLinearChoiceSteps(
-  q: Q,
-  questionId: string,
-  previous: LinkAsk["pendingLinearChoice"],
-  choice: LinkAsk["pendingLinearChoice"],
-) {
-  const { linkAsk } = q.t;
-  const pending = linkAsk.pendingLinearChoice;
-  const rows = yield* q.all(
-    q.orm
-      .update(linkAsk)
-      .set({ pendingLinearChoice: choice })
-      .where(
-        and(
-          eq(linkAsk.questionId, questionId),
-          isNull(linkAsk.closedAt),
-          previous === null ? isNull(pending) : eq(pending, previous),
-        ),
-      )
-      .returning({ questionId: linkAsk.questionId }),
-  );
-  return rows.length > 0;
-}
-
 export async function recordLinkAskDecision(
   store: Db,
   questionId: string,

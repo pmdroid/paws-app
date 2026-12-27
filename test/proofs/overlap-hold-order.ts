@@ -1,10 +1,10 @@
 import { basename, dirname } from "node:path";
-import { eq } from "drizzle-orm";
 import { readAlerts } from "../../src/alerts";
 import * as store from "../../src/db";
 import { createFakeRepositoryConfigReader } from "../../src/repository-config";
 import { workspaceDispatchPg } from "../fake-workspace";
 import { saveChangedPaths } from "../pglite-fixtures";
+import { insertSavedWork } from "../saved-work-item";
 import type { Proof } from "./harness";
 
 const repository = createFakeRepositoryConfigReader();
@@ -23,7 +23,7 @@ export default {
     const repo = { owner: "o", repo: "r", remoteUrl: "https://github.com/o/r" };
     const paths = { A: ["a.ts"], B: ["a.ts", "b.ts"], C: ["b.ts"] };
     for (const [id, files] of Object.entries(paths)) {
-      await store.insertQueuedItem(db, { id, now });
+      await insertSavedWork(db, { id, now });
       await store.bindWorkItemRepository(db, id, repo);
       await saveChangedPaths(db, { itemId: id, head: id, paths: files, recordedAt: now });
     }
@@ -35,15 +35,7 @@ export default {
       files: paths.B,
       recordedAt: now,
     });
-    await store.insertQueuedItem(db, { id: "old-A" });
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ state: "cancelled", linearIdentifier: "A" })
-          .where(eq(q.t.workItem.id, "old-A")),
-      ),
-    );
+    await insertSavedWork(db, { id: "old-A", issueKey: "A", set: { state: "cancelled" } });
     const conflictProne = { conflicts: 1, days: 7 };
     const admitted = await workspaceDispatchPg(db, { now, conflictProne });
     const edges = (await store.listItemHolds(db)).map((h) => `${h.itemId}->${h.blockers[0]}`);
