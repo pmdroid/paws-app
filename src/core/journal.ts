@@ -69,7 +69,7 @@ function caughtMessage(error: unknown): string {
 }
 
 export function journalReason(error: unknown): string {
-  return caughtMessage(error).slice(0, 300);
+  return caughtMessage(error).slice(0, 600);
 }
 
 const TOKENS = /github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9_]+|lin_api_[A-Za-z0-9]+/g;

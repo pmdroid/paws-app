@@ -11,6 +11,7 @@ import { setJournalSink } from "../src/journal";
 import {
   createFakeBoat,
   createFakeBootstrap,
+  BootstrapError,
   ProvisioningError,
   type FakeBoatOptions,
 } from "../src/provisioning";
@@ -286,6 +287,7 @@ test("a refused plan deletes the build VM and waits a week", async () => {
   await w.run();
   expect(w.boat.sandboxes.size).toBe(0);
   expect(await w.snapshots.prepared.find()).toBeNull();
+  expect(lines.join()).toContain(" reason=No. detail=plan_required: $100");
   refuse = false;
   w.advance(6 * 24 * HOUR);
   await w.run();
@@ -306,18 +308,36 @@ test("a snapshot whose check fails is never used", async () => {
   expect(w.boat.sandboxes.get("pas-1-vm")?.from).toBeNull();
 });
 
+test("a failed build logs the end of a command's output and what the provider said", async () => {
+  let refuse = true;
+  const w = setup({
+    saveSnapshot: () => {
+      if (!refuse) return;
+      const cause = new ProvisioningError("execVm", "unknown", "HTTP 500.", 500, "gone: Bearer no");
+      throw new BootstrapError("install", "vm: HTTP 500.", { cause });
+    },
+  });
+  await w.run();
+  expect(lines.join()).toContain(" detail=gone: Bearer [redacted]");
+  refuse = false;
+  w.bootstrap.fail("checkImage", `install failed: ${"x".repeat(300)} E: no such package`);
+  w.advance(7 * HOUR);
+  await w.run();
+  expect(lines.join()).toContain("E: no such package");
+});
+
 test("a failed build logs its reason on one short line without secrets", async () => {
   const w = setup();
   w.bootstrap.fail(
     "checkImage",
-    `Docker is not working\nAuthorization: Bearer made-up-value ${"x".repeat(400)}`,
+    `Docker is not working\nAuthorization: Bearer made-up-value ${"x".repeat(700)}`,
   );
   await w.run();
   const failed = lines.filter((line) => line.startsWith("boat_snapshot_failed "));
   expect(failed).toHaveLength(1);
   const [, reason] = failed[0]!.split(" retry_in_ms=21600000 reason=");
   expect(reason).toContain("-check: Docker is not working Authorization: Bearer [redacted] xxx");
-  expect(reason).toHaveLength(300);
+  expect(reason).toHaveLength(600);
   expect(lines.join()).not.toContain("made-up-value");
 });
 
