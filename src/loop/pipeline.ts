@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { isVerifyConfig, type VerifyStages } from "../closeout-spec";
 import { experimentalSettings } from "../config";
-import { createPluginRegistry, PluginConfigError, safeStageConfig } from "../plugins";
+import {
+  createPluginRegistry,
+  missingStageNeeds,
+  PluginConfigError,
+  safeStageConfig,
+} from "../plugins";
 import { trustedPipeline, type RepositoryConfig } from "../repository-config";
 import type { VerifyRegistration } from "./verify-stages";
 
@@ -33,11 +38,18 @@ export function resolvePipeline(
     parsed.data.map(({ use, with: settings }, index) => {
       const definition = registry.resolveInstalled("stage", use);
       const label = "pipeline[" + index + "] " + use;
-      if (
-        !definition ||
-        !stages.some(({ plugin }) => plugin.definition.name === use && plugin.phase === "verify")
-      )
-        throw new PluginConfigError(label + " is not an installed verify stage");
+      const stage = stages.find(
+        ({ plugin }) => plugin.definition.name === use && plugin.phase === "verify",
+      );
+      if (!definition || !stage)
+        throw new PluginConfigError(
+          `pipeline[${index}] needs the ${use} plugin, which isn't installed or didn't start`,
+        );
+      const lacking = stage.capabilities ? [] : missingStageNeeds(definition.needs);
+      if (lacking.length)
+        throw new PluginConfigError(
+          `${label} needs ${lacking.join(" and ")}, and Paws can't give a check that yet`,
+        );
       const config = settings === undefined ? {} : settings;
       if (
         !safeStageConfig(config, definition) ||
@@ -54,22 +66,32 @@ export function resolvePipeline(
   );
 }
 
+export function changedStage(
+  home: string,
+  pipeline: Pipeline | undefined,
+  registrations: readonly VerifyRegistration[] = [],
+): string | undefined {
+  if (!pipeline?.length || !experimentalSettings(home).pluginSystem) return;
+  // Why: Closeout holds the work while a stage is missing. Its plugin can come back in the same version.
+  return pipeline.find((pinned) =>
+    registrations.some(
+      ({ plugin: { definition } }) =>
+        definition.name === pinned.stageId &&
+        definition.implementationVersion !== pinned.implementationVersion,
+    ),
+  )?.stageId;
+}
+
 export function checkPipeline(
   home: string,
   pipeline: Pipeline | undefined,
   registrations: readonly VerifyRegistration[] = [],
 ) {
   if (!pipeline?.length || !experimentalSettings(home).pluginSystem) return;
-  for (const pinned of pipeline) {
-    const matches = registrations.filter(({ plugin }) => plugin.definition.name === pinned.stageId);
-    const stage = matches[0]?.plugin;
-    if (
-      matches.length !== 1 ||
-      !stage ||
-      stage.phase !== "verify" ||
-      stage.definition.implementationVersion !== pinned.implementationVersion
-    )
-      throw new PluginConfigError("Pipeline stage changed. Start a new attempt.");
-  }
+  const changed = changedStage(home, pipeline, registrations);
+  if (changed)
+    throw new PluginConfigError(
+      `The ${changed} plugin changed during this attempt. Retry to start a new attempt.`,
+    );
   return pipeline;
 }

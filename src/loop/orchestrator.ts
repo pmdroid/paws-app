@@ -42,7 +42,7 @@ import {
   localRepositoryNamesSteps,
   repositoryNameSteps,
 } from "../db";
-import { resolvePipeline, checkPipeline, type Pipeline } from "./pipeline";
+import { resolvePipeline, changedStage, checkPipeline, type Pipeline } from "./pipeline";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { hostPart } from "../code-host";
 import {
@@ -1147,6 +1147,8 @@ export type OrchestratorOptions = {
   linearSessionDetail?: () => LinearSessionDetail;
   pluginHost?: PluginHost;
   verifyStages?: readonly VerifyRegistration[];
+  /* Why: Says why a stage that a check names isn't registered. */
+  missingStage?: (stageId: string) => Promise<string>;
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   reviewRequirements?: typeof reviewRequirements;
   ciRecheckWait?: { pollMs: number; maxWaitMs: number };
@@ -6484,7 +6486,12 @@ export class Orchestrator {
         fromCiFix?.since,
         options.heldCheck,
         options.reverifyJobId,
-      ).catch((error: unknown) => this.askForeignCommits(item, error));
+      ).catch(async (error: unknown) => {
+        if (!(error instanceof PluginConfigError)) return this.askForeignCommits(item, error);
+        await assertOwned();
+        await this.fail(item, "plugin_configuration", error.message);
+        return null;
+      });
       if (result === null) return;
       await assertOwned();
       const owner = this.options.remoteExecution
@@ -7373,29 +7380,31 @@ export class Orchestrator {
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
-    const pipeline =
-      item.currentRunId && experimentalSettings(this.options.pawsRoot).pluginSystem
-        ? checkPipeline(
-            this.options.pawsRoot,
-            (await this.readProfileSnapshot(item.currentRunId))?.pipeline,
-            this.options.verifyStages,
-          )
-        : undefined;
+    const saved = item.currentRunId ? await this.readProfileSnapshot(item.currentRunId) : null;
+    if (this.pipelineUnread(saved) && (await this.currentPipeline(item)))
+      throw new PluginConfigError(
+        `This attempt started before Paws read the checks in ${REPOSITORY_CONFIG_PATH}. Retry to start a new attempt.`,
+      );
+    const pipeline = checkPipeline(
+      this.options.pawsRoot,
+      saved?.pipeline,
+      this.options.verifyStages,
+    );
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
-      verifyStages:
-        this.options.verifyStages &&
-        closeoutStages(this.options.verifyStages, {
-          pipeline,
-          store: this.store,
-          evidence: this.options.evidence?.store,
-          item,
-          base,
-          head,
-          assertCurrent,
-          signal: deps.signal,
-          repository: repository ? repositoryIdOf(repository) : undefined,
-          reportProgress: async (note) => report(note),
-        }),
+      verifyStages: closeoutStages(this.options.verifyStages ?? [], {
+        pluginsOn: experimentalSettings(this.options.pawsRoot).pluginSystem,
+        missing: this.options.missingStage,
+        pipeline,
+        store: this.store,
+        evidence: this.options.evidence?.store,
+        item,
+        base,
+        head,
+        assertCurrent,
+        signal: deps.signal,
+        repository: repository ? repositoryIdOf(repository) : undefined,
+        reportProgress: async (note) => report(note),
+      }),
       checkoutExclusions,
       candidate,
       published: () => publishedEvidence(this.store, item.id),
@@ -12477,11 +12486,51 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return true;
   }
 
+  private async pipelineOutdated(item: WorkItemRecord): Promise<boolean> {
+    const runId = item.currentRunId;
+    if (!runId) return false;
+    const saved = await this.readProfileSnapshot(runId);
+    const changed = changedStage(this.options.pawsRoot, saved?.pipeline, this.options.verifyStages);
+    if (!changed && !this.pipelineUnread(saved)) return false;
+    const now = this.now();
+    // Invariant: Unfinished runner work keeps its run, or the commits it still has to publish are lost. Closeout checks the versions before it accepts them.
+    const free = await this.store.run(function* (q) {
+      if (yield* runnerHoldsRunWorkSteps(q, runId, now, item.cancelRequested)) return false;
+      if (item.cancelRequested) return true;
+      const held = yield* publicationHeldWorkSteps(q, runId, now);
+      return held === null || held.endedAt !== null;
+    });
+    return free && (changed !== undefined || (await this.currentPipeline(item)) !== undefined);
+  }
+
+  // Why: A run can start before its repository is known or while GitHub is down, and then it has no list of checks.
+  private pipelineUnread(saved: ProfileSnapshot | null): boolean {
+    const file = saved?.repositoryConfig;
+    return (
+      experimentalSettings(this.options.pawsRoot).pluginSystem &&
+      !saved?.pipeline &&
+      (!file || (file.error !== undefined && !file.missing))
+    );
+  }
+
+  private async currentPipeline(item: WorkItemRecord): Promise<Pipeline | undefined> {
+    const file = await this.readRunRepositoryConfig(item);
+    if (file?.kind === "unavailable")
+      throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
+    // Why: The file of the commit that a folder's work started from never changes, so stopping can't help.
+    if (file?.error && !file.missing && (await this.rulesCommit(item.id)) === undefined)
+      throw new PluginConfigError(file.error);
+    return resolvePipeline(this.options.pawsRoot, file, this.options.verifyStages);
+  }
+
   private async ensureRun(item: WorkItemRecord, fresh = false): Promise<{ id: string }> {
     if (!fresh && item.currentRunId)
       fresh =
         (await this.readProfileSnapshot(item.currentRunId))?.routeExceeded?.runId ===
         item.currentRunId;
+    // Why: A run keeps the plugin versions it started with, so changed ones need another run.
+    const outdated = !fresh && (await this.pipelineOutdated(item));
+    fresh ||= outdated;
     if (item.currentRunId !== null && !fresh) {
       const existing = await this.store.run((q) => getRunSteps(q, item.currentRunId!));
       if (existing && (existing.status === "active" || existing.status === "ended")) {
@@ -12511,18 +12560,22 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       readString(payload, "reason") === "transient_failure" &&
       readString(payload, "runId") === item.currentRunId;
     const refusals: string[] = [];
+    const file =
+      (retry ? previous?.repositoryConfig : undefined) ??
+      (await this.readRunRepositoryConfig(item));
+    // Security: A file that Paws can't read must not start a run without the checks it names.
+    if (!retry && previous?.pipeline?.length && file?.error && !file.missing)
+      throw new PolicyReadUnavailable(file.error, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
     const selection = await this.selectRunProfiles(
       item.id,
       config,
-      retry
-        ? (previous?.repositoryConfig ?? (await this.readRunRepositoryConfig(item)))
-        : await this.readRunRepositoryConfig(item),
+      file,
       retry ? (previous ?? undefined) : undefined,
       false,
       refusals,
     );
     const pipeline =
-      retry && previous
+      retry && previous && !this.pipelineUnread(previous)
         ? previous.pipeline
         : resolvePipeline(
             this.options.pawsRoot,
@@ -12577,7 +12630,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const sessionId = this.questionSession(item);
     const implementer = selection.profiles.implementer;
     const created = await this.store.transaction(function* (q) {
-      if (cooled && previousRunId) yield* markRunSteps(q, previousRunId, "ended", now);
+      if ((cooled || outdated) && previousRunId)
+        yield* markRunSteps(q, previousRunId, "ended", now);
       const run = yield* insertRunSteps(q, {
         itemId: item.id,
         now,
@@ -12957,7 +13011,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
     try {
-      checkPipeline(this.options.pawsRoot, saved.pipeline, this.options.verifyStages);
       const working =
         (await this.store.run((q) =>
           runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),

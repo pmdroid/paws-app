@@ -199,7 +199,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   const linearRuns = session.linearMissing !== true;
-  setSettingsAdmin(session.role === "admin", session.pluginSystem === true, linearRuns);
+  setSettingsAdmin(session.role === "admin", linearRuns);
   const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);

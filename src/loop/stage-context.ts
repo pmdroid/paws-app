@@ -121,6 +121,19 @@ async function verify(
   return { findings: parsed.findings };
 }
 
+/* Why: A stage gets no signal, so one that never answers must not keep a cancelled check open. */
+async function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  const stopped = Promise.withResolvers<never>();
+  const stop = () => stopped.reject(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    return await Promise.race([work, stopped.promise]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config: JsonValue = {}) {
   if (plugin.phase !== "verify" && plugin.phase !== "work") throw new Error("Invalid stage phase");
   const registry = createPluginRegistry([{ definition: plugin.definition, config }]);
@@ -187,7 +200,7 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
         definition,
         host,
         capabilities,
-        (context) => run(stageInput(input, pinned), context),
+        (context) => untilStopped(run(stageInput(input, pinned), context), host.signal),
         saved,
       );
     } finally {

@@ -1,13 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
 import {
+  beginImplementRun,
+  bindWorkItemRepository,
   createAgentAccount,
+  insertQueuedItem,
   openVmAllocationsSteps,
   pluginPackageSteps,
   putWorkspaceUser,
+  saveCloseoutPolicySummarySteps,
+  saveRunProfileSteps,
   recordRunnerHostStatusSteps,
   saveVmHostSteps,
   type Db,
@@ -24,30 +28,18 @@ import {
   type MovedPlugin,
 } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
+import { refreshCloseoutPolicySummary } from "../src/loop";
+import { archive, type Entry } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { vmAllocationChecks } from "../src/issue-vm";
-import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0)) await close();
 });
 
-type Entry = { path: string; body?: string | Uint8Array; type?: string };
-function archive(entries: readonly Entry[]): Buffer {
-  const blocks = entries.flatMap(({ path, body = "", type = "0" }) => {
-    const bytes = Buffer.from(body);
-    const header = Buffer.alloc(512);
-    header.write(path, 0);
-    header.write("0000644\0", 100);
-    header.write(`${bytes.length.toString(8).padStart(11, "0")}\0`, 124);
-    header.write(type, 156);
-    header.write("ustar\0", 257);
-    return [header, bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512)];
-  });
-  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
-}
 const sha = (kind: "sha256" | "sha512", value: string | Uint8Array, as: "hex" | "base64") =>
   createHash(kind).update(value).digest(as);
 
@@ -174,8 +166,6 @@ test("a bad package is refused and nothing is stored", async () => {
   await refuse("isn't a Paws plugin");
   publish(packageFiles({ manifest: { version: "2.0.0" } }));
   await refuse("names another package or version");
-  publish(packageFiles({ manifest: { id: "sample-check", kind: "stage" } }));
-  await refuse("can't install plugins of this kind yet");
   publish(packageFiles({ manifest: { id: "sample-host", kind: "code-host" } }));
   await refuse("can't install plugins of this kind yet");
   publish(packageFiles({ manifest: { id: "parquet", kind: "exporter" } }));
@@ -280,6 +270,74 @@ test("a plugin in use can't be removed", async () => {
   expect(await audits(db)).toContainEqual({ action: "plugin.removed", subject: NAME });
 });
 
+test("a check installs like other plugins, and stays while open work needs it", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  const check = (version: string, needs: string[]) =>
+    packageFiles({ manifest: { version, kind: "stage", id: "acme-check", needs } });
+  publish(check("1.0.0", ["runChecks", "storeEvidence"]));
+  await expect(packages.install(actor, wanted)).rejects.toThrow(
+    "This plugin needs runChecks. Paws can't give a check that yet.",
+  );
+  publish(check("1.1.0", ["storeEvidence"]), NAME, "1.1.0");
+  const install = () => packages.install(actor, { package: NAME, version: "1.1.0" });
+  await install();
+
+  const { id } = await insertQueuedItem(db, { id: "item", branchName: "paws/item" });
+  const { run } = await beginImplementRun(db, id, NOW);
+  const refused = () =>
+    expect(packages.remove(actor, NAME)).rejects.toThrow("Open work still needs this check.");
+  await bindWorkItemRepository(db, id, {
+    owner: "Pmdroid",
+    repo: "Paws-App",
+    remoteUrl: "https://github.test/Pmdroid/Paws-App",
+  });
+  const summary = (stages: string[], readAt: number) =>
+    db.run((q) =>
+      saveCloseoutPolicySummarySteps(q, {
+        workspaceId: actor.workspaceId,
+        repository: REPOSITORY,
+        commit: "a",
+        readAt,
+        summary: { ok: true, commit: "a", rerun: null, checks: [], stages },
+      }),
+    );
+  await summary(["other", "acme-check"], NOW);
+  await refused();
+  const later = NOW + 7 * 60 * 60_000;
+  const refresh = (now: number) =>
+    refreshCloseoutPolicySummary({
+      store: db,
+      pawsRoot: "/unused",
+      github: () => {
+        throw new Error("GitHub is down");
+      },
+      signal: new AbortController().signal,
+      now,
+      resolveRepository: () => ({ owner: "pmdroid", repo: "paws-app", remoteUrl: "" }),
+    });
+  expect(await refresh(NOW + 1)).toBe(false);
+  // Why: An unreadable policy must not free a plugin that open work still needs.
+  expect(await refresh(later)).toBe(true);
+  await refused();
+  await summary(["other"], later + 1);
+  expect(await refresh(later + 2)).toBe(false);
+  await seed(db, (q) =>
+    q.orm.update(q.t.closeoutPolicySummary).set({ summary: { ok: true, commit: "a", checks: [] } }),
+  );
+  // Why: An older Paws saved no stage names, so its summary is read again at once.
+  expect(await refresh(later + 2)).toBe(true);
+  expect(await packages.remove(actor, NAME)).toBe(true);
+
+  await install();
+  const pipeline = [{ stageId: "acme-check", config: {}, implementationVersion: "1.1.0" }];
+  await db.run((q) => saveRunProfileSteps(q, run.id, { pipeline }, NOW));
+  await refused();
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, id)),
+  );
+  expect(await packages.remove(actor, NAME)).toBe(true);
+});
+
 test("the API is for admins, and with two workspaces for nobody", async () => {
   const { db, actor, packages, publish } = await fixture();
   publish(packageFiles());
@@ -299,6 +357,7 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
           agentProviders: [],
           vmProviders: [],
           exporters: [],
+          stages: [],
           starts: new Map(),
         },
         csrfToken: "token",
@@ -493,6 +552,7 @@ test("the agents' notice names the VMs and VM hosts whose runner can't take pack
         agentProviders: [],
         vmProviders: [],
         exporters: [],
+        stages: [],
         starts: new Map(),
       },
       csrfToken: "token",

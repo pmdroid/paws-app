@@ -177,7 +177,7 @@ describePglite((connect) => {
     const named = await call(db, "PUT", { body: { snapshots: { boat: "paws.base" } } });
     expect(named?.status).toBe(400);
     expect(await named?.json()).toEqual({
-      error: "Change provider snapshots in Settings › Runner VMs.",
+      error: "Change provider snapshots in Workspace › Plugins.",
     });
   });
 

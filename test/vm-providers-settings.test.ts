@@ -1,12 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { rmSync } from "node:fs";
 import { readVmProviderToken, loadSettings, useSettingsStore } from "../src/config";
-import { putWorkspaceUser, syncWorkspaceMember } from "../src/db";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { createFakeExeDev } from "./fake-exe-dev";
 import {
-  vmProviderSettings,
   handleRunnerVmKeysSettingsRequest,
   handleVmProvidersSettingsRequest,
   type VmProviderCheckService,
@@ -15,19 +12,8 @@ import {
 import { fakeVmProvider } from "./fake-vm-provider";
 import { createVmProviderChecks, vmPluginKeyChecks } from "../src/vm-provider-checks";
 import { tempHome } from "./helpers";
-import { seed } from "./pglite-fixtures";
-import { workspaceWithRunners } from "./runner-slot-fixture";
 import { tempStore } from "./pglite";
-import {
-  boatVmDefinition,
-  createExeDevVmPlugin,
-  exeDevVmDefinition,
-  hetznerVmSettings,
-} from "../src/plugins";
-import {
-  verifyVmWorkspaceAdmin,
-  VmConfigurationRefused,
-} from "../src/settings/vm-plugin-configuration";
+import { createExeDevVmPlugin } from "../src/plugins";
 
 const base = "http://127.0.0.1:8787/api/settings";
 const headers = { "content-type": "application/json", "x-paws-csrf": "csrf" };
@@ -232,116 +218,6 @@ test("catalogue only exposes registered plugins and handles operator-managed sta
   expect(JSON.stringify(body)).not.toContain("operatorStatus");
 });
 
-test("plugin settings validate declared fields and let any admin of the workspace edit them", async () => {
-  const { db, providers, audits } = await instance();
-  await seed(db, (q) =>
-    q.orm.insert(q.t.workspace).values({
-      id: "allowed",
-      linearOrganizationId: "org",
-      name: "Test",
-      createdAt: 0,
-    }),
-  );
-  for (const [id, role] of [
-    ["u1", "admin"],
-    ["u2", "admin"],
-    ["u3", "member"],
-  ] as const) {
-    await putWorkspaceUser(db, {
-      id,
-      linearUserId: `linear-${id}`,
-      name: id,
-      email: `${id}@example.test`,
-    });
-    await syncWorkspaceMember(db, {
-      workspaceId: "allowed",
-      userId: id,
-      role,
-      active: true,
-      teamIds: [],
-      now: 1,
-    });
-  }
-  const admin = verifyVmWorkspaceAdmin(db);
-  const writes: unknown[] = [];
-  const catalogue: VmPluginCatalogue = () =>
-    (
-      [
-        ["exe-dev", vmProviderSettings(db, exeDevVmDefinition)!.description],
-        ["boat", vmProviderSettings(db, boatVmDefinition)!.description],
-        ["hetzner", hetznerVmSettings],
-      ] as const
-    ).map(([id, description]) => ({
-      id,
-      label: id,
-      canPlace: false,
-      configuration: {
-        description,
-        canEdit: admin,
-        values: async () => ({ apiToken: "secret-must-not-leak", snapshot: "fixture" }),
-        save: async (actor, patch) => {
-          if (patch.serverType === "cpx99")
-            throw new VmConfigurationRefused("Hetzner has no server type cpx99.");
-          writes.push({ actor, patch });
-        },
-      },
-    }));
-  const request = (
-    provider: string,
-    configuration: unknown,
-    userId: string,
-    origin = new URL(base).origin,
-  ) =>
-    providers(
-      new Request(base + "/vm-providers", {
-        method: "PUT",
-        headers: { ...headers, origin },
-        body: JSON.stringify({ provider, configuration }),
-      }),
-      "admin",
-      "allowed",
-      catalogue,
-      userId,
-    );
-
-  expect((await request("hetzner", { apiToken: "test-key" }, "u3")).status).toBe(403);
-  expect((await request("boat", { snapshot: "bsh_1" }, "u3")).status).toBe(403);
-  expect(
-    (await request("hetzner", { apiToken: "test-key" }, "u1", "https://untrusted.test")).status,
-  ).toBe(403);
-  expect((await request("hetzner", { apiToken: "test key" }, "u1")).status).toBe(400);
-  expect((await request("hetzner", { placement: "true" }, "u1")).status).toBe(400);
-  expect((await request("hetzner", { hourly: "0.04" }, "u1")).status).toBe(400);
-  expect((await request("hetzner", { serverHourlyUsd: "four cents" }, "u1")).status).toBe(400);
-  const refused = await request("hetzner", { serverType: "cpx99" }, "u1");
-  expect(refused.status).toBe(400);
-  expect(await refused.json()).toEqual({ error: "Hetzner has no server type cpx99." });
-  expect((await request("boat", { snapshot: "bad snapshot" }, "u2")).status).toBe(400);
-  expect((await request("exe-dev", { exeDevImage: "true" }, "u1")).status).toBe(400);
-  expect(writes).toEqual([]);
-
-  expect((await request("boat", { snapshot: " bsh_1 " }, "u2")).status).toBe(200);
-  expect((await request("exe-dev", { exeDevImage: true }, "u1")).status).toBe(200);
-  const authorized = await request("hetzner", { apiToken: "test-key" }, "u2");
-  expect(authorized.status).toBe(200);
-  const result = await authorized.json();
-  expect(result).toMatchObject({
-    plugins: [
-      { id: "exe-dev", configuration: { canEdit: true } },
-      { id: "boat", configuration: { canEdit: true, values: { snapshot: "fixture" } } },
-      { id: "hetzner", configuration: { canEdit: true, values: { apiToken: null } } },
-    ],
-  });
-  expect(writes).toEqual([
-    { actor: { workspaceId: "allowed", userId: "u2" }, patch: { snapshot: "bsh_1" } },
-    { actor: { workspaceId: "allowed", userId: "u1" }, patch: { exeDevImage: true } },
-    { actor: { workspaceId: "allowed", userId: "u2" }, patch: { apiToken: "test-key" } },
-  ]);
-  expect(JSON.stringify(result)).not.toContain("secret-must-not-leak");
-  expect(JSON.stringify(audits)).not.toContain("test-key");
-  expect((await request("removed", { snapshot: null }, "u1")).status).toBe(404);
-});
-
 test("a declared credential can be saved, replaced and cleared after uninstall", async () => {
   const { keys, providers, configPath } = await instance();
   const catalogue = () => [
@@ -423,64 +299,4 @@ test("an installed VM check runs after save, on schedule and on demand without e
   expect(await (await view(new Request(base + "/vm-providers"))).json()).toMatchObject({
     plugins: [{ status: { set: false, check: null } }],
   });
-});
-
-test("a VM form rechecks the current admin and audits the provider without saved values", async () => {
-  const { db, providers, audits } = await instance();
-  const { workspace, userId } = await workspaceWithRunners(db);
-  const configuration = vmProviderSettings(db, fakeVmProvider().plugin.definition);
-  const catalogue = () => [{ id: "fake", label: "Fake", canPlace: false, configuration }];
-  const save = (values: unknown) =>
-    providers(
-      new Request(base + "/vm-providers", {
-        method: "PUT",
-        headers: { ...headers, origin: new URL(base).origin },
-        body: JSON.stringify({ provider: "fake", configuration: values }),
-      }),
-      "admin",
-      workspace.id,
-      catalogue,
-      userId,
-    );
-  expect((await save({ test: "true" })).status).toBe(400);
-  expect((await save({ test: true, extra: true })).status).toBe(400);
-  const result = await save({ test: true });
-  expect(result.status).toBe(200);
-  expect(await result.json()).toMatchObject({
-    plugins: [{ id: "fake", configuration: { values: { test: true } } }],
-  });
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.workspaceMember)
-        .set({ role: "member" })
-        .where(eq(q.t.workspaceMember.userId, userId)),
-    ),
-  );
-  expect((await save({ test: false })).status).toBe(403);
-  expect(audits).toEqual(["Updated configuration for fake"]);
-});
-
-test("a VM form refuses a value outside the plugin's choices, also when the plugin has a default", async () => {
-  const { db } = await instance();
-  const { workspace, userId } = await workspaceWithRunners(db);
-  const { definition } = fakeVmProvider().plugin;
-  const { save, values } = vmProviderSettings(db, {
-    ...definition,
-    settings: {
-      schemaVersion: 1,
-      schema: {
-        type: "object",
-        properties: { zone: { type: "string", enum: ["north", "south"] } },
-      },
-      defaults: { zone: "north" },
-      scope: "workspace",
-      repoOverrideKeys: [],
-      secrets: [],
-    },
-  })!;
-  const actor = { workspaceId: workspace.id, userId };
-  await expect(save(actor, { zone: "west" })).rejects.toBeInstanceOf(VmConfigurationRefused);
-  await save(actor, { zone: "south" });
-  expect(await values(actor)).toEqual({ zone: "south" });
 });

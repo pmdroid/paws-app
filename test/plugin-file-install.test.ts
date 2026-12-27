@@ -323,6 +323,7 @@ test("only an admin's page installs a file, and it says that it came from one", 
           agentProviders: [],
           vmProviders: [],
           exporters: [],
+          stages: [],
           starts: new Map(),
         },
         csrfToken: "token",
@@ -354,6 +355,34 @@ test("only an admin's page installs a file, and it says that it came from one", 
     userId: actor.userId,
     subject: expect.stringMatching(/^@acme\/paws-tracker@1\.0\.0 from a file, SHA-256 /),
   });
+});
+
+test("a check installs from a file and starts, unless it needs what Paws can't give it", async () => {
+  const { packages, actor, start } = await fixture();
+  const check = async (needs: string[]) => {
+    const folder = source(scratch(), "Shelf check", "1.0.0", "@acme/paws-shelf");
+    writeFileSync(
+      join(folder, "index.js"),
+      `export default () => ({
+        phase: "verify",
+        async run() { return { kind: "pass", evidence: [] }; },
+        definition: {
+          kind: "stage", name: "verify-shelf", apiVersion: 1,
+          implementationVersion: "1.0.0", needs: ${JSON.stringify(needs)},
+          configSchema: { type: "object", additionalProperties: false },
+        },
+      });`,
+    );
+    expect(await paws(["pack", folder])).toMatchObject({ code: 0 });
+    const file = readdirSync(join(folder, "dist")).find((entry) => entry.endsWith(".tgz"))!;
+    return readFileSync(join(folder, "dist", file));
+  };
+  await expect(packages.installFile(actor, await check(["runChecks"]))).rejects.toThrow(
+    "runChecks",
+  );
+  await packages.installFile(actor, await check([]));
+  const { stages } = await start();
+  expect(stages.map(({ plugin }) => plugin.definition.name)).toEqual(["verify-shelf"]);
 });
 
 test("every package of ours installs from its folder and starts", async () => {

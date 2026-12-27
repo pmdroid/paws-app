@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import { insertPluginPackageSteps, type Db } from "../src/db";
 import { runPluginCli } from "../src/plugin-packages";
 import type { ConnectedApp } from "../src/plugins";
@@ -45,4 +46,19 @@ export async function storePlugin(
 export async function packagedHoot(): Promise<ConnectedApp> {
   const plugin = (await packagedPlugin("hoot")) as { default: () => ConnectedApp };
   return plugin.default();
+}
+
+export type Entry = { path: string; body?: string | Uint8Array; type?: string };
+export function archive(entries: readonly Entry[]): Buffer {
+  const blocks = entries.flatMap(({ path, body = "", type = "0" }) => {
+    const bytes = Buffer.from(body);
+    const header = Buffer.alloc(512);
+    header.write(path, 0);
+    header.write("0000644\0", 100);
+    header.write(`${bytes.length.toString(8).padStart(11, "0")}\0`, 124);
+    header.write(type, 156);
+    header.write("ustar\0", 257);
+    return [header, bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512)];
+  });
+  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
 }

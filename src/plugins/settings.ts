@@ -5,6 +5,7 @@ import type {
   PluginSettingsDeclaration,
   PluginSettingsSpec,
 } from "./api";
+import type { VmProviderPlugin } from "./vm-api";
 
 type Schema = Readonly<Record<string, JsonValue>>;
 
@@ -39,38 +40,59 @@ function oldConfiguration(definition: PluginDefinition): PluginSettingsDeclarati
   };
 }
 
-export function oldVmSettings({ vm }: PluginDefinition): PluginSettingsDeclaration | null {
-  const form = vm?.settings;
-  const key = vm?.secret;
-  if (!form && !key) return null;
-  const fields = form?.fields ?? [];
+const NO_FORM: PluginSettingsSpec = { scope: "workspace", restartRequired: false, fields: [] };
+
+/* Invariant: A password never becomes a setting, because settings are shown and stored as text. */
+function formSettings(
+  { scope, restartRequired, fields: all }: PluginSettingsSpec,
+  secrets: readonly PluginSecretSlot[],
+): PluginSettingsDeclaration {
+  const fields = all.filter(({ type }) => type !== "password");
   return {
     schemaVersion: 1,
-    scope: form?.scope ?? "workspace",
-    ...(form?.restartRequired ? { restartRequired: true } : {}),
+    scope,
+    ...(restartRequired ? { restartRequired: true } : {}),
     schema: {
       type: "object",
       additionalProperties: false,
       properties: Object.fromEntries(fields.map((field) => [field.id, fieldSchema(field)])),
       required: fields.filter((field) => field.required).map(({ id }) => id),
     },
-    secrets: key
-      ? [
-          {
-            id: VM_KEY_SLOT,
-            credentialKind: "api-token",
-            label: key.label,
-            ...(key.help === undefined ? {} : { help: key.help }),
-          },
-        ]
-      : [],
+    secrets,
     fields: fields.map(({ id, label, help }) => ({
       id,
       label,
       ...(help === undefined ? {} : { help }),
-      ...(form ? { scope: form.scope } : {}),
+      scope,
     })),
   };
+}
+
+const keySlot = (id: string, { label, help }: Readonly<{ label: string; help?: string }>) => ({
+  id,
+  credentialKind: "api-token",
+  label,
+  ...(help === undefined ? {} : { help }),
+});
+
+export function oldVmSettings({ vm }: PluginDefinition): PluginSettingsDeclaration | null {
+  const form = vm?.settings;
+  const key = vm?.secret;
+  if (!form && !key) return null;
+  return formSettings(form ?? NO_FORM, key ? [keySlot(VM_KEY_SLOT, key)] : []);
+}
+
+/* Why: A plugin that keeps its own settings described its form beside its definition before `settings`. An installed copy like that must stay able to delete its servers. */
+export function setupSettingsOf({
+  definition,
+  setup,
+}: Pick<VmProviderPlugin, "definition" | "setup">): PluginSettingsDeclaration {
+  const form = setup?.description;
+  if (definition.settings || !form) return definition.settings ?? formSettings(NO_FORM, []);
+  return formSettings(
+    form,
+    form.fields.filter(({ type }) => type === "password").map((field) => keySlot(field.id, field)),
+  );
 }
 
 function properties(schema: Schema) {

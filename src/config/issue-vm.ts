@@ -58,7 +58,7 @@ export function parseIssueVmSettings(value: unknown): StoredIssueVmSettings {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new Error("issue_vm must be an object");
   if (MOVED_VM_OPTIONS.some(({ field }) => Object.hasOwn(value, field)))
-    throw new Error("Change provider options in Workspace › Runner VMs.");
+    throw new Error("Change provider options in Workspace › Plugins.");
   const fields: string[] = KEYS.map((key) => ISSUE_VM_KEYS[key].field);
   const unknown = Object.keys(value).find((name) => !fields.includes(name));
   if (unknown !== undefined)

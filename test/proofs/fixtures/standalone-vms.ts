@@ -31,7 +31,7 @@ export type AgentSteps = (command: RunnerCommand) => FakeStep[];
 /* Why: A runner saves unfinished work every 20 minutes. A proof can't wait that long. */
 const CHECKPOINT_EVERY_MS = 2_000;
 
-const TICK_MS = 200;
+const TICK_MS = 1_000;
 const fakeAgent = new URL("../../../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
 function every(work: () => Promise<unknown>, failed: (error: unknown) => void) {

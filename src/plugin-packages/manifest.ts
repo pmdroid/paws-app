@@ -7,6 +7,7 @@ import {
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
   MOVED_PLUGINS,
+  missingStageNeeds,
   SHIPPED_PLUGIN_IDS,
   type PluginDefinition,
 } from "../plugins";
@@ -89,6 +90,15 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
     throw new PluginPackageError(`${PLUGIN_MANIFEST} is invalid: ${problems(parsed.error)}.`);
   refuseReserved(parsed.data.kind, parsed.data.id, parsed.data.package);
   return parsed.data;
+}
+
+/* Why: Without this the check would block every Closeout that needs it. */
+export function requireStageNeeds(needs: readonly string[]): void {
+  const lacking = missingStageNeeds(needs);
+  if (lacking.length)
+    throw new PluginPackageError(
+      `This plugin needs ${lacking.join(" and ")}. Paws can't give a check that yet.`,
+    );
 }
 
 /* Security: Check everything about a package without running any of its code. */

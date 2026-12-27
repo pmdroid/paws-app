@@ -7,8 +7,7 @@ import type {
 } from "../../../src/plugins/api";
 import {
   createHetznerVmPlugin,
-  hetznerVmSettings,
-  hetznerVmTokenSettings,
+  hetznerVmTokenDefinition,
   inspectHetznerServerType,
   type HetznerVmConfig,
 } from "./plugin";
@@ -16,6 +15,7 @@ import type { loadHetznerIssueVmConfig } from "./profile";
 import {
   hetznerEndpoints,
   HetznerSetupRefused,
+  type HetznerSetupDeps,
   openHetznerSetup,
   unreadableProblem,
 } from "./setup";
@@ -64,7 +64,6 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
     return {
       ...empty,
       setup: {
-        description: hetznerVmSettings,
         firstKeyOnly: false,
         ready: false,
         size: null,
@@ -88,7 +87,6 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
   }
 
   const setup: VmPluginSetup = {
-    description: legacy ? hetznerVmTokenSettings : hetznerVmSettings,
     firstKeyOnly: legacy,
     ready: plugin !== null,
     size: plugin && config ? config.size : null,
@@ -103,15 +101,15 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
         : "Turn on Allow new Hetzner issue VMs, save, and restart Paws to start using Hetzner.";
     },
     values: async () => (legacy ? {} : saved.values()),
-    async save(values) {
+    async save(values, shown) {
       if (legacy) {
-        if (typeof values.apiToken !== "string") return "Enter the Hetzner Cloud API token.";
+        if (typeof values.token !== "string") return "Enter the Hetzner Cloud API token.";
         // Security: Preserve the allocation account through cleanup; never rotate from UI.
-        await host.saveKey(values.apiToken, { first: true });
+        await host.saveKey(values.token, { first: true });
         return null;
       }
       try {
-        await saved.save(values, {
+        const deps: HetznerSetupDeps = {
           readToken: () => vm.readKey().catch(() => null),
           saveToken: (token) => host.saveKey(token),
           inspect: (token, serverType, location) =>
@@ -122,7 +120,8 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
             ),
           runnerVersion: () => host.runner.latest(),
           runnerSha256: (version, architecture) => host.runner.sha256(version, architecture),
-        });
+        };
+        await saved.save(values, deps, shown);
         return null;
       } catch (error) {
         if (error instanceof HetznerSetupRefused) return error.message;
@@ -130,7 +129,11 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
       }
     },
   };
-  return { ...(plugin ?? empty), setup };
+  return {
+    ...(plugin ?? empty),
+    ...(legacy ? { definition: hetznerVmTokenDefinition } : {}),
+    setup,
+  };
 }
 
 /* Why: An installed copy without these parts could lose sight of a server that costs money. Paws then keeps its own copy. */
@@ -138,7 +141,7 @@ export function isHetznerVmPlugin(plugin: VmProviderPlugin): plugin is SetupVmPl
   const { definition, setup, billing, adapter, runnerBootstrap, canPlace } = plugin;
   return (
     definition.name === "hetzner" &&
-    Array.isArray(setup?.description?.fields) &&
+    (definition.settings !== undefined || Array.isArray(setup?.description?.fields)) &&
     [setup?.note, setup?.values, setup?.save, canPlace].every(
       (part) => typeof part === "function",
     ) &&

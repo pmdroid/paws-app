@@ -551,6 +551,7 @@ export type ProofContext = {
   stopFromPaws(issue?: ProofIssue): Promise<boolean>;
   executionControls(): ExecutionControlCore;
   restart(): Promise<void>;
+  setConfig(config: string): void;
   stopInLinear(): Promise<void>;
   cancelInLinear(): Promise<void>;
   waitFor(
@@ -583,6 +584,7 @@ export type Proof = {
   evidenceUploads?: NonNullable<OrchestratorOptions["files"]>;
   reviewer?: Reviewer;
   verifyStages?: OrchestratorOptions["verifyStages"];
+  missingStage?: OrchestratorOptions["missingStage"];
   clock?: Clock;
   ciReadDebounceMs?: OrchestratorOptions["ciReadDebounceMs"];
   retryBaseMs?: OrchestratorOptions["retryBaseMs"];
@@ -756,6 +758,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       store: db,
       clock,
       verifyStages: proof.verifyStages,
+      missingStage: proof.missingStage,
       ciReadDebounceMs: proof.ciReadDebounceMs,
       retryBaseMs: proof.retryBaseMs,
       linearSessionDetail: proof.linearSessionDetail,
@@ -1062,6 +1065,10 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       });
       if (applied) await orchestrator.interruptItem(item.id);
       return applied;
+    },
+    setConfig(config) {
+      act("Change the workspace settings");
+      useFixtureSettings(pawsRoot, config);
     },
     async restart() {
       act("Restart Paws against the same database");

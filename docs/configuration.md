@@ -15,7 +15,7 @@ The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.
 
 ### Add verification stages
 
-With the experimental plugin system enabled, you can add installed verification stages to `.agents/paws.yaml`. For example, if your installation provides a stage named `verify-widgets` that accepts a count, use the following configuration.
+With **Workspace › Experimental › Plugin system** on, you can add checks from [installed plugins](plugins.md) to `.agents/paws.yaml`. For example, for a plugin with the ID `verify-widgets` that accepts a count, use the following configuration.
 
 ```yaml
 version: 1
@@ -27,7 +27,7 @@ pipeline:
 
 Paws takes the list from the trusted main branch and saves the stage versions and settings for each attempt. A change on the candidate branch cannot change its own checks. Closeout keeps every existing requirement and runs the added checks in list order. You cannot remove, replace or reorder existing checks here.
 
-An unknown stage or invalid settings hold new work until you correct the file on main. Keep credentials and commands out of `with`. If a stage version changes, start a new attempt. Omit `pipeline` to use the existing checks alone.
+A check whose plugin isn't running or invalid settings hold new work until you install the plugin or correct the file on main. If the plugin goes away later, the work waits at Closeout and says which plugin it needs. Keep credentials and commands out of `with`. If you update the plugin while work is open, that work stops at Closeout. Reply to it to start a new attempt with the new version. While the plugin system is off, Paws ignores `pipeline`, and an attempt that started then stays without these checks. Omit `pipeline` to use the existing checks alone.
 
 ## Environment variables
 
@@ -202,7 +202,7 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### VM providers
 
-`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key and the Tailscale auth key on Workspace › Runner VMs.
+`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key on its page under Workspace › Plugins, and the Tailscale auth key on Workspace › Runner VMs.
 
 Paws ignores the `PAWS_MEMBER_VM_*` variables of older versions and names them in its journal at startup (`member_vm_settings_ignored`). You can remove them.
 

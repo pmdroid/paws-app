@@ -38,7 +38,7 @@ test("only trusted main adds checks and versions stay pinned across resume", asy
     expect(checkPipeline(home, saved, stages)).toEqual(frozen);
     const changed = { ...plugin, definition: { ...plugin.definition, implementationVersion: "2" } };
     expect(() => checkPipeline(home, saved, [{ plugin: changed }])).toThrow("new attempt");
-    expect(() => checkPipeline(home, saved, [])).toThrow("new attempt");
+    expect(checkPipeline(home, saved, [])).toEqual(frozen);
     file.mainCommit = "bad";
     expect(() => resolvePipeline(home, file, stages)).toThrow("approved main");
   } finally {
@@ -72,7 +72,7 @@ test("pipeline additions reject unknown stages, settings, work stages and edits 
     }
     const file = await trusted("[{use: verify-widgets}]");
     expect(() => resolvePipeline(home, file, [{ plugin: { ...plugin, phase: "work" } }])).toThrow(
-      "not an installed verify",
+      "pipeline[0] needs the verify-widgets plugin",
     );
     expect(resolvePipeline(home, await trusted("[]"), stages)).toBeUndefined();
     expect(resolvePipeline(home, parseRepositoryConfig("version: 1"), stages)).toBeUndefined();

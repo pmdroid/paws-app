@@ -6,6 +6,7 @@ export { journalOldPluginSettings } from "./old-settings";
 export {
   installedPluginChecks,
   keepBundledAgents,
+  missingStage,
   costExporter,
   monitoringExporter,
   movedPluginChecks,

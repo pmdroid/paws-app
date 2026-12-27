@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { VmPluginSetupHost } from "../../../src/plugins/api";
 import { loadHetznerIssueVmConfig } from "./profile";
@@ -101,6 +102,21 @@ async function readStoredSetup(host: VmPluginSetupHost) {
   if (saved !== null) return { raw: saved, setup: parseSetup(saved) };
   const profile = await host.read(PROFILE);
   return { raw: null, setup: profile === null ? null : fromProfile(profile) };
+}
+
+type FormValues = Record<string, string | boolean | null>;
+
+function formValues(saved: HetznerUiSetup | null): FormValues {
+  return {
+    location: saved?.location ?? null,
+    serverType: saved?.serverType ?? null,
+    serverHourlyUsd: saved ? priceText(saved.serverHourlyUsdMicros) : null,
+    ipv4HourlyUsd: saved ? priceText(saved.primaryIpv4HourlyUsdMicros) : null,
+    firewallId: saved?.firewallId === undefined ? "" : String(saved.firewallId),
+    placement: saved?.placement ?? false,
+    // Why: The form has no such field. A new token changes it, so a page opened before that can't replace the token.
+    installationId: saved?.installationId ?? null,
+  };
 }
 
 /* Why: Builds the same trusted configuration PAWS_HETZNER_ISSUE_VM describes, from what an admin
@@ -233,23 +249,19 @@ export async function openHetznerSetup(
           ? "The saved runner release is too old. Save the Hetzner settings again to use the current one."
           : null,
     // Why: Reads the store, so the form shows a save made since startup before the restart.
-    async values(): Promise<Record<string, string | boolean | null>> {
-      const saved = legacy ? null : (await readStoredSetup(host)).setup;
-      return {
-        location: saved?.location ?? null,
-        serverType: saved?.serverType ?? null,
-        serverHourlyUsd: saved ? priceText(saved.serverHourlyUsdMicros) : null,
-        ipv4HourlyUsd: saved ? priceText(saved.primaryIpv4HourlyUsdMicros) : null,
-        firewallId: saved?.firewallId === undefined ? "" : String(saved.firewallId),
-        placement: saved?.placement ?? false,
-      };
-    },
-    async save(values: Record<string, string | boolean>, deps: HetznerSetupDeps) {
+    values: async () => formValues(legacy ? null : (await readStoredSetup(host)).setup),
+    async save(
+      values: Readonly<Record<string, string | boolean>>,
+      deps: HetznerSetupDeps,
+      shown?: Readonly<FormValues>,
+    ) {
       if (legacy)
         throw new HetznerSetupRefused(
           "This Paws takes its Hetzner settings from PAWS_HETZNER_ISSUE_VM.",
         );
       const { raw, setup: current } = await readStoredSetup(host);
+      if (shown && !isDeepStrictEqual(shown, formValues(current)))
+        throw new HetznerSetupRefused(CHANGED);
       const text = (id: string) => (typeof values[id] === "string" ? values[id] : undefined);
       const location = text("location") ?? current?.location;
       const serverType = text("serverType") ?? current?.serverType;
@@ -274,7 +286,7 @@ export async function openHetznerSetup(
         throw new HetznerSetupRefused("Enter the firewall ID as a number, or leave it empty.");
       const placement =
         typeof values.placement === "boolean" ? values.placement : (current?.placement ?? false);
-      const newToken = text("apiToken");
+      const newToken = text("token");
       if (current?.tokenPending && !newToken)
         throw new HetznerSetupRefused(
           "The token change was interrupted. Enter the Hetzner Cloud API token again.",

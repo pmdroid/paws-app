@@ -63,6 +63,7 @@ export const PAGE_ROUTES: RouteEntry[] = [
   spa("/workspace", "workspace", "canonical", "PAS-2086"),
   settingsPage("workspace", "overview", "canonical", "PAS-3706"),
   ...WORKSPACE_PAGE_IDS.map((id) => settingsPage("workspace", id, "canonical", "PAS-2086")),
+  spa("/workspace/plugins/:kind/:name", "workspace", "canonical", "PAS-4700"),
   settingsPage("settings", "overview", "alias", "PAS-3706"),
   ...WORKSPACE_PAGE_IDS.map((id) => settingsPage("settings", id, "alias", "PAS-2086")),
   {
