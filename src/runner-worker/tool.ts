@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import {
   closeSync,
+  existsSync,
+  lstatSync,
   constants,
   fstatSync,
   mkdirSync,
@@ -126,7 +128,23 @@ export async function runTool(
     signal: AbortSignal;
   } & ToolTransport,
 ): Promise<{ exitCode: number; durationMs: number; bytes: Buffer; stderrTail: string }> {
-  const { tool, signal } = input;
+  const { signal } = input;
+  const stage = input.tool.stage;
+  const platform = process.arch;
+  if (stage && platform !== "x64" && platform !== "arm64")
+    throw new Error("This check tool has no download for the runner architecture.");
+  const chosen = stage?.downloads[platform as "x64" | "arm64"];
+  const tool = { ...input.tool, ...(chosen ?? {}) };
+  if (stage) {
+    for (const path of stage.refuseCandidateFiles ?? []) {
+      try {
+        lstatSync(join(input.cwd, path));
+        throw new Error("The checkout contains a scanner configuration not allowed by this check.");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  }
   const limits = input.limits ?? RUNNER_TOOL_LIMITS;
   mkdirSync(input.store, { recursive: true, mode: 0o700 });
   const kept = join(input.store, tool.sha256);
@@ -142,13 +160,76 @@ export async function runTool(
     }
   }
   // Security: Other work on this runner can write to the store, so the checked bytes run from this execution's own folder.
+  if (chosen?.archiveMember) {
+    const archive = join(input.temporary, "download.tar.gz");
+    writeFileSync(archive, program, { flag: "wx", mode: 0o600 });
+    const extracted = await spawnArgv(
+      ["/usr/bin/tar", "-xOzf", archive, "--", chosen.archiveMember],
+      input.temporary,
+      { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: input.temporary },
+      30,
+      undefined,
+      limits.toolBytes + 1,
+      { signal },
+    );
+    if (extracted.exitCode !== 0 || extracted.timedOut || extracted.stdoutBytes.length === 0 ||
+      extracted.stdoutBytes.length > limits.toolBytes)
+      throw new Error("The checked tool archive did not contain its bounded executable.");
+    program = Buffer.from(extracted.stdoutBytes);
+  }
   const executable = join(input.temporary, tool.name);
   writeFileSync(executable, program, { flag: "wx", mode: 0o700 });
   const home = join(input.temporary, ".home");
   mkdirSync(home, { mode: 0o700 });
+  const toolDir = join(input.temporary, "config");
+  if (stage) {
+    mkdirSync(toolDir, { mode: 0o700 });
+    for (const file of stage.trustedFiles ?? [])
+      writeFileSync(join(toolDir, file.path), file.content, { flag: "wx", mode: 0o400 });
+  }
+  // Security: The runner worker can see other accounts on its host. Do not let a
+  // check tool inherit that filesystem; if user namespaces are unavailable it blocks.
+  const isolated = stage
+    ? [
+        "/usr/bin/bwrap",
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        ...["/usr", "/lib", "/lib64", "/bin"].flatMap((path) =>
+          existsSync(path) ? ["--ro-bind", path, path] : [],
+        ),
+        "--ro-bind",
+        input.cwd,
+        "/repo",
+        "--bind",
+        input.temporary,
+        "/tool",
+        "--chdir",
+        "/repo",
+        "--setenv",
+        "PATH",
+        "/usr/bin:/bin",
+        "--setenv",
+        "LANG",
+        "C.UTF-8",
+        "--setenv",
+        "HOME",
+        "/tool/.home",
+        "--setenv",
+        "TMPDIR",
+        "/tool",
+        "/tool/" + tool.name,
+        ...tool.args.map((arg) => arg.replaceAll("${toolDir}", "/tool/config")),
+      ]
+    : [executable, ...tool.args];
   const started = performance.now();
   const ran = await spawnArgv(
-    [executable, ...tool.args],
+    isolated,
     input.cwd,
     // Security: Nothing is inherited from the worker, so no credential can reach the tool.
     { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8", HOME: home, TMPDIR: input.temporary },
@@ -158,7 +239,7 @@ export async function runTool(
     { signal, stderrTailBytes: STDERR_TAIL_BYTES },
   );
   signal.throwIfAborted();
-  if (!ran.started) throw new Error(`${tool.name} could not start: ${ran.stderr}`);
+  if (!ran.started) throw new Error(`${tool.name} could not start.`);
   if (ran.timedOut) throw new Error(`${tool.name} ran longer than ${tool.timeoutSeconds} seconds.`);
   if (ran.stdoutBytes.length > limits.outputBytes)
     throw new Error(`${tool.name} wrote more than ${limits.outputBytes} bytes.`);
@@ -167,6 +248,6 @@ export async function runTool(
     exitCode: ran.exitCode,
     durationMs: Math.round(performance.now() - started),
     bytes: ran.stdoutBytes,
-    stderrTail: redactAgentText(ran.stderr).slice(-8192),
+    stderrTail: stage?.discardStderr ? "" : redactAgentText(ran.stderr).slice(-8192),
   };
 }
