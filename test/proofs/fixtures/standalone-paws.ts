@@ -136,6 +136,7 @@ export async function addVmHost(
     limit: number;
     steps: AgentSteps;
     programs?: AgentPrograms;
+    agents?: Parameters<typeof startVmHost>[0]["agents"];
   },
 ) {
   const { send, session, request } = paws;
@@ -154,6 +155,7 @@ export async function addVmHost(
     paws: offered.config as PawsAddresses,
     steps: input.steps,
     programs: input.programs,
+    agents: input.agents,
   });
   const listed = (await (await request("/api/runners")).json()) as {
     runners: { id: string; name: string }[];
