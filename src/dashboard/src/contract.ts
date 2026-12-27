@@ -1336,7 +1336,7 @@ export interface SetupResponse {
   workspacePays?: boolean;
   role: "admin" | "member";
   linear: boolean;
-  /* Invariant: Set only on a local Paws, which can't connect Linear or GitHub. */
+  /* Invariant: Set only on a local Paws, which can't connect GitHub. */
   local?: boolean;
   workspace?: string;
   github: boolean;

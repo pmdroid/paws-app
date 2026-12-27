@@ -100,6 +100,9 @@ export async function startBrowserOnboarding(
     env: runtime.env,
     paths,
     server,
+    get webhookServer() {
+      return active?.webhookServer ?? null;
+    },
     async reloadTls(pairs: TlsRenewal) {
       if (active === undefined && activeAssigned !== undefined) await activeAssigned;
       if (active) return active.reloadTls(pairs);

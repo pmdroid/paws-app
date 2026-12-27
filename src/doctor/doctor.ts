@@ -64,6 +64,7 @@ const FIX = {
 } as const;
 
 const NOT_CONNECTED = "not connected; a local Paws can't connect it yet";
+const SOURCE_NOT_CONNECTED = "not connected; connect it in Settings › Integrations if you use it";
 
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
   const env = loadEnv(probe.env);
@@ -85,8 +86,10 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     ),
   ];
   if (linearConnected(facts)) {
-    if (facts.linearClient) checks.push(linearClientCheck(facts.linearClient));
-    checks.push(workspaceCheck(probe.env, facts));
+    // Why: A local Paws keeps the OAuth client in the source's own settings, and the source checks it.
+    const client = facts.linearClient;
+    if (client && (!facts.local || client.error !== null)) checks.push(linearClientCheck(client));
+    checks.push(facts.local ? localWorkspaceCheck(facts) : workspaceCheck(probe.env, facts));
     if (facts.configError !== null)
       checks.push(check("config", false, facts.configError, FIX.config));
   } else {
@@ -95,7 +98,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       checks.push(linearClientCheck(facts.linearClient));
     if (facts.configError !== null)
       checks.push(check("config", false, facts.configError, FIX.config));
-    if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", NOT_CONNECTED));
+    if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", SOURCE_NOT_CONNECTED));
     else if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
   }
   checks.push(...codeHostRows(probe, facts));

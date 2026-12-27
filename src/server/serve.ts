@@ -1,7 +1,7 @@
 import { networkFor } from "../network";
 import { manageHelpers, hasHelperKeySteps } from "../helper-models";
 import { repositoryIdOf } from "../core";
-import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
+import type { IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import type { AgentProvider, Exporter } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
@@ -56,7 +56,8 @@ import {
   type McpEndpoint,
 } from "../mcp-oauth";
 import { connectCodeHost } from "./code-host-connect";
-import { handleCodeHostWebhook, type ServerCodeHost } from "./code-host-webhook";
+import type { ServerCodeHost } from "./code-host-webhook";
+import { answerWebhook } from "./webhook-server";
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
@@ -1790,24 +1791,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return new Response(status.body, { status: status.status, headers });
   }
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
-    if (request.method === "POST" && path === "/webhooks/github") {
-      if (!secrets.codeHost) return new Response("not found", { status: 404 });
-      return handleCodeHostWebhook(request, secrets.codeHost, { enabled: secrets.webhooks });
-    }
-    const source = /^\/webhooks\/events\/([a-zA-Z0-9_-]+)\/([a-z0-9-]+)$/.exec(path);
-    if (source && request.method === "POST" && secrets.eventWebhook)
-      return secrets
-        .eventWebhook(source[1]!, source[2]!, request)
-        .catch(() => new Response(null, { status: 503 }));
-    const issueInstance = issueWebhookInstance(path);
-    if (request.method === "POST" && issueInstance !== null && secrets.issueIntake) {
-      try {
-        return await secrets.issueIntake.handleWebhook(issueInstance, request);
-      } catch (error) {
-        journalCaught(error, "serve.route.issueWebhook", null);
-        return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
-      }
-    }
+    const answered = await answerWebhook(request, path, secrets);
+    if (answered !== null) return answered;
     if (!secrets.webhooks) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear" && secrets.linearPath) {
       try {

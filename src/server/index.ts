@@ -1,6 +1,7 @@
 export { connectedAppRoutes } from "./connected-app";
 export { serverStore, startServer, type TlsServer } from "./serve";
 export type { ServerOptions } from "./serve";
+export { startWebhookServer, type WebhookReceivers, type WebhookServer } from "./webhook-server";
 export {
   createHootIntegration,
   hootChecks,

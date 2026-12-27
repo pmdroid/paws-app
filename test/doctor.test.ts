@@ -349,7 +349,7 @@ test("doctor shows no Linear rows without a Linear credential, only the GitHub o
     ...ready.facts,
     webhooks: true,
     publicUrl: "https://paws.example.com",
-    linearClient: { client: "unset", webhook: "unset", error: null },
+    linearClient: { client: "unset", webhook: "unset", error: null } as const,
   };
   const checks = doctorChecks(ready);
   const names = checks.map((item) => item.name);
@@ -687,5 +687,13 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   );
   expect(names({ workspace: undefined })).toEqual(["workspace"]);
   expect(names({ configError: "settings can't be read" })).not.toEqual([]);
+  const connected = {
+    linearConnected: true,
+    linearInstalled: true,
+    linearOrganizationId: null,
+    linearClient: { client: "unset", webhook: "unset", error: null } as const,
+  };
+  expect(names(connected)).toEqual([]);
+  expect(names({ ...connected, workspace: undefined })).toEqual(["workspace"]);
   expect(names({ repos: ["acme/web"] })).toEqual(["paws-config"]);
 });

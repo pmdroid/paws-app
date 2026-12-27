@@ -312,7 +312,7 @@ describe("a local Paws", () => {
     expect(await answer!.json()).toMatchObject({ mode: "local", role: "admin" });
   });
 
-  test("refuses to connect Linear or GitHub, in the API too", async () => {
+  test("refuses to connect GitHub, in the API too", async () => {
     const paws = await started(localEnv(await migratedHome()));
     const { request } = await openLocalPaws(paws.server);
     const post = (path: string, method = "POST") =>
@@ -322,10 +322,8 @@ describe("a local Paws", () => {
         body: JSON.stringify({ clientId: "client", clientSecret: "fixture" }),
       });
     for (const path of [
-      "/api/settings/linear-client",
-      "/api/settings/linear-client/webhook-secret",
-      "/api/settings/issue-sources/linear/connect",
       "/api/settings/issue-sources/github/connect",
+      "/api/settings/issue-sources/github-issues/connect",
       "/api/workspaces/github-app",
       "/api/workspaces/github-app/webhook-secret",
       "/api/workspaces/github-connect",
@@ -364,13 +362,27 @@ describe("a start that is refused", () => {
 
   test("a set credential refuses the local setting, also after Paws opened as local", async () => {
     const env = localEnv(await migratedHome());
-    const credential = { LINEAR_CLIENT_ID: "client", LINEAR_CLIENT_SECRET: "fixture-secret" };
+    const credential = { PAWS_GITHUB_CLIENT_ID: "client" };
     expect(await startError({ ...env, ...credential })).toContain(
-      "LINEAR_CLIENT_ID is set or saved",
+      "PAWS_GITHUB_CLIENT_ID is set or saved",
     );
     await (await started(env)).stop();
     expect(await startError({ ...env, ...credential })).toContain(
-      "LINEAR_CLIENT_ID is set or saved",
+      "PAWS_GITHUB_CLIENT_ID is set or saved",
+    );
+  }, 60_000);
+
+  test("an issue source's client in the environment opens as local, because it isn't a sign-in", async () => {
+    const env = localEnv(await migratedHome());
+    const client = { LINEAR_CLIENT_ID: "client", LINEAR_CLIENT_SECRET: "fixture-secret" };
+    expect(await startError({ ...env, ...client })).toBe("started");
+  }, 60_000);
+
+  test("a webhook port without the local setting is refused", async () => {
+    const env = { PAWS_WEBHOOK_PORT: "0", PAWS_WEBHOOK_URL: "https://paws.example" };
+    const { PAWS_SIGN_IN: _, ...open } = localEnv(await migratedHome());
+    expect(await startError({ ...open, ...env })).toContain(
+      "PAWS_WEBHOOK_PORT is only for a local Paws",
     );
   }, 60_000);
 

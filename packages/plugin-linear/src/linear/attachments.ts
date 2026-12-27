@@ -90,7 +90,10 @@ function validateAttachment(input: IssueAttachment): void {
   }
   const url = new URL(input.url);
   if (
-    (input.evidence ? url.protocol !== "https:" : url.origin !== "https://uploads.linear.app") ||
+    (input.evidence
+      ? // Why: The dashboard of a local Paws opens only on its own computer, over http.
+        url.protocol !== "https:" && !(url.protocol === "http:" && url.hostname === "127.0.0.1")
+      : url.origin !== "https://uploads.linear.app") ||
     url.username ||
     url.password ||
     url.search ||

@@ -91,16 +91,17 @@ An empty Paws opens on **New work**. Ask a question, or have Paws make a file or
 
 - Only your own browser on this computer can use it, at the address and port that Paws prints or at `localhost` with the same port. The setting can't be combined with `PAWS_PUBLIC_DASHBOARD=1`.
 - For access from another device, list its private network under **Workspace › Runner VMs › Network**, or choose an installed network plugin. Save and restart Paws. Serve HTTPS with `PAWS_HOST=0.0.0.0`, `PAWS_TLS_KEY_PATH`, `PAWS_TLS_CERT_PATH` and a matching `PAWS_PUBLIC_URL` such as `https://paws.wg.internal:8787`. Open that exact address. Every device on an allowed network that reaches the port can use Paws as its owner. Restrict access with your firewall or VPN policy. Plain HTTP works only on this computer.
-- It answers 403 through a reverse proxy, a tunnel or a forwarded port with another number, so it can't receive webhooks. A Jira connection checks for changes every 2 minutes instead.
+- It answers 403 through a reverse proxy, a tunnel or a forwarded port with another number, and refuses everything that arrives through Tailscale Funnel or Serve. Webhooks come in on [a port of their own](standalone.md#let-webhooks-in) instead. Without that port, Linear and Jira are still checked for changes every few minutes.
 - Other websites and other ports on this computer can link to its pages, but can't read or change anything. The dashboard needs a browser that sends `Sec-Fetch-Site`, as current versions of Chrome, Firefox and Safari do. A script or `curl` gets 403 from `/api`.
-- It can't connect Linear or GitHub yet, so it can't work on a GitHub repository. If a Linear or GitHub App credential is set or saved, Paws refuses to start and names it.
-- A Paws that already has a workspace, an invite, an installation or a saved Linear or GitHub credential can't open this way. Use a new `PAWS_HOME` or an empty database.
+- You can [connect Linear](standalone.md#work-from-linear) and link your own Linear account. Only the issues that you delegate start work. Connecting Linear doesn't turn on sign-in.
+- It can't connect GitHub yet, so it can't work on a GitHub repository. If a GitHub App credential is set or saved, Paws refuses to start and names it.
+- A Paws that already has a workspace, an invite, an installation or a saved sign-in credential can't open this way. Use a new `PAWS_HOME` or an empty database.
 
 A Paws where people sign in never opens without sign-in. If its sign-in settings go missing, every page answers 503 until `PAWS_PUBLIC_DASHBOARD=1` and those settings are back. Without `PAWS_SIGN_IN=local` or the public dashboard, a new Paws answers 503 as well.
 
 Earlier versions also opened on `127.0.0.1` with neither setting. After the update, such a Paws answers 503 and says what to set. Its data stays:
 
-- If it never had a workspace or a Linear or GitHub credential, start it once with `PAWS_SIGN_IN=local`.
+- If it never had a workspace or a saved sign-in credential, start it once with `PAWS_SIGN_IN=local`.
 - Otherwise set up the public dashboard with sign-in. `PAWS_PUBLIC_URL` can be an HTTPS address that only your network reaches.
 
 ## Admission
