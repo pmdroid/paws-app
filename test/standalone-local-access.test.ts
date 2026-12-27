@@ -1,3 +1,4 @@
+import { isPrivateAddress } from "../src/network";
 import { testTailnet, testTailnetV6 } from "../packages/plugin-tailscale/test-addresses";
 import { testNetwork, tailscalePlugin } from "./network-fixture";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -404,4 +405,11 @@ test("the owner's listed WireGuard peers need the published HTTPS name", () => {
       networks,
     ).allowed,
   ).toBe(false);
+});
+
+test("only the selected plugin adds a host suffix", () => {
+  const networks = [tailscalePlugin().addresses!];
+  expect(isPrivateAddress("agentbox." + testTailnet)).toBe(false);
+  expect(isPrivateAddress("AGENTBOX." + testTailnet.toUpperCase() + ".", networks)).toBe(true);
+  expect(isPrivateAddress(testTailnet + ".example.com", networks)).toBe(false);
 });

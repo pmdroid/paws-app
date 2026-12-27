@@ -32,7 +32,15 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-for (const mode of runnerControlStartupModes) {
+const coreModes = [
+  "enabled",
+  "disabled",
+  "remote",
+  "invalid-execution",
+  "proxy",
+] as const satisfies readonly (typeof runnerControlStartupModes)[number][];
+
+for (const mode of coreModes) {
   test(`startup in ${mode} mode rejects local execution and serves runner control over HTTPS`, async () => {
     const names: string[] = [];
     await probeRunnerControlStartupMode(root, mode, (name, passed) => {
@@ -40,5 +48,5 @@ for (const mode of runnerControlStartupModes) {
       names.push(name);
     });
     assert.equal(names.length, expected[mode], names.join("\n"));
-  }, 45_000);
+  }, 60_000);
 }

@@ -29,6 +29,12 @@ test("a legacy key moves once into the installed network and an explicit switch 
         choices: ["direct"],
         check: { ok: true },
       });
+      const refused = await plain.request("/api/settings/runner-vm-keys", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tailscale: "tskey-auth-synthetic" }),
+      });
+      expect(refused.status).toBe(400);
       expect(readTailscaleAuthKey(home)).toBe(legacy);
     } finally {
       await plain.instance.stop();
