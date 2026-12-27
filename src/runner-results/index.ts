@@ -195,7 +195,7 @@ export function createRunnerResults(options: {
           (command.type === "checks" &&
             (result.candidateSha !== undefined || result.reviewText !== undefined)) ||
           (result.toolReport !== undefined &&
-            (command.type !== "checks" || result.toolReport.name !== command.tool?.name)) ||
+            (command.type !== "checks" || result.toolReport.name !== (command.browser ? "browser" : command.tool?.name))) ||
           (command.type === "run" && result.reviewText !== undefined) ||
           (command.type === "review" && result.candidateSha !== undefined) ||
           (result.candidateSha !== undefined && result.cancelled) ||
