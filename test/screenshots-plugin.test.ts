@@ -21,7 +21,7 @@ const tiny = new Blob(
   { type: "image/png" },
 );
 
-function fixture(head: Blob, statuses = [200, 200], approve = false, omit = false) {
+function fixture(head: Blob, statuses = [200, 200], approve = false, omit = false, pages = ["/"]) {
   const visits: VisitPagesRequest[] = [];
   const saved: EvidenceDraft[] = [];
   const progress: string[] = [];
@@ -56,7 +56,7 @@ function fixture(head: Blob, statuses = [200, 200], approve = false, omit = fals
     },
   };
   const input = {
-    config: { pages: ["/"], ignoreSelectors: [".clock"], approval: approve ? "human" : "report" },
+    config: { pages, ignoreSelectors: [".clock"], approval: approve ? "human" : "report" },
   } as unknown as VerifyInput;
   return { visits, saved, progress, launches, run: () => plugin().run(input, context) };
 }
@@ -122,4 +122,13 @@ test("new and deleted pages are reported; errors or missing observations block",
   ]) {
     expect(await f.run()).toMatchObject({ kind: "blocked" });
   }
+});
+
+test("large configured page lists are split into bounded browser output batches", async () => {
+  const pages = Array.from({ length: 7 }, (_, index) => "/" + index);
+  const f = fixture(base, [200, 200], false, false, pages);
+  expect(await f.run()).toEqual({ kind: "pass", evidence: [] });
+  expect(f.visits).toHaveLength(12);
+  expect(f.visits.map((visit) => visit.paths.length)).toEqual([3, 3, 1, 3, 3, 1, 3, 3, 1, 3, 3, 1]);
+  expect(f.visits.every((visit) => visit.script === "null")).toBe(true);
 });
