@@ -5,7 +5,9 @@ import {
   createVmSnapshots,
   createStartQueue,
   recordIssueVmSteps,
+  runVmSnapshots,
 } from "../src/issue-vm";
+import { setJournalSink } from "../src/journal";
 import {
   createFakeBoat,
   createFakeBootstrap,
@@ -24,7 +26,11 @@ const SIZE = { cpu: 4, memoryGb: 8 };
 let db: Db;
 let workspaceId: string;
 let close: () => Promise<void>;
+let lines: string[];
+let restoreJournal: () => void;
 beforeEach(async () => {
+  lines = [];
+  restoreJournal = setJournalSink((line) => lines.push(line));
   const opened = await tempStore();
   db = opened.db;
   close = opened.close;
@@ -42,7 +48,10 @@ beforeEach(async () => {
     }),
   );
 });
-afterEach(() => close());
+afterEach(async () => {
+  restoreJournal();
+  await close();
+});
 
 function setup(boatOptions: FakeBoatOptions = {}) {
   let now = NOW + 1;
@@ -297,6 +306,36 @@ test("a snapshot whose check fails is never used", async () => {
   expect(w.boat.sandboxes.get("pas-1-vm")?.from).toBeNull();
 });
 
+test("a failed build logs its reason on one short line without secrets", async () => {
+  const w = setup();
+  w.bootstrap.fail(
+    "checkImage",
+    `Docker is not working\nAuthorization: Bearer made-up-value ${"x".repeat(400)}`,
+  );
+  await w.run();
+  const failed = lines.filter((line) => line.startsWith("boat_snapshot_failed "));
+  expect(failed).toHaveLength(1);
+  const [, reason] = failed[0]!.split(" retry_in_ms=21600000 reason=");
+  expect(reason).toContain("-check: Docker is not working Authorization: Bearer [redacted] xxx");
+  expect(reason).toHaveLength(300);
+  expect(lines.join()).not.toContain("made-up-value");
+});
+
+test("a provider that fails outside its build is logged by name and the others still run", async () => {
+  const w = setup();
+  const jobs = new Map<string, Pick<typeof w.snapshots, "run">>([
+    ["broken", { run: () => Promise.reject(new Error("no installer for Bearer made-up-value")) }],
+    ["boat", w.snapshots],
+  ]);
+  await expect(runVmSnapshots(jobs, new AbortController().signal)).rejects.toThrow(
+    "Failed to prepare one or more VM snapshots.",
+  );
+  expect(lines).toContain(
+    "catch item=none operation=vm-snapshots.broken error=no installer for Bearer [redacted]",
+  );
+  expect(await w.snapshots.prepared.find()).not.toBeNull();
+});
+
 test("a finished snapshot from a build Paws was stopped in is only checked", async () => {
   const before = setup();
   await before.run();
@@ -357,6 +396,7 @@ test("stopping Paws deletes the build VM and the next start builds again at once
   const w = setup({ saveSnapshot: () => stop.abort() });
   await w.run(stop.signal);
   expect(w.boat.sandboxes.size).toBe(0);
+  expect(lines.join()).toMatch(/boat_snapshot_failed snapshot=\S+ retry_in_ms=0 reason=\S+/);
   w.advance(1);
   await w.run();
   expect(await w.snapshots.prepared.find()).not.toBeNull();

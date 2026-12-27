@@ -24,18 +24,7 @@ export function journalCaught(
   expected?: string,
   write: (line: string) => void = journal,
 ): void {
-  const reason = postgresReason(error);
-  let message = reason ? `${errorSummary(error)} ${reason}` : errorSummary(error);
-  if (
-    error instanceof SyntaxError ||
-    (error instanceof Error && error.cause instanceof SyntaxError)
-  )
-    message = message.replace(/"[^"\n]*"/g, '"[redacted input]"');
-  if (typeof process !== "undefined") {
-    for (const [key, secret] of Object.entries(process.env))
-      if (/KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL/i.test(key) && secret && secret.length >= 8)
-        message = message.replaceAll(secret, "[redacted]");
-  }
+  const message = caughtMessage(error);
   const code = error && typeof error === "object" && "code" in error ? error.code : null;
   if (expected === "optional file may be absent" && code !== "ENOENT" && code !== "ENOTDIR")
     expected = undefined;
@@ -58,8 +47,29 @@ export function journalCaught(
     expected = undefined;
   if (expected === "prerequisite may be absent" && code !== "ENOENT") expected = undefined;
   write(
-    `catch item=${oneLine(itemId ?? "none")} operation=${oneLine(operation)}${expected ? ` expected=${oneLine(expected)}` : ""}${typeof code === "string" ? ` code=${oneLine(code)}` : ""} error=${oneLine(message)}`,
+    `catch item=${oneLine(itemId ?? "none")} operation=${oneLine(operation)}${expected ? ` expected=${oneLine(expected)}` : ""}${typeof code === "string" ? ` code=${oneLine(code)}` : ""} error=${message}`,
   );
+}
+
+// Security: Every caught message passes here before it is logged, so secrets are removed in one place.
+function caughtMessage(error: unknown): string {
+  const reason = postgresReason(error);
+  let message = reason ? `${errorSummary(error)} ${reason}` : errorSummary(error);
+  if (
+    error instanceof SyntaxError ||
+    (error instanceof Error && error.cause instanceof SyntaxError)
+  )
+    message = message.replace(/"[^"\n]*"/g, '"[redacted input]"');
+  if (typeof process !== "undefined") {
+    for (const [key, secret] of Object.entries(process.env))
+      if (/KEY|TOKEN|PASSWORD|SECRET|CREDENTIAL/i.test(key) && secret && secret.length >= 8)
+        message = message.replaceAll(secret, "[redacted]");
+  }
+  return oneLine(message);
+}
+
+export function journalReason(error: unknown): string {
+  return caughtMessage(error).slice(0, 300);
 }
 
 const TOKENS = /github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9_]+|lin_api_[A-Za-z0-9]+/g;
