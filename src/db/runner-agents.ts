@@ -345,26 +345,30 @@ function* activeRunner(q: Q, runnerId: string, workspaceId: string) {
   if (!row) throw new Error("Runner is unavailable.");
 }
 
+function* currentRunnerAgentSteps(q: Q, runnerId: string, agent: string) {
+  const { runnerAgent: a } = q.t;
+  return yield* q.one(
+    q.orm
+      .select({ version: a.version, targetId: a.targetId, reportedAt: a.reportedAt })
+      .from(a)
+      .where(and(eq(a.runnerId, runnerId), eq(a.agent, agent), eq(a.status, "current"))),
+  );
+}
+
 export function* runnerAgentCurrentVersionSteps(
   q: Q,
   runnerId: string,
   agent: string,
   targetId?: string,
 ) {
-  const { runnerAgent } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ version: runnerAgent.version, targetId: runnerAgent.targetId })
-      .from(runnerAgent)
-      .where(
-        and(
-          eq(runnerAgent.runnerId, runnerId),
-          eq(runnerAgent.agent, agent),
-          eq(runnerAgent.status, "current"),
-        ),
-      ),
-  );
+  const row = yield* currentRunnerAgentSteps(q, runnerId, agent);
   return targetId && row?.targetId !== targetId ? null : (row?.version ?? null);
+}
+
+/* Invariant: "since" is when the runner first reported what it has now. A repeated report doesn't move it. */
+export function* runnerAgentCurrentSinceSteps(q: Q, runnerId: string, agent: string) {
+  const row = yield* currentRunnerAgentSteps(q, runnerId, agent);
+  return { version: row?.version ?? null, since: row?.reportedAt ?? 0 };
 }
 
 export function* runnerAgentReportSteps(q: Q, runnerId: string, agent: string, targetId: string) {
