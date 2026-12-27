@@ -136,7 +136,7 @@ Paws can work on a Git repository that is on the same computer. It makes its own
 2. Open **New work**. Under **Folders on this computer**, enter the folder's full path. Paws takes the branch that is checked out, unless you name another one. Select **Add folder**.
 3. Choose the folder as the repository of new work.
 
-Paws has another agent or model review each change, by default Codex. Install and sign in Codex too, or choose the reviewer under **Workspace › Agents**. With one agent, choose the same agent there with a different model. With two, choose there which one does the work.
+Paws has another agent or model review each change, by default Codex. Install and sign in Codex too, or set another reviewer in `~/paws.env` and restart Paws. With only Claude, use a different model than the one that does the work, such as `PAWS_DEFAULT_REVIEWER_AGENT=claude` and `PAWS_DEFAULT_REVIEWER_MODEL=claude-sonnet-5-6`. With two agents, choose which one does the work under **Workspace › Agents**.
 
 What you can rely on:
 
