@@ -3,6 +3,7 @@ import { mockGitHubSignInFetch, seedGitHubWorkspace } from "./fixtures/github-si
 import { useDatabaseSecrets, sealSecret } from "../src/credentials";
 import {
   GITHUB_APP_RECORD,
+  gitHubWebhookSecrets,
   loadGitHubAppCredentials,
   saveGitHubAppFields,
   sealGitHubAppFields,
@@ -452,13 +453,15 @@ test("GitHub App rotation requires the same administrator, session and version a
   const stale = await begin();
   await saveGitHubAppFields(home, { installationId: "123", pendingWebhookSecret: "pending" });
   expect((await callback(stale, "owner", cookie)).status).toBe(400);
+  await saveGitHubAppFields(home, { rotatingUntil: Date.now() + 120000 });
   expect((await callback(await begin(), "owner", cookie)).status).toBe(400);
   expect(app()?.clientSecret).toBe("client-secret");
-  await saveGitHubAppFields(home, { pendingWebhookSecret: null });
+  await saveGitHubAppFields(home, { rotatingUntil: Date.now() - 1 });
   const updated = await callback(await begin(), "owner", cookie);
   expect(updated.status).toBe(303);
   expect(updated.headers.get("location")).toBe("/dashboard/workspace/integrations");
   expect(app()).toMatchObject({ clientSecret: "rotated", installationId: "123" });
+  expect(gitHubWebhookSecrets(home)).toEqual([fields.webhookSecret, "pending"]);
 });
 
 test("an existing admin can restore a missing GitHub App through their admin link without reopening setup", async () => {

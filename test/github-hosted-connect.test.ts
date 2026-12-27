@@ -1,3 +1,4 @@
+import { mockGitHubSignInFetch } from "./fixtures/github-sign-in";
 import { mkdirSync } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
 import { refreshStoredSecrets, useDatabaseSecrets } from "../src/credentials";
@@ -37,6 +38,7 @@ import {
   type Q,
 } from "../src/db";
 import {
+  createWorkspaceAccess,
   issueWorkspaceBootstrap,
   issueWorkspaceSession,
   workspaceTokenHash,
@@ -177,7 +179,11 @@ async function fixture({
   let maxTokensInFlight = 0;
   let catalogPages: boolean | "duplicate" = false;
   let catalogPermissions: unknown = INSTALLATION_PERMISSIONS;
-  const hook = { secrets: [] as string[], before: undefined as (() => Promise<void>) | undefined };
+  const hook = {
+    status: 200,
+    secrets: [] as string[],
+    before: undefined as (() => Promise<void>) | undefined,
+  };
   const github = {
     repoStatus: 200,
     listTokenStatus: 201,
@@ -317,7 +323,7 @@ async function fixture({
       if (url.pathname === "/app/hook/config" && providerRequest.method === "PATCH") {
         await hook.before?.();
         hook.secrets.push((JSON.parse(body) as { secret: string }).secret);
-        return Response.json({ content_type: "json", secret: "********" });
+        return Response.json({ content_type: "json", secret: "********" }, { status: hook.status });
       }
       return new Response(null, { status: 404 });
     },
@@ -404,6 +410,7 @@ async function fixture({
     get db() {
       return db;
     },
+    clock: () => now,
     advance(ms: number) {
       now += ms;
     },
@@ -1505,6 +1512,82 @@ test("a rotation GitHub accepted but Paws could not promote keeps verifying and 
     expect(latest).not.toBe(pending);
     expect(gitHubWebhookSecrets(r.f.home)).toEqual([latest]);
     expect(await r.delivered(pending!)).toBe(false);
+  } finally {
+    await r.close();
+  }
+});
+
+test("a rejected webhook update can be retried after an admin verifies a replacement App key", async () => {
+  const r = await rotation();
+  const { f } = r;
+  try {
+    f.hook.status = 401;
+    expect((await r.rotate()).status).toBe(502);
+    const pending = f.hook.secrets[0]!;
+    expect(gitHubWebhookSecrets(f.home)).toEqual(["old-webhook-marker", pending]);
+    const replacement = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    }).privateKey;
+    const origin = "https://paws.example";
+    const repair = (fields: Record<string, string> = {}) =>
+      f.handler()(
+        f.request("admin", origin + "/api/workspaces/github-app", {
+          method: "POST",
+          headers: {
+            origin,
+            "content-type": "application/json",
+            "x-paws-csrf": f.sessions.admin!.session.csrfToken,
+          },
+          body: JSON.stringify({
+            appId: "99",
+            clientId: "Iv1.fake",
+            privateKeyPem: replacement,
+            ...fields,
+          }),
+        }),
+      );
+    expect((await repair({ webhookSecret: "cannot-replace" }))?.status).toBe(409);
+    await saveGitHubAppFields(f.home, { rotatingUntil: f.clock() + 60000 });
+    expect((await repair())?.status).toBe(409);
+    f.advance(120001);
+    await write(f.db, (q) =>
+      q.orm
+        .update(q.t.workspaceUser)
+        .set({ githubId: 1234 })
+        .where(eq(q.t.workspaceUser.id, "admin")),
+    );
+    const start = await repair();
+    expect(start?.status).toBe(200);
+    expect(loadGitHubAppCredentials(f.home)?.privateKeyPem === key).toBe(true);
+    const state = new URL(
+      ((await start!.json()) as { redirect: string }).redirect,
+    ).searchParams.get("state");
+    const login = start!.headers.get("set-cookie")!.split(";")[0]!;
+    const workspace = createWorkspaceAccess({
+      store: f.db,
+      publicUrl: origin,
+      clientId: "",
+      installedOrganization: null,
+      githubAttributionClient: () => loadGitHubAppCredentials(f.home) ?? undefined,
+      secretsDir: join(f.home, "secrets"),
+      fetch: mockGitHubSignInFetch,
+      now: f.clock,
+    });
+    const result = await workspace.handle(
+      new Request(origin + "/auth/github/callback?code=owner&state=" + state, {
+        headers: { cookie: WORKSPACE_COOKIE + "=" + f.sessions.admin!.token + "; " + login },
+      }),
+    );
+    expect(result?.status).toBe(303);
+    expect(loadGitHubAppCredentials(f.home)?.privateKeyPem === replacement).toBe(true);
+    expect(gitHubWebhookSecrets(f.home)).toEqual(["old-webhook-marker", pending]);
+    f.hook.status = 200;
+    expect((await r.rotate()).status).toBe(200);
+    expect(f.hook.secrets.slice(0, 2)).toEqual([pending, pending]);
+    expect(gitHubWebhookSecrets(f.home)).toEqual([f.hook.secrets.at(-1)!]);
+    expect(await r.delivered(pending)).toBe(false);
   } finally {
     await r.close();
   }

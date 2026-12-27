@@ -1,12 +1,1 @@
-export default [
-  "webhook-body",
-  "journal",
-  "config",
-  "credentials",
-  "db",
-  "linear",
-  "workspace",
-  "dashboard",
-  "dashboard-links",
-  "plugins",
-];
+export default ["webhook-body", "config", "credentials"];

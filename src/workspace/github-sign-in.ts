@@ -42,8 +42,11 @@ export function* saveGitHubAppSteps(
     !saved ||
     typeof saved !== "object" ||
     Array.isArray(saved) ||
-    saved.pendingWebhookSecret ||
     Number(saved.rotatingUntil) > now ||
+    // Security: A rejected webhook rotation can need a new key. Repairs must keep both secrets valid until retry.
+    (saved.pendingWebhookSecret &&
+      (!("sessionHash" in setup) ||
+        (saved.webhookSecret && saved.webhookSecret !== setup.fields.webhookSecret))) ||
     ("sessionHash" in setup
       ? saved.clientId && saved.clientId !== setup.fields.clientId
       : saved.appId && saved.clientId && saved.clientSecret && saved.privateKeyPem)

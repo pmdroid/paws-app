@@ -232,13 +232,16 @@ async function saveApp(db: Db, home: string) {
   const original = process.env.PAWS_SECRET_KEY;
   process.env.PAWS_SECRET_KEY = KEY;
   try {
-    const { name, ciphertext } = sealGitHubAppFields(home, {
+    // Why: Before a workspace is claimed this worker uses the stored installation to read CI runs.
+    const installedApp = {
+      installationId: "77",
       appId: "4242",
       clientId: "Iv1.acme",
       clientSecret: "acme-client-secret",
       privateKeyPem: privateKey.export({ type: "pkcs1", format: "pem" }).toString(),
       webhookSecret: GITHUB_SECRET,
-    });
+    };
+    const { name, ciphertext } = sealGitHubAppFields(home, installedApp);
     await db.run((q) => writeSecretSteps(q, name, ciphertext, null));
   } finally {
     if (original === undefined) delete process.env.PAWS_SECRET_KEY;

@@ -138,6 +138,7 @@ export function createHostedGitHubConnect(options: {
     async function rotateWebhookSecret(): Promise<Response> {
       const reply = (body: unknown, status = 200) =>
         Response.json(body, { status, headers: { "cache-control": "no-store" } });
+      await refreshStoredSecrets();
       const app = loadGitHubAppCredentials(options.home);
       if (!app?.privateKeyPem) return reply({ error: "Set up the GitHub App first." }, 409);
       if (storedSecrets() === null)
@@ -152,7 +153,6 @@ export function createHostedGitHubConnect(options: {
           return false;
         }
       };
-      await refreshStoredSecrets();
       const saved = savedGitHubWebhookSecrets(options.home);
       const refused = () =>
         reply({ error: "A previous rotation is still pending. Try again." }, 409);
@@ -230,7 +230,7 @@ export function createHostedGitHubConnect(options: {
       if (storedSecrets() === null)
         return reply({ error: "The database secret store is unavailable." }, 503);
       const webhook = savedGitHubWebhookSecrets(options.home);
-      if (webhook.rotatingUntil > now() || webhook.pendingWebhookSecret !== null)
+      if (webhook.rotatingUntil > now())
         return reply({ error: "Finish rotating the webhook secret first." }, 409);
       let input: GitHubAppFields;
       try {
