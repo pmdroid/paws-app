@@ -116,8 +116,12 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
   }
 });
 
-for (const mode of ["answer", "code"] as const)
-  test(`an awake VM waits for its Codex reviewer only for code work (${mode})`, async () => {
+for (const [mode, result] of [
+  ["answer", null],
+  ["code", null],
+  ["code", "model unavailable"],
+] as const)
+  test(`an awake VM waits for its Codex probe only for code work (${mode}, ${result ?? "ready"})`, async () => {
     const { db, close } = await tempStore();
     try {
       const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
@@ -135,7 +139,7 @@ for (const mode of ["answer", "code"] as const)
         yield* setIssueVmRunnerSteps(q, { id, runnerId });
         yield* updateLiveIssueVmStateSteps(q, { id, state: "awake", now: NOW });
       });
-      let probing = true;
+      let refusal: string | null = modelsNotProbedReason("codex");
       const state = {
         repositoryAdmissions: new Map(),
         now: () => NOW,
@@ -167,10 +171,7 @@ for (const mode of ["answer", "code"] as const)
                       id: runnerId,
                       name: "own-vm",
                       hostConfig: null,
-                      rejection:
-                        profile.role === "reviewer" && probing
-                          ? modelsNotProbedReason("codex")
-                          : null,
+                      rejection: profile.role === "reviewer" ? refusal : null,
                     },
                   ],
                 })),
@@ -180,7 +181,8 @@ for (const mode of ["answer", "code"] as const)
         });
       if (mode === "code") {
         expect(await pass()).toEqual([]);
-        probing = false;
+        expect(await pass()).toEqual([]);
+        refusal = result;
       }
       expect(await pass()).toEqual(["work"]);
       expect(await pass()).toEqual([]);

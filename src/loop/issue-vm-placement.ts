@@ -1,12 +1,14 @@
 import { itemAgentSteps, itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfiles } from "../config";
-import type { RepositoryBinding } from "../core";
+import { isResponseTaskMode, type RepositoryBinding } from "../core";
 import {
+  getTaskModeSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   itemQuestionStatusSteps,
   latestItemIssueVmSteps,
   missingModelOptions,
+  modelsNotProbedReason,
   pluginAgentLabel,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
@@ -153,24 +155,36 @@ export function* itemRunnersSteps(
   if (agentDetail) return { missing: "profile_missing", agentDetail };
   if (item.brief?.issueVmIntake) return { missing: "vm_intake" };
   let blockedProfile: string | undefined;
-  const profile = (yield* state.admissionProfilesSteps(q, item, config, (reason) => {
+  const profiles = yield* state.admissionProfilesSteps(q, item, config, (reason) => {
     blockedProfile = reason;
-  }))?.implementer;
+  });
   if (blockedProfile) return { missing: "profile_missing", agentDetail: blockedProfile };
-  if (!profile)
+  if (!profiles)
     return state.repositoryAdmissions.get(itemId)?.version === item.version ||
       item.state !== "queued"
       ? { missing: "profile_missing" }
       : { missing: "admission_pending", read: "repository" };
-  const outcome = yield* itemRunners(
-    q,
-    itemId,
-    profile,
-    state.now(),
-    state.repositoryAdmissions.get(itemId)?.repository ?? undefined,
-  );
+  const { implementer: profile, reviewer } = profiles;
+  const repository = state.repositoryAdmissions.get(itemId)?.repository ?? undefined;
+  const now = state.now();
+  const outcome = yield* itemRunners(q, itemId, profile, now, repository);
   const verdicts = runnerVerdictsOnly(outcome);
   if (!verdicts) return runnerVerdictsMissing(outcome)!;
+  if (item.state === "queued" && reviewer && reviewer.agent !== profile.agent) {
+    const vm = yield* latestItemIssueVmSteps(q, itemId);
+    if (
+      vm?.state === "awake" &&
+      verdicts.runners.some((r) => r.id === vm.runnerId && r.rejection === null) &&
+      !isResponseTaskMode(yield* getTaskModeSteps(q, itemId))
+    ) {
+      const review = runnerVerdictsOnly(
+        yield* itemRunners(q, itemId, { ...reviewer, role: "reviewer" }, now, repository),
+      );
+      const own = review?.runners.find((r) => r.id === vm.runnerId);
+      if (review && own?.rejection === modelsNotProbedReason(reviewer.agent))
+        return { ...review, runners: [own] };
+    }
+  }
   const agentLabel = pluginAgentLabel(q, verdicts.agent);
   if (agentLabel !== undefined) verdicts.agentLabel = agentLabel;
   if (profile.model) {
