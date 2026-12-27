@@ -246,6 +246,57 @@ describe("summary", () => {
     expect(metrics(zero)["Agent cost"]).toBe("$0.00");
   });
 
+  test("a missing review charge makes the displayed agent spend partial even on a host VM", () => {
+    const implementer = RECORDS.agent[0]!;
+    const review = {
+      ...RECORDS.agent[1]!,
+      observedAt: T0 + 105 * MIN,
+      turn: false,
+      estimateMicros: null,
+      estimable: false,
+    };
+    const detail = pageData(fullStatusFixture(), { view: "issues", id: "ENG-102" }).issue!;
+    for (const [charge, estimate, status, label] of [
+      [120_000, null, "partial", "At least $0.12"],
+      [180_000, null, "partial", "At least $0.18"],
+      [null, 180_000, "partial", "At least $0.18"],
+      [0, null, "partial", "At least $0.00"],
+      [null, null, "unreported", "Not reported"],
+    ] as const) {
+      const usage = {
+        ...implementer,
+        costMicros: charge,
+        currency: charge === null ? null : "USD",
+        estimateMicros: estimate,
+        estimable: estimate !== null,
+      };
+      detail.timeCost = model(JOURNEY, {
+        ...RECORDS,
+        agent: [usage, review],
+        vms: RECORDS.vms.map((vm) => ({ ...vm, provider: "host" })),
+      });
+      const totals = detail.timeCost.issue;
+      expect(totals.agent).toMatchObject({
+        status,
+        records: 2,
+        turns: 1,
+        unreported: status === "partial" ? 1 : 2,
+      });
+      expect(totals.vm.amounts).toEqual([]);
+      expect(totals.combined).toEqual({ amounts: totals.agent.amounts, complete: false });
+      const table = meter(detail.timeCost);
+      expect(metrics(table)).toMatchObject({ "Agent cost": label, "Total cost": label });
+      expect(note(table).includes("estimated from model prices")).toBe(estimate !== null);
+      const sidebar = issueUsage(detail, {
+        mode: "simple",
+        costsOpen: false,
+        closeout: emptyCloseoutView(),
+        limits: "",
+      });
+      expect(text(sidebar)).toContain("Agent spend " + label);
+    }
+  });
+
   test("keeps sub-cent VM amounts readable", () => {
     const short = meter(
       model(JOURNEY, {
