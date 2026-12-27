@@ -26,9 +26,10 @@ async function install(db: Db, change = (code: string) => code.replaceAll(AUTHOR
   await storePlugin(db, { ...manifest, sha256 }, code);
 }
 
-test("Paws knows the errors of an installed copy, and refuses a copy that lacks a part", async () => {
+test("Paws knows the errors of an installed copy, and refuses a copy made for another Paws", async () => {
   const { default: create } = (await packagedPlugin("linear")) as { default: () => object };
-  const engine = linearEngineOf(create())!;
+  const plugin = create();
+  const engine = linearEngineOf(plugin)!;
   const auth = {
     hasToken: async () => true,
     ensureFresh: async () => "token",
@@ -39,7 +40,9 @@ test("Paws knows the errors of an installed copy, and refuses a copy that lacks 
   const error = await client.query("query Viewer { viewer { id } }").catch((caught) => caught);
   expect(error).toBeInstanceOf(LinearHttpError);
   expect(error).not.toBeInstanceOf(LinearReconnectError);
-  expect(linearEngineOf({ engine: { ...engine, createLinearSource: undefined } })).toBeNull();
+  const partial = { ...engine, createLinearSource: undefined };
+  expect(linearEngineOf({ ...plugin, engine: partial })).toBeNull();
+  expect(linearEngineOf({ ...plugin, engineVersion: 2 })).toBeNull();
 });
 
 test("Paws signs people in with an installed copy of Linear", async () => {

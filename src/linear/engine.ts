@@ -1,4 +1,8 @@
-import { linearEngine, type LinearEngine } from "../../packages/plugin-linear/src/linear";
+import {
+  LINEAR_ENGINE_VERSION,
+  linearEngine,
+  type LinearEngine,
+} from "../../packages/plugin-linear/src/linear";
 
 let current: LinearEngine = linearEngine;
 
@@ -7,9 +11,13 @@ export function useLinearEngine(installed: object | null): void {
   current = (installed && linearEngineOf(installed)) ?? linearEngine;
 }
 
-/* Security: A copy that lacks a part never runs, so sign-in can't fail halfway. */
+/* Security: A copy that lacks a part or was made for another Paws never runs, so sign-in can't fail halfway. */
 export function linearEngineOf(plugin: object): LinearEngine | null {
-  const engine = (plugin as { engine?: Record<string, unknown> }).engine;
+  const { engine, engineVersion } = plugin as {
+    engine?: Record<string, unknown>;
+    engineVersion?: unknown;
+  };
+  if (engineVersion !== LINEAR_ENGINE_VERSION) return null;
   return Object.keys(linearEngine).every((name) => typeof engine?.[name] === "function")
     ? (engine as LinearEngine)
     : null;
