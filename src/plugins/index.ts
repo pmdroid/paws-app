@@ -12,7 +12,6 @@ import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition
 import { boatCatalogue } from "../../packages/plugin-boat/src/catalogue";
 import { hetznerCatalogue } from "../../packages/plugin-hetzner/src/catalogue";
 import { createHetznerPackage, isHetznerVmPlugin } from "../../packages/plugin-hetzner/src/package";
-import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
 import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
