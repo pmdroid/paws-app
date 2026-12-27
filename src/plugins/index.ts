@@ -81,7 +81,7 @@ export {
 
 const metadata = z.object({
   kind: z.enum(PLUGIN_KINDS),
-  name: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  name: z.string().regex(/^(?:1password|[a-z][a-z0-9-]*)$/),
   apiVersion: z.literal(PLUGIN_API_VERSION),
   implementationVersion: z.string().trim().min(1),
   needs: z.array(z.string().trim().min(1)),
@@ -292,3 +292,5 @@ export {
 } from "./configuration";
 
 export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";
+
+export type * from "./extensions";

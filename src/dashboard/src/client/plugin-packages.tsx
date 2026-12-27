@@ -41,6 +41,9 @@ export type PluginListing = {
 const kinds = {
   "issue-provider": "Tracker",
   "agent-provider": "Coding agent",
+  "agent-tool": "Agent tool",
+  "event-source": "Event source",
+  "secrets-provider": "Secrets provider",
   "vm-provider": "Cloud VMs",
   "code-host": "Code host",
   "connected-app": "Connected app",

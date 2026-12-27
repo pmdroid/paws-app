@@ -6,6 +6,9 @@ import {
   vmCapabilityProblem,
   PLUGIN_API_VERSION,
   type AgentProvider,
+  type AgentToolPlugin,
+  type EventSource,
+  type SecretsProvider,
   type CodeHostPlugin,
   type ConnectedApp,
   type Exporter,
@@ -27,6 +30,9 @@ const NO_VMS: VmPluginHost = Object.freeze({
 });
 
 export type LoadedPlugin =
+  | SecretsProvider
+  | EventSource
+  | AgentToolPlugin
   | IssueSource
   | RepositoryTracker
   | AgentProvider
@@ -48,6 +54,9 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "connected-app": ["handle"],
   "code-host": ["connect", "disconnect", "host"],
   stage: ["run"],
+  "agent-tool": ["tools", "call"],
+  "secrets-provider": ["resolve"],
+  "event-source": [],
 };
 const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
@@ -57,6 +66,9 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "connected-app": [],
   "code-host": ["label"],
   stage: ["phase"],
+  "agent-tool": [],
+  "secrets-provider": [],
+  "event-source": [],
 };
 
 export async function startPlugin(
@@ -100,6 +112,11 @@ export async function startPlugin(
     for (const method of ["sizes", "smallest", "price"])
       if (typeof catalogue?.[method] !== "function") missing.push("catalogue." + method);
   }
+  if (
+    definition.kind === "event-source" &&
+    !["webhook", "poll", "codeHostEvent"].some((k) => typeof members[k] === "function")
+  )
+    missing.push("webhook, poll or codeHostEvent");
   if (definition.kind === "exporter") {
     const costs = members.costs as Record<string, unknown> | undefined;
     const monitoring = members.monitoring as Record<string, unknown> | undefined;

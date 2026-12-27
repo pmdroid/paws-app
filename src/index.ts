@@ -1046,6 +1046,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ? []
           : [{ definition: provider.definition }];
       }) ?? []),
+      ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
       ...(githubSignIn && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
@@ -2673,8 +2674,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         missingStage: async (id) =>
           missingStage(installedPlugins, await store.run(pluginPackagesSteps), id),
         pluginHost: {
-          installations: vmPlugins.installations.filter(({ definition }) =>
-            runSettingsOf(definition),
+          installations: vmPlugins.installations.filter(
+            ({ definition }) =>
+              runSettingsOf(definition) &&
+              !["event-source", "agent-tool", "secrets-provider"].includes(definition.kind),
           ),
           granted: options?.pluginGrant,
         },
