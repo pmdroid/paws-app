@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { chromium } from "@playwright/test";
 import { z } from "zod";
 import { throwawayEnvironment } from "../../../scripts/throwaway-environment";
-import { migratedHome } from "../../../test/helpers";
+import { withHomeStore } from "../../../test/helpers";
+import { installPackagedPlugin } from "../../../test/packaged-plugin";
 import { ownersFolder, gitIn } from "../../../test/local-folder";
 import {
+  homeWithClaude,
   openPaws,
   addVmHost,
   machineEnv,
@@ -41,7 +43,12 @@ items:
 `,
 };
 
-async function drive(root: string, node: string, url: string, token: string, evidence: string) {
+async function drive(
+  root: string,
+  evidence: string,
+  relay?: { node: string; url: string; token: string },
+) {
+  const reviewerModel = relay ? model : "test-model";
   const { path, head } = await ownersFolder(join(root, "owner", "math"), fixture);
   const state = async () => [
     await gitIn(path, "rev-parse", "HEAD"),
@@ -60,11 +67,12 @@ async function drive(root: string, node: string, url: string, token: string, evi
       : reachable(address),
   );
   try {
-    const home = await migratedHome(join(root, "paws"));
+    const home = await homeWithClaude(root);
+    await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
     const app = await openPaws({
       ...machineEnv(root, home, network.path),
       PAWS_DEFAULT_REVIEWER_AGENT: "codex",
-      PAWS_DEFAULT_REVIEWER_MODEL: model,
+      PAWS_DEFAULT_REVIEWER_MODEL: reviewerModel,
     });
     const { send, request, paws } = app;
     close.push(paws.stop);
@@ -72,13 +80,44 @@ async function drive(root: string, node: string, url: string, token: string, evi
     const accounts = "/api/runners/agent-accounts";
     const a = await send(accounts, { agent: "codex", label: "Codex" });
     await send(accounts + "/" + a.id + "/api-key", { key: "synthetic-codex-key-only" }, "PUT");
+    const review = join(root, "review-fixture");
+    if (!relay)
+      writeFileSync(
+        review,
+        [
+          "#!/bin/sh",
+          "set -eu",
+          'test "$1 $2" = "exec review"',
+          'grep -Fq "return a + b" add.py',
+          'touch "$(dirname "$0")/read-fix"',
+          ...[
+            { type: "thread.started", thread_id: "scripted-review" },
+            { type: "item.completed", item: { type: "agent_message", text: "[]" } },
+            { type: "turn.completed" },
+          ].map((event) => "echo '" + JSON.stringify(event) + "'"),
+        ].join("\n") + "\n",
+        { mode: 0o700 },
+      );
     const host = await addVmHost(app, {
       root,
       signIn: "sk-ant-oat01-local",
       limit: 1,
-      steps: () => [],
-      agents,
-      programs: programs(root, node, url, token),
+      steps: (command) =>
+        !relay && command.type === "run"
+          ? [
+              {
+                type: "terminal",
+                command: "sh",
+                args: [
+                  "-c",
+                  "sed -i 's/return a - b/return a + b/' add.py && git add add.py && git commit -qm 'Fix integer addition'",
+                ],
+              },
+            ]
+          : [],
+      ...(relay
+        ? { agents, programs: programs(root, relay.node, relay.url, relay.token) }
+        : { programs: () => ({ providerCli: () => review }) }),
     });
     close.unshift(host.stop);
     const browser = await chromium.launch({
@@ -174,23 +213,24 @@ async function drive(root: string, node: string, url: string, token: string, evi
         (c) =>
           c.type === "review" &&
           c.profile.agent === "codex" &&
-          c.profile.model === model &&
+          c.profile.model === reviewerModel &&
           c.repository.baseSha === diff.headSha,
       ),
     );
     const sessions = join(root, "review", "sessions");
-    let sawFix = false;
-    for (const file of new Bun.Glob("**/rollout*.jsonl").scanSync({ cwd: sessions })) {
-      const lines = await Bun.file(join(sessions, file)).text();
-      for (const line of lines.trim().split("\n")) {
-        const event = JSON.parse(line);
-        if (
-          event.payload?.type === "function_call_output" &&
-          event.payload.output?.includes("return a + b")
-        )
-          sawFix = true;
+    let sawFix = !relay && (await Bun.file(join(root, "read-fix")).exists());
+    if (relay)
+      for (const file of new Bun.Glob("**/rollout*.jsonl").scanSync({ cwd: sessions })) {
+        const lines = await Bun.file(join(sessions, file)).text();
+        for (const line of lines.trim().split("\n")) {
+          const event = JSON.parse(line);
+          if (
+            event.payload?.type === "function_call_output" &&
+            event.payload.output?.includes("return a + b")
+          )
+            sawFix = true;
+        }
       }
-    }
     assert(sawFix, "Codex must read the corrected source");
     await page.goto(origin + "/dashboard/issues/" + key);
     await page.locator("input[name=newBranch]").fill("addition");
@@ -201,6 +241,9 @@ async function drive(root: string, node: string, url: string, token: string, evi
     const notice = page.locator("[data-local-change-accepted]");
     await notice.scrollIntoViewIfNeeded();
     assert((await notice.innerText()).includes("addition"));
+    await page.reload();
+    await notice.scrollIntoViewIfNeeded();
+    assert((await notice.innerText()).includes("addition"));
     await page.screenshot({ path: join(evidence, "accepted.png") });
     assert.equal(accepted.outcome, "accepted");
     assert.equal(await gitIn(path, "rev-parse", "addition"), diff.headSha);
@@ -208,6 +251,8 @@ async function drive(root: string, node: string, url: string, token: string, evi
     const checkout = join(root, "accepted");
     await gitIn(root, "clone", "--quiet", "--branch", "addition", path, checkout);
     assert.equal(check(checkout), 0);
+    if (!relay)
+      await gitIn(checkout, "bundle", "create", join(evidence, "addition.bundle"), "addition");
     network.expectNoCodeHostOrTracker({
       expect(name, passed) {
         assert(passed, name);
@@ -216,12 +261,13 @@ async function drive(root: string, node: string, url: string, token: string, evi
     return {
       itemId,
       runId: run.runId,
-      adapters: agents().installed(),
+      clients: relay ? "live" : "scripted",
+      ...(relay ? { adapters: agents().installed() } : {}),
       head,
       accepted: diff.headSha,
       branch: accepted.branch,
       implementation: run.profile,
-      review: { agent: "codex", model, head: diff.headSha, sawFix },
+      review: { agent: "codex", model: reviewerModel, head: diff.headSha, sawFix },
     };
   } finally {
     try {
@@ -232,7 +278,34 @@ async function drive(root: string, node: string, url: string, token: string, evi
   }
 }
 
-if (process.argv[2] === "--live") {
+if (process.argv[2] === "--scripted") {
+  const evidence = process.env.PAWS_EVIDENCE_DIR
+    ? join(process.env.PAWS_EVIDENCE_DIR, "browser")
+    : mkdtempSync(join(tmpdir(), "paws-browser-"));
+  if (process.env.PAWS_EVIDENCE_DIR) mkdirSync(evidence, { mode: 0o700 });
+  const { root, env } = throwawayEnvironment();
+  console.log("Evidence", evidence);
+  try {
+    const child = Bun.spawn(
+      [process.execPath, "--no-env-file", import.meta.path, "--drive-scripted", evidence],
+      {
+        env: {
+          ...env,
+          PLAYWRIGHT_BROWSERS_PATH:
+            process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME!, ".cache/ms-playwright"),
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+        },
+        stdin: "ignore",
+        stdout: "inherit",
+        stderr: "inherit",
+      },
+    );
+    assert.equal(await child.exited, 0);
+    console.log("PASS", await Bun.file(join(evidence, "accepted.json")).json());
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+} else if (process.argv[2] === "--live") {
   const executable = Bun.spawnSync(["node", "-p", "process.execPath"]);
   assert.equal(executable.exitCode, 0);
   const node = executable.stdout.toString().trim();
@@ -279,12 +352,17 @@ if (process.argv[2] === "--live") {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-} else if (process.argv[2] === "--drive") {
+} else if (process.argv[2] === "--drive" || process.argv[2] === "--drive-scripted") {
   const root = process.env.PAWS_VERIFY_ROOT!;
   assert(
     root && realpathSync(root) === root && process.env.PAWS_HOME === join(root, "home", ".paws"),
   );
-  const [url, token] = JSON.parse(await Bun.stdin.text());
-  const outcome = await drive(root, process.argv[3]!, url, token, process.argv[4]!);
-  writeFileSync(join(process.argv[4]!, "accepted.json"), JSON.stringify(outcome), { flag: "wx" });
-} else throw Error("Expected --live");
+  const evidence = process.argv[2] === "--drive" ? process.argv[4]! : process.argv[3]!;
+  const [url, token] = process.argv[2] === "--drive" ? JSON.parse(await Bun.stdin.text()) : [];
+  const outcome = await drive(
+    root,
+    evidence,
+    process.argv[2] === "--drive" ? { node: process.argv[3]!, url, token } : undefined,
+  );
+  writeFileSync(join(evidence, "accepted.json"), JSON.stringify(outcome), { flag: "wx" });
+} else throw Error("Expected --live or --scripted");
