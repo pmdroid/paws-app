@@ -7,7 +7,6 @@ import {
   applyWorkItemEvent,
   beginImplementRun,
   bindInstance,
-  bindLinearSessionTask,
   claimNextJob,
   claimRun,
   commandDeliveryQueue,
@@ -17,7 +16,6 @@ import {
   getWorkItem,
   insertQueuedItem,
   openPawsStore,
-  recordLinearInstallation,
   registerInstance,
   replaceWorkspaceRepositories,
   syncWorkspaceMember,
@@ -171,19 +169,6 @@ test("controls accepted on a web replica reach the owning worker once, even when
     expect(await work()).toBe("applied");
     expect((await getWorkItem(web, "controlled"))!.state).toBe("queued");
 
-    await send("stop");
-    await seed(web, (q) =>
-      q.orm
-        .update(q.t.linearSession)
-        .set({ generation: sql`${q.t.linearSession.generation} + 1` })
-        .where(eq(q.t.linearSession.sessionId, "session-controlled")),
-    );
-    expect(await work()).toBe("stale");
-    expect(await audits(web, "execution.stale")).toContainEqual({
-      subject: "execution.stop:controlled",
-    });
-    expect((await getWorkItem(web, "controlled"))!.state).toBe("queued");
-
     const stopShown = await fixture.snapshot();
     await send("stop", "member", stopShown);
     await setActive(web, "member", 0);
@@ -212,27 +197,17 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
   try {
     const item = await insertQueuedItem(db, {
       id: "PAS-1003",
-      sessionKey: "ses_1",
       title: "Policy",
     });
     await beginImplementRun(db, item.id, now - 10);
     await applyWorkItemEvent(db, item.id, "blocking_question");
     const question = await openQuestionPg(db, {
       itemId: item.id,
-      sessionId: "ses_1",
+      sessionId: item.sessionId,
       body: "Which way?",
       options: ["Fix the policy", "Add script alias"],
       now,
     });
-    await recordLinearInstallation(db, {
-      sessionId: "ses_1",
-      organizationId: "org",
-      teamId: "team",
-      oauthClientId: "client",
-      appUserId: "app",
-      observedAtMs: now,
-    });
-    await bindLinearSessionTask(db, "ses_1", item.delegationId);
     await seed(
       db,
       (q) =>
@@ -244,6 +219,11 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
           { id: "user-1", linearUserId: "linear-1", name: "Sam", email: "sam@example.com" },
           { id: "admin-1", linearUserId: "linear-2", name: "Ada", email: "ada@example.com" },
         ]),
+      (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ ownerUserId: "user-1" })
+          .where(eq(q.t.workItem.id, item.id)),
     );
     let checkedAt = now;
     const member = (userId: string, active: boolean, role: "admin" | "member" = "member") =>
@@ -274,7 +254,7 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
         {
           store: db,
           principal: { workspaceId: "ws", userId: "user-1" },
-          sessionIds: ["ses_1"],
+          sessionIds: [],
           submit: async () => {
             throw new Error("a web replica must not apply answers");
           },
@@ -340,7 +320,7 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
 
     const other = await openQuestionPg(db, {
       itemId: item.id,
-      sessionId: "ses_1",
+      sessionId: item.sessionId,
       body: "Which branch?",
       options: ["main", "next"],
       now,

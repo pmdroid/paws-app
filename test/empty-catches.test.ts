@@ -90,7 +90,6 @@ const SLEEPING_TESTS = new Set([
   "instances.test.ts",
   "job-workers.test.ts",
   "linear-files.test.ts",
-  "linear-repository-routing.test.ts",
   "linear-shared-budget.test.ts",
   "linear-tracker.test.ts",
   "linear-transport.test.ts",

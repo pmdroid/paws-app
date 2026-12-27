@@ -6,7 +6,7 @@ import {
   type Q,
   type Steps,
   type WorkItemRecord,
-  pullRequestPostedSteps,
+  pullRequestOpenPostedSteps,
 } from "../db";
 import { journalCaught } from "../journal";
 import type { ProgressUpdate } from "../core";
@@ -246,7 +246,7 @@ export function* postSteps(
     )) &&
     (kind === "thought" ||
       kind === "action" ||
-      (yield* pullRequestPostedSteps(q, sessionId))) &&
+      (yield* pullRequestOpenPostedSteps(q, sessionId))) &&
     !(kind === "response" && AFTER_PULL_REQUEST_RESPONSE.test(key)) &&
     !(kind === "thought" && key.startsWith("pull-request-opened:"))
   )
@@ -281,7 +281,7 @@ export function* canReportProgressSteps(
   return (
     sessionId === null ||
     ((yield* findOpenQuestionSteps(q, sessionId)) === null &&
-      (closeoutKeepalive || !(yield* pullRequestPostedSteps(q, sessionId))))
+      (closeoutKeepalive || !(yield* pullRequestOpenPostedSteps(q, sessionId))))
   );
 }
 

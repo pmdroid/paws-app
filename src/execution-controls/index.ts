@@ -331,7 +331,9 @@ export function createExecutionControls(input: {
     const principal = { workspaceId: control.workspaceId, userId: control.userId };
     const checked = await store.run(function* (q) {
       const current = yield* getWorkItemSteps(q, control.workItemId);
-      const clientId = yield* followUpClientIdSteps(q, control.workItemId);
+      const clientId =
+        (current?.sessionKey ? yield* linearSessionClientIdSteps(q, current.sessionKey) : null) ??
+        (yield* followUpClientIdSteps(q, control.workItemId));
       const sessionIds = yield* workspaceSessionIdsSteps(
         q,
         principal.workspaceId,
@@ -362,13 +364,7 @@ export function createExecutionControls(input: {
       !(await actionsFor(item, principal)).actions.includes(control.action)
     )
       return await refuse("stale");
-    const applied = await applyAction(
-      item,
-      control.action,
-      principal,
-      sessionIds,
-      port,
-    );
+    const applied = await applyAction(item, control.action, principal, sessionIds, port);
     return applied ? "applied" : await refuse("stale");
   }
   async function stopAs(
@@ -472,9 +468,7 @@ export function createExecutionControls(input: {
       return "queued";
     }
     try {
-      return (await applyAction(item, action, principal, sessionIds, port))
-        ? "applied"
-        : "changed";
+      return (await applyAction(item, action, principal, sessionIds, port)) ? "applied" : "changed";
     } catch (caughtError2) {
       journalCaught(caughtError2, "execution-controls.handle.immediate", item.id);
       return "failed";
@@ -505,12 +499,7 @@ export function createExecutionControls(input: {
     )
       return "changed";
     if (!actions.includes(request.action)) return "not_available";
-    return await perform(
-      item,
-      request.action,
-      request.principal,
-      request.sessionIds,
-    );
+    return await perform(item, request.action, request.principal, request.sessionIds);
   }
   return {
     stopTask,

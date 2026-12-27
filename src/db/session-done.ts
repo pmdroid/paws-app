@@ -66,14 +66,13 @@ export type OpenedSession = {
   openedAt: number;
 };
 
+const PULL_REQUEST_OPEN = ["pull-request-ready:", "pull-request-opened:"] as const;
+
 /* Why: A post is recorded as `post:<key>`, and one that also went through the outbox as `outbox:<key>`. */
 const postKeyed = (q: Q, prefix: string) =>
   or(
     ...["post:", "outbox:"].map((source) =>
-      like(
-        q.t.sessionActivity.sourceKey,
-        `${`${source}${prefix}`.replace(/[\\%_]/g, "\\$&")}%`,
-      ),
+      like(q.t.sessionActivity.sourceKey, `${`${source}${prefix}`.replace(/[\\%_]/g, "\\$&")}%`),
     ),
   );
 
@@ -99,7 +98,28 @@ export function* sessionPostedSteps(
 }
 
 export function* pullRequestPostedSteps(q: Q, sessionId: string): Steps<boolean> {
-  return yield* sessionPostedSteps(q, sessionId, ["pull-request-ready:", "pull-request-opened:"]);
+  return yield* sessionPostedSteps(q, sessionId, PULL_REQUEST_OPEN);
+}
+
+/* Why: Posts of an open pull request keep progress quiet; once it merged or closed, progress speaks again. */
+export function* pullRequestOpenPostedSteps(q: Q, sessionId: string): Steps<boolean> {
+  const { sessionActivity } = q.t;
+  const latest = (prefixes: readonly string[]) =>
+    q.one(
+      q.orm
+        .select({ id: max(sessionActivity.id) })
+        .from(sessionActivity)
+        .where(
+          and(
+            eq(sessionActivity.sessionId, sessionId),
+            or(...prefixes.map((prefix) => postKeyed(q, prefix))),
+          ),
+        ),
+    );
+  const opened = (yield* latest(PULL_REQUEST_OPEN))?.id ?? null;
+  if (opened === null) return false;
+  const ended = (yield* latest(["merged:", "closed:"]))?.id ?? null;
+  return ended === null || ended < opened;
 }
 
 /* Invariant: The highest number a post of the item ended its key with, after this prefix, or 0. */
@@ -169,9 +189,7 @@ export function* openedSessionsSteps(q: Q) {
       ),
   );
   const waiting: OpenedSession[] = [];
-  for (const row of rows)
-    if (!(yield* sessionFinishedSteps(q, row.itemId)))
-      waiting.push(row);
+  for (const row of rows) if (!(yield* sessionFinishedSteps(q, row.itemId))) waiting.push(row);
   return waiting;
 }
 

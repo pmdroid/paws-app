@@ -1,4 +1,4 @@
-import { sessionPostedSteps, type Q, type Steps } from "../db";
+import { pullRequestOpenPostedSteps, sessionPostedSteps, type Q, type Steps } from "../db";
 import type { LinearSessionDetail } from "../config";
 
 export const AFTER_PULL_REQUEST_RESPONSE =
@@ -16,10 +16,8 @@ export function activityDetail(kind: string, idempotencyKey: string): LinearSess
 }
 
 export function* canReportProgressSteps(q: Q, sessionId: string): Steps<boolean> {
-  return !(yield* sessionPostedSteps(q, sessionId, [
-    "pull-request-ready:",
-    "pull-request-opened:",
-    "merged:",
-    "closed:",
-  ]));
+  return !(yield* (
+    sessionPostedSteps(q, sessionId, ["pull-request-ready:", "merged:", "closed:"]) ||
+      (yield* pullRequestOpenPostedSteps(q, sessionId))
+  ));
 }
