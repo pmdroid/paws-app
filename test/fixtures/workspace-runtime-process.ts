@@ -235,7 +235,7 @@ try {
     health.status === 200 &&
       healthReport.failedChecks.length === 0 &&
       paws.server.hostname === "127.0.0.1" &&
-      status.status === (mode === "legacy" || mode === "failed" ? 503 : 401),
+      status.status === (mode === "legacy" ? 503 : 401),
     {
       health: health.status,
       healthReport,
