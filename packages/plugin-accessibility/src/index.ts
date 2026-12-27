@@ -9,12 +9,23 @@ import {
 import { z } from "zod";
 import { comparePages } from "./results";
 
-const PagePath = z.string().min(1).max(512).refine((path) =>
-  path.startsWith("/") && !path.startsWith("//") &&
-  !path.includes("\\") && !/[\u0000-\u0020\u007f]/.test(path),
-);
+const PagePath = z
+  .string()
+  .min(1)
+  .max(512)
+  .refine(
+    (path) =>
+      path.startsWith("/") &&
+      !path.startsWith("//") &&
+      !path.includes("\\") &&
+      !/[\u0000-\u0020\u007f]/.test(path),
+  );
 const Config = z.object({
-  pages: z.array(PagePath).min(1).max(20).refine((pages) => new Set(pages).size === pages.length),
+  pages: z
+    .array(PagePath)
+    .min(1)
+    .max(20)
+    .refine((pages) => new Set(pages).size === pages.length),
   colorSchemes: z.enum(["both", "light", "dark"]).default("both"),
 });
 
@@ -29,7 +40,13 @@ const definition = definePlugin({
     additionalProperties: false,
     required: ["pages"],
     properties: {
-      pages: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true, items: { type: "string", maxLength: 512 } },
+      pages: {
+        type: "array",
+        minItems: 1,
+        maxItems: 20,
+        uniqueItems: true,
+        items: { type: "string", maxLength: 512 },
+      },
       colorSchemes: { enum: ["both", "light", "dark"], default: "both" },
     },
   },
@@ -52,7 +69,8 @@ const accessibility = {
   phase: "verify",
   async run(input, context): Promise<VerifyVerdict> {
     const parsed = Config.safeParse(input.config);
-    if (!parsed.success) return { kind: "blocked", reason: "Configure accessibility.pages on main." };
+    if (!parsed.success)
+      return { kind: "blocked", reason: "Configure accessibility.pages on main." };
     const { pages, colorSchemes } = parsed.data;
     const schemes = colorSchemes === "both" ? (["light", "dark"] as const) : [colorSchemes];
     const variants = schemes.flatMap((colorScheme) => [
@@ -65,9 +83,11 @@ const accessibility = {
         const output = [];
         for (const variant of variants) {
           const entries = await context.visitPages({ handle, paths: pages, script, ...variant });
-          if (entries.length !== pages.length ||
+          if (
+            entries.length !== pages.length ||
             new Set(entries.map((entry) => entry.path)).size !== pages.length ||
-            entries.some((entry) => !pages.includes(entry.path)))
+            entries.some((entry) => !pages.includes(entry.path))
+          )
             throw new Error("Incomplete page scan");
           output.push(entries);
         }
@@ -89,7 +109,10 @@ const accessibility = {
         for (const { screenshot, ...finding } of result.findings) {
           let image = screenshots.get(finding.page);
           if (!image) {
-            image = await context.storeEvidence({ displayName: `accessibility-${++index}.png`, source: screenshot });
+            image = await context.storeEvidence({
+              displayName: `accessibility-${++index}.png`,
+              source: screenshot,
+            });
             screenshots.set(finding.page, image);
             evidence.push(image);
           }
@@ -103,20 +126,48 @@ const accessibility = {
             });
           }
         }
-        report.push({ ...variant, checked: result.checked, existing: result.existing, skipped: result.skipped });
+        report.push({
+          ...variant,
+          checked: result.checked,
+          existing: result.existing,
+          skipped: result.skipped,
+        });
       }
-      evidence.push(await context.storeEvidence({
-        displayName: "accessibility-report.json",
-        source: new Blob([JSON.stringify({
-          summary: totalNew ? "New problems found by the automatic check" : "No new problems found by the automatic check",
-          axe: axe.version,
-          results: report,
-        }, null, 2)], { type: "application/json" }),
-      }));
-      if (!checked) return { kind: "blocked", reason: "No accessibility pages could be checked. Inspect the configured pages." };
-      return findings.length ? { kind: "send_back", findings, evidence } : { kind: "pass", evidence };
+      evidence.push(
+        await context.storeEvidence({
+          displayName: "accessibility-report.json",
+          source: new Blob(
+            [
+              JSON.stringify(
+                {
+                  summary: totalNew
+                    ? "New problems found by the automatic check"
+                    : "No new problems found by the automatic check",
+                  axe: axe.version,
+                  results: report,
+                },
+                null,
+                2,
+              ),
+            ],
+            { type: "application/json" },
+          ),
+        }),
+      );
+      if (!checked)
+        return {
+          kind: "blocked",
+          reason: "No accessibility pages could be checked. Inspect the configured pages.",
+        };
+      return findings.length
+        ? { kind: "send_back", findings, evidence }
+        : { kind: "pass", evidence };
     } catch {
-      return { kind: "blocked", reason: "Automatic accessibility scan could not complete. Check candidate startup, browser availability and configured pages." };
+      return {
+        kind: "blocked",
+        reason:
+          "Automatic accessibility scan could not complete. Check candidate startup, browser availability and configured pages.",
+      };
     }
   },
 } satisfies StagePlugin<(typeof definition.needs)[number]>;
