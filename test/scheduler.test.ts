@@ -77,13 +77,13 @@ test("Scheduler releases locks and cancels removed starts", async () => {
   );
 }, 60_000);
 
-test("Scheduler admits around merges and keeps sessions apart", async () => {
+test("Scheduler admits around merges and keeps one open work item per issue", async () => {
   await probed(
     (_root, observe) => probeSchedulerMerges(observe),
     [
-      "A live merge admits a same-session sibling with an overlapping footprint",
+      "A live merge admits another item with an overlapping footprint",
       "Active or provisioning runs do not block another ready item",
-      "Separate sessions cannot execute the same Linear issue concurrently",
+      "Two open work items cannot hold the same source issue",
     ],
   );
 }, 60_000);
@@ -95,8 +95,7 @@ test("Scheduler dispatch orders, retracts and recurs durably", async () => {
       "A waiting task without live work releases capacity for two independent tasks",
       "Failure after job insertion rolls back the whole dispatch",
       "Critical path wins before age with deterministic ties",
-      "Workspace dispatch requires an authoritative snapshot and retracts stale queued jobs",
-      "Two canonical sessions admit every ready item and each activates one",
+      "A blocker added later retracts the queued start of the work it holds",
       "Pending reconciliation effects prevent and retract queued admissions",
       "Unknown project identity does not cap ready items across repositories",
       "Queued restart cannot claim while its previous run is still draining",

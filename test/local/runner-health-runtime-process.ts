@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  advanceLinearSessionGeneration,
   consumeWorkspaceBootstrap,
   bindAgentAccount,
   createAgentAccount,
@@ -22,7 +21,7 @@ import { openRunnerHealthRuntime } from "../../src/runner-health-runtime";
 import { executeRunnerCommand } from "../../src/runner-worker";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { copyMigratedPglite } from "../pglite";
-import { isNotNull } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 
 const mode = process.argv[2]!;
 const root = process.argv[3]!;
@@ -227,7 +226,11 @@ if (mode === "prepare") {
   let resumed = false;
   const advance = setInterval(async () => {
     if (nextHelper && existsSync(join(server, "fence")) && !fenced) {
-      await advanceLinearSessionGeneration(db, "session");
+      const { linearSession } = pgSchema;
+      await db.orm
+        .update(linearSession)
+        .set({ generation: sql`${linearSession.generation} + 1` })
+        .where(eq(linearSession.sessionId, "session"));
       fenced = true;
       writeFileSync(join(server, "fenced"), "fenced");
     }

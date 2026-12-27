@@ -37,7 +37,7 @@ export default {
     ];
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "Closeout accepts and the item waits in the merge queue on CI",
       async () =>
@@ -47,18 +47,22 @@ export default {
     proof.github.ci.pending = false;
     proof.github.ci.dirty = true;
 
-    const thoughts = () =>
-      proof.linear.progress.filter(
+    const thoughts = async () =>
+      (await proof.posts()).filter(
         (entry) => entry.kind === "thought" && entry.body.startsWith(CONFLICT),
       );
-    await proof.waitFor("the conflict reaches the session", () => thoughts().length > 0, 60_000);
+    await proof.waitFor(
+      "the conflict reaches the session",
+      async () => (await thoughts()).length > 0,
+      60_000,
+    );
     await proof.waitFor("the rebase turn starts", () => rebasePrompts.length > 0, 60_000);
     await proof.waitFor("later deliveries settle", () => false, 1_000);
 
     proof.expect(
       "the session gets exactly one merge-conflict thought",
-      thoughts().length === 1,
-      thoughts().map((entry) => entry.body),
+      (await thoughts()).length === 1,
+      (await thoughts()).map((entry) => entry.body),
     );
     proof.expect(
       "the item went back to the agent with reason conflict",

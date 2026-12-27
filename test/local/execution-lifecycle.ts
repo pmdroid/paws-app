@@ -1,35 +1,27 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { and, asc, count, eq, like, sql } from "drizzle-orm";
-import { FakeClock } from "../../src/core";
+import { eq, sql } from "drizzle-orm";
+import { FakeClock, JOB_KIND } from "../../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
+  getWorkItem,
   insertRun,
+  listJobs,
   saveRunResult,
   setCurrentRun,
-  bindLinearSessionTask,
-  ensureLinearSession,
-  recordLinearInstallation,
-  getWorkItem,
   type Db,
 } from "../../src/db";
+import { itemReadiness } from "../../src/intake";
 import { Orchestrator } from "../../src/loop";
-import { readyItemsSteps, syncItemDependencies } from "../../src/intake";
-import { createFakeTracker, createFakeLinearIssueLifecycle } from "../../src/linear";
-import { confirmFakeMergePg, workspaceAdmission } from "../fake-workspace";
+import { createAdmission } from "../../src/scheduler";
+import { confirmFakeMergePg } from "../fake-workspace";
 import { tempStore } from "../pglite";
+import { askedQuestions, postedTexts, startTestWork, testIssue } from "../start-work";
 
 const pendingStarts = async (db: Db) =>
-  (await db.run((q) =>
-    q.one(
-      q.orm
-        .select({ n: count() })
-        .from(q.t.job)
-        .where(and(eq(q.t.job.queue, "item.start"), eq(q.t.job.status, "pending"))),
-    ),
-  ))!.n;
+  (await listJobs(db)).filter((job) => job.queue === JOB_KIND.start && job.status === "pending");
 
 export async function probeExecutionLifecycle(
   root: string,
@@ -42,7 +34,6 @@ export async function probeExecutionLifecycle(
   const create = (scheduling?: () => Promise<object>) =>
     new Orchestrator({
       store: db,
-      admission: workspaceAdmission(db),
       jobs: new JobLoop(db, clock),
       outbox: new OutboxDispatcher(db, clock),
       clock,
@@ -50,111 +41,41 @@ export async function probeExecutionLifecycle(
       scheduling,
     });
   let orchestrator = create();
-  const state = async (id: string) => {
-    const items = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({ state: q.t.workItem.state })
-          .from(q.t.workItem)
-          .where(eq(q.t.workItem.delegationId, id))
-          .orderBy(asc(q.t.workItem.position), asc(q.t.workItem.id)),
-      ),
-    );
-    if (
-      items.length > 0 &&
-      items.every(
-        (item) =>
-          item.state === "merged" || item.state === "completed" || item.state === "cancelled",
-      )
-    )
-      return items.every((item) => item.state === "cancelled") ? "cancelled" : "done";
-    return "running";
-  };
-  const seed = (id: string, states: string[]) =>
-    db.run((q) =>
-      q.exec(
-        q.orm.insert(q.t.workItem).values(
-          states.map((itemState, index) => ({
-            id: `${id}-${index}`,
-            delegationId: id,
-            linearIssueId: `${id}-${index}`,
-            linearIdentifier: `${id}-${index}`,
-            title: id,
-            state: itemState,
-            branchName: `paws/${id}-${index}`,
-            position: index,
-            createdAt: clock.now(),
-            sessionKey: `${id}-session`,
-          })),
-        ),
-      ),
-    );
-  const notices = async (id: string) =>
-    (await db.run((q) =>
-      q.one(
-        q.orm
-          .select({ n: count() })
-          .from(q.t.outbox)
-          .where(like(q.t.outbox.idempotencyKey, `epic-stalled:${id}:%`)),
-      ),
-    ))!.n;
+  const setState = (id: string, state: string) =>
+    db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id))));
   try {
-    await seed("mixed", ["merged", "cancelled", "completed"]);
-    await seed("abandoned", ["cancelled", "cancelled"]);
-    await seed("already-stalled", ["merged"]);
-    await seed("failed", ["failed"]);
+    const failed = await startTestWork(db, testIssue("FAIL-1"));
+    await setState(failed.id, "failed");
+    const waiting = await startTestWork(db, testIssue("WAIT-1", { blockedBy: ["outside"] }));
     await orchestrator.reconcileExecution();
-    observe(
-      "mixed completed and cancelled work finishes the epic",
-      (await state("mixed")) === "done",
-      await state("mixed"),
-    );
-    observe(
-      "every cancelled item cancels the epic",
-      (await state("abandoned")) === "cancelled",
-      await state("abandoned"),
-    );
-    observe(
-      "a stalled epic can finish after its last blocker completes",
-      (await state("already-stalled")) === "done",
-      await state("already-stalled"),
-    );
-    observe(
-      "failed work never counts as successful epic completion",
-      (await state("failed")) === "running",
-      await state("failed"),
-    );
+    const quiet = async () => ({
+      failed: (await getWorkItem(db, failed.id))?.state,
+      waiting: (await getWorkItem(db, waiting.id))?.state,
+      held: await itemReadiness(db, waiting.id, "start"),
+      starts: (await pendingStarts(db)).length,
+      questions: (await askedQuestions(db)).length,
+      posts: (await postedTexts(db)).filter(({ kind }) => kind === "elicitation").length,
+    });
+    const before = await quiet();
     clock.advance(10 * 60 * 1000);
     await orchestrator.reconcileExecution();
-    const stallQuestions = (await db.run((q) =>
-      q.one(
-        q.orm
-          .select({ n: count() })
-          .from(q.t.question)
-          .where(like(q.t.question.body, "%made no progress%")),
-      ),
-    ))!.n;
+    const after = await quiet();
     observe(
-      "a held item no longer produces a stall question after ten minutes",
-      (await state("failed")) === "running" &&
-        (await notices("failed")) === 0 &&
-        stallQuestions === 0,
-      { state: await state("failed"), notices: await notices("failed"), stallQuestions },
+      "work held by an open outside blocker does not start and asks nobody after ten minutes",
+      after.waiting === "queued" &&
+        after.held !== null &&
+        after.starts === 0 &&
+        after.questions === 0 &&
+        after.posts === 0,
+      { before, after },
     );
-    await seed("handoff", ["merged", "queued"]);
-    await confirmFakeMergePg(db, "handoff-0");
-    await db.run((q) =>
-      q.exec(
-        q.orm.insert(q.t.workDependency).values({
-          blockerKind: "linear",
-          blockerRef: "handoff-0",
-          blockedKind: "linear",
-          blockedRef: "handoff-1",
-        }),
-      ),
-    );
+    observe("failed work stays failed until someone acts", after.failed === "failed", after);
+    const blocker = await startTestWork(db, testIssue("HAND-1"));
+    const dependent = await startTestWork(db, testIssue("HAND-2", { blockedBy: ["issue-HAND-1"] }));
+    await setState(blocker.id, "merged");
+    await confirmFakeMergePg(db, blocker.id);
     const run = await insertRun(db, {
-      itemId: "handoff-0",
+      itemId: blocker.id,
       now: clock.now(),
       status: "ended",
       kind: "implement",
@@ -162,31 +83,22 @@ export async function probeExecutionLifecycle(
       freshSession: true,
     });
     await saveRunResult(db, run.id, "Published the exact API schema.", clock.now());
-    await setCurrentRun(db, "handoff-0", run.id);
+    await setCurrentRun(db, blocker.id, run.id);
     assert.equal(
-      await orchestrator.dependencyHandoff("handoff-1"),
-      "Completed dependencies:\nhandoff-0: Published the exact API schema.",
+      await orchestrator.dependencyHandoff(dependent.id),
+      "Completed dependencies:\nHAND-1: Published the exact API schema.",
     );
     await orchestrator.reconcileExecution();
     await orchestrator.reconcileExecution();
-    const starts = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({ payload: q.t.job.payload })
-          .from(q.t.job)
-          .where(
-            and(
-              eq(q.t.job.queue, "item.start"),
-              eq(sql`${q.t.job.payload}->>'itemId'`, "handoff-1"),
-            ),
-          ),
-      ),
-    );
+    const starts = (await pendingStarts(db)).map((job) => job.payload);
     observe(
       "dependency completion schedules once with the completed result",
-      starts.length === 1 &&
-        (starts[0]!.payload as { handoff?: string }).handoff ===
-          (await orchestrator.dependencyHandoff("handoff-1")),
+      Bun.deepEquals(starts, [
+        {
+          itemId: dependent.id,
+          handoff: "Completed dependencies:\nHAND-1: Published the exact API schema.",
+        },
+      ]),
       starts,
     );
     await db.run((q) =>
@@ -199,73 +111,15 @@ export async function probeExecutionLifecycle(
     );
     observe(
       "a valid JSON null dependency checkpoint falls back to completion",
-      (await orchestrator.dependencyHandoff("handoff-1")) ===
-        "Completed dependencies:\nhandoff-0: Completed.",
-      await orchestrator.dependencyHandoff("handoff-1"),
-    );
-    await seed("external", ["queued"]);
-    await db.run((q) =>
-      q.exec(
-        q.orm.insert(q.t.workspace).values({
-          id: "external-workspace",
-          linearOrganizationId: "external-org",
-          name: "External workspace",
-          createdAt: 1,
-        }),
-      ),
-    );
-    await ensureLinearSession(db, {
-      sessionId: "external-session",
-      issueId: "external-parent",
-      organizationId: "external-org",
-      appUserId: "external-app",
-      creatorId: "external-human",
-    });
-    await bindLinearSessionTask(db, "external-session", "external");
-    await recordLinearInstallation(db, {
-      sessionId: "external-session",
-      organizationId: "external-org",
-      oauthClientId: "external-client",
-      appUserId: "external-app",
-      teamId: "external-team",
-      observedAtMs: clock.now(),
-    });
-    const tracker = createFakeTracker();
-    tracker.deps.set("external-parent", [
-      { blockerLinearIssueId: "outside", blockedLinearIssueId: "external-0" },
-    ]);
-    const lifecycle = createFakeLinearIssueLifecycle({
-      id: "outside",
-      teamId: "external-team",
-      stateType: "started",
-      assigneeId: "external-human",
-      delegateId: "external-app",
-    });
-    await syncItemDependencies(db, {
-      itemId: "external-0",
-      workspaceId: "external-workspace",
-      expectedGeneration: (
-        await db.run((q) =>
-          readyItemsSteps(q, {
-            itemId: "external-0",
-            workspaceId: "external-workspace",
-          }),
-        )
-      ).generation,
-      tracker,
-      lifecycle,
-    });
-    await orchestrator.reconcileExecution();
-    clock.advance(600000);
-    await orchestrator.reconcileExecution();
-    observe(
-      "in-progress external work does not produce a human stalled question",
-      (await state("external")) === "running" && (await notices("external")) === 0,
-      { state: await state("external"), notices: await notices("external") },
+      (await orchestrator.dependencyHandoff(dependent.id)) ===
+        "Completed dependencies:\nHAND-1: Completed.",
+      await orchestrator.dependencyHandoff(dependent.id),
     );
     await orchestrator.shutdown();
     orchestrator = create(async () => ({}));
-    await seed("unrelated-active", ["running"]);
+    const active = await startTestWork(db, testIssue("BUSY-1"));
+    await setState(active.id, "running");
+    const free = await startTestWork(db, testIssue("FREE-1"));
     await orchestrator.reconcileExecution();
     const admitted = (
       await db.run((q) =>
@@ -274,7 +128,7 @@ export async function probeExecutionLifecycle(
     ).map((row) => row.itemId);
     observe(
       "configured scheduling runs despite unrelated active work",
-      admitted.includes("handoff-1"),
+      admitted.includes(free.id) && !admitted.includes(active.id),
       admitted,
     );
     await orchestrator.shutdown();
@@ -288,40 +142,25 @@ export async function probeExecutionLifecycle(
       outbox: new OutboxDispatcher(guardDb, clock),
       clock,
       pawsRoot: join(root, "admission"),
-      admission: workspaceAdmission(guardDb, { authority: () => allowed }),
+      admission: createAdmission({ db: guardDb, authority: () => allowed }),
     });
     try {
-      await guardDb.run((q) =>
-        q.exec(
-          q.orm.insert(q.t.workItem).values({
-            id: "guard-item",
-            delegationId: "guard",
-            linearIssueId: "guard",
-            linearIdentifier: "G-1",
-            title: "Guard",
-            state: "queued",
-            branchName: "paws/guard",
-            position: 0,
-            createdAt: 1,
-          }),
-        ),
-      );
+      const guarded = await startTestWork(guardDb, testIssue("G-1"));
       await guard.reconcileExecution();
+      const armed = (await pendingStarts(guardDb)).length;
       allowed = false;
       await guard.reconcileExecution();
       await guardJobs.tick();
       await guard.reconcileExecution();
-      const held = await pendingStarts(guardDb);
+      const held = (await pendingStarts(guardDb)).length;
       allowed = true;
       await guard.reconcileExecution();
       await guard.reconcileExecution();
-      const resumed = await pendingStarts(guardDb);
+      const resumed = (await pendingStarts(guardDb)).length;
       observe(
         "a skipped start can be admitted once after reconciliation clears",
-        held === 0 &&
-          resumed === 1 &&
-          (await getWorkItem(guardDb, "guard-item"))?.state === "queued",
-        { held, resumed },
+        held === 0 && resumed === 1 && (await getWorkItem(guardDb, guarded.id))?.state === "queued",
+        { armed, held, resumed },
       );
     } finally {
       await guard.shutdown();

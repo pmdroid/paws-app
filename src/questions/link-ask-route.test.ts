@@ -2,11 +2,17 @@ import { expect, test } from "bun:test";
 import { like } from "drizzle-orm";
 import { insertQueuedItem, putWorkspaceUser, syncWorkspaceMember } from "../db";
 import { openLinkAskSteps } from "./link-ask";
-import { handleLinkAskAnswer, LINK_ASK_ANSWER_PATH, type LinkAskAnswer } from "./link-ask-route";
+import {
+  handleLinkAskAnswer,
+  LINK_ASK_ANSWER_PATH,
+  type LinkAskAnswerOptions,
+} from "./link-ask-route";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
 const NOW = 1_700_000_000_000;
+
+type LinkAskAnswer = LinkAskAnswerOptions["submit"];
 
 async function setup(active = true, kind: "risk" | "bypass" | "rule" = "risk") {
   const db = (await tempStore()).db;

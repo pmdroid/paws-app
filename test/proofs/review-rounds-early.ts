@@ -1,16 +1,12 @@
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
 import { getLinkAsk } from "../../src/db";
-import { findOpenQuestion } from "../../src/questions";
-import { seed } from "../pglite-fixtures";
 import { runnerCheckout } from "../helpers";
 import storedCandidate from "./mirrors-off-rulecheck";
-import { ACME, type Proof } from "./harness";
+import { type Proof } from "./harness";
 
 const P1 = { severity: "P1", explanation: "lost write.", evidence: "shelf" } as const;
 const EARLY = "Rounds 2 and 1 each found new P1s, so the fixes aren't converging.";
 const SKILL = "---\nname: acme-review\ndescription: Acme review\n---\nReview the change.";
-const LEAD = { id: "lead", linearUserId: "acme-user", name: "Lea", email: "lea@example.test" };
 const LINES = [1, 2, 3, 4, 5, 5];
 const THIRD = "Rounds 3 and 2 each found new P1s, so the fixes aren't converging.";
 let [reviews, commits] = [0, 0];
@@ -62,30 +58,18 @@ items:
       ? commit(runnerCheckout(process.env.PAWS_HOME!, input.itemId))
       : [],
   async run(proof) {
-    await seed(proof.store, (q) => q.orm.insert(q.t.workspaceUser).values(LEAD));
-    await proof.delegate();
-    await seed(proof.store, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ delegatedBy: "acme-user" })
-        .where(eq(q.t.workItem.linearIdentifier, ACME.identifier)),
-    );
-    const found = (title: string) =>
-      proof.linear.questions.filter((ask) => ask.body.includes(title)).length;
-    const asked = async (title: string, seen = found(title)) => {
-      await proof.waitFor(title, () => found(title) > seen, 120_000);
-      const { id } = (await findOpenQuestion(proof.store, ACME.sessionId))!;
+    await proof.start();
+    const found = async (title: string) =>
+      (await proof.questions()).filter((ask) => ask.body.includes(title)).length;
+    const asked = async (title: string, before?: number) => {
+      const seen = before ?? (await found(title));
+      await proof.waitFor(title, async () => (await found(title)) > seen, 120_000);
+      const { id } = (await proof.openQuestion())!;
       return (await getLinkAsk(proof.store, id))!;
     };
-    const answer = async (questionId: string, decision: "continue" | "rethink", next: string) => {
-      const seen = found(next);
-      await proof.decideLinkAsk({
-        questionId,
-        decision,
-        actor: { workspaceId: "workspace", userId: "lead", name: "Lea" },
-        answeredBy: "acme-user",
-        note: null,
-      });
+    const answer = async (decision: "continue" | "rethink", next: string) => {
+      const seen = await found(next);
+      await proof.decide(decision);
       return asked(next, seen);
     };
     const early = await asked(EARLY);
@@ -97,19 +81,19 @@ items:
         early.rounds?.early === 2,
       { reviews, title: early.title, detail: early.detail },
     );
-    const third = await answer(early.questionId, "continue", THIRD);
+    const third = await answer("continue", THIRD);
     proof.expect(
       "Allow more rounds runs exactly one round, and its fresh P1 asks early again",
       reviews === 3 && third.rounds?.early === 3,
       { reviews, rounds: third.rounds },
     );
-    const again = await answer(third.questionId, "rethink", EARLY);
+    const again = await answer("rethink", EARLY);
     proof.expect(
       "after Rethink on an early question, round 4's new P1 alone doesn't ask; round 5 does",
       reviews === 5 && again.rounds?.early === 2,
       { reviews, rounds: again.rounds },
     );
-    const last = await answer(again.questionId, "continue", "Review rounds ran out");
+    const last = await answer("continue", "Review rounds ran out");
     proof.expect(
       "the granted round repeats the P1, so Paws asks without an early reason instead of restarting",
       reviews === 6 && last.rounds?.early === undefined && !last.detail.includes("each found new"),

@@ -39,7 +39,7 @@ export default {
       }
       return response;
     };
-    await proof.delegate();
+    await proof.start();
     const waiting = await proof.waitFor(
       "the merge lane checks the running workflow",
       () => workflowRead,

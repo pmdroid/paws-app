@@ -1,4 +1,10 @@
-import { attachTestWork, type TestIssue } from "./start-work";
+import {
+  attachTestWork,
+  seedTestWorkspace,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "./start-work";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
@@ -13,8 +19,6 @@ import {
   JobLoop,
   OutboxDispatcher,
   applyWorkItemEvent,
-  bindLinearSessionTask,
-  consumeWorkspaceBootstrap,
   enqueueJob,
   getWorkItem,
   insertRun,
@@ -22,14 +26,10 @@ import {
   heartbeatInstance,
   INSTANCE_HEARTBEAT_MS,
   listWorkItems,
-  putWorkspaceUser,
-  recordLinearInstallation,
   setCurrentRun,
   type Db,
   type Job,
 } from "../src/db";
-import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle } from "../src/linear";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -38,13 +38,14 @@ import { createRunnerPlacement, type RunnerPlacement } from "../src/runner-place
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
-import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { workspaceId } from "../src/workspace";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
+const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
 const previousGitConfig = gitConfig.map((key) => process.env[key]);
 
@@ -140,7 +141,7 @@ test("a failed preparation releases its reservation and the next recovering item
         const failed = (await listWorkItems(db)).filter((item) => item.state === "awaiting_input");
         expect(failed.map((item) => item.key!)).toHaveLength(1);
         expect(failed[0]!.id).toBe(failing!);
-        expect(started.has(failed[0]!.linearIdentifier!)).toBe(false);
+        expect(started.has(failed[0]!.key)).toBe(false);
       },
     });
   } finally {
@@ -196,25 +197,7 @@ async function runRecovering(input: {
 
   const { db, close } = await tempStore();
   const now = input.clock.now();
-  const userId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  const workspace = await consumeWorkspaceBootstrap(db, {
-    id: workspaceId(),
-    organizationId: "org",
-    name: "Fixture",
-    userId,
-    tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now)),
-    now,
-  });
-  await seed(db, (q) =>
-    q.orm
-      .insert(q.t.workspaceRepository)
-      .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "team" }),
-  );
+  await seedTestWorkspace(db, [REPOSITORY]);
   const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
@@ -222,8 +205,8 @@ async function runRecovering(input: {
     disconnect() {},
   });
   const owner = {
-    workspaceId: workspace.id,
-    userId,
+    workspaceId: TEST_WORKSPACE,
+    userId: TEST_STARTER,
     role: "admin" as const,
     authenticatedAt: now,
     teamIds: [],
@@ -310,7 +293,7 @@ async function runRecovering(input: {
     pawsRoot: root,
     home: root,
     issues,
-    repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
+    repositories: [REPOSITORY],
     scheduling: async () => ({}),
     reviewRequirements: async () => ({
       ok: true,
@@ -391,37 +374,8 @@ async function runRecovering(input: {
   const controller = new AbortController();
   let loop: Promise<void> | undefined;
   try {
-    for (const [index] of identifiers.entries()) {
-      await orchestrator.startIssue();
-      const item = (await listWorkItems(db)).find((row) => row.sessionKey === `session-${index}`)!;
-      await recordLinearInstallation(db, {
-        organizationId: "org",
-        oauthClientId: "app",
-        appUserId: "app-user",
-        sessionId: `session-${index}`,
-        teamId: "team",
-        observedAtMs: now,
-      });
-      await bindLinearSessionTask(db, `session-${index}`, item.delegationId, {
-        actorId: "owner",
-      });
-      await seed(db, (q) =>
-        q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, item.id)),
-      );
-      await syncItemDependencies(db, {
-        itemId: item.id,
-        workspaceId: workspace.id,
-        expectedGeneration: 0,
-        issues,
-        lifecycle: createFakeLinearIssueLifecycle({
-          id: `issue-${index}`,
-          teamId: "team",
-          assigneeId: "owner",
-          delegateId: "app-user",
-          stateType: "started",
-          projectId: "project",
-        }),
-      });
+    for (const identifier of identifiers) {
+      const item = await orchestrator.startIssue(identifier);
       await recover(db, item.id, input.clock.now(), input.maxAttempts ?? 10);
     }
     await seed(db, (q) =>
@@ -500,7 +454,7 @@ async function reservationHeld(db: Db, runId: string): Promise<boolean> {
 
 async function resumeLine(db: Db, job: Job): Promise<string> {
   const itemId = (job.payload as { itemId?: string }).itemId ?? "";
-  return `${(await getWorkItem(db, itemId))?.linearIdentifier ?? itemId}:${job.status}`;
+  return `${(await getWorkItem(db, itemId))?.key ?? itemId}:${job.status}`;
 }
 
 function receipt(command: RunnerCommand) {

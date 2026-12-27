@@ -16,8 +16,7 @@ import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
-const issue = { linearIssueId: "issue", identifier: "ENG-9", title: "Ok", subIssues: [] };
-const created = { dedupeKey: "c", action: "created", sessionId: "ses_1", issueId: "issue" };
+const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
 const owner = { ownerUserId: "owner", userId: "owner", createdAt: 0, updatedAt: 0, checkedAt: 0 };
 const box = { runnerId: "box", agent: "codex", model: "", startedAt: 1, endedAt: 2 };
 const implemented = { role: "implementer", purpose: "work", outcome: "success" };
@@ -71,7 +70,6 @@ for (const [name, setup] of cases)
       ? postgresDb(stored.orm, undefined, undefined, undefined, () => installed.map(agent))
       : stored;
     await withoutForeignKeys(db);
-    const issues: TestIssue[] = [{ ...issue, description: null }];
     const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
     const repository = { owner: "pmdroid", repo: "paws-demo" };
     const reviewed: (string | null | undefined)[] = [];
@@ -86,7 +84,14 @@ for (const [name, setup] of cases)
       db,
     );
     const orchestrator = attachTestWork({
-      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, issues, retryBaseMs: 10 },
+      ...{
+        store: db,
+        admission: workspaceAdmission(db),
+        jobs,
+        outbox,
+        issues: [issue],
+        retryBaseMs: 10,
+      },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1 },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
@@ -124,7 +129,7 @@ for (const [name, setup] of cases)
         const insert = (table: unknown, values: object) =>
           q.exec(q.orm.insert(table as never).values({ ...b, ...values } as never));
         yield* insert(q.t.runner, { id: "box", name: "box", status: "active" });
-        yield* insert(q.t.workspaceMember, { role: "member", source: "linear", active: 1 });
+        yield* insert(q.t.workspaceMember, { role: "member", source: "invite", active: 1 });
         yield* insert(q.t.runnerAgentPolicy, { resolvedModel: "gpt-other" });
         yield* insert(q.t.agentAccount, { id: "acct", label: "a" });
         yield* insert(q.t.agentAccountBinding, { id: "b", accountId: "acct" });
@@ -158,7 +163,8 @@ for (const [name, setup] of cases)
       const answer = setup.unsupported ? "Retry" : "codex gpt-other";
       expect((await askedQuestions(db))[0]!.options).toEqual([answer, "Stop"]);
       const firstRun = (await listWorkItems(db))[0]?.currentRunId;
-      const reply = { sessionId: "ses_1", deliveryId: "r", body: answer.toUpperCase() };
+      const { sessionId } = (await askedQuestions(db))[0]!;
+      const reply = { sessionId, deliveryId: "r", body: answer.toUpperCase() };
       const effects = questionEffects(db, { now: Date.now() });
       await db.transaction((q) =>
         answerSteps(q, { ...reply, answeredBy: "pascal", now: Date.now() }, effects),

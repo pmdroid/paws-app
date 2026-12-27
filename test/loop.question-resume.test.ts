@@ -1,3 +1,10 @@
+import {
+  askedQuestions,
+  attachTestWork,
+  type TestIssue,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+} from "./start-work";
 import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { execFile, execFileSync } from "node:child_process";
@@ -15,19 +22,16 @@ import {
   getWorkItem,
   listJobs,
   listWorkItems,
-  putWorkspaceUser,
   recoverOnStartup,
   runnerHasCapacity,
-  syncWorkspaceMember,
   type Db,
   type Job,
 } from "../src/db";
 import { findOpenQuestion, handoffNote } from "../src/questions";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { worktreePath } from "../src/acp";
 import { itemPathId, type AgentLaunch } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { repoLayout as e2eRepoLayout } from "./e2e-harness";
+import { waitFor } from "./wait-for";
 import { forGitHub } from "./github-repository";
 
 const exec = promisify(execFile);
@@ -86,10 +90,10 @@ test("asking ends the run and an answer resumes through verification", async () 
         ),
       ),
     ).toEqual([]);
-    expect(fixture.tracker.questions[0]?.body).toContain("Include archived rows?");
-    expect(fixture.tracker.questions[0]?.options).toEqual(["yes", "no"]);
+    expect((await askedQuestions(fixture.db))[0]?.body).toContain("Include archived rows?");
+    expect((await askedQuestions(fixture.db))[0]?.options).toEqual(["yes", "no"]);
 
-    await fixture.orchestrator.onLinearEvent(prompted("parquet"));
+    await fixture.orchestrator.answerQuestion("parquet");
     const resume = (await listJobs(fixture.db)).find((job) => job.queue === JOB_KIND.resume);
     expect(resume?.status).toBe("pending");
     expect(resume?.payload).toMatchObject({
@@ -132,7 +136,7 @@ test("startup leaves an open question parked and its answer resumes the run", as
   const fixture = await askOnce();
   try {
     const item = (await listWorkItems(fixture.db))[0]!;
-    const open = await findOpenQuestion(fixture.db, "ses_1");
+    const open = await findOpenQuestion(fixture.db, item.sessionId!);
     expect(open?.status).toBe("open");
     const jobsBefore = (await listJobs(fixture.db)).filter((job) => job.queue === JOB_KIND.resume);
     expect(await recoverOnStartup(fixture.db)).toEqual([{ type: "none" }]);
@@ -142,7 +146,7 @@ test("startup leaves an open question parked and its answer resumes the run", as
     );
     expect((await getRun(fixture.db, item.currentRunId!))?.status).toBe("ended");
 
-    await fixture.orchestrator.onLinearEvent(prompted("parquet"));
+    await fixture.orchestrator.answerQuestion("parquet");
     expect(await getWorkItem(fixture.db, item.id)).toMatchObject({
       state: "queued",
       recoveryAttempts: 0,
@@ -219,23 +223,19 @@ test("an answer's resume claimed while the asking turn still runs waits without 
   }
 }, 90_000);
 
-test("a resume after a restart repeats no Linear read the first run already made", async () => {
+test("a resume after a restart reuses the project overview the first run already read", async () => {
   const fixture = await askOnce();
   let orchestrator = fixture.orchestrator;
   try {
-    expect(fixture.reads).toEqual(
-      expect.arrayContaining(["merge context issue", "activities ses_1"]),
-    );
-    expect(fixture.reads).not.toContain("project overview issue");
-    const firstRun = [...fixture.reads];
+    expect(fixture.reads).toEqual(["issue"]);
     const restarted = await fixture.restart();
     orchestrator = restarted.orchestrator;
     await recoverOnStartup(fixture.db);
-    await restarted.orchestrator.onLinearEvent(prompted("parquet"));
+    expect(await restarted.orchestrator.answerQuestion("parquet")).toBe("answered");
     await drive({ db: fixture.db, jobs: restarted.jobs }, ["verifying", "merge_queue", "merged"]);
     const resumed = fixture.prompts.find((prompt) => prompt.includes("Answer: parquet"));
-    expect(resumed).toContain("Project overview: Exports");
-    expect(fixture.reads).toEqual(firstRun);
+    expect(resumed).toContain("Project overview: Exports\nRows leave as files.");
+    expect(fixture.reads).toEqual(["issue"]);
   } finally {
     await orchestrator.shutdown();
     await fixture.close();
@@ -251,8 +251,7 @@ async function askOnce(
   db: Db;
   close: () => Promise<void>;
   jobs: JobLoop;
-  orchestrator: ReturnType<typeof attachOrchestrator>;
-  tracker: ReturnType<typeof createFakeTracker>;
+  orchestrator: ReturnType<typeof attachTestWork>;
   prompts: string[];
   results: string[];
   resumeHeads: string[];
@@ -260,40 +259,25 @@ async function askOnce(
   resumeJobsDuringTurn: number[];
   claimedDuringTurn: Job[];
   reads: string[];
-  restart: () => Promise<{ jobs: JobLoop; orchestrator: ReturnType<typeof attachOrchestrator> }>;
+  restart: () => Promise<{ jobs: JobLoop; orchestrator: ReturnType<typeof attachTestWork> }>;
 }> {
   const layout = await repoLayout();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-9",
       title: "Export rows",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const reads: string[] = [];
-  tracker.projectOverviews.set("issue", { name: "Exports", content: "Rows leave as files." });
-  const projectOverview = tracker.projectOverview.bind(tracker);
-  tracker.projectOverview = async (issueId, options) => {
-    reads.push(`project overview ${issueId}`);
-    return projectOverview(issueId, options);
-  };
-  const issueMergeContext = tracker.issueMergeContext.bind(tracker);
-  tracker.issueMergeContext = async (issueId, options) => {
-    reads.push(`merge context ${issueId}`);
-    return issueMergeContext(issueId, options);
-  };
-  tracker.listSessionActivities = async (sessionId) => {
-    reads.push(`activities ${sessionId}`);
-    return [];
-  };
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const prompts: string[] = [];
   const results: string[] = [];
   const resumeHeads: string[] = [];
+  const answeredFile = path.join(layout.root, "answered");
   let scripts = 0;
   const launch: AgentLaunch = (input) => {
     prompts.push(input.prompt);
@@ -344,6 +328,7 @@ async function askOnce(
                 question: "Include archived rows?",
                 options: ["yes", "no"],
               },
+              ...(answerDuringTurn ? [waitForFile(answeredFile)] : []),
               ...(claimDuringTurn ? [] : [afterQuestion(input.worktree)]),
               { type: "end", stopReason: "end_turn" },
             ]
@@ -379,32 +364,30 @@ async function askOnce(
   };
   const resumeJobsDuringTurn: number[] = [];
   const claimedDuringTurn: Job[] = [];
-  let answered: Promise<void> = Promise.resolve();
-  if (answerDuringTurn) {
-    const ask = tracker.askQuestion.bind(tracker);
-    tracker.askQuestion = async (question, options) => {
-      await ask(question, options);
+  let turnEnded = false;
+  const answerWhileTurnRuns = async (answer: string) => {
+    try {
+      await waitFor(async () => (await askedQuestions(db)).length > 0, {
+        timeoutMs: 60_000,
+        what: "the agent's question",
+      });
+      expect(await orchestrator.answerQuestion(answer)).toBe("answered");
       if (claimDuringTurn) {
-        await orchestrator.onLinearEvent(prompted(answerDuringTurn));
         await workspaceDispatchPg(db, { now: Date.now() });
         await jobs.tick([JOB_KIND.resume]);
-        claimedDuringTurn.push(
-          ...(await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume),
-        );
-        return;
       }
-      setImmediate(() => {
-        answered = orchestrator.onLinearEvent(prompted(answerDuringTurn)).then(async () => {
-          resumeJobsDuringTurn.push(
-            (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume).length,
-          );
-        });
-      });
-    };
-  }
+      const resumes = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
+      if (claimDuringTurn) claimedDuringTurn.push(...resumes);
+      else resumeJobsDuringTurn.push(resumes.length);
+      expect(turnEnded).toBe(false);
+    } finally {
+      writeFileSync(answeredFile, "");
+    }
+  };
   const attach = (loop: JobLoop, dispatcher: OutboxDispatcher) =>
-    attachOrchestrator({
+    attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs: loop,
       outbox: dispatcher,
@@ -422,20 +405,23 @@ async function askOnce(
         },
       })),
       launch,
+      sourceProjectOverview: async ({ externalId }) => {
+        reads.push(externalId);
+        return "Project overview: Exports\nRows leave as files.";
+      },
     });
   const orchestrator = attach(jobs, outbox);
-  await orchestrator.onLinearEvent(created());
-  const running = jobs.tick();
+  await orchestrator.startIssue();
+  const running = jobs.tick().finally(() => (turnEnded = true));
+  const answered = answerDuringTurn ? answerWhileTurnRuns(answerDuringTurn) : Promise.resolve();
   const runnerId = claimDuringTurn ? Promise.resolve("") : leaseActiveRun(db);
-  await running;
-  await answered;
+  await Promise.all([running, answered]);
   return {
     layout,
     db,
     close,
     jobs,
     orchestrator,
-    tracker,
     prompts,
     results,
     resumeHeads,
@@ -452,6 +438,11 @@ async function askOnce(
       };
     },
   };
+}
+
+function waitForFile(file: string) {
+  const wait = `while (!(await Bun.file(${JSON.stringify(file)}).exists())) await Bun.sleep(10);`;
+  return { type: "terminal", command: "bun", args: ["-e", wait] };
 }
 
 function afterQuestion(worktree: string) {
@@ -476,33 +467,12 @@ function leaseActiveRun(db: Db): Promise<string> {
 
 async function attachLease(db: Db, runId: string): Promise<string> {
   const now = Date.now();
-  const userId = await putWorkspaceUser(db, {
-    id: "user-1",
-    linearUserId: "user-linear",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws-1", linearOrganizationId: "org-1", name: "Workspace", createdAt: now }),
-    ),
-  );
-  await syncWorkspaceMember(db, {
-    workspaceId: "ws-1",
-    userId,
-    role: "admin",
-    active: true,
-    teamIds: [],
-    now,
-  });
   await db.run(function* (q) {
     yield* q.exec(
       q.orm.insert(q.t.runner).values({
         id: "runner-1",
-        workspaceId: "ws-1",
-        ownerUserId: userId,
+        workspaceId: TEST_WORKSPACE,
+        ownerUserId: TEST_STARTER,
         name: "Runner",
         status: "active",
         createdAt: now,
@@ -514,7 +484,7 @@ async function attachLease(db: Db, runId: string): Promise<string> {
       q.orm.insert(q.t.runnerWork).values({
         runId,
         runnerId: "runner-1",
-        workspaceId: "ws-1",
+        workspaceId: TEST_WORKSPACE,
         generation: 1,
         runnerFence: 0,
         commandId: `cmd-${runId}`,
@@ -556,55 +526,16 @@ async function drive(fixture: { db: Db; jobs: JobLoop }, states: readonly string
   }
 }
 
-function created(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
-}
-
-function prompted(body: string): AcceptedLinearEvent {
-  return {
-    dedupeKey: "activity:ans",
-    deliveryId: "del",
-    source: "webhook",
-    action: "prompted",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: "ans",
-    actorId: "human-1",
-    body,
-    signal: null,
-    updatedAtMs: Date.now() + 1_000,
-    payload: "{}",
-  };
-}
-
 test("the implementer's prompt includes the project overview with its mock links", async () => {
   const layout = await repoLayout();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-9",
       title: "Export rows",
       description: null,
-      subIssues: [],
     },
-  ]);
-  tracker.projectOverviews.set("issue", {
-    name: "Exports",
-    content: "## Mocks\n\n![Export page](https://uploads.linear.app/workspace/export-mock.png)",
-  });
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -621,8 +552,9 @@ test("the implementer's prompt includes the project overview with its mock links
     );
     return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
   };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -641,14 +573,16 @@ test("the implementer's prompt includes the project overview with its mock links
       },
     })),
     launch,
+    sourceProjectOverview: async () =>
+      "Project overview: Exports\n\n![Export page](https://uploads.example.invalid/export-mock.png)",
   });
   try {
-    await orchestrator.onLinearEvent(created());
+    await orchestrator.startIssue();
     for (let tick = 0; tick < 20 && !prompts.some((entry) => entry.purpose === "implement"); tick++)
       await jobs.tick();
     const implement = prompts.find((entry) => entry.purpose === "implement");
     expect(implement?.prompt).toContain("Project overview: Exports");
-    expect(implement?.prompt).toContain("https://uploads.linear.app/workspace/export-mock.png");
+    expect(implement?.prompt).toContain("https://uploads.example.invalid/export-mock.png");
   } finally {
     await close();
     await layout.cleanup();

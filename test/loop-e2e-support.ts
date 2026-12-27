@@ -1,4 +1,10 @@
-import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
+import {
+  askedQuestions,
+  attachTestWork,
+  postedTexts,
+  testIssue,
+  type TestIssue,
+} from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 
 import { execFile } from "node:child_process";
@@ -21,8 +27,6 @@ import { pgTable, serial, text as textColumn } from "drizzle-orm/pg-core";
 
 import { loadDeploymentDefaults, useMemorySettings, type AgentSettings } from "../src/config";
 
-import { worktreePath } from "../src/acp";
-
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 
 import type { Finding } from "../src/closeout-spec";
@@ -33,9 +37,9 @@ import {
   JobLoop,
   listWorkItems,
   recordItemFiledIssueSteps,
+  saveTaskClassificationSteps,
+  type TaskScopeEstimate,
   OutboxDispatcher,
-  enqueueOutboxOnce,
-  getLinearSessionGeneration,
   listJobs,
   listCloseoutRounds,
   type Db,
@@ -50,24 +54,13 @@ import {
   type FakeMergeQueue,
 } from "../packages/plugin-github/src/github";
 
-import {
-  acknowledgeNewSession,
-  createFakeTracker,
-  LinearRateLimitError,
-  type AcceptedLinearEvent,
-} from "../src/linear";
-import type { ActionDetails } from "../src/core";
+import { LinearRateLimitError } from "../src/linear";
 
 import { findOpenQuestion } from "../src/questions";
 
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
 
-import {
-  acceptGitHubDelivery,
-  itemPathId,
-  FakeGitHubIntegration,
-  type OrchestratorOptions,
-} from "../src/loop";
+import { acceptGitHubDelivery, itemPathId, type OrchestratorOptions } from "../src/loop";
 
 import {
   emptyReview,
@@ -151,15 +144,14 @@ export async function runGitHubQueue(
   const layout = await repoLayout("paws-e2e-");
   useMemorySettings(layout.pawsRoot, '[merge]\norder = "queue"\n');
   const dashboard: (string | null)[] = [];
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "gh-queue",
+      id: "gh-queue",
       identifier: "ENG-95",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const queuedSummary = await queuedSummaries(db);
   const jobs = new JobLoop(db, systemClock);
@@ -186,8 +178,9 @@ export async function runGitHubQueue(
   const pulls = new Map<string, number>();
   let sequence = 0;
   let implementRuns = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -253,7 +246,7 @@ export async function runGitHubQueue(
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "gh-queue"));
+    await orchestrator.startIssue("gh-queue");
     const deadline = Date.now() + 90_000;
     let rounds = 0;
     let lastEnqueued = 0;
@@ -287,9 +280,9 @@ export async function runGitHubQueue(
       implementRuns,
       enqueued: queue.enqueued.length,
       selfMerges: github.merged.length,
-      lines: tracker.progress.map((update) => update.body),
+      lines: (await postedTexts(db)).map((update) => update.body),
       summaries: await queuedSummary(),
-      questions: tracker.questions.map((question) => question.body),
+      questions: (await askedQuestions(db)).map((question) => question.body),
       prompts,
       dashboard,
       detail: await debug(layout, db),
@@ -308,8 +301,7 @@ export async function runCiFix(options: {
   answer?: string;
   rateLimitFirstLaunch?: boolean;
   withoutReview?: boolean;
-  linearTaskModes?: boolean;
-  classification?: string;
+  estimate?: TaskScopeEstimate;
   agentSettings?: AgentSettings;
   profiles?: Pick<OrchestratorOptions, "readRepositoryConfig" | "repositoryProfile">;
   findings?: (round: number) => Finding[];
@@ -325,13 +317,11 @@ export async function runCiFix(options: {
   ) => FakeScript["steps"];
 }): Promise<{
   state: string | null;
-  linearCalls: string[];
   implementRuns: number;
   reviewerLaunches: number;
   lines: string[];
   bodies: string[];
   activities: { kind: string; body: string }[];
-  live: ActionDetails[];
   questions: string[];
   prompts: string[];
   pullBodies: string[];
@@ -357,60 +347,7 @@ export async function runCiFix(options: {
     await withGitIdentity(() =>
       commitOnMain(layout.bare, CLOSEOUT_POLICY_WITHOUT_REVIEW, ".agents/closeout.yaml"),
     );
-  const linearCalls: string[] = [];
-  const tracker = new Proxy(
-    Object.assign(
-      createFakeTracker([
-        {
-          linearIssueId: "ci-rounds",
-          identifier: "ENG-94",
-          title: "Write ok.txt",
-          description: null,
-          subIssues: [],
-        },
-      ]),
-      {
-        async getSession() {
-          return {
-            id: "ses_1",
-            status: "active",
-            createdAt: "2026-01-01T00:00:00.000Z",
-            updatedAt: "2026-01-01T00:00:00.000Z",
-            endedAt: null,
-            dismissedAt: null,
-            appUserId: "app",
-            creatorId: "human",
-            issue: {
-              id: "ci-rounds",
-              identifier: "ENG-94",
-              title: "Write ok.txt",
-              description: null,
-            },
-            comment: null,
-            sourceComment: null,
-            summary: null,
-            plan: null,
-            context: null,
-            externalLinks: [],
-            pullRequest: null,
-          };
-        },
-        async listSessionActivities() {
-          return [];
-        },
-      },
-    ),
-    {
-      get(target, key, receiver) {
-        const value: unknown = Reflect.get(target, key, receiver);
-        if (typeof value !== "function") return value;
-        return (...args: unknown[]) => {
-          linearCalls.push(String(key));
-          return value.apply(target, args);
-        };
-      },
-    },
-  );
+  const issues = [testIssue("ENG-94", { id: "ci-rounds", title: "Write ok.txt" })];
   const { db, close } = await tempStore();
   const queuedSummary = await queuedSummaries(db);
   const jobs = new JobLoop(db, systemClock);
@@ -427,14 +364,14 @@ export async function runCiFix(options: {
   let reviewerLaunches = 0;
   let reviews = 0;
   let movedMain = false;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    linearTaskModes: options.linearTaskModes,
     ...options.profiles,
     ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
     ...(options.liveLineMs ? { liveLineMs: options.liveLineMs } : {}),
@@ -502,23 +439,9 @@ export async function runCiFix(options: {
               prompt: input.prompt,
               pulls: github.opened.length,
             }) ?? [writeOk(input.worktree, `ok-${implementRuns}\n`), { type: "end" }])
-          : input.purpose === "classify"
-            ? [
-                {
-                  type: "update",
-                  update: {
-                    sessionUpdate: "agent_message_chunk",
-                    content: {
-                      type: "text",
-                      text: options.classification ?? JSON.stringify({ mode: "code" }),
-                    },
-                  },
-                },
-                { type: "end" },
-              ]
-            : options.findings && input.purpose === "review"
-              ? reviewReporting(options.findings(++reviews))
-              : emptyReview().steps;
+          : options.findings && input.purpose === "review"
+            ? reviewReporting(options.findings(++reviews))
+            : emptyReview().steps;
       writeFileSync(
         scriptPath,
         JSON.stringify({
@@ -535,19 +458,26 @@ export async function runCiFix(options: {
   });
   let answered = false;
   try {
-    await acknowledgeNewSession(tracker, linearEvent("created", null, null, "ci-rounds"), (event) =>
-      orchestrator.onLinearEvent(event),
-    );
+    const started = await orchestrator.startIssue("ci-rounds");
+    if (options.estimate) {
+      const estimate = options.estimate;
+      await db.run(function* (q) {
+        const { workItem } = q.t;
+        yield* q.exec(
+          q.orm.update(workItem).set({ taskKey: started.id }).where(eq(workItem.id, started.id)),
+        );
+        yield* saveTaskClassificationSteps(q, started.id, { mode: "code", estimate });
+      });
+    }
     const filed = options.filed;
     if (filed) {
-      const item = (await listWorkItems(db)).find((row) => row.key === "ENG-94")!;
       await db.run((q) =>
         recordItemFiledIssueSteps(q, {
           ...{
             ...filed,
-            itemId: item.id,
-            sourceKind: "linear",
-            sourceRef: `lin-${filed.identifier}`,
+            itemId: started.id,
+            sourceKind: "tracker",
+            sourceRef: `issue-${filed.identifier}`,
           },
           ...{ runId: "run", filedAt: Date.now() },
         }),
@@ -557,29 +487,24 @@ export async function runCiFix(options: {
     while (Date.now() < deadline) {
       const state = (await stateOf(db, "ENG-94")) ?? "";
       if (["merged", "failed"].includes(state)) break;
-      if (state === "awaiting_input" && (await findOpenQuestion(db, "ses_1"))) {
+      if (state === "awaiting_input" && (await findOpenQuestion(db, started.sessionId!))) {
         while ((await outbox.tick()).length > 0) await outbox.idle();
         if (options.answer === undefined || answered) break;
         answered = true;
-        await orchestrator.onLinearEvent(
-          linearEvent("prompted", options.answer, null, "ci-rounds"),
-        );
+        await orchestrator.answerQuestion(options.answer);
       }
       if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
     }
     while ((await outbox.tick()).length > 0) await outbox.idle();
+    const posted = await postedTexts(db);
     return {
       state: await stateOf(db, "ENG-94"),
-      linearCalls,
       implementRuns,
       reviewerLaunches,
       lines: (await queuedSummary()).filter((body) => body.startsWith("CI: ")),
-      bodies: tracker.progress.map((update) => update.body),
-      activities: tracker.progress.map(({ kind, body }) => ({ kind, body })),
-      live: tracker.progress.flatMap((update) =>
-        update.ephemeral && update.action ? [update.action] : [],
-      ),
-      questions: tracker.questions.map((question) => question.body),
+      bodies: posted.map((entry) => entry.body),
+      activities: posted.map(({ kind, body }) => ({ kind, body })),
+      questions: (await askedQuestions(db)).map((question) => question.body),
       prompts,
       pullBodies,
       closeouts: implementResults.map((file) => {
@@ -615,11 +540,7 @@ export async function runCiFix(options: {
   }
 }
 
-export async function runRebaseConflict(
-  mode: "clean" | "linear",
-  githubInstallation?: FakeGitHubIntegration,
-  merging?: { toml: string; labels?: string[] },
-): Promise<{
+export async function runRebaseConflict(merging?: { toml: string }): Promise<{
   state: string | null;
   reviews: number;
   reviewsBeforeUpdate: number;
@@ -631,25 +552,19 @@ export async function runRebaseConflict(
   requeuedBases: (string | null)[];
   merged: number;
   rounds: string[];
-  linearRequest?: { jobs: { reason?: string; handoff?: string }[]; upstreamMain: string };
   detail: string;
 }> {
   const layout = await repoLayout("paws-e2e-");
-  const identifier = mode === "clean" ? "ENG-73" : "ENG-74";
-  const tracker = createFakeTracker([
+  const identifier = "ENG-73";
+  const issues: TestIssue[] = [
     {
-      linearIssueId: `rebase-${mode}`,
+      id: "rebase-clean",
       identifier,
       title: "Rebase onto main",
       description: null,
-      subIssues: [],
     },
-  ]);
-  if (merging !== undefined) {
-    useMemorySettings(layout.pawsRoot, merging.toml);
-    if (merging.labels)
-      tracker.mergeContexts.set(`rebase-${mode}`, { projectId: null, labels: merging.labels });
-  }
+  ];
+  if (merging !== undefined) useMemorySettings(layout.pawsRoot, merging.toml);
   const { db, close } = await tempStore();
   const queuedSummary = await queuedSummaries(db);
   const jobs = new JobLoop(db, systemClock);
@@ -659,8 +574,9 @@ export async function runRebaseConflict(
   let sequence = 0;
   let implementTurns = 0;
   let reviews = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -674,18 +590,16 @@ export async function runRebaseConflict(
       privateKeyPem: PRIVATE_KEY,
       client: githubClient(layout.bare, github),
     })),
-    ...(githubInstallation ? { githubInstallation } : {}),
     launch(input) {
       sequence += 1;
-      const scriptPath = path.join(layout.root, `rebase-${mode}-${sequence}.json`);
+      const scriptPath = path.join(layout.root, `rebase-${sequence}.json`);
       const resultPath =
         input.purpose === "implement"
-          ? path.join(layout.root, `rebase-${mode}-result-${sequence}.json`)
+          ? path.join(layout.root, `rebase-result-${sequence}.json`)
           : "";
       if (resultPath) implementResults.push(resultPath);
       let steps: FakeScript["steps"];
       if (input.purpose === "review" || input.purpose === "prepare") steps = emptyReview().steps;
-      else if (mode === "linear" && implementTurns > 0) steps = rebaseOntoMainSteps();
       else steps = [writeOk(input.worktree, `agent-${implementTurns}\n`), { type: "end" }];
       if (input.purpose === "implement") implementTurns += 1;
       if (input.purpose === "review") reviews += 1;
@@ -704,48 +618,14 @@ export async function runRebaseConflict(
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, `rebase-${mode}`));
+    await orchestrator.startIssue("rebase-clean");
     await tickWithRestarts(jobs, orchestrator, db);
     expect(await stateOf(db, identifier), await debug(layout, db)).toBe("merge_queue");
     const reviewsBeforeUpdate = reviews;
-    if (mode === "clean") await commitOnMain(layout.bare, "side\n", "side.txt");
-    else await commitOnMain(layout.bare, "from-main\n");
+    await commitOnMain(layout.bare, "side\n", "side.txt");
     const movedMain = (
       await exec("git", ["--git-dir", layout.bare, "rev-parse", "main"])
     ).stdout.trim();
-    let linearRequest:
-      | { jobs: { reason?: string; handoff?: string }[]; upstreamMain: string }
-      | undefined;
-    if (mode === "linear") {
-      await enqueueOutboxOnce(db, {
-        target: "linear",
-        op: "activity",
-        orderingKey: "ses_1",
-        delivery: "ordered",
-        idempotencyKey: `pull-request-ready:${(await listWorkItems(db)).find((item) => item.key === identifier)!.id}:${await getLinearSessionGeneration(db, "ses_1")}`,
-        payload: { sessionId: "ses_1", kind: "response", body: "Opened pull request #1." },
-      });
-      while ((await outbox.tick()).length > 0) await outbox.idle();
-      await orchestrator.onLinearEvent(
-        linearEvent("prompted", "Fix merge conflicts", null, `rebase-${mode}`),
-      );
-      linearRequest = {
-        jobs: (await listJobs(db))
-          .filter((job) => job.queue === JOB_KIND.resume && job.status === "pending")
-          .map((job) => {
-            const payload = job.payload as { reason?: string; handoff?: string };
-            return { reason: payload.reason, handoff: payload.handoff };
-          }),
-        upstreamMain: (
-          await exec("git", [
-            "-C",
-            worktreePath(layout.pawsRoot, await taskPath(db, identifier)),
-            "rev-parse",
-            "refs/paws/upstream-main",
-          ])
-        ).stdout.trim(),
-      };
-    }
     const requeuedBases: (string | null)[] = [];
     const settle = async () => {
       let idle = 0;
@@ -779,13 +659,12 @@ export async function runRebaseConflict(
         github.merged.length === 1 &&
         (await isAncestor(layout.bare, movedMain, github.merged[0]!.expectedHeadSha)),
       movedMain,
-      thoughts: tracker.progress.map((update) => update.body),
+      thoughts: (await postedTexts(db)).map((update) => update.body),
       summaries: await queuedSummary(),
       prompts,
       requeuedBases,
       merged: github.merged.length,
       rounds: (await listCloseoutRounds(db)).map((round) => round.head),
-      ...(linearRequest ? { linearRequest } : {}),
       detail: await debug(layout, db),
     };
   } finally {
@@ -793,33 +672,6 @@ export async function runRebaseConflict(
     await close();
     await layout.cleanup();
   }
-}
-
-export function rebaseOntoMainSteps(): FakeScript["steps"] {
-  return [
-    {
-      type: "terminal",
-      command: "sh",
-      args: [
-        "-c",
-        [
-          "export GIT_EDITOR=true",
-          "export GIT_SEQUENCE_EDITOR=true",
-          "onto=origin/main",
-          "if git rev-parse --verify --quiet refs/paws/upstream-main >/dev/null 2>&1; then",
-          "onto=refs/paws/upstream-main",
-          "fi",
-          'git_c() { git -c user.email=paws-test@example.com -c user.name=Paws -c commit.gpgsign=false -c core.editor=true "$@"; }',
-          'if ! git_c rebase "$onto"; then',
-          "printf 'ok\\n' > ok.txt",
-          "git add ok.txt",
-          "git_c rebase --continue",
-          "fi",
-        ].join("\n"),
-      ],
-    },
-    { type: "end", stopReason: "end_turn" },
-  ];
 }
 
 export async function withGitIdentity<T>(run: () => Promise<T>): Promise<T> {
@@ -932,19 +784,6 @@ export function scriptFor(input: {
   worktree: string;
   prompt: string;
 }): FakeScript {
-  if (input.purpose === "classify")
-    return {
-      steps: [
-        {
-          type: "update",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: '{"mode":"code"}' },
-          },
-        },
-        { type: "end" },
-      ],
-    };
   if (input.purpose === "review") return emptyReview();
   if (input.purpose === "fix") {
     return {
@@ -1025,28 +864,6 @@ export function scriptFor(input: {
       },
       { type: "end", stopReason: "end_turn" },
     ],
-  };
-}
-
-export function linearEvent(
-  action: "created" | "prompted",
-  body: string | null,
-  signal: string | null,
-  issueId: string | null = null,
-): AcceptedLinearEvent {
-  return {
-    dedupeKey: `${action}:${issueId ?? body ?? signal ?? "x"}`,
-    deliveryId: null,
-    source: "webhook",
-    action,
-    sessionId: "ses_1",
-    issueId,
-    activityId: action === "prompted" ? "act-1" : null,
-    actorId: action === "prompted" ? "human-1" : null,
-    body,
-    signal,
-    updatedAtMs: Date.now(),
-    payload: "{}",
   };
 }
 
@@ -1157,7 +974,7 @@ export async function debug(layout: { pawsRoot: string }, db: Db): Promise<strin
     );
     const items = (await listWorkItems(db))
       .sort((a, b) => a.position - b.position)
-      .map((item) => ({ linear_identifier: item.key, state: item.state }));
+      .map((item) => ({ key: item.key, state: item.state }));
     return JSON.stringify({ paws: layout.pawsRoot, items, jobs });
   } catch {
     return "db closed";

@@ -1,4 +1,3 @@
-import { followUpMember } from "../follow-up-member";
 import { listWorkItemsSteps, listItemBlockerNodesSteps, workStartSteps } from "../../src/db";
 import type { Proof } from "./harness";
 
@@ -24,13 +23,12 @@ export default {
   covers: [
     "src/core/sub-issue-format.ts",
     "src/loop/issue-split.ts",
-    "src/loop/dispatch.ts",
     "src/loop/question-effects.ts",
-    "packages/plugin-linear/src/linear/agent-issues.ts",
+    "src/follow-ups/**",
     "src/db/issue-splits.ts",
   ],
   summary:
-    "The agent corrects a split with missing hard cases in the same turn. After approval in Linear, Paws starts both children in the parent group and stops work on the parent.",
+    "The agent corrects a split with missing hard cases in the same turn. After approval, Paws starts both children in the parent group and stops work on the parent.",
   agent: (input) =>
     input.purpose === "implement"
       ? [
@@ -39,12 +37,12 @@ export default {
         ]
       : [],
   async run(proof) {
-    await proof.delegate();
+    const parent = await proof.start();
     await proof.waitFor(
-      "the split is asked in Linear",
+      "the split is asked",
       async () =>
         (await proof.itemState()) === "awaiting_input" &&
-        proof.linear.questions.some((question) => question.body.includes("proposes splitting")),
+        (await proof.questions()).some((question) => question.body.includes("proposes splitting")),
     );
     const results = proof.toolResults(proof.launches[0]!);
     proof.expect(
@@ -54,10 +52,9 @@ export default {
         results[1]?.ok === true,
       results,
     );
-    await followUpMember(proof.store, "acme-user", proof.origin, "widgets");
-    await proof.answerInLinear("Split into 2 sub-issues");
+    await proof.answer("Split into 2 sub-issues");
     const parts = async () =>
-      (await proof.store.run(listWorkItemsSteps)).filter((row) => !row.linearIssueId);
+      (await proof.store.run(listWorkItemsSteps)).filter((row) => row.id !== parent.id);
     await proof.waitFor(
       "both parts start in Paws",
       async () => (await parts()).length === 2,
@@ -87,12 +84,11 @@ export default {
       children.map((c) => proof.store.run((q) => workStartSteps(q, c.id))),
     );
     proof.expect(
-      "Paws starts the chain without filing or delegating issues",
+      "Paws starts the chain without filing issues",
       started.every((start) => !!start?.startedAt) &&
         blockers.some((b) => b.ref === one.id) &&
-        !("createSubIssues" in proof.linear) &&
-        !proof.linear.issueSessions.length,
-      { blockers },
+        children.every((child) => child.issue === null),
+      { blockers, issues: children.map((child) => child.issue) },
     );
     const state = await proof.itemState();
     proof.expect("the parent stops its own work", state === "completed", { state });

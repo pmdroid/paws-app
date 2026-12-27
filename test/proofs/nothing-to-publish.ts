@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ACME, type Proof } from "./harness";
+import { type Proof } from "./harness";
 
 export default {
   covers: [
@@ -25,14 +25,14 @@ export default {
         ]
       : [],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const asked = await proof.waitFor(
       "Paws asks about the empty branch",
       async () => (await proof.itemState()) === "awaiting_input",
       120_000,
     );
     const branch = await proof.itemBranch();
-    const question = proof.linear.questions.at(-1);
+    const question = (await proof.questions()).at(-1);
     proof.expect(
       "the question names the branch and offers both choices",
       asked &&
@@ -46,12 +46,12 @@ export default {
     const posts = () =>
       proof.github.calls.filter((call) => call.method === "POST" && call.path.endsWith("/pulls"));
     proof.expect("the pull request was tried once", posts().length === 1, posts());
-    await proof.answerInLinear("Complete without a pull request");
+    await proof.answer("Complete without a pull request");
     const done = await proof.waitFor(
       "the item completes",
       async () => (await proof.itemState()) === "completed",
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     const transitions = await proof.transitions();
     proof.expect(
       "the item completed and was never merged",
@@ -61,13 +61,15 @@ export default {
         proof.github.opened.length === 0,
       transitions,
     );
-    const final = proof.linear.progress.at(-1);
+    const final = (await proof.posts()).at(-1);
     proof.expect(
-      "Linear got a final response and the issue moved to completed",
+      "the session got a final response and the issue is marked done",
       final?.kind === "response" &&
         final.body.startsWith("Completed without a pull request") &&
-        proof.linear.issueStateTypes.get(ACME.issueId) === "completed",
-      { final, issue: proof.linear.issueStateTypes.get(ACME.issueId) },
+        proof.issueUpdates.some(
+          ({ update }) => update.kind === "status" && update.status === "done",
+        ),
+      { final, issue: proof.issueUpdates },
     );
   },
 } satisfies Proof;

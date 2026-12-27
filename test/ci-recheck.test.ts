@@ -1,3 +1,11 @@
+import {
+  askedQuestions,
+  attachTestWork,
+  postedTexts,
+  type TestIssue,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+} from "./start-work";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -17,9 +25,7 @@ import {
   getWorkItem,
   listJobs,
   listWorkItems,
-  putWorkspaceUser,
   runnerSlotFree,
-  syncWorkspaceMember,
   type Db,
 } from "../src/db";
 import { defaultGitExec, type GitHubResponse } from "../src/git";
@@ -32,9 +38,7 @@ import {
   type FakeCiRun,
 } from "../packages/plugin-github/src/github";
 import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { itemPathId } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { testFromCandidateCi } from "../src/loop/ci-recheck";
 import {
   CLOSEOUT_POLICY,
@@ -88,15 +92,14 @@ const shard = (index: number, conclusion: string | null, run: number): FakeCheck
 test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to a rebase and takes green CI's results", async () => {
   const layout = await repoLayout("paws-ci-recheck-");
   await commitPolicy(layout.bare);
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "recheck",
+      id: "recheck",
       identifier: "ENG-8",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -150,8 +153,9 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
   let turns = 0;
   let reviews = 0;
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -209,7 +213,7 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent());
+    await orchestrator.startIssue();
     const deadline = Date.now() + 120_000;
     while (
       Date.now() < deadline &&
@@ -225,7 +229,7 @@ test("a merge-queue re-check waits for CI, sends red CI to a fix, a conflict to 
       heads,
       ran,
       jobs: (await listJobs(db)).map((job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`),
-      progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+      progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
     });
     expect(await stateOfPg(db, "ENG-8"), detail).toBe("merged");
     expect(heads.length, detail).toBe(3);
@@ -337,15 +341,14 @@ async function pushedCandidate(mode: Selection): Promise<void> {
   );
   const policy = files ? BROAD.replace('["ok.txt"]', '["scripts/**"]') : BROAD;
   await commitPolicy(layout.bare, policy, { "a.ts": "export {};\n", ...tests });
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "recheck",
+      id: "recheck",
       identifier: "ENG-8",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, clock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, clock);
@@ -373,9 +376,10 @@ async function pushedCandidate(mode: Selection): Promise<void> {
   const results: string[] = [];
   const ciRuns = createFakeCiRuns(runs);
   let resets = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     clock,
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -471,7 +475,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent());
+    await orchestrator.startIssue();
     await waitFor(
       async () => {
         if ((await tickWithRestartsPg(jobs, orchestrator, db)) === null) await outbox.tick();
@@ -482,7 +486,7 @@ async function pushedCandidate(mode: Selection): Promise<void> {
           if (held) {
             expect(held.runAt - clock.now()).toBe(300_000);
             expect(await stateOfPg(db, "ENG-8")).toBe("verifying");
-            expect(tracker.questions).toHaveLength(0);
+            expect(await askedQuestions(db)).toHaveLength(0);
             clock.advance(300_000);
           }
         }
@@ -563,32 +567,13 @@ async function pushedCandidate(mode: Selection): Promise<void> {
 }
 
 async function occupySlot(db: Db, runId: string): Promise<void> {
-  const ownerUserId = await putWorkspaceUser(db, {
-    id: "slot-owner",
-    linearUserId: "slot-owner-linear",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  await seed(db, (q) =>
-    q.orm
-      .insert(q.t.workspace)
-      .values({ id: "ws-slot", linearOrganizationId: "org-slot", name: "Slot", createdAt: 0 }),
-  );
-  await syncWorkspaceMember(db, {
-    workspaceId: "ws-slot",
-    userId: ownerUserId,
-    role: "admin",
-    active: true,
-    teamIds: [],
-    now: 0,
-  });
   await seed(
     db,
     (q) =>
       q.orm.insert(q.t.runner).values({
         id: "box",
-        workspaceId: "ws-slot",
-        ownerUserId,
+        workspaceId: TEST_WORKSPACE,
+        ownerUserId: TEST_STARTER,
         name: "box",
         status: "active",
         createdAt: 0,
@@ -599,7 +584,7 @@ async function occupySlot(db: Db, runId: string): Promise<void> {
       q.orm.insert(q.t.runnerWork).values({
         runId,
         runnerId: "box",
-        workspaceId: "ws-slot",
+        workspaceId: TEST_WORKSPACE,
         generation: 1,
         runnerFence: 0,
         commandId: "cmd-checks",
@@ -639,23 +624,6 @@ async function ciTip(bare: string): Promise<string> {
 
 async function git(dir: string, args: string[]): Promise<string> {
   return (await exec("git", ["-C", dir, ...args])).stdout;
-}
-
-function linearEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:recheck",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "recheck",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }
 
 test.each([true, false])(

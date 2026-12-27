@@ -88,7 +88,6 @@ test("a run the orchestrator starts records the instance that started it", async
   });
   try {
     await orchestrator.startIssue();
-    await db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" })));
     await jobs.tick();
     expect(dispatched).toBe(1);
     const runs = await listRuns(db);
@@ -100,20 +99,3 @@ test("a run the orchestrator starts records the instance that started it", async
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
-
-function created(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
-}

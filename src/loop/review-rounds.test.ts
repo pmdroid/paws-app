@@ -1,22 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
   getLinkAsk,
   getWorkItem,
-  insertQueuedItem,
   listJobs,
   listOutbox,
   type CloseoutProgressRecord,
   type CloseoutStepRecord,
   type LinkAskRounds,
 } from "../db";
-import { getQuestion } from "../questions";
-import { saveSchedulingContextSteps } from "../scheduler";
+import { getQuestion, pawsAnswererId } from "../questions";
 import { recoveryOptions } from "./closeout-recovery";
-import { decideLinkAsk, guideLinkAsk } from "./link-ask";
+import { decideLinkAsk } from "./link-ask";
 import {
   askReviewRounds,
   newP1sInLatestRound,
@@ -24,8 +21,9 @@ import {
   reviewRoundLimit,
   splitRecommendation,
 } from "./review-rounds";
-import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { addTestMember, insertSavedWork } from "../../test/saved-work-item";
+import { postedTexts, TEST_STARTER, TEST_WORKSPACE } from "../../test/start-work";
 
 const NOW = 1_700_000_000_000;
 const HEAD = "4b317d5aa1b2c3d4e5f6";
@@ -56,31 +54,10 @@ afterEach(async () => {
 async function asked(findings?: string) {
   const { db, close } = await tempStore();
   open.push(close);
-  const item = await insertQueuedItem(db, { id: "PAS-759", sessionKey: "ses_1", title: "Rounds" });
+  const item = await insertSavedWork(db, { id: "PAS-759", title: "Rounds", now: NOW - 20 });
+  await addTestMember(db, "colleague", NOW);
   await beginImplementRun(db, item.id, NOW - 10);
   await applyWorkItemEvent(db, item.id, "turn_ended");
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ delegatedBy: "delegator" })
-        .where(eq(q.t.workItem.id, item.id)),
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: NOW }),
-    (q) =>
-      q.orm.insert(q.t.workspaceUser).values({
-        id: "user-lead",
-        linearUserId: "lead",
-        name: "Lea",
-        email: "lea@example.com",
-      }),
-  );
-  await db.run((q) =>
-    saveSchedulingContextSteps(q, { itemId: item.id, projectId: "project", projectLeadId: "lead" }),
-  );
   const question = (await askReviewRounds(db, {
     item: (await getWorkItem(db, item.id))!,
     help: {
@@ -101,7 +78,8 @@ async function asked(findings?: string) {
   return { db, itemId: item.id, question };
 }
 
-const actor = { workspaceId: "ws", userId: "user-lead", name: "Lea" };
+const actor = { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" };
+const starter = pawsAnswererId(TEST_STARTER);
 
 async function handoff(db: Awaited<ReturnType<typeof asked>>["db"]): Promise<string> {
   const resume = (await listJobs(db)).find((job) => job.queue === JOB_KIND.resume)!;
@@ -114,36 +92,22 @@ test("the limit comes from the exhausted review check", () => {
   expect(reviewRoundLimit(undefined)).toBeNull();
 });
 
-test("one elicitation with options names the recurring bug class and links to the item", async () => {
+test("one question with options names the recurring bug class and links to the item", async () => {
   const { db, itemId, question } = await asked();
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
   expect(await getLinkAsk(db, question.id)).toMatchObject({
     kind: "rounds",
     rounds: ROUNDS,
   });
-  const elicitations = (await listOutbox(db)).filter((row) => row.op === "elicitation");
-  expect(elicitations).toHaveLength(1);
-  const payload = elicitations[0]!.payload as { body: string; options: unknown[] };
-  expect(payload.options).toEqual(["Allow more rounds", "Rethink the approach", "Stop"]);
-  expect(payload.body).toBe(
+  expect(question.sessionId).toBe((await getWorkItem(db, itemId))!.sessionId);
+  expect(question.options).toEqual(["Allow more rounds", "Rethink the approach", "Stop"]);
+  expect(question.body).toBe(
     [
       '**Review rounds ran out on 4b317d5.**\nThe independent review failed 4 rounds and 2 findings are still open. The class of bug that keeps coming back is "unchecked null" (1 of 2 open findings). Rethink the approach, keep going, or stop.',
       "Decide in Paws: https://paws.example/dashboard/issues/PAS-759#review-rounds",
       "Choose an option above, or reply to send the agent guidance.",
     ].join("\n\n"),
   );
-  const links = (await listOutbox(db)).filter((row) => row.op === "linear.session.links");
-  expect(links.map((row) => row.payload)).toEqual([
-    {
-      sessionId: "ses_1",
-      addedExternalUrls: [
-        {
-          label: "Answer question",
-          url: "https://paws.example/dashboard/issues/PAS-759#review-rounds",
-        },
-      ],
-    },
-  ]);
   expect((await recoveryOptions(db, itemId)).retryBaseline).toEqual([]);
 });
 
@@ -151,11 +115,7 @@ test("the question lists the open findings' text without changing the dashboard 
   const findings =
     "- review independent-review P1 at src/auth/session.ts:42: unchecked null: the session is read before the check. (session.ts:42)";
   const { db, question } = await asked(findings);
-  const body = (
-    (await listOutbox(db)).find((row) => row.op === "elicitation")!.payload as {
-      body: string;
-    }
-  ).body;
+  const { body } = question;
   expect(body).toContain(findings);
   expect(body.indexOf(findings)).toBeLessThan(body.indexOf("Decide in Paws:"));
   expect((await getLinkAsk(db, question.id))?.detail).not.toContain(findings);
@@ -168,14 +128,14 @@ test("Rethink the approach restarts the item with the findings, the note and a n
       questionId: question.id,
       decision: "rethink",
       note: "Validate the session once at the boundary.",
-      answeredBy: "lead",
+      answeredBy: starter,
       actor,
       now: NOW + 100,
     }),
   ).toBe("answered");
   expect(await getLinkAsk(db, question.id)).toMatchObject({
     decision: "rethink",
-    decidedBy: "lead",
+    decidedBy: starter,
     closedReason: "decided",
   });
   expect((await getWorkItem(db, itemId))?.state).toBe("queued");
@@ -192,6 +152,19 @@ test("Rethink the approach restarts the item with the findings, the note and a n
       ),
     ),
   ).toEqual([{ action: "decision.rounds.rethink" }]);
+  expect((await getQuestion(db, question.id))?.answer).toBe(
+    "rethink: Validate the session once at the boundary.",
+  );
+  expect(
+    await decideLinkAsk(db, {
+      questionId: question.id,
+      decision: "stop",
+      note: null,
+      answeredBy: starter,
+      actor,
+      now: NOW + 200,
+    }),
+  ).toBe("rejected");
 });
 
 test("Rethink the approach needs no note", async () => {
@@ -201,7 +174,7 @@ test("Rethink the approach needs no note", async () => {
       questionId: question.id,
       decision: "rethink",
       note: null,
-      answeredBy: "delegator",
+      answeredBy: starter,
       actor,
       now: NOW + 100,
     }),
@@ -217,7 +190,7 @@ test("Keep going restarts the item with four more rounds", async () => {
       questionId: question.id,
       decision: "continue",
       note: null,
-      answeredBy: "lead",
+      answeredBy: starter,
       actor,
       now: NOW + 100,
     }),
@@ -227,11 +200,8 @@ test("Keep going restarts the item with four more rounds", async () => {
     "A person allowed 4 more review rounds: fix the open findings.",
   );
   expect((await recoveryOptions(db, itemId)).retryBaseline).toEqual(BASELINE);
-  const notes = (await listOutbox(db)).filter((row) =>
-    row.idempotencyKey.startsWith("link-ask-decided:"),
-  );
-  expect(notes.map((row) => (row.payload as { body: string }).body)).toEqual([
-    "Lea allowed 4 more review rounds in Paws.",
+  expect((await postedTexts(db)).map(({ body }) => body)).toEqual([
+    "Ada allowed 4 more review rounds in Paws.",
   ]);
 });
 
@@ -242,7 +212,7 @@ test("Stop ends the item as asked and sends nothing back to the agent", async ()
       questionId: question.id,
       decision: "stop",
       note: null,
-      answeredBy: "lead",
+      answeredBy: starter,
       actor,
       now: NOW + 100,
     }),
@@ -253,7 +223,7 @@ test("Stop ends the item as asked and sends nothing back to the agent", async ()
     row.idempotencyKey.includes(":closeout:review_rounds"),
   )!;
   expect((failure.payload as { body: string }).body).toContain(
-    "Stopped after 4 failed review rounds, as Lea asked in Paws.",
+    "Stopped after 4 failed review rounds, as Ada asked in Paws.",
   );
 });
 
@@ -265,7 +235,7 @@ test("a decision of another kind does not fit a rounds ask", async () => {
         questionId: question.id,
         decision,
         note: "note",
-        answeredBy: "lead",
+        answeredBy: starter,
         actor,
         now: NOW + 100,
       }),
@@ -273,65 +243,19 @@ test("a decision of another kind does not fit a rounds ask", async () => {
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
 });
 
-test("someone who did not delegate and does not lead the project cannot stop the item", async () => {
+test("a member who neither started the work nor is an admin cannot stop the item", async () => {
   const { db, itemId, question } = await asked();
   expect(
     await decideLinkAsk(db, {
       questionId: question.id,
       decision: "stop",
       note: null,
-      answeredBy: "someone-else",
-      actor,
+      answeredBy: pawsAnswererId("colleague"),
+      actor: { ...actor, userId: "colleague", name: "colleague" },
       now: NOW + 100,
     }),
   ).toBe("forbidden");
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
-});
-
-test("a reply in Linear is Rethink the approach with the reply as the note", async () => {
-  const { db, itemId, question } = await asked();
-  expect(
-    await guideLinkAsk(db, {
-      questionId: question.id,
-      eventKey: "activity:reply",
-      body: "Stop patching; move the check into the middleware.",
-      answeredBy: "delegator",
-      now: NOW + 100,
-    }),
-  ).toBe(true);
-  expect(await getLinkAsk(db, question.id)).toMatchObject({
-    decision: "rethink",
-    note: "Stop patching; move the check into the middleware.",
-    decidedBy: "delegator",
-    closedReason: "decided",
-  });
-  expect((await getQuestion(db, question.id))?.answer).toBe(
-    "rethink: Stop patching; move the check into the middleware.",
-  );
-  expect((await getWorkItem(db, itemId))?.state).toBe("queued");
-  const body = await handoff(db);
-  expect(body).toContain("A person asked you to rethink the approach");
-  expect(body).toContain(
-    "Note from the person: Stop patching; move the check into the middleware.",
-  );
-  expect(body).toContain(ROUNDS.handoff);
-  expect((await recoveryOptions(db, itemId)).retryBaseline).toEqual(BASELINE);
-  const notes = (await listOutbox(db)).filter((row) =>
-    row.idempotencyKey.startsWith("link-ask-guidance:"),
-  );
-  expect(notes.map((row) => (row.payload as { body: string }).body)).toEqual([
-    "Sent your reply to the agent: it rethinks the approach with the open findings and a new round budget.",
-  ]);
-  expect(
-    await decideLinkAsk(db, {
-      questionId: question.id,
-      decision: "stop",
-      note: null,
-      answeredBy: "lead",
-      actor,
-      now: NOW + 200,
-    }),
-  ).toBe("rejected");
 });
 
 function round(head: string, at: number, spec: string, extra: Partial<CloseoutStepRecord> = {}) {

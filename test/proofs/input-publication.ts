@@ -9,7 +9,7 @@ const refusal = ".paws-linear-inputs/ is Paws' attachment folder and can't be co
 export default {
   covers: ["src/loop/orchestrator.ts", "src/acp/input-exclude.ts"],
   summary:
-    "Paws refuses a new Linear attachment and publishes a follow-up that removes a tracked attachment.",
+    "Paws refuses a new issue attachment and publishes a follow-up that removes a tracked attachment.",
   files: { [legacy]: "tracked on main" },
   agent: ({ purpose, prompt, worktree: cwd }) => {
     const git = (...args: string[]): FakeStep => ({ type: "terminal", command: "git", args, cwd });
@@ -26,7 +26,7 @@ export default {
       : [];
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const returned = await proof.waitFor("the attachment refusal reaches the agent", () =>
       proof.launches.some(({ prompt }) => prompt.includes(refusal)),
     );

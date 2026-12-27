@@ -71,15 +71,7 @@ const invalidReviews: Array<{
 for (const review of invalidReviews) {
   test(`ACP review ${review.name} blocks publication and merge`, async () => {
     const layout = await repoLayout("paws-e2e-");
-    const issues: TestIssue[] = [
-      {
-        id: "parent",
-        identifier: "ENG-1",
-        title: "Add export",
-        description: null,
-        subIssues: [{ id: "iss-2", identifier: "ENG-2", title: "Export rows" }],
-      },
-    ];
+    const issues: TestIssue[] = [{ id: "issue", identifier: "ENG-2", title: "Export rows" }];
     const github = createFakeGitHub();
     const { db, close } = await tempStore();
     const jobs = new JobLoop(db, systemClock);
@@ -88,13 +80,13 @@ for (const review of invalidReviews) {
     let launches = 0;
     const orchestrator = attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
       pawsRoot: layout.pawsRoot,
       closeoutGate: (options) => createCloseoutGate({ ...options, reviewRetryDelaysMs: [0, 0, 0] }),
       home: layout.home,
-      issues,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       githubForRepository: forGitHub(() => ({
         appId: "1",
@@ -158,7 +150,7 @@ async function debug(layout: { pawsRoot: string }, db: Db): Promise<string> {
     );
     const items = (await listWorkItems(db))
       .sort((a, b) => a.position - b.position)
-      .map((item) => ({ linear_identifier: item.key, state: item.state }));
+      .map((item) => ({ key: item.key, state: item.state }));
     return JSON.stringify({ paws: layout.pawsRoot, items, jobs });
   } catch {
     return "db closed";

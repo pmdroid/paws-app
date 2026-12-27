@@ -279,7 +279,7 @@ async function handOver(options: {
       questions: (await askedQuestions(db)).map((question) => question.body),
       detail: JSON.stringify({
         items: (await listWorkItems(db)).map((row) => ({
-          linear_identifier: row.key,
+          key: row.key,
           state: row.state,
         })),
         progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),

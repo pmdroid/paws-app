@@ -1,4 +1,4 @@
-import { postedTexts, attachTestWork, type TestIssue } from "./start-work";
+import { askedQuestions, attachTestWork, postedTexts, type TestIssue } from "./start-work";
 import type { GitHubResponse } from "../src/git";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -58,7 +58,7 @@ test("a pull-request step that keeps failing differently names the branch when i
   expect(result.pullRequests, result.detail).toBe(0);
   expect(result.errors, result.detail).toEqual([
     expect.stringMatching(
-      /^Stopped after 3 attempts\. .*\. The accepted work is on branch `paws\/eng-8-[a-z0-9]+`\.$/,
+      /^Stopped after 3 attempts\. .*\. The accepted work is on branch `paws\/ENG-8`\.$/,
     ),
   ]);
 }, 120_000);
@@ -184,8 +184,6 @@ async function runAccepted(options: {
       }
     }
     while ((await outbox.tick()).length > 0) await outbox.idle();
-    const progress = async (kind: string) =>
-      (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body);
     const item = (await listWorkItems(db)).find((entry) => entry.key === "ENG-8");
     const merges = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.merge);
     return {
@@ -195,8 +193,8 @@ async function runAccepted(options: {
       pullRequests: pullRequestPosts - Math.min(pullRequestPosts, options.failedPullRequests),
       mergeAttempts: merges.reduce((total, job) => total + job.attempts, 0),
       capChecked,
-      errors: await progress("error"),
-      questions: await progress("elicitation"),
+      errors: (await postedTexts(db, "error")).map((update) => update.body),
+      questions: (await askedQuestions(db)).map((question) => question.body),
       detail: JSON.stringify({
         state: item ? (await getWorkItem(db, item.id))?.state : null,
         jobs: (await listJobs(db)).map(

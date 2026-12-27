@@ -2,18 +2,10 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import {
-  getTaskMode,
-  getTaskModeGenerationSteps,
   saveTaskMode,
-  selectTaskModeForTurnSteps,
-  ensureLinearSession,
-  advanceLinearSessionGeneration,
   insertQueuedItem,
-  applyWorkItemEvent,
   beginImplementRun,
   completeArtifactTaskSteps,
-  saveArtifact,
-  markArtifact,
   getWorkItem,
   listOutbox,
   openPawsStore,
@@ -22,49 +14,6 @@ import { addWorkItemFile } from "../src/work-files";
 import { tempHome } from "./helpers";
 import { copyMigratedPglite, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
-
-test("only a newer accepted turn can change a non-code task outcome and code stays selected", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await ensureLinearSession(db, { sessionId: "session" });
-    const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
-    await applyWorkItemEvent(db, item.id, "dispatched");
-    await expect(
-      db.transaction((q) => selectTaskModeForTurnSteps(q, item.id, "answer", 1)),
-    ).rejects.toThrow("changed");
-    const first = await advanceLinearSessionGeneration(db, "session");
-    await expect(
-      db.transaction((q) => selectTaskModeForTurnSteps(q, item.id, "answer", first)),
-    ).rejects.toThrow("not been selected");
-    await saveTaskMode(db, item.id, "answer", first);
-    await expect(
-      db.transaction((q) => selectTaskModeForTurnSteps(q, item.id, "artifact", first)),
-    ).rejects.toThrow("newer accepted");
-    const second = await advanceLinearSessionGeneration(db, "session");
-    expect(
-      await db.transaction((q) => selectTaskModeForTurnSteps(q, item.id, "artifact", second)),
-    ).toBe("artifact");
-    expect(await db.run((q) => getTaskModeGenerationSteps(q, item.id))).toBe(second);
-    await expect(
-      db.transaction((q) => selectTaskModeForTurnSteps(q, item.id, "answer", first)),
-    ).rejects.toThrow("changed");
-    const third = await advanceLinearSessionGeneration(db, "session");
-    expect(await db.transaction((q) => selectTaskModeForTurnSteps(q, item.id, "code", third))).toBe(
-      "code",
-    );
-    const fourth = await advanceLinearSessionGeneration(db, "session");
-    expect(
-      await db.transaction((q) => selectTaskModeForTurnSteps(q, item.id, "answer", fourth)),
-    ).toBe("code");
-    expect(await getTaskMode(db, item.id)).toBe("code");
-    await applyWorkItemEvent(db, item.id, "cancel");
-    await expect(
-      db.transaction((q) => selectTaskModeForTurnSteps(q, item.id, "answer", fourth)),
-    ).rejects.toThrow("changed");
-  } finally {
-    await close();
-  }
-});
 
 test("artifact completion requires uploaded deliverables and survives database reopen", async () => {
   const pgliteDir = join(tempHome(), "pglite");
@@ -77,9 +26,8 @@ test("artifact completion requires uploaded deliverables and survives database r
   await expect(
     db.transaction((q) => completeArtifactTaskSteps(q, item.id, "Done")),
   ).rejects.toThrow("uploaded deliverable");
-  await saveArtifact(
-    db,
-    {
+  await seed(db, (q) =>
+    q.orm.insert(q.t.linearArtifact).values({
       id: "artifact",
       itemId: item.id,
       runId: run.id,
@@ -90,17 +38,21 @@ test("artifact completion requires uploaded deliverables and survives database r
       sha256: "digest",
       state: "pending",
       assetUrl: null,
-    },
-    2,
+      createdAt: 2,
+    }),
   );
   await expect(
     db.transaction((q) => completeArtifactTaskSteps(q, item.id, "Done")),
   ).rejects.toThrow("uploaded deliverable");
-  await markArtifact(db, "artifact", null);
+  await seed(db, (q) => q.orm.update(q.t.linearArtifact).set({ state: "failed" }));
   await expect(
     db.transaction((q) => completeArtifactTaskSteps(q, item.id, "Done")),
   ).rejects.toThrow("uploaded deliverable");
-  await markArtifact(db, "artifact", "https://uploads.linear.app/report.txt");
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.linearArtifact)
+      .set({ state: "uploaded", assetUrl: "https://uploads.linear.app/report.txt" }),
+  );
   await db.transaction((q) =>
     completeArtifactTaskSteps(q, item.id, "Here is the complete report.", 3),
   );
@@ -127,7 +79,7 @@ test("artifact completion requires uploaded deliverables and survives database r
   }
 });
 
-test("file work with no Linear issue completes only once the agent published a file", async () => {
+test("file work completes only once the agent published a file", async () => {
   const { db, close } = await tempStore();
   try {
     const item = await insertQueuedItem(db, { id: "PAWS-1" });

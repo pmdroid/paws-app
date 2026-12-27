@@ -9,7 +9,6 @@ import {
   listJobs,
 } from "../src/db";
 import { FakeClock, JOB_KIND } from "../src/core";
-import { saveSchedulingContextSteps } from "../src/scheduler";
 import { tempStore } from "./pglite";
 
 const repository = { owner: "owner", repo: "repo", remoteUrl: "https://example.invalid/repo.git" };
@@ -21,9 +20,6 @@ test("reconciliation runs while every execution worker holds a handler open", as
   for (const [index, id] of ids.entries()) {
     await insertQueuedItem(db, { id, now: index });
     await bindWorkItemRepository(db, id, repository);
-    await db.run((q) =>
-      saveSchedulingContextSteps(q, { itemId: id, projectId: "project", paths: [`src/${id}.ts`] }),
-    );
   }
   expect(await workspaceDispatchPg(db, { now: clock.now() })).toEqual(ids);
   const loop = new JobLoop(db, clock, { concurrency: 4, pollMs: 1 });

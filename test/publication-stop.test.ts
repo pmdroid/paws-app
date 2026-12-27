@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "bun:test";
 import { probePublicationStop } from "./local/publication-stop";
 
-test("stopped PR cleanup survives restart and publication waits for authoritative refresh", async () => {
+test("stopped PR cleanup survives restart and a merge waits for work that blocks it", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-publication-stop-"));
   const names: string[] = [];
   try {
@@ -13,7 +13,7 @@ test("stopped PR cleanup survives restart and publication waits for authoritativ
       assert(passed, name);
       names.push(name);
     });
-    assert.equal(names.length, 18);
+    assert.equal(names.length, 14);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

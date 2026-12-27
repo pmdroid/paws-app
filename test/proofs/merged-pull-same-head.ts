@@ -14,13 +14,12 @@ export default {
   summary:
     "A person merges the Paws pull request on GitHub while the merge lane publishes again and before the closed-PR list shows it; Paws opens no second pull request and finishes the item as merged through the original one. A second item whose head a merged pull request already carries opens none and ends merged through it.",
   ciPending: true,
-  secondIssue: true,
   agent: (input) =>
     input.purpose === "implement"
       ? [{ type: "fs_write", path: join(input.worktree, "widgets.txt"), content: input.itemId }]
       : [],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the pull request is open and waits on CI",
       async () =>
@@ -47,7 +46,7 @@ export default {
     };
     proof.github.ci.pending = false;
     await proof.waitFor("ACME-7 ends merged", async () => (await proof.itemState()) === "merged");
-    await proof.delegate(ACME_B);
+    await proof.start(ACME_B);
     await proof.waitFor(
       "ACME-8 ends merged",
       async () => (await proof.itemState(ACME_B)) === "merged",

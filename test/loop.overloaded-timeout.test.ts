@@ -24,8 +24,7 @@ import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
-const issue = { linearIssueId: "issue", identifier: "ENG-9", title: "Ok", subIssues: [] };
-const created = { dedupeKey: "c", action: "created", sessionId: "ses_1", issueId: "issue" };
+const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
 const SLOW_POLICY = `specVersion: "0.1"
 items:
   - { id: slow, kind: command, gate: beforePR, exec: ["sleep", "5"], timeoutSeconds: 1 }
@@ -57,7 +56,6 @@ for (const load1 of [32.5, 3])
     const { db, close } = await tempStore();
     const execute = (query: SQL) => db.run((q) => q.exec(q.orm.execute(query)));
     await withoutForeignKeys(db);
-    const issues: TestIssue[] = [{ ...issue, description: null }];
     const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
     const repository = { owner: "pmdroid", repo: "paws-demo" };
     const runner = h.cloneRunnerPg(
@@ -88,7 +86,14 @@ for (const load1 of [32.5, 3])
       db,
     );
     const orchestrator = attachTestWork({
-      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, issues, retryBaseMs: 10 },
+      ...{
+        store: db,
+        admission: workspaceAdmission(db),
+        jobs,
+        outbox,
+        issues: [issue],
+        retryBaseMs: 10,
+      },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1 },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
@@ -131,7 +136,8 @@ for (const load1 of [32.5, 3])
         "Retry in a new VM",
         "Stop",
       ]);
-      const reply = { sessionId: "ses_1", deliveryId: "r", body: "Retry in a new VM" };
+      const { sessionId } = (await askedQuestions(db))[0]!;
+      const reply = { sessionId, deliveryId: "r", body: "Retry in a new VM" };
       await db.transaction((q) =>
         answerSteps(
           q,

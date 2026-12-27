@@ -23,13 +23,13 @@ export default {
     },
   ],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const settled = await proof.waitFor(
       "the turn ends and the item settles",
       async () =>
         !["queued", "running", "verifying", "recovering"].includes((await proof.itemState()) ?? ""),
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     proof.expect("the item settles after the turn", settled, await proof.itemState());
     proof.expect(
       "the item is not failed",

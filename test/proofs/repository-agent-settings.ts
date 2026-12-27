@@ -3,7 +3,6 @@ import { type AgentProfile } from "../../src/config";
 import { AgentServiceError } from "../../src/core";
 import {
   getRunProfileSteps,
-  listWorkItems,
   latestModelCatalogSteps,
   saveAgentModelCatalog,
   syncSteps,
@@ -27,8 +26,6 @@ export default {
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary:
     "Repository profiles override the workspace and environment defaults. Omitted roles inherit.",
-  secondIssue: true,
-  delegatePayload: { organizationId: "org" },
   ownerHasRunner: () => syncSteps(() => true),
   readRepositoryConfig: async () => file,
   modelCatalogs: () => syncSteps(() => []),
@@ -80,22 +77,15 @@ agents:
   reviewer_fallback: { agent: claude, model: haiku }
   helper: { agent: opencode, model: fast }
 `);
-    for (const issue of [ACME, ACME_B])
-      proof.linear.repositoryHints.set(issue.issueId, {
-        mentions: [],
-        issueLabels: [],
-        parentLabels: [],
-        projectLabels: [],
-      });
-    await proof.delegate();
-    const snapshot = async (issueId: string) => {
-      const item = (await listWorkItems(proof.store)).find((row) => row.linearIssueId === issueId);
+    await proof.start();
+    const snapshot = async (issue: typeof ACME) => {
+      const item = await proof.item(issue);
       return item?.currentRunId
         ? await proof.store.run((q) => getRunProfileSteps(q, item.currentRunId!))
         : null;
     };
-    await proof.waitFor("first issue starts", async () => !!(await snapshot(ACME.issueId)));
-    const first = (await snapshot(ACME.issueId)) as {
+    await proof.waitFor("first issue starts", async () => !!(await snapshot(ACME)));
+    const first = (await snapshot(ACME)) as {
       profiles: unknown;
       sources: Record<string, string>;
       profileThoughts?: string[];
@@ -115,9 +105,9 @@ agents:
 agents:
   reviewer: { agent: codex, model: gpt-6.2-sol }
 `);
-    await proof.delegate(ACME_B);
-    await proof.waitFor("second issue starts", async () => !!(await snapshot(ACME_B.issueId)));
-    const second = await snapshot(ACME_B.issueId);
+    await proof.start(ACME_B);
+    await proof.waitFor("second issue starts", async () => !!(await snapshot(ACME_B)));
+    const second = await snapshot(ACME_B);
     proof.expect(
       "the YAML reviewer replaces the workspace reviewer and the other roles inherit",
       Bun.deepEquals((second as { profiles: { reviewer: unknown } }).profiles.reviewer, {

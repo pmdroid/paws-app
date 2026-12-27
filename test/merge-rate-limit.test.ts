@@ -1,4 +1,4 @@
-import { postedTexts, attachTestWork, type TestIssue } from "./start-work";
+import { askedQuestions, attachTestWork, postedTexts, type TestIssue } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, listJobs, type Db } from "../src/db";
+import { JobLoop, OutboxDispatcher, listJobs, type Db, type SessionActivityKind } from "../src/db";
 import { createFakeGitHub, createFetchGitHubClient } from "../packages/plugin-github/src/github";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -29,7 +29,7 @@ test.each([
 ] as const)(
   "%s GitHub rate-limits waits for the reset without spending attempts, then merges",
   async (_, target, times) => {
-    const run = await delegate(SPENT, times, target);
+    const run = await runWork(SPENT, times, target);
     try {
       const clock = new Date(RESET_AT).toISOString().slice(11, 16);
       let checked = 0;
@@ -56,8 +56,8 @@ test.each([
         },
       );
       expect(run.injected).toBe(times);
-      expect(run.progress("error"), await run.detail()).toEqual([]);
-      expect(run.progress("elicitation"), await run.detail()).toEqual([]);
+      expect(await run.progress("error"), await run.detail()).toEqual([]);
+      expect(await askedQuestions(run.db), await run.detail()).toEqual([]);
     } finally {
       await run.cleanup();
     }
@@ -66,11 +66,11 @@ test.each([
 );
 
 test("ten merge failures that are not a spent rate limit still fail the item", async () => {
-  const run = await delegate({ ...SPENT, "x-ratelimit-remaining": "40" }, Infinity);
+  const run = await runWork({ ...SPENT, "x-ratelimit-remaining": "40" }, Infinity);
   try {
     await run.until(async () => (await stateOfPg(run.db, "ENG-11")) === "failed");
     expect(run.injected).toBe(10);
-    const errors = run.progress("error");
+    const errors = await run.progress("error");
     expect(errors.length, await run.detail()).toBe(1);
     expect(errors[0]).toStartWith(
       "Stopped after 10 attempts. GitHub HTTP 403: API rate limit exceeded for installation ID 2.",
@@ -80,11 +80,7 @@ test("ten merge failures that are not a spent rate limit still fail the item", a
   }
 }, 150_000);
 
-async function delegate(
-  headers: Record<string, string>,
-  times: number,
-  target = "/git/ref/heads/",
-) {
+async function runWork(headers: Record<string, string>, times: number, target = "/git/ref/heads/") {
   const layout = await repoLayout("paws-merge-rate-limit-");
   const issues: TestIssue[] = [
     {
@@ -168,8 +164,8 @@ async function delegate(
     get injected() {
       return injected;
     },
-    progress: async (kind: string) =>
-      (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body),
+    progress: async (kind: SessionActivityKind) =>
+      (await postedTexts(db, kind)).map((update) => update.body),
     detail,
     async until(done: () => Promise<boolean>, each?: () => Promise<void>) {
       await waitFor(

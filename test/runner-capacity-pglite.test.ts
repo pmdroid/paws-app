@@ -8,7 +8,6 @@ import {
   recordRunnerCapacitySteps,
   releasePrioritySlotSteps,
   runnerCancelPendingSteps,
-  runnerConversationLaneSteps,
   runnerFleetOccupancySteps,
   runnerHasCapacitySteps,
   runnerHelperAvailabilitySteps,
@@ -19,7 +18,6 @@ import {
   runTeardownOwnerSteps,
   savePrioritySlotsSteps,
   slotWaitRunnersSteps,
-  unfinishedConversationHelpersSteps,
   type Db,
   type Q,
 } from "../src/db";
@@ -457,36 +455,14 @@ describeSharedPglite((store) => {
     },
   );
 
-  test("the conversation lane needs a limit and a free seat", async () => {
+  test("a conversation helper needs a limit and a free seat", async () => {
     const db = store();
-    const lane = () => db.run((q) => runnerConversationLaneSteps(q, "box", NOW));
-    expect(await lane()).toBe("closed");
+    const lane = () => db.run((q) => runnerHelperAvailabilitySteps(q, "box", NOW, true, true));
+    const answer = (available: boolean) => ({ available, preempts: false, held: false });
+    expect(await lane()).toEqual(answer(false));
     await seedCapacity(db, "box", { conversation: 1 });
-    expect(await lane()).toBe("free");
-    expect(await db.run((q) => runnerHelperAvailabilitySteps(q, "box", NOW, true, true))).toEqual({
-      available: true,
-      preempts: false,
-      held: false,
-    });
+    expect(await lane()).toEqual(answer(true));
     await seedHelper(db, "talking", { purpose: "conversation" });
-    expect(await lane()).toBe("full");
-  });
-
-  test("unfinished conversation helpers read back as stored JSON text", async () => {
-    const db = store();
-    await seedHelper(db, "waiting", { purpose: "conversation" });
-    await seedHelper(db, "answered", { purpose: "conversation", result: { ok: true } });
-    await seedHelper(db, "ended", { purpose: "conversation", endedAt: 1 });
-    await seedHelper(db, "work");
-    const rows = await db.run((q) => unfinishedConversationHelpersSteps(q));
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    expect([...byId.keys()].sort()).toEqual(["answered", "waiting"]);
-    expect(byId.get("waiting")!.result).toBeNull();
-    expect(JSON.parse(byId.get("answered")!.result!)).toEqual({ ok: true });
-    expect(JSON.parse(byId.get("waiting")!.envelope)).toEqual(envelope(FINDING_GROUPS));
-    expect(byId.get("waiting")).toMatchObject({
-      sessionId: "session-waiting",
-      expiresAt: NOW + 60_000,
-    });
+    expect(await lane()).toEqual(answer(false));
   });
 });

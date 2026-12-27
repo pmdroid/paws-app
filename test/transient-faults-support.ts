@@ -1,12 +1,10 @@
 import type { GitHubResponse } from "../src/git";
-import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
+import { askedQuestions, attachTestWork, postedTexts, testIssue, testWorkItem } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 
 import { writeFileSync } from "node:fs";
 
 import path from "node:path";
-
-import { expect } from "bun:test";
 
 import { GitError } from "../src/acp";
 
@@ -24,13 +22,11 @@ import {
 import {
   JobLoop,
   OutboxDispatcher,
-  applyLinearCommand,
   getWorkItem,
   listJobs,
   listRuns,
   listWorkItemEventRows,
   listWorkItems,
-  syncSteps,
   type Db,
 } from "../src/db";
 
@@ -38,17 +34,10 @@ import { HostSupervisor } from "../src/host/supervisor";
 
 import { WakeDetector } from "../src/host/wake";
 
-import {
-  LinearRateLimitError,
-  createFakeLinearAccessReads,
-  createFakeLinearIssueLifecycle,
-  createFakeTracker,
-  parseAgentEvent,
-} from "../src/linear";
+import { expect } from "bun:test";
+import { LinearRateLimitError } from "../src/linear";
 
 import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/src/github";
-
-import { LinearTaskAccess } from "../src/loop";
 
 import { UsageLimitPause } from "../src/runner-backend";
 
@@ -146,7 +135,7 @@ export const errorRows: [string, Row][] = [
   [
     "an expired sign-in on every runner",
     {
-      fault: { error: () => new UserFacingError(signedOut), times: Infinity, atClassify: true },
+      fault: { error: () => new UserFacingError(signedOut), times: Infinity },
       ...{ state: "awaiting_input", asks: /no runner has a signed-in claude account/, faults: 1 },
     },
   ],
@@ -184,12 +173,11 @@ export async function runWithFault(fault: {
   times: number;
   authErrors?: number;
   signedIn?: boolean;
-  tracker?: boolean;
+  overview?: boolean;
   clock?: FakeClock;
   untilMs?: number;
   stopAtMs?: number;
   loseJobLease?: boolean;
-  atClassify?: boolean;
   pullRefusal?: string;
 }): Promise<{
   faults: number;
@@ -215,28 +203,6 @@ export async function runWithFault(fault: {
 }> {
   const layout = await repoLayout("paws-faults-");
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "issue",
-      identifier: "ENG-7",
-      title: "Write ok.txt",
-      description: null,
-      subIssues: [],
-    },
-  ]);
-  const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
-  const access = createFakeLinearAccessReads({
-    installation: scope,
-    sessions: [{ ...scope, sessionId: "ses_1", issueId: "issue", teamId: "team" }],
-    teams: ["team"],
-  });
-  const lifecycle = createFakeLinearIssueLifecycle({
-    id: "issue",
-    teamId: "team",
-    assigneeId: "pascal",
-    delegateId: null,
-    stateType: "unstarted",
-  });
   const clock = fault.clock ?? systemClock;
   const jobs = new JobLoop(db, clock);
   const host = new HostSupervisor(db, clock, new WakeDetector(clock));
@@ -250,16 +216,10 @@ export async function runWithFault(fault: {
   const pulls = { posts: 0 };
   const refusing =
     fault.pullRefusal === undefined ? null : refusingGitHub(layout.bare, fault.pullRefusal, pulls);
-  let orchestrator: ReturnType<typeof attachOrchestrator>;
-  const gate = new LinearTaskAccess(db, {
-    access: access.adapter,
-    lifecycle,
-    oauthClientId: scope.oauthClientId,
-    appUserId: scope.appUserId,
-    stopSession: () => syncSteps(() => {}),
-    interruptSession: (sessionId) => orchestrator.interruptLinearSession(sessionId),
-  });
-  orchestrator = attachOrchestrator({
+  let remaining = fault.times;
+  let faults = 0;
+  let leaseLost = false;
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
@@ -267,8 +227,14 @@ export async function runWithFault(fault: {
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    linearTaskModes: true,
-    linearAccess: gate,
+    issues: [testIssue("ENG-7", { title: "Write ok.txt" })],
+    sourceProjectOverview: async () => {
+      if (fault.loseJobLease) await expireJobLease(db, clock.now());
+      if (!fault.overview || remaining <= 0) return "";
+      remaining -= 1;
+      faults += 1;
+      throw fault.error();
+    },
     retryBaseMs: 10,
     ...(refusing ? { githubForRepository: forGitHub(() => refusing) } : {}),
     placementPollMs: 1_000,
@@ -283,30 +249,20 @@ export async function runWithFault(fault: {
         }
       : {}),
     launch(input) {
-      if (fault.atClassify && input.purpose === "classify" && remaining > 0) {
+      if (!fault.overview && input.purpose === "implement" && remaining > 0) {
         remaining -= 1;
         faults += 1;
+        if (fault.loseJobLease) leaseLost = true;
         throw fault.error();
       }
       sequence += 1;
       if (input.purpose === "implement") implementations += 1;
       const steps: FakeScript["steps"] =
-        input.purpose === "classify"
-          ? [
-              {
-                type: "update",
-                update: {
-                  sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: '{"mode":"code"}' },
-                },
-              },
-              { type: "end" },
-            ]
-          : input.purpose === "review"
-            ? emptyReview().steps
-            : input.purpose === "implement" && authErrors-- > 0
-              ? [{ type: "auth_error" }]
-              : [writeOk(input.worktree), { type: "end", stopReason: "end_turn" }];
+        input.purpose === "review"
+          ? emptyReview().steps
+          : input.purpose === "implement" && authErrors-- > 0
+            ? [{ type: "auth_error" }]
+            : [writeOk(input.worktree), { type: "end", stopReason: "end_turn" }];
       const script = path.join(layout.root, `fault-${sequence}.json`);
       writeFileSync(
         script,
@@ -318,66 +274,9 @@ export async function runWithFault(fault: {
       return { command: process.execPath, args: [fakeAgent, "", script], env: process.env };
     },
   });
-  const startCodeIssue = lifecycle.startCodeIssue;
-  let remaining = fault.times;
-  let faults = 0;
-  let leaseLost = false;
   const states: (string | null)[] = [];
-  const listSessionActivities = tracker.listSessionActivities!;
-  if (fault.tracker)
-    tracker.listSessionActivities = async (...args) => {
-      if (remaining > 0 && ["queued", "running"].includes((await stateOfPg(db, "ENG-7")) ?? "")) {
-        remaining -= 1;
-        throw fault.error();
-      }
-      return listSessionActivities ? listSessionActivities(...args) : [];
-    };
-  lifecycle.startCodeIssue = async (input, options) => {
-    if (
-      !fault.tracker &&
-      !fault.atClassify &&
-      remaining > 0 &&
-      (await stateOfPg(db, "ENG-7")) === "running"
-    ) {
-      remaining -= 1;
-      faults += 1;
-      if (fault.loseJobLease) {
-        await db.run((q) =>
-          q.exec(
-            q.orm
-              .update(q.t.job)
-              .set({ lockedUntil: clock.now() })
-              .where(
-                and(
-                  eq(q.t.job.status, "running"),
-                  inArray(q.t.job.queue, [JOB_KIND.start, JOB_KIND.resume]),
-                ),
-              ),
-          ),
-        );
-        leaseLost = true;
-      }
-      throw fault.error();
-    }
-    return startCodeIssue(input, options);
-  };
   try {
-    const event = parseAgentEvent(
-      JSON.stringify({
-        type: "AgentSessionEvent",
-        action: "created",
-        ...scope,
-        agentSession: {
-          id: "ses_1",
-          creatorId: "pascal",
-          issue: { id: "issue", team: { id: "team" } },
-        },
-      }),
-      "delivery:created",
-      Date.now(),
-    )!;
-    expect(await gate.accept(event)).toBe(true);
-    await orchestrator.onLinearEvent(event);
+    await orchestrator.startIssue();
     const deadline = Date.now() + 60_000;
     const startedAt = clock.now();
     let stopped = false;
@@ -391,13 +290,7 @@ export async function runWithFault(fault: {
     ) {
       if (leaseLost) break;
       if (!stopped && fault.stopAtMs !== undefined && clock.now() - startedAt >= fault.stopAtMs) {
-        const itemId = (await itemOf(db))!.id;
-        await applyLinearCommand(db, {
-          type: "stop",
-          itemId,
-          source: "linear",
-          requestedAt: clock.now(),
-        });
+        expect(await orchestrator.pauseItem((await testWorkItem(db, "ENG-7"))!.id)).toBe(true);
         stopped = true;
       }
       states.push(await stateOfPg(db, "ENG-7"));
@@ -436,18 +329,19 @@ export async function runWithFault(fault: {
       },
       { timeoutMs: 10_000, what: "outbox drained" },
     );
+    const posted = await postedTexts(db);
     const progress = (kind: string) =>
-      tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);
+      posted.filter((update) => update.kind === kind).map((update) => update.body);
     const pendingWait = (await listJobs(db)).find(
       (job) =>
         job.status === "pending" &&
         (job.payload as { capacityWait?: unknown } | null)?.capacityWait !== undefined,
     );
-    const item = await itemOf(db);
+    const item = await testWorkItem(db, "ENG-7");
     const recorded = item ? await getWorkItem(db, item.id) : null;
     return {
       faults: fault.pullRefusal ? pulls.posts : faults,
-      questions: tracker.questions.map(({ body, options }) => ({ body, options })),
+      questions: (await askedQuestions(db)).map(({ body, options }) => ({ body, options })),
       events: item
         ? (await listWorkItemEventRows(db, item.id, 10_000)).map((row) => row.event)
         : [],
@@ -475,13 +369,13 @@ export async function runWithFault(fault: {
       waits,
       detail: JSON.stringify({
         items: (await listWorkItems(db)).map((row) => ({
-          linear_identifier: row.key,
+          key: row.key,
           state: row.state,
         })),
         jobs: (await listJobs(db)).map(
           (job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`,
         ),
-        progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+        progress: posted.map((update) => `${update.kind}: ${update.body}`),
       }),
     };
   } finally {
@@ -497,8 +391,20 @@ export async function nothingScheduled(db: Db, clock: { now(): number }) {
   );
 }
 
-export async function itemOf(db: Db) {
-  return (await listWorkItems(db)).find((item) => item.key === "ENG-7");
+async function expireJobLease(db: Db, now: number): Promise<void> {
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.job)
+        .set({ lockedUntil: now })
+        .where(
+          and(
+            eq(q.t.job.status, "running"),
+            inArray(q.t.job.queue, [JOB_KIND.start, JOB_KIND.resume]),
+          ),
+        ),
+    ),
+  );
 }
 
 export const { privateKey } = generateKeyPairSync("rsa", {

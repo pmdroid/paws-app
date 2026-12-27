@@ -5,7 +5,6 @@ import {
   bindAgentAccountSteps,
   createAgentAccountSteps,
   getRunProfileSteps,
-  getTaskMode,
   saveProviderUsageSteps,
 } from "../../src/db";
 import { bindingReadinessSteps, createRunnerPlacement } from "../../src/runner-placement";
@@ -13,20 +12,15 @@ import { workspaceWithRunners, NOW } from "../runner-slot-fixture";
 import { seed, seedCredential } from "../pglite-fixtures";
 import { ACME, type Proof } from "./harness";
 
-const UNDERSTOOD = "Count the widgets on each shelf into widgets.txt.";
-const helperCalls: string[] = [];
-
 export default {
   covers: [
     "src/credentials/**",
     "src/acp/model.ts",
-    "src/loop/task-classifier.ts",
     "src/db/agent-account-health.ts",
     "src/db/account-provider-usage.ts",
   ],
   summary:
-    "After a usage limit, the admin saves a new Claude credential: the account is eligible at once, a late limit from the old credential is ignored, the Sonnet default resolves to a concrete model, and the Fast implementer's next item is classified and reaches its first turn.",
-  linearTaskModes: true,
+    "After a usage limit, the admin saves a new Claude credential: the account is eligible at once, a late limit from the old credential is ignored, the Sonnet default resolves to a concrete model, and the Fast implementer's next item reaches its first turn.",
   config: `[agents.defaults.implementer]\nagent = "claude"\nfast = true\n`,
   policy: `specVersion: "0.1"
 retry:
@@ -59,12 +53,7 @@ items:
         }
       : {},
   agent: () => [],
-  intakeHelper: async ({ purpose }) => {
-    helperCalls.push(purpose);
-    return purpose === "classify" ? { mode: "code", understood: UNDERSTOOD } : null;
-  },
   async run(proof) {
-    helperCalls.length = 0;
     const db = proof.store;
     const { pair, workspace, userId } = await workspaceWithRunners(db, ACME.repository);
     const runnerId = await pair("rotation-runner", 1, [ACME.repository]);
@@ -190,24 +179,11 @@ items:
       fresh.ready && !fresh.revalidating,
       fresh,
     );
-    await proof.delegate();
+    await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });
     await proof.waitFor("the first turn starts", () =>
       proof.launches.some((launch) => launch.purpose === "implement"),
     );
     const purposes = proof.launches.map((launch) => launch.purpose);
-    proof.expect(
-      "the classifier answers once",
-      helperCalls.filter((purpose) => purpose === "classify").length === 1 &&
-        !purposes.includes("classify"),
-      { helperCalls, purposes },
-    );
-    const itemId = (await db.run((q) => q.all(q.orm.select().from(q.t.workItem))))[0]?.id;
-    proof.expect(
-      "the item is classified as code with the classifier's understanding",
-      (itemId ? await getTaskMode(db, itemId) : null) === "code" &&
-        proof.linear.progress.some((entry) => entry.body.includes(UNDERSTOOD)),
-      { mode: itemId && (await getTaskMode(db, itemId)), activities: proof.linear.progress },
-    );
     const runId = await proof.itemRunId();
     const profile = runId
       ? ((await db.run((q) => getRunProfileSteps(q, runId))) as {

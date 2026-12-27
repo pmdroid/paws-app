@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND, type LinearCommand } from "../src/core";
 import {
-  enqueueCommandSteps,
+  enqueueCommand,
   applyLinearCommandSteps,
   applyCommandRowsSteps,
   pauseFromLinearSteps,
@@ -19,17 +19,12 @@ describePglite((open) => {
       const command: LinearCommand = {
         type: "stop",
         itemId: "item",
-        source: "linear",
+        source: "dashboard",
         requestedAt: 10,
       };
-      const first = await db.run((q) => enqueueCommandSteps(q, command));
-      expect(first.inserted).toBe(true);
-      expect(await db.run((q) => enqueueCommandSteps(q, command, 20))).toEqual({
-        id: first.id,
-        inserted: false,
-      });
-      const later = await db.run((q) => enqueueCommandSteps(q, { ...command, requestedAt: 11 }));
-      expect(later.inserted).toBe(true);
+      const first = await enqueueCommand(db, command);
+      expect(await enqueueCommand(db, command, 20)).toBe(first);
+      expect(await enqueueCommand(db, { ...command, requestedAt: 11 })).not.toBe(first);
       const jobs = await db.run((q) =>
         q.all(
           q.orm
@@ -85,7 +80,7 @@ describePglite((open) => {
       const command: LinearCommand = {
         type: "stop",
         itemId: "item",
-        source: "linear",
+        source: "dashboard",
         requestedAt: 10,
       };
       const delivered: LinearCommand[] = [];

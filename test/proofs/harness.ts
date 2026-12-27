@@ -1,4 +1,3 @@
-import "../linear-engine";
 import { createEvidenceStore } from "../../src/evidence";
 import { createExecutionControls, type ExecutionControlCore } from "../../src/execution-controls";
 import { useFixtureSettings } from "../fixture-agent-defaults";
@@ -20,11 +19,17 @@ import {
   OutboxDispatcher,
   ISSUE_SOURCE_TARGET,
   listWorkItemEventRows,
+  listOutbox,
   listWorkItemsByStates,
   openPawsStore,
   submitCommand,
   type Db,
+  type IssueSourceDelivery,
   type Q,
+  saveTaskClassificationSteps,
+  type SessionActivityKind,
+  type TaskScopeEstimate,
+  type WorkItemRecord,
 } from "../../src/db";
 import {
   ensureLayout,
@@ -35,12 +40,6 @@ import {
 } from "../../src/config";
 import { count as countRows, inArray, eq, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
-import {
-  createFakeTracker,
-  linearIssueClosedEvent,
-  type AcceptedLinearEvent,
-  type FakeTracker,
-} from "../../src/linear";
 import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { createFakeRepositoryAccess, createRepositoryReader, defaultGitExec } from "../../src/git";
 import {
@@ -68,8 +67,20 @@ import { copySeededRepo } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { linkReviewers } from "../linked-reviewers";
 import { tempStore } from "../pglite";
+import {
+  answerOpenQuestion,
+  askedQuestions,
+  postedTexts,
+  seedTestWorkspace,
+  startTestWork,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "../start-work";
 import { parseRepositoryConfig } from "../../src/repository-config";
+import { findOpenQuestion, handleLinkAskAnswer, LINK_ASK_ANSWER_PATH } from "../../src/questions";
 import { SESSION_MESSAGE_PATH, handleSessionMessage } from "../../src/session-controls";
+import { saveAndStartWork } from "../../src/work-start";
 import { forGitHub } from "../github-repository";
 
 export type LaunchInput = Parameters<AgentLaunch>[0];
@@ -298,6 +309,11 @@ function fixtureGitHub(input: {
         if (!(await branchTip(`${sha}^{commit}`, "")))
           return { status: 404, body: { message: "Not Found" } };
       const base = await git("-C", repositoryPath, "merge-base", compare[1]!, compare[2]!);
+      if (request.accept === "diff")
+        return {
+          status: 200,
+          body: await gitOutput("-C", repositoryPath, "diff", base, compare[2]!),
+        };
       const files = (
         await gitOutput(
           "-C",
@@ -481,31 +497,49 @@ function fixtureGitHub(input: {
 
 export const ACME = {
   repository: "acme/widgets",
-  issueId: "issue-acme-7",
+  id: "issue-acme-7",
   identifier: "ACME-7",
-  sessionId: "session-acme-7",
-};
+  title: "Count widgets per shelf",
+  description: "Write the shelf count to widgets.txt.",
+} satisfies TestIssue;
 
 export const ACME_B = {
-  issueId: "issue-acme-8",
+  repository: "acme/widgets",
+  id: "issue-acme-8",
   identifier: "ACME-8",
-  sessionId: "session-acme-8",
   title: "Report empty shelves",
   description: "Write the empty shelf report to empty.txt.",
+} satisfies TestIssue;
+
+type SessionUpdate = {
+  op: string;
+  sessionId: string;
+  plan?: { content: string; status: string }[];
+  summary?: string;
 };
 
-export type ProofIssue = { issueId: string; identifier: string; sessionId: string };
-
 export type Assertion = { name: string; passed: boolean; observed: unknown };
+
+type StartOptions = {
+  /* Who starts the work, when it isn't the starter of the test workspace. */
+  actor?: { workspaceId: string; userId: string };
+  /* How big the change is, which picks the preset of a routing rule. Saved by hand: no start of work in Paws saves an estimate. */
+  estimate?: TaskScopeEstimate;
+};
+
+type LinkAskInput = Parameters<ReturnType<typeof attachOrchestrator>["decideLinkAsk"]>[0];
+
+/* The person who starts the work in a scenario. */
+export const STARTER = { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" };
 
 export type ProofContext = {
   store: Db;
   origin: string;
-  linear: FakeTracker;
   github: ReturnType<typeof fixtureGitHub>;
   remote: ReturnType<typeof createFakeRepositoryAccess>;
   launches: LaunchInput[];
-  itemState(issue?: ProofIssue): Promise<string | null>;
+  item(issue?: TestIssue): Promise<WorkItemRecord | undefined>;
+  itemState(issue?: TestIssue): Promise<string | null>;
   itemBranch(): Promise<string | null>;
   itemRunId(): Promise<string | null>;
   transitions(): Promise<{ from: string; to: string; event: string }[]>;
@@ -525,14 +559,22 @@ export type ProofContext = {
   toolResults(launch: LaunchInput): { name: string; ok: boolean; text?: string; error?: string }[];
   heldWork(): Promise<{ activeRuns: number; reservations: number; runningJobs: number }>;
   ageCandidate(): Promise<boolean>;
-  delegate(issue?: ProofIssue): Promise<void>;
-  answerInLinear(
-    answer: string,
-    issue?: ProofIssue,
-    actorId?: string,
-    sentAt?: number,
-  ): Promise<void>;
+  start(issue?: TestIssue, options?: StartOptions): Promise<WorkItemRecord>;
+  /* Answers the open question of this work on its Paws session page. */
+  answer(answer: string, issue?: TestIssue): Promise<"answered" | "rejected">;
+  openQuestion(issue?: TestIssue): ReturnType<typeof findOpenQuestion>;
+  questions(issue?: TestIssue): ReturnType<typeof askedQuestions>;
+  posts(kind?: SessionActivityKind): ReturnType<typeof postedTexts>;
+  sessionUpdates(): Promise<SessionUpdate[]>;
+  /* Rows that still wait for a delivery to Linear. Paws has no such delivery, so there are none. */
+  rowsForLinear(): Promise<{ op: string; status: string }[]>;
+  issueUpdates: IssueSourceDelivery[];
   decideLinkAsk: ReturnType<typeof attachOrchestrator>["decideLinkAsk"];
+  /* Decides the open ask of this work as the person who started it. */
+  decide(
+    decision: LinkAskInput["decision"],
+    input?: Partial<Pick<LinkAskInput, "actor" | "bypasses" | "note">> & { issue?: TestIssue },
+  ): Promise<"answered" | "forbidden" | "rejected">;
   answerQuestionInPaws(input: {
     questionId: string;
     answer: string;
@@ -541,7 +583,7 @@ export type ProofContext = {
   }): Promise<"answered" | "rejected">;
   sendFromPaws(
     body: string,
-    options?: { issue?: ProofIssue; actorId?: string; startFresh?: boolean },
+    options?: { issue?: TestIssue; actorId?: string; startFresh?: boolean },
   ): Promise<"sent" | "not_running" | "rejected">;
   sendSessionMessage(input: {
     itemId: string;
@@ -549,23 +591,21 @@ export type ProofContext = {
     requestId?: string;
     principal: { workspaceId: string; userId: string };
   }): Promise<Response>;
-  stopFromPaws(issue?: ProofIssue): Promise<boolean>;
+  stopFromPaws(issue?: TestIssue): Promise<boolean>;
   executionControls(): ExecutionControlCore;
   restart(): Promise<void>;
   setConfig(config: string): void;
-  stopInLinear(): Promise<void>;
-  cancelInLinear(): Promise<void>;
+  cancelIssue(): Promise<void>;
   waitFor(
     what: string,
     done: () => boolean | Promise<boolean>,
     timeoutMs?: number,
   ): Promise<boolean>;
-  flushLinear(): Promise<void>;
+  flushPosts(): Promise<void>;
   expect(name: string, passed: boolean, observed?: unknown): void;
 };
 
 export type Proof = {
-  forbidLinear?: boolean;
   githubApp?: Pick<GitHubBinding, "appId" | "installationId" | "privateKeyPem">;
   covers: string[];
   summary: string;
@@ -582,18 +622,16 @@ export type Proof = {
   forbidRepos?: boolean;
   restoreCandidateCommits?: boolean;
   files?: Record<string, string>;
-  evidenceUploads?: NonNullable<OrchestratorOptions["files"]>;
+  storeEvidence?: boolean;
   reviewer?: Reviewer;
   verifyStages?: OrchestratorOptions["verifyStages"];
   missingStage?: OrchestratorOptions["missingStage"];
   clock?: Clock;
   ciReadDebounceMs?: OrchestratorOptions["ciReadDebounceMs"];
   retryBaseMs?: OrchestratorOptions["retryBaseMs"];
-  linearSessionDetail?: OrchestratorOptions["linearSessionDetail"];
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   member?: { login: string; token: string; refused?: number };
   runnerSignIn?: { runner: string; signedIn: boolean };
-  secondIssue?: boolean;
   secondRepository?: string;
   modelCatalogs?: OrchestratorOptions["modelCatalogs"];
   remoteExecution?: (db: Db) => OrchestratorOptions["remoteExecution"];
@@ -605,16 +643,11 @@ export type Proof = {
   runnerSetup?: (
     db: Db,
   ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm">;
-  conversations?: OrchestratorOptions["conversations"];
-  linearProject?: { id: string; name: string };
-  delegatePayload?: Record<string, unknown>;
   gitFault?: (args: string[], itemState: string | null) => string | null;
   agent(input: LaunchInput): FakeStep[];
   agentOptions?(input: LaunchInput): Partial<FakeScript>;
   intakeHelper?: OrchestratorOptions["intakeHelper"];
-  linearTaskModes?: boolean;
-  linearAccess?: (db: Db) => OrchestratorOptions["linearAccess"];
-  startupGates?: (db: Db) => Required<Pick<OrchestratorOptions, "admission" | "publicationReady">>;
+  admission?: (db: Db) => NonNullable<OrchestratorOptions["admission"]>;
   commitPolicyForItem?: (db: Db) => OrchestratorOptions["commitPolicyForItem"];
   run(context: ProofContext): Promise<void>;
 };
@@ -653,44 +686,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     ...(proof.files ?? {}),
   };
   await copySeededRepo(seedFiles, bare, seed, "Seed acme widgets");
-  const project = proof.linearProject
-    ? { projectId: proof.linearProject.id, projectName: proof.linearProject.name }
-    : {};
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: ACME.issueId,
-      identifier: ACME.identifier,
-      title: "Count widgets per shelf",
-      description: "Write the shelf count to widgets.txt.",
-      subIssues: [],
-      ...project,
-    },
-    ...(proof.secondIssue
-      ? [
-          {
-            linearIssueId: ACME_B.issueId,
-            identifier: ACME_B.identifier,
-            title: ACME_B.title,
-            description: ACME_B.description,
-            subIssues: [],
-            ...project,
-          },
-        ]
-      : []),
-  ]);
-  const calls: string[] = [];
-  const linear = !proof.forbidLinear
-    ? tracker
-    : new Proxy(tracker, {
-        get(target, key) {
-          const value = Reflect.get(target, key);
-          if (typeof value !== "function") return value;
-          return () => {
-            calls.push(String(key));
-            throw new Error("Unexpected Linear call: " + String(key));
-          };
-        },
-      });
   const github = fixtureGitHub({
     pulls: createFakeGitHub(),
     repository: ACME.repository,
@@ -731,6 +726,9 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     );
   const { launch, launches } = scriptedAgent(dir, pawsRoot, proof.agent, proof.agentOptions);
   const [owner, repo] = ACME.repository.split("/") as [string, string];
+  const repositories = [repo, ...(proof.secondRepository ? [proof.secondRepository] : [])].map(
+    (each) => ({ owner, repo: each, remoteUrl: bare }),
+  );
   const binding: GitHubBinding = {
     appId: "",
     installationId: "",
@@ -740,6 +738,27 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
     }),
   };
+  /* Starts the work as another person, who may be in another workspace. */
+  const startAs = async (actor: { workspaceId: string; userId: string }, issue: TestIssue) => {
+    await seedTestWorkspace(db, repositories);
+    const started = await saveAndStartWork(db, {
+      actor,
+      title: issue.title,
+      brief: issue.description || issue.title,
+      acceptanceCriteria: issue.acceptanceCriteria ?? null,
+      repository: issue.repository ?? null,
+      mode: issue.mode ?? "code",
+      source: { provider: "tracker", externalId: issue.id, key: issue.identifier },
+      sourceInstance: "tracker",
+      idempotencyKey: `start:${issue.id}`,
+    });
+    if (!started.ok) throw new Error(started.refusal.message);
+    return started.item;
+  };
+  const issueUpdates: IssueSourceDelivery[] = [];
+  let deliverIssueUpdate: Parameters<OutboxDispatcher["setTargetHandler"]>[1] = async (row) => {
+    issueUpdates.push(row.payload as IssueSourceDelivery);
+  };
   const attach = () => {
     const clock = proof.clock ?? systemClock;
     const jobs = new JobLoop(db, clock, {
@@ -747,6 +766,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       ...(proof.retryBaseMs !== undefined ? { backoffBaseMs: proof.retryBaseMs } : {}),
     });
     const outbox = new OutboxDispatcher(db, clock);
+    outbox.setTargetHandler(ISSUE_SOURCE_TARGET, deliverIssueUpdate);
     const orchestrator = attachOrchestrator({
       ...(proof.reviewer || proof.closeoutGate
         ? {
@@ -770,18 +790,13 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       itemRunners: proof.itemRunners,
       ownerHasRunner: proof.ownerHasRunner,
       ...proof.runnerSetup?.(db),
-      ...(proof.conversations
-        ? { conversations: proof.conversations, linearComments: { appUserId: null } }
-        : {}),
-      ...(proof.startupGates?.(db) ?? { admission: workspaceAdmission(db) }),
+      admission: proof.admission?.(db) ?? workspaceAdmission(db),
       jobs,
       outbox,
       pawsRoot,
       home: process.env.HOME,
-      tracker: linear,
-      ...(proof.evidenceUploads && proof.publicUrl
+      ...(proof.storeEvidence && proof.publicUrl
         ? {
-            files: proof.evidenceUploads,
             evidence: {
               publicUrl: proof.publicUrl,
               root: join(pawsRoot, "evidence"),
@@ -790,12 +805,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
           }
         : {}),
       workFiles: { root: join(pawsRoot, "work-files"), secrets: async () => false },
-      repositories: [
-        { owner, repo, remoteUrl: bare },
-        ...(proof.secondRepository
-          ? [{ owner, repo: proof.secondRepository, remoteUrl: bare }]
-          : []),
-      ],
+      repositories,
       githubForRepository: forGitHub(() => binding),
       codeHostForRepository: () =>
         boundGitHubHost(binding, {
@@ -814,9 +824,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       publicUrl: proof.publicUrl,
       githubMirrors: mirrorsOff ? false : undefined,
       ...(proof.restoreCandidateCommits ? { repositoryToken: async () => "proof-fake-token" } : {}),
-      intakeHelper: proof.intakeHelper,
-      ...(proof.linearTaskModes ? { linearTaskModes: true } : {}),
-      ...(proof.linearAccess ? { linearAccess: proof.linearAccess(db) } : {}),
+      intakeHelper: proof.intakeHelper ?? (async () => null),
       ...(proof.member ? { pullRequestMember: async () => proof.member! } : {}),
       ...(proof.runnerSignIn ? { runnerSignIn: async () => proof.runnerSignIn! } : {}),
       ...(proof.commitPolicyForItem ? { commitPolicyForItem: proof.commitPolicyForItem(db) } : {}),
@@ -827,6 +835,10 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const actions: { at: string; action: string }[] = [];
   const assertions: Assertion[] = [];
   const items = async () => await listWorkItemsByStates(db, WORK_ITEM_STATES);
+  const itemOf = async (issue?: TestIssue) =>
+    issue
+      ? (await items()).find((item) => item.issue?.externalId === issue.id)
+      : (await items())[0];
   const transitions = async () => {
     const rows = [];
     for (const item of await items())
@@ -837,25 +849,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const count = async (table: (q: Q) => PgTable, where?: (q: Q) => SQL) =>
     (await db.run((q) => q.one(q.orm.select({ n: countRows() }).from(table(q)).where(where?.(q)))))
       ?.n ?? 0;
-  const event = (
-    action: "created" | "prompted",
-    extra: Partial<AcceptedLinearEvent> = {},
-    issue: ProofIssue = ACME,
-  ) =>
-    orchestrator.onLinearEvent({
-      dedupeKey: `proof-${action}-${actions.length}`,
-      deliveryId: null,
-      source: "webhook",
-      action,
-      sessionId: issue.sessionId,
-      issueId: issue.issueId,
-      activityId: null,
-      body: null,
-      signal: null,
-      updatedAtMs: Date.now(),
-      payload: "{}",
-      ...extra,
-    });
   let deliveries = 0;
   const deliver = (kind: string, body: unknown) =>
     acceptGitHubDelivery(
@@ -894,15 +887,11 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const context: ProofContext = {
     store: db,
     origin: bare,
-    linear,
     github,
     remote,
     launches,
-    itemState: async (issue) =>
-      (issue
-        ? (await items()).find((item) => item.linearIssueId === issue.issueId)
-        : (await items())[0]
-      )?.state ?? null,
+    item: itemOf,
+    itemState: async (issue) => (await itemOf(issue))?.state ?? null,
     itemBranch: async () => (await items())[0]?.branchName ?? null,
     itemRunId: async () => (await items())[0]?.currentRunId ?? null,
     transitions,
@@ -942,7 +931,11 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     checkPolicyBlocks: () => orchestrator.checkPolicyBlocks(),
     sweepHandMerges: () => orchestrator.sweepHandMerges(),
     dispatch: () => orchestrator.reconcileExecution(),
-    deliverIssueUpdates: (handler) => outbox.setTargetHandler(ISSUE_SOURCE_TARGET, handler),
+    deliverIssueUpdates(handler) {
+      deliverIssueUpdate = handler;
+      outbox.setTargetHandler(ISSUE_SOURCE_TARGET, handler);
+    },
+    issueUpdates,
     deliverGitHub: deliver,
     linkReviewers: async (logins) => linkReviewers(db, (await items())[0]!.id, logins),
     storedReviewFindings: () => count((q) => q.t.reviewFinding),
@@ -987,26 +980,47 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       });
       return true;
     },
-    async delegate(issue = ACME) {
-      act(`Delegate ${issue.identifier} to Paws in Linear`);
-      await event(
-        "created",
-        proof.delegatePayload ? { payload: JSON.stringify(proof.delegatePayload) } : {},
-        issue,
-      );
+    async start(issue = ACME, { actor, estimate } = {}) {
+      act(`Start ${issue.identifier} in Paws`);
+      const item = actor
+        ? await startAs(actor, issue)
+        : await startTestWork(db, issue, repositories);
+      if (estimate)
+        await db.run(function* (q) {
+          yield* q.exec(
+            q.orm
+              .update(q.t.workItem)
+              .set({ taskKey: item.id })
+              .where(eq(q.t.workItem.id, item.id)),
+          );
+          yield* saveTaskClassificationSteps(q, item.id, { mode: issue.mode ?? "code", estimate });
+        });
+      await orchestrator.reconcileExecution();
+      return item;
     },
-    async answerInLinear(answer, issue = ACME, actorId = "acme-user", sentAt = Date.now()) {
-      act(`Answer the question in the ${issue.identifier} agent session: ${answer}`);
-      await event(
-        "prompted",
-        {
-          activityId: `proof-answer-${actions.length}`,
-          actorId,
-          body: answer,
-          updatedAtMs: sentAt,
-        },
-        issue,
-      );
+    async answer(answer, issue) {
+      act(`Answer on the Paws session page: ${answer}`);
+      return await answerOpenQuestion(orchestrator, db, answer, (await itemOf(issue))?.sessionId);
+    },
+    async openQuestion(issue) {
+      const item = await itemOf(issue);
+      return item ? await findOpenQuestion(db, item.sessionId) : null;
+    },
+    async questions(issue) {
+      const asked = await askedQuestions(db);
+      const item = issue && (await itemOf(issue));
+      return issue ? asked.filter((row) => row.itemId === item?.id) : asked;
+    },
+    posts: (kind) => postedTexts(db, kind),
+    async rowsForLinear() {
+      return (await listOutbox(db))
+        .filter((row) => row.target === "linear" && row.status !== "dropped")
+        .map(({ op, status }) => ({ op, status }));
+    },
+    async sessionUpdates() {
+      return (await listOutbox(db))
+        .filter((row) => row.op.startsWith("linear.session."))
+        .map((row) => ({ op: row.op, ...(row.payload as Omit<SessionUpdate, "op">) }));
     },
     executionControls: () =>
       createExecutionControls({ db, bus: orchestrator.bus, getPort: () => orchestrator }),
@@ -1014,15 +1028,37 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       act(`Choose ${input.decision} on the item page`);
       return orchestrator.decideLinkAsk(input, effects);
     },
+    async decide(decision, { issue, actor = STARTER, note = null, bypasses } = {}) {
+      const question = await context.openQuestion(issue);
+      const item = await itemOf(issue);
+      assert(question && item, "No open question");
+      const response = (await handleLinkAskAnswer(
+        new Request(`https://paws.example${LINK_ASK_ANSWER_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ questionId: question.id, decision, note: note ?? "", bypasses }),
+        }),
+        {
+          store: db,
+          principal: actor,
+          sessionIds: [],
+          submit: (input) => context.decideLinkAsk(input),
+        },
+      ))!;
+      if (response.status === 200) return "answered";
+      if (response.status === 403) return "forbidden";
+      if (response.status === 409) return "rejected";
+      throw new Error(`Decision refused (${response.status}): ${await response.text()}`);
+    },
     answerQuestionInPaws(input) {
       act(`Answer on the Paws session page: ${input.answer}`);
       return orchestrator.answerFromPaws(input);
     },
-    async sendFromPaws(body, { issue = ACME, actorId = "acme-user", startFresh } = {}) {
+    async sendFromPaws(body, { issue = ACME, actorId = TEST_STARTER, startFresh } = {}) {
       act(
         `${startFresh ? "Start fresh" : "Send a message"} on the ${issue.identifier} Paws session page: ${body}`,
       );
-      const item = (await items()).find((row) => row.linearIssueId === issue.issueId);
+      const item = await itemOf(issue);
       if (!item) return "rejected";
       return await orchestrator.sendFromPaws({
         itemId: item.id,
@@ -1055,7 +1091,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     },
     async stopFromPaws(issue = ACME) {
       act(`Press Stop on the ${issue.identifier} Paws session page`);
-      const item = (await items()).find((row) => row.linearIssueId === issue.issueId);
+      const item = await itemOf(issue);
       if (!item) return false;
       const { applied } = await submitCommand(db, orchestrator.bus, {
         type: "stop",
@@ -1082,26 +1118,24 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       }
       ({ jobs, outbox, orchestrator } = attach());
     },
-    async stopInLinear() {
-      act(`Press Stop in the ${ACME.identifier} agent session`);
-      await event("prompted", { activityId: "proof-stop", signal: "stop" });
-    },
-    async cancelInLinear() {
-      act(`Move ${ACME.identifier} to Canceled in Linear`);
-      linear.issueStateTypes.set(ACME.issueId, "canceled");
+    async cancelIssue() {
+      act(`Cancel ${ACME.identifier} in its source`);
+      const issue = (await itemOf(ACME))!.issue!;
       await closeClosedIssueTasks(
         db,
-        linearIssueClosedEvent({
-          issueId: ACME.issueId,
-          organizationId: null,
-          identifier: ACME.identifier,
-          stateType: "canceled",
-          closedAtMs: Date.now(),
-        }),
         {
-          notify: (command) => orchestrator.bus.emit(command),
-          interrupt: (sessionId) => orchestrator.interruptLinearSession(sessionId),
+          kind: "issue_closed",
+          issue: {
+            source: issue.provider,
+            sourceName: "the tracker",
+            externalId: issue.externalId,
+            key: ACME.identifier,
+            organizationId: null,
+          },
+          outcome: "cancelled",
+          closedAtMs: Date.now(),
         },
+        { notify: (command) => orchestrator.bus.emit(command) },
       );
     },
     async waitFor(what, done, timeoutMs = 60_000) {
@@ -1117,7 +1151,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       }
       return await done();
     },
-    async flushLinear() {
+    async flushPosts() {
       await orchestrator.flushPosts();
       while ((await outbox.tick()).length) await outbox.idle();
     },
@@ -1143,7 +1177,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     if (mirrorsOff) useGitReader(null);
   }
   await Bun.sleep(50);
-  if (proof.forbidLinear) context.expect("no calls reached Linear", calls.length === 0, calls);
   reposWatch?.close();
   if (proof.forbidRepos)
     context.expect(
@@ -1157,11 +1190,13 @@ export async function runProof(name: string, proof: Proof, dir: string) {
     covers: proof.covers,
     passed: assertions.every((assertion) => assertion.passed),
     actions,
+    /* Why: scripts/run-proof.ts prints these fields. */
     linear: {
-      activities: linear.progress,
-      questions: linear.questions,
-      issueChanges: linear.statuses,
-      sessionUpdates: linear.sessionUpdates,
+      activities: await postedTexts(db),
+      questions: await askedQuestions(db),
+      issueChanges: issueUpdates.flatMap(({ externalId, update }) =>
+        update.kind === "status" ? [{ linearIssueId: externalId, stateType: update.status }] : [],
+      ),
     },
     github: github.calls,
     transitions: await transitions(),

@@ -1,6 +1,7 @@
 import { attachTestWork, type TestIssue } from "./start-work";
 import path from "node:path";
 import { expect, test } from "bun:test";
+import { asc } from "drizzle-orm";
 import {
   runAgent,
   type AcpEvent,
@@ -13,7 +14,6 @@ import { systemClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  listOutbox,
   listWorkItems,
   openPawsStore,
   prepareShutdown,
@@ -29,7 +29,7 @@ const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).p
 
 type Update = { text: string; origin?: AcpEventOrigin };
 
-test("updates from a run that Paws resumes after a restart all land in the outbox once", async () => {
+test("updates from a run that Paws resumes after a restart all land on the session page once", async () => {
   const layout = await repoLayout("paws-restart-activity-");
   await migratedHome(layout.pawsRoot);
   const reopen = () =>
@@ -140,9 +140,18 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
     expect(sent).toBe(7);
     expect((await listWorkItems(db))[0]!.currentRunId).toBe(runId);
 
-    const bodies = (await listOutbox(db))
-      .filter((row) => row.idempotencyKey.startsWith(`${runId}:acp:`))
-      .map((row) => (row.payload as { body: string }).body);
+    const posted = await db.run((q) => {
+      const { sessionActivity } = q.t;
+      return q.all(
+        q.orm
+          .select({ body: sessionActivity.body, sourceKey: sessionActivity.sourceKey })
+          .from(sessionActivity)
+          .orderBy(asc(sessionActivity.id)),
+      );
+    });
+    const bodies = posted
+      .filter((row) => row.sourceKey.startsWith(`post:${runId}:acp:`))
+      .map((row) => row.body);
     expect(bodies).toEqual([
       "Read the issue.",
       "Paws note before the restart.",

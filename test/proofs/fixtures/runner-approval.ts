@@ -1,20 +1,42 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { candidateRef, git, mirrorPath } from "../../../src/acp";
+import type { FakeStep } from "../../../src/acp/testing/script";
 import {
   createCloseoutGate,
   createFakeCloseoutGate,
   sessionCloseoutPath,
 } from "../../../src/closeout";
-import { getLinkAsk, listWorkItems, putWorkspaceUser, recordItemCandidate } from "../../../src/db";
+import { getLinkAsk, listWorkItems, recordItemCandidate } from "../../../src/db";
 import { setJournalSink } from "../../../src/journal";
-import { findOpenQuestion } from "../../../src/questions";
 import { parseRepositoryConfig } from "../../../src/repository-config";
 import { gitIdentity } from "../../e2e-harness";
 import { runnerCheckout } from "../../helpers";
 import candidateCi, { checks } from "../candidate-ci-shards";
-import { ACME, type Proof } from "../harness";
-import visual from "../linear-visual-evidence";
+import { ACME, type LaunchInput, type Proof } from "../harness";
+
+/* Commits the change, then publishes the screenshot the visual review asks about. */
+function publishScreenshot(input: LaunchInput): FakeStep[] {
+  return [
+    {
+      type: "terminal",
+      command: "python3",
+      cwd: input.worktree,
+      args: [
+        "-c",
+        `
+from pathlib import Path
+from subprocess import run
+Path("widgets.txt").write_text("12\\n")
+run(["git", "add", "widgets.txt"], check=True)
+run(["git", "-c", "user.name=Proof", "-c", "user.email=proof@example.test", "commit", "-m", "Count widgets"], check=True)
+Path("review.png").write_bytes(bytes.fromhex("89504e470d0a1a0a") + b"x" * 8)
+`,
+      ],
+    },
+    { type: "publish_artifact", path: "review.png", checkId: "visual-review" },
+  ];
+}
 
 export function runnerApproval(mode: "risk" | "visual" | "missing" | "moved"): Proof {
   const visualReview = mode === "visual";
@@ -26,9 +48,8 @@ export function runnerApproval(mode: "risk" | "visual" | "missing" | "moved"): P
     covers: ["src/loop/orchestrator.ts", "src/loop/risk-approval.ts", "src/loop/visual-review.ts"],
     summary: "Runner-backed approvals use the report for the current head or run fresh checks.",
     ciPending: true,
-    publicUrl: visual.publicUrl,
-    delegatePayload: visual.delegatePayload,
-    evidenceUploads: visualReview ? visual.evidenceUploads : undefined,
+    publicUrl: "https://paws.example",
+    storeEvidence: visualReview,
     files: { ".gitignore": "*.png\n", ".rulecheck/rules/proof.yaml": "proof\n" },
     readRepositoryConfig: async () =>
       parseRepositoryConfig(
@@ -40,9 +61,10 @@ items:
 ${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media: [image], minimum: 1, approval: human }\n" : ""}`,
     agent(input) {
       return visualReview && input.purpose === "implement"
-        ? visual
-            .agent({ ...input, worktree: runnerCheckout(process.env.PAWS_HOME!, input.itemId) })
-            .slice(0, 2)
+        ? publishScreenshot({
+            ...input,
+            worktree: runnerCheckout(process.env.PAWS_HOME!, input.itemId),
+          })
         : candidateCi.agent(input);
     },
     closeoutGate(options) {
@@ -76,13 +98,7 @@ ${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media
       const lines: string[] = [];
       const restore = setJournalSink((line) => lines.push(line));
       try {
-        await putWorkspaceUser(proof.store, {
-          id: "acme-user",
-          linearUserId: "acme-user",
-          name: "Reviewer",
-          email: "reviewer@example.test",
-        });
-        await proof.delegate();
+        await proof.start();
         const inState = (state: string) => async () => (await proof.itemState()) === state;
         if (!visualReview) {
           await proof.waitFor("the pull request waits for CI", inState("merge_queue"));
@@ -90,19 +106,13 @@ ${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media
         }
         await proof.waitFor("Closeout waits for approval", inState("awaiting_input"));
         proof.github.ci.pending = true;
-        const question = (await findOpenQuestion(proof.store, ACME.sessionId))!;
+        const question = (await proof.openQuestion())!;
         const ask = await getLinkAsk(proof.store, question.id);
         const [item] = await listWorkItems(proof.store);
         assert(item && ask?.kind === (visualReview ? "screenshots" : "risk"));
         const pawsRoot = process.env.PAWS_HOME!;
         if (mode === "missing") rmSync(sessionCloseoutPath(pawsRoot, taskId));
-        const answer = await proof.decideLinkAsk({
-          questionId: question.id,
-          decision: "approve",
-          actor: { workspaceId: "workspace", userId: "acme-user", name: "Reviewer" },
-          answeredBy: "acme-user",
-          note: null,
-        });
+        const answer = await proof.decide("approve");
         assert.equal(answer, "answered");
         let head = ask.headCommit;
         if (mode === "moved") {
@@ -141,7 +151,7 @@ ${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media
           fallback,
         );
         if (mode === "moved") {
-          const next = await findOpenQuestion(proof.store, ACME.sessionId);
+          const next = await proof.openQuestion();
           const nextAsk = next && (await getLinkAsk(proof.store, next.id));
           proof.expect(
             "The previous approval is bound to the old head and the new head waits",

@@ -1,4 +1,4 @@
-import { postedTexts, attachTestWork, type TestIssue } from "./start-work";
+import { attachTestWork, postedTexts, type TestIssue } from "./start-work";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -15,6 +15,7 @@ import {
   listWorkItemEventRows,
   listWorkItems,
   type Db,
+  type SessionActivityKind,
 } from "../src/db";
 import {
   createFakeGitHub,
@@ -47,7 +48,7 @@ type GitHubRequest = Parameters<GitHubClient["request"]>[0];
 type OpenPull = { number: number; title: string; body: string; head: string };
 
 test("a new item given the key of an older open pull request stops and leaves that pull request alone", async () => {
-  const run = await delegate({ older: true });
+  const run = await runWork({ older: true });
   try {
     await run.until(async () => (await stateOfPg(run.db, "ENG-11")) === "failed");
     expect(run.pulls).toEqual([
@@ -61,14 +62,14 @@ test("a new item given the key of an older open pull request stops and leaves th
     );
     expect(failed.map((row) => row.reason)).toEqual(["foreign_pull"]);
     const reason = `Branch ${run.branch} already has open pull request #7 (https://github.com/pmdroid/paws-demo/pull/7), which belongs to other work. Paws did not push to the branch or change the pull request.`;
-    expect(run.progress("error").join("\n"), await run.detail()).toContain(reason);
+    expect((await run.progress("error")).join("\n"), await run.detail()).toContain(reason);
   } finally {
     await run.cleanup();
   }
 }, 150_000);
 
 test("an item adopts its own pull request again when the merge job runs again", async () => {
-  const run = await delegate({ ciPending: true });
+  const run = await runWork({ ciPending: true });
   try {
     await run.until(
       async () => run.pulls.length === 1 && (await stateOfPg(run.db, "ENG-11")) === "merge_queue",
@@ -129,7 +130,7 @@ const tip = (bare: string, branch: string) =>
     stdout.trim(),
   );
 
-async function delegate(options: { older?: boolean; ciPending?: boolean }) {
+async function runWork(options: { older?: boolean; ciPending?: boolean }) {
   const layout = await repoLayout("paws-key-reuse-");
   const pulls: OpenPull[] = [];
   let branch: string | null = null;
@@ -284,8 +285,8 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
           (req) =>
             `${req.method} /pulls${req.method === "PATCH" ? `/${req.path.split("/").at(-1)}` : ""}`,
         ),
-    progress: async (kind: string) =>
-      (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body),
+    progress: async (kind: SessionActivityKind) =>
+      (await postedTexts(db, kind)).map((update) => update.body),
     detail,
     async until(done: () => Promise<boolean>) {
       await waitFor(

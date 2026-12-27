@@ -18,37 +18,33 @@ import {
   insertRun,
   setCurrentRun,
   getWorkItem,
-  listOutbox,
   listWorkItems,
-  putWorkspaceUser,
-  syncWorkspaceMember,
   markRun,
   recoverOnStartup,
-  saveTaskMode,
-  bindWorkItemRepository,
-  getLinearSession,
-  ensureLinearSession,
-  bindLinearSessionTask,
   saveCheckpoint,
-  type WorkItemRecord,
-  syncSteps,
   getRunProfileSteps,
 } from "../../src/db";
-import { createFakeTracker } from "../../src/linear";
 import { findOpenQuestion } from "../../src/questions";
-import { intakeDelegatedIssue } from "../../src/intake";
 import {
   fakeMergeReadiness,
   fakePull,
   fakeRequiredChecks,
 } from "../../packages/plugin-github/src/github";
-import { attachOrchestrator, itemPathId } from "../../src/loop";
-import { saveSchedulingContextSteps } from "../../src/scheduler";
+import { itemPathId } from "../../src/loop";
 import { cloneRunnerPg, tickWithRestartsPg } from "../e2e-harness";
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
-import { workspaceAdmission } from "../fake-workspace";
 import { forGitHub } from "../github-repository";
+import { saveSchedulingContext } from "../scheduling-context";
+import {
+  askedQuestions,
+  attachTestWork,
+  postedTexts,
+  startTestWork,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  testIssue,
+} from "../start-work";
 
 export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "success",
@@ -143,15 +139,7 @@ export async function probeRunnerOrchestration(
     const home = join(root, scenario);
     mkdirSync(home, { mode: 0o700 });
     const { db, close } = await tempStore();
-    const tracker = createFakeTracker([
-      {
-        linearIssueId: "issue",
-        identifier: "ENG-42",
-        title: "Write output",
-        description: null,
-        subIssues: [],
-      },
-    ]);
+    const repository = { owner: "acme", repo: "fixture", remoteUrl: origin };
     const leaseScenario = scenario.endsWith("-lease");
     const initialLease = scenario === "start-lease" || scenario === "resume-lease";
     const runnerWait = scenario === "runner-wait";
@@ -169,8 +157,9 @@ export async function probeRunnerOrchestration(
       mainSha?: string;
     }[] = [];
     const checkedHeads: string[] = [];
-    const appChecks: { currentRunId: string | null; checkpoint: unknown }[] = [];
     let implementationCount = 0;
+    let sessionId = "";
+    let blockerId = "";
     let reverifying = false;
     let originalRunId = "";
     let originalProfile: unknown = null;
@@ -245,32 +234,13 @@ export async function probeRunnerOrchestration(
     let runnerWatch: Promise<void> | undefined;
     async function pauseTaskRunner(runId: string) {
       const now = clock.now();
-      const userId = await putWorkspaceUser(db, {
-        id: "user-1",
-        linearUserId: "user-linear",
-        name: "Owner",
-        email: "owner@example.invalid",
-      });
-      await seed(db, (q) =>
-        q.orm
-          .insert(q.t.workspace)
-          .values({ id: "ws-1", linearOrganizationId: "org-1", name: "Workspace", createdAt: now }),
-      );
-      await syncWorkspaceMember(db, {
-        workspaceId: "ws-1",
-        userId,
-        role: "admin",
-        active: true,
-        teamIds: [],
-        now,
-      });
       await seed(
         db,
         (q) =>
           q.orm.insert(q.t.runner).values({
             id: "runner-1",
-            workspaceId: "ws-1",
-            ownerUserId: userId,
+            workspaceId: TEST_WORKSPACE,
+            ownerUserId: TEST_STARTER,
             name: "goldbox",
             status: "paused",
             createdAt: now,
@@ -280,7 +250,7 @@ export async function probeRunnerOrchestration(
           q.orm.insert(q.t.runnerWork).values({
             runId,
             runnerId: "runner-1",
-            workspaceId: "ws-1",
+            workspaceId: TEST_WORKSPACE,
             generation: 1,
             runnerFence: 0,
             commandId: `cmd-${runId}`,
@@ -344,9 +314,7 @@ export async function probeRunnerOrchestration(
     async function watchRunnerWait(itemId: string) {
       const waiting = () => closeoutSteps(itemId, true);
       const thoughts = async () =>
-        (await listOutbox(db)).filter(
-          (row) => (row.payload as { body?: string }).body === waitReason,
-        ).length;
+        (await postedTexts(db)).filter(({ body }) => body === waitReason).length;
       await until("the waiting step shows its reason", async () =>
         (await waiting()).some((step) => step.detail === waitReason),
       );
@@ -356,33 +324,14 @@ export async function probeRunnerOrchestration(
         "no checks are sent to a paused runner",
       );
       await until("the team is asked about the unavailable runner", async () =>
-        Boolean(await findOpenQuestion(db, "session")),
+        Boolean(await findOpenQuestion(db, sessionId)),
       );
-      const question = (await findOpenQuestion(db, "session"))!;
+      const question = (await findOpenQuestion(db, sessionId))!;
       assert(question.body.includes("Runner goldbox has been unavailable"), question.body);
       assert.deepEqual(question.options, ["Move to another runner", "Keep waiting"]);
-      assert(
-        (await listOutbox(db)).some(
-          (row) =>
-            row.op === "elicitation" &&
-            (row.payload as { questionId?: string }).questionId === question.id,
-        ),
-      );
-      await orchestrator.onLinearEvent({
-        dedupeKey: "activity:keep-waiting",
-        deliveryId: null,
-        source: "webhook",
-        action: "prompted",
-        sessionId: "session",
-        issueId: "issue",
-        activityId: "keep-waiting",
-        actorId: "human-1",
-        body: "Keep waiting",
-        signal: null,
-        updatedAtMs: clock.now() + 1_000,
-        payload: "{}",
-      });
-      await until("the answer is recorded", async () => !(await findOpenQuestion(db, "session")));
+      assert((await askedQuestions(db)).some(({ id }) => id === question.id));
+      assert.equal(await orchestrator.answerQuestion("Keep waiting", sessionId), "answered");
+      await until("the answer is recorded", async () => !(await findOpenQuestion(db, sessionId)));
       assert.equal((await getWorkItem(db, itemId))?.state, "verifying");
       for (let polls = 0; polls < 5; polls++) {
         release();
@@ -391,7 +340,7 @@ export async function probeRunnerOrchestration(
       const held = await waiting();
       assert(held.some((step) => step.detail === waitReason && step.attempt <= 1));
       assert.equal(calls.filter((call) => call.checks).length, 0);
-      assert.equal(await thoughts(), 1, "one Linear thought for the wait");
+      assert.equal(await thoughts(), 1, "one thought for the wait");
       runnerResumed = true;
       await seed(db, (q) =>
         q.orm
@@ -423,43 +372,21 @@ export async function probeRunnerOrchestration(
     const crashed = scenario.startsWith("crashed-");
     const mergeSettings = '[merge]\nmain_moved = "closeout"\n';
     useMemorySettings(home, mergeSettings);
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
-      admission: workspaceAdmission(db),
       clock,
       jobs,
       outbox,
       pawsRoot: home,
       home,
-      repositories: [{ owner: "acme", repo: "fixture", remoteUrl: origin }],
+      repositories: [repository],
+      issues: [testIssue("ENG-42", { title: "Write output" })],
       ...(scenario === "success"
         ? {
-            githubInstallation: {
-              check: async (current: WorkItemRecord) => {
-                appChecks.push({
-                  currentRunId: current.currentRunId,
-                  checkpoint: current.checkpoint,
-                });
-                return true;
-              },
-              identity: () => syncSteps(() => "workspace-installation-repository"),
-              administrators: () => syncSteps(() => []),
-              recoveryUrl: "https://paws.example/status/#/settings/integrations",
-            },
             repositoryToken: async () => "fixture",
           }
         : {}),
-      linearTaskModes: mergeDependencyYield,
-      ...(mergeDependencyYield
-        ? {
-            scheduling: async () => ({}),
-            async publicationReady(itemId: string) {
-              assert.equal((await getLinearSession(db, "session"))?.activeItemId, itemId);
-              assert.equal((await getWorkItem(db, "new-blocker"))?.state, "completed");
-              return true;
-            },
-          }
-        : {}),
+      ...(mergeDependencyYield ? { scheduling: async () => ({}) } : {}),
       ...(runnerWait
         ? { runnerWait: { pollMs: 20, askAfterMs: 300, sleep: runnerWaitSleep } }
         : {}),
@@ -651,11 +578,7 @@ export async function probeRunnerOrchestration(
                 const checkpoint = { phase: "running" as const, baseSha, wipCommit: baseSha };
                 await saveCheckpoint(db, item.id, checkpoint);
                 assert(options.networkGit);
-                const before = appChecks.length;
                 await options.networkGit(["-C", options.worktreePath, "fetch", origin, baseSha]);
-                assert(appChecks.length > before);
-                for (const check of appChecks.slice(before))
-                  assert.deepEqual(check, { currentRunId: item.currentRunId, checkpoint });
                 await setCurrentRun(db, item.id, null);
                 try {
                   await assert.rejects(
@@ -666,20 +589,19 @@ export async function probeRunnerOrchestration(
                   await setCurrentRun(db, item.id, item.currentRunId);
                 }
                 observe(
-                  "candidate import revalidates the current checkpoint with the workspace App",
+                  "candidate import fetches for the current run and refuses a superseded one",
                   true,
                   {
                     itemId,
                     currentRunId: item.currentRunId,
                     baseSha,
-                    appRechecks: appChecks.length - before,
                     supersededRunRejected: true,
                   },
                 );
               }
               const script = join(home, `agent-${calls.length}.json`);
               const reviewer = options.role === "reviewer";
-              const answer = mergeDependencyYield && itemId === "new-blocker";
+              const answer = mergeDependencyYield && itemId === blockerId;
               if (!reviewer && !options.prepareOnly) implementationCount++;
               if (runnerWait && !reviewer && !options.prepareOnly && implementationCount === 1) {
                 await pauseTaskRunner(item.currentRunId!);
@@ -813,50 +735,14 @@ export async function probeRunnerOrchestration(
       },
     });
     try {
-      if (mergeDependencyYield) {
-        const intake = await intakeDelegatedIssue(db, tracker, {
-          linearIssueId: "issue",
-          now: clock.now(),
+      const { id: startedId } = await orchestrator.startIssue();
+      sessionId = (await getWorkItem(db, startedId))!.sessionId;
+      if (mergeDependencyYield)
+        await saveSchedulingContext(db, {
+          itemId: startedId,
+          projectId: "project",
+          paths: ["src/shared"],
         });
-        assert(intake.ok);
-        await ensureLinearSession(db, {
-          sessionId: "session",
-          issueId: "issue",
-          now: clock.now(),
-        });
-        await bindLinearSessionTask(db, "session", intake.delegation.id);
-      } else
-        await orchestrator.onLinearEvent({
-          dedupeKey: "created:issue",
-          deliveryId: null,
-          source: "webhook",
-          action: "created",
-          sessionId: "session",
-          issueId: "issue",
-          activityId: null,
-          actorId: null,
-          body: null,
-          signal: null,
-          updatedAtMs: Date.now(),
-          payload: "{}",
-        });
-      if (mergeDependencyYield) {
-        const queued = (await listWorkItems(db))[0]!;
-        await saveTaskMode(db, queued.id, "code", 0, true);
-        await bindWorkItemRepository(db, queued.id, {
-          owner: "acme",
-          repo: "fixture",
-          remoteUrl: origin,
-        });
-        await db.run((q) =>
-          saveSchedulingContextSteps(q, {
-            itemId: queued.id,
-            projectId: "project",
-            paths: ["src/shared"],
-          }),
-        );
-        await orchestrator.reconcileExecution();
-      }
       if (scenario === "resume-lease") {
         const pending = (await listWorkItems(db))[0]!;
         await beginImplementRun(db, pending.id, clock.now(), {
@@ -910,7 +796,7 @@ export async function probeRunnerOrchestration(
         assert.equal(
           item.state,
           "merge_queue",
-          JSON.stringify({ item, question: await findOpenQuestion(db, "session") }),
+          JSON.stringify({ item, question: await findOpenQuestion(db, sessionId) }),
         );
         assert.equal(implementationCount, 2);
         assert(calls.filter((call) => call.prepare).length === 2);
@@ -966,62 +852,40 @@ export async function probeRunnerOrchestration(
           assert.equal((await getRun(db, foreignRunId))?.status, "active");
         }
         if (mergeDependencyYield) {
-          await seed(db, (q) =>
-            q.orm.insert(q.t.workItem).values({
-              id: "new-blocker",
-              delegationId: item.delegationId,
-              linearIssueId: "new-blocker",
-              linearIdentifier: "ENG-43",
-              title: "New blocker",
-              state: "queued",
-              branchName: "paws/new-blocker",
-              position: 1,
-              createdAt: clock.now(),
-              sessionKey: "session",
-            }),
-          );
-          await saveTaskMode(db, "new-blocker", "answer");
-          await bindWorkItemRepository(db, "new-blocker", {
-            owner: "acme",
-            repo: "fixture",
-            remoteUrl: origin,
+          blockerId = (
+            await startTestWork(db, testIssue("ENG-43", { title: "New blocker", mode: "answer" }), [
+              repository,
+            ])
+          ).id;
+          await saveSchedulingContext(db, {
+            itemId: blockerId,
+            projectId: "project",
+            paths: ["src/shared"],
           });
-          await db.run((q) =>
-            saveSchedulingContextSteps(q, {
-              itemId: "new-blocker",
-              projectId: "project",
-              paths: ["src/shared"],
-            }),
-          );
           await seed(db, (q) =>
             q.orm.insert(q.t.workDependency).values({
-              blockerKind: "linear",
-              blockerRef: "new-blocker",
-              blockedKind: "linear",
-              blockedRef: item.linearIssueId!,
+              blockerKind: "item",
+              blockerRef: blockerId,
+              blockedKind: "item",
+              blockedRef: item.id,
             }),
           );
-          const before = (await getLinearSession(db, "session"))?.activeItemId;
-          assert.equal(before, item.id);
           const deferred = await jobs.tick();
           assert.equal(deferred?.queue, JOB_KIND.merge);
           assert.equal((await getWorkItem(db, item.id))?.state, "merge_queue");
-          assert.equal((await getLinearSession(db, "session"))?.activeItemId, item.id);
-          observe("The owned merge defers and joins without releasing its session early", true, {
+          assert.equal((await getWorkItem(db, blockerId))?.state, "queued");
+          observe("A verified merge waits when work that it needs is still open", true, {
             job: deferred?.id,
-            activeItemId: before,
           });
           await orchestrator.reconcileExecution();
-          assert.equal((await getLinearSession(db, "session"))?.activeItemId, null);
           const blocker = await jobs.tick();
           assert(blocker);
-          assert.equal((blocker.payload as { itemId: string }).itemId, "new-blocker");
-          assert.equal((await getWorkItem(db, "new-blocker"))?.state, "completed");
-          assert.equal((await getLinearSession(db, "session"))?.activeItemId, "new-blocker");
+          assert.equal((blocker.payload as { itemId: string }).itemId, blockerId);
+          assert.equal((await getWorkItem(db, blockerId))?.state, "completed");
           observe(
-            "The same-session blocker acquires the shared footprint and delivers through the selected remote port",
+            "The blocker shares the footprint of the waiting merge and delivers through the selected remote port",
             true,
-            { job: blocker?.id, state: (await getWorkItem(db, "new-blocker"))?.state },
+            { job: blocker.id, state: (await getWorkItem(db, blockerId))?.state },
           );
           assert(clock instanceof FakeClock);
           clock.advance(30001);
@@ -1076,7 +940,7 @@ export async function probeRunnerOrchestration(
         const verified = (await getWorkItem(db, item.id))!;
         if (rebase) {
           const reverifyChecks = calls.filter((call) => call.checks && call.reverifying);
-          const question = await findOpenQuestion(db, "session");
+          const question = await findOpenQuestion(db, sessionId);
           const rebased = checkedHeads.at(-1);
           if (scenario === "rebase-unreachable" || scenario === "rebase-empty-report") {
             assert.equal(verified.state, "awaiting_input");
@@ -1134,9 +998,8 @@ export async function probeRunnerOrchestration(
           );
           assert.equal((await listRuns(db, item.id)).length, 1);
           if (mergeDependencyYield) {
-            assert.equal((await getLinearSession(db, "session"))?.activeItemId, item.id);
             observe(
-              "The original merge reacquires its canonical session and completes a verified local squash merge",
+              "The original merge completes a verified local squash merge once its blocker is done",
               true,
               {
                 state: verified.state,
@@ -1215,17 +1078,6 @@ export async function probeRunnerOrchestration(
               assert.equal((await getRun(db, verified.currentRunId!))?.status, "active");
             }
           }
-          if (mergeDependencyYield) {
-            assert.equal((await getLinearSession(db, "session"))?.activeItemId, item.id);
-            observe(
-              "The original merge reacquires its canonical session and completes a verified local squash merge",
-              true,
-              {
-                state: verified.state,
-                head: await git(["--git-dir", origin, "rev-parse", "main"]),
-              },
-            );
-          }
           assert.equal((await listRuns(db, item.id)).length, scenario === "reassigned" ? 3 : 2);
           observe(
             `later remote reverify preserves candidate and owns only its lifetime: ${scenario}`,
@@ -1244,7 +1096,7 @@ export async function probeRunnerOrchestration(
       observe(
         unavailable
           ? "unavailable remote preparation blocks without local fallback"
-          : "Linear orchestration routes preparation, implementation, fixes and reviews through the selected port and accepts command checks from the session report",
+          : "orchestration routes preparation, implementation, fixes and reviews through the selected port and accepts command checks from the session report",
         true,
         {
           state: item.state,

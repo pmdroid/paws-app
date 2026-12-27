@@ -16,16 +16,14 @@ import {
   createFakePullRequestArtifacts,
 } from "../packages/plugin-github/src/github";
 import { githubClient, repoLayout, tickWithRestartsPg, writeOk } from "./e2e-harness";
-import { fakeAgent, linearEvent, PRIVATE_KEY, reviewReporting } from "./loop-e2e-support";
+import { fakeAgent, PRIVATE_KEY, reviewReporting } from "./loop-e2e-support";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { forGitHub } from "./github-repository";
 
 async function publish(flag: boolean) {
   const layout = await repoLayout("paws-artifact-");
-  const subIssues = [{ linearIssueId: "iss-2", identifier: "ENG-2", title: "Export rows" }];
-  const parent = { linearIssueId: "parent", identifier: "ENG-1", title: "Add", description: null };
-  const issues: TestIssue[] = [{ ...parent, subIssues }];
+  const issues: TestIssue[] = [{ id: "iss-2", identifier: "ENG-2", title: "Export rows" }];
   const github = createFakeGitHub();
   const artifacts = createFakePullRequestArtifacts();
   const patches: { body: string }[] = [];

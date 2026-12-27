@@ -6,8 +6,6 @@ import {
   type LinearClient,
 } from "../src/linear";
 import type { CandidateRepository } from "../src/core";
-import type { OutboxRow } from "../src/db";
-import { deliverLinearOutbox } from "../src/loop";
 
 const candidates: readonly CandidateRepository[] = [
   { hostname: "github.com", repositoryFullName: "pmdroid/paws-app" },
@@ -341,19 +339,4 @@ test("an issue that already has a repo label keeps it", async () => {
   );
   await tracker.addRepositoryLabel!({ issueId: "issue", repository: "acme/docs" });
   expect(calls.map((call) => call.name)).toEqual(["RepositoryLabelIssue"]);
-});
-
-test("the Linear outbox delivers a repository label", async () => {
-  const tracker = createFakeTracker();
-  await deliverLinearOutbox(
-    {
-      op: "linear.repository_label",
-      payload: { issueId: "issue", repository: "acme/docs" },
-      attempts: 1,
-      orderingKey: "session",
-    } as unknown as OutboxRow,
-    tracker,
-    async () => {},
-  );
-  expect(tracker.repositoryLabels).toEqual([{ issueId: "issue", repository: "acme/docs" }]);
 });

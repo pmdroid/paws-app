@@ -89,7 +89,7 @@ const mergeCallOf = (db: Db, itemId: string) =>
 const checkpoint: Checkpoint = { phase: "running", wipCommit: "wip", turn: 2, baseSha: "base" };
 
 describe("restart recovery", () => {
-  test("the first start resumes from the checkpoint and the next one asks in Linear", async () => {
+  test("the first start resumes from the checkpoint and the next one asks", async () => {
     const { db, clock } = await harness();
     const item = await insertQueuedItem(db, { id: "eng-1", sessionKey: "ses", now: clock.now() });
     const { run } = await beginImplementRun(db, item.id, clock.now(), checkpoint);
@@ -126,7 +126,7 @@ describe("restart recovery", () => {
     expect(await listOutbox(db)).toHaveLength(0);
   });
 
-  test("a second restart without a Linear session fails the item", async () => {
+  test("a second restart without a session to ask in fails the item", async () => {
     const { db, clock } = await harness();
     const item = await insertQueuedItem(db, { now: clock.now() });
     await updateItem(db, item.id, { sessionKey: null });
@@ -569,7 +569,7 @@ describe("restart recovery", () => {
     ).toHaveLength(0);
   });
 
-  test("a question that is waiting for Linear survives a restart", async () => {
+  test("a question that is waiting for its answer survives a restart", async () => {
     const { db, clock } = await harness();
     const item = await insertQueuedItem(db, { now: clock.now() });
     const { run } = await beginImplementRun(db, item.id, clock.now());
@@ -579,7 +579,7 @@ describe("restart recovery", () => {
     expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
     expect((await getWorkItem(db, item.id))?.recoveryAttempts).toBe(0);
     expect((await getRun(db, run.id))?.status).toBe("ended");
-    expect((await listJobs(db)).map((job) => job.queue)).toEqual([JOB_KIND.catchup]);
+    expect(await listJobs(db)).toEqual([]);
   });
 
   test("a restart leaves an answered item to its pending answer resume", async () => {
@@ -682,7 +682,7 @@ describe("hard caps", () => {
     });
   });
 
-  test("time parked for a Linear answer is not awake time", async () => {
+  test("time parked for an answer is not awake time", async () => {
     const { clock, db } = await harness();
     const item = await insertQueuedItem(db, { maxAwakeMs: 50_000, now: clock.now() });
     await beginImplementRun(db, item.id, clock.now());

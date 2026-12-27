@@ -1,95 +1,48 @@
 import { expect, test } from "bun:test";
 import { systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, enqueueOutbox, listOutbox } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
-function prompted(sessionId: string): AcceptedLinearEvent {
-  return {
-    dedupeKey: `session:${sessionId}:prompted`,
-    deliveryId: null,
-    source: "poll",
-    action: "prompted",
-    sessionId,
-    issueId: "issue",
-    activityId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: 10,
-    payload: "{}",
-  };
-}
-
-async function fixture(outboxWaitMs?: number) {
+test("a transport that ignores abort cannot hold its own workflow step past the wait bound", async () => {
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([]);
-  const entered = Promise.withResolvers<void>();
-  const held = Promise.withResolvers<void>();
-  const post = tracker.postProgress.bind(tracker);
-  tracker.postProgress = async (update, options) => {
-    if (update.sessionId === "slow") {
-      entered.resolve();
-      await held.promise;
-    }
-    await post(update, options);
-  };
   const outbox = new OutboxDispatcher(db, systemClock);
   const orchestrator = attachOrchestrator({
     store: db,
     pawsRoot: tempHome(),
     jobs: new JobLoop(db, systemClock),
     outbox,
-    ...(outboxWaitMs === undefined ? {} : { outboxWaitMs }),
+    outboxWaitMs: 20,
   });
-  const report = (sessionId: string) =>
-    orchestrator.sessionProgressReporter(prompted(sessionId))({
-      sessionId,
-      kind: "thought",
-      body: `Working on ${sessionId}.`,
+  const flush = () => (orchestrator as unknown as { flush(): Promise<void> }).flush();
+  const entered = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  outbox.setHandler(async () => {
+    entered.resolve();
+    await held.promise;
+  });
+  const status = async () => (await listOutbox(db))[0]?.status;
+  try {
+    await enqueueOutbox(db, {
+      target: "github",
+      op: "comment",
+      orderingKey: "slow",
+      idempotencyKey: "slow",
+      payload: { body: "Working." },
     });
-  const status = async (sessionId: string) =>
-    (await listOutbox(db)).find((row) => row.orderingKey === sessionId)?.status;
-  return { db, close, tracker, outbox, orchestrator, entered, held, report, status };
-}
-
-test("a held Linear delivery for one session does not hold another session's progress", async () => {
-  const f = await fixture();
-  try {
-    const slow = f.report("slow");
-    await f.entered.promise;
-    const fast = f.report("fast").then(() => "delivered");
-    expect(await Promise.race([fast, Bun.sleep(1000).then(() => "blocked")])).toBe("delivered");
-    expect(f.tracker.progress.map((update) => update.sessionId)).toEqual(["fast"]);
-    expect(await f.status("fast")).toBe("sent");
-    expect(await f.status("slow")).toBe("pending");
-    f.held.resolve();
-    await slow;
-    expect(await f.status("slow")).toBe("sent");
-  } finally {
-    f.held.resolve();
-    await f.outbox.idle();
-    await f.orchestrator.shutdown();
-    await f.close();
-  }
-});
-
-test("a transport that ignores abort cannot hold its own workflow step past the wait bound", async () => {
-  const f = await fixture(20);
-  try {
-    const slow = f.report("slow").then(() => "returned");
-    await f.entered.promise;
+    const slow = flush().then(() => "returned");
+    await entered.promise;
     expect(await Promise.race([slow, Bun.sleep(1000).then(() => "blocked")])).toBe("returned");
-    expect(await f.status("slow")).toBe("pending");
-    f.held.resolve();
-    await f.outbox.idle();
-    expect(await f.status("slow")).toBe("sent");
+    expect(await status()).toBe("pending");
+    held.resolve();
+    await outbox.idle();
+    expect(await status()).toBe("sent");
   } finally {
-    f.held.resolve();
-    await f.outbox.idle();
-    await f.orchestrator.shutdown();
-    await f.close();
+    held.resolve();
+    await outbox.idle();
+    await orchestrator.shutdown();
+    await close();
   }
 });
 
@@ -102,11 +55,11 @@ test("the dispatcher settles one session while another session's transport stays
   });
   for (const key of ["A", "B"])
     await enqueueOutbox(db, {
-      target: "linear",
-      op: "activity",
+      target: "github",
+      op: "comment",
       orderingKey: key,
       idempotencyKey: key,
-      payload: { sessionId: key, kind: "thought", body: key },
+      payload: { body: key },
     });
   const status = async (key: string) =>
     (await listOutbox(db)).find((row) => row.orderingKey === key)?.status;

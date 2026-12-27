@@ -631,7 +631,7 @@ async function runPreflight(fault: {
       holds: await listItemHolds(db),
       detail: JSON.stringify({
         items: items.map((item) => ({
-          linear_identifier: item.key,
+          key: item.key,
           state: item.state,
         })),
         jobs: (await listJobs(db)).map(

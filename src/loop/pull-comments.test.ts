@@ -46,7 +46,6 @@ import {
 } from "./pull-reviews";
 import { readReviewChecks } from "./review-checks";
 import { worktreeBranch } from "./sources";
-import { UNTRUSTED_FEEDBACK_COMMENT_OP } from "./untrusted-feedback";
 import { pullCommentOutcome, seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, permissionCalls, reviewer } from "../../test/linked-reviewers";
@@ -525,7 +524,7 @@ describe("comments that do not restart", () => {
     expect(await pendingPullComments(db, "eng-1")).toEqual([]);
     expect(await listJobs(db)).toEqual(jobs);
     expect(
-      (await listOutbox(db)).filter((row) => row.op !== UNTRUSTED_FEEDBACK_COMMENT_OP),
+      (await listOutbox(db)).filter((row) => row.op !== "linear.untrusted_feedback_comment"),
     ).toEqual(outbox);
   });
 

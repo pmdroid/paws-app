@@ -170,7 +170,6 @@ async function world(extra: number): Promise<Db> {
       q.orm
         .insert(q.t.itemHold)
         .values({ itemId: "PAS-2", reason: "blocked", blockers: ["PAS-1"] }),
-    (q) => q.orm.insert(q.t.itemBlockerCheck).values({ itemId: "PAS-2", checkedAt: T0 + 5_000 }),
     (q) => q.orm.insert(q.t.linearConversation).values({ itemId: "PAS-4", blocked: 1 }),
     (q) =>
       q.orm.insert(q.t.inboxEvent).values({
@@ -215,11 +214,11 @@ const digest = (json: string) => createHash("sha256").update(json).digest("hex")
 
 const LIST_RESPONSE_DIGESTS = [
   [
-    "07ce17c59149ea9be9079e6dc6f6f5605e8b93c46ebb1181e97f79793beaf314",
+    "be0ccd0fa8c9fa27eeb660e7a94b3a370b7307a7ec34959f4eec7c8c8673dd4b",
     "87e871e42cc0e62e09389ab08f4e518e996a65de80922b17e2556ec94d6f2718",
   ],
   [
-    "5202090db82f910b3ebb71b159702f43d575070e3ebc71dc538ae509427d0267",
+    "7a62b7ea17c3375dfd708404d7f549212e25ec0771afa74f00963aa82bcce809",
     "737b99239865a4de5ea02e843399a99b1507f21589f32eb4917caec23797f569",
   ],
 ];

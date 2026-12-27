@@ -1,4 +1,4 @@
-import { postedTexts, attachTestWork, type TestIssue } from "./start-work";
+import { askedQuestions, attachTestWork, postedTexts, type TestIssue } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -6,7 +6,14 @@ import { expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, journal, setJournalSink, systemClock } from "../src/core";
-import { JobLoop, OutboxDispatcher, getPushOutage, listJobs, type Db } from "../src/db";
+import {
+  JobLoop,
+  OutboxDispatcher,
+  getPushOutage,
+  listJobs,
+  type Db,
+  type SessionActivityKind,
+} from "../src/db";
 import { defaultGitExec, GitCommandError, type GitExec } from "../src/git";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { emptyReview, githubClient, repoLayout, stateOfPg, writeOk } from "./e2e-harness";
@@ -26,7 +33,7 @@ const WORKFLOWS =
   "To https://github.com/pmdroid/paws-demo.git\n ! [remote rejected] HEAD -> paws/eng-9 (refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission)\nerror: failed to push some refs to 'https://github.com/pmdroid/paws-demo.git'";
 
 test("a push GitHub denies to the App holds the candidate push and merges once pushes work", async () => {
-  const run = await delegate(DENIED);
+  const run = await runWork(DENIED);
   try {
     await run.until(async () => (await getPushOutage(run.db, "pmdroid/paws-demo")) !== null);
     await run.until(
@@ -34,8 +41,8 @@ test("a push GitHub denies to the App holds the candidate push and merges once p
       () => run.probeNow(),
     );
     expect(await stateOfPg(run.db, "ENG-9"), await run.detail()).toBe("merge_queue");
-    expect(run.progress("elicitation"), await run.detail()).toEqual([]);
-    expect(run.progress("error"), await run.detail()).toEqual([]);
+    expect(await askedQuestions(run.db), await run.detail()).toEqual([]);
+    expect(await run.progress("error"), await run.detail()).toEqual([]);
     const merge = (await listJobs(run.db)).find((job) => job.queue === JOB_KIND.merge)!;
     expect(merge.status, await run.detail()).toBe("pending");
     expect(merge.attempts, await run.detail()).toBe(0);
@@ -49,8 +56,8 @@ test("a push GitHub denies to the App holds the candidate push and merges once p
     await run.probeNow();
     await run.until(async () => (await stateOfPg(run.db, "ENG-9")) === "merged");
     expect(await getPushOutage(run.db, "pmdroid/paws-demo")).toBeNull();
-    expect(run.progress("elicitation"), await run.detail()).toEqual([]);
-    expect(run.progress("error"), await run.detail()).toEqual([]);
+    expect(await askedQuestions(run.db), await run.detail()).toEqual([]);
+    expect(await run.progress("error"), await run.detail()).toEqual([]);
     expect(run.journaled.filter((line) => line.startsWith("push outage on "))).toEqual([
       expect.stringMatching(/^push outage on pmdroid\/paws-demo: /),
       "push outage on pmdroid/paws-demo ended",
@@ -61,15 +68,15 @@ test("a push GitHub denies to the App holds the candidate push and merges once p
 }, 120_000);
 
 test("a refusal for the workflows permission is no push outage and fails the item as before", async () => {
-  const run = await delegate(WORKFLOWS);
+  const run = await runWork(WORKFLOWS);
   try {
     await run.until(
       async () => (await stateOfPg(run.db, "ENG-9")) === "failed",
       () => pendingMerge(run.db, { maxAttempts: 2 }),
     );
     expect(await getPushOutage(run.db, "pmdroid/paws-demo")).toBeNull();
-    expect(run.progress("elicitation"), await run.detail()).toEqual([]);
-    expect(run.progress("error").join("\n"), await run.detail()).toContain(
+    expect(await askedQuestions(run.db), await run.detail()).toEqual([]);
+    expect((await run.progress("error")).join("\n"), await run.detail()).toContain(
       'it lacks the "workflows" permission needed to push a change to .github/workflows/ci.yml',
     );
   } finally {
@@ -77,7 +84,7 @@ test("a refusal for the workflows permission is no push outage and fails the ite
   }
 }, 120_000);
 
-async function delegate(refusal: string) {
+async function runWork(refusal: string) {
   const layout = await repoLayout("paws-push-outage-");
   const issues: TestIssue[] = [
     {
@@ -140,8 +147,8 @@ async function delegate(refusal: string) {
     },
   });
   await orchestrator.startIssue();
-  const progress = async (kind: string) =>
-    (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body);
+  const progress = async (kind: SessionActivityKind) =>
+    (await postedTexts(db, kind)).map((update) => update.body);
   return {
     db,
     journaled,

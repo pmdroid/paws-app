@@ -1,3 +1,10 @@
+import {
+  askedQuestions,
+  attachTestWork,
+  postedTexts,
+  TEST_STARTER,
+  type TestIssue,
+} from "./start-work";
 import { existsSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
@@ -23,24 +30,13 @@ import {
   saveCheckpoint,
   listJobs,
   listOpenPolicyBlocks,
-  listArtifacts,
-  listOutbox,
-  syncSteps,
+  submitCommand,
+  workItemFilesSteps,
 } from "../src/db";
 import { createFakeGitHub, fakeMergeReadiness } from "../packages/plugin-github/src/github";
-import {
-  createFakeTracker,
-  createFakeLinearAccessReads,
-  createFakeLinearIssueLifecycle,
-  parseAgentEvent,
-  createLinearFileTransfer,
-  type AcceptedLinearEvent,
-} from "../src/linear";
+import { getQuestion } from "../src/questions";
 
-import { findOpenQuestion, getQuestion } from "../src/questions";
-
-import { itemPathId, LinearTaskAccess, type AgentLaunch } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
+import { itemPathId, type AgentLaunch } from "../src/loop";
 import {
   emptyReview,
   githubClient,
@@ -60,7 +56,6 @@ import {
   runGitHubQueue,
   runCiFix,
   commitOnMain,
-  linearEvent,
   write,
   pendingJobs,
   wakeJobs,
@@ -74,35 +69,25 @@ import {
 } from "./loop-e2e-support";
 import { forGitHub } from "./github-repository";
 
-test("a task from start to merge reads its Linear issue context once", async () => {
-  const result = await runCiFix({ failRounds: 0, linearTaskModes: true });
-  expect(result.state, result.detail).toBe("merged");
-  const reads = result.linearCalls.filter(
-    (call) => !["postProgress", "updateSession", "setStatus"].includes(call),
-  );
-  expect(reads, result.detail).toEqual([...new Set(reads)]);
-  expect(result.linearCalls.length, result.linearCalls.join(", ")).toBeLessThanOrEqual(16);
-}, 120_000);
-
 test("Closeout retries when main regains a policy lost during the turn", async () => {
   const layout = await repoLayout("paws-no-policy-");
   const seed = path.join(layout.root, "seed");
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "no-policy",
+      id: "no-policy",
       identifier: "ENG-975",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const github = createFakeGitHub();
   let launches = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -149,7 +134,7 @@ test("Closeout retries when main regains a policy lost during the turn", async (
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "no-policy"));
+    await orchestrator.startIssue("no-policy");
     await tickWithRestarts(jobs, orchestrator, db);
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline && (await stateOf(db, "ENG-975")) !== "awaiting_input") {
@@ -243,8 +228,8 @@ test("with the GitHub merge queue order, Paws queues the accepted pull request a
     implementRuns: 1,
     enqueued: 1,
     selfMerges: 0,
-    added: false,
-    moved: false,
+    added: true,
+    moved: true,
     rebaseOrRecheck: false,
     queueResponses: [],
     dashboard: [
@@ -264,15 +249,14 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
   const previous = Object.fromEntries(Object.keys(identity).map((key) => [key, process.env[key]]));
   Object.assign(process.env, identity);
   const layout = await repoLayout("paws-e2e-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "rebase-base",
+      id: "rebase-base",
       identifier: "ENG-92",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -280,8 +264,9 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
   const client = githubClient(layout.bare, github);
   const seen = { reads: 0 };
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -331,12 +316,12 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "rebase-base"));
+    await orchestrator.startIssue("rebase-base");
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline && (await stateOf(db, "ENG-92")) !== "merge_queue") {
       if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
     }
-    const before = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-92")!;
+    const before = (await listWorkItems(db)).find((entry) => entry.key === "ENG-92")!;
     await commitOnMain(layout.bare, "side\n", "side.txt");
     const main = (await exec("git", ["--git-dir", layout.bare, "rev-parse", "main"])).stdout.trim();
     while (Date.now() < deadline && seen.reads === 0) {
@@ -372,15 +357,14 @@ test("a reverify after a pushed rebase uses the new main as its base", async () 
 
 test("an unreadable CI read retries the merge job and fails the task with the reason on its last attempt", async () => {
   const layout = await repoLayout("paws-e2e-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "unreadable-ci",
+      id: "unreadable-ci",
       identifier: "ENG-93",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -392,8 +376,9 @@ test("an unreadable CI read retries the merge job and fails the task with the re
     handler: () => void,
     ms?: number,
   ) => realSetTimeout(handler, ms === 10_000 ? 1 : ms)) as unknown as typeof setTimeout);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -432,7 +417,7 @@ test("an unreadable CI read retries the merge job and fails the task with the re
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "unreadable-ci"));
+    await orchestrator.startIssue("unreadable-ci");
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline && !(await settled(db, "ENG-93"))) {
       await write(db, (q) =>
@@ -449,11 +434,11 @@ test("an unreadable CI read retries the merge job and fails the task with the re
     expect(reads, await debug(layout, db)).toBeGreaterThanOrEqual(6);
     expect(reads, await debug(layout, db)).toBeLessThanOrEqual(14);
     expect(
-      tracker.progress
-        .filter((update) => update.kind === "response" && update.body.startsWith("Closed:"))
+      (await postedTexts(db))
+        .filter((update) => update.kind === "error")
         .map((update) => update.body),
     ).toEqual([
-      `Closed: Stopped after 2 attempts. could not read GitHub CI and review threads. The accepted work is on branch \`${await branchOf(db, "ENG-93")}\`.`,
+      `Stopped after 2 attempts. could not read GitHub CI and review threads. The accepted work is on branch \`${await branchOf(db, "ENG-93")}\`.`,
     ]);
     expect(
       (await listJobs(db)).filter((job) => job.queue === JOB_KIND.merge).map((job) => job.status),
@@ -473,15 +458,14 @@ test.each([
   "a reverify whose worktree read times out %p time(s) is retried and %s",
   async (timeouts, outcome) => {
     const layout = await repoLayout("paws-e2e-");
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "reverify-timeout",
+        id: "reverify-timeout",
         identifier: "ENG-94",
         title: "Write ok.txt",
         description: null,
-        subIssues: [],
       },
-    ]);
+    ];
     const { db, close } = await tempStore();
     const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
     const outbox = new OutboxDispatcher(db, systemClock);
@@ -496,8 +480,9 @@ test.each([
       }
       return realGit(args, options);
     });
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
@@ -529,12 +514,12 @@ test.each([
       },
     });
     try {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "reverify-timeout"));
+      await orchestrator.startIssue("reverify-timeout");
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline && (await stateOf(db, "ENG-94")) !== "merge_queue") {
         if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
       }
-      const item = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-94")!;
+      const item = (await listWorkItems(db)).find((entry) => entry.key === "ENG-94")!;
       await cancelPendingJobs(db);
       remaining = timeouts;
       await enqueueJob(db, {
@@ -554,7 +539,9 @@ test.each([
         outcome === "merges" ? "merged" : "failed",
       );
       expect(
-        tracker.progress.filter((update) => update.kind === "error").map((update) => update.body),
+        (await postedTexts(db))
+          .filter((update) => update.kind === "error")
+          .map((update) => update.body),
       ).toEqual(
         outcome === "merges"
           ? []
@@ -577,18 +564,17 @@ test.each([
   120_000,
 );
 
-for (const race of ["token", "merge", "followup"] as const) {
+for (const race of ["token", "merge"] as const) {
   test(`Stop during GitHub ${race} publication preserves verified external truth`, async () => {
     const layout = await repoLayout("paws-e2e-");
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "publication",
+        id: "publication",
         identifier: "ENG-50",
         title: "Guard publication",
         description: null,
-        subIssues: [],
       },
-    ]);
+    ];
     const { db, close } = await tempStore();
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
@@ -598,8 +584,9 @@ for (const race of ["token", "merge", "followup"] as const) {
     const release = Promise.withResolvers<void>();
     let sequence = 0;
     let publishing = false;
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
@@ -647,57 +634,45 @@ for (const race of ["token", "merge", "followup"] as const) {
       },
     });
     try {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "publication"));
+      await orchestrator.startIssue("publication");
       await tickWithRestarts(jobs, orchestrator, db);
       const item = (await listWorkItems(db))[0]!;
       expect((await getWorkItem(db, item.id))?.state).toBe("merge_queue");
       publishing = true;
       const publication = tickWithRestarts(jobs, orchestrator, db);
       await reached.promise;
-      const stopped = orchestrator.onLinearEvent(
-        race === "followup"
-          ? linearEvent("prompted", "Also implement a different follow-up", null, "publication")
-          : linearEvent("prompted", null, "stop"),
-      );
-      if (race === "token")
-        for (let i = 0; i < 1_000 && (await getWorkItem(db, item.id))?.state !== "paused"; i++)
+      const stopped = submitCommand(db, orchestrator.bus, {
+        type: "stop",
+        source: "dashboard",
+        itemId: item.id,
+        requestedAt: Date.now(),
+      }).then(async (result) => {
+        if (result.applied) await orchestrator.interruptItem(item.id);
+      });
+      if (race === "token") {
+        for (let i = 0; i < 1_000 && (await getWorkItem(db, item.id))?.state !== "cancelled"; i++)
           await Bun.sleep(1);
-      if (race === "token") expect((await getWorkItem(db, item.id))?.state).toBe("paused");
-      else if (race === "merge") {
+        expect((await getWorkItem(db, item.id))?.state).toBe("cancelled");
+      } else {
         await stopped;
         expect(await getWorkItem(db, item.id)).toMatchObject({
           state: "merge_queue",
           cancelRequested: false,
         });
-      } else await Bun.sleep(10);
+      }
       release.resolve();
       await publication;
       await stopped;
-      expect((await getWorkItem(db, item.id))?.state).toBe(race === "token" ? "paused" : "merged");
+      expect((await getWorkItem(db, item.id))?.state).toBe(
+        race === "token" ? "cancelled" : "merged",
+      );
       if (race === "merge") {
         await wakeJobs(db, JOB_KIND.command);
         await tickWithRestarts(jobs, orchestrator, db);
-        expect(
-          (await listOutbox(db)).filter(
-            (row) =>
-              row.status !== "dropped" &&
-              String((row.payload as { body?: string }).body).includes("was already merged"),
-          ),
-        ).toHaveLength(1);
-        expect(
-          (await listOutbox(db)).filter(
-            (row) =>
-              row.status !== "dropped" &&
-              String((row.payload as { body?: string }).body).startsWith("Merged #"),
-          ),
-        ).toHaveLength(1);
+        const bodies = (await postedTexts(db)).map((post) => post.body);
+        expect(bodies.filter((body) => body.includes("was already merged"))).toHaveLength(1);
+        expect(bodies.filter((body) => body.startsWith("Merged #"))).toHaveLength(1);
       }
-      if (race === "followup") {
-        const items = await listWorkItems(db);
-        expect(items).toHaveLength(2);
-        expect(items.find((entry) => entry.id !== item.id)?.state).toBe("queued");
-      }
-      expect(tracker.statuses.some((status) => status.stateType === "completed")).toBe(false);
       if (race === "token") {
         expect(github.opened).toEqual([]);
         expect(github.merged).toEqual([]);
@@ -723,89 +698,35 @@ for (const race of ["token", "merge", "followup"] as const) {
   }, 30_000);
 }
 
-test("a Linear correction interrupts code, returns a screenshot, and completes after verified merge through Linear", async () => {
+test("answers, a Paws restart, and a pause keep the work, and it merges with its screenshot", async () => {
   const layout = await repoLayout("paws-e2e-");
   const reopen = await reopenable(layout);
   let { store: db, close } = await reopen();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-1",
       title: "Draw the corrected chart",
       description: "Create the chart and its screenshot.",
-      subIssues: [],
     },
-  ]);
+  ];
   const github = createFakeGitHub();
-  const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
-  const access = createFakeLinearAccessReads({
-    installation: scope,
-    sessions: [{ ...scope, sessionId: "ses_1", issueId: "issue", teamId: "team" }],
-    teams: ["team"],
-  });
-  const lifecycle = createFakeLinearIssueLifecycle({
-    id: "issue",
-    teamId: "team",
-    assigneeId: "pascal",
-    delegateId: null,
-    stateType: "unstarted",
-  });
-  const revoked: string[] = [];
-  let gate: LinearTaskAccess;
   let jobs = new JobLoop(db, systemClock);
   let outbox = new OutboxDispatcher(db, systemClock);
   const traces: string[] = [];
   let implementations = 0;
-  let uploaded = false;
   const implementationTraces: string[] = [];
   const png =
     "iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAIAAABqhmJGAAADJ0lEQVR42u3csbHCMBBFUbfgjA4oQQGRSlBL1EAHbsKVEUMBJDJivFrOzG3g4T2jH/1lvVwlTdriJ5AAlgSwJIAlgCUBLAlgSQBLAEsCWBLAEsCSAJYEsCSAJYAlASwJYEkASwB/7rHt7/yyEsCSAJYABlgCWBLAkgCWAAZYAlgSwBLA3wIutUnqygsseYEBlgCWBLCydbs/IwQwwAIYYAEMMMACGGCABTDAAAtggAUwwAALYIABFsAASwADLIABBlgAAwywAAZYAAMMsAAGGGABDLAEMMACGGCABTDAAAtggAUwwAALYIABFsAAAyyAARbAAAMsgAEGWAADLAEMsAAGGGABDDDAAjgz4FKbegty2WaelRfY0zTB0+QF9ic0wAADDDDAAAMMsMs2E2ABDDDAAAMMMMAAmwmwXDbAAAMMMMAAAwwwwAC7bDMBFsAAAwwwwAADDDDAAAPsss0EGGCAAQYYYIABBhhgMwGWywYYYIABBhhggAEGGGCXbSbAAhhggAEGGGCAAQYYYIBdtpkAAwwwwAADDDDAAANsJsBy2QADDDDAAE8G2GWbCTDALttMgAF22WamB1xqG1iQTz52lJm5Zx7IC+xpMtMLDLDLNhNgn9xMgAF22WYCDLDLNhNggF22mQD75GYCDLDLNhNggF22mQADbKaZALtsMwEG2GWbCTDALttMgH1yMwEG2GWbCTDALttMgAF22WYC7JObCTDALttMgAF22WYCDLCZZgLsss0EGGCXbSbAALtsMwH2yc0EGGCXbSbAALtsMwEG2GWbCbBPbibAALtsMwEG2GWbCTDAZgIMsMs2E2CAXbaZAHcCLrUNLMgnHzvKzNwzD+QF9jSZ6QUG2GWbCbBPbibAALtsMwEG2GWbCTDALttMgH1yMwEG2GWbCTDALttMgAE200yAXbaZAAPsss0EGGCXbSbAPrmZAAPsss0EGGCXbSbAALtsMwH2yc0EGGCXbSbAsf8nlvQPhQAsaeIXWBLAkgCWAJYEsCSAJQEsASwJYEkASwBLAlgSwJIAlgCWBLAkgCUBLAEsCWBJAEsASwJY0g97Ae4LgLPej1NpAAAAAElFTkSuQmCC";
-  const files = createLinearFileTransfer({
-    client: {
-      async query() {
-        return {
-          fileUpload: {
-            success: true,
-            uploadFile: {
-              uploadUrl: "https://storage.example/upload",
-              assetUrl: "https://uploads.linear.app/chart.png",
-              headers: [],
-            },
-          },
-        };
-      },
-    },
-    auth: {
-      async ensureFresh() {
-        return "host-only";
-      },
-    },
-    fetch: async (_url, request) => {
-      expect(request?.method).toBe("PUT");
-      expect(await stateOf(db, "ENG-1")).toBe("running");
-      expect(github.opened).toHaveLength(0);
-      expect(tracker.progress.some((update) => update.kind === "response")).toBe(false);
-      expect(Buffer.from(await new Response(request?.body).arrayBuffer())).toEqual(
-        Buffer.from(png, "base64"),
-      );
-      uploaded = true;
-      return new Response(null, { status: 200 });
-    },
-  });
   const launch: AgentLaunch = (input) => {
     const message = (text: string): FakeScript["steps"][number] => ({
       type: "update",
       update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
     });
-    const steps: FakeScript["steps"] =
-      input.purpose === "classify"
-        ? [message('{"mode":"code"}'), { type: "end" }]
-        : input.purpose === "review"
-          ? emptyReview().steps
-          : [];
+    const steps: FakeScript["steps"] = input.purpose === "review" ? emptyReview().steps : [];
     if (input.purpose === "implement") {
       implementations++;
-      if (input.prompt.includes("corrected chart layout"))
+      if (input.prompt.includes("Continue the task from its branch."))
         steps.push(
           { type: "fs_write", path: "ok.txt", content: "corrected chart" },
           {
@@ -819,7 +740,6 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
             path: "chart.png",
             displayName: "chart.png",
             mimeType: "image/png",
-            attachToIssue: true,
           },
           message("Created the corrected chart and screenshot."),
           { type: "end" },
@@ -827,7 +747,7 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
       else if (input.prompt.includes("Use larger labels"))
         steps.push(
           message("The chart color was chosen."),
-          { type: "fs_write", path: "before-correction.txt", content: "retained" },
+          { type: "fs_write", path: "before-pause.txt", content: "retained" },
           { type: "hang" },
         );
       else if (input.prompt.includes("Handoff from the previous session."))
@@ -870,24 +790,14 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
     );
     return { command: process.execPath, args: [fakeAgent, result, script], env: process.env };
   };
-  const createOrchestrator = () => {
-    gate = new LinearTaskAccess(db, {
-      access: access.adapter,
-      lifecycle,
-      oauthClientId: scope.oauthClientId,
-      appUserId: scope.appUserId,
-      stopSession: (_q, sessionId) =>
-        syncSteps(() => {
-          revoked.push(sessionId);
-        }),
-      interruptSession: (sessionId) => orchestrator.interruptLinearSession(sessionId),
-    });
-    return attachOrchestrator({
+  const createOrchestrator = () =>
+    attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
-      files,
+      workFiles: { root: path.join(layout.pawsRoot, "work-files"), secrets: async () => false },
       secretsDir: path.join(layout.pawsRoot, "secrets"),
       pawsRoot: layout.pawsRoot,
       home: layout.home,
@@ -900,93 +810,40 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
         client: githubClient(layout.bare, github),
       })),
       launch,
-      linearTaskModes: true,
-      linearAccess: gate,
     });
-  };
   let orchestrator = createOrchestrator();
-  const event = async (key: string, body: string | null): Promise<AcceptedLinearEvent> => {
-    const createdAt = Math.max(
-      Date.now(),
-      ((await findOpenQuestion(db, "ses_1"))?.createdAt ?? 0) + 1,
-    );
-    return parseAgentEvent(
-      JSON.stringify({
-        type: "AgentSessionEvent",
-        action: body === null ? "created" : "prompted",
-        ...scope,
-        agentSession: {
-          id: "ses_1",
-          creatorId: "pascal",
-          issue: { id: "issue", team: { id: "team" } },
-        },
-        ...(body === null
-          ? {}
-          : {
-              agentActivity: {
-                id: key,
-                userId: "pascal",
-                createdAt: new Date(createdAt).toISOString(),
-                content: { type: "prompt", body },
-              },
-            }),
-      }),
-      `delivery:${key}`,
-      createdAt,
-    )!;
-  };
-  const sendEvent = async (key: string, body: string | null) => {
-    const incoming = await event(key, body);
-    expect(await gate.accept(incoming)).toBe(true);
-    await orchestrator.onLinearEvent(incoming);
-  };
-  let earlyAnswer: Promise<void> | undefined;
-  let earlyQuestionId: string | undefined;
-  let earlyAnswerState: string | undefined;
-  const askQuestion = tracker.askQuestion;
-  tracker.askQuestion = async (question, options) => {
-    await askQuestion(question, options);
-    if (tracker.questions.length === 1) {
-      earlyQuestionId = (await findOpenQuestion(db, "ses_1"))!.id;
-      earlyAnswer = sendEvent("color-answer", "blue");
-      for (
-        let attempt = 0;
-        attempt < 100 && (await getQuestion(db, earlyQuestionId))?.status !== "answered";
-        attempt++
-      )
-        await Bun.sleep(1);
-      earlyAnswerState = (await getQuestion(db, earlyQuestionId))?.status;
-    }
-  };
-  const waitFor = async (condition: () => boolean) => {
-    for (let i = 0; i < 500 && !condition(); i++) await Bun.sleep(10);
+  const openQuestion = async () =>
+    (await askedQuestions(db)).find((question) => question.status === "open");
+  const waitFor = async (condition: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 500 && !(await condition()); i++) await Bun.sleep(10);
     expect(
-      condition(),
+      await condition(),
       (await debug(layout, db)) +
         JSON.stringify({
           implementations,
           traces,
-          questions: tracker.questions,
-          progress: tracker.progress,
+          questions: await askedQuestions(db),
+          progress: await postedTexts(db),
         }),
     ).toBe(true);
   };
   let initial: Promise<unknown> | undefined;
   try {
-    await sendEvent("created", null);
+    await orchestrator.startIssue("issue");
     initial = tickWithRestarts(jobs, orchestrator, db);
-    await waitFor(() => tracker.questions.length === 1);
+    await waitFor(async () => (await openQuestion()) !== undefined);
+    const first = (await openQuestion())!;
+    expect(await orchestrator.answerQuestion("blue")).toBe("answered");
     await initial;
     await tickWithRestarts(jobs, orchestrator, db);
-    await waitFor(() => tracker.questions.length === 2);
-    await earlyAnswer;
-    expect(earlyAnswerState).toBe("answered");
-    expect(await getQuestion(db, earlyQuestionId!)).toMatchObject({
+    await waitFor(async () => (await askedQuestions(db)).length === 2);
+    expect(await getQuestion(db, first.id)).toMatchObject({
+      status: "answered",
       answer: "blue",
-      answeredBy: "pascal",
+      answeredBy: TEST_STARTER,
     });
     expect(github.opened).toHaveLength(0);
-    expect(tracker.questions[0]?.options).toEqual([
+    expect((await askedQuestions(db))[0]?.options).toEqual([
       { label: "Ocean blue", value: "blue" },
       { label: "Leaf green", value: "green" },
     ]);
@@ -998,79 +855,69 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
     jobs = new JobLoop(db, systemClock);
     outbox = new OutboxDispatcher(db, systemClock);
     orchestrator = createOrchestrator();
-    expect((await findOpenQuestion(db, "ses_1"))?.options).toEqual([
+    expect((await openQuestion())?.options).toEqual([
       { label: "Original labels", value: "original" },
       { label: "Compact labels", value: "compact" },
     ]);
-    const recoveredQuestionId = (await findOpenQuestion(db, "ses_1"))!.id;
-    expect(await getQuestion(db, earlyQuestionId!)).toMatchObject({
+    const recoveredQuestionId = (await openQuestion())!.id;
+    expect(await getQuestion(db, first.id)).toMatchObject({
       answer: "blue",
-      answeredBy: "pascal",
+      answeredBy: TEST_STARTER,
     });
-    await sendEvent("color-answer", "blue");
-    expect((await findOpenQuestion(db, "ses_1"))?.id).toBe(recoveredQuestionId);
-    await sendEvent("label-answer", "Use larger labels and keep the blue color.");
+    expect(
+      await orchestrator.answerFromPaws({
+        questionId: first.id,
+        answer: "green",
+        answeredBy: TEST_STARTER,
+        answeredByName: "Ada",
+      }),
+    ).toBe("rejected");
+    expect((await getQuestion(db, first.id))?.answer).toBe("blue");
+    expect((await openQuestion())?.id).toBe(recoveredQuestionId);
+    expect(await orchestrator.answerQuestion("Use larger labels and keep the blue color.")).toBe(
+      "answered",
+    );
     expect(await getQuestion(db, recoveredQuestionId)).toMatchObject({
       answer: "Use larger labels and keep the blue color.",
-      answeredBy: "pascal",
+      answeredBy: TEST_STARTER,
       status: "answered",
     });
     initial = tickWithRestarts(jobs, orchestrator, db);
     const task = (await listWorkItems(db))[0]!;
     const workspace = worktreePath(layout.pawsRoot, itemPathId((await getWorkItem(db, task.id))!));
-    await waitFor(() => existsSync(path.join(workspace, "before-correction.txt")));
-    await sendEvent("correction", "Use the corrected chart layout and include a screenshot.");
+    await waitFor(() => existsSync(path.join(workspace, "before-pause.txt")));
+    expect(await orchestrator.pauseItem(task.id)).toBe(true);
     await initial;
+    expect(await stateOf(db, "ENG-1")).toBe("paused");
+    expect(await orchestrator.resumeItem(task.id)).toBe(true);
     for (let tick = 0; tick < 10 && (await stateOf(db, "ENG-1")) !== "merged"; tick++)
       await tickWithRestarts(jobs, orchestrator, db);
     expect(implementations).toBe(4);
-    expect(revoked).toEqual([]);
-    expect(lifecycle.started.length).toBeGreaterThan(0);
+    expect(await askedQuestions(db)).toHaveLength(2);
     expect(
-      lifecycle.started.every((start) => start.issueId === "issue" && start.actorId === "pascal"),
-    ).toBe(true);
-    expect(lifecycle.issue.assigneeId).toBe("pascal");
-    expect(lifecycle.issue.delegateId).toBe("app");
-    expect(tracker.statuses.every((update) => update.linearIssueId === "issue")).toBe(true);
-    expect(tracker.questions).toHaveLength(2);
-    expect(
-      (await exec("git", ["--git-dir", layout.bare, "show", "main:before-correction.txt"])).stdout,
+      (await exec("git", ["--git-dir", layout.bare, "show", "main:before-pause.txt"])).stdout,
     ).toBe("retained");
     expect(
       (await exec("git", ["--git-dir", layout.bare, "show", "main:before-restart.txt"])).stdout,
     ).toBe("retained across restart");
-    expect(uploaded).toBe(true);
-    expect(tracker.attachments).toEqual([
-      {
-        id: expect.any(String),
-        issueId: "issue",
-        title: "chart.png",
-        url: "https://uploads.linear.app/chart.png",
-      },
-    ]);
     expect(github.opened).toHaveLength(1);
     expect(github.merged).toHaveLength(1);
     expect(await stateOf(db, "ENG-1"), await debug(layout, db)).toBe("merged");
-    expect(tracker.progress.some((update) => update.body.includes("Epic complete"))).toBe(false);
-    expect(tracker.progress.some((update) => update.kind === "response")).toBe(true);
-    const artifactIndex = tracker.progress.findIndex((update) =>
-      update.body.includes("https://uploads.linear.app/chart.png"),
-    );
-    expect(artifactIndex).toBeGreaterThanOrEqual(0);
-    expect(tracker.progress[artifactIndex]?.kind).toBe("thought");
-    expect(await listArtifacts(db, task.id)).toHaveLength(1);
-    expect((await listArtifacts(db, task.id))[0]).toMatchObject({
-      state: "uploaded",
-      mimeType: "image/png",
-      displayName: "chart.png",
-      sizeBytes: Buffer.from(png, "base64").byteLength,
-      assetUrl: "https://uploads.linear.app/chart.png",
-    });
-    expect(await getQuestion(db, earlyQuestionId!)).toMatchObject({
+    expect((await postedTexts(db)).some((update) => update.kind === "response")).toBe(true);
+    const shown = await db.run((q) => workItemFilesSteps(q, task.id, "output"));
+    expect(shown).toMatchObject([
+      {
+        source: "agent",
+        filename: "chart.png",
+        mediaType: "image/png",
+        sizeBytes: Buffer.from(png, "base64").byteLength,
+      },
+    ]);
+    expect(await getQuestion(db, first.id)).toMatchObject({
       status: "answered",
       answer: "blue",
     });
-    expect(await findOpenQuestion(db, "ses_1")).toBeNull();
+    expect(await openQuestion()).toBeUndefined();
     const recovered = JSON.parse(await readFile(implementationTraces[2]!, "utf8"));
     expect(JSON.stringify(recovered.prompts)).toContain(
       "Use larger labels and keep the blue color.",
@@ -1081,8 +928,7 @@ test("a Linear correction interrupts code, returns a screenshot, and completes a
     const resumed = JSON.parse(await readFile(implementationTraces[3]!, "utf8"));
     expect(JSON.stringify(resumed.prompts)).toContain("blue");
     expect(JSON.stringify(resumed.prompts)).toContain("The chart color was chosen.");
-    expect(JSON.stringify(resumed.prompts)).toContain("corrected chart layout");
-    expect(JSON.stringify(resumed)).not.toContain("host-only");
+    expect(JSON.stringify(resumed.prompts)).toContain("Continue the task from its branch.");
   } finally {
     await orchestrator.shutdown();
     await initial;
@@ -1133,7 +979,11 @@ test("open findings at the accepted head are in the PR body, the PR response and
   expect(
     result.activities.slice(result.activities.indexOf(responses[0]!) + 1),
     result.detail,
-  ).toEqual([responses[1]!]);
+  ).toEqual([
+    { kind: "thought", body: "Fixing CI for ENG-94, fix attempt 1 of 3." },
+    { kind: "thought", body: "Worked for less than a minute." },
+    responses[1]!,
+  ]);
 }, 120_000);
 
 test("without a public URL the open findings say where to check them, with no link", async () => {
@@ -1159,7 +1009,7 @@ test("the PR response lists the follow-ups the item's agent filed", async () => 
   );
 }, 120_000);
 
-test("a PR session stays quiet through a CI fix and rebase re-verification until its merged response", async () => {
+test("after the PR response a CI fix and a rebase re-verification post no second response until the merged one", async () => {
   const result = await runCiFix({ failRounds: 1, rebaseAfterPr: true });
   expect(result.state, result.detail).toBe("merged");
   expect(result.implementRuns, result.detail).toBe(2);
@@ -1171,5 +1021,9 @@ test("a PR session stays quiet through a CI fix and rebase re-verification until
   expect(
     result.activities.slice(result.activities.indexOf(responses[0]!) + 1),
     result.detail,
-  ).toEqual([responses[1]!]);
+  ).toEqual([
+    { kind: "thought", body: "Fixing CI for ENG-94, fix attempt 1 of 3." },
+    { kind: "thought", body: "Worked for less than a minute." },
+    responses[1]!,
+  ]);
 }, 120_000);

@@ -28,7 +28,6 @@ export default {
   ],
   summary:
     "Work started in Paws with no issue, saved as a plan, runs one read-only plan turn on the connected repository. The plan is the response on its Paws session, nothing is filed and no pull request opens. A plan with no repository gets a prompt that mentions neither a repository nor Closeout.",
-  linearTaskModes: true,
   agent(input) {
     if (input.purpose !== "plan") return [];
     return [
@@ -114,11 +113,11 @@ export default {
       openLaunch?.prompt,
     );
     proof.expect("no pull request opened", proof.github.opened.length === 0, proof.github.opened);
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
       "no question was asked and nothing was posted to Linear",
-      proof.linear.questions.length === 0 && proof.linear.progress.length === 0,
-      { progress: proof.linear.progress, questions: proof.linear.questions },
+      (await proof.questions()).length === 0 && (await proof.rowsForLinear()).length === 0,
+      { rows: await proof.rowsForLinear(), questions: await proof.questions() },
     );
   },
 } satisfies Proof;

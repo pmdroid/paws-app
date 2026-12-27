@@ -17,17 +17,17 @@ export default {
     "src/db/items.ts",
     "packages/plugin-github/src/github/stopped.ts",
     "packages/plugin-linear/src/linear/administration.ts",
-    "src/loop/linear-administration.ts",
+    "src/loop/issue-closed.ts",
     "src/loop/orchestrator.ts",
   ],
   summary:
-    "Moving the issue to Canceled in Linear while its pull request waits in the merge queue closes the pull request with a comment and ends the session.",
+    "Cancelling the issue in its tracker while its pull request waits in the merge queue closes the pull request with a comment and ends the session.",
   ciPending: true,
   agent: (input) => [
     { type: "fs_write", path: join(input.worktree, "widgets.txt"), content: "12\n" },
   ],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const queued = await proof.waitFor(
       "the pull request is open and the item waits in the merge queue",
       async () =>
@@ -52,7 +52,7 @@ export default {
       1,
       false,
     );
-    await proof.cancelInLinear();
+    await proof.cancelIssue();
     const job = await proof.store.run((q) => getJobSteps(q, delivery));
     proof.expect("cancellation finishes the pending stop delivery", job?.status === "done", job);
     const progress = (await listCloseoutProgress(proof.store)).find((row) => row.id === orphan);
@@ -64,7 +64,7 @@ export default {
     const closed = await proof.waitFor("the pull request is closed", () =>
       proof.github.closed.has(1),
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     proof.expect(
       "the item is cancelled",
       (await proof.itemState()) === "cancelled",
@@ -75,7 +75,7 @@ export default {
     );
     proof.expect("Paws comments on the pull request", comment?.outcome === "201", comment);
     proof.expect("the pull request is closed", closed, [...proof.github.closed]);
-    const response = proof.linear.progress.at(-1);
+    const response = (await proof.posts()).at(-1);
     proof.expect(
       "the session ends with a response that says the PR was closed",
       response?.kind === "response" && response.body.includes("PR #1 was closed"),

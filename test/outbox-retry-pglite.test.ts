@@ -1,15 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND } from "../src/core";
 import {
   claimOutboxHeadsSteps,
   enqueueOutboxSteps,
   getOutboxSteps,
   listJobsSteps,
   listOutboxSteps,
-  onJobReady,
   readSetting,
-  retryOutbox,
   retryOutboxSteps,
   type Db,
   type NewOutbox,
@@ -18,9 +15,7 @@ import {
 import { describePglite, insertWorkItem, seed, type PgliteTestDb } from "./pglite-fixtures";
 
 const handles: PgliteTestDb[] = [];
-const stops: (() => void)[] = [];
 afterEach(async () => {
-  for (const stop of stops.splice(0)) stop();
   for (const handle of handles.splice(0)) await handle.close();
 });
 
@@ -155,35 +150,27 @@ describePglite((open) => {
     });
   });
 
-  test("a dead redelivery re-asks its question once per lineage and wakes the job loop", async () => {
+  test("a dead redelivery stays dead and queues nothing in its place", async () => {
     const db = await connect(open);
     await awaitingQuestion(db);
-    let woken = 0;
-    stops.push(
-      onJobReady((source) => {
-        if (source === db) woken += 1;
-      }),
-    );
-    await enqueue(db, elicitation("ask:redelivery"));
-    const row = await claimOne(db, 0);
-    await retryOutbox(db, row, new Error("down"), { now: 10 });
-    const jobs = await db.run(listJobsSteps);
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0]).toMatchObject({
-      queue: JOB_KIND.reaskQuestion,
-      jobKey: `${JOB_KIND.reaskQuestion}:question`,
-      payload: { itemId: "item", questionId: "question" },
-    });
-    expect(woken).toBe(1);
-
-    await enqueue(db, { ...elicitation("other:reask"), orderingKey: "ses-2" });
-    const again = await claimOne(db, 20);
-    const result = await db.transaction((q) =>
-      retryOutboxSteps(q, again, new Error("down"), { now: 20 }),
-    );
-    expect(result).toEqual({ reasked: false });
-    expect(await db.run(listJobsSteps)).toHaveLength(1);
-    expect(woken).toBe(1);
+    for (const [key, session, at] of [
+      ["ask:redelivery", "ses", 0],
+      ["other:reask", "ses-2", 20],
+    ] as const) {
+      const id = await enqueue(db, { ...elicitation(key), orderingKey: session });
+      const row = await claimOne(db, at);
+      expect(row.id).toBe(id);
+      const result = await db.transaction((q) =>
+        retryOutboxSteps(q, row, new Error("down"), { now: at + 10 }),
+      );
+      expect(result).toEqual({ reasked: false });
+      expect(await db.run((q) => getOutboxSteps(q, id))).toMatchObject({
+        status: "dead",
+        error: "down",
+      });
+      expect(await db.run((q) => listOutboxSteps(q, session))).toHaveLength(1);
+    }
+    expect(await db.run(listJobsSteps)).toEqual([]);
   });
 
   test("a dead elicitation of an answered question stays dead", async () => {

@@ -91,7 +91,6 @@ test("a runner-backed run gets mise.toml's runtimes from the mirror while origin
   });
   try {
     await orchestrator.startIssue();
-    await db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" })));
     await jobs.tick();
     expect(lists).toEqual([{ runtimes: [{ tool: "bun", version: "1.4.2" }], notices: [] }]);
     expect(journal.filter((line) => line.startsWith("runtimes "))).toEqual([]);
@@ -101,20 +100,3 @@ test("a runner-backed run gets mise.toml's runtimes from the mirror while origin
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
-
-function created(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
-}

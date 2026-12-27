@@ -1,19 +1,8 @@
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
-import { FakeClock } from "../src/core";
-import {
-  JobLoop,
-  OutboxDispatcher,
-  bindLinearSessionTask,
-  ensureLinearSession,
-  insertQueuedItem,
-  listOutbox,
-} from "../src/db";
-import { createFakeTracker } from "../src/linear";
-import type { SessionUpdate } from "../src/core";
-import { deliverLinearOutbox, Orchestrator } from "../src/loop";
+import { FakeClock, type SessionUpdate } from "../src/core";
+import { JobLoop, OutboxDispatcher, insertQueuedItem, listOutbox } from "../src/db";
+import { Orchestrator } from "../src/loop";
 import type { ItemWait } from "../src/scheduler";
-import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -21,16 +10,11 @@ import { tempStore } from "./pglite";
 test("a blocked item's plan keeps one wait step whatever order its blockers come in", async () => {
   const { db, close } = await tempStore();
   const clock = new FakeClock(1_000);
-  const tracker = createFakeTracker();
-  const outbox = new OutboxDispatcher(db, clock);
-  outbox.setHandler((row, context) =>
-    deliverLinearOutbox(row, tracker, async () => {}, context, db),
-  );
   const orchestrator = new Orchestrator({
     store: db,
     admission: workspaceAdmission(db),
     jobs: new JobLoop(db, clock),
-    outbox,
+    outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: tempHome(),
     scheduling: async () => ({}),
@@ -38,29 +22,18 @@ test("a blocked item's plan keeps one wait step whatever order its blockers come
   const noteWaits = (waits: ItemWait[]) =>
     (orchestrator as unknown as { noteWaits(waits: ItemWait[]): Promise<void> }).noteWaits(waits);
   try {
-    const item = await insertQueuedItem(db, { id: "blocked", now: 1_000, sessionKey: "session" });
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ linearIdentifier: "PAS-1" })
-        .where(eq(q.t.workItem.id, "blocked")),
-    );
-    await ensureLinearSession(db, {
-      sessionId: "session",
-      issueId: item.linearIssueId,
-      now: 1_000,
-    });
-    await bindLinearSessionTask(db, "session", item.delegationId);
+    const item = await insertQueuedItem(db, { id: "blocked", now: 1_000 });
+    const { sessionId } = item;
     const wait = (blockers: string[]): ItemWait => ({
       itemId: "blocked",
-      sessionId: "session",
+      sessionId,
       identifier: "PAS-1",
       version: item.version,
       kind: "blocked",
       blockers,
     });
     const plans = async () =>
-      (await listOutbox(db, "session")).filter((row) => row.op === "linear.session.plan");
+      (await listOutbox(db, sessionId)).filter((row) => row.op === "linear.session.plan");
     const plan = async () => ((await plans()).at(-1)!.payload as SessionUpdate).plan ?? [];
     const waitSteps = async () =>
       (await plan()).filter((step) => step.content.startsWith("Waiting for "));
@@ -78,8 +51,6 @@ test("a blocked item's plan keeps one wait step whatever order its blockers come
     expect(await waitSteps()).toEqual([
       { content: "Waiting for PAS-3, PAS-4, PAS-12", status: "inProgress" },
     ]);
-    while ((await outbox.tick()).length) await outbox.idle();
-    expect(tracker.sessionUpdates.findLast((update) => update.plan)?.plan).toEqual(await plan());
   } finally {
     await orchestrator.shutdown();
     await close();

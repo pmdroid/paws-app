@@ -1,3 +1,10 @@
+import {
+  askedQuestions,
+  attachTestWork,
+  type TestIssue,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+} from "./start-work";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
@@ -26,11 +33,9 @@ import {
   getWorkItem,
   listWorkItems,
   postgresDb,
-  putWorkspaceUser,
   recordCiRerun,
   recordItemCandidate,
   saveCheckpoint,
-  syncWorkspaceMember,
   type Db,
   type PgliteDb,
 } from "../src/db";
@@ -42,10 +47,8 @@ import {
   pushBranch,
 } from "../packages/plugin-github/src/github";
 import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { itemPathId, type AgentLaunch } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
-import { findOpenQuestion } from "../src/questions";
+import { taskBranchKey } from "../src/loop/sources";
 import { githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { seed as seedRows } from "./pglite-fixtures";
@@ -88,15 +91,14 @@ function instance(input: {
   const clock: Clock = { now: () => Date.now(), mono: () => Math.floor(performance.now()) };
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ACME-7",
       title: "Settings screen",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const clone = cloneRunner(repository, async (options): Promise<RunAgentResult> => {
     if (options.checkpoint !== false) return runAgent(options);
     input.checkpointAtCheck?.push((await listWorkItems(db))[0]?.checkpoint);
@@ -169,8 +171,9 @@ function instance(input: {
   const githubPaths: string[] = [];
   let rerunPosts = 0;
   let readsAfterPost = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -230,7 +233,6 @@ function instance(input: {
     pawsRoot,
     db,
     jobs,
-    tracker,
     github,
     orchestrator,
     flush,
@@ -250,8 +252,7 @@ test.each(["missing", "stale"])(
     const a = instance({ root, name: "a", bare, shared, checksRuns });
     const b = instance({ root, name: "b", bare, shared, checksRuns });
     try {
-      await a.orchestrator.onLinearEvent(created());
-      await seedRows(a.db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
+      await a.orchestrator.startIssue();
       const turn = a.jobs.tick();
       await attachRunnerLease(a.db);
       await turn;
@@ -279,14 +280,15 @@ test.each(["missing", "stale"])(
       }
 
       expect(existsSync(path.join(b.pawsRoot, "runs", item.currentRunId!))).toBe(false);
-      const question = (await findOpenQuestion(b.db, "ses_1"))!;
+      const question = (await openQuestion(b.db))!;
       expect(
         await b.orchestrator.decideLinkAsk({
           questionId: question.id,
           decision: "approve",
           note: "The field moved to a new route.",
-          answeredBy: "delegator-1",
-          actor: { workspaceId: "ws-1", userId: "user-1", name: "Owner" },
+          answeredBy: TEST_STARTER,
+          actor: { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" },
+          workspaceAdmin: true,
         }),
       ).toBe("answered");
       while ((await b.jobs.tick([JOB_KIND.reverify])) !== null);
@@ -362,7 +364,7 @@ test("verification keeps the runner checkpoint's main", async () => {
   const checkpointAtCheck: unknown[] = [];
   const a = instance({ root, name: "a", bare, shared, checksRuns: [], checkpointAtCheck });
   try {
-    await a.orchestrator.onLinearEvent(created());
+    await a.orchestrator.startIssue();
     const turn = a.jobs.tick();
     await attachRunnerLease(a.db);
     await turn;
@@ -399,8 +401,7 @@ test.each(["missing", "invalid"])(
       journal: (line) => journal.push(line),
     });
     try {
-      await a.orchestrator.onLinearEvent(created());
-      await seedRows(a.db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
+      await a.orchestrator.startIssue();
       const turn = a.jobs.tick();
       await attachRunnerLease(a.db);
       await turn;
@@ -421,7 +422,7 @@ test.each(["missing", "invalid"])(
       expect(journal.some((line) => line.includes("is invalid: /closeout/test"))).toBe(
         setting === "invalid",
       );
-      expect(a.tracker.questions).toHaveLength(0);
+      expect(await askedQuestions(a.db)).toHaveLength(0);
     } finally {
       await a.orchestrator.shutdown();
       await shared.$client.close();
@@ -463,8 +464,7 @@ test.each(["imported", "refused", "cancelled", "spent"])(
       cancelFirstCiRun: interruptedCi,
     });
     try {
-      await a.orchestrator.onLinearEvent(created());
-      await seedRows(a.db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
+      await a.orchestrator.startIssue();
       const turn = a.jobs.tick();
       await attachRunnerLease(a.db);
       await turn;
@@ -491,7 +491,7 @@ test.each(["imported", "refused", "cancelled", "spent"])(
         ),
         detail,
       ).toBe(outcome === "refused" ? "" : recorded.sha);
-      const asked = a.tracker.questions.at(-1)?.body ?? "";
+      const asked = (await askedQuestions(a.db)).at(-1)?.body ?? "";
       expect(asked, detail).toContain(
         interruptedCi
           ? "CI run 7 was cancelled"
@@ -500,7 +500,7 @@ test.each(["imported", "refused", "cancelled", "spent"])(
       expect(asked, detail).not.toContain("never started");
       expect((await getWorkItem(a.db, item.id))?.checkpoint?.localTestHead, detail).toBeUndefined();
       if (outcome === "refused") return;
-      const question = (await findOpenQuestion(a.db, "ses_1"))!;
+      const question = (await openQuestion(a.db))!;
       expect(question.options).toContain("Retry Closeout");
       const jobs = CI_TEST_SHARDS.map((name) => ({ name, conclusion: "success" }));
       if (!interruptedCi)
@@ -513,13 +513,9 @@ test.each(["imported", "refused", "cancelled", "spent"])(
           reason: "already tried",
           at: Date.now(),
         });
-      await a.orchestrator.onLinearEvent({
-        ...created(),
-        dedupeKey: "retry",
-        action: "prompted",
-        body: "Retry Closeout",
-        payload: JSON.stringify({ questionId: question.id, answeredBy: "pascal" }),
-      });
+      expect(await a.orchestrator.answerQuestion("Retry Closeout", item.sessionId!)).toBe(
+        "answered",
+      );
       await waitFor(
         async () => {
           await a.jobs.tick([JOB_KIND.reverify]);
@@ -529,7 +525,7 @@ test.each(["imported", "refused", "cancelled", "spent"])(
         },
         { timeoutMs: 60_000, what: "Retry Closeout to settle" },
       );
-      expect(a.tracker.questions, journal.join("\n")).toHaveLength(1);
+      expect(await askedQuestions(a.db), journal.join("\n")).toHaveLength(1);
       expect((await getWorkItem(a.db, item.id))?.acceptedHead).toBe(recorded.sha);
       expect(a.rerunPosts()).toBe(outcome === "cancelled" ? 1 : 0);
       expect(checksRuns).toEqual(local ? [`a:${recorded.sha}`] : []);
@@ -538,8 +534,8 @@ test.each(["imported", "refused", "cancelled", "spent"])(
         ref,
         expected: recorded.sha,
         ci: true,
-        issue: item.linearIdentifier!,
-        branchKey: itemPathId(item).toLowerCase(),
+        issue: item.key,
+        branchKey: taskBranchKey(item),
         owner: repository.owner,
         repo: repository.repo,
         remoteUrl: bare,
@@ -711,38 +707,23 @@ async function originWithPolicy(
   return bare;
 }
 
+async function openQuestion(db: Db) {
+  return (await askedQuestions(db)).find((question) => question.status === "open") ?? null;
+}
+
 async function attachRunnerLease(db: Db): Promise<void> {
   for (let attempt = 0; attempt < 2000; attempt += 1) {
     const item = (await listWorkItems(db))[0];
     const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
     if (run?.status === "active") {
       const now = Date.now();
-      const userId = await putWorkspaceUser(db, {
-        id: "user-1",
-        linearUserId: "user-linear",
-        name: "Owner",
-        email: "owner@example.invalid",
-      });
-      await seedRows(db, (q) =>
-        q.orm
-          .insert(q.t.workspace)
-          .values({ id: "ws-1", linearOrganizationId: "org-1", name: "Workspace", createdAt: now }),
-      );
-      await syncWorkspaceMember(db, {
-        workspaceId: "ws-1",
-        userId,
-        role: "admin",
-        active: true,
-        teamIds: [],
-        now,
-      });
       await seedRows(
         db,
         (q) =>
           q.orm.insert(q.t.runner).values({
             id: "runner-1",
-            workspaceId: "ws-1",
-            ownerUserId: userId,
+            workspaceId: TEST_WORKSPACE,
+            ownerUserId: TEST_STARTER,
             name: "Runner",
             status: "active",
             createdAt: now,
@@ -753,7 +734,7 @@ async function attachRunnerLease(db: Db): Promise<void> {
           q.orm.insert(q.t.runnerWork).values({
             runId: run.id,
             runnerId: "runner-1",
-            workspaceId: "ws-1",
+            workspaceId: TEST_WORKSPACE,
             generation: 1,
             runnerFence: 0,
             commandId: `cmd-${run.id}`,
@@ -765,21 +746,4 @@ async function attachRunnerLease(db: Db): Promise<void> {
     await Bun.sleep(10);
   }
   throw new Error("implement run did not become active");
-}
-
-function created(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
 }

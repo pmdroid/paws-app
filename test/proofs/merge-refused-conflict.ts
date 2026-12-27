@@ -38,28 +38,28 @@ export default {
       }
       return fake(request);
     };
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor("the head waits", async () => (await proof.itemState()) === "merge_queue");
     proof.github.ci.pending = false;
-    const thoughts = () =>
-      proof.linear.progress.filter(
+    const thoughts = async () =>
+      (await proof.posts()).filter(
         (entry) => entry.kind === "thought" && entry.body.startsWith("Main moved and #"),
       );
     const returned = await proof.waitFor(
       "the refused item goes back to its agent to rebase",
-      () => refused.length === 1 && rebasePrompts.length > 0 && thoughts().length > 0,
+      async () => refused.length === 1 && rebasePrompts.length > 0 && (await thoughts()).length > 0,
       120_000,
     );
     proof.expect(
       "GitHub's conflict refusal sends the item back to rebase with one merge-conflict thought",
-      returned && thoughts().length === 1,
-      { refused, rebasePrompts: rebasePrompts.length, thoughts: thoughts() },
+      returned && (await thoughts()).length === 1,
+      { refused, rebasePrompts: rebasePrompts.length, thoughts: await thoughts() },
     );
     proof.expect(
       "nobody was asked",
-      proof.linear.questions.length === 0 &&
-        proof.linear.progress.every((update) => update.kind !== "elicitation"),
-      proof.linear.progress,
+      (await proof.questions()).length === 0 &&
+        (await proof.posts()).every((update) => update.kind !== "elicitation"),
+      await proof.posts(),
     );
   },
 } satisfies Proof;

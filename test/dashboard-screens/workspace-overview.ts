@@ -4,7 +4,6 @@ const api = {
   ...statusApi(),
   "/api/settings/experimental": {
     prLabelTool: true,
-    linkedPullRequests: true,
     pullRequestArtifacts: false,
     pluginSystem: false,
   },

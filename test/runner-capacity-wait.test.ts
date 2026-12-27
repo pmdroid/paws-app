@@ -1,4 +1,10 @@
-import { attachTestWork, type TestIssue } from "./start-work";
+import {
+  attachTestWork,
+  seedTestWorkspace,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "./start-work";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
@@ -14,21 +20,15 @@ import { FakeClock, JOB_KIND } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  bindLinearSessionTask,
-  consumeWorkspaceBootstrap,
   getWorkItem,
   insertQueuedItem,
   insertRun,
   beginImplementRun,
   listJobs,
   listWorkItems,
-  putWorkspaceUser,
-  recordLinearInstallation,
   type Job,
   type Q,
 } from "../src/db";
-import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle } from "../src/linear";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -38,11 +38,12 @@ import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
-import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
+const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
 const previousGitConfig = gitConfig.map((key) => process.env[key]);
 
@@ -93,27 +94,7 @@ async function capacity(mixed: boolean) {
   const { db, close } = await tempStore();
   const now = Date.now();
   const clock = new FakeClock(now);
-  const userId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  const workspace = await consumeWorkspaceBootstrap(db, {
-    id: workspaceId(),
-    organizationId: "org",
-    name: "Fixture",
-    userId,
-    tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now)),
-    now,
-  });
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .insert(q.t.workspaceRepository)
-        .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "team" }),
-    ),
-  );
+  await seedTestWorkspace(db, [REPOSITORY]);
   const runnerRow = (q: Q, id: string, values: Partial<typeof q.t.runner.$inferInsert>) =>
     q.exec(q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, id)));
   const issuer = join(root, "issuer");
@@ -123,8 +104,8 @@ async function capacity(mixed: boolean) {
     disconnect() {},
   });
   const owner = {
-    workspaceId: workspace.id,
-    userId,
+    workspaceId: TEST_WORKSPACE,
+    userId: TEST_STARTER,
     role: "admin" as const,
     authenticatedAt: now,
     teamIds: [],
@@ -154,7 +135,7 @@ async function capacity(mixed: boolean) {
       q.orm.insert(q.t.runnerWork).values({
         runId: otherRun.id,
         runnerId: busyRunner,
-        workspaceId: workspace.id,
+        workspaceId: TEST_WORKSPACE,
         generation: 1,
         runnerFence: 0,
         commandId: "other",
@@ -180,7 +161,7 @@ async function capacity(mixed: boolean) {
     runId: otherRun.id,
     generation: 1,
     runnerId: busyRunner,
-    workspaceId: workspace.id,
+    workspaceId: TEST_WORKSPACE,
     issuedAt: now - 120_000,
     expiresAt: now - 60_000,
   });
@@ -207,9 +188,7 @@ async function capacity(mixed: boolean) {
     placement: {
       ...placement,
       async candidates(request) {
-        const want = waiting.has(
-          (await getWorkItem(db, request.itemId ?? ""))?.linearIdentifier ?? "",
-        )
+        const want = waiting.has((await getWorkItem(db, request.itemId ?? ""))?.key ?? "")
           ? busyRunner
           : freeRunner;
         if (mixed && want === busyRunner) {
@@ -257,7 +236,7 @@ async function capacity(mixed: boolean) {
     pawsRoot: root,
     home: root,
     issues,
-    repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
+    repositories: [REPOSITORY],
     scheduling: async () => ({}),
     launch() {
       return { command: "/forbidden-local-agent", args: [] };
@@ -312,43 +291,7 @@ async function capacity(mixed: boolean) {
   const controller = new AbortController();
   let loop: Promise<void> | undefined;
   try {
-    for (const [index] of identifiers.entries()) {
-      await orchestrator.startIssue();
-      const item = (await listWorkItems(db)).find((row) => row.sessionKey === `session-${index}`)!;
-      await recordLinearInstallation(db, {
-        organizationId: "org",
-        oauthClientId: "app",
-        appUserId: "app-user",
-        sessionId: `session-${index}`,
-        teamId: "team",
-        observedAtMs: now,
-      });
-      await bindLinearSessionTask(db, `session-${index}`, item.delegationId, {
-        actorId: "owner",
-      });
-      await db.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.workItem)
-            .set({ ownerUserId: userId })
-            .where(eq(q.t.workItem.id, item.id)),
-        ),
-      );
-      await syncItemDependencies(db, {
-        itemId: item.id,
-        workspaceId: workspace.id,
-        expectedGeneration: 0,
-        issues,
-        lifecycle: createFakeLinearIssueLifecycle({
-          id: `issue-${index}`,
-          teamId: "team",
-          assigneeId: "owner",
-          delegateId: "app-user",
-          stateType: "started",
-          projectId: "project",
-        }),
-      });
-    }
+    for (const identifier of identifiers) await orchestrator.startIssue(identifier);
     if (mixed) {
       const item = (await listWorkItems(db)).find((row) => row.key === "ENG-1")!;
       await beginImplementRun(db, item.id, now);

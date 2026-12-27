@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import {
   delegationHasItemWithoutSnapshotSteps,
   delegationHasReconciliationWorkSteps,
-  dependencySnapshotGenerationSteps,
   itemSpecificationPresentSteps,
   latestIssueIdentifierSteps,
   listBlocksOfSteps,
@@ -120,7 +119,6 @@ describePglite((connect) => {
     );
     expect(await db.run((q) => delegationHasItemWithoutSnapshotSteps(q, "d1"))).toBe(true);
     expect(await db.run((q) => readDependencySnapshotSteps(q, "a"))).toBeNull();
-    expect(await db.run((q) => dependencySnapshotGenerationSteps(q, "a"))).toBeUndefined();
 
     await db.run((q) => saveDependencySnapshotSteps(q, { itemId: "a", ...snapshot }));
     await db.run((q) =>
@@ -138,7 +136,7 @@ describePglite((connect) => {
     await db.run((q) =>
       saveDependencySnapshotSteps(q, { itemId: "a", ...snapshot, generation: 2 }),
     );
-    expect(await db.run((q) => dependencySnapshotGenerationSteps(q, "a"))).toBe(2);
+    expect((await db.run((q) => readDependencySnapshotSteps(q, "a")))?.generation).toBe(2);
     expect(await db.run((q) => delegationHasItemWithoutSnapshotSteps(q, "d1"))).toBe(true);
 
     await db.run((q) => saveDependencySnapshotSteps(q, { itemId: "b", ...snapshot }));

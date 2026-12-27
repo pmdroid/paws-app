@@ -1,4 +1,10 @@
-import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
+import {
+  askedQuestions,
+  attachTestWork,
+  postedTexts,
+  TEST_STARTER,
+  type TestIssue,
+} from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
@@ -41,7 +47,6 @@ import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { type AgentLaunch } from "../src/loop";
 import { recoverStalledCloseout } from "../src/loop/closeout-stall";
-import { findOpenQuestion } from "../src/questions";
 import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
 import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
@@ -155,7 +160,7 @@ test("a job that ends without a Closeout result re-verifies the same head after 
       `job ${f.jobId} ${JOB_KIND.start} left item ${item.id} (ENG-7) in verifying: the job ended without a Closeout result`,
     ]);
     expect((await getWorkItem(f.db, item.id))?.state).toBe("verifying");
-    expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+    expect(await f.openQuestion()).toBeNull();
     expect(await listCloseoutRecoveries(f.db, item.id)).toHaveLength(0);
     const [retry, ...rest] = await closeoutFaultJobs(f.db);
     expect(rest).toEqual([]);
@@ -206,7 +211,7 @@ test("repeated Closeout faults on one head back off further and the fourth asks 
         (pending.payload as { closeoutFaults: { reasons: string[] } }).closeoutFaults.reasons,
       ).toHaveLength(fault);
       delays.push(pending.runAt - pending.createdAt);
-      expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+      expect(await f.openQuestion()).toBeNull();
       await setJob(f.db, pending.id, { runAt: 0 });
       await f.tickReverify();
       await f.flush();
@@ -214,7 +219,7 @@ test("repeated Closeout faults on one head back off further and the fourth asks 
     expect(delays).toEqual([60_000, 5 * 60_000, 15 * 60_000]);
     expect(await closeoutFaultJobs(f.db)).toHaveLength(3);
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
-    expect((await findOpenQuestion(f.db, "ses_1"))?.kind).toBe("closeout-help");
+    expect((await f.openQuestion())?.kind).toBe("closeout-help");
     const asks = (await askedQuestions(f.db)).filter((question) =>
       question.body.includes("Verification stopped without moving the task on"),
     );
@@ -242,7 +247,7 @@ test("a successful re-verify after one Closeout fault reaches the merge queue an
 
     expect((await listJobs(f.db)).find((job) => job.id === retry!.id)?.status).toBe("done");
     expect((await getWorkItem(f.db, item.id))?.state).toBe("merge_queue");
-    expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+    expect(await f.openQuestion()).toBeNull();
     expect(
       (await listJobs(f.db)).filter(
         (job) => job.status === "pending" && "closeoutFaults" in (job.payload as object),
@@ -279,7 +284,7 @@ test("a reverify waits beside the turn's own Closeout and survives its state cha
       currentRunId: runId,
     });
     expect(f.stalls()).toEqual([]);
-    expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+    expect(await f.openQuestion()).toBeNull();
 
     f.release();
     await f.turn;
@@ -473,7 +478,7 @@ for (const hold of ["sibling", "live-decide"] as const)
       });
       expect(f.gate.runs).toHaveLength(1);
       expect(f.gate.decisions).toHaveLength(0);
-      expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+      expect(await f.openQuestion()).toBeNull();
       if (hold === "sibling") contexts.delete(item.id);
       else {
         f.release();
@@ -651,7 +656,7 @@ test("a prolonged sibling ownership hold cannot interrupt its healthy owner", as
       lastError: null,
     });
     expect((await getWorkItem(f.db, item.id))?.state).toBe("merge_queue");
-    expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+    expect(await f.openQuestion()).toBeNull();
     expect(f.gate.runs).toHaveLength(1);
   } finally {
     f.release();
@@ -672,7 +677,7 @@ test("a long live Closeout finishes without a waiter opening a blocked question"
     await setJob(f.db, f.jobId, { queue: "held-test-turn" });
     await f.tickReverify();
     expect((await getWorkItem(f.db, item.id))?.state).toBe("verifying");
-    expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+    expect(await f.openQuestion()).toBeNull();
     expect((await listJobs(f.db)).find((j) => j.id === jobId)?.status).toBe("pending");
     f.release();
     await f.turn;
@@ -716,7 +721,7 @@ test("ownership acquired during preparation preserves the original wait timer", 
       attempts: 0,
     });
     expect(f.gate.runs).toHaveLength(1);
-    expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+    expect(await f.openQuestion()).toBeNull();
   } finally {
     f.release();
     await f.turn;
@@ -761,7 +766,7 @@ for (const state of [
       await f.tickReverify();
       contexts.delete(item.id);
       expect((await listJobs(f.db)).find((job) => job.id === jobId)?.status).toBe("done");
-      expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+      expect(await f.openQuestion()).toBeNull();
       expect((await getWorkItem(f.db, item.id))?.state).toBe(
         state === "cancel-requested" ? "verifying" : state,
       );
@@ -810,7 +815,7 @@ test("an ownership timer is cleared before work and a later hold starts a fresh 
     expect(
       (waiting.payload as { verificationWaitSince: number }).verificationWaitSince,
     ).toBeGreaterThan(Date.now() - 10_000);
-    expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+    expect(await f.openQuestion()).toBeNull();
   } finally {
     f.release();
     await f.turn;
@@ -818,49 +823,45 @@ test("an ownership timer is cleared before work and a later hold starts a fresh 
   }
 }, 90_000);
 
-for (const problem of ["no-session", "notification-error"] as const)
-  test(`an ownership timeout with ${problem} has a terminal outcome`, async () => {
-    const f = await verifyingWithHeldGate({ remote: true });
-    try {
-      f.release();
-      await f.turn;
-      await f.restart();
-      const item = (await listWorkItems(f.db))[0]!;
-      const internals = f.orchestrator as unknown as {
-        jobContexts: Map<string, unknown>;
-        activitySession: () => string | null;
-        askCloseoutHelp: () => Promise<void>;
-      };
-      await setRun(f.db, item.currentRunId!, { status: "active" });
-      await setRunnerWork(f.db, item.currentRunId!, {
-        endedAt: null,
-        leaseUntil: Date.now() + 60_000,
-      });
-      await runnerEvent(f.db, item.currentRunId!, Date.now());
-      if (problem === "no-session") internals.activitySession = () => null;
-      else
-        internals.askCloseoutHelp = async () => {
-          throw new Error("fixture notification unavailable");
-        };
-      const jobId = await enqueueJob(f.db, {
-        queue: JOB_KIND.reverify,
-        maxAttempts: 1,
-        payload: { itemId: item.id, verificationWaitSince: Date.now() - 30 * 60_000 },
-        now: Date.now(),
-      });
-      await f.tickReverify();
-      internals.jobContexts.delete(item.id);
-      expect((await getWorkItem(f.db, item.id))?.state).toBe("failed");
-      expect(["done", "cancelled"]).toContain(
-        (await listJobs(f.db)).find((job) => job.id === jobId)?.status ?? "",
-      );
-      expect(f.gate.runs).toHaveLength(1);
-    } finally {
-      f.release();
-      await f.turn;
-      await f.close();
-    }
-  }, 90_000);
+test("an ownership timeout whose question can't be asked has a terminal outcome", async () => {
+  const f = await verifyingWithHeldGate({ remote: true });
+  try {
+    f.release();
+    await f.turn;
+    await f.restart();
+    const item = (await listWorkItems(f.db))[0]!;
+    const internals = f.orchestrator as unknown as {
+      jobContexts: Map<string, unknown>;
+      askCloseoutHelp: () => Promise<void>;
+    };
+    await setRun(f.db, item.currentRunId!, { status: "active" });
+    await setRunnerWork(f.db, item.currentRunId!, {
+      endedAt: null,
+      leaseUntil: Date.now() + 60_000,
+    });
+    await runnerEvent(f.db, item.currentRunId!, Date.now());
+    internals.askCloseoutHelp = async () => {
+      throw new Error("fixture notification unavailable");
+    };
+    const jobId = await enqueueJob(f.db, {
+      queue: JOB_KIND.reverify,
+      maxAttempts: 1,
+      payload: { itemId: item.id, verificationWaitSince: Date.now() - 30 * 60_000 },
+      now: Date.now(),
+    });
+    await f.tickReverify();
+    internals.jobContexts.delete(item.id);
+    expect((await getWorkItem(f.db, item.id))?.state).toBe("failed");
+    expect(["done", "cancelled"]).toContain(
+      (await listJobs(f.db)).find((job) => job.id === jobId)?.status ?? "",
+    );
+    expect(f.gate.runs).toHaveLength(1);
+  } finally {
+    f.release();
+    await f.turn;
+    await f.close();
+  }
+}, 90_000);
 
 for (const state of ["verifying", "merge_queue"] as const)
   for (const lease of ["missing", "expired", "live", "grace", "stale", "silent"] as const)
@@ -949,7 +950,7 @@ for (const state of ["verifying", "merge_queue"] as const)
             status: "ended",
           });
         }
-        expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+        expect(await f.openQuestion()).toBeNull();
         expect(f.stalls()).toEqual([]);
         expect(
           await f.db.run((q) =>
@@ -1055,7 +1056,7 @@ test("running out of review attempts asks on the item page instead of failing", 
     await f.flush();
 
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
-    const question = (await findOpenQuestion(f.db, "ses_1"))!;
+    const question = (await f.openQuestion())!;
     expect(question.kind).toBe("link");
     expect(await getLinkAsk(f.db, question.id)).toMatchObject({
       kind: "rounds",
@@ -1075,7 +1076,7 @@ test("running out of review attempts asks on the item page instead of failing", 
   }
 }, 90_000);
 
-test("a Paws without a public link asks in Linear when review attempts run out", async () => {
+test("a Paws without a public link asks on the session page when review attempts run out", async () => {
   const f = await verifyingWithHeldGate();
   try {
     const item = (await listWorkItems(f.db))[0]!;
@@ -1085,7 +1086,7 @@ test("a Paws without a public link asks in Linear when review attempts run out",
     await f.flush();
 
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
-    expect((await findOpenQuestion(f.db, "ses_1"))?.kind).toBe("closeout-help");
+    expect((await f.openQuestion())?.kind).toBe("closeout-help");
   } finally {
     await f.close();
   }
@@ -1141,7 +1142,7 @@ test("a broken approve rule waits for a person on the item page and uses no fix 
 
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
     expect(await restartReasons(f.db, item.id)).toEqual([]);
-    const question = (await findOpenQuestion(f.db, "ses_1"))!;
+    const question = (await f.openQuestion())!;
     expect(await getLinkAsk(f.db, question.id)).toMatchObject({
       kind: "rule",
       link: "https://paws.example/dashboard/issues/ENG-7#rule",
@@ -1317,13 +1318,13 @@ async function verifyingWithHeldGate(
   const attach = () =>
     attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
       clock,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      issues,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec: unownedGitExec,
       githubForRepository: forGitHub(() => ({
@@ -1342,8 +1343,7 @@ async function verifyingWithHeldGate(
       ...(options.instanceId ? { instanceId: options.instanceId } : {}),
     });
   let orchestrator = attach();
-  await orchestrator.startIssue();
-  await seed(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
+  const item = await orchestrator.startIssue();
   const turn = jobs.tick();
   await attachRunnerLease(db);
   const deadline = Date.now() + 30_000;
@@ -1376,12 +1376,13 @@ async function verifyingWithHeldGate(
       thrown = error;
     },
     turn,
-    issues,
+    openQuestion: async () =>
+      (await askedQuestions(db)).find((question) => question.status === "open") ?? null,
     async interrupt() {
       const live = (
         orchestrator as unknown as { live: Map<string, { controller: AbortController }> }
       ).live;
-      const interrupted = orchestrator.interruptLinearSession("ses_1");
+      const interrupted = orchestrator.interruptItem(item.id);
       while ([...live.values()].some((entry) => !entry.controller.signal.aborted))
         await Bun.sleep(5);
       return { done: interrupted };
@@ -1438,23 +1439,6 @@ async function repoLayout() {
   return { root, bare, pawsRoot, home, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
-function created(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
-}
-
 test("Retry Closeout on a policy that did not load verifies the same head into the merge queue", async () => {
   const f = await verifyingWithHeldGate();
   try {
@@ -1468,7 +1452,7 @@ test("Retry Closeout on a policy that did not load verifies the same head into t
     f.release();
     await f.turn;
     await f.flush();
-    const question = (await findOpenQuestion(f.db, "ses_1"))!;
+    const question = (await f.openQuestion())!;
     expect(question).toMatchObject({ kind: "closeout-help", options: ["Retry Closeout"] });
 
     f.gate.next = { decision: "accepted", exhausted: false, summary: "Closeout: accepted" };
@@ -1476,8 +1460,8 @@ test("Retry Closeout on a policy that did not load verifies the same head into t
       await f.orchestrator.answerFromPaws({
         questionId: question.id,
         answer: "Retry Closeout",
-        answeredBy: "delegator-1",
-        answeredByName: "Delegator",
+        answeredBy: TEST_STARTER,
+        answeredByName: "Ada",
       }),
     ).toBe("answered");
     expect((await getWorkItem(f.db, item.id))?.state).toBe("verifying");
@@ -1542,7 +1526,7 @@ test("PAS-2017 live runner still asks after twenty minutes", async () => {
     });
     await f.tickReverify();
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
-    expect(await findOpenQuestion(f.db, "ses_1")).not.toBeNull();
+    expect(await f.openQuestion()).not.toBeNull();
     expect(f.gate.runs).toHaveLength(1);
   } finally {
     f.release();
@@ -1561,7 +1545,7 @@ test.each([
     try {
       const clock = new FakeClock(Date.now() + 1_000);
       const itemId = "ci-wait";
-      await insertQueuedItem(db, { id: itemId, sessionKey: "ci-session", now: clock.now() });
+      await insertQueuedItem(db, { id: itemId, now: clock.now() });
       await beginImplementRun(db, itemId, clock.now());
       await applyWorkItemEvent(db, itemId, "turn_ended", { now: clock.now() });
       const jobId = await enqueueJob(db, {

@@ -1,4 +1,11 @@
-import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
+import {
+  askedQuestions,
+  attachTestWork,
+  postedTexts,
+  type TestIssue,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+} from "./start-work";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -19,9 +26,7 @@ import {
   listWorkItems,
   listWorkItemEventRows,
   postgresDb,
-  putWorkspaceUser,
   saveRunProfileSteps,
-  syncWorkspaceMember,
   type Db,
 } from "../src/db";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
@@ -138,13 +143,13 @@ async function scenario(commits: boolean, routed?: object) {
   const github = createFakeGitHub();
   const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     clock,
     pawsRoot,
     home: path.join(root, "home"),
-    issues,
     publicUrl: "https://paws.example",
     repositories: [{ ...repository, remoteUrl: bare }],
     githubForRepository: forGitHub(() => ({
@@ -175,7 +180,6 @@ async function scenario(commits: boolean, routed?: object) {
     }
   };
   await orchestrator.startIssue();
-  await seedRows(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
   const turn = jobs.tick();
   await attachRunnerLease(db);
   await turn;
@@ -200,7 +204,7 @@ async function scenario(commits: boolean, routed?: object) {
   };
 }
 
-test("a turn that ends at its base completes without a question, a Linear line or Closeout", async () => {
+test("a turn that ends at its base completes without a question, a posted line or Closeout", async () => {
   const s = await scenario(false);
   try {
     await waitFor(async () => (await getWorkItem(s.db, s.item.id))?.state === "completed");
@@ -210,12 +214,10 @@ test("a turn that ends at its base completes without a question, a Linear line o
       fromState: "verifying",
       event: "answer_completed",
     });
-    expect(await findOpenQuestion(s.db, "ses_1")).toBeNull();
     expect(await askedQuestions(s.db)).toEqual([]);
     expect(
       (await postedTexts(s.db)).some((update) => update.body.startsWith("Completed without")),
     ).toBe(false);
-    expect(s.tracker.issueStateTypes.get("issue")).toBe("completed");
     expect((await getRun(s.db, item.currentRunId!))?.status).toBe("ended");
     expect(s.checksRuns).toEqual([]);
     expect(s.gates).toEqual([]);
@@ -229,7 +231,7 @@ test("a head with a new commit and an empty Closeout report still asks the block
   const s = await scenario(true);
   try {
     expect((await getWorkItem(s.db, s.item.id))?.state).toBe("awaiting_input");
-    const question = (await findOpenQuestion(s.db, "ses_1"))!;
+    const question = (await findOpenQuestion(s.db, s.item.sessionId!))!;
     expect(question.reason).not.toBe("nothing_to_publish");
     expect(question.body).toContain("the runner's Closeout listed no checks");
     expect(s.checksRuns).toHaveLength(1);
@@ -285,32 +287,13 @@ async function attachRunnerLease(db: Db): Promise<void> {
   });
   const run = (await getRun(db, (await listWorkItems(db))[0]!.currentRunId!))!;
   const now = Date.now();
-  const userId = await putWorkspaceUser(db, {
-    id: "user-1",
-    linearUserId: "user-linear",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  await seedRows(db, (q) =>
-    q.orm
-      .insert(q.t.workspace)
-      .values({ id: "ws-1", linearOrganizationId: "org-1", name: "Workspace", createdAt: now }),
-  );
-  await syncWorkspaceMember(db, {
-    workspaceId: "ws-1",
-    userId,
-    role: "admin",
-    active: true,
-    teamIds: [],
-    now,
-  });
   await seedRows(
     db,
     (q) =>
       q.orm.insert(q.t.runner).values({
         id: "runner-1",
-        workspaceId: "ws-1",
-        ownerUserId: userId,
+        workspaceId: TEST_WORKSPACE,
+        ownerUserId: TEST_STARTER,
         name: "Runner",
         status: "active",
         createdAt: now,
@@ -321,29 +304,11 @@ async function attachRunnerLease(db: Db): Promise<void> {
       q.orm.insert(q.t.runnerWork).values({
         runId: run.id,
         runnerId: "runner-1",
-        workspaceId: "ws-1",
+        workspaceId: TEST_WORKSPACE,
         generation: 1,
         runnerFence: 0,
         commandId: `cmd-${run.id}`,
         leaseUntil: now + 60_000,
       }),
   );
-}
-
-function event(action: "created" | "prompted", body: string | null): AcceptedLinearEvent {
-  return {
-    dedupeKey: `${action}:issue`,
-    deliveryId: null,
-    source: "webhook",
-    action,
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: action === "prompted" ? "answer" : null,
-    actorId: action === "prompted" ? "user-linear" : null,
-    body,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload:
-      action === "prompted" ? JSON.stringify({ agentSession: { creatorId: "user-linear" } }) : "{}",
-  };
 }

@@ -1,3 +1,4 @@
+import { askedQuestions, attachTestWork, postedTexts, testIssue } from "./start-work";
 import { writeAgentSettings } from "./fixture-agent-defaults";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -14,9 +15,7 @@ import { JOB_KIND, type Clock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getRunProfileSteps, listJobs, listWorkItems } from "../src/db";
 import { createFakeCloseoutGate, type CloseoutVerdict } from "../src/closeout";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
 import { itemPathId, questionEffects, type AgentLaunch } from "../src/loop";
-import { attachPlain as attachOrchestrator } from "./scripted-intake";
 import { findOpenQuestion } from "../src/questions";
 import { copySeededRepo, githubClient } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -58,19 +57,19 @@ test("a review command the runner refuses asks one question instead of re-verify
   const refused = `reviewer failed for independent-review: Paws built a review command the runner protocol refuses: command: Invalid input`;
   const summary = `Closeout: blocked\n${refused}`;
   const verdict = reviewerFault();
-  const { layout, db, close, tracker, orchestrator, drain } = await harness(["ENG-1"], {
+  const { layout, db, close, orchestrator, drain } = await harness(["ENG-1"], {
     ...verdict,
     summary,
     result: { ...verdict.result!, summary, reviewerFault: undefined },
   });
   try {
-    await orchestrator.onLinearEvent(created("ENG-1"));
+    await orchestrator.startIssue("ENG-1");
     await db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" })));
     await drain();
     await drain();
 
     expect((await listWorkItems(db)).map((item) => item.state)).toEqual(["awaiting_input"]);
-    expect(tracker.questions).toHaveLength(1);
+    expect(await askedQuestions(db)).toHaveLength(1);
     expect(
       (await listJobs(db)).filter(
         (job) => job.queue === JOB_KIND.reverify && job.status === "pending",
@@ -84,7 +83,7 @@ test("a review command the runner refuses asks one question instead of re-verify
 }, 90_000);
 
 test("repeated reviewer faults ask once, retry on answer, reset on new heads and alert across items", async () => {
-  const { layout, db, close, jobs, gate, tracker, orchestrator, drain } = await harness(
+  const { layout, db, close, jobs, gate, orchestrator, drain } = await harness(
     ["ENG-1", "ENG-2", "ENG-3"],
     reviewerFault(),
   );
@@ -98,8 +97,7 @@ test("repeated reviewer faults ask once, retry on answer, reset on new heads and
   const configPath = layout.pawsRoot;
   const settings = useMemorySettings(configPath);
   try {
-    for (const identifier of ["ENG-1", "ENG-2"])
-      await orchestrator.onLinearEvent(created(identifier));
+    for (const identifier of ["ENG-1", "ENG-2"]) await orchestrator.startIssue(identifier);
     await db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" })));
     await drain();
 
@@ -109,16 +107,15 @@ test("repeated reviewer faults ask once, retry on answer, reset on new heads and
       items.map((item) => item.id).sort(),
     );
     for (const hold of await holds()) expect(hold.runAt - hold.createdAt).toBe(60_000);
-    for (const session of ["ses_ENG-1", "ses_ENG-2"])
-      expect(await findOpenQuestion(db, session)).toBeNull();
-    expect(tracker.questions).toEqual([]);
-    const alerts = tracker.progress.filter((update) =>
+    for (const item of items) expect(await findOpenQuestion(db, item.sessionId!)).toBeNull();
+    expect(await askedQuestions(db)).toEqual([]);
+    const alerts = (await postedTexts(db)).filter((update) =>
       update.body.includes("can't run its review"),
     );
     expect(alerts).toHaveLength(1);
     expect(alerts[0]!.body).toContain(FAULT);
     expect(alerts[0]!.body).toContain("ENG-1");
-    expect(tracker.progress.map((update) => update.body)).not.toContain(
+    expect((await postedTexts(db)).map((update) => update.body)).not.toContain(
       "Closeout stopped without a result; retrying in 1 min.",
     );
 
@@ -141,12 +138,12 @@ test("repeated reviewer faults ask once, retry on answer, reset on new heads and
     }
     await wake(first!.id);
     await drain();
-    const question = await findOpenQuestion(db, first!.sessionKey!);
+    const question = await findOpenQuestion(db, first!.sessionId!);
     expect(question).toMatchObject({ kind: "closeout-help", options: ["Retry review", "Stop"] });
     expect(question?.body).toContain(`codex agent default failed: ${FAULT}`);
     expect(gate.runs.filter((entry) => entry.taskId === itemPathId(first!))).toHaveLength(4);
     expect(question?.body).toContain("Change the reviewer in Workspace › Agents, then retry.");
-    expect(tracker.questions).toHaveLength(1);
+    expect(await askedQuestions(db)).toHaveLength(1);
     expect((await holds()).map((job) => (job.payload as { itemId: string }).itemId)).toEqual([
       second!.id,
     ]);
@@ -156,7 +153,7 @@ test("repeated reviewer faults ask once, retry on answer, reset on new heads and
         entries.filter((entry) => entry.id.startsWith("reviewer_failure:")),
       );
     expect(await reviewAlerts()).toEqual([]);
-    await orchestrator.onLinearEvent(created("ENG-3"));
+    await orchestrator.startIssue("ENG-3");
     await drain();
     const shared = await reviewAlerts();
     expect(shared).toHaveLength(1);
@@ -170,7 +167,7 @@ test("repeated reviewer faults ask once, retry on answer, reset on new heads and
       answerPg(
         db,
         {
-          sessionId: first!.sessionKey!,
+          sessionId: first!.sessionId!,
           deliveryId: `review-answer-${body}`,
           body,
           answeredBy: "delegator-1",
@@ -235,7 +232,7 @@ test("repeated reviewer faults ask once, retry on answer, reset on new heads and
       "merge_queue",
       "merge_queue",
     ]);
-    expect(tracker.questions).toHaveLength(1);
+    expect(await askedQuestions(db)).toHaveLength(1);
   } finally {
     settings.release();
     await orchestrator.shutdown();
@@ -246,15 +243,6 @@ test("repeated reviewer faults ask once, retry on answer, reset on new heads and
 
 async function harness(identifiers: string[], verdict: CloseoutVerdict) {
   const layout = await repoLayout();
-  const tracker = createFakeTracker(
-    identifiers.map((identifier) => ({
-      linearIssueId: `issue-${identifier}`,
-      identifier,
-      title: `Task ${identifier}`,
-      description: null,
-      subIssues: [],
-    })),
-  );
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, clock);
@@ -276,8 +264,9 @@ async function harness(identifiers: string[], verdict: CloseoutVerdict) {
     };
   };
   const github = createFakeGitHub();
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues: identifiers.map((key) => testIssue(key, { title: `Task ${key}` })),
     admission: workspaceAdmission(db),
     jobs,
     outbox,
@@ -302,24 +291,7 @@ async function harness(identifiers: string[], verdict: CloseoutVerdict) {
       if (claimed.length === 0) break;
     }
   };
-  return { layout, db, close, jobs, gate, tracker, orchestrator, drain };
-}
-
-function created(identifier: string): AcceptedLinearEvent {
-  return {
-    dedupeKey: `created:${identifier}`,
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: `ses_${identifier}`,
-    issueId: `issue-${identifier}`,
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
+  return { layout, db, close, jobs, gate, orchestrator, drain };
 }
 
 async function repoLayout() {

@@ -10,18 +10,15 @@ import {
   withHomeStore,
 } from "./helpers";
 import { copyMigratedPglite } from "./pglite";
-import {
-  copyLinearStateToPluginSteps,
-  openPawsStore,
-  revokeLinearInstallation,
-  type Db,
-} from "../src/db";
+import { seed } from "./pglite-fixtures";
+import { copyLinearStateToPluginSteps, openPawsStore, type Db } from "../src/db";
 import { createLinearReconnect } from "../src/onboarding";
 import {
+  createLinearClient,
+  createLinearIssueLifecycle,
   currentLinearSignInSteps,
   linearNeedsReconnect,
   linearSignInSecrets,
-  openLinear,
   saveLinearSignInSteps,
 } from "../src/linear";
 import { startPaws, type PawsProcess } from "../src/index";
@@ -140,12 +137,13 @@ test.each([400, 401, 503, 0])("rejected access token with refresh failure %i", a
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   await storeHomeLinearToken(home, { ...stale, expiresAtMs: Date.now() + 3_600_000 });
   await withHomeStore(home, (db) =>
-    revokeLinearInstallation(db, {
-      organizationId: "other-org",
-      oauthClientId: "fixture-client",
-      eventKey: "removed",
-      createdAtMs: 1,
-    }),
+    seed(db, (q) =>
+      q.orm.insert(q.t.linearAppRevocation).values({
+        organizationId: "other-org",
+        oauthClientId: "fixture-client",
+        revokedAt: 1,
+      }),
+    ),
   );
   globalThis.fetch = failingRefresh(status);
   const paws = await start(home);
@@ -189,12 +187,13 @@ test("reconnecting after Linear refused the refresh stores the new credential an
       },
     });
   };
-  const linear = await openLinear({
-    auth: linearSignInAuth(db, secretsDir, { isAuthorized: async () => authorized, fetch }),
-    client: async () => ({ clientId: "client-1", clientSecret: "secret-1" }),
-    fetch,
-  });
-  await expect(linear.issueLifecycle!.inspect("issue")).rejects.toThrow();
+  const lifecycle = createLinearIssueLifecycle(
+    createLinearClient({
+      auth: linearSignInAuth(db, secretsDir, { isAuthorized: async () => authorized, fetch }),
+      fetch,
+    }),
+  );
+  await expect(lifecycle.inspect("issue")).rejects.toThrow();
   expect(queries).toEqual([]);
 
   const next = {
@@ -211,7 +210,7 @@ test("reconnecting after Linear refused the refresh stores the new credential an
   expect(await signedIn(db, secretsDir)).toMatchObject(next);
 
   authorized = true;
-  await linear.issueLifecycle!.inspect("issue").catch(() => null);
+  await lifecycle.inspect("issue").catch(() => null);
   expect(queries).not.toEqual([]);
   expect(await signedIn(db, secretsDir)).toMatchObject(next);
 });
