@@ -10,6 +10,7 @@ import {
 } from "../db";
 import {
   checksStage,
+  type JsonValue,
   missingStageNeeds,
   reviewStage,
   type StageNeed,
@@ -20,6 +21,7 @@ import type { EvidenceSink } from "./artifacts";
 import { worktreeBranch } from "./sources";
 import { installStage, type StageHost } from "./stage-context";
 import { stageReviewApprovedSteps } from "./stage-review";
+import { StageToolBlocked } from "./stage-tool";
 
 type Attempt = Omit<VerifyInput, "config">;
 
@@ -55,6 +57,8 @@ export function verifyRegistrations(
 type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
   pluginsOn: boolean;
   tools?: StageHost["tools"];
+  pages?(config: JsonValue): StageHost["pages"];
+  pageBlocked?: string;
   /* Why: The reason that a stage isn't registered, as the end of a sentence about its plugin. */
   missing?(stageId: string): Promise<string>;
   signal?: AbortSignal;
@@ -88,9 +92,15 @@ export function closeoutStages(
           "which is turned off. An admin can turn on Plugin system under Workspace › Experimental.",
         );
       const { needs } = entry.plugin.definition;
+      if (!entry.capabilities && needs.includes("visitPages") && host.pageBlocked)
+        return hold(host.pageBlocked);
       const lacking = entry.capabilities
         ? []
-        : missingStageNeeds(needs).filter((need) => !(need === "runTool" && host.tools));
+        : missingStageNeeds(needs).filter(
+            (need) =>
+              !(need === "runTool" && host.tools) &&
+              !((need === "visitPages" || need === "launchTrustedCandidate") && host.pages),
+          );
       if (lacking.length)
         return hold(`which needs ${lacking.join(" and ")}. Paws can't give a check that yet.`);
       if (needs.includes("storeEvidence") && !host.evidence)
@@ -184,10 +194,15 @@ export function closeoutStages(
               },
             },
             ...(host.tools ? { tools: host.tools } : {}),
+            ...(host.pages && needs.includes("visitPages") ? { pages: host.pages(config) } : {}),
             ...entry.capabilities?.(input, candidate.itemId),
             signal,
             assertCurrent: host.assertCurrent,
             reportProgress: host.reportProgress,
+          }).catch((error: unknown) => {
+            if (error instanceof StageToolBlocked)
+              return { kind: "blocked" as const, reason: error.message };
+            throw error;
           });
           return verdict.kind === "needs_input"
             ? { kind: "blocked", reason: "Verifier needs input" }

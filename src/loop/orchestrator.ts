@@ -52,7 +52,13 @@ import {
   type PluginInputs,
 } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
-import { stageToolCommand, stageToolCommandsEnabled, stageToolResult } from "./stage-tool";
+import {
+  StageToolBlocked,
+  stageToolCommand,
+  stageToolCommandsEnabled,
+  stageToolResult,
+} from "./stage-tool";
+import { stageBrowserEnabled, stageBrowserPages } from "./stage-browser";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
@@ -644,6 +650,7 @@ import {
   workAccountPolicySteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
+  DEDICATED_CHECK_RUNNER_REQUIRED,
   workspaceKeyWaitLine,
   workspaceMemberSteps,
   lockWorkRelationsSteps,
@@ -7385,6 +7392,17 @@ export class Orchestrator {
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
+    const browserConfig =
+      stageBrowserEnabled() && deps.agentRunner && mirror
+        ? await (
+            this.options.readRepositoryConfig ??
+            ((path, commit) => readMirrorRepositoryConfig(path, undefined, commit))
+          )(mirror.path, base)
+        : undefined;
+    const preview =
+      browserConfig?.mainCommit === base && !browserConfig.error
+        ? browserConfig.browser_check
+        : undefined;
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
       verifyStages: closeoutStages(this.options.verifyStages ?? [], {
         pluginsOn: experimentalSettings(this.options.pawsRoot).pluginSystem,
@@ -7417,10 +7435,70 @@ export class Orchestrator {
                     pawsRoot: this.options.pawsRoot,
                     checkpoint: false,
                     ...(deps.signal ? { signal: deps.signal } : {}),
+                  }).catch((error: unknown) => {
+                    if (error instanceof Error && error.message === DEDICATED_CHECK_RUNNER_REQUIRED)
+                      throw new StageToolBlocked(DEDICATED_CHECK_RUNNER_REQUIRED);
+                    throw error;
                   });
                   await assertCurrent();
                   return stageToolResult(tool.name, result);
                 },
+              },
+            }
+          : {}),
+        ...(!preview
+          ? {
+              pageBlocked: stageBrowserEnabled()
+                ? "which needs browser_check.command and browser_check.port in .agents/paws.yaml on the trusted base."
+                : "which needs a published runner with isolated browser checks.",
+            }
+          : {}),
+        ...(preview && deps.agentRunner
+          ? {
+              pages: (config) => {
+                const paths =
+                  config &&
+                  typeof config === "object" &&
+                  !Array.isArray(config) &&
+                  "paths" in config
+                    ? config.paths
+                    : undefined;
+                if (!Array.isArray(paths) || paths.some((path) => typeof path !== "string"))
+                  return undefined;
+                return stageBrowserPages(
+                  preview,
+                  paths as string[],
+                  { base, head },
+                  async (command, pinnedRunner) => {
+                    await assertCurrent();
+                    await this.waitForTaskRunner(item, head, undefined, deps.signal, assertCurrent);
+                    const runId = `stage-browser-${itemPathId(item)}-${crypto.randomUUID()}`;
+                    const result = await deps.agentRunner!({
+                      repository: deps.repository,
+                      role: "implementer",
+                      itemId: itemPathId(item),
+                      runId,
+                      prompt: "",
+                      checksCommand: command,
+                      checkToolHead: head,
+                      ...(pinnedRunner ? { checkRunnerId: pinnedRunner } : {}),
+                      mainSha: base,
+                      worktreePath: runnerWorkspace(this.runnerWaitState(), runId),
+                      pawsRoot: this.options.pawsRoot,
+                      checkpoint: false,
+                      ...(deps.signal ? { signal: deps.signal } : {}),
+                    }).catch((error: unknown) => {
+                      if (
+                        error instanceof Error &&
+                        error.message === DEDICATED_CHECK_RUNNER_REQUIRED
+                      )
+                        throw new StageToolBlocked(DEDICATED_CHECK_RUNNER_REQUIRED);
+                      throw error;
+                    });
+                    await assertCurrent();
+                    return result;
+                  },
+                );
               },
             }
           : {}),

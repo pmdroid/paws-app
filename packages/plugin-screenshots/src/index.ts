@@ -21,9 +21,9 @@ const definition = definePlugin({
   configSchema: {
     type: "object",
     additionalProperties: false,
-    required: ["pages"],
+    required: ["paths"],
     properties: {
-      pages: {
+      paths: {
         type: "array",
         minItems: 1,
         maxItems: 20,
@@ -46,7 +46,7 @@ const VIEWPORTS = [
 ] as const;
 const FIXED_TIME = "2026-01-01T12:00:00.000Z";
 type Config = {
-  pages: readonly string[];
+  paths: readonly string[];
   ignoreSelectors?: readonly string[];
   approval?: "human" | "report";
 };
@@ -63,11 +63,11 @@ export default function plugin(): StagePlugin<Need> {
         for (const [name, viewport] of VIEWPORTS) {
           const pages: PageObservation[] = [];
           // Why: Three 2 MiB screenshots encoded as base64 fit the runner's 10 MiB result limit.
-          for (let at = 0; at < config.pages.length; at += 3) {
+          for (let at = 0; at < config.paths.length; at += 3) {
             pages.push(
               ...(await context.visitPages({
                 handle,
-                paths: config.pages.slice(at, at + 3),
+                paths: config.paths.slice(at, at + 3),
                 script: "null",
                 viewport,
                 fixedTime: FIXED_TIME,
@@ -85,7 +85,7 @@ export default function plugin(): StagePlugin<Need> {
       const evidence: EvidenceRef[] = [];
       const changes: string[] = [];
       for (const [index, { name }] of before.entries()) {
-        for (const path of config.pages) {
+        for (const path of config.paths) {
           const base = before[index]!.pages.find((page) => page.path === path);
           const head = after[index]!.pages.find((page) => page.path === path);
           const label = path + " (" + name + ")";

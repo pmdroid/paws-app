@@ -74,6 +74,8 @@ import {
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   latestItemIssueVmSteps,
+  dedicatedCheckRunnerSteps,
+  DEDICATED_CHECK_RUNNER_REQUIRED,
   workspaceKeyWaitLine,
   saveCheckpoint,
   saveCheckpointSteps,
@@ -310,6 +312,7 @@ export function restoreForRun(runId: string, agent: string) {
 
 type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0] & {
   checks?: boolean;
+  requiredRunnerId?: string;
   testNeed?: RunAgentOptions["testNeed"];
 };
 type WorkCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
@@ -602,7 +605,12 @@ export function createRemoteAgentRunner(options: {
       try {
         return await select(itemId, placement, limit);
       } catch (error) {
-        if (error instanceof UsageLimitPause || placement.signal?.aborted) throw error;
+        if (
+          placement.requiredRunnerId ||
+          error instanceof UsageLimitPause ||
+          placement.signal?.aborted
+        )
+          throw error;
         journalCaught(
           error,
           "runner-backend.selectAfterHandover",
@@ -761,6 +769,10 @@ export function createRemoteAgentRunner(options: {
             },
           })
         : await store.run((q) => onlineMemberRunnersSteps(q, now() - 60_000));
+    if (placement.requiredRunnerId) {
+      candidates = candidates.filter((runner) => runner.id === placement.requiredRunnerId);
+      if (!candidates.length) throw new Error("The pinned browser check runner is unavailable.");
+    }
     if (moved) {
       rejected.push(...moved.unfit);
       candidates = candidates.filter(
@@ -983,6 +995,16 @@ export function createRemoteAgentRunner(options: {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
         const isChecks = input.checksCommand !== undefined;
+        const isolatedCheck =
+          isChecks &&
+          (input.checkToolHead !== undefined || input.checksCommand?.tool?.stage !== undefined);
+        if (isolatedCheck) {
+          const dedicated = await store.run(function* (q) {
+            const vm = yield* latestItemIssueVmSteps(q, itemId);
+            return vm?.runnerId && (yield* dedicatedCheckRunnerSteps(q, itemId, vm.runnerId));
+          });
+          if (!dedicated) throw new Error(DEDICATED_CHECK_RUNNER_REQUIRED);
+        }
         if (!input.profile && !isChecks) throw new Error("Remote agent profile is required");
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
         const mode = await store.run((q) => getTaskModeSteps(q, itemId));
@@ -1098,6 +1120,7 @@ export function createRemoteAgentRunner(options: {
         const placementRequest: WorkPlacement = {
           itemId,
           checks: isChecks,
+          ...(input.checkRunnerId ? { requiredRunnerId: input.checkRunnerId } : {}),
           ...(isChecks && input.testNeed ? { testNeed: input.testNeed } : {}),
           ...(profile ? { profile } : {}),
           role: input.role,
@@ -1129,6 +1152,8 @@ export function createRemoteAgentRunner(options: {
                 ? (open) =>
                     open.rulecheckMode === input.checksCommand!.rulecheckMode &&
                     Bun.deepEquals(open.tool, input.checksCommand!.tool) &&
+                    Bun.deepEquals(open.browser, input.checksCommand!.browser) &&
+                    (!input.checkRunnerId || open.runnerId === input.checkRunnerId) &&
                     (!input.checkToolHead ||
                       (open.repository.baseSha === input.checkToolHead &&
                         (open.repository.mainSha ?? open.repository.baseSha) === input.mainSha)) &&
@@ -1246,7 +1271,8 @@ export function createRemoteAgentRunner(options: {
         function* assertOwner(q: Q) {
           if (
             claimLost ||
-            !(yield* lockRunnerReservationSteps(q, selected.runId, instanceId, now()))
+            !(yield* lockRunnerReservationSteps(q, selected.runId, instanceId, now())) ||
+            (isolatedCheck && !(yield* dedicatedCheckRunnerSteps(q, itemId, selected.id)))
           )
             throw lose();
         }
@@ -2980,9 +3006,10 @@ export function createRemoteAgentRunner(options: {
                 event.type === "artifact" &&
                 !answered &&
                 assigned.type === "checks" &&
-                assigned.tool
+                (assigned.tool || assigned.browser)
               ) {
-                if (!options.artifacts || event.artifact.path !== assigned.tool.name + ".out")
+                const expected = assigned.browser ? "browser.out" : assigned.tool!.name + ".out";
+                if (!options.artifacts || event.artifact.path !== expected)
                   throw new Error("Unexpected check tool output artifact");
                 await options.artifacts.snapshot(
                   assigned.runId,
@@ -3622,7 +3649,7 @@ export function createRemoteAgentRunner(options: {
             await owned((q) => saveCheckpointSteps(q, itemId, rest));
           }
           const checkToolOutput =
-            assigned.type === "checks" && assigned.tool && complete.toolReport
+            assigned.type === "checks" && (assigned.tool || assigned.browser) && complete.toolReport
               ? await options.artifacts?.snapshot(
                   assigned.runId,
                   assigned.generation,
@@ -3638,6 +3665,9 @@ export function createRemoteAgentRunner(options: {
           return {
             ...run,
             ...(checkToolOutput ? { checkToolOutput: checkToolOutput.bytes } : {}),
+            ...(assigned.type === "checks" && assigned.browser
+              ? { checkRunnerId: selected.id }
+              : {}),
             transcriptPath: transcript,
           };
         } catch (caught) {

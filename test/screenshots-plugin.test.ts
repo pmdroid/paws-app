@@ -56,7 +56,7 @@ function fixture(head: Blob, statuses = [200, 200], approve = false, omit = fals
     },
   };
   const input = {
-    config: { pages, ignoreSelectors: [".clock"], approval: approve ? "human" : "report" },
+    config: { paths: pages, ignoreSelectors: [".clock"], approval: approve ? "human" : "report" },
   } as unknown as VerifyInput;
   return { visits, saved, progress, launches, run: () => plugin().run(input, context) };
 }

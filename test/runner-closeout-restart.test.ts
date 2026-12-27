@@ -6,7 +6,7 @@ import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { createAgentReadAccess, createAgentReadTokens } from "../src/runner-repository-access";
 import { NO_HOST_READ_PROMPT } from "../src/acp";
 import { agentReadTokenFrom } from "./agent-read-host";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +43,8 @@ import {
   type Db,
 } from "../src/db";
 import { createRemoteAgentRunner } from "../src/runner-backend";
+import { createRunnerArtifactStore } from "../src/runner-artifacts";
+import { stageToolCommand, stageToolResult } from "../src/loop/stage-tool";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement } from "../src/runner-placement";
@@ -222,7 +224,9 @@ async function fixture(
     const results = createRunnerResults({ store: db, work });
     const health = createRunnerHealth({ store: db, work });
     boundResultSubmissions(db, results, health);
+    const artifacts = createRunnerArtifactStore({ root: join(root, "stage-artifacts"), work });
     const backend = createRemoteAgentRunner({
+      artifacts,
       store: db,
       instanceId: await runnerFixtureInstance(db),
       work,
@@ -241,7 +245,7 @@ async function fixture(
       }),
       async fetchCandidate() {},
     });
-    return { work, results, backend };
+    return { work, results, backend, artifacts };
   }
   let services = await open();
 
@@ -364,6 +368,28 @@ async function fixture(
     head,
     runnerId,
     workspaceId: workspace.id,
+    async dedicateRunner() {
+      await seed(
+        db,
+        (q) =>
+          q.orm
+            .update(q.t.runner)
+            .set({ isolation: "issue_vm" })
+            .where(eq(q.t.runner.id, runnerId)),
+        (q) =>
+          q.orm.insert(q.t.issueVm).values({
+            id: "fixture-vm",
+            workspaceId: workspace.id,
+            itemId: item.id,
+            memberUserId: userId,
+            provider: "fixture",
+            runnerId,
+            state: "awake",
+            createdAt: now,
+            stateAt: now,
+          }),
+      );
+    },
     addItem,
     grant,
     root,
@@ -1382,3 +1408,67 @@ test("a branch stage gets a run command without the tools and checkpoints it doe
     await setup.close();
   }
 }, 30_000);
+
+test("a signed check tool returns its private output without the issue publication hook", async () => {
+  const f = await fixture();
+  try {
+    const download = { url: "https://example.com/check", sha256: "a".repeat(64) };
+    const checksCommand = stageToolCommand(
+      { name: "scan", version: "1.0.0", downloads: { x64: download, arm64: download } },
+      { tool: "scan", on: "base", args: ["--json"] },
+    );
+    const request = {
+      ...f.checks(new AbortController().signal),
+      profile: undefined,
+      checksCommand,
+      checkToolHead: f.head,
+    };
+    await expect(f.services.backend.forItem(f.item.id)(request)).rejects.toThrow(
+      "shared runners are not supported",
+    );
+    expect(f.placed).toHaveLength(0);
+    await f.dedicateRunner();
+    const completed = f.services.backend.forItem(f.item.id)(request);
+    await f.until(() => f.placed.length === 1);
+    const command = f.placed[0]!;
+    if (command.type !== "checks") throw new Error("Expected a checks command");
+    expect(command.repository).toMatchObject({ baseSha: f.head, mainSha: f.base });
+    expect(command.tool).toEqual(checksCommand.tool);
+    const bytes = Buffer.from("{}");
+    const artifact = {
+      id: randomUUID(),
+      path: "scan.out",
+      displayName: "scan.out",
+      mimeType: "application/octet-stream",
+      sizeBytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      attachToIssue: false,
+    };
+    await f.services.artifacts.upload({
+      runnerId: f.runnerId,
+      runId: command.runId,
+      token: await f.grant(command),
+      chunk: { generation: command.generation, artifact, index: 0, data: bytes.toString("base64") },
+    });
+    await f.services.work.event({
+      runnerId: f.runnerId,
+      runId: command.runId,
+      generation: command.generation,
+      token: await f.grant(command),
+      sequence: 1,
+      event: { type: "artifact", artifact },
+    });
+    await f.finish(command, {
+      toolReport: { name: "scan", exitCode: 0, durationMs: 10, output: artifact, stderrTail: "" },
+    });
+    expect(await stageToolResult("scan", await completed)).toMatchObject({
+      stdout: "{}",
+      stderr: "",
+      exitCode: 0,
+    });
+    expect(f.placed).toHaveLength(1);
+    expect(f.events.filter((event) => event.type === "prompt_complete")).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 60_000);
