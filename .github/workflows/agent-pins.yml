@@ -44,10 +44,7 @@ jobs:
           title: "chore(agents): bump coding agent pins"
           commit-message: "chore(agents): bump coding agent pins"
           body-path: ${{ runner.temp }}/agent-pins.md
-          add-paths: |
-            package.json
-            bun.lock
-            deploy/linux/agents.json
+          add-paths: deploy/linux/agents.json
       - name: Run CI on the pin branch
         if: steps.pin-pr.outputs.pull-request-operation == 'created' || steps.pin-pr.outputs.pull-request-operation == 'updated'
         env:

@@ -106,14 +106,15 @@ export function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-export function replacesBundled(kind: PluginDefinition["kind"], id: string, name: string) {
+/* Security: Paws' own plugins keep their IDs, so only their own packages may use them. */
+export function isOwnPackage(kind: PluginDefinition["kind"], id: string, name: string) {
   return MOVED_PLUGINS.some(
     (moved) => moved.kind === kind && moved.id === id && moved.package === name,
   );
 }
 
 export function refuseReserved(kind: PluginDefinition["kind"], id: string, name: string) {
-  if (replacesBundled(kind, id, name)) return;
+  if (isOwnPackage(kind, id, name)) return;
   if (SHIPPED_PLUGIN_IDS[kind].includes(id))
     throw new PluginPackageError(`The ID "${id}" belongs to one of Paws' own plugins.`);
 }

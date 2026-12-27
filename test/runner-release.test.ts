@@ -320,7 +320,7 @@ write(source / "deploy/linux/agents.json", open(sys.argv[1] + "agents.json", "rb
 write(source / "mise.toml", open(sys.argv[1] + "../../mise.toml", "rb").read())
 root_manifest = json.load(open(sys.argv[3]))
 development = root_manifest["devDependencies"]
-agents = {package: root_manifest["dependencies"][package] for package in release.AGENT_PACKAGES.values()}
+agents = dict.fromkeys(release.AGENT_PACKAGES.values(), "1")
 write(source / "package.json", json.dumps({"dependencies": {"left-pad": "1", "shared": "1", **agents}, "devDependencies": development}).encode())
 # Agent packages and what only they need stay out; a dependency the runner also needs stays in.
 for package in agents:

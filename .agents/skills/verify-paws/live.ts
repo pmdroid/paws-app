@@ -21,7 +21,7 @@ import { refuseNetwork } from "../../../test/proofs/fixtures/refused-network";
 import { getWorkItem } from "../../../src/db";
 import { waitFor } from "../../../test/wait-for";
 import { openRouter, model } from "./router";
-import { agents, programs, reviewReadFix } from "./programs";
+import { agents, installAgent, programs, reviewReadFix } from "./programs";
 
 const fixture = {
   "add.py": "def add(a,b):\n    return a - b\n",
@@ -72,6 +72,10 @@ async function drive(
   const check = (cwd: string) => Bun.spawnSync(["python3", "-B", "check.py"], { cwd }).exitCode;
   assert.equal(check(path), 1);
   const close: Array<() => Promise<unknown>> = [];
+  if (relay) {
+    installAgent(root, "claude");
+    installAgent(root, "codex");
+  }
   const network = refuseNetwork(root, (address) =>
     address.href === "https://api.openai.com/v1/models"
       ? Response.json({ data: [] })

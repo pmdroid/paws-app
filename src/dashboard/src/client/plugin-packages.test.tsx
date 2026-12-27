@@ -50,7 +50,6 @@ beforeEach(() => {
   root = document.body.appendChild(document.createElement("div"));
   listing = {
     canInstall: true,
-    bundled: [{ id: "linear", kind: "issue-provider", label: "Linear" }],
     plugins: [],
     moved: [],
     available: [],
@@ -104,7 +103,7 @@ const type = (id: string, value: string) => {
 };
 async function open() {
   mountPluginPackages(root, "https://paws.example.test");
-  await shows("Included with Paws");
+  await shows("Installed");
 }
 async function check(version: string, needs: string[], plugin: object = {}) {
   const { package: name, id, kind, label } = { ...tracker, ...plugin };
@@ -118,16 +117,9 @@ async function check(version: string, needs: string[], plugin: object = {}) {
   await shows("Only install plugins you trust.");
 }
 
-test("a bundled connected app shows its plugin kind", async () => {
-  listing.bundled.push({ id: "hoot", kind: "connected-app", label: "Hoot" });
-  await open();
-  expect(text()).toContain("Connected app");
-});
-
 test("an admin checks a package, reads the warning and installs it once", async () => {
   await open();
   expect(text()).toContain("No plugins installed yet.");
-  expect(text()).toContain("Linear");
   await check("1.0.0", ["network"]);
   expect(text()).toContain("Tracker · @acme/paws-tracker");
   expect(text()).toContain("It needs: network.");
@@ -253,13 +245,12 @@ const orbit = {
   id: "orbit",
   kind: "issue-provider" as const,
   label: "Orbit",
-  bundled: true,
 };
 
-test("an admin installs a plugin that leaves Paws with one button", async () => {
+test("an admin installs the package of a plugin in use with one button", async () => {
   listing.moved = [orbit];
   await open();
-  expect(text()).toContain("This plugin will no longer ship with Paws.");
+  expect(text()).toContain("This plugin no longer ships with Paws, so its work waits.");
   answers.push(() => {
     listing.moved = [];
     return Response.json({ installed: { package: orbit.package, version: orbit.version } });
@@ -287,7 +278,7 @@ test("one button installs the packages of all agents in use, also after one of t
   answers.push(
     () => Response.json({ error: "npm is down." }, { status: 400 }),
     () => {
-      listing.moved = [{ ...agent("lantern", "Lantern"), bundled: false }, orbit];
+      listing.moved = [agent("lantern", "Lantern"), orbit];
       return Response.json({ installed: {} });
     },
   );
@@ -316,9 +307,8 @@ test("a new Paws offers its known plugins, and all of them need one restart", as
     id: "quill",
     kind: "agent-provider" as const,
     label: "Quill",
-    bundled: false,
   };
-  listing.available = [agent, { ...orbit, bundled: false }];
+  listing.available = [agent, orbit];
   await open();
   for (const label of ["Quill", "Orbit"]) {
     answers.push(() => Response.json({ installed: {} }));
@@ -334,7 +324,7 @@ test("a new Paws offers its known plugins, and all of them need one restart", as
 
 test("a member sees that work waits and that an admin has to act", async () => {
   listing.canInstall = false;
-  listing.moved = [{ ...orbit, bundled: false }];
+  listing.moved = [orbit];
   await open();
   expect(text()).toContain(
     "This plugin no longer ships with Paws, so its work waits. An admin has to install its package.",
@@ -343,7 +333,7 @@ test("a member sees that work waits and that an admin has to act", async () => {
 });
 
 test("a plugin that isn't on npm yet asks for its file", async () => {
-  listing.moved = [{ ...orbit, version: null, source: null, bundled: false }];
+  listing.moved = [{ ...orbit, version: null, source: null }];
   listing.available = [
     { ...orbit, version: null, source: null, package: "@acme/paws-quill", label: "Quill" },
   ];
@@ -356,11 +346,9 @@ test("a plugin that isn't on npm yet asks for its file", async () => {
 
 test("a plugin that Paws builds from its own source installs, and updates, with one button", async () => {
   const quill = { ...orbit, package: "@acme/paws-quill", id: "quill", label: "Quill" };
-  listing.bundled = [];
-  listing.available = [{ ...quill, source: "clone", bundled: false }];
+  listing.available = [{ ...quill, source: "clone" }];
   mountPluginPackages(root, "https://paws.example.test");
   await shows("@acme/paws-quill · version 1.0.0 · built from this Paws’ source");
-  expect(text()).not.toContain("Included with Paws");
   const answer = (version: string, unchanged: boolean) => () => {
     listing.available = [];
     listing.plugins = [
@@ -415,7 +403,7 @@ test("each running plugin links to its own settings page", async () => {
 test("the plugin list still opens when the settings can't be read", async () => {
   pages = null;
   await open();
-  expect(text()).toContain("Linear");
+  expect(text()).toContain("No plugins installed yet.");
   expect(text()).toContain("so their links are missing. Reload to try again.");
   expect(root.querySelector('a[aria-label^="Settings of"]')).toBeNull();
 });

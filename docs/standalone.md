@@ -129,8 +129,10 @@ You can have 2 issue VMs at once, so a third piece of work waits until one is fr
 Paws can work on a Git repository that is on the same computer. It makes its own copy of one branch and works there. It writes to your folder only when you accept a change, and then it adds one new branch.
 
 1. Commit two files to the branch: `.agents/paws.yaml`, with at least the line `version: 1`, and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
-2. Open **New work**. Under **Folders on this computer**, enter the folder's full path. Paws takes the branch that is checked out, unless you name another one. Select **Add folder**.
-3. Choose the folder as the repository of new work.
+2. Open **New work**. Under **Folders on this computer**, select **Choose a folder**. The list starts in the home folder of the user that Paws runs as. Select a name to open that folder, or **Up** to leave it.
+3. Folders marked **Git folder** hold a repository. Select **Use** next to one, and Paws adds it and chooses it as the repository of the new work. If Paws can already see that it can't use a Git folder, the list says why.
+
+Paws takes the branch that is checked out. For another one, enter its name under **Branch** before you select **Use**. Hidden folders aren't in the list, and it shows at most 500 folders at a time. A network or shared disk is marked, and Paws looks inside only when you open it. Links to such a disk aren't in the list. For any other folder, enter its full path and select **Add folder**.
 
 Paws has another agent or model review each change, by default Codex. Install and sign in Codex too, or set another reviewer in `~/paws.env` and restart Paws. With only Claude, use a different model than the one that does the work, such as `PAWS_DEFAULT_REVIEWER_AGENT=claude` and `PAWS_DEFAULT_REVIEWER_MODEL=claude-sonnet-5-6`. With two agents, choose which one does the work under **Workspace › Agents**.
 
@@ -138,7 +140,7 @@ What you can rely on:
 
 - **Only committed work is copied.** Changed, staged and new files stay out until you commit them. Paws reads new commits of the branch each time work starts.
 - **What you have stays as it is.** Paws changes none of your files, branches and settings, and starts none of the programs that the folder's Git settings and hooks name.
-- **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is.
+- **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is. The list to choose from shows folders, never files, and only on the dashboard of a Paws that runs without sign-in. Everyone with an account on this computer can open that dashboard, and so can the devices of your tailnet if you opened Paws to it. There they can see the names of your folders too.
 
 Commits that Paws makes there have the author `Paws <paws@paws.invalid>`.
 
@@ -157,7 +159,7 @@ Paws refuses a folder that it can't copy safely and says why. It checks this aga
 | A folder of another user                                 | Run Paws as the user that owns the folder                                            |
 | A damaged or very large repository                       | Repair it with a new clone. Paws reads at most 2 million files and folders in `.git` |
 
-If Paws runs in a container, it sees only folders that are mounted there. Enter the folder's path inside the container. Paws can work on a folder that is mounted read-only, but to accept a change it must be able to write there, as the user that owns the folder.
+If Paws runs in a container, it sees only folders that are mounted there. Choose the folder where it is inside the container. Paws can work on a folder that is mounted read-only, but to accept a change it must be able to write there, as the user that owns the folder.
 
 ### Review and accept a change
 

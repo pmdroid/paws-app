@@ -33,7 +33,7 @@ import {
   repositoryNameSteps,
 } from "../db";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
-import { hostPart } from "../code-host";
+import { hostPart, NO_CODE_HOST } from "../code-host";
 import {
   PluginConfigError,
   reviewStage,
@@ -105,7 +105,13 @@ import {
 } from "../db";
 import { recoverStalledCloseout } from "./closeout-stall";
 import { getItemPullRequestSteps, recordItemCandidateSteps } from "../db";
-import { nudgeJobRunAtSteps, parkLeasedJobSteps, retryLeasedJobSteps } from "../db";
+import {
+  forgetRecoveryAttemptSteps,
+  nudgeJobRunAtSteps,
+  OutboxWait,
+  parkLeasedJobSteps,
+  retryLeasedJobSteps,
+} from "../db";
 import { leaveMergeQueueSteps, recordConfirmedRemoteMergeSteps } from "../db";
 import {
   saveCheckpointSteps,
@@ -1014,6 +1020,7 @@ export type OrchestratorOptions = {
   ) => Promise<string>;
   githubForRepository?: (repository: RepositoryBinding) => RepositoryHost | null;
   codeHostForRepository?: (repository: RepositoryBinding) => CodeHost | null;
+  codeHostMissing?: boolean;
   // Security: The folders on this computer. A run learns their ID and name, never their path.
   localRepositories?: {
     access: RepositoryAccess;
@@ -1147,6 +1154,17 @@ type MergeRun = {
 };
 
 type RunCheckout = { agent: string[]; checks: string[] };
+
+const CODE_HOST_WORK: ReadonlySet<string> = new Set([
+  JOB_KIND.start,
+  JOB_KIND.resume,
+  JOB_KIND.reverify,
+  JOB_KIND.merge,
+  JOB_KIND.queueConflicts,
+  JOB_KIND.closeStoppedPull,
+  JOB_KIND.pullReview,
+  JOB_KIND.pullComments,
+]);
 
 /* Why: A host that names a time to ask again isn't held here. The merge waits until then. */
 const hostGaveNoAnswer = (error: unknown) =>
@@ -1350,7 +1368,9 @@ export class Orchestrator {
             queue === JOB_KIND.command ||
             queue === JOB_KIND.reverify ||
             (await this.store.run((q) => jobVersionCurrentSteps(q, job)))
-              ? handler(job, context)
+              ? (await this.heldForCodeHost(job, context))
+                ? undefined
+                : handler(job, context)
               : undefined,
           ),
         ),
@@ -1745,6 +1765,7 @@ export class Orchestrator {
   }
 
   private async deliverGitHubMessage(message: OutboxRow): Promise<void> {
+    if (this.options.codeHostMissing) throw new OutboxWait(NO_CODE_HOST, GITHUB_WORKSPACE_RETRY_MS);
     const itemId = readString(message.payload, "itemId");
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
     const repository = item ? await this.repositoryForItem(item) : null;
@@ -2006,12 +2027,40 @@ export class Orchestrator {
     });
   }
 
+  /* Invariant: While no code host runs, work on its repositories waits and keeps its tries. */
+  private async heldForCodeHost(job: Job, context: JobContext): Promise<boolean> {
+    if (!this.options.codeHostMissing || !CODE_HOST_WORK.has(job.queue)) return false;
+    const itemId =
+      readString(job.payload, "itemId") ?? readString(job.payload, "pullCommentsFor") ?? null;
+    if (itemId !== null) {
+      const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+      if (!item || (item.cancelRequested && item.state !== "cancelled")) return false;
+      if (!(await this.needsMissingCodeHost(item))) return false;
+      await settleItemAwake(this.runnerWaitState(), itemId);
+      // Why: Waiting isn't a lost run, so the restart with the plugin must not ask about one.
+      if (item.recoveryAttempts > 0)
+        await this.store.run((q) => forgetRecoveryAttemptSteps(q, itemId));
+    }
+    if (await context.isCurrent())
+      await waitForMergeTurn(this.store, job, this.now(), GITHUB_WORKSPACE_RETRY_MS);
+    return true;
+  }
+
+  private lacksCodeHost(repository: RepositoryBinding): boolean {
+    return this.options.codeHostMissing === true && !isLocalRepository(repository.owner);
+  }
+
+  private async needsMissingCodeHost(item: WorkItemRecord): Promise<boolean> {
+    const repository = this.options.codeHostMissing ? await this.repositoryForItem(item) : null;
+    return repository !== null && this.lacksCodeHost(repository);
+  }
+
   private async executeRetried(job: Job, context: JobContext): Promise<void> {
     const waits = this.runnerWaitState();
     let capacityRun: { itemId: string; runId: string } | undefined;
     let capacityParked = false;
     try {
-      await this.executeQueued(job);
+      await this.executeQueued(job, context);
     } catch (error) {
       if (error instanceof PolicyReadUnavailable) throw error;
       const itemId = readString(job.payload, "itemId");
@@ -2974,7 +3023,7 @@ export class Orchestrator {
     }
   }
 
-  private async executeQueued(job: Job): Promise<void> {
+  private async executeQueued(job: Job, context: JobContext): Promise<void> {
     const { payload } = job;
     if (this.shuttingDown) throw new Error("Paws is shutting down");
     const itemId = readString(payload, "itemId");
@@ -3030,6 +3079,7 @@ export class Orchestrator {
       if (isResponseTaskMode(mode)) {
         if (await this.store.run((q) => taskRequiresRepositorySteps(q, loaded.id))) {
           if (!(await this.selectRepository(item, "read"))) return;
+          if (await this.heldForCodeHost(job, context)) return;
           if (!(await this.queuedRepositoryConfigReady(item))) return;
         }
         if (!this.options.remoteExecution?.dispatchOnAssignment) {
@@ -3064,6 +3114,7 @@ export class Orchestrator {
         await this.assertJobCurrent(itemId);
       }
       if (!(await this.selectRepository(item))) return;
+      if (await this.heldForCodeHost(job, context)) return;
       item = (await this.store.run((q) => getWorkItemSteps(q, loaded.id))) ?? item;
       if ((item.state === "queued" || !item.currentRunId) && !(await this.startPolicyReady(item))) {
         if (item.state === "running")
@@ -3113,6 +3164,7 @@ export class Orchestrator {
       let fallback = await placeIssueVm(item);
       if (fallback && "prepare" in fallback) {
         if (!(await this.selectRepository(item))) return;
+        if (await this.heldForCodeHost(job, context)) return;
         await this.assertJobCurrent(itemId);
         fallback = await placeIssueVm(item);
       }
@@ -9547,6 +9599,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const activity = this.checksActivity.get(id);
         return activity && { since: activity.since, running: activity.commands.size > 0 };
       },
+      waiting: (item) => this.needsMissingCodeHost(item),
       cancel: (id) => this.joinChangedItems([id]),
       journal: this.options.journal ?? journal,
     });
@@ -9779,6 +9832,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return entry?.version === version ? (entry.repository ?? undefined) : undefined;
       },
       ...(await this.options.scheduling?.()),
+      ...(this.options.codeHostMissing ? { codeHostMissing: true } : {}),
       ...(merge
         ? {
             parallelFiles: (repository: string) => parallel.get(repository.toLowerCase()) ?? [],
@@ -9911,7 +9965,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return null;
       });
     let file: RepositoryConfig | undefined;
-    if (repository) {
+    if (repository && !this.lacksCodeHost(repository)) {
       if (this.repositoryAdmissions.get(item.id)?.version !== item.version)
         await this.refreshFolder(item.id, repository);
       const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
@@ -13448,11 +13502,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const live = await this.beginLive(item.id, liveKey);
     const controller = live.controller;
     const current = async () => !(await this.stopped(item.id));
+    // Why: Without a code host nobody can say no, and the work waits right after this.
+    const reaches = async (repository: RepositoryBinding) =>
+      !this.options.repositoryAccess ||
+      this.lacksCodeHost(repository) ||
+      (await this.options.repositoryAccess(repository, controller.signal, access));
     try {
       if (bound !== null) {
-        const allowed =
-          !this.options.repositoryAccess ||
-          (await this.options.repositoryAccess(bound, controller.signal, access));
+        const allowed = await reaches(bound);
         controller.signal.throwIfAborted();
         if (await this.stopped(item.id)) return false;
         if (!allowed) throw new Error("The selected repository is no longer accessible");
@@ -13473,12 +13530,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const candidates: RepositoryBinding[] = [];
       for (const candidate of configured) {
         controller.signal.throwIfAborted();
-        if (
-          listed(candidate) ||
-          !this.options.repositoryAccess ||
-          (await this.options.repositoryAccess(candidate, controller.signal, access))
-        )
-          candidates.push(candidate);
+        if (listed(candidate) || (await reaches(candidate))) candidates.push(candidate);
       }
       if (await this.stopped(item.id)) return false;
       const savedAnswer = await this.store.run((q) => getWorkItemRepositoryAnswerSteps(q, item.id));
@@ -13542,9 +13594,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ))
         )
           return false;
-        const accessible =
-          !this.options.repositoryAccess ||
-          (await this.options.repositoryAccess(selected, controller.signal, access));
+        const accessible = await reaches(selected);
         controller.signal.throwIfAborted();
         if (await this.stopped(item.id)) return false;
         if (accessible) {
@@ -13639,9 +13689,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         hinted && "bind" in hinted ? hinted : chooseRepository(pool, [...best.values()]);
       let ranked = "ask" in choice ? choice.ask : [];
       if ("bind" in choice) {
-        const accessible =
-          !this.options.repositoryAccess ||
-          (await this.options.repositoryAccess(choice.bind, controller.signal, access));
+        const accessible = await reaches(choice.bind);
         controller.signal.throwIfAborted();
         if (!(await current())) return false;
         if (accessible) {

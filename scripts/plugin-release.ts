@@ -13,9 +13,9 @@ import { MOVED_PLUGINS } from "../src/plugins";
 const ROOT = resolve(import.meta.dir, "..");
 const PREFIX = "@pmdroid/paws-plugin-";
 
-/* Why: Paws installs only the packages in this list in place of its own copy, and no code host yet. */
+/* Why: Paws installs only the packages in this list by name. */
 const FOLDERS: ReadonlyMap<string, string> = new Map(
-  MOVED_PLUGINS.filter(({ kind }) => kind !== "code-host").map((plugin) => {
+  MOVED_PLUGINS.map((plugin) => {
     const name = plugin.package.slice(PREFIX.length);
     return [name, join(ROOT, "packages", `plugin-${name}`)];
   }),

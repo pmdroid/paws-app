@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   getWorkItem,
   insertQueuedItem,
@@ -124,18 +124,50 @@ test("the owner adds and removes a folder, and no answer or log line says where 
   expect(said).not.toContain(root);
 }, 30_000);
 
+test("the owner's list tells Git folders apart, and no log line says what is in it", async () => {
+  const { root, printed, send } = await api();
+  const { path } = await ownersFolder(join(root, "widgets"));
+  mkdirSync(join(root, "photos"));
+  const first = await send("POST", "/browse", { path: root });
+  expect(first.status).toBe(200);
+  expect(first.body.parent).toBe(dirname(root));
+  expect(first.body.folders).toEqual([
+    {
+      name: "photos",
+      path: join(root, "photos"),
+      open: true,
+      git: false,
+      refusal: null,
+      added: false,
+    },
+    { name: "widgets", path, open: true, git: true, refusal: null, added: false },
+  ]);
+  expect((await send("POST", "", { path })).status).toBe(201);
+  const inside = await send("POST", "/browse", { path });
+  expect(inside.body.folder).toMatchObject({ name: "widgets", git: true, added: true });
+  const absent = await send("POST", "/browse", { path: join(root, "absent") });
+  expect([absent.status, absent.body]).toEqual([400, { error: "Paws found no folder there." }]);
+  expect(printed.join()).not.toContain(root);
+}, 30_000);
+
 test("a request that is not the owner's own changes nothing", async () => {
   const owner = await api();
   const { path } = await ownersFolder(join(owner.root, "widgets"));
   for (const csrf of [null, "another-token"])
     expect((await owner.send("POST", "", { path }, csrf)).status).toBe(403);
   expect((await owner.send("GET")).status).toBe(405);
+  expect((await owner.send("GET", "/browse")).status).toBe(405);
+  expect((await owner.send("POST", "/browse", { path: null }, null)).status).toBe(403);
+  for (const body of [{ path: 7 }, {}, []])
+    expect((await owner.send("POST", "/browse", body)).status).toBe(400);
   expect((await owner.send("POST", "", { path: 7 })).status).toBe(400);
   expect((await owner.send("POST", "", { path, branch: ["master"] })).status).toBe(400);
   const member = await api({ role: "member" });
   expect((await member.send("POST", "", { path })).status).toBe(403);
+  expect((await member.send("POST", "/browse", { path: null })).status).toBe(403);
   const nobody = await api(null);
   expect((await nobody.send("POST", "", { path })).status).toBe(401);
+  expect((await nobody.send("POST", "/browse", { path: null })).status).toBe(401);
   for (const { root } of [owner, member, nobody])
     expect(existsSync(join(root, "copies"))).toBe(false);
 }, 30_000);

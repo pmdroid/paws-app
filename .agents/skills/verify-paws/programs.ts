@@ -1,26 +1,36 @@
 import { stringify } from "smol-toml";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { resolveAdapter } from "../../../src/acp";
+import { agents as pinned } from "../../../deploy/linux/agents.json";
 import type { AgentPrograms } from "../../../test/proofs/fixtures/standalone-vms";
 import { model } from "./router";
 
 export const guestBubblewrap =
-  "/opt/verification/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap";
+  "/opt/verification/codex-program/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap";
 
 export function agents() {
-  const installed = (["implementer", "reviewer"] as const).map((role) => {
-    const bin = realpathSync(resolveAdapter(role, {}).command);
-    const manifest = join(dirname(bin), "..", "package.json");
-    const version: string = JSON.parse(readFileSync(manifest, "utf8")).version;
-    return {
-      agent: role === "implementer" ? "claude" : "codex",
-      version,
-      status: "current" as const,
-    };
-  });
+  const installed = (["claude", "codex"] as const).map((agent) => ({
+    agent,
+    version: pinned[agent].version,
+    status: "current" as const,
+  }));
   return { installed: () => installed, apply() {} };
+}
+
+/* Why: Paws doesn't depend on the agents, so the trial installs the versions a runner installs. */
+export function installAgent(root: string, agent: "claude" | "codex") {
+  const folder = join(root, `${agent}-program`);
+  mkdirSync(folder, { mode: 0o700 });
+  const { lockfile } = pinned[agent];
+  const manifest = { ...lockfile.workspaces[""], private: true };
+  writeFileSync(join(folder, "package.json"), JSON.stringify(manifest));
+  writeFileSync(join(folder, "bun.lock"), JSON.stringify(lockfile));
+  const { exitCode, stderr } = Bun.spawnSync(
+    [process.execPath, "install", "--frozen-lockfile", "--ignore-scripts", "--linker=hoisted"],
+    { cwd: folder },
+  );
+  assert.equal(exitCode, 0, stderr.toString());
 }
 
 export function programs(
@@ -51,9 +61,11 @@ export function programs(
     },
     web_search: "disabled",
   };
-  const claude = resolveAdapter("implementer", {}).command;
-  const codex = resolveAdapter("reviewer", {}).command;
-  const cli = join(dirname(codex), "codex");
+  const clients = bwrap === guestBubblewrap ? "/opt/verification" : root;
+  const claude = join(clients, "claude-program/node_modules/.bin/claude-agent-acp");
+  const codexPrograms = join(clients, "codex-program/node_modules/.bin");
+  const codex = join(codexPrograms, "codex-acp");
+  const cli = join(codexPrograms, "codex");
   const claudeEnv = {
     ANTHROPIC_BASE_URL: url,
     ANTHROPIC_API_KEY: token,

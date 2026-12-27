@@ -1,12 +1,43 @@
 import { expect, type Page } from "@playwright/test";
 import { CODE_NEEDS_REPOSITORY } from "../../src/core";
 import { emptyOverview } from "../../src/dashboard/src/live/overview";
+import type { FolderList, PickerFolder } from "../../src/dashboard/src/client/folder-picker";
 import { WORK_FILE_TYPES_TEXT } from "../../src/work-files";
 import { issuesApi } from "./issues";
 import { SCREEN_NOW, type Screen } from "./screen";
 
 const api = issuesApi();
 const megabyte = 1024 * 1024;
+
+const pickerFolder = (name: string, more: Partial<PickerFolder> = {}): PickerFolder => ({
+  name,
+  path: `/home/ada/projects/${name}`,
+  open: true,
+  git: false,
+  refusal: null,
+  added: false,
+  ...more,
+});
+
+const pickerFolders: FolderList = {
+  folder: pickerFolder("projects", { path: "/home/ada/projects" }),
+  parent: "/home/ada",
+  folders: [
+    pickerFolder("archive", {
+      refusal: "This is on a network or shared disk. Open it to see if it is a Git folder.",
+    }),
+    pickerFolder("bird-counter", { git: true, added: true }),
+    pickerFolder("garden-planner", { git: true }),
+    pickerFolder("photos"),
+    pickerFolder("recipes", { git: true }),
+    pickerFolder("recipes-next", {
+      git: true,
+      refusal:
+        "The Git data of this folder is in another folder. Choose the main folder of the repository.",
+    }),
+  ],
+  more: false,
+};
 
 async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
   await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
@@ -139,6 +170,49 @@ export default [
     act: async (page) => {
       await expect(page.locator("[data-local-folder]")).toHaveCount(2);
       await page.locator("[data-new-work-folders]").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "new-work-local-folder-picker",
+    path: "/",
+    widths: [1440, 390],
+    api: {
+      ...api,
+      "/api/setup": {
+        role: "admin",
+        linear: false,
+        local: true,
+        github: false,
+        issueVms: false,
+        issueVmAllowance: true,
+        agent: false,
+        delegated: false,
+        helperKey: false,
+      },
+      "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
+      "/api/work": {
+        canStart: true,
+        repositories: [],
+        modes: ["code", "answer", "artifact", "plan"],
+        local: {
+          codeRefusal: null,
+          missing: [],
+          empty: true,
+          folders: [
+            { id: "local:01MAS1AN6PFM13C1SRYKEESW02", name: "bird-counter", branch: "main" },
+          ],
+        },
+      },
+    },
+    act: async (page) => {
+      // Why: The list of folders is a POST, and the made-up answers of a screen only cover GET.
+      await page.route(
+        "**/api/local-repositories/browse",
+        async (route) => await route.fulfill({ json: pickerFolders }),
+      );
+      await page.locator('[data-folder-action="browse"]').click();
+      await expect(page.locator("[data-folder-row]")).toHaveCount(6);
+      await page.locator('[data-folder-action="add"]').scrollIntoViewIfNeeded();
     },
   },
   {

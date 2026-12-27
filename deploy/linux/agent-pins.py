@@ -19,13 +19,12 @@ def refresh(source, bun, held, cutoff, fetch=release.npm_package):
         not isinstance(reason, str) or not reason.strip() for reason in held.values()
     ):
         raise ValueError("Held agents must map agent names to reasons")
-    package_path = source / "package.json"
-    document = json.loads(package_path.read_text())
-    pins = document["dependencies"]
+    manifest = source / "deploy/linux/agents.json"
+    pins = release.parse_agent_manifest(manifest.read_bytes())["agents"]
     rows = []
-    changed = False
+    bumps = []
     for agent, package in release.AGENT_PACKAGES.items():
-        pin = pins[package]
+        pin = pins[agent]["version"]
         latest = release.newest_stable_version(fetch(package), cutoff)
         if latest is None:
             raise ValueError(f"No eligible version for {package}")
@@ -35,15 +34,13 @@ def refresh(source, bun, held, cutoff, fetch=release.npm_package):
                 reason = " ".join(held[agent].split()).replace("|", "&#124;")
                 status = f"Held at {pin}: {reason}"
             else:
-                pins[package] = latest
-                changed = True
+                bumps += ["--set", f"{agent}={latest}"]
                 status = "Bump"
         rows.append(f"| `{package}` | {pin} | {latest} | {status} |")
-    if not changed:
+    if not bumps:
         return ""
-    package_path.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
-    subprocess.run([bun, "install"], cwd=source, check=True)
-    subprocess.run([sys.executable, "-I", "-B", str(HERE / "agent-manifest.py"), "--bun", bun], cwd=source, check=True)
+    subprocess.run([sys.executable, "-I", "-B", str(HERE / "agent-manifest.py"), "--bun", bun, "--manifest", str(manifest), *bumps], cwd=source, check=True)
+    subprocess.run([bun, "install", "--frozen-lockfile"], cwd=source, check=True)
     subprocess.run([bun, "x", "--no-install", "oxfmt", "deploy/linux/agents.json"], cwd=source, check=True)
     return "\n".join(["| Package | Pinned | Eligible | Status |", "| --- | --- | --- | --- |", *rows, ""])
 

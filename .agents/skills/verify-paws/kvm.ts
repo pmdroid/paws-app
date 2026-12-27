@@ -66,28 +66,14 @@ export async function kvmMachine(
   copyFileSync(join(repo, "package.json"), join(seed, "package.json"));
   if (relay) {
     copyFileSync(relay.node, join(seed, "node"));
-    const packages = new Set([
-      "@agentclientprotocol/claude-agent-acp",
-      "@agentclientprotocol/codex-acp",
-      "@anthropic-ai/claude-agent-sdk-linux-x64",
-      "@openai/codex-linux-x64",
-    ]);
-    for (const name of packages) {
-      assert(/^(?:@[\w.-]+\/)?[\w.-]+$/.test(name) && !name.startsWith("."));
-      const manifest = JSON.parse(
-        readFileSync(join(repo, "node_modules", name, "package.json"), "utf8"),
-      );
-      for (const dep of Object.keys(manifest.dependencies ?? {})) packages.add(dep);
-    }
     exec(
       "tar",
       "-cf",
       join(seed, "clients.tar"),
       "-C",
-      repo,
-      ...[...packages, ".bin/claude-agent-acp", ".bin/codex-acp", ".bin/codex"].map(
-        (name) => "node_modules/" + name,
-      ),
+      root,
+      "claude-program/node_modules",
+      "codex-program/node_modules",
     );
   } else copyFileSync(reviewer, join(seed, "reviewer"));
   writeFileSync(
