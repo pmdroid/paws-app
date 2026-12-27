@@ -353,11 +353,13 @@ export default {
       );
       const agents = [
         ...new Set(
-          host.ran.flatMap(({ command }) => ("profile" in command ? [command.profile.agent] : [])),
+          host.ran.flatMap(({ command }) =>
+            "profile" in command && command.type !== "probe" ? [command.profile.agent] : [],
+          ),
         ),
       ];
       proof.expect(
-        "only the installed agent ran",
+        "only the installed agent worked, apart from model probes",
         Bun.deepEquals(agents, ["sample-agent"]),
         agents,
       );
