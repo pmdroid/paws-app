@@ -7,7 +7,12 @@ import {
   workspacePluginSwitchesSteps,
   chooseWorkspaceAgentSteps,
 } from "../src/db";
-import { itemAgentSteps } from "../src/loop/workspace-agent";
+import { itemAgentSteps, itemPluginProfilesWaitSteps } from "../src/loop/workspace-agent";
+import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
+import { queueWaitingFor } from "../src/loop/queue-waiting-for";
+import { loadSettings, useMemorySettings } from "../src/config";
+import { tempHome } from "./helpers";
+import { repositoryProfileSteps } from "../src/runner-models";
 import { tempStore } from "./pglite";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
 
@@ -110,6 +115,92 @@ test("first work selection and switching the last agent off share a fence", asyn
     expect(Number(selection?.profile !== null) + Number(switched.status === 200)).toBe(1);
     if (switched.status === 200) expect(selection).toMatchObject({ reason: "Add a coding agent" });
     else expect(selection).toMatchObject({ profile: { agent: "opencode" } });
+  } finally {
+    await close();
+  }
+});
+
+test("new work holds for disabled reviewers and repo profiles while a previous pin continues", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const { workspace, userId, queue } = await workspaceWithRunners(db);
+    const who = { workspaceId: workspace.id, userId };
+    const registry = () => [
+      { id: "opencode", label: "OpenCode", version: "1.0.0" },
+      { id: "codex", label: "Codex", version: "1.0.0" },
+    ];
+    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
+    const profile = {
+      implementer: { agent: "opencode" as const, model: null },
+      reviewer: { agent: "codex" as const, model: null },
+    };
+    const current = await store.run((q) => workspaceAgentChoiceSteps(q, workspace.id));
+    expect(
+      await store.transaction((q) =>
+        chooseWorkspaceAgentSteps(q, who, { agent: "opencode", revision: current.revision }, NOW),
+      ),
+    ).toBe(200);
+    await queue("older");
+    await store.transaction((q) => itemAgentSteps(q, "older"));
+    const switchCodex = (enabled: boolean, expectedRevision: number) =>
+      store.transaction((q) =>
+        setWorkspacePluginSwitchSteps(
+          q,
+          who,
+          { id: "agent-provider:codex", enabled, expectedRevision },
+          NOW,
+        ),
+      );
+    expect(await switchCodex(false, 0)).toMatchObject({ status: 200 });
+    expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "older", profile))).toBeNull();
+    await queue("newer");
+    await store.transaction((q) => itemAgentSteps(q, "newer"));
+    expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toContain(
+      "Choose an enabled reviewer",
+    );
+    expect(
+      await store.run((q) =>
+        itemPluginProfilesWaitSteps(q, "newer", {
+          ...profile,
+          reviewer: { agent: "claude", model: null },
+          reviewerFallback: profile.reviewer,
+        }),
+      ),
+    ).toContain("Choose an enabled reviewer fallback");
+    expect(
+      await store.run((q) =>
+        repositoryProfileSteps(q, undefined, "newer", "implementer", profile.reviewer),
+      ),
+    ).toBe("this agent is off for this workspace");
+    const home = tempHome();
+    useMemorySettings(home);
+    const refusedRunner = () => {
+      throw new Error("Runner placement must not run");
+    };
+    const outcome = await store.transaction((q) =>
+      itemRunnersSteps(
+        {
+          now: () => NOW,
+          repositoryAdmissions: new Map(),
+          admissionProfilesSteps: function* (tx, item, _, onBlocked) {
+            const detail = yield* itemPluginProfilesWaitSteps(tx, item.id, profile);
+            if (detail) {
+              onBlocked?.(detail);
+              return undefined;
+            }
+            return profile;
+          },
+        },
+        q,
+        "newer",
+        refusedRunner,
+        loadSettings(home),
+        new Map(),
+      ),
+    );
+    expect(queueWaitingFor(outcome, false, "").text).toContain("Choose an enabled reviewer");
+    expect(await switchCodex(true, 1)).toMatchObject({ status: 200 });
+    expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toBeNull();
   } finally {
     await close();
   }

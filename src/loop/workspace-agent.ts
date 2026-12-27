@@ -1,4 +1,4 @@
-import { isImplementer, type AgentProfile } from "../config";
+import { isImplementer, type AgentProfile, type AgentProfiles } from "../config";
 import { isResponseTaskMode, type ResponseTaskMode } from "../core";
 import { legacyAgent } from "../runner-protocol";
 import * as db from "../db";
@@ -59,7 +59,8 @@ export function* itemAgentSteps(q: db.Q, itemId: string): db.Steps<Selection | n
         yield* db.keepOnlyAgentSteps(tx, workspaceId, current.selected, Date.now());
       }
       // Invariant: A queued item must not follow a later change of workspace default.
-      const requested = JSON.stringify({ workspaceId, profile: selected });
+      const offAtPin = (yield* db.workspacePluginSwitchesSteps(tx, workspaceId)).off;
+      const requested = JSON.stringify({ workspaceId, profile: selected, offAtPin });
       return (yield* db.claimSettingSteps(tx, key, requested, Date.now()))
         ? requested
         : yield* db.readSettingSteps(tx, key);
@@ -88,4 +89,21 @@ export function* itemAgentWaitSteps(q: db.Q, itemId: string) {
   if (!choice?.profile || legacyAgent(choice.profile.agent)) return choice?.reason ?? null;
   const mode = yield* db.getTaskModeSteps(q, itemId);
   return isResponseTaskMode(mode) ? unsupportedProviderCommand(choice.profile.agent, mode) : null;
+}
+
+export function* itemPluginProfilesWaitSteps(q: db.Q, itemId: string, profiles: AgentProfiles) {
+  if (!q.workspaceAgents || (yield* db.getWorkItemSteps(q, itemId))?.currentRunId) return null;
+  const workspaceId = (yield* db.itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
+  if (!workspaceId) return null;
+  for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
+    const agent = profiles[role]?.agent;
+    if (agent && (yield* db.itemWorkspaceAgentOffSteps(q, itemId, workspaceId, agent)))
+      return (
+        agent +
+        " is off for this workspace. Choose an enabled " +
+        (role === "reviewerFallback" ? "reviewer fallback" : role) +
+        " or turn this plugin on."
+      );
+  }
+  return null;
 }

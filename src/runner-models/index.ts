@@ -3,7 +3,7 @@ import {
   afterCommit,
   getWorkItemSteps,
   itemOwnerScopeRowSteps,
-  workspacePluginOffSteps,
+  itemWorkspaceAgentOffSteps,
   agentAccountOverviewSteps,
   workAccountPolicySteps,
   agentModelSourcesSteps,
@@ -132,7 +132,7 @@ export function* repositoryProfileSteps(
   if (
     !item?.currentRunId &&
     workspaceId &&
-    (yield* workspacePluginOffSteps(q, workspaceId, "agent-provider:" + agent))
+    (yield* itemWorkspaceAgentOffSteps(q, itemId, workspaceId, agent))
   )
     return "this agent is off for this workspace";
   const preview = placement?.previewSteps;
