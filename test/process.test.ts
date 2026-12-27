@@ -75,7 +75,7 @@ describe("process", () => {
   test("without PAWS_DATABASE_URL Paws opens PGlite and listens on loopback", async () => {
     const home = await migratedHome();
     ensureLayout(pawsPaths(home));
-    const paws = await startPaws({ ...localEnv(home), PAWS_HOST: "0.0.0.0" });
+    const paws = await startPaws(localEnv(home));
     try {
       expect(paws.server.hostname).toBe("127.0.0.1");
       const base = `http://${paws.server.hostname}:${paws.server.port}`;

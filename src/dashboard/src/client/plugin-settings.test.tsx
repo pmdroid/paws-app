@@ -254,14 +254,6 @@ test("a plugin that isn't running has no form and keeps its saved settings", asy
   expect(text()).toContain("This plugin isn’t running");
 });
 
-test("an agent's page names the switch that hides its settings", async () => {
-  entries = [];
-  await open("agent-provider:quill");
-  await shows("Turn on the plugin system under");
-  expect(text()).toContain("Your saved settings are kept.");
-  expect(document.querySelector("#plugin-page a[href$='/workspace/experimental']")).not.toBeNull();
-});
-
 test("settings that no longer fit say so and can be saved again as they are", async () => {
   entries = [{ ...harbor, problem: "Check them and save." }];
   await open();

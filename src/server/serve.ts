@@ -464,6 +464,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     ...(options.role === undefined ? {} : { role: options.role }),
   });
   const statusEnv = options.statusEnv;
+  const publicUrl = (statusEnv ?? process.env).PAWS_PUBLIC_URL?.trim();
+  const published = options.tls && publicUrl ? URL.parse(publicUrl) : null;
   const closeoutHome = options.closeoutHome;
   const evidenceRoot = options.evidenceRoot;
   const csrfToken = crypto.randomUUID();
@@ -537,11 +539,15 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         : undefined;
       const ip = forwarded || peer;
       const request = options.proxy ? publicRequest(received) : received;
-      if (request.method === "POST" && new URL(request.url).pathname === COST_EXPORT_RUN_PATH)
+      // Why: Building or downloading a plugin can take longer than the server waits for an answer.
+      if (
+        request.method === "POST" &&
+        [COST_EXPORT_RUN_PATH, PLUGIN_PACKAGES_PATH].includes(new URL(request.url).pathname)
+      )
         current?.timeout(received, 0);
       const operation = (async () =>
         (workspaceAccess?.mode === "local"
-          ? refuseLocalRequest(received, { peer, listening: current?.url })
+          ? refuseLocalRequest(received, { peer, listening: current?.url, published })
           : null) ??
         (options.closed ? closedResponse(request, options.closed) : null) ??
         (workspaceAccess && store && new URL(request.url).pathname === WEBHOOK_SETUP_REDEEM_PATH

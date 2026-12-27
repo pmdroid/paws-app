@@ -3,46 +3,6 @@ import { definePlugin } from "../src/plugins";
 import { pluginFixture } from "./plugin-admin-fixture";
 
 const id = "vm-provider:fake";
-test("with the experimental switch off, only the GitHub Issues choice and the VM providers are available", async () => {
-  const site = await pluginFixture(false);
-  const request = (method: string, body?: unknown, member = false) =>
-    fetch(site.origin + "/api/settings/plugins", {
-      method,
-      headers: {
-        cookie: member ? site.cookie : site.adminCookie,
-        origin: site.origin,
-        "x-paws-csrf": member ? site.csrfToken : site.adminCsrfToken,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
-  const change = { repository: "acme/web", githubIssues: true };
-  try {
-    const shown = await (await request("GET", undefined, true)).json();
-    expect(shown).toEqual({
-      admin: false,
-      pluginSystem: false,
-      entries: [],
-      switches: { entries: [], revision: 0 },
-    });
-    expect((await request("POST", change, true)).status).toBe(403);
-    expect((await request("POST", change)).status).toBe(200);
-    expect(await (await request("GET")).json()).toEqual({
-      pluginSystem: false,
-      admin: true,
-      repositories: ["acme/web"],
-      entries: [],
-      githubIssues: ["acme/web"],
-      switches: { entries: [], revision: 0 },
-    });
-    expect((await request("PUT", { id, expectedRevision: 0, values: {} })).status).toBe(404);
-    const binding = { id, slot: "access", version: 0, secret: "private-marker" };
-    expect((await request("POST", binding)).status).toBe(404);
-  } finally {
-    await site.close();
-  }
-}, 30000);
-
 test("installed provider settings validate on save and never echo repository values or bindings", async () => {
   const site = await pluginFixture();
   const request = (

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { statfsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { HostDiskFullError, isDiskFullText } from "../core";
+import { HostDiskFullError, isDiskFullText, sharedWithPlugins } from "../core";
 import { journal, journalCaught } from "../journal";
 import { gitTempDirectory } from "./temp";
 import { GitCommandError, type GitExec } from "./types";
@@ -88,10 +88,13 @@ type Run = (argv: string[], cwd?: string) => Promise<{ stdout: string }>;
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 const LOCK_POLL_MS = 100;
 
-let publicationRoot: string | null = null;
+const publications = sharedWithPlugins("git.publications", () => ({
+  root: null as string | null,
+  queues: new Map<string, Promise<unknown>>(),
+}));
 
 export function usePublicationRepositories(root: string | null): void {
-  publicationRoot = root;
+  publications.root = root;
 }
 
 function persistentRepository(root: string | null, remote: string): string | undefined {
@@ -102,8 +105,6 @@ function persistentRepository(root: string | null, remote: string): string | und
     return undefined;
   return path.join(root, owner, `${repo}.git`);
 }
-
-const queues = new Map<string, Promise<unknown>>();
 
 function abortable(waiting: Promise<unknown>, signal?: AbortSignal): Promise<unknown> {
   if (!signal) return waiting;
@@ -117,6 +118,7 @@ function abortable(waiting: Promise<unknown>, signal?: AbortSignal): Promise<unk
 }
 
 function serialized<T>(key: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const { queues } = publications;
   const previous = queues.get(key) ?? Promise.resolve();
   const next = abortable(previous, signal).then(fn);
   const tail = previous.then(() => next.catch(() => undefined));
@@ -347,7 +349,7 @@ async function stagePersistent(
 export function publicationExec(
   gitExec: GitExec,
   credential?: { path: string; token: string },
-  root: string | null = publicationRoot,
+  root: string | null = publications.root,
 ): GitExec {
   return async (args, options) => {
     const operation = args.findIndex((arg) =>

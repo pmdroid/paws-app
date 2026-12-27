@@ -19,13 +19,19 @@ type Manifest = {
 };
 type Preview = Manifest & { file?: ArrayBuffer };
 type Installed = Manifest & {
-  source: "npm" | "file";
+  source: "npm" | "file" | "clone";
+  /* Why: Paws can build this plugin again from the source that it runs from. */
+  rebuildable: boolean;
   installedAt: number;
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
   runnerCopy: boolean;
 };
-type Moved = Omit<Manifest, "needs" | "version"> & { version: string | null; bundled: boolean };
+type Moved = Omit<Manifest, "needs" | "version"> & {
+  version: string | null;
+  source: "npm" | "clone" | null;
+  bundled: boolean;
+};
 export type PluginListing = {
   canInstall: boolean;
   bundled: { id: string; kind: Kind; label: string }[];
@@ -67,6 +73,7 @@ function detail([newest, ...older]: Installed[]): string {
   const running = older.find((entry) => entry.state === "running");
   const parts = [kinds[newest!.kind], newest!.package, `version ${newest!.version}`];
   if (newest!.source === "file") parts.push("installed from a file");
+  if (newest!.source === "clone") parts.push("built from this Paws’ source");
   const copy = newest!.runnerCopy ? " Runners use their own copy of this agent for now." : "";
   const kept = running ? ` Version ${running.version} is running until then.` : "";
   if (newest!.state === "waiting_for_restart")
@@ -87,10 +94,17 @@ function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean):
   if (!canInstall) return `${state} An admin has to install its package.`;
   if (plugin.version === null)
     return `${state} Install ${plugin.package} from a file, then restart Paws.`;
-  return `${state} Install ${plugin.package} ${plugin.version} to keep using it.`;
+  return `${state} Install ${plugin.package} ${plugin.version}${plugin.source === "clone" ? ", built from this Paws’ source," : ""} to keep using it.`;
 }
 
 type Offered = Moved & { version: string };
+type Wanted = Pick<Manifest, "package" | "version" | "label"> &
+  Pick<Preview, "file"> & { source?: Moved["source"] };
+
+function offer({ version, source }: Moved): string {
+  if (version === null) return "install it from a file";
+  return `version ${version}${source === "clone" ? " · built from this Paws’ source" : ""}`;
+}
 
 const names = (plugins: readonly Moved[]) => plugins.map(({ label }) => label).join(", ");
 
@@ -180,19 +194,23 @@ function PluginPackages({ engine }: { engine: string }) {
       const file = await chosen.arrayBuffer();
       setPreview({ ...(await request("POST", file, "?preview=1")).preview, file });
     });
-  const install = (
-    ...wanted: (Pick<Manifest, "package" | "version" | "label"> & Pick<Preview, "file">)[]
-  ) =>
+  const install = (...wanted: Wanted[]) =>
     run("Installing…", async () => {
       const done: string[] = [];
+      const unchanged: string[] = [];
       const problems: string[] = [];
       for (const plugin of wanted)
         try {
-          await request(
+          const answer = await request(
             "POST",
-            plugin.file ?? { package: plugin.package, version: plugin.version },
+            plugin.file ??
+              (plugin.source === "clone"
+                ? { package: plugin.package, source: "clone" }
+                : { package: plugin.package, version: plugin.version }),
           );
-          done.push(`${plugin.label} ${plugin.version}`);
+          // Why: The source can have a newer version than the one the page showed.
+          const label = `${plugin.label} ${answer.installed?.version ?? plugin.version}`;
+          (answer.unchanged ? unchanged : done).push(label);
         } catch (caught) {
           journalCaught(caught, "plugin-packages.install", null);
           const problem = caught instanceof Error ? caught.message : "Try again.";
@@ -205,6 +223,7 @@ function PluginPackages({ engine }: { engine: string }) {
         setVersion("");
       }
       await load();
+      if (unchanged.length > 0) setNote(`${unchanged.join(", ")} is up to date.`);
       if (done.length === 0) return;
       const installed = done.join(", ");
       const [are, them] = done.length === 1 ? ["is", "it"] : ["are", "them"];
@@ -374,6 +393,10 @@ function PluginPackages({ engine }: { engine: string }) {
                         disabled={!!busy}
                         aria-label={`Update ${plugin.label}`}
                         onClick={() => {
+                          if (plugin.rebuildable) {
+                            void install({ ...plugin, source: "clone" });
+                            return;
+                          }
                           setPreview(undefined);
                           setName(plugin.package);
                           setVersion("");
@@ -423,7 +446,7 @@ function PluginPackages({ engine }: { engine: string }) {
             <SettingsRow
               key={plugin.package}
               label={plugin.label}
-              hint={`${kinds[plugin.kind]} · ${plugin.package} · ${plugin.version === null ? "install it from a file" : `version ${plugin.version}`}`}
+              hint={`${kinds[plugin.kind]} · ${plugin.package} · ${offer(plugin)}`}
             >
               {data.canInstall && plugin.version !== null && (
                 <Button
@@ -570,7 +593,7 @@ function PluginPackages({ engine }: { engine: string }) {
               )}
             </>
           )}
-          <SettingsSection>Included with Paws</SettingsSection>
+          {data.bundled.length > 0 && <SettingsSection>Included with Paws</SettingsSection>}
           {data.bundled.map((plugin) => (
             <SettingsRow
               key={`${plugin.kind}:${plugin.id}`}

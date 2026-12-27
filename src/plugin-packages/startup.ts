@@ -144,8 +144,7 @@ export async function startInstalledPlugins(options: {
         createAgentProviderRegistry({
           integrations,
           builtins: replacement ? [provider] : [],
-          pluginSystem: true,
-          experimental: () => (replacement ? [] : [provider]),
+          installed: () => (replacement ? [] : [provider]),
           allowed: new Set([id]),
         });
         if (replacement && provider.program) {
@@ -380,10 +379,10 @@ export function movedPluginChecks({
 }) {
   const missing = inUse
     .filter(({ bundled }) => !bundled)
-    .map(({ kind, label, package: name, version, vms }) => ({
+    .map(({ kind, label, package: name, version, source, vms }) => ({
       name: `Plugin ${label}`,
       ok: false,
-      detail: `${label} no longer ships with Paws, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${version === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs, and restart Paws.${vms ? ` These VMs still exist: ${vms.join(", ")}.` : ""}`,
+      detail: `${label} no longer ships with Paws, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${source === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs, and restart Paws.${vms ? ` These VMs still exist: ${vms.join(", ")}.` : ""}`,
     }));
   return [
     ...missing,

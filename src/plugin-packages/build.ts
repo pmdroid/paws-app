@@ -89,7 +89,7 @@ async function bundle(entry: string) {
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 /* Invariant: Writes a package to `dist` that can be published as it is: no scripts, no dependencies. The same source gives the same bytes. */
-export async function buildPluginPackage(folder: string) {
+export async function buildPluginPackage(folder: string, output = join(folder, "dist")) {
   const source = await readPluginSource(folder);
   const { code, licenses } = await bundle(source.entry);
   const scratch = await mkdtemp(join(tmpdir(), "paws-plugin-build-"));
@@ -123,7 +123,6 @@ export async function buildPluginPackage(folder: string) {
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
-  const output = join(folder, "dist");
   await mkdir(output, { recursive: true });
   await writeFile(join(output, "plugin.js"), code);
   await writeFile(join(output, PLUGIN_MANIFEST), json(manifest));
@@ -144,8 +143,7 @@ export async function buildPluginPackage(folder: string) {
 }
 
 /* Invariant: Packs the files that npm would publish from `dist`, and reads the archive back the way Paws does. */
-export async function packPluginPackage(folder: string) {
-  const dist = join(folder, "dist");
+export async function packPluginPackage(folder: string, dist = join(folder, "dist")) {
   const { files } = z
     .object({ files: z.array(z.string()) })
     .parse(JSON.parse(await readFile(join(dist, "package.json"), "utf8")));

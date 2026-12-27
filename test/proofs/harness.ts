@@ -594,7 +594,6 @@ export type ProofContext = {
   stopFromPaws(issue?: TestIssue): Promise<boolean>;
   executionControls(): ExecutionControlCore;
   restart(): Promise<void>;
-  setConfig(config: string): void;
   cancelIssue(): Promise<void>;
   waitFor(
     what: string,
@@ -1101,10 +1100,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       });
       if (applied) await orchestrator.interruptItem(item.id);
       return applied;
-    },
-    setConfig(config) {
-      act("Change the workspace settings");
-      useFixtureSettings(pawsRoot, config);
     },
     async restart() {
       act("Restart Paws against the same database");

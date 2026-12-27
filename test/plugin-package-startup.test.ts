@@ -1,4 +1,3 @@
-import { seedSettings } from "./saved-settings";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -424,7 +423,6 @@ test("installed VM cards explain unsupported billing and missing inbound checks"
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, async (db) => {
-    await seedSettings(db, "[experimental]\nplugin_system = true\n");
     for (const id of ["safe", "unverified", "metered"]) {
       const code = `
         import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";

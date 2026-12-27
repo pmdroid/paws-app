@@ -25,6 +25,13 @@ export type GitHubSetupCalls = {
     installed: boolean;
     permissions: boolean;
   }>;
+  /* Invariant: Null when every repository passed, else the first one that didn't and why. */
+  verify(
+    app: App & { installationId: string },
+    repositories: readonly string[],
+    userToken: string | null,
+    signal: AbortSignal,
+  ): Promise<{ reason: "installation" | "read" | "token"; repository: string } | null>;
   choices(
     app: App,
     userToken: string,

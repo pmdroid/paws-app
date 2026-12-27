@@ -16,7 +16,7 @@ Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pause`, `r
 
 Paws runs `share show` before and after it creates a VM, and each time it wakes one. Paws gives the VM work only if exe.dev says that it is private and has no share links. Access you gave to people or teams in exe.dev, or through single sign-on, doesn't stop it. If the token may not run `share show`, Paws creates and wakes no exe.dev VM. A sleeping one stays asleep until you save a token that may.
 
-Each provider has its own page under **Workspace › Plugins**, with its key and its settings. **Workspace › Runner VMs** shows the state of every provider and links to its page. The Experimental Plugins switch does not affect VM providers.
+Each provider has its own page under **Workspace › Plugins**, with its key and its settings. **Workspace › Runner VMs** shows the state of every provider and links to its page.
 
 ## Choose the provider
 

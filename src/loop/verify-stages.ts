@@ -55,7 +55,6 @@ export function verifyRegistrations(
 }
 
 type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
-  pluginsOn: boolean;
   tools?: StageHost["tools"];
   pages?(config: JsonValue): StageHost["pages"];
   pageBlocked?: string;
@@ -87,10 +86,6 @@ export function closeoutStages(
       const entry = registrations.find(({ plugin }) => plugin.definition.name === stageId);
       if (!entry || entry.plugin.phase !== "verify")
         return hold((await host.missing?.(stageId)) ?? "which isn't installed.");
-      if (!host.pluginsOn)
-        return hold(
-          "which is turned off. An admin can turn on Plugin system under Workspace › Experimental.",
-        );
       const { needs } = entry.plugin.definition;
       if (!entry.capabilities && needs.includes("visitPages") && host.pageBlocked)
         return hold(host.pageBlocked);

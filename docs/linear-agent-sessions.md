@@ -44,6 +44,6 @@ Check the issue page for the reason. It may need a dependency to finish, a runne
 
 ## The Linear plugin
 
-Linear is optional. Paws runs with no Linear connection (see [Sign in with GitHub, without Linear](workspace-access.md#sign-in-with-github-without-linear)), and Doctor then shows no Linear rows. When Linear is connected, Paws loads the Linear plugin every time it starts; it is not behind **Workspace → Experimental → Plugin system**. The plugin holds the only Linear sign-in. When people sign in to Paws with Linear, the rest of Paws reads Linear with it too. Linear sends to `/webhooks/linear`, and Paws hands each delivery to the plugin. Until the plugin is connected for the workspace, Paws answers `503`, and Linear sends the delivery again.
+Linear is optional. Paws runs with no Linear connection (see [Sign in with GitHub, without Linear](workspace-access.md#sign-in-with-github-without-linear)), and Doctor then shows no Linear rows. When Linear is connected, Paws loads the Linear plugin every time it starts. The plugin holds the only Linear sign-in. When people sign in to Paws with Linear, the rest of Paws reads Linear with it too. Linear sends to `/webhooks/linear`, and Paws hands each delivery to the plugin. Until the plugin is connected for the workspace, Paws answers `503`, and Linear sends the delivery again.
 
 Updates from Linear reach only work that the plugin started. If work from before the plugin is still open, the log names up to 10 such items when Paws starts: finish or stop them in Paws.

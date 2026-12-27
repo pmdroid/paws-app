@@ -140,7 +140,10 @@ export function resolvePluginInputs(
     settings.push(freeze({ ...inputs, digest: digest(inputs) }));
   }
   for (const id of [...Object.keys(workspace), ...Object.keys(repository?.values ?? {})])
-    if (!known.has(id)) throw new PluginConfigError("Unknown plugin namespace");
+    if (!known.has(id))
+      throw new PluginConfigError(
+        `${id} isn't installed or has no settings that Paws can use here`,
+      );
   return settings;
 }
 

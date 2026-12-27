@@ -23,7 +23,7 @@ beforeEach(() => {
       name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   requests = [];
-  flags = { prLabelTool: true, pluginSystem: true };
+  flags = { prLabelTool: true, pullRequestArtifacts: true };
   globalThis.fetch = (async (url: URL | string) => {
     const path = new URL(String(url)).pathname;
     requests.push(path);
@@ -83,7 +83,7 @@ test("an admin sees workspace destinations only, with stored state and workspace
   const all = [...root.querySelectorAll<HTMLElement>("[data-overview-link]")];
   for (const link of all)
     expect(link.getAttribute("href")).toBe(`/dashboard/workspace/${link.dataset.overviewLink}`);
-  await until(() => state(root, "experimental") === "2 of 3 on");
+  await until(() => state(root, "experimental") === "2 of 2 on");
   expect(root.textContent).not.toContain("Secret Sentry");
   expect([...new Set(requests)].sort()).toEqual(["/api/settings/experimental"]);
 });
@@ -141,7 +141,7 @@ test("switching workspaces clears the previous workspace's state before the new 
   setSettingsAdmin(true);
   let reader = "workspace-a";
   const { root, overview } = mount(() => reader);
-  await until(() => state(root, "experimental") === "2 of 3 on");
+  await until(() => state(root, "experimental") === "2 of 2 on");
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
   const fetched = globalThis.fetch;
@@ -152,7 +152,7 @@ test("switching workspaces clears the previous workspace's state before the new 
   flags = {};
   reader = "workspace-b";
   overview.mount(root, ENGINE);
-  expect(state(root, "experimental")).not.toBe("2 of 3 on");
+  expect(state(root, "experimental")).not.toBe("2 of 2 on");
   release();
   await until(() => state(root, "experimental") === "All off");
 });

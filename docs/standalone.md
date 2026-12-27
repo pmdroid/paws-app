@@ -9,7 +9,7 @@ A standalone Paws runs on one Linux computer for one person. It needs no Paws ac
 - A computer with Ubuntu 24.04, `amd64` or `arm64`, root access and a working `/dev/kvm`.
 - By default Paws keeps 4 CPUs and 8 GB of memory for the host and gives each issue VM 2 CPUs and 4 GB. Two VMs at once need 8 CPUs and 16 GB that the system reports as usable, three need 10 CPUs and 20 GB. A computer sold with 16 GB reports a little less, so there keep less for the host. You choose the size of a VM when you add the machine, and what the host keeps later in **Workspace › Issue VMs**.
 - Free disk space for the VMs: 150 GB is enough for three.
-- A browser on that computer. A desktop is easiest. On a server, forward the same port over SSH: `ssh -L 8787:127.0.0.1:8787 <server>`, then open `http://127.0.0.1:8787`.
+- A browser on that computer, or on another device of your tailnet ([Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer)). On a server without Tailscale, forward the same port over SSH: `ssh -L 8787:127.0.0.1:8787 <server>`, then open `http://127.0.0.1:8787`.
 - An account for one coding agent: Claude, Codex or OpenCode.
 
 Install the host tools:
@@ -34,7 +34,7 @@ These downloads, and Bun's own installer, are the only steps that use GitHub. Ev
 
 ## Make a certificate for the issue VMs
 
-The dashboard listens only on `127.0.0.1`. The computer and its issue VMs reach Paws through two other addresses, which need HTTPS. Pick a name for them, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
+The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through two other addresses, which need HTTPS. Pick a name for them, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
 
 ```sh
 echo "192.168.1.20 paws.home.arpa" | sudo tee -a /etc/hosts
@@ -110,13 +110,9 @@ Keep Paws and the runner on releases that belong together. A Paws that is newer 
 
 ## Install one agent and sign it in
 
-A new Paws has no coding agent. Stop Paws and install the plugin of the one you use, here Claude, from the repository folder. For the others, take `packages/plugin-codex` or `packages/plugin-opencode`:
+A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and [restart Paws](#start-paws). Paws [builds the plugin](plugins.md#install-our-plugins) from the repository folder that it runs from.
 
-```sh
-bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-claude
-```
-
-Start Paws again, open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Changing code needs a reviewer too, see [Work on a folder of this computer](#work-on-a-folder-of-this-computer). Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
+Then open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Changing code needs a reviewer too, see [Work on a folder of this computer](#work-on-a-folder-of-this-computer). Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
 
 ## Ask, plan and make files
 
@@ -195,8 +191,8 @@ Good to know:
 ## What a standalone Paws can't do yet
 
 - Change a branch that you already have. An accepted change always becomes a new branch, and you merge it yourself.
-- Connect GitHub or Linear while it is open without sign-in.
-- Serve more than one person, or a browser on another computer at another address. There are no invites.
+- Connect GitHub or Linear while it is open without sign-in. That is why **Workspace › Plugins** lists neither them nor GitHub Issues.
+- Serve more than one person, or a browser on another computer outside your tailnet. There are no invites.
 - Receive webhooks, or answer scripts and `curl`: only your own browser gets in.
 - Turn into a Paws with sign-in. To use Linear or GitHub, set up a new Paws with an empty database and [workspace access](workspace-access.md); the work of this one stays behind.
 - Run issue VMs on a computer without KVM, unless you use a [cloud provider](create-vm.md#issue-vms) and it can reach your two HTTPS addresses.

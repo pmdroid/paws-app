@@ -228,8 +228,7 @@ for (const [kind, program] of [
       const installed = createAgentProviderRegistry({
         integrations: AGENT_PACKAGES,
         builtins: [],
-        pluginSystem: true,
-        experimental: () => [provider],
+        installed: () => [provider],
         allowed: new Set([AGENT]),
       });
       const db = postgresDb(store.db.orm, installed.labels, undefined, undefined, () => [

@@ -20,7 +20,12 @@ export { createRateLimiter, ONBOARDING_RATE_LIMITS } from "./rate-limit";
 export type { RateLimiter, RateLimitRule } from "./rate-limit";
 export { ADMIN_LINK_MINUTES, ADMIN_LINK_PATH, createAdminLink } from "./admin-link";
 export { startWorkspaceAccess } from "./runtime";
-export { checkLocalRequest, refuseLocalRequest, startLocalWorkspaceAccess } from "./local-access";
+export {
+  checkLocalRequest,
+  localRefusesPlugin,
+  refuseLocalRequest,
+  startLocalWorkspaceAccess,
+} from "./local-access";
 export type { LocalRequestFacts } from "./local-access";
 export { defaultSignIn } from "./sign-in-choice";
 export { decideWorkspaceMode } from "./mode";

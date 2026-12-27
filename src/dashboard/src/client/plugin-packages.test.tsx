@@ -23,7 +23,8 @@ const tracker = {
   kind: "issue-provider" as const,
   label: "Acme Tracker",
   needs: ["network"],
-  source: "npm" as const,
+  source: "npm" as "npm" | "clone",
+  rebuildable: false,
   installedAt: 1,
   state: "running" as const,
   problem: null,
@@ -248,6 +249,7 @@ test("removing asks first and says what still uses the plugin", async () => {
 const orbit = {
   package: "@acme/paws-orbit",
   version: "1.0.0",
+  source: "npm" as "npm" | "clone",
   id: "orbit",
   kind: "issue-provider" as const,
   label: "Orbit",
@@ -341,13 +343,45 @@ test("a member sees that work waits and that an admin has to act", async () => {
 });
 
 test("a plugin that isn't on npm yet asks for its file", async () => {
-  listing.moved = [{ ...orbit, version: null, bundled: false }];
-  listing.available = [{ ...orbit, version: null, package: "@acme/paws-quill", label: "Quill" }];
+  listing.moved = [{ ...orbit, version: null, source: null, bundled: false }];
+  listing.available = [
+    { ...orbit, version: null, source: null, package: "@acme/paws-quill", label: "Quill" },
+  ];
   await open();
   expect(text()).toContain("Install @acme/paws-orbit from a file, then restart Paws.");
   expect(text()).toContain("@acme/paws-quill · install it from a file");
   expect(button("Install Orbit")).toBeUndefined();
   expect(button("Install Quill")).toBeUndefined();
+});
+
+test("a plugin that Paws builds from its own source installs, and updates, with one button", async () => {
+  const quill = { ...orbit, package: "@acme/paws-quill", id: "quill", label: "Quill" };
+  listing.bundled = [];
+  listing.available = [{ ...quill, source: "clone", bundled: false }];
+  mountPluginPackages(root, "https://paws.example.test");
+  await shows("@acme/paws-quill · version 1.0.0 · built from this Paws’ source");
+  expect(text()).not.toContain("Included with Paws");
+  const answer = (version: string, unchanged: boolean) => () => {
+    listing.available = [];
+    listing.plugins = [
+      { ...tracker, ...quill, version, source: "clone", rebuildable: true, state: "running" },
+    ];
+    return Response.json({ installed: { package: quill.package, version }, unchanged });
+  };
+  answers.push(answer("1.0.0", false));
+  button("Install Quill").click();
+  await shows("Quill 1.0.0 is installed. Restart Paws to start it.");
+  expect(text()).toContain("version 1.0.0 · built from this Paws’ source");
+  answers.push(answer("1.0.0", true));
+  button("Update Quill").click();
+  await shows("Quill 1.0.0 is up to date.");
+  expect(text()).not.toContain("Restart Paws to start it.");
+  answers.push(answer("1.1.0", false));
+  button("Update Quill").click();
+  await shows("Quill 1.1.0 is installed. Restart Paws to start it.");
+  expect(calls).toEqual(
+    Array(3).fill({ method: "POST", body: { package: "@acme/paws-quill", source: "clone" } }),
+  );
 });
 
 test("someone who can't install sees the list without the form", async () => {
