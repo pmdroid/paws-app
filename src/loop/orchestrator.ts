@@ -1,5 +1,10 @@
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
-import { itemAgentSteps, itemAgentWaitSteps, unsupportedProviderCommand } from "./workspace-agent";
+import {
+  itemAgentSteps,
+  itemAgentWaitSteps,
+  itemPluginProfilesWaitSteps,
+  unsupportedProviderCommand,
+} from "./workspace-agent";
 import { vmRetryQuestionSteps } from "./vm-retry";
 import { questionSession, type MissingAgentAccount, type ProfileRole } from "./item-reads";
 import { itemOwnerScopeSteps, quotaOnlyRefusal, type RunnerPlacement } from "../runner-placement";
@@ -37,6 +42,13 @@ import {
   type PluginInputs,
 } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
+import {
+  StageToolBlocked,
+  stageToolCommand,
+  stageToolCommandsEnabled,
+  stageToolResult,
+} from "./stage-tool";
+import { stageBrowserEnabled, stageBrowserPages } from "./stage-browser";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
@@ -549,6 +561,7 @@ import {
   workAccountPolicySteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
+  DEDICATED_CHECK_RUNNER_REQUIRED,
   workspaceKeyWaitLine,
   workspaceMemberSteps,
   lockWorkRelationsSteps,
@@ -611,6 +624,7 @@ import {
 } from "../git";
 import type { CiRerunTarget, RepositoryHost } from "./repository-host";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
+import { openStageReview } from "./stage-review";
 import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../intake";
 import {
   createAdmission,
@@ -4684,7 +4698,15 @@ export class Orchestrator {
         return;
       }
       if (pass < 2 && awaitsVisualReview(verdict.result)) {
-        if (await this.awaitVisualReview(after, worktree, base, verdict.result?.head || head))
+        if (
+          await this.awaitVisualReview(
+            after,
+            worktree,
+            base,
+            verdict.result?.head || head,
+            verdict.result?.decision?.items ?? [],
+          )
+        )
           return;
         decide = true;
         continue;
@@ -5492,6 +5514,17 @@ export class Orchestrator {
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
+    const browserConfig =
+      stageBrowserEnabled() && deps.agentRunner && mirror
+        ? await (
+            this.options.readRepositoryConfig ??
+            ((path, commit) => readMirrorRepositoryConfig(path, undefined, commit))
+          )(mirror.path, base)
+        : undefined;
+    const preview =
+      browserConfig?.mainCommit === base && !browserConfig.error
+        ? browserConfig.browser_check
+        : undefined;
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
       verifyStages: closeoutStages(this.options.verifyStages ?? [], {
         pluginsOn: experimentalSettings(this.options.pawsRoot).pluginSystem,
@@ -5504,6 +5537,93 @@ export class Orchestrator {
         assertCurrent,
         signal: deps.signal,
         repository: repository ? repositoryIdOf(repository) : undefined,
+        ...(stageToolCommandsEnabled() && deps.agentRunner
+          ? {
+              tools: {
+                run: async (tool, request) => {
+                  await assertCurrent();
+                  await this.waitForTaskRunner(item, head, undefined, deps.signal, assertCurrent);
+                  const runId = `stage-tool-${itemPathId(item)}-${crypto.randomUUID()}`;
+                  const result = await deps.agentRunner!({
+                    repository: deps.repository,
+                    role: "implementer",
+                    itemId: itemPathId(item),
+                    runId,
+                    prompt: "",
+                    checksCommand: stageToolCommand(tool, request),
+                    checkToolHead: head,
+                    mainSha: base,
+                    worktreePath: runnerWorkspace(this.runnerWaitState(), runId),
+                    pawsRoot: this.options.pawsRoot,
+                    checkpoint: false,
+                    ...(deps.signal ? { signal: deps.signal } : {}),
+                  }).catch((error: unknown) => {
+                    if (error instanceof Error && error.message === DEDICATED_CHECK_RUNNER_REQUIRED)
+                      throw new StageToolBlocked(DEDICATED_CHECK_RUNNER_REQUIRED);
+                    throw error;
+                  });
+                  await assertCurrent();
+                  return stageToolResult(tool.name, result);
+                },
+              },
+            }
+          : {}),
+        ...(!preview
+          ? {
+              pageBlocked: stageBrowserEnabled()
+                ? "which needs browser_check.command and browser_check.port in .agents/paws.yaml on the trusted base."
+                : "which needs a published runner with isolated browser checks.",
+            }
+          : {}),
+        ...(preview && deps.agentRunner
+          ? {
+              pages: (config) => {
+                const paths =
+                  config &&
+                  typeof config === "object" &&
+                  !Array.isArray(config) &&
+                  "paths" in config
+                    ? config.paths
+                    : undefined;
+                if (!Array.isArray(paths) || paths.some((path) => typeof path !== "string"))
+                  return undefined;
+                return stageBrowserPages(
+                  preview,
+                  paths as string[],
+                  { base, head },
+                  async (command, pinnedRunner) => {
+                    await assertCurrent();
+                    await this.waitForTaskRunner(item, head, undefined, deps.signal, assertCurrent);
+                    const runId = `stage-browser-${itemPathId(item)}-${crypto.randomUUID()}`;
+                    const result = await deps.agentRunner!({
+                      repository: deps.repository,
+                      role: "implementer",
+                      itemId: itemPathId(item),
+                      runId,
+                      prompt: "",
+                      checksCommand: command,
+                      checkToolHead: head,
+                      ...(pinnedRunner ? { checkRunnerId: pinnedRunner } : {}),
+                      mainSha: base,
+                      worktreePath: runnerWorkspace(this.runnerWaitState(), runId),
+                      pawsRoot: this.options.pawsRoot,
+                      checkpoint: false,
+                      ...(deps.signal ? { signal: deps.signal } : {}),
+                    }).catch((error: unknown) => {
+                      if (
+                        error instanceof Error &&
+                        error.message === DEDICATED_CHECK_RUNNER_REQUIRED
+                      )
+                        throw new StageToolBlocked(DEDICATED_CHECK_RUNNER_REQUIRED);
+                      throw error;
+                    });
+                    await assertCurrent();
+                    return result;
+                  },
+                );
+              },
+            }
+          : {}),
         reportProgress: async (note) => report(note),
       }),
       checkoutExclusions,
@@ -6078,6 +6198,10 @@ export class Orchestrator {
 
   private async checkReviewerModel(item: WorkItemRecord, runId: string): Promise<void> {
     const profiles = await this.profileSnapshot(runId);
+    const blocked = await this.store.run((q) =>
+      itemPluginProfilesWaitSteps(q, item.id, profiles, true, true),
+    );
+    if (blocked) throw new ReviewerNotInstalled(blocked);
     await this.store.run((q) => assertReviewerInstalledSteps(q, item.id, profiles));
     const { reviewer } = profiles;
     const found = await this.store.run(function* (q) {
@@ -9824,11 +9948,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private tickProfilesSteps(): IssueVmPlacementState["admissionProfilesSteps"] {
     const read = new Map<string, AgentProfiles>();
     const admissionProfilesSteps = this.admissionProfilesSteps.bind(this);
-    return function* (q, item, config) {
+    return function* (q, item, config, onBlocked) {
       const key = `${item.id}:${item.version}`;
       const known = read.get(key);
       if (known) return known;
-      const profiles = yield* admissionProfilesSteps(q, item, config);
+      const profiles = yield* admissionProfilesSteps(q, item, config, onBlocked);
       if (profiles) read.set(key, profiles);
       return profiles;
     };
@@ -9838,6 +9962,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q: Q,
     item: WorkItemRecord,
     config: ReturnType<typeof loadSettings>,
+    onBlocked?: (reason: string) => void,
   ): Steps<AgentProfiles | undefined> {
     if (yield* itemAgentWaitSteps(q, item.id)) return undefined;
     const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
@@ -9871,7 +9996,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       profiles.implementer = { agent: recoveryAgent, model: null };
     if (profiles.reviewer.agent === "grok")
       profiles.reviewer = resolveAgentProfiles(config).reviewer;
-    return yield* applyModelAnswersSteps(q, item.id, profiles);
+    const resolved = yield* applyModelAnswersSteps(q, item.id, profiles);
+    const blocked = yield* itemPluginProfilesWaitSteps(q, item.id, resolved);
+    if (blocked) {
+      onBlocked?.(blocked);
+      return undefined;
+    }
+    return resolved;
   }
 
   private async noteRunnerSetup(
@@ -10042,6 +10173,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
       if (selection.route) selection.route = { none: "a person chose the implementer" };
     }
+    const blocked = await this.store.run((q) =>
+      itemPluginProfilesWaitSteps(q, item.id, selection.profiles, false, true),
+    );
+    if (blocked) throw new ReviewerNotInstalled(blocked);
     const pluginInputs =
       retry && previous
         ? previous.pluginInputs
@@ -10454,6 +10589,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean> {
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
+    const blocked = await this.store.run((q) =>
+      itemPluginProfilesWaitSteps(q, item.id, saved.profiles, false, true),
+    );
+    if (blocked) throw new ReviewerNotInstalled(blocked);
     try {
       const working =
         (await this.store.run((q) =>
@@ -11645,7 +11784,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const sessionId = this.questionSession(item);
     if (!evidence) return false;
     const requirements = await this.visualReviewRequirements(item, worktree);
-    if (requirements.length === 0) return false;
     const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
     if (pending) {
       const reviewed = pending.review.headCommit;
@@ -11655,6 +11793,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         cancelVisualReviewQuestionSteps(q, pending.question.id, "head_moved", this.now()),
       );
     }
+    if (requirements.length === 0) return false;
     const approvals = await approvalsAtHead(
       worktree,
       head,
@@ -11737,9 +11876,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     worktree: string,
     base: string,
     head: string,
+    stageChecks: readonly import("../closeout-spec").DecisionItem[],
   ): Promise<boolean> {
-    if ((await this.store.run((q) => pendingVisualReviewSteps(q, item))) === null)
-      await this.openVisualReviewCheck(item, worktree, base, head);
+    if ((await this.store.run((q) => pendingVisualReviewSteps(q, item))) === null) {
+      const opened = await this.openVisualReviewCheck(item, worktree, base, head);
+      const sessionId = this.questionSession(item);
+      const evidence = this.options.evidence;
+      if (!opened && sessionId !== null && evidence)
+        await openStageReview(this.store, {
+          item,
+          checks: stageChecks,
+          sessionId,
+          publicUrl: evidence.publicUrl,
+          base,
+          head,
+          now: this.now(),
+        });
+    }
     const now = this.now();
     const waiting = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
@@ -13652,7 +13805,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       options: this.options,
       repositoryAdmissions: this.repositoryAdmissions,
       now: () => this.now(),
-      admissionProfilesSteps: (q, item, config) => this.admissionProfilesSteps(q, item, config),
+      admissionProfilesSteps: (q, item, config, onBlocked) =>
+        this.admissionProfilesSteps(q, item, config, onBlocked),
       readRepositoryAdmission: (item) => this.readRepositoryAdmission(item),
       noteRunnerSetup: (itemIds, config, missing, handoff) =>
         this.noteRunnerSetup(itemIds, config, missing, handoff),

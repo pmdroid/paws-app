@@ -272,3 +272,5 @@ export * from "./linear-plugin-state";
 export * from "./linear-plugin-path";
 export * from "./provider-launch";
 export { agentLabel, pluginAgentLabel } from "./agent-id";
+
+export * from "./workspace-plugin-switches";

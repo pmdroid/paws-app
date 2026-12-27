@@ -61,6 +61,9 @@ import {
 import { openQuestionPg } from "./questions";
 import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
 import { screenshotPng, type Rect } from "./png";
+import { stage } from "./stage-fixture";
+import { writeExperimentalSettings } from "../src/config";
+import type { StagePlugin, StageNeed } from "../src/plugins";
 import { jsonValue, seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -1029,9 +1032,15 @@ async function pausedForReview(
     implement?: (worktree: string, n: number, prompt: string) => Step[];
     gate?: FakeCloseoutGate;
     publicUrl?: string;
+    stage?: StagePlugin<StageNeed>;
   } = {},
 ) {
-  const layout = await repoLayout(closeoutPolicy(options.paths));
+  const layout = await repoLayout(
+    options.stage
+      ? 'specVersion: "0.1"\nitems:\n  - id: visual-proof\n    kind: verify-widgets\n    gate: beforePR\n    config: {}\n'
+      : closeoutPolicy(options.paths),
+  );
+  if (options.stage) await writeExperimentalSettings(layout.pawsRoot, { pluginSystem: true });
   let offset = 0;
   const clock: Clock = { now: () => Date.now() + offset, mono: () => performance.now() + offset };
   const { db, close: closeDb } = await tempStore();
@@ -1106,6 +1115,7 @@ async function pausedForReview(
     })),
     launch,
     ...(options.gate ? { closeoutGate: () => options.gate! } : {}),
+    ...(options.stage ? { verifyStages: [{ plugin: options.stage }] } : {}),
   });
   const { id: itemId, sessionId } = await orchestrator.startIssue();
   await saveSchedulingContext(db, {
@@ -1268,3 +1278,47 @@ async function repoLayout(policy: string) {
   );
   return { root, bare, pawsRoot, home, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
+
+test("a real stage asks through normal Closeout, resumes on human approval, and spends no fix turn", async () => {
+  let invocations = 0;
+  const f = await pausedForReview({
+    stage: stage(["storeEvidence"], async (_input, context) => {
+      invocations++;
+      const evidence = [];
+      for (const [name, rgb] of [
+        ["desktop", 0x222222],
+        ["phone", 0x333333],
+      ] as const) {
+        const source = new Blob([new Uint8Array(screenshotPng(100, 100, [], rgb))], {
+          type: "image/png",
+        });
+        evidence.push(await context.storeEvidence({ displayName: name, source }));
+      }
+      return { kind: "visual_review", evidence };
+    }),
+    implement(worktree, n) {
+      if (n === 1) writeFileSync(path.join(worktree, "README.md"), "updated screen\n");
+      return [];
+    },
+  });
+  try {
+    const item = (await listWorkItems(f.db))[0]!;
+    expect(item.state).toBe("awaiting_input");
+    const question = (await findOpenQuestion(f.db, item.sessionId))!;
+    expect(question.kind).toBe("link");
+    const stored = await listEvidence(f.db, item.id);
+    expect((await getVisualReview(f.db, question.id))?.evidenceIds.sort()).toEqual(
+      stored.map(({ id }) => id).sort(),
+    );
+    expect(f.github.opened).toHaveLength(0);
+    expect(f.prompts).toHaveLength(1);
+    expect(invocations).toBe(1);
+    expect(await f.approve("stranger")).not.toBe("answered");
+    expect(await f.approve()).toBe("answered");
+    await f.driveUntil(() => f.github.opened.length === 1);
+    expect(invocations).toBe(1);
+    expect(f.prompts).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 180_000);

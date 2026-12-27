@@ -4,6 +4,7 @@ import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import type { AgentProvider, Exporter } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
+import { workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
@@ -1020,8 +1021,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.agentAccounts(request, access.principal);
         if (response !== null) return response;
       }
-      if (path === AGENTS_API_PATH && secrets.installedAgents)
-        return handleInstalledAgentsRequest(request, access.principal, secrets.installedAgents);
+      if (path === AGENTS_API_PATH && secrets.installedAgents) {
+        const { off } = await store.run((q) => workspacePluginSwitchesSteps(q, workspaceId));
+        return handleInstalledAgentsRequest(request, access.principal, () =>
+          secrets.installedAgents!().filter(
+            (agent) => !off.includes("agent-provider:" + agent.definition.name),
+          ),
+        );
+      }
       if (path === "/api/runners/models" && secrets.runnerModels !== undefined)
         return secrets.runnerModels(request, access.principal);
       if (path.startsWith("/api/runners") && secrets.runnerControl !== undefined) {

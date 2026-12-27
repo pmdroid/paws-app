@@ -2524,6 +2524,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           }),
         plugins: {
           loaded: vmPlugins.experimental !== null,
+          availableSources: issueSources.available,
           installations: vmPlugins.installations,
           vms: vmPlugins.vms,
           forWorkspace,
