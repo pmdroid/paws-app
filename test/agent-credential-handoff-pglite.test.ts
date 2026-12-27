@@ -35,6 +35,7 @@ import {
   RUNNER_CREDENTIAL_REFRESH_MS,
   rotatingRunnerCredential,
   RunnerCommandSchema,
+  RunnerWorkFencedError,
   RunnerAgentCredentialFilesSchema,
   signRunnerCommand,
   type RunnerCommand,
@@ -279,6 +280,16 @@ describePglite((connect) => {
       work.storeCredential("new", { accountId: stored, version: 2, files }),
     ).rejects.toThrow();
     const uploads = [await bind(stored), await bind(stored, "old"), await bind(fresh)];
+    const changeOwner = (ownerUserId: string) =>
+      seed(db, (q) =>
+        q.orm.update(q.t.agentAccount).set({ ownerUserId }).where(eq(q.t.agentAccount.id, stored)),
+      );
+    await changeOwner("other-member");
+    await expect(
+      work.storeCredential("new", { accountId: stored, version: 2, files }),
+    ).rejects.toThrow(RunnerWorkFencedError);
+    expect((await db.run((q) => readAgentCredentialSteps(q, secretsDir, stored)))?.version).toBe(1);
+    await changeOwner("owner");
     await expect(
       work.storeCredential("new", {
         accountId: fresh,
