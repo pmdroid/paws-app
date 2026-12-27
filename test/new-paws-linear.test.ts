@@ -21,6 +21,12 @@ afterEach(async () => {
 });
 afterAll(() => useLinearEngine(linearFromSource));
 
+type Answer = Readonly<{
+  csrfToken: string;
+  redirect: string;
+  sources: { source: string; state: string }[];
+}>;
+
 /* Why: GitHub and Linear are simulated. Any other address answers 503. */
 function outside() {
   const answer = async (input: string | URL | Request, init?: RequestInit) => {
@@ -81,7 +87,7 @@ async function start(home: string, env: Record<string, string> = {}) {
       }),
     );
   const json = async (path: string, cookie = "") =>
-    (await (await send(path, cookie)).json()) as Record<string, any>;
+    (await (await send(path, cookie)).json()) as Answer;
   const cookieOf = (response: Response) =>
     response.headers
       .getSetCookie()
@@ -108,7 +114,7 @@ async function start(home: string, env: Record<string, string> = {}) {
     },
     async trackers(cookie: string) {
       const { sources } = await json("/api/settings/issue-sources", cookie);
-      return (sources as { source: string; state: string }[]).filter((s) => s.source === "linear");
+      return sources.filter((s) => s.source === "linear");
     },
     async tracker(cookie: string, action: string, method = "POST", body: unknown = {}) {
       const { csrfToken } = await json("/api/auth/session", cookie);
@@ -117,7 +123,7 @@ async function start(home: string, env: Record<string, string> = {}) {
         headers: { origin: ORIGIN, "x-paws-csrf": csrfToken, "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-      return (await response.json()) as Record<string, any>;
+      return (await response.json()) as Answer;
     },
     async stop() {
       running.splice(running.indexOf(paws), 1);
@@ -147,7 +153,8 @@ async function noLinear(paws: Paws, cookie: string) {
   expect(await paws.session()).toMatchObject({ signIn: "github" });
   for (const path of ["/auth/linear", "/webhooks/linear", "/api/settings/linear-client"])
     expect((await paws.send(path, cookie)).status).toBe(404);
-  expect(await paws.json("/api/alerts", cookie)).toEqual([] as never);
+  const alerts: unknown = await paws.json("/api/alerts", cookie);
+  expect(alerts).toEqual([]);
 }
 
 test("a new Paws opens without Linear, installs it from a file and connects it", async () => {
