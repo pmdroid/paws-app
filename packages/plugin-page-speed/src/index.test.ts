@@ -33,6 +33,7 @@ function fixture({
   const base = {} as ObservationHandle;
   const head = {} as ObservationHandle;
   const calls: string[] = [];
+  const programs: string[] = [];
   const evidence: Blob[] = [];
   const context: Pick<VerifyContext, "launchTrustedCandidate" | "visitPages" | "storeEvidence"> = {
     async launchTrustedCandidate(on) {
@@ -41,6 +42,7 @@ function fixture({
     async visitPages({ handle, paths, script }) {
       const before = handle === base;
       calls.push(before ? "base" : "head");
+      programs.push(script);
       expect(script).toContain("performance.getEntriesByType");
       const scripts = before ? 100_000 : headBytes;
       const result: Sample = {
@@ -64,7 +66,7 @@ function fixture({
       return { id: "speed-evidence", sha256: "a".repeat(64) };
     },
   };
-  return { context, calls, evidence };
+  return { context, calls, evidence, programs };
 }
 
 test("the plugin alternates candidates five times and reports largest growth", async () => {
@@ -95,5 +97,42 @@ test("failed or unavailable measurements block instead of passing", async () => 
   });
   expect(await plugin().run(input, fixture({ invalid: true }).context)).toMatchObject({
     kind: "blocked",
+  });
+});
+
+test("the exact browser script classifies resource URLs and MIME types", async () => {
+  const f = fixture();
+  await plugin().run(input, f.context);
+  const browserScript = new Function(
+    "performance",
+    "PerformanceObserver",
+    "location",
+    "return " + f.programs[0]!,
+  ) as (
+    performance: { getEntriesByType: (type: string) => unknown[] },
+    observers: { supportedEntryTypes: string[] },
+    location: { origin: string },
+  ) => Promise<Sample>;
+  const origin = "http://localhost:3000";
+  const entries = [
+    { name: origin + "/main.js?cache=1", initiatorType: "other", encodedBodySize: 100 },
+    { name: origin + "/chunk.mjs", initiatorType: "other", encodedBodySize: 50 },
+    { name: origin + "/build", contentType: "text/javascript", encodedBodySize: 200 },
+    { name: origin + "/style", contentType: "text/css; charset=utf-8", encodedBodySize: 20 },
+    { name: origin + "/app.css", encodedBodySize: 30 },
+    { name: origin + "/photo", contentType: "image/png", encodedBodySize: 40 },
+  ];
+  expect(
+    await browserScript(
+      { getEntriesByType: () => entries },
+      { supportedEntryTypes: [] },
+      { origin },
+    ),
+  ).toMatchObject({
+    scripts: 350,
+    styles: 50,
+    images: 40,
+    requests: 7,
+    files: { "/main.js": 100, "/chunk.mjs": 50, "/build": 200 },
   });
 });

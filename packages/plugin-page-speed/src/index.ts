@@ -36,9 +36,10 @@ const SCRIPT = `(async () => {
     const url = new URL(entry.name);
     const kind = entry.initiatorType;
     const mime = entry.contentType || "";
-    const field = kind === "script" || /javascript/.test(mime) || /\\.m?js$/.test(url.pathname)
-      ? "scripts" : /text\\/css/.test(mime) || /\\.css$/.test(url.pathname)
-      ? "styles" : kind === "img" || /image\\//.test(mime) ? "images" : null;
+    const field = kind === "script" || mime.includes("javascript") ||
+      url.pathname.endsWith(".js") || url.pathname.endsWith(".mjs")
+      ? "scripts" : mime.includes("text/css") || url.pathname.endsWith(".css")
+      ? "styles" : kind === "img" || mime.includes("image/") ? "images" : null;
     if (!field) continue;
     if (entry.encodedBodySize === 0 && url.origin !== location.origin) return null;
     sample[field] += entry.encodedBodySize;
