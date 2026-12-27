@@ -11,78 +11,7 @@ import {
   type WorkBrief,
   repositoryIdOf,
 } from "../core";
-import {
-  closeExpiredRunnerLeasesSteps,
-  emitJobReady,
-  enqueueJobOnce,
-  enqueueJobSteps,
-  enqueueOutboxOnceSteps,
-  pluginAgentLabel,
-  cancelAdmittedJobSteps,
-  cancelPendingItemJobsSteps,
-  dropSchedulerAdmissionSteps,
-  hotFilesSteps,
-  itemLinearIdentifierSteps,
-  hasLiveIssueVm,
-  issueVmRunnersSteps,
-  drainingRunnerIdsSteps,
-  releaseParkedJobSteps,
-  modelsNotProbedReason,
-  latestItemIssueVmSteps,
-  latestItemJobIdSteps,
-  listBlocksOfSteps,
-  listSchedulerAdmissionsSteps,
-  lockSchedulerAdmissionSteps,
-  listTaskBlocksSteps,
-  mergeQueueReadyTimesSteps,
-  pendingRunnerWaitsSteps,
-  pendingPolicyReadJobsSteps,
-  releaseIdleSessionItemSteps,
-  runnerTaskSlotsSteps,
-  runPendingJobNowSteps,
-  runnerFleetOccupancySteps,
-  unassignedRunnerReservationsSteps,
-  schedulerRunnerSlotsSteps,
-  saveItemSchedulingSteps,
-  saveSchedulerAdmissionSteps,
-  schedulerItemsSteps,
-  schedulingProjectLead,
-  type SchedulerItem,
-  latestCandidatePathsSteps,
-  requeueOrphanedWorkSteps,
-  releaseStrandedQueuedRunsSteps,
-  requeueUnplacedRunsSteps,
-  runnerCapacityWait,
-  saveItemHoldsSteps,
-  savePlacementObservationsSteps,
-  listStartupPausesSteps,
-  saveQueuePositionsSteps,
-  savePrioritySlotsSteps,
-  type Db,
-  runnerRejectionsLine,
-  quotaCooldownLine,
-  usageLimitLine,
-  usageLimitWaitsSteps,
-  RUNNER_FULL,
-  type ConflictProneRule,
-  type ItemHold,
-  listPolicyOutagesSteps,
-  runnerVerdictsMissing,
-  runnerVerdictsMissingLine,
-  runnerVerdictsOnly,
-  type ItemRunnerVerdicts,
-  type RunnerVerdictsMissing,
-  type ItemRunnerVerdictsOutcome,
-  type QueueWaitingFor,
-  type ReadinessInputs,
-  type RunnerHostRefusal,
-  type PrioritySlot,
-  type JobLoop,
-  type Q,
-  type Steps,
-  repositoryKey,
-  syncSteps,
-} from "../db";
+import { closeExpiredRunnerLeasesSteps, emitJobReady, enqueueJobOnce, enqueueJobSteps, enqueueOutboxOnceSteps, pluginAgentLabel, cancelAdmittedJobSteps, cancelPendingItemJobsSteps, dropSchedulerAdmissionSteps, hotFilesSteps, itemLinearIdentifierSteps, hasLiveIssueVm, issueVmRunnersSteps, drainingRunnerIdsSteps, releaseParkedJobSteps, modelsNotProbedReason, latestItemIssueVmSteps, latestItemJobIdSteps, listBlocksOfSteps, listSchedulerAdmissionsSteps, lockSchedulerAdmissionSteps, listTaskBlocksSteps, mergeQueueReadyTimesSteps, pendingRunnerWaitsSteps, pendingPolicyReadJobsSteps, releaseIdleSessionItemSteps, runnerTaskSlotsSteps, runPendingJobNowSteps, runnerFleetOccupancySteps, unassignedRunnerReservationsSteps, schedulerRunnerSlotsSteps, saveSchedulerAdmissionSteps, schedulerItemsSteps, schedulingProjectLead, type SchedulerItem, latestCandidatePathsSteps, requeueOrphanedWorkSteps, releaseStrandedQueuedRunsSteps, requeueUnplacedRunsSteps, runnerCapacityWait, saveItemHoldsSteps, savePlacementObservationsSteps, listStartupPausesSteps, saveQueuePositionsSteps, savePrioritySlotsSteps, type Db, runnerRejectionsLine, quotaCooldownLine, usageLimitLine, usageLimitWaitsSteps, RUNNER_FULL, type ConflictProneRule, type ItemHold, listPolicyOutagesSteps, runnerVerdictsMissing, runnerVerdictsMissingLine, runnerVerdictsOnly, type ItemRunnerVerdicts, type RunnerVerdictsMissing, type ItemRunnerVerdictsOutcome, type QueueWaitingFor, type ReadinessInputs, type RunnerHostRefusal, type PrioritySlot, type JobLoop, type Q, type Steps, repositoryKey, syncSteps } from "../db";
 import { blockingIssuesSteps, readyItemsSteps, startupProbeLive } from "../intake";
 import { createAdmission, type Admission as StartAdmission, type ItemAdmission } from "./admission";
 import {
@@ -286,33 +215,6 @@ export function schedulerPaths(paths: readonly string[]): string[] {
       }),
     ),
   ].sort();
-}
-
-type SchedulingContext = {
-  itemId: string;
-  projectId?: string | null;
-  projectLeadId?: string | null;
-  priority?: number;
-  paths?: readonly string[] | null;
-};
-
-export function* saveSchedulingContextSteps(q: Q, input: SchedulingContext): Steps<void> {
-  if (input.projectId != null && !input.projectId.trim()) throw new Error("Invalid Linear project");
-  if (input.projectLeadId != null && !input.projectLeadId.trim())
-    throw new Error("Invalid Linear project lead");
-  const priority = input.priority ?? 0;
-  if (!Number.isInteger(priority) || priority < 0 || priority > 4)
-    throw new Error("Invalid Linear priority");
-  const paths = input.paths == null ? null : schedulerPaths(input.paths);
-  yield* saveItemSchedulingSteps(q, {
-    itemId: input.itemId,
-    projectId: input.projectId ?? null,
-    projectKnown: Number(input.projectId !== undefined),
-    priority,
-    paths: paths === null ? null : JSON.stringify(paths),
-    projectLeadId: input.projectId === null ? null : (input.projectLeadId ?? null),
-    replaceLead: Number(input.projectLeadId !== undefined || input.projectId === null),
-  });
 }
 
 export async function projectLeadId(store: Db, itemId: string): Promise<string | null> {

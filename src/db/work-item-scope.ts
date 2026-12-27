@@ -57,7 +57,7 @@ export function* getWorkItemScopeSteps(q: Q, itemId: string) {
   return scope;
 }
 
-export function* saveWorkItemProjectSteps(q: Q, itemId: string, project: WorkItemProject | null) {
+function* saveWorkItemProjectSteps(q: Q, itemId: string, project: WorkItemProject | null) {
   const { workItem } = q.t;
   yield* q.exec(q.orm.update(workItem).set(projectSet(q, project)).where(eq(workItem.id, itemId)));
 }
@@ -68,16 +68,6 @@ export async function saveWorkItemProject(
   project: WorkItemProject | null,
 ): Promise<void> {
   await store.run((q) => saveWorkItemProjectSteps(q, itemId, project));
-}
-
-export function* saveWorkItemLabelsSteps(q: Q, itemId: string, labels: readonly string[]) {
-  const { workItem } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(workItem)
-      .set({ labels: workItemLabels(labels) })
-      .where(eq(workItem.id, itemId)),
-  );
 }
 
 export function* applyLinearIssueProjectSteps(

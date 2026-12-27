@@ -2,7 +2,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { getLinearIssueContextSteps } from "./linear-issue-context";
 
-export function* saveLinearSessionContextSteps(
+function* saveLinearSessionContextSteps(
   q: Q,
   sessionId: string,
   context: string,
@@ -44,7 +44,7 @@ function* sessionContextSteps(q: Q, sessionId: string) {
   );
 }
 
-export function* getLinearSessionContextSteps(q: Q, sessionId: string) {
+function* getLinearSessionContextSteps(q: Q, sessionId: string) {
   const row = yield* sessionContextSteps(q, sessionId);
   const issueContext = yield* getLinearIssueContextSteps(q, sessionId);
   return [row?.context, row?.snapshotContext, issueContext].filter(Boolean).join("\n\n");
@@ -54,7 +54,7 @@ export async function getLinearSessionContext(store: Db, sessionId: string): Pro
   return store.run((q) => getLinearSessionContextSteps(q, sessionId));
 }
 
-export function* hasLinearSessionSnapshotContextSteps(q: Q, sessionId: string) {
+function* hasLinearSessionSnapshotContextSteps(q: Q, sessionId: string) {
   const row = yield* sessionContextSteps(q, sessionId);
   return row !== undefined && row.snapshotContext !== null;
 }
@@ -66,7 +66,7 @@ export async function hasLinearSessionSnapshotContext(
   return store.run((q) => hasLinearSessionSnapshotContextSteps(q, sessionId));
 }
 
-export function* saveLinearSessionSnapshotContextSteps(q: Q, sessionId: string, context: string) {
+function* saveLinearSessionSnapshotContextSteps(q: Q, sessionId: string, context: string) {
   const { linearSessionContext } = q.t;
   yield* q.exec(
     q.orm
@@ -96,7 +96,7 @@ type LinearActivitySnapshotInput = {
   snapshot: string;
 };
 
-export function* saveLinearActivitySnapshotSteps(q: Q, input: LinearActivitySnapshotInput) {
+function* saveLinearActivitySnapshotSteps(q: Q, input: LinearActivitySnapshotInput) {
   const snapshot = sql`${input.snapshot}::text::jsonb`;
   yield* q.exec(
     q.orm
@@ -113,7 +113,7 @@ export async function saveLinearActivitySnapshot(
   await store.run((q) => saveLinearActivitySnapshotSteps(q, input));
 }
 
-export function* listLinearActivitySnapshotsSteps(q: Q, sessionId: string) {
+function* listLinearActivitySnapshotsSteps(q: Q, sessionId: string) {
   const { linearActivitySnapshot } = q.t;
   const rows = yield* q.all(
     q.orm

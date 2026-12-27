@@ -1,6 +1,6 @@
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
-import { LINEAR_PROVIDER, type RunnerAccountLimit, repositoryIdOf } from "../core";
+import { type RunnerAccountLimit, repositoryIdOf } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import { finishItemCommandDeliveriesSteps } from "./command-delivery";
@@ -84,7 +84,7 @@ import {
   mergeStopRequestedSteps,
 } from "./remote-merges";
 import { getPullRequestDraftSteps } from "./pull-request-drafts";
-import { closeMergedSplitSteps, splitPartIdForWorkSteps, splitPartsSteps } from "./issue-splits";
+import { closeMergedSplitSteps, splitPartIdForWorkSteps } from "./issue-splits";
 import { enqueueIssueStatusSteps } from "./linear-delegation";
 import { recordSessionActivitySteps } from "./session-activity";
 import type { workItem as pgWorkItem } from "./schema-pg";
@@ -1498,34 +1498,6 @@ export function* completeMergedItemSteps(
   yield* endActiveRunSteps(q, current.currentRunId, input.now);
   yield* cancelAdvancingJobsSteps(q, current.id, "merged", input.now);
   return merged;
-}
-
-export function* reconcileLinearPartsSteps(q: Q, splitId: string, now: number): Steps<void> {
-  const pending = (yield* splitPartsSteps(q, splitId))
-    .filter((p) => p.mergedAt === null)
-    .map((p) => p.id);
-  if (!pending.length) return;
-  const w = q.t.workItem;
-  // Invariant: Lock before checking state so a concurrent merge either sees its new part or is credited here.
-  const candidates = yield* q.all(
-    q.orm
-      .select({ id: w.id, state: w.state })
-      .from(w)
-      .where(
-        or(
-          inArray(w.linearIssueId, pending),
-          and(eq(w.issueProvider, LINEAR_PROVIDER), inArray(w.issueExternalId, pending)),
-        ),
-      )
-      .orderBy(asc(w.id))
-      .for("update"),
-  );
-  for (const row of candidates) {
-    if (row.state !== "merged") continue;
-    const item = yield* getWorkItemSteps(q, row.id);
-    const partId = item && (yield* splitPartIdForWorkSteps(q, item));
-    if (partId && pending.includes(partId)) yield* closeSplitParentSteps(q, partId, now);
-  }
 }
 
 function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> {

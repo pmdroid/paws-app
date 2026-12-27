@@ -751,16 +751,6 @@ export function* newerReverifyPayloadsSteps(q: Q, itemId: string, jobId: number,
   return rows.map((row) => JSON.parse(row.payload) as Record<string, unknown>);
 }
 
-export function* cancelItemPendingJobsSteps(q: Q, itemId: string, now: number) {
-  const { job } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(job)
-      .set({ status: "cancelled", finishedAt: now })
-      .where(and(eq(job.status, "pending"), eq(jobItemId(q), itemId))),
-  );
-}
-
 export function* extendJobLeaseSteps(q: Q, job: Job, now: number, leaseMs: number) {
   return (yield* updateLeasedSteps(q, job, { lockedUntil: now + leaseMs })) > 0;
 }
@@ -1132,25 +1122,6 @@ export function* runPendingJobNowSteps(q: Q, id: number, now: number) {
       .set({ runAt: now })
       .where(and(eq(job.id, id), eq(job.status, "pending"), gt(job.runAt, now))),
   );
-}
-
-export function* leasedJobsForItemSteps(q: Q, queue: string, itemId: string, now: number) {
-  const { job } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: job.id, attempts: job.attempts, worker: job.lockedBy })
-      .from(job)
-      .where(
-        and(
-          eq(job.queue, queue),
-          eq(job.status, "running"),
-          eq(jobItemId(q), itemId),
-          isNotNull(job.lockedBy),
-          gt(job.lockedUntil, now),
-        ),
-      ),
-  );
-  return rows as { id: number; attempts: number; worker: string }[];
 }
 
 /* Why: Cancel the item's start and resume jobs other than `exceptJobId`, because its work was

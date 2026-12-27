@@ -1,13 +1,4 @@
-import {
-  enqueueOutboxOnceSteps,
-  getOutboxSteps,
-  recordSessionActivitySteps,
-  getWorkItemSteps,
-  type Db,
-  type Q,
-  type Steps,
-  type WorkItemRecord,
-} from "../db";
+import { getOutboxSteps, recordSessionActivitySteps, getWorkItemSteps, type Db, type Q, type Steps, type WorkItemRecord } from "../db";
 import { journalCaught } from "../journal";
 import type { ProgressUpdate } from "../core";
 import type { TrackerAdapter } from "../linear";

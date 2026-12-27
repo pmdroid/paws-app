@@ -16,46 +16,8 @@ import {
 import { startFreshBudgetSteps } from "./time-budget";
 import { ROUTE_ESCALATION_REASON, answerRouteEscalationSteps } from "./route-escalation";
 import { answerSplitSteps } from "./issue-split";
-import {
-  agentTurnStageSteps,
-  announceLinearTurnSteps,
-  applyLinearTurnsSteps,
-  applyWorkItemEventSteps,
-  completePlanTaskSteps,
-  enqueueJobOnceSteps,
-  enqueueOutboxOnceSteps,
-  failWorkItemSteps,
-  getPlanProposalSteps,
-  getPublishedHeadSteps,
-  getWorkItemSteps,
-  hasLiveJobSteps,
-  heldHandoffsSteps,
-  listCloseoutRecoveriesSteps,
-  listWorkItemEventRowsSteps,
-  markHandoffsCarriedSteps,
-  pendingAnswerHandoffsSteps,
-  recordReviewRepliesSteps,
-  saveCheckpointSteps,
-  savePlanProposalSteps,
-  saveVisualReviewMarksSteps,
-  setQuestionHandoffVersionSteps,
-  setRetryAnswerSteps,
-  unreportedReviewRepliesSteps,
-  commandInstance,
-  type HeldHandoff,
-  type Q,
-  type Steps,
-  type VisualReviewMark,
-  type Db,
-} from "../db";
-import {
-  findOpenQuestionSteps,
-  getVisualReviewSteps,
-  handoffNote,
-  pawsOnlySession,
-  type AnswerEffects,
-  type StoredQuestion,
-} from "../questions";
+import { agentTurnStageSteps, announceLinearTurnSteps, applyWorkItemEventSteps, completePlanTaskSteps, enqueueJobOnceSteps, enqueueOutboxOnceSteps, failWorkItemSteps, getPlanProposalSteps, getPublishedHeadSteps, getWorkItemSteps, hasLiveJobSteps, heldHandoffsSteps, listCloseoutRecoveriesSteps, listWorkItemEventRowsSteps, markHandoffsCarriedSteps, pendingAnswerHandoffsSteps, recordReviewRepliesSteps, saveCheckpointSteps, savePlanProposalSteps, saveVisualReviewMarksSteps, setQuestionHandoffVersionSteps, setRetryAnswerSteps, unreportedReviewRepliesSteps, commandInstance, type HeldHandoff, type Q, type Steps, type VisualReviewMark, type Db } from "../db";
+import { findOpenQuestionSteps, getVisualReviewSteps, handoffNote, type AnswerEffects, type StoredQuestion } from "../questions";
 import {
   PLAN_DISCARDED,
   PLAN_EDIT_QUESTION,
@@ -104,7 +66,6 @@ import {
 
 function* consumeTurnSteps(q: Q, question: StoredQuestion): Steps<void> {
   if (question.answerEventKey === null) return;
-  const item = yield* getWorkItemSteps(q, question.itemId);
 }
 
 type VerifyInput = { now: number; key?: string };

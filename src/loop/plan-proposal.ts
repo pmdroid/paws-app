@@ -23,11 +23,6 @@ const PLAN_RULES = [
   PLAN_BLOCK_RULE,
 ];
 
-export const PLAN_PROMPT = [
-  "Plan the requested work as sub-issues of this issue. Do not change any files; this turn is read-only.",
-  ...PLAN_RULES,
-].join("\n\n");
-
 const PAWS_REPOSITORY_PLAN_PROMPT = [
   "Plan the requested work as a list of pieces of work, each small enough for one pull request. Do not change any files; this turn is read-only. The plan is shown on this Paws session as your answer; nothing is filed from it.",
   ...PLAN_RULES,

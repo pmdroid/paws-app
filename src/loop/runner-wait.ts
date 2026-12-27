@@ -1,10 +1,5 @@
 import type { AgentProfiles } from "../config";
-import {
-  answeredItemQuestionSteps,
-  runnerTestCapacitySteps,
-  type Q,
-  type RunnerAvailability,
-} from "../db";
+import { answeredItemQuestionSteps, type Q, type RunnerAvailability } from "../db";
 
 export const RUNNER_OFFLINE_MS = 60_000;
 export const RUNNER_WAIT_ASK_MS = 30 * 60_000;
@@ -57,7 +52,7 @@ export function reviewerModelAlternatives(
   return [...choices].filter((choice) => !refused.has(choice));
 }
 
-export function runnerWaitReason(runner: RunnerAvailability | null, now: number): string | null {
+function runnerWaitReason(runner: RunnerAvailability | null, now: number): string | null {
   if (runner === null) return null;
   if (runner.revoked || runner.status === "revoked")
     return `Waiting: runner ${runner.name} is revoked. Pair it again on the Runners page.`;
@@ -66,21 +61,6 @@ export function runnerWaitReason(runner: RunnerAvailability | null, now: number)
   if (runner.lastSeenAt === null || runner.lastSeenAt <= now - RUNNER_OFFLINE_MS)
     return `Waiting: runner ${runner.name} is offline. Start it again so it reconnects.`;
   return null;
-}
-
-export function* checksFitElsewhereSteps(
-  q: Q,
-  runnerId: string,
-  need: { cpus: number; memoryGb: number },
-  candidates: readonly { id: string }[],
-) {
-  function* fits(id: string) {
-    const capacity = yield* runnerTestCapacitySteps(q, id);
-    return need.cpus <= capacity.cpus && need.memoryGb <= capacity.memoryGb;
-  }
-  if (yield* fits(runnerId)) return false;
-  for (const { id } of candidates) if (id !== runnerId && (yield* fits(id))) return true;
-  return false;
 }
 
 export function movesToAnotherRunner(answer: string): boolean {

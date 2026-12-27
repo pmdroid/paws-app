@@ -1,6 +1,5 @@
-import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { type Q } from "./db";
-import { jsonField } from "./json-text";
 
 export function* linearSessionsForIssueContextSteps(q: Q, issueId: string) {
   const { linearSession, workItem } = q.t;
@@ -50,18 +49,4 @@ export function* getLinearIssueContextSteps(q: Q, sessionId: string) {
       .orderBy(asc(linearIssueContext.issueId)),
   );
   return rows.map((row) => row.context).join("\n\n");
-}
-
-export function* sessionIssueTeamNameSteps(q: Q, sessionId: string) {
-  const { inboxEvent } = q.t;
-  const name = jsonField(inboxEvent.payload, "agentSession", "issue", "team", "name");
-  const row = yield* q.one(
-    q.orm
-      .select({ name })
-      .from(inboxEvent)
-      .where(and(eq(inboxEvent.sessionId, sessionId), sql`trim(coalesce(${name}, '')) <> ''`))
-      .orderBy(desc(inboxEvent.receivedAt))
-      .limit(1),
-  );
-  return row?.name ?? null;
 }

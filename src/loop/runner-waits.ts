@@ -23,9 +23,8 @@ import {
   type RunnerCapacityWaitState,
 } from "../db";
 import { capacityWaitReadySteps } from "../runner-placement";
-import { waitForMergeTurn, waitForRunnerSlot } from "./merge-jobs";
+import { waitForRunnerSlot } from "./merge-jobs";
 import type { OrchestratorOptions } from "./orchestrator";
-import { PULL_REVIEW_POLL_MS } from "./pull-reviews";
 
 export type RunnerWaitState = {
   readonly store: Db;

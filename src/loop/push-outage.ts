@@ -19,7 +19,6 @@ import { PushOutageError, pushOutageProbeDelayMs } from "../git";
 import { journal } from "../journal";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";
-import { questionSession } from "./item-reads";
 
 export const PUSH_OUTAGE_QUESTION_MS = 60 * 60_000;
 export const PUSH_OUTAGE_HOLD_MS = 60 * 60_000;

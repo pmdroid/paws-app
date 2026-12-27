@@ -1,10 +1,5 @@
 export * from "../../packages/plugin-linear/src/linear";
-export {
-  acknowledgeNewSession,
-  LinearIntakePendingError,
-  LinearIssueClosedError,
-  linearReadRetry,
-} from "./acknowledge";
+export { acknowledgeNewSession, linearReadRetry } from "./acknowledge";
 export { createInboxStore } from "./inbox";
 export type { CommitResult, InboxClaim, InboxStore, QueuedLinearEvent } from "./inbox";
 export { webhookChecksNeeded, type LinearClientRead } from "./env";

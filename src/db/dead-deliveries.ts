@@ -189,7 +189,7 @@ export function* retryDeadDeliverySteps(
   return true;
 }
 
-export function* dropDeadElicitationsSteps(q: Q, questionId: string, note: string) {
+function* dropDeadElicitationsSteps(q: Q, questionId: string, note: string) {
   const { outbox } = q.t;
   const dropped = yield* q.all(
     q.orm
@@ -231,20 +231,6 @@ export const QUESTION_LINKS = [
   { table: "work_item_linked_pull", column: "question_id" },
 ] as const;
 
-export function* questionHasLinkedRecordsSteps(q: Q, questionId: string) {
-  const links = QUESTION_LINKS.map(
-    ({ table, column }) =>
-      sql`SELECT 1 FROM ${sql.identifier(table)} WHERE ${sql.identifier(column)} = ${questionId}`,
-  );
-  const linked = yield* q.one(
-    q.orm
-      .select({ one: sql<number>`1` })
-      .from(sql`(${sql.join(links, sql` UNION ALL `)}) AS link`)
-      .limit(1),
-  );
-  return linked !== undefined;
-}
-
 export async function redeliverQuestion(
   store: Db,
   questionId: string,
@@ -253,7 +239,7 @@ export async function redeliverQuestion(
   return store.transaction((q) => redeliverQuestionSteps(q, questionId, now));
 }
 
-export function* redeliverQuestionSteps(q: Q, questionId: string, now: number) {
+function* redeliverQuestionSteps(q: Q, questionId: string, now: number) {
   const { outbox } = q.t;
   const last = yield* q.one(
     q.orm
@@ -319,16 +305,4 @@ export function* deadDeliveryIsFinalStopSteps(q: Q, ref: DeadDeliveryRef) {
       ),
   );
   return row !== undefined;
-}
-
-export function* recordQuestionReaskSteps(q: Q, jobId: number, questionId: string) {
-  const { job } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(job)
-      .set({
-        payload: sql`jsonb_set(${job.payload}, '{reaskedAs}', to_jsonb(${questionId}::text))`,
-      })
-      .where(eq(job.id, jobId)),
-  );
 }

@@ -13,7 +13,7 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
-import { pawsAnswererId, pawsOnlySession } from "../questions";
+import { pawsAnswererId } from "../questions";
 import { createHash } from "node:crypto";
 import { sniffMedia } from "./media";
 import {
@@ -108,7 +108,6 @@ export async function handleVisualReviewChanges(
       { error: "This review is no longer waiting. Refresh the run." },
       { status: 409 },
     );
-  const pawsOnly = true;
   const linearUserId = member.linearUserId?.trim() || null;
   const answeredBy = linearUserId ?? pawsAnswererId(principal.userId);
   const now = (options.now ?? Date.now)();

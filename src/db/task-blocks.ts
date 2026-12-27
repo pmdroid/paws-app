@@ -1,22 +1,7 @@
 import { itemKeySql } from "./item-key";
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  inArray,
-  isNotNull,
-  isNull,
-  ne,
-  notExists,
-  notInArray,
-  or,
-  sql,
-} from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { and, asc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { LINEAR_PROVIDER, type BlockerHold } from "../core";
 import { type Q, type Db, type Steps } from "./db";
-import { jsonText } from "./json-text";
 
 export type TaskBlock = {
   blockerLinearIssueId: string;
@@ -80,7 +65,7 @@ function linearEdge(q: Q) {
   );
 }
 
-export function* listTaskBlockersSteps(q: Q, blockedLinearIssueId: string) {
+function* listTaskBlockersSteps(q: Q, blockedLinearIssueId: string) {
   const { workDependency } = q.t;
   const rows = yield* q.all(
     q.orm
@@ -119,77 +104,6 @@ export function* listTaskBlocksSteps(q: Q) {
       .select({ blocker: workDependency.blockerRef, blocked: workDependency.blockedRef })
       .from(workDependency),
   );
-}
-
-export function* openTaskDependentsSteps(q: Q, delegationId: string, blockerLinearIssueId: string) {
-  const { workDependency, workItem } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ id: workItem.id, identifier: itemKeySql(workItem) })
-      .from(workDependency)
-      .innerJoin(
-        workItem,
-        and(
-          eq(workItem.linearIssueId, workDependency.blockedRef),
-          eq(workItem.delegationId, delegationId),
-        ),
-      )
-      .where(
-        and(
-          linearEdge(q),
-          eq(workDependency.blockerRef, blockerLinearIssueId),
-          notInArray(workItem.state, ["merged", "completed", "cancelled"]),
-        ),
-      ),
-  );
-}
-
-export function* landedTaskBlockersSteps(q: Q, delegationId: string, blockedLinearIssueId: string) {
-  const { run, workDependency, workItem, workItemSpecification } = q.t;
-  const candidate = alias(workItem, "candidate");
-  const latest = q.orm
-    .select({ id: candidate.id })
-    .from(candidate)
-    .where(
-      and(
-        eq(candidate.linearIssueId, workDependency.blockerRef),
-        eq(candidate.delegationId, delegationId),
-        ne(candidate.state, "cancelled"),
-        notExists(
-          q.orm
-            .select({ one: sql`1` })
-            .from(workItemSpecification)
-            .where(
-              and(
-                eq(workItemSpecification.itemId, candidate.id),
-                eq(workItemSpecification.present, 0),
-              ),
-            ),
-        ),
-      ),
-    )
-    .orderBy(desc(candidate.createdAt), desc(candidate.id))
-    .limit(1);
-  const rows = yield* q.all(
-    q.orm
-      .select({
-        id: workItem.id,
-        identifier: itemKeySql(workItem),
-        checkpoint: jsonText(run.checkpoint),
-      })
-      .from(workDependency)
-      .innerJoin(workItem, sql`${workItem.id} = (${latest})`)
-      .leftJoin(run, eq(run.id, workItem.currentRunId))
-      .where(
-        and(
-          linearEdge(q),
-          eq(workDependency.blockedRef, blockedLinearIssueId),
-          inArray(workItem.state, ["merged", "completed"]),
-        ),
-      )
-      .orderBy(asc(workItem.position), asc(workItem.id)),
-  );
-  return rows.map((row) => ({ ...row, checkpoint: row.checkpoint as string | null }));
 }
 
 export const ITEM_DEPENDENCY = "item";

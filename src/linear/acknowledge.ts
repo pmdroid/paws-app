@@ -16,7 +16,7 @@ import {
   UserFacingError,
 } from "../core";
 
-export class LinearIntakePendingError extends Error {}
+class LinearIntakePendingError extends Error {}
 
 function journalRefusal(event: AcceptedLinearEvent, error: LinearIntakeRefusedError): void {
   if (!error.journaled)
@@ -35,7 +35,7 @@ export function linearReadRetry(error: unknown): { outcome: "retry"; reason: str
   };
 }
 
-export class LinearIssueClosedError extends UserFacingError {
+class LinearIssueClosedError extends UserFacingError {
   constructor(identifier: string) {
     super(`${identifier} is closed, so Paws won't start work on it. Reopen the issue to continue.`);
   }

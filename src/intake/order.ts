@@ -1,6 +1,6 @@
 import type { DependencyEdge } from "../core";
 
-export type OrderNode = {
+type OrderNode = {
   linearIssueId: string;
   identifier: string;
   title: string;

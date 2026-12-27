@@ -9,18 +9,9 @@ export {
 } from "./activity";
 export { activityDetail } from "./activity-policy";
 export { hintedRepository, repositoryAnswer } from "./repository-selection";
-export {
-  GitHubInstallationCheck,
-  notTeamMemberDenial,
-  type GitHubDenial,
-  type GitHubIntegration,
-} from "./github-integration";
+export { type GitHubDenial, type GitHubIntegration } from "./github-integration";
 export { FakeGitHubIntegration } from "./fake-installation";
-export {
-  issueTeamNameSteps,
-  teamMemberDenialSteps,
-  teamRepositoryDenial,
-} from "./repository-access";
+export { issueTeamNameSteps } from "./repository-access";
 export {
   createAcpReviewer,
   createReviewCommandReviewer,
@@ -45,29 +36,17 @@ export { closeClosedIssueTasks, issueClosedResponse } from "./issue-closed";
 export { TASK_ACCESS_TTL_MS } from "./github-integration";
 export { createRepositoryGit } from "./repository-git";
 export { listedRepository, repositoryGrant } from "./repositories";
-export { createLinearInputLoader, inputSources } from "./input-files";
+export { inputSources } from "./input-files";
 export { createTaskPlanner } from "./task-planner";
 export { createLinearSessionProgress } from "./session-progress";
-export {
-  createEvidenceArtifactPublisher,
-  enqueueEvidenceCard,
-  evidenceSectionUrl,
-  evidenceThoughts,
-  createLinearArtifactPublisher,
-  createLinearArtifactReader,
-  backfillLinearSnapshots,
-  importLinearUploadManifests,
-  unimportedLinearUploadManifests,
-  type LinearSnapshotBackfill,
-  type LinearArtifactObjects,
-} from "./artifacts";
+export { createEvidenceArtifactPublisher, evidenceSectionUrl, evidenceThoughts, createLinearArtifactReader, backfillLinearSnapshots, importLinearUploadManifests, unimportedLinearUploadManifests, type LinearSnapshotBackfill } from "./artifacts";
 
 export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { restart, halt, askSteps } from "./operations";
 export { decideLinkAsk } from "./link-ask";
-export { VISUAL_REVIEW_NEEDS_LINK, VISUAL_REVIEW_REPLY_NOTE } from "./visual-review";
+export { VISUAL_REVIEW_NEEDS_LINK } from "./visual-review";
 export {
   failedReviewFindings,
   inertMarkdown,

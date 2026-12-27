@@ -25,7 +25,7 @@ export const LINK_ASK_ANSWERERS =
 export const LINK_ASK_SOURCELESS_ANSWERERS =
   "Only the person who started this work or a workspace admin can decide this.";
 
-export type LinkAskAnswer = (input: {
+type LinkAskAnswer = (input: {
   questionId: string;
   decision: LinkAskDecision;
   note: string | null;

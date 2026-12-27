@@ -5,46 +5,8 @@ import {
   type TaskMode,
   repositoryIdOf,
 } from "../core";
-import {
-  auditWorkspaceAccess,
-  auditWorkspaceAccessSteps,
-  cancelUnhandledJobSteps,
-  claimSessionMessageSteps,
-  enqueueCommandJob,
-  finishedLocalChangeSteps,
-  finishSessionMessage,
-  getSessionMessageByKey,
-  getTaskModesSteps,
-  getWorkItem,
-  getWorkItemRepositorySteps,
-  getWorkItemSteps,
-  insertItemContinuationSteps,
-  insertSessionMessageOnce,
-  ITEM_DEPENDENCY,
-  moreWorkSteps,
-  itemFiledIssuesSteps,
-  linearSessionClientIdSteps,
-  followUpClientIdSteps,
-  nextSessionMessageSteps,
-  recordItemFiledIssueSteps,
-  recordSessionAction,
-  recordSessionActionSteps,
-  releaseSessionMessageSteps,
-  workspaceMember,
-  workspaceMemberUsable,
-  workspaceReachesItemSteps,
-  workspaceSessionIdsSteps,
-  workStartForKeySteps,
-  workStartsForKeyPrefixSteps,
-  workStartSteps,
-  type Db,
-  type Job,
-  type Q,
-  type Steps,
-  type StoredSessionMessage,
-  type WorkItemRecord,
-} from "../db";
-import { pawsAnswererId, pawsOnlySession } from "../questions";
+import { auditWorkspaceAccess, auditWorkspaceAccessSteps, cancelUnhandledJobSteps, claimSessionMessageSteps, enqueueCommandJob, finishedLocalChangeSteps, finishSessionMessage, getSessionMessageByKey, getTaskModesSteps, getWorkItem, getWorkItemRepositorySteps, getWorkItemSteps, insertItemContinuationSteps, insertSessionMessageOnce, ITEM_DEPENDENCY, moreWorkSteps, itemFiledIssuesSteps, followUpClientIdSteps, nextSessionMessageSteps, recordItemFiledIssueSteps, recordSessionAction, recordSessionActionSteps, releaseSessionMessageSteps, workspaceMember, workspaceMemberUsable, workspaceReachesItemSteps, workspaceSessionIdsSteps, workStartForKeySteps, workStartsForKeyPrefixSteps, workStartSteps, type Db, type Job, type Q, type Steps, type StoredSessionMessage, type WorkItemRecord } from "../db";
+import { pawsAnswererId } from "../questions";
 import { actorRefusalSteps, retryRacedWrite, saveAndStartWorkSteps } from "../work-start";
 import { canAct } from "../workspace";
 
@@ -150,7 +112,6 @@ export async function sessionMessagePermission(
 ): Promise<SessionMessagePermission> {
   const item = await getWorkItem(store, input.itemId);
   if (item === null) return { status: "missing" };
-  const pawsOnly = true;
   const native = isNativeWork(item);
   const viewer = { workspaceId: principal.workspaceId, sessionIds };
   if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))

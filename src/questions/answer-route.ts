@@ -44,9 +44,6 @@ export const isPawsAnswerKind = (kind: QuestionKind): kind is PawsAnswerKind =>
 const NOT_WAITING = "This question is no longer waiting";
 const REFUSED = "You cannot answer this question.";
 
-export const pawsAnswerNote = (name: string, answer: string): string =>
-  `Answered in Paws by ${name}: ${answer}`;
-
 export type QuestionAnswer = (input: {
   questionId: string;
   answer: string;
@@ -83,7 +80,6 @@ async function answerPermission(
   const question = await store.run((q) => getQuestionSteps(q, questionId));
   const item = question ? await getWorkItem(store, question.itemId) : null;
   if (question?.status !== "open" || item === null) return { status: "waiting" };
-  const pawsOnly = true;
   const viewer = { workspaceId: principal.workspaceId, sessionIds };
   if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
     return { status: "waiting" };
@@ -107,11 +103,6 @@ async function answerPermission(
     return refused;
   return { status: "allowed", linearUserId: answeredBy, name: member.name };
 }
-
-export const pawsOnlySession = (item: {
-  linearIssueId: string | null;
-  sessionKey: string | null;
-}): boolean => true;
 
 export const pawsAnswererId = (userId: string): string => `paws:${userId}`;
 

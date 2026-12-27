@@ -19,9 +19,6 @@ export const VISUAL_REVIEW_QUESTION = "Visual review: accept, or describe the ch
 
 export const VISUAL_REVIEW_OPTIONS = ["Accept", "Request changes"] as const;
 
-export const VISUAL_REVIEW_ANSWERERS =
-  "Only the person who delegated this issue or the Linear project's lead can answer this visual review. The task keeps waiting.";
-
 export const VISUAL_REVIEW_ROUNDS = 3;
 
 export const VISUAL_REVIEW_CONTINUE_OPTIONS = ["Keep going"] as const;
@@ -341,42 +338,6 @@ export function visualReviewStaleHandoff(checkId: string): string {
     `Files under the paths of check ${checkId} changed after its visual review was accepted, so that review no longer counts.`,
     `Publish new screenshots of the changed screens with publish_artifact and checkId "${checkId}". Paws asks for another visual review.`,
   ].join("\n");
-}
-
-type ReviewFile = { displayName: string; link: string; assetUrl?: string };
-
-export function visualReviewBody(
-  files: readonly (ReviewFile & { approved?: ReviewFile })[],
-  carried: readonly string[] = [],
-): string {
-  const shown = files.map((file) =>
-    file.approved === undefined
-      ? reviewImage(file)
-      : `${reviewImage(file.approved, "approved")} ${reviewImage(file, "new")}`,
-  );
-  const beside = files.some((file) => file.approved !== undefined);
-  return [
-    VISUAL_REVIEW_QUESTION,
-    ...(beside ? ["Changed screens show the approved version first, then the new one."] : []),
-    ...shown,
-    ...(carried.length
-      ? [
-          `Unchanged since your approval, so not asked again: ${carried.map(escapeLabel).join(", ")}.`,
-        ]
-      : []),
-    "Pick Accept, or reply with the changes you want.",
-  ].join("\n\n");
-}
-
-function reviewImage(file: ReviewFile, version?: string): string {
-  const label = escapeLabel(version ? `${file.displayName}, ${version}` : file.displayName);
-  return file.assetUrl === undefined
-    ? `[${label}](<${file.link}>)`
-    : `![${label}](<${file.assetUrl}>)`;
-}
-
-function escapeLabel(text: string): string {
-  return text.replace(/[\\[\]]/g, "\\$&");
 }
 
 export function visualReviewCarriedNote(approvedAt: number, now: number): string {

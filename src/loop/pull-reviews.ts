@@ -147,7 +147,7 @@ export function* itemForBranchSteps(
 }
 
 /* Why: What the code host said about taking a change out of its merge queue. */
-export type LeftMergeQueue = "left" | "not_queued" | "merged" | "closed";
+type LeftMergeQueue = "left" | "not_queued" | "merged" | "closed";
 
 export type PullReviewCapabilities = {
   now(): number;

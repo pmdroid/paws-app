@@ -1,4 +1,4 @@
-import { linearBudgetIsLow } from "./core";
+
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -84,149 +84,9 @@ import {
   createS3RunnerFileObjects,
   withSealedRunFileObjects,
 } from "./run-files";
-import {
-  ensureLayout,
-  LINEAR_WORKSPACE_REQUIRED,
-  databaseUrlOf,
-  roleOf,
-  installedPluginsOff,
-  importLegacyGitHubApp,
-  linearOrGitHubCredential,
-  loadRuntime,
-  startupSettings,
-  resolveAgentProfiles,
-  loadEnv,
-  loadSettings,
-  linearSessionDetail,
-  readSettingSections,
-  ignoredAgentDefaults,
-  savedVmProviderKeys,
-  readVmProviderToken,
-  experimentalSettings,
-  resolveTimeLimits,
-  loadRunnerRoles,
-  loadRunnerControl,
-  pawsPaths,
-  readMergeSettings,
-  readQueueSettings,
-  MERGE_OVERRIDES_IGNORED,
-  signInModeOf,
-  type SignInSetting,
-  useSettingsStore,
-  SETTINGS_CONVERSION,
-  SETTINGS_SECTIONS,
-  type EnvSource,
-  type PawsEnv,
-  type PawsPaths,
-  type RuntimeConfig,
-} from "./config";
-import {
-  type LinearCommand,
-  type GitCommitPolicy,
-  type Clock,
-  isTransient,
-  JOB_KIND,
-  type IssueClosedEvent,
-  repositoryIdOf,
-  storedCommitPolicy,
-  githubHttpsUrl,
-  parseGitHubRemote,
-  cachedRepositoryPermission,
-  isLocalRepository,
-} from "./core";
-import {
-  workspaceMemberUsable,
-  enqueueCommandSteps,
-  getWorkItemSteps,
-  listRepositoryCandidatesSteps,
-  localRepositoryNamesSteps,
-  journal,
-  getWorkItemRepositoryChoiceSteps,
-  getWorkItemRepositoryAnswerSteps,
-  getTaskModeSteps,
-  taskRequiresRepositorySteps,
-  listWorkItemsSteps,
-  countLinearRequest,
-  linearBudgetStore,
-  UnknownDatabaseError,
-  preserveAgentChoicesSteps,
-  readSettingSteps,
-  updateSettingSteps,
-  convertConfigSettingsSteps,
-  settingSectionsStore,
-  openPawsStore,
-  duplicateAgentAccountsSteps,
-  PgliteInUseError,
-  type PawsStore,
-  prepareShutdown,
-  COMMAND_DELIVERY_MS,
-  bindInstance,
-  INSTANCE_HEARTBEAT_MS,
-  roleComponents,
-  roleRunsJobs,
-  RUN_TAKEOVER_JOB,
-  RUN_TAKEOVER_MS,
-  refreshRepositoryCatalog,
-  startLoops,
-  type JobLoop,
-  type WorkItemRecord,
-  type IssueVmProvider,
-  type Q,
-  runnerHasCapacitySteps,
-  workspaceMemberSteps,
-  enabledRunnerIdsSteps,
-  listWorkspaceIds,
-  missingSnapshotTargetsSteps,
-  applyLinearUserChangeSteps,
-  commandInstance,
-  delegatedLinearUserIdSteps,
-  CLOSEOUT_POLICY_REFRESH,
-  enqueueCloseoutPolicyRefresh,
-  githubConnectionSteps,
-  enqueueJobOnce,
-  whileJobSlotReleased,
-  shortenRecurringJob,
-  maintainPglite,
-  jobRunAtByKeySteps,
-  getLinearSessionInstallationSteps,
-  getLinearSessionSteps,
-  getPullRequestDraftSteps,
-  getWorkItemRepositorySteps,
-  getWorkspaceSteps,
-  listSkillsSteps,
-  submitCommandSteps,
-  workspaceForOrganizationSteps,
-  openOldPathLinearItemsSteps,
-  workspaceLinearMemberSteps,
-  latestCloseoutProgressMarkerSteps,
-  listWorkspaceMembersSteps,
-  syncSteps,
-  workspaceUserLinearIdSteps,
-  type Db,
-  clearUsagePausesSteps,
-  emitJobReady,
-  heartbeatInstanceSteps,
-  isLinearAppRevokedSteps,
-  jobInstanceElsewhereSteps,
-  recoverOnStartup,
-  registerInstanceSteps,
-  runPendingJobNowSteps,
-  runRunnerAvailability,
-  stopInstanceSteps,
-  takeOverGoneRuns,
-  enqueueRunnerSetupChecks,
-  failedWorkspaceKeysSteps,
-  type Steps,
-  githubBlobCache,
-  leftoverMachinesSteps,
-  postgresDb,
-  observeDb,
-  onCommittedTransition,
-  standaloneWorkspace,
-  storedLinearWorkspace,
-  ISSUE_SOURCE_TARGET,
-  pluginPackagesSteps,
-} from "./db";
+import { ensureLayout, LINEAR_WORKSPACE_REQUIRED, databaseUrlOf, roleOf, installedPluginsOff, importLegacyGitHubApp, linearOrGitHubCredential, loadRuntime, startupSettings, resolveAgentProfiles, loadEnv, loadSettings, ignoredAgentDefaults, savedVmProviderKeys, readVmProviderToken, experimentalSettings, resolveTimeLimits, loadRunnerRoles, loadRunnerControl, pawsPaths, readMergeSettings, readQueueSettings, MERGE_OVERRIDES_IGNORED, signInModeOf, type SignInSetting, useSettingsStore, SETTINGS_CONVERSION, SETTINGS_SECTIONS, type EnvSource, type PawsEnv, type PawsPaths, type RuntimeConfig } from "./config";
+import { type GitCommitPolicy, type Clock, isTransient, JOB_KIND, type IssueClosedEvent, repositoryIdOf, storedCommitPolicy, githubHttpsUrl, parseGitHubRemote, cachedRepositoryPermission, isLocalRepository } from "./core";
+import { workspaceMemberUsable, journal, countLinearRequest, linearBudgetStore, UnknownDatabaseError, preserveAgentChoicesSteps, readSettingSteps, updateSettingSteps, convertConfigSettingsSteps, settingSectionsStore, openPawsStore, duplicateAgentAccountsSteps, PgliteInUseError, type PawsStore, prepareShutdown, COMMAND_DELIVERY_MS, bindInstance, INSTANCE_HEARTBEAT_MS, roleComponents, roleRunsJobs, RUN_TAKEOVER_JOB, RUN_TAKEOVER_MS, refreshRepositoryCatalog, startLoops, type JobLoop, type WorkItemRecord, type IssueVmProvider, type Q, runnerHasCapacitySteps, workspaceMemberSteps, enabledRunnerIdsSteps, listWorkspaceIds, applyLinearUserChangeSteps, CLOSEOUT_POLICY_REFRESH, enqueueCloseoutPolicyRefresh, githubConnectionSteps, enqueueJobOnce, whileJobSlotReleased, shortenRecurringJob, maintainPglite, jobRunAtByKeySteps, getPullRequestDraftSteps, getWorkItemRepositorySteps, getWorkspaceSteps, listSkillsSteps, openOldPathLinearItemsSteps, type Db, clearUsagePausesSteps, heartbeatInstanceSteps, isLinearAppRevokedSteps, jobInstanceElsewhereSteps, recoverOnStartup, registerInstanceSteps, runPendingJobNowSteps, runRunnerAvailability, stopInstanceSteps, takeOverGoneRuns, enqueueRunnerSetupChecks, failedWorkspaceKeysSteps, githubBlobCache, leftoverMachinesSteps, postgresDb, observeDb, onCommittedTransition, standaloneWorkspace, storedLinearWorkspace, ISSUE_SOURCE_TARGET, pluginPackagesSteps } from "./db";
 import {
   METRICS_FLUSH_EVERY_MS,
   QUEUE_DEPTH_EVERY_MS,
@@ -314,63 +174,8 @@ import {
   providerProgramPin,
   recoverRunnerWorkStall,
 } from "./runner-work";
-import {
-  linearCaller,
-  linearCallerFor,
-  linearItem,
-  openLinearConnection,
-  hasLinearEngine,
-  linearEngineOf,
-  useLinearEngine,
-  createLinearLedger,
-  createLinearBrowserSignIn,
-  linearNeedsReconnect,
-  linearSignInSaved,
-  linearSignInSecrets,
-  linearSignInSavedAtSteps,
-  linearSignInRemovedSteps,
-  parseLinearUserChange,
-  cacheLinearMemberships,
-  type LinearSource,
-  type LinearSourceInstall,
-  type AcceptedLinearEvent,
-  type LinearProjectScope,
-} from "./linear";
-import {
-  activityDetail,
-  acceptGitHubDelivery,
-  itemCiJob,
-  type PullCommentFilter,
-  attachOrchestrator,
-  pluginSettings,
-  refreshCloseoutPolicySummary,
-  reportIssueVmPhaseSteps,
-  createLinearArtifactReader,
-  repositoryAtPath,
-  repositoryAnswer,
-  closeClosedIssueTasks,
-  type Orchestrator,
-  type OrchestratorOptions,
-  type RepositoryBinding,
-  type GitHubDenial,
-  type GitHubIntegration,
-  teamMemberDenialSteps,
-  teamRepositoryDenial,
-  riskGateOn,
-  RISK_GATE_NEEDS_PUBLIC_URL,
-  POLICY_BLOCK_CHECK_JOB,
-  POLICY_BLOCK_CHECK_MS,
-  HAND_MERGE_SWEEP_JOB,
-  HAND_MERGE_SWEEP_MS,
-  listedRepository,
-  repositoryGrant,
-  createRepositoryGit,
-  importLinearUploadManifests,
-  backfillRunProfiles,
-  repositoryCommentFilter,
-  BUILTIN_VERIFY_STAGES,
-  verifyRegistrations,
-} from "./loop";
+import { openLinearConnection, hasLinearEngine, linearEngineOf, useLinearEngine, createLinearLedger, createLinearBrowserSignIn, linearNeedsReconnect, linearSignInSaved, linearSignInSecrets, linearSignInSavedAtSteps, linearSignInRemovedSteps, parseLinearUserChange, cacheLinearMemberships, type LinearSource, type LinearSourceInstall, type AcceptedLinearEvent, type LinearProjectScope } from "./linear";
+import { activityDetail, acceptGitHubDelivery, itemCiJob, type PullCommentFilter, attachOrchestrator, pluginSettings, refreshCloseoutPolicySummary, reportIssueVmPhaseSteps, createLinearArtifactReader, repositoryAtPath, closeClosedIssueTasks, type Orchestrator, type OrchestratorOptions, type RepositoryBinding, riskGateOn, RISK_GATE_NEEDS_PUBLIC_URL, POLICY_BLOCK_CHECK_JOB, POLICY_BLOCK_CHECK_MS, HAND_MERGE_SWEEP_JOB, HAND_MERGE_SWEEP_MS, listedRepository, repositoryGrant, createRepositoryGit, importLinearUploadManifests, backfillRunProfiles, repositoryCommentFilter, BUILTIN_VERIFY_STAGES, verifyRegistrations } from "./loop";
 import {
   PROBE_COLLECT_JOB,
   createProbeCollection,
@@ -416,12 +221,7 @@ import {
   issueVmDriverProblem,
   type IssueVmDrivers,
 } from "./issue-vm";
-import {
-  createAdmission,
-  registerScheduler,
-  workspaceAdmitsStarts,
-  saveSchedulingContextSteps,
-} from "./scheduler";
+import { createAdmission, registerScheduler } from "./scheduler";
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
@@ -489,23 +289,7 @@ import {
   reloadPublicTls,
   type TlsRenewal,
 } from "./deployment";
-import {
-  ADMIN_LINK_PATH,
-  ADMIN_LINK_MINUTES,
-  canAct,
-  createAdminLink,
-  isWorkspaceAdmin,
-  startWorkspaceAccess,
-  startLocalWorkspaceAccess,
-  decideWorkspaceMode,
-  delegatorCommitCredit,
-  delegatorPullRequestToken,
-  createWorkspaceMemberSync,
-  defaultSignIn,
-  WORKSPACE_MEMBER_SYNC_EVERY_MS,
-  WORKSPACE_MEMBER_SYNC_JOB,
-  type WorkspacePrincipal,
-} from "./workspace";
+import { ADMIN_LINK_PATH, ADMIN_LINK_MINUTES, canAct, createAdminLink, startWorkspaceAccess, startLocalWorkspaceAccess, decideWorkspaceMode, delegatorCommitCredit, delegatorPullRequestToken, createWorkspaceMemberSync, defaultSignIn, WORKSPACE_MEMBER_SYNC_EVERY_MS, WORKSPACE_MEMBER_SYNC_JOB, type WorkspacePrincipal } from "./workspace";
 import {
   ensureRunnerCoordinator,
   openRunnerCoordinator,
@@ -576,16 +360,7 @@ import {
   formatStorageBackfillReport,
   storageBackfillComplete,
 } from "./storage-backfill";
-import {
-  createRemoteAgentRunner,
-  createConversationTurns,
-  fetchRunnerCandidate,
-  publishBundleHandler,
-  type PublishReceipt,
-  remoteCommandsGoneSteps,
-  type StoredCheckpoint,
-  restoreForRun,
-} from "./runner-backend";
+import { createRemoteAgentRunner, fetchRunnerCandidate, publishBundleHandler, type PublishReceipt, remoteCommandsGoneSteps, type StoredCheckpoint, restoreForRun } from "./runner-backend";
 
 export type PawsProcess = {
   env: PawsEnv;
@@ -1411,22 +1186,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
   });
   const webhooks = runtime.webhooks;
-
-  function* submitSteps(q: Q, command: LinearCommand): Steps<void> {
-    if (orchestrator === null) {
-      const { inserted } = yield* enqueueCommandSteps(q, command);
-      if (inserted) emitJobReady(store);
-      return;
-    }
-    const bus = orchestrator.bus;
-    yield* submitCommandSteps(
-      q,
-      command,
-      (c) => bus.emit(c),
-      () => emitJobReady(store),
-      commandInstance(store),
-    );
-  }
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
   let linearSourcePlugin: LinearSource | null = null;
   let members: ReturnType<typeof cacheLinearMemberships> | null = null;

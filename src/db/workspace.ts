@@ -711,9 +711,3 @@ export function* openDelegationWorkspaceIdSteps(
   );
   return row?.id ?? null;
 }
-
-export function* workspaceUserLinearIdSteps(q: Q, userId: string) {
-  const { workspaceUser: u } = q.t;
-  const row = yield* q.one(q.orm.select({ id: u.linearUserId }).from(u).where(eq(u.id, userId)));
-  return row?.id ?? null;
-}

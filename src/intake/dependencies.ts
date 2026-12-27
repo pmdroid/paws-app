@@ -1,34 +1,6 @@
 import { journalCaught } from "../journal";
-import {
-  blockerLabelHold,
-  isBlockerSatisfied,
-  isTerminalWorkItemState,
-  type DependencyEdge,
-  repositoryIdOf,
-} from "../core";
-import {
-  delegationHasReconciliationWork,
-  delegationHasReconciliationWorkSteps,
-  enqueueOutboxOnceSteps,
-  getConfirmedRemoteMergeSteps,
-  getWorkItemRepositorySteps,
-  itemSpecificationPresentSteps,
-  latestIssueIdentifierSteps,
-  listBlocksOfSteps,
-  listPresentDelegationItemsSteps,
-  readDependencyScopeSteps,
-  readDependencySnapshotSteps,
-  saveDependencySnapshotSteps,
-  saveTaskBlocksSteps,
-  type Q,
-  type Steps,
-  type DependencyIdentity,
-  type DependencyItem,
-  type DependencySnapshot,
-  type Db,
-  type ReadinessInputs,
-} from "../db";
-import type { LinearIssueLifecycle, TrackerAdapter } from "../linear";
+import { isBlockerSatisfied, isTerminalWorkItemState, type DependencyEdge } from "../core";
+import { delegationHasReconciliationWork, delegationHasReconciliationWorkSteps, enqueueOutboxOnceSteps, getConfirmedRemoteMergeSteps, itemSpecificationPresentSteps, latestIssueIdentifierSteps, listBlocksOfSteps, listPresentDelegationItemsSteps, readDependencyScopeSteps, readDependencySnapshotSteps, saveDependencySnapshotSteps, saveTaskBlocksSteps, type Q, type Steps, type DependencyIdentity, type DependencyItem, type DependencySnapshot, type Db, type ReadinessInputs } from "../db";
 import { itemRunnerOnReleaseSteps } from "../runner-placement";
 import { orderByBlocks } from "./order";
 import {
@@ -37,11 +9,7 @@ import {
   itemOrderTargetSteps,
 } from "./item-order";
 import { issueDropped } from "./scope";
-import {
-  managedBlockerItemSteps,
-  managedBlockerSatisfiedSteps,
-  type BlockerEvidence,
-} from "./blocker-policy";
+import { managedBlockerSatisfiedSteps, type BlockerEvidence } from "./blocker-policy";
 
 export type RunningDeploy = (mergeSha: string, signal?: AbortSignal) => Promise<boolean | string>;
 
@@ -314,18 +282,6 @@ function blockerSatisfied(
   };
 }
 
-function* blockerMergeSteps(q: Q, target: Target, current: Scope, id: string) {
-  const sibling = current.siblings.find((entry) => entry.linearIssueId === id);
-  if (!sibling) {
-    const managed = yield* managedBlockerItemSteps(q, target, id);
-    const { mergeSha, repository } = managed ?? {};
-    return mergeSha && repository ? { repository, mergeSha } : null;
-  }
-  const mergeSha = (yield* getConfirmedRemoteMergeSteps(q, sibling.id))?.mergeSha;
-  const binding = yield* getWorkItemRepositorySteps(q, sibling.id);
-  return mergeSha && binding ? { repository: repositoryIdOf(binding), mergeSha } : null;
-}
-
 function blockerMerged(
   target: Target,
   current: Scope,
@@ -350,103 +306,6 @@ function blockerMerged(
         states.get(id) === "completed")
     );
   };
-}
-
-export async function syncItemDependencies(
-  store: Db,
-  input: Target & {
-    expectedGeneration: number;
-    tracker: Pick<TrackerAdapter, "listDeps">;
-    lifecycle: Pick<LinearIssueLifecycle, "inspect">;
-    releases?: RunnerReleases;
-    deployed?: RunningDeploy;
-    signal?: AbortSignal;
-  },
-): Promise<DependencyReadiness> {
-  const {
-    itemId,
-    workspaceId,
-    expectedGeneration,
-    tracker,
-    lifecycle,
-    releases,
-    deployed,
-    signal,
-  } = input;
-  const target = { itemId, workspaceId };
-  if (
-    !Number.isSafeInteger(expectedGeneration) ||
-    expectedGeneration < 0 ||
-    expectedGeneration === Number.MAX_SAFE_INTEGER
-  )
-    throw new Error("Invalid dependency snapshot generation");
-  const initial = await store.run((q) => scopeSteps(q, target));
-  if (!initial) throw new Error("Dependency workspace or task ownership changed");
-  if (((await store.run((q) => snapshotSteps(q, target)))?.generation ?? 0) !== expectedGeneration)
-    throw new Error("Dependency snapshot changed");
-  const issueIds = new Set(initial.siblings.map((item) => item.linearIssueId));
-  const edges = new Map<string, DependencyEdge>();
-  for (const id of new Set([initial.identity.delegationIssueId, ...issueIds])) {
-    signal?.throwIfAborted();
-    for (const edge of await tracker.listDeps(id)) {
-      if (
-        typeof edge.blockerLinearIssueId !== "string" ||
-        !edge.blockerLinearIssueId ||
-        typeof edge.blockedLinearIssueId !== "string" ||
-        !edge.blockedLinearIssueId
-      )
-        throw new Error("Linear returned an invalid dependency");
-      if (edge.blockedLinearIssueId === initial.item.linearIssueId)
-        edges.set(JSON.stringify([edge.blockerLinearIssueId, edge.blockedLinearIssueId]), {
-          blockerLinearIssueId: edge.blockerLinearIssueId,
-          blockedLinearIssueId: edge.blockedLinearIssueId,
-        });
-    }
-  }
-  const states = new Map<string, string>();
-  const identifiers = new Map<string, string>();
-  const evidence: Record<string, BlockerEvidence> = {};
-  for (const id of new Set([...edges.values()].map((edge) => edge.blockerLinearIssueId))) {
-    signal?.throwIfAborted();
-    const issue = await lifecycle.inspect(id, { signal });
-    if (issue.id !== id || typeof issue.stateType !== "string" || !issue.stateType)
-      throw new Error("Linear returned another dependency issue");
-    states.set(id, issue.stateType);
-    identifiers.set(id, issue.identifier ?? id);
-    const hold = issue.stateType === "canceled" ? null : blockerLabelHold(issue.labels ?? []);
-    if (hold === "runner_release") {
-      const merge = await store.run((q) => blockerMergeSteps(q, target, initial, id));
-      const release =
-        merge && releases ? await releases(merge.repository, merge.mergeSha, signal) : null;
-      const reason = `waiting for a runner release with ${identifiers.get(id)}`;
-      evidence[id] = { satisfied: release !== null, reason, checkedAt: Date.now(), release };
-    } else if (hold === "deploy") {
-      const merge = await store.run((q) => blockerMergeSteps(q, target, initial, id));
-      const found = !merge
-        ? "the merge commit is unknown"
-        : deployed
-          ? await deployed(merge.mergeSha, signal)
-          : "the running revision is unknown";
-      const reason =
-        `waiting for the ${identifiers.get(id)} fix to be deployed` +
-        (typeof found === "string" ? `; the deploy can't be checked: ${found}` : "");
-      evidence[id] = {
-        satisfied: found === true,
-        reason,
-        checkedAt: Date.now(),
-        deployed: found === true,
-      };
-    }
-  }
-  signal?.throwIfAborted();
-  return store.transaction((q) =>
-    writeItemDependenciesSteps(
-      q,
-      { ...target, expectedGeneration },
-      { edges: [...edges.values()], states, identifiers, evidence },
-      initial.token,
-    ),
-  );
 }
 
 export function* recordItemDependenciesSteps(

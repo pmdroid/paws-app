@@ -124,7 +124,7 @@ export function renderWorkContext(template: string | null, input: WorkContextInp
   return renderBriefTemplate(template, briefValues(input));
 }
 
-export function renderBriefTemplate(template: string, values: BriefValues): string {
+function renderBriefTemplate(template: string, values: BriefValues): string {
   const blocks = template.replaceAll("\r\n", "\n").split("\n\n");
   const used = new Set<string>();
   return blocks

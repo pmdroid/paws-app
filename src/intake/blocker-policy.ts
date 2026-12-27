@@ -26,7 +26,7 @@ export function* managedBlockerSatisfiedSteps(
   );
 }
 
-export function* managedBlockerItemSteps(q: Q, target: Target, issue: string) {
+function* managedBlockerItemSteps(q: Q, target: Target, issue: string) {
   const items = yield* listManagedBlockerItemsSteps(q, {
     ...target,
     issueId: issue,

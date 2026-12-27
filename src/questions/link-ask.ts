@@ -13,7 +13,6 @@ import {
 } from "../db";
 import { askSteps as askQuestionSteps, type QuestionAsker } from "./lifecycle";
 import { getQuestionSteps, type StoredQuestion } from "./store";
-import { pawsOnlySession } from "./answer-route";
 
 export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   bypass: "Review bypass",
@@ -35,7 +34,7 @@ export const LINK_ASK_ANCHORS: Record<LinkAskKind, string> = {
   spend: "spend-budget",
 };
 
-export const LINK_ASK_REPLY = "Choose an option above, or reply to send the agent guidance.";
+const LINK_ASK_REPLY = "Choose an option above, or reply to send the agent guidance.";
 
 type LinkAskChoice = {
   label: string;
@@ -43,7 +42,7 @@ type LinkAskChoice = {
   checks?: readonly string[];
 };
 
-export function linkAskChoices(
+function linkAskChoices(
   kind: LinkAskKind,
   head: string,
   checks: readonly string[] = [],
@@ -146,8 +145,6 @@ function spendDetail(spend: LinkAskSpend): string {
   return `${turns}Agent spend so far is ${dollars(spend.spentUsd)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}${budget}.${diff} Paws starts no new agent turn until you keep going (+${raises(spend).join(", +")})${spend.split ? ", split the issue," : ""} or stop.`;
 }
 
-export const LINK_ASK_REMINDER_MS = 24 * 60 * 60 * 1000;
-
 export function linkAskTitle(kind: LinkAskKind, head: string): string {
   const commit = shortCommit(head);
   switch (kind) {
@@ -172,14 +169,6 @@ export function linkAskBody(input: { title: string; detail: string; link: string
   return [
     `**${input.title}**${input.detail.trim() ? `\n${input.detail.trim()}` : ""}`,
     ...(input.link ? [`Decide in Paws: ${input.link}`] : []),
-    LINK_ASK_REPLY,
-  ].join("\n\n");
-}
-
-export function linkAskReminderBody(ask: LinkAsk): string {
-  return [
-    `**Still waiting for your decision${ask.headCommit ? ` on ${shortCommit(ask.headCommit)}` : ""}.**`,
-    ...(ask.link ? [`Decide in Paws: ${ask.link}`] : []),
     LINK_ASK_REPLY,
   ].join("\n\n");
 }

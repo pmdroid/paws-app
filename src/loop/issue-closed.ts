@@ -31,7 +31,7 @@ export function issueClosedResponse(outcome: IssueClosedOutcome, sourceName: str
     : `Closed: the issue was canceled in ${sourceName}.`;
 }
 
-export type ClosedIssueTask = {
+type ClosedIssueTask = {
   itemId: string;
   outcome: "merged" | "cancelled";
 };

@@ -34,7 +34,7 @@ import {
 import { mergeCallInFlightSteps, getConfirmedRemoteMergeSteps } from "./remote-merges";
 import { type Q, type Db, type Steps } from "./db";
 
-export function* enqueueCommandSteps(
+function* enqueueCommandSteps(
   q: Q,
   command: LinearCommand,
   now = command.requestedAt,

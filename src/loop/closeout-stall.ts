@@ -1,25 +1,8 @@
 import { JOB_KIND, journalCaught } from "../core";
-import {
-  cancelOpenJobsSteps,
-  emitJobReady,
-  enqueueJobOnceSteps,
-  getWorkItemSteps,
-  itemActivityFactsSteps,
-  lastRunnerWorkEventTimeSteps,
-  listAgentCloseoutSteps,
-  listCloseoutProgressSteps,
-  listJobsSteps,
-  listLastWorkItemEventTimesSteps,
-  listPresentItemsOfDelegationsSteps,
-  listWorkItemsByStatesSteps,
-  saveCloseoutRecoverySteps,
-  type WorkItemRecord,
-  type Db,
-} from "../db";
+import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, getWorkItemSteps, itemActivityFactsSteps, lastRunnerWorkEventTimeSteps, listAgentCloseoutSteps, listCloseoutProgressSteps, listJobsSteps, listLastWorkItemEventTimesSteps, listWorkItemsByStatesSteps, saveCloseoutRecoverySteps, type WorkItemRecord, type Db } from "../db";
 import { CI_RECHECK_WAIT_MS } from "./ci-recheck";
 import { RETRY_CLOSEOUT } from "./closeout-recovery";
 import { askSteps } from "./operations";
-import { questionSession } from "./item-reads";
 
 const QUIET_WITHOUT_RUNNER_MS = 15 * 60_000;
 
@@ -40,11 +23,6 @@ export async function recoverStalledCloseout(
       (item) => !item.cancelRequested,
     );
     if (verifying.length === 0) return [];
-    const present = new Set(
-      (yield* listPresentItemsOfDelegationsSteps(q, [
-        ...new Set(verifying.map((item) => item.delegationId)),
-      ])).map((item) => item.id),
-    );
     return verifying;
   });
   if (items.length === 0) return;

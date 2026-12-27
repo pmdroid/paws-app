@@ -17,7 +17,6 @@ import { journal } from "../journal";
 import { REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";
-import { questionSession } from "./item-reads";
 
 export type MainPolicyError = {
   message: string;

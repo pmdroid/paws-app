@@ -1,45 +1,9 @@
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
 import { itemAgentSteps, itemAgentWaitSteps, unsupportedProviderCommand } from "./workspace-agent";
 import { vmRetryQuestionSteps } from "./vm-retry";
-import {
-  allItemsSteps,
-  questionSession,
-  assignSessionSteps,
-  delegationItemsSteps,
-  hasPublishedPullRequestSteps,
-  itemsForSessionSteps,
-  type MissingAgentAccount,
-  type ProfileRole,
-} from "./item-reads";
-import { itemOwnerScopeSteps, quotaOnlyRefusal, type RunnerPlacement } from "../runner-placement";
-import {
-  pendingRestartHandoffSteps,
-  spendSplitGrantedSteps,
-  getCandidatePathsSteps,
-  readDelegatedIntakeSteps,
-  hotFilesSteps,
-  getTaskMergeSettingsSteps,
-  getTaskLinearReadEntrySteps,
-  sourceIssueOfItemSteps,
-  getTaskLinearReadSteps,
-  sourceIssueHintsSteps,
-  keepTaskLinearReadSteps,
-  keepTaskMergeSettingsSteps,
-  mergeCallInFlightSteps,
-  readSessionDone,
-  replaceLinearProjectTeamsSteps,
-  saveCandidateRiskSteps,
-  workspaceForOrganizationSteps,
-  itemWorkspaceGitHubMembers,
-  answeredItemQuestionBodiesSteps,
-  pawsSessionForLinearSessionSteps,
-  getSessionMessageByKeySteps,
-  pendingSessionMessageItemIds,
-  agentLabel,
-  recoveryQuestionsSteps,
-  localRepositoryNamesSteps,
-  repositoryNameSteps,
-} from "../db";
+import { questionSession, type MissingAgentAccount, type ProfileRole } from "./item-reads";
+import { itemOwnerScopeSteps, quotaOnlyRefusal } from "../runner-placement";
+import { pendingRestartHandoffSteps, spendSplitGrantedSteps, getCandidatePathsSteps, hotFilesSteps, getTaskMergeSettingsSteps, getTaskLinearReadEntrySteps, sourceIssueOfItemSteps, getTaskLinearReadSteps, sourceIssueHintsSteps, keepTaskLinearReadSteps, keepTaskMergeSettingsSteps, mergeCallInFlightSteps, readSessionDone, saveCandidateRiskSteps, itemWorkspaceGitHubMembers, answeredItemQuestionBodiesSteps, getSessionMessageByKeySteps, pendingSessionMessageItemIds, agentLabel, recoveryQuestionsSteps, localRepositoryNamesSteps, repositoryNameSteps } from "../db";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { hostPart } from "../code-host";
 import {
@@ -70,60 +34,7 @@ import {
   listRepositoryCatalogSteps,
   rememberWorkItemRepositoryChoiceSteps,
 } from "../db";
-import {
-  applyLinearTurnsSteps,
-  clearConversationBlockSteps,
-  deferWorkItem,
-  delegatedLinearUserIdSteps,
-  agentCopies,
-  type AgentCopies,
-  deleteCancelledLinearTurnSteps,
-  enqueueJobOnce,
-  enqueueOutboxOnceSteps,
-  usageLimitLine,
-  ensureLinearSessionSteps,
-  gatherLinearComments,
-  getConversationSteps,
-  getItemBranchStateSteps,
-  getItemCandidateSteps,
-  getItemRunCommitPolicySteps,
-  getRunProfileSteps,
-  insertRunProfileIfMissingSteps,
-  saveRunProfileSteps,
-  getRunCheckoutSteps,
-  getLinearSessionGenerationSteps,
-  getPullRequestDraftSteps,
-  getTaskClassificationSteps,
-  hasLinearSessionSnapshotContextSteps,
-  hasOpenItemJobSteps,
-  issueOpenInOtherSessionSteps,
-  itemDelegationIssueIdSteps,
-  linearActivitiesListedAtSteps,
-  linearOutboxKeyedSteps,
-  listBlockedConversationsSteps,
-  linearStoppedSinceSteps,
-  outboxKeyStatusSteps,
-  requeueDeadOutboxSteps,
-  listLinearActivitySnapshotsSteps,
-  listPendingLinearTurnsSteps,
-  pendingLinearTurnAnnouncedSteps,
-  markJobAwakeWait,
-  clearCiWait,
-  recordLocalTestSteps,
-  markLinearActivitiesListedSteps,
-  pausedStoppedSessionItemSteps,
-  recentRepositoryNamesSteps,
-  recordAgentCloseout,
-  applyRunnerCloseoutStepSteps,
-  jobStatusByKey,
-  restart,
-  reviewerAlertedSinceSteps,
-  saveConversationSteps,
-  saveLinearActivitySnapshotSteps,
-  saveLinearSessionSnapshotContextSteps,
-  savePullRequestDraftSteps,
-  saveRunCommitPolicySteps,
-} from "../db";
+import { clearConversationBlockSteps, deferWorkItem, delegatedLinearUserIdSteps, agentCopies, type AgentCopies, enqueueJobOnce, enqueueOutboxOnceSteps, usageLimitLine, getConversationSteps, getItemCandidateSteps, getItemRunCommitPolicySteps, getRunProfileSteps, insertRunProfileIfMissingSteps, saveRunProfileSteps, getRunCheckoutSteps, getPullRequestDraftSteps, getTaskClassificationSteps, hasOpenItemJobSteps, itemDelegationIssueIdSteps, listBlockedConversationsSteps, listPendingLinearTurnsSteps, markJobAwakeWait, clearCiWait, recordLocalTestSteps, recentRepositoryNamesSteps, recordAgentCloseout, applyRunnerCloseoutStepSteps, jobStatusByKey, restart, reviewerAlertedSinceSteps, saveConversationSteps, savePullRequestDraftSteps, saveRunCommitPolicySteps } from "../db";
 import { recoverStalledCloseout } from "./closeout-stall";
 import { getItemPullRequestSteps, recordItemCandidateSteps } from "../db";
 import { nudgeJobRunAtSteps, parkLeasedJobSteps, retryLeasedJobSteps } from "../db";
@@ -159,18 +70,11 @@ import {
   type ItemRunnerVerdictsOutcome,
   type RunnerHostRefusal,
 } from "../db";
-import { canReportProgressSteps as canReportSessionProgressSteps } from "./activity-policy";
 import { finishOpenedSessions } from "./session-done";
 import { noteQueued, noteWaits, type WaitNoteState } from "./wait-notes";
 import { createHash, randomUUID } from "node:crypto";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
-import {
-  closeActiveRunSteps,
-  planHook,
-  proposePlan,
-  requestTaskClarification,
-  type PlanStepState,
-} from "./plan-steps";
+import { closeActiveRunSteps, planHook, type PlanStepState } from "./plan-steps";
 import {
   activityKey,
   announceFixRound,
@@ -236,37 +140,7 @@ import {
   saysNoChangeNeeded,
   unchangedPullQuestion,
 } from "./nothing-to-publish";
-import {
-  saveHumanRetryWindowSteps,
-  checkTriggers,
-  type FixRound,
-  type RestartHandoff,
-  activateLinearItemSteps,
-  answeredItemQuestionSteps,
-  itemQuestionStatusSteps,
-  missingModelOptions,
-  runnerRejectionsLine,
-  lastSuccessfulImplementationSteps,
-  workspaceAgentRunnersSteps,
-  latestModelCatalogSteps,
-  unsupportedModelsSteps,
-  bindLinearSessionTaskSteps,
-  configureWorkItemSteps,
-  discardLinearTurnsSteps,
-  getLinearCommentSteps,
-  getLinearSessionSteps,
-  getTaskModeSteps,
-  getCloseoutProgressSteps,
-  getWorkItemSteps,
-  openSpendLinkAsksSteps,
-  type LinkAsk,
-  publicationHeldWorkSteps,
-  listWorkItemEventRowsSteps,
-  isWorkItemRepositoryQuestionSteps,
-  saveLinearSessionContextSteps,
-  settleLinearCommentsSteps,
-  workItemForSessionSteps,
-} from "../db";
+import { checkTriggers, type FixRound, type RestartHandoff, answeredItemQuestionSteps, itemQuestionStatusSteps, missingModelOptions, runnerRejectionsLine, lastSuccessfulImplementationSteps, workspaceAgentRunnersSteps, latestModelCatalogSteps, unsupportedModelsSteps, getTaskModeSteps, getCloseoutProgressSteps, getWorkItemSteps, openSpendLinkAsksSteps, type LinkAsk, publicationHeldWorkSteps, listWorkItemEventRowsSteps } from "../db";
 import { journal, journalCaught } from "../journal";
 import type { HostTools } from "./host-tools";
 import { notebookBrief, notebookToolsFor } from "./notebook-tools";
@@ -274,74 +148,15 @@ import { fileAutoSplitSteps, splitLimit, splitToolsFor } from "./issue-split";
 import { joinHostTools, repositoryNote, repositoryTools } from "./repositories";
 import { readsPublishable } from "./connection-tools";
 import { pullRequestLabelTools } from "./pull-request-label-tool";
-import { confirmDecisionSteps, suggestDecisionsSteps } from "../decisions";
+import { suggestDecisionsSteps } from "../decisions";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
-import type {
-  AcpEvent,
-  AskTeamHook,
-  AgentIdentity,
-  AgentInputFile,
-  CloseoutProgressHook,
-  PostUpdateHook,
-  PullRequestHook,
-  ReplyHook,
-} from "../acp";
-import {
-  executeItem,
-  createUpdateLimiter,
-  REPLIES_PER_TURN,
-  validateCandidateAttribution,
-  LINEAR_INPUT_DIRECTORY,
-  commitPatchIds,
-  git,
-  removeWorktree,
-  resolveAdapter,
-  providerFor,
-  worktreePath,
-  mirrorPath,
-  branchName,
-  candidateRef,
-  runDir,
-  runAgent,
-  createWorktree,
-  ensureBareMirror,
-  ensureCandidateCommits,
-  mergeBaseOf,
-  type MergeBase,
-  ensureCandidateRef,
-  removeCandidateRef,
-  restoreCandidateRef,
-  FOLLOW_UP_INTERRUPTION,
-  type RunAgentOptions,
-  type RunAgentResult,
-  prepareRepositorySnapshot,
-} from "../acp";
-import {
-  DEFAULT_QUEUE_START_TIMEOUT_HOURS,
-  REVIEW_WAIT_MAX_SECONDS,
-  loadSettings,
-  storedExperimental,
-  effectiveItemLimits,
-  itemLimitsOn,
-  mergeLaneKey,
-  readMergeSettings,
-  readQueueSettings,
-  readAgentSettings,
-  resolveAgentProfiles,
-  reviewPath,
-  IMPLEMENTERS,
-  isImplementer,
-  resolveBriefTemplate,
-  type AgentProfile,
-  type AgentProfiles,
-  type LinearSessionDetail,
-  type MergeSettings,
-  experimentalSettings,
-} from "../config";
+import type { AcpEvent, AskTeamHook, AgentIdentity, CloseoutProgressHook, PostUpdateHook, PullRequestHook, ReplyHook } from "../acp";
+import { executeItem, createUpdateLimiter, REPLIES_PER_TURN, validateCandidateAttribution, commitPatchIds, git, removeWorktree, resolveAdapter, providerFor, worktreePath, mirrorPath, branchName, candidateRef, runDir, runAgent, createWorktree, ensureBareMirror, ensureCandidateCommits, mergeBaseOf, type MergeBase, ensureCandidateRef, removeCandidateRef, restoreCandidateRef, FOLLOW_UP_INTERRUPTION, type RunAgentOptions, type RunAgentResult, prepareRepositorySnapshot } from "../acp";
+import { DEFAULT_QUEUE_START_TIMEOUT_HOURS, REVIEW_WAIT_MAX_SECONDS, loadSettings, storedExperimental, effectiveItemLimits, itemLimitsOn, mergeLaneKey, readMergeSettings, readQueueSettings, readAgentSettings, resolveAgentProfiles, reviewPath, IMPLEMENTERS, isImplementer, resolveBriefTemplate, type AgentProfile, type AgentProfiles, type MergeSettings, experimentalSettings } from "../config";
 import {
   probesError,
   readMirrorRepositoryConfig,
@@ -444,247 +259,8 @@ import {
   type IssueFileReader,
   type WorkFileStorage,
 } from "../work-files";
-import {
-  CommandBus,
-  riskLine,
-  type RiskClassification,
-  policyCoauthors,
-  commitIdentityEnv,
-  policyPullRequestCredit,
-  commitPolicyMessage,
-  type GitCommitPolicy,
-  JOB_KIND,
-  OUTBOX_ACTIVITY,
-  isLocalRepository,
-  type RepositoryAccess,
-  isTerminalWorkItemState,
-  type WorkItemState,
-  isReadOnlyTaskMode,
-  isResponseTaskMode,
-  type Clock,
-  type StageLimits,
-  type ResponseTaskMode,
-  type LinearCommand,
-  type RepositoryBinding,
-  PawsShutdown,
-  RunnerSlotsBusyError,
-  assertQuestionOwner,
-  AgentServiceError,
-  isAgentServiceError,
-  USAGE_LIMIT_RETRY_MS,
-  usageLimitNotice,
-  systemClock,
-  parseLinearCommand,
-  errorSummary,
-  withPostgresReason,
-  isHostDiskFull,
-  isTransient,
-  isTransientDatabaseError,
-  isTransientGitError,
-  recoveryBudgetIn,
-  AgentHungError,
-  RemoteRunTimedOut,
-  OUT_OF_MEMORY_MOVE_BODY,
-  OUT_OF_MEMORY_REASON,
-  OUT_OF_MEMORY_RETRY_BODY,
-  RUNNER_OVERLOADED_REASON,
-  MAX_STARTUP_RETRIES,
-  MAX_TRANSIENT_RETRIES,
-  RunnerBlockedError,
-  RunnerCapacityWait,
-  RunnerModelUnavailable,
-  StaleQuestionOwner,
-  ReviewerModelConflict,
-  RunnerSetupRequired,
-  RunnerUnavailableError,
-  RunnerRepositoryRefused,
-  SavedWorkRewritten,
-  type RunnerRepositoryRefusal,
-  type RunnerSetupNeed,
-  retryNote,
-  transientRetryDelayMs,
-  RunnerCommandRejectedError,
-  UserFacingError,
-  closesIssue,
-  publishedPullRequestBody,
-  pullRequestTitleFor,
-  type ActionDetails,
-  type DependencyEdge,
-  type EpicSnapshot,
-  type ProgressUpdate,
-  type SessionPlanStep,
-  type RepositoryHints,
-  type CandidateRepository,
-  type RepositorySuggestion,
-  type IntakeDecision,
-  cachedRepositoryPermission,
-  repositoryIdOf,
-} from "../core";
-import {
-  listWaitingProfileRunsSteps,
-  syncSteps,
-  applyLinearCommand,
-  getLinearSessionAccessSteps,
-  linearOutboxRetryAfterSteps,
-  type ConfirmedRemoteMerge,
-  completeAnswerTaskSteps,
-  completePlanResponseTaskSteps,
-  completeArtifactTaskSteps,
-  clearQueueWait,
-  announceLinearTurnSteps,
-  artifactPublicationReadySteps,
-  assertLinearSessionCleanupSteps,
-  closeoutHeadsStartedSteps,
-  enqueueJobOnceSteps,
-  enqueueJobSteps,
-  retriedCloseoutPolicySteps,
-  getConfirmedRemoteMergeSteps,
-  getLinearSessionContextSteps,
-  getLinearTaskDelegationSteps,
-  getWorkItemProjectIdSteps,
-  getWorkItemScopeSteps,
-  stopSessionParentDelegationSteps,
-  setRunningCloseoutStepDetailSteps,
-  latestHumanTurnSteps,
-  itemIdsWithKeySteps,
-  linearSessionInWorkspaceSteps,
-  selectTaskModeForTurnSteps,
-  itemParentTaskKeySteps,
-  listLinearTurnsForItemSteps,
-  restartLimitSteps,
-  getLinearTurnGenerationSteps,
-  getTaskModeGenerationSteps,
-  hasLiveJobSteps,
-  hasOpenAgentCloseoutSteps,
-  itemContinuedSteps,
-  latestRestartEventSteps,
-  listAgentCloseoutSteps,
-  type AgentCloseoutEvent,
-  type AgentCloseoutProgress,
-  listArtifactsSteps,
-  listRunnerSetupHoldsSteps,
-  openRunnerRepositoryQuestionsSteps,
-  previousIssueSessionIdsSteps,
-  pullRequestDraftSavedAtSteps,
-  queuedLinearCommentItemIdsSteps,
-  receivedLinearCommentsSteps,
-  recordItemBranchStateSteps,
-  recordLinearCommentSteps,
-  releaseRunnerSetupHoldSteps,
-  replaceLeasedJobPayloadSteps,
-  resolveTaskClassificationSteps,
-  restartHoldSteps,
-  saveRunResultSteps,
-  saveTaskModeSteps,
-  getTaskSteps,
-  readSettingSectionsSteps,
-  setItemBranchNameSteps,
-  taskNeedsNoRepositorySteps,
-  taskRequiresRepositorySteps,
-  commandInstance,
-  emitJobReady,
-  fixRoundsSteps,
-  restartsSinceHumanTurnSteps,
-  getOutboxSteps,
-  insertIntakeItemSteps,
-  webhookIntakeItemSteps,
-  type Db,
-  CLEANUP_BLOCKED_NOTICE,
-  blockConversationSteps,
-  getWorkItemRepositoryAnswer,
-  saveWorkItemRepositoryQuestionSteps,
-  getPullRequestDraft,
-  drainInstanceCommands,
-  runRunnerAvailability,
-  releaseTestPermit,
-  takeTestPermit,
-  saveVisualReviewMarksSteps,
-  type VisualReviewMark,
-  listRunsSteps,
-  connectionReadsSteps,
-  itemFiledIssuesSteps,
-  type StoredLinearSession,
-  type Job,
-  type JobLoop,
-  type JobContext,
-  type OutboxDeliveryContext,
-  type OutboxDispatcher,
-  type OutboxRow,
-  type PullFeedbackWait,
-  type ReviewCheckWait,
-  delegationWorkspaceIdSteps,
-  type WorkItemRecord,
-  type RunnerCapacityWaitState,
-  PULL_REVIEW_CHECK_MAX_WAIT_MS,
-  type CloseoutFaults,
-  releaseReviewerFaultHoldsSteps,
-  enqueueRunnerSetupCheckSteps,
-  type RunnerSetupHold,
-  holdForRunnerSetupSteps as storeRunnerSetupHoldSteps,
-  markRunnerSetupNotifiedSteps,
-  pluginAgentLabel,
-  runnerAgentName,
-  runnerCapacityWait,
-  type TaskMergeSettings,
-  resetAwakeTimeSteps,
-  assignUnownedItemSteps,
-  bumpItemVersionSteps,
-  releaseStrandedQueuedRunsSteps,
-  cancelItemPendingJobsSteps,
-  clearItemRecoverySteps,
-  itemOwnerUserIdSteps,
-  ownerAgentSignInSteps,
-  ownerHasSignedInAgentAccountSteps,
-  workAccountPolicySteps,
-  hasLiveIssueVm,
-  latestItemIssueVmSteps,
-  workspaceKeyWaitLine,
-  workspaceMemberSteps,
-  lockWorkRelationsSteps,
-  workStartSteps,
-  itemSpecificationRevisionSteps,
-  landedItemBlockersSteps,
-  landedTaskBlockersSteps,
-  listPresentDelegationItemsSteps,
-  afterCommit,
-  getWorkItemRepositorySteps,
-  itemOwnerScopeRowSteps,
-  acceptLinearStopSteps,
-  advanceLinearSessionGenerationSteps,
-  applyLinearCommandSteps,
-  completeMergedItemSteps,
-  failedCloseoutReviewsSteps,
-  getLinkAskSteps,
-  listLinkAsksSteps,
-  listCloseoutProgressSteps,
-  getPublishedHeadSteps,
-  carriedAcceptForSteps,
-  latestRunningAnswerSteps,
-  listCloseoutRecoveriesSteps,
-  listCloseoutRoundsSteps,
-  listInFlightItemsSteps,
-  listOpenPolicyBlocksSteps,
-  rebaseReturnedForSteps,
-  recordItemPullRequestSteps,
-  enqueueIssuePullUpdate,
-  recordRebaseReturnSteps,
-  recordReviewFindingsSteps,
-  rewritePendingLinearTurnSteps,
-  runnerHoldsRunWorkSteps,
-  runPlacementCommandSteps,
-  runnerLoadSteps,
-  savePullRequestTextSteps,
-  startCloseoutRoundSteps,
-  suggestedFindingsSteps,
-  type Q,
-  type Steps,
-  moveDelegationSessionSteps,
-  openTaskDependentsSteps,
-  workspaceUserIdForLinearUserSteps,
-  newerReverifyPayloadsSteps,
-  wakeReviewerWaitsSteps,
-  type PlacementRefusalCode,
-} from "../db";
+import { CommandBus, riskLine, type RiskClassification, policyCoauthors, commitIdentityEnv, policyPullRequestCredit, commitPolicyMessage, type GitCommitPolicy, JOB_KIND, OUTBOX_ACTIVITY, isLocalRepository, type RepositoryAccess, isTerminalWorkItemState, type WorkItemState, isReadOnlyTaskMode, isResponseTaskMode, type Clock, type StageLimits, type ResponseTaskMode, type RepositoryBinding, PawsShutdown, RunnerSlotsBusyError, assertQuestionOwner, AgentServiceError, isAgentServiceError, USAGE_LIMIT_RETRY_MS, usageLimitNotice, systemClock, parseLinearCommand, errorSummary, withPostgresReason, isHostDiskFull, isTransient, isTransientDatabaseError, isTransientGitError, recoveryBudgetIn, AgentHungError, RemoteRunTimedOut, OUT_OF_MEMORY_MOVE_BODY, OUT_OF_MEMORY_REASON, OUT_OF_MEMORY_RETRY_BODY, RUNNER_OVERLOADED_REASON, MAX_STARTUP_RETRIES, MAX_TRANSIENT_RETRIES, RunnerBlockedError, RunnerCapacityWait, RunnerModelUnavailable, StaleQuestionOwner, ReviewerModelConflict, RunnerSetupRequired, RunnerUnavailableError, RunnerRepositoryRefused, SavedWorkRewritten, type RunnerRepositoryRefusal, type RunnerSetupNeed, retryNote, transientRetryDelayMs, RunnerCommandRejectedError, closesIssue, publishedPullRequestBody, pullRequestTitleFor, type ActionDetails, type ProgressUpdate, type SessionPlanStep, type RepositoryHints, type CandidateRepository, type RepositorySuggestion, cachedRepositoryPermission, repositoryIdOf } from "../core";
+import { listWaitingProfileRunsSteps, syncSteps, applyLinearCommand, type ConfirmedRemoteMerge, completeAnswerTaskSteps, completePlanResponseTaskSteps, completeArtifactTaskSteps, clearQueueWait, artifactPublicationReadySteps, closeoutHeadsStartedSteps, enqueueJobOnceSteps, enqueueJobSteps, retriedCloseoutPolicySteps, getConfirmedRemoteMergeSteps, getWorkItemProjectIdSteps, getWorkItemScopeSteps, setRunningCloseoutStepDetailSteps, latestHumanTurnSteps, itemIdsWithKeySteps, itemParentTaskKeySteps, listLinearTurnsForItemSteps, restartLimitSteps, hasLiveJobSteps, hasOpenAgentCloseoutSteps, itemContinuedSteps, latestRestartEventSteps, listAgentCloseoutSteps, type AgentCloseoutEvent, type AgentCloseoutProgress, listRunnerSetupHoldsSteps, openRunnerRepositoryQuestionsSteps, pullRequestDraftSavedAtSteps, recordItemBranchStateSteps, releaseRunnerSetupHoldSteps, replaceLeasedJobPayloadSteps, restartHoldSteps, saveRunResultSteps, getTaskSteps, readSettingSectionsSteps, setItemBranchNameSteps, taskNeedsNoRepositorySteps, taskRequiresRepositorySteps, emitJobReady, fixRoundsSteps, restartsSinceHumanTurnSteps, type Db, blockConversationSteps, saveWorkItemRepositoryQuestionSteps, getPullRequestDraft, drainInstanceCommands, runRunnerAvailability, releaseTestPermit, takeTestPermit, saveVisualReviewMarksSteps, type VisualReviewMark, listRunsSteps, connectionReadsSteps, itemFiledIssuesSteps, type Job, type JobLoop, type JobContext, type OutboxDispatcher, type OutboxRow, type PullFeedbackWait, type ReviewCheckWait, delegationWorkspaceIdSteps, type WorkItemRecord, type RunnerCapacityWaitState, PULL_REVIEW_CHECK_MAX_WAIT_MS, type CloseoutFaults, releaseReviewerFaultHoldsSteps, enqueueRunnerSetupCheckSteps, type RunnerSetupHold, holdForRunnerSetupSteps as storeRunnerSetupHoldSteps, markRunnerSetupNotifiedSteps, pluginAgentLabel, runnerAgentName, runnerCapacityWait, type TaskMergeSettings, releaseStrandedQueuedRunsSteps, itemOwnerUserIdSteps, ownerAgentSignInSteps, ownerHasSignedInAgentAccountSteps, workAccountPolicySteps, hasLiveIssueVm, latestItemIssueVmSteps, workspaceKeyWaitLine, workspaceMemberSteps, lockWorkRelationsSteps, workStartSteps, landedItemBlockersSteps, afterCommit, getWorkItemRepositorySteps, itemOwnerScopeRowSteps, completeMergedItemSteps, failedCloseoutReviewsSteps, listLinkAsksSteps, listCloseoutProgressSteps, getPublishedHeadSteps, carriedAcceptForSteps, latestRunningAnswerSteps, listCloseoutRecoveriesSteps, listCloseoutRoundsSteps, listOpenPolicyBlocksSteps, rebaseReturnedForSteps, recordItemPullRequestSteps, enqueueIssuePullUpdate, recordRebaseReturnSteps, recordReviewFindingsSteps, runnerHoldsRunWorkSteps, runPlacementCommandSteps, runnerLoadSteps, savePullRequestTextSteps, startCloseoutRoundSteps, suggestedFindingsSteps, type Q, type Steps, newerReverifyPayloadsSteps, wakeReviewerWaitsSteps, type PlacementRefusalCode } from "../db";
 import {
   incrementCounter,
   recordDuration,
@@ -712,17 +288,7 @@ import {
 } from "../git";
 import type { CiRerunTarget, RepositoryHost } from "./repository-host";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
-import {
-  asksForFreshStart,
-  blockingIssuesSteps,
-  intakeDelegatedIssue,
-  openSubIssue,
-  type EarlierAttempt,
-  type EarlierBranch,
-  type IntakeResult,
-  startupFailedSteps,
-  startupPausedSteps,
-} from "../intake";
+import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../intake";
 import {
   createAdmission,
   dispatch,
@@ -732,60 +298,8 @@ import {
   type ItemWait,
   type SchedulerOptions,
 } from "../scheduler";
-import type {
-  AcceptedLinearEvent,
-  TrackerAdapter,
-  TrackerRequestOptions,
-  LinearActivitySnapshot,
-  LinearFileTransfer,
-  LinearMergeContext,
-  LinearProject,
-  LinearComment,
-} from "../linear";
-import {
-  FIRST_ACTIVITY_BODY,
-  sessionCreatedAt,
-  LinearIntakePendingError,
-  LinearIntakeRefusedError,
-  LinearRateLimitError,
-  currentLinearCaller,
-  linearCaller,
-  linearItem,
-  isMergeConflictRequest,
-  linearCommentOf,
-  linearSourceCommentId,
-  parseLinearSessionContext,
-  webhookIssue,
-  projectOverviewText,
-  renderLinearSessionContext,
-} from "../linear";
-import {
-  ASK_TEAM_REASON,
-  answerSteps,
-  type AnswerEffects,
-  type QuestionReply,
-  answerer,
-  canAnswer,
-  cancelItemQuestionsSteps,
-  cancelQuestionSteps,
-  findAskedQuestionSteps,
-  findOpenQuestionSteps,
-  handoffNote,
-  acceptedVisualReviewsSteps,
-  getQuestionSteps,
-  isPawsAnswerKind,
-  itemReviewDecisionsSteps,
-  pawsAnswerNote,
-  getVisualReviewSteps,
-  parseVisualReviewAnswer,
-  markVisualReviewStaleSteps,
-  questionReplyConsumedSteps,
-  visualReviewStaleHandoff,
-  VISUAL_REVIEW_ANSWERERS,
-  VISUAL_REVIEW_DESCRIBE,
-  type StoredQuestion,
-  type StoredVisualReview,
-} from "../questions";
+import { LinearRateLimitError, linearItem } from "../linear";
+import { ASK_TEAM_REASON, answerSteps, type AnswerEffects, type QuestionReply, canAnswer, cancelItemQuestionsSteps, cancelQuestionSteps, findAskedQuestionSteps, findOpenQuestionSteps, handoffNote, acceptedVisualReviewsSteps, getQuestionSteps, isPawsAnswerKind, itemReviewDecisionsSteps, getVisualReviewSteps, parseVisualReviewAnswer, markVisualReviewStaleSteps, visualReviewStaleHandoff, VISUAL_REVIEW_DESCRIBE, type StoredQuestion, type StoredVisualReview } from "../questions";
 import {
   askForVisualReviewSteps,
   cancelVisualReviewQuestionSteps,
@@ -799,15 +313,7 @@ import {
   visualReviewPullRequestNote,
   visualReviewHandoffSteps,
 } from "./visual-review";
-import {
-  closeLinkAsksOnHead,
-  decideLinkAsk,
-  guideLinkAsk,
-  keepGoingUnderLimit,
-  linkAskAvailable,
-  reverifyBypassedSteps,
-  type LinkAskEffects,
-} from "./link-ask";
+import { closeLinkAsksOnHead, decideLinkAsk, keepGoingUnderLimit, linkAskAvailable, reverifyBypassedSteps, type LinkAskEffects } from "./link-ask";
 import {
   dispatchSpendSplitSteps,
   holdAtSpendSteps,
@@ -885,7 +391,6 @@ import {
 } from "./incomplete-report";
 import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./conflict-checks";
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
-import { followUpCi, unavailableCi, type FollowUpCi } from "./follow-up-ci";
 import {
   capacityWaitIn,
   nextRunnerWait,
@@ -907,35 +412,7 @@ import {
 } from "./issue-vm-placement";
 import { mergePublication, mergePull } from "./merge-host";
 import { PULL_REVIEW_POLL_MS, handlePullReview, type PullReviewCapabilities } from "./pull-reviews";
-import {
-  rerunItemCi,
-  MERGE_REVIEW_REASON,
-  REBASE_CONFLICT_INSTRUCTION,
-  HostReadError,
-  MergeCallError,
-  advanceMerge,
-  ciFixHandoff,
-  ciFixRoundLine,
-  type FailedCiCheck,
-  ciWaitVerification,
-  parkMerge,
-  queueConflictSweep,
-  askMergeHelp,
-  RETRY_MERGE,
-  rebaseBudgetForSteps,
-  returnQueuedConflicts,
-  wakeMergesBehind,
-  postMergeConflictSteps,
-  type MergePublication,
-  type MergePull,
-  type MergeStep,
-  type MergeWait,
-  type OrderCapabilities,
-  type RebaseConflict,
-  type RunnerRebase,
-  type PullCi,
-  type PullMergeable,
-} from "../merge";
+import { rerunItemCi, REBASE_CONFLICT_INSTRUCTION, HostReadError, MergeCallError, advanceMerge, ciFixHandoff, ciFixRoundLine, type FailedCiCheck, ciWaitVerification, parkMerge, queueConflictSweep, askMergeHelp, RETRY_MERGE, rebaseBudgetForSteps, returnQueuedConflicts, wakeMergesBehind, postMergeConflictSteps, type MergePublication, type MergePull, type MergeStep, type MergeWait, type OrderCapabilities, type RunnerRebase, type PullCi, type PullMergeable } from "../merge";
 import { createAcpActivityReporter, KEEPALIVE_MS, LIVE_LINE_MS, publicToolText } from "./activity";
 import {
   NO_SESSION_MODEL,
@@ -985,24 +462,13 @@ import {
 import { durableConversation } from "./conversation";
 import { type LinearSessionProgress } from "./session-progress";
 import { renderWorkContext, ulid, withLeftForLater, type WorkContextInput } from "../core";
-import {
-  createEvidenceArtifactPublisher,
-  enqueueEvidenceCard,
-  evidenceThoughts,
-  evidenceSectionUrl,
-  createLinearArtifactPublisher,
-  publishedEvidence,
-  publishedEvidenceSteps,
-  pullRequestEvidenceIdsSteps,
-  type EvidenceSink,
-  type LinearArtifactObjects,
-} from "./artifacts";
-import { createLinearInputLoader, createReviewMarkLoader } from "./input-files";
+import { createEvidenceArtifactPublisher, evidenceThoughts, evidenceSectionUrl, publishedEvidence, publishedEvidenceSteps, type EvidenceSink } from "./artifacts";
+import { createReviewMarkLoader } from "./input-files";
 import { createTaskPlanner } from "./task-planner";
-import { classifyTask, createIntakeHelper, type IntakeHelper } from "./task-classifier";
-import { boundRunnerError, type PromptPart } from "./prompt-fit";
+import { createIntakeHelper, type IntakeHelper } from "./task-classifier";
+import { boundRunnerError } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
-import { pawsPlanPrompt, PLAN_PROMPT, planSessionResponse } from "./plan-proposal";
+import { pawsPlanPrompt, planSessionResponse } from "./plan-proposal";
 import { guardCodeHost, publicationGuard } from "./publication";
 import { ForeignPullError, publishChange, type ChangeMember } from "./publish-change";
 import { draftLabelsLine } from "./pull-request-labels";
@@ -1027,40 +493,12 @@ import {
   policyBlockedRepositories,
   retryPolicyBlocks,
 } from "./policy-block";
-import {
-  readRemoteCandidateRange,
-  readRemoteChangedLines,
-  readRemoteChangedPathsAtHead,
-  remoteCommitPatchIds,
-  sameRemoteCandidatePatch,
-  validateRemoteCandidateAttribution,
-} from "./candidate-reads";
+import { readRemoteCandidateRange, readRemoteChangedLines, remoteCommitPatchIds, sameRemoteCandidatePatch, validateRemoteCandidateAttribution } from "./candidate-reads";
 import { classifyPathsRisk, candidateRiskInputs } from "./candidate-risk";
-import {
-  askRiskApproval,
-  postRiskActivitySteps,
-  riskApprovalFor,
-  type FixRisk,
-  RISK_ANSWERERS,
-} from "./risk-approval";
+import { askRiskApproval, riskApprovalFor, type FixRisk } from "./risk-approval";
 import { sweepWorktrees } from "./worktree-sweep";
 import { sweepCheckpointRefs } from "./checkpoint-ref";
-import {
-  AGENT_HUNG_REASON,
-  AGENT_HUNG_RETRY,
-  AGENT_HUNG_STOP,
-  KEEP_WAITING,
-  MOVE_TO_ANOTHER_RUNNER,
-  REVIEWER_MODEL_REASON,
-  missingModelReason,
-  applyModelAnswersSteps,
-  reviewerModelAlternatives,
-  type ReviewerRunner,
-  waitForRunner,
-  runnerWaitReason,
-  checksFitElsewhereSteps,
-  type RunnerWaitQuestion,
-} from "./runner-wait";
+import { AGENT_HUNG_REASON, AGENT_HUNG_RETRY, AGENT_HUNG_STOP, KEEP_WAITING, MOVE_TO_ANOTHER_RUNNER, REVIEWER_MODEL_REASON, missingModelReason, applyModelAnswersSteps, reviewerModelAlternatives, type ReviewerRunner, waitForRunner, type RunnerWaitQuestion } from "./runner-wait";
 import { TEST_LANE_ACTIVITY, waitForTestLane } from "./test-lane";
 import { createRepositoryGit } from "./repository-git";
 import { readFixDiff, settleReviewEscapes } from "./review-escapes";
@@ -1076,7 +514,6 @@ import {
 } from "./open-findings";
 import type { RuntimeList } from "../runtimes";
 import { createRuntimeLists } from "./runtime-lists";
-import { startFreshBudgetSteps } from "./time-budget";
 import { toolchainPullContext } from "./toolchain-pull";
 import { HOST_DISK_FULL_THOUGHT, hostDiskFullThoughtKeySteps } from "./disk-full";
 import { questionEffects } from "./question-effects";
@@ -1098,7 +535,6 @@ import {
   RETRY_ANOTHER_AGENT,
   recoveryBudgetQuestion,
 } from "./recovery-budget";
-import { GitHubInstallationCheck, type GitHubIntegration } from "./github-integration";
 import {
   interpretRepositoryAnswer,
   chooseRepository,
@@ -1298,11 +734,6 @@ type MergeRun = {
   github?: RepositoryHost;
 };
 
-const LINEAR_ACCESS_CHANGED: IntakeDecision = {
-  outcome: "refused",
-  reason: "Access to this session changed while Paws waited to start it.",
-};
-
 type RunCheckout = { agent: string[]; checks: string[] };
 
 /* Why: A host that names a time to ask again isn't held here. The merge waits until then. */
@@ -1313,7 +744,6 @@ const hostGaveNoAnswer = (error: unknown) =>
 export class Orchestrator {
   readonly bus = new CommandBus();
   readonly store: Db;
-  private catchUpFn: () => Promise<void>;
   private readonly askedRuns = new Set<string>();
   private readonly collaboratorPermission = cachedRepositoryPermission();
   private readonly preparationFailures = new WeakSet<object>();
@@ -1367,7 +797,6 @@ export class Orchestrator {
   private readonly posts: (() => Promise<void>)[] = [];
   private posting: Promise<void> | null = null;
   private waitFaces = new Map<string, string>();
-  private readonly activityRequests = new Map<number, AbortSignal>();
   private readonly updates = createUpdateLimiter(() => this.now());
   private readonly replies = new Map<string, { turn: string; count: number }>();
 
@@ -3775,27 +3204,6 @@ export class Orchestrator {
     return "bind" in choice ? choice.bind : null;
   }
 
-  private async hasOpenPawsPull(item: WorkItemRecord): Promise<boolean> {
-    try {
-      const repository = await this.repositoryBeforeSelection(item);
-      const github = repository ? this.githubForRepository(repository) : null;
-      if (!repository || !github) return false;
-      return await github.openPullOnPrefix({
-        prefix: `paws/${item.key.toLowerCase()}-`,
-        signal: AbortSignal.any([this.closing.signal, AbortSignal.timeout(10_000)]),
-      });
-    } catch (error) {
-      journalCaught(
-        error,
-        "orchestrator.hasOpenPawsPull",
-        item.id,
-        undefined,
-        this.options.journal,
-      );
-      return false;
-    }
-  }
-
   private async runResponse(
     item: WorkItemRecord,
     task: { mode: ResponseTaskMode },
@@ -6180,7 +5588,6 @@ export class Orchestrator {
         await assertCurrent();
         const runner = await runRunnerAvailability(this.store, runId);
         if (runner) runnerName = runner.name;
-        const need = runner && runnerWaitReason(runner, this.now()) && (await testNeed?.());
         return runner;
       },
       now: () => this.now(),
@@ -8305,7 +7712,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
     });
     const sessionDone = (await readSessionDone(this.store)).sessionDone;
-    const includeProof = Boolean(this.options.evidence?.publicUrl);
     const summaryRun = runs.findLast((stored) => stored.checkpoint?.resultBody?.trim());
     const bodyRuns = [
       ...new Set([summaryRun?.id, item.currentRunId].filter((id): id is string => !!id)),
@@ -9039,10 +8445,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return suggestedFindingsSection(
       findings.map((finding) => ({ ...finding, id: findingId(finding) })),
     );
-  }
-
-  private timeLimits(): StageLimits | undefined {
-    return this.options.caps?.limits?.();
   }
 
   private readMergePolicy(): MergeSettings {
@@ -10996,15 +10398,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
-  private async hasOpenedPullRequest(itemId: string): Promise<boolean> {
-    return await this.store.run(function* (q) {
-      return (
-        (yield* linearOutboxKeyedSteps(q, `pull-request-ready:${itemId}:`)) ||
-        (yield* linearOutboxKeyedSteps(q, `pull-request-opened:${itemId}:`))
-      );
-    });
-  }
-
   private *announceMergedSteps(q: Q, item: WorkItemRecord): Steps<void> {
     const progress = yield* sessionProgressSteps(this.sessionActivityState(), q, item);
     if (progress) yield* progress.phase(q, "completed");
@@ -11377,28 +10770,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         commentWait: async () => this.feedbackWait(item),
       }
     );
-  }
-
-  private async followUpCi(item: WorkItemRecord): Promise<FollowUpCi | null> {
-    const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
-    if (pull === null) return null;
-    const ref = { number: pull.pullNumber, url: pull.pullUrl };
-    const repository = await this.repositoryForItem(item);
-    const github = repository ? this.githubForRepository(repository) : null;
-    const host = repository && this.codeHost(repository);
-    if (!repository || !host)
-      return unavailableCi(ref, null, "GitHub is not connected for this repository");
-    const change = {
-      repository: repositoryIdOf(repository),
-      number: pull.pullNumber,
-    };
-    return followUpCi({
-      pull: ref,
-      readChange: async () => readyValue(await host.changes.read(change)),
-      readCi: async (head) => (await readChangeCi(host, change, head, this.now())).ci,
-      now: () => this.now(),
-      secrets: github?.secrets ?? [],
-    });
   }
 
   private async fetchUpstreamMain(item: WorkItemRecord): Promise<string | null> {
@@ -12047,7 +11418,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       .then(async () => {
         const current = await waiting();
         if (current === null) return false;
-        const { open, item } = current;
+        const { open } = current;
         const dedupeKey = `paws-answer:${open.id}`;
         const now = this.now();
         const outcome = await this.answerInStore(
@@ -13751,7 +13122,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return false;
       }
       if (candidates.length === 1 && savedAnswer === null) {
-        const accessible = true;
         controller.signal.throwIfAborted();
         if (!(await current())) return false;
         await this.store.transaction((q) =>
@@ -14058,28 +13428,6 @@ const STALE_ADMISSION_KEEP_MS = 10 * 60_000;
 const AUTH_RETRIES = 3;
 const AUTH_RETRY_WINDOW_MS = 15 * 60_000;
 const OUTBOX_WAIT_MS = 30_000;
-const PROMPT_REFUSED_KEY = "prompt-refused:";
-
-const PAWS_MESSAGE_KEY = "paws-message:";
-
-function asksPawsFreshStart(payload: string): boolean {
-  try {
-    const value: unknown = JSON.parse(payload);
-    return (
-      typeof value === "object" &&
-      value !== null &&
-      (value as Record<string, unknown>)["startFresh"] === true &&
-      typeof (value as Record<string, unknown>)["pawsMessage"] === "string"
-    );
-  } catch {
-    return false;
-  }
-}
-const PROMPT_REFUSED =
-  "Paws couldn't deliver this message: the session was stopped. Send it again or resume the item.";
-const FIRST_ACTIVITY_HOLD_MS = 5_000;
-
-const RESPONSE_COMMENT_TURNS = 3;
 
 /* Why: The first line of a response turn for work with no source: the result is the final message, shown on the Paws session, and Paws lists the published files under it. */
 function pawsSessionPrompt(mode: ResponseTaskMode, repository: boolean): string {
@@ -14092,14 +13440,6 @@ function pawsSessionPrompt(mode: ResponseTaskMode, repository: boolean): string 
       return `Create the requested deliverable as files in this workspace and publish each one with publish_artifact. The work is finished only once at least one file is published. ${WORK_FILE_RULES} If a file is refused, publish it in a form Paws keeps, or say in your final message which file is missing and why. End with a short final message about the result; Paws lists the published files under it.`;
   }
 }
-
-const RESPONSE_COMMENT_PROMPT: Record<string, string> = {
-  answer:
-    "These comments arrived while you answered. Take them into account and give your complete answer again in your final message.",
-  plan: "These comments arrived while you planned. Take them into account and give your complete plan again in your final message.",
-  artifact:
-    "These comments arrived while you worked. Take them into account, publish any changed deliverables with publish_artifact, and give your complete final response with the published file links again.",
-};
 
 export function attachOrchestrator(options: OrchestratorOptions): Orchestrator {
   return new Orchestrator(options);
@@ -14115,8 +13455,6 @@ type LiveOperation = {
   done: Promise<void>;
   finish(): void;
 };
-
-const WITHHELD_RESPONSE = "Paws withheld this result because it used a retired Connections tool.";
 
 type PostArgs = Parameters<typeof postActivity> extends [ProgressPostState, ...infer A] ? A : never;
 
@@ -14171,7 +13509,6 @@ export function* workContextValuesSteps(
 }
 
 const PROJECT_OVERVIEW_FRESH_MS = 10 * 60_000;
-const LINEAR_OVERVIEW_UNAVAILABLE = "Project context from Linear is not available right now.";
 const SOURCE_OVERVIEW_UNAVAILABLE =
   "Project context from the issue's source is not available right now.";
 const REVIEWER_ALERT_INTERVAL_MS = 60 * 60_000;
@@ -14434,12 +13771,6 @@ function usageResetAt(error: unknown): number | null {
 function narrowKey(itemId: string): string {
   return `narrow:${itemId}:`;
 }
-
-type InputLoader = (input: {
-  workspace: string;
-  prompt: string;
-  signal: AbortSignal;
-}) => Promise<{ prompt: string; inputFiles: readonly AgentInputFile[] }>;
 
 function completedDependencies(
   blockers: readonly { identifier: string; checkpoint: string | null }[],

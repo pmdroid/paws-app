@@ -39,10 +39,9 @@ import {
 import { dashboardIssuePath } from "../dashboard-links";
 import { followUpSummary } from "./left-for-later";
 import { followUpActorSteps, saveAndStartSplitChildrenSteps } from "../follow-ups";
-import type { TrackerAdapter } from "../linear";
-import { pawsOnlySession, type StoredQuestion } from "../questions";
+import { type StoredQuestion } from "../questions";
 import { questionSession } from "./item-reads";
-import { workStarterSteps, type HostTools } from "./host-tools";
+import { type HostTools } from "./host-tools";
 import { askSteps, restartSteps } from "./operations";
 
 export const SPLIT_TOOL = "propose_split";
@@ -273,7 +272,7 @@ function* resolveNativeSplitActorSteps(
   return { workspaceId, userId };
 }
 
-export function* startSplitSteps(
+function* startSplitSteps(
   q: Q,
   split: IssueSplit,
   item: WorkItemRecord,

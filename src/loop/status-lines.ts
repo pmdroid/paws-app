@@ -1,14 +1,5 @@
-import {
-  getLinearSessionGenerationSteps,
-  getWorkItemSteps,
-  lastOutboxSequenceSteps,
-  linearSessionClosedSteps,
-  type Q,
-  type Steps,
-} from "../db";
-import { findOpenQuestionSteps } from "../questions";
+import { type Q, type Steps } from "../db";
 import { WAIT_KEEPALIVE_MS } from "../scheduler";
-import { hasPublishedPullRequestSteps } from "./activity-policy";
 
 export type StatusWait =
   | { phase: "recheck"; head: string; message: string }
@@ -36,9 +27,6 @@ export function* statusLineSteps(
   since: number,
   now: number,
 ): Steps<{ key: string; body: string } | "skip" | "end"> {
-  const item = yield* getWorkItemSteps(q, itemId);
-  const state = wait.phase === "merge" ? "merge_queue" : "verifying";
-  const sessionId = null;
   return "end";
 }
 

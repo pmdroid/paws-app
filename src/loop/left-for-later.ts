@@ -1,6 +1,6 @@
 import type { SubIssueDraft } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
-import { enqueueOutboxOnceSteps, recordSessionActivitySteps } from "../db";
+import { recordSessionActivitySteps } from "../db";
 import type { Q, Steps, WorkItemRecord } from "../db";
 import { saveFollowUpsSteps, type SaveFollowUpsResult } from "../follow-ups";
 import { journal } from "../journal";

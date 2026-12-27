@@ -70,11 +70,6 @@ export function latestEvidence(rows: readonly StoredEvidence[]): StoredEvidence[
   return [...latest.values()];
 }
 
-export function* setEvidenceAssetUrlSteps(q: Q, id: string, assetUrl: string) {
-  const { evidence: table } = q.t;
-  yield* q.exec(q.orm.update(table).set({ assetUrl }).where(eq(table.id, id)));
-}
-
 export type EvidenceObject = typeof evidenceObject.$inferSelect;
 
 export function* saveEvidenceObjectSteps(q: Q, row: EvidenceObject) {

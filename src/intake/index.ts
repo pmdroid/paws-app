@@ -1,14 +1,7 @@
 export { checkBlockerHolds } from "./item-order";
 export { orderByBlocks } from "./order";
-export { openSubIssue } from "./scope";
-export type { OrderNode, OrderResult } from "./order";
-export {
-  hasPendingDelegationChanges,
-  itemDependenciesCurrentSteps,
-  recordItemDependenciesSteps,
-  readyItemsSteps,
-  syncItemDependencies,
-} from "./dependencies";
+export type { OrderResult } from "./order";
+export { hasPendingDelegationChanges, itemDependenciesCurrentSteps, recordItemDependenciesSteps, readyItemsSteps } from "./dependencies";
 export type {
   DependencyReadiness,
   DependencyReads,

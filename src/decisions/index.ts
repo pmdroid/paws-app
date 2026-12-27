@@ -1,30 +1,4 @@
-import {
-  linearConversationUrl,
-  acceptDecisionSuggestionSteps,
-  answeredDecisionQuestionSteps,
-  auditWorkspaceAccessSteps,
-  correctDecisionMemorySteps,
-  decisionRowSteps,
-  decisionScopeSteps,
-  getLinearSessionAccessSteps,
-  insertDecisionMemorySteps,
-  itemPathHintsSteps,
-  listDecisionRowsSteps,
-  openDecisionSuggestionSteps,
-  recordDecisionSuggestionSteps,
-  retireDecisionMemorySteps,
-  searchDecisionRowsSteps,
-  unsavedDecisionAnswersSteps,
-  workspaceLinearMemberSteps,
-  workspaceMemberSteps,
-  workspaceMemberUsable,
-  workspaceSessionIdsSteps,
-  type Db,
-  type DecisionRow as Row,
-  type DecisionScope as Scope,
-  type Q,
-  type Steps,
-} from "../db";
+import { linearConversationUrl, answeredDecisionQuestionSteps, auditWorkspaceAccessSteps, correctDecisionMemorySteps, decisionRowSteps, decisionScopeSteps, getLinearSessionAccessSteps, insertDecisionMemorySteps, itemPathHintsSteps, listDecisionRowsSteps, recordDecisionSuggestionSteps, retireDecisionMemorySteps, searchDecisionRowsSteps, unsavedDecisionAnswersSteps, workspaceMemberSteps, workspaceMemberUsable, workspaceSessionIdsSteps, type Db, type DecisionRow as Row, type DecisionScope as Scope, type Q } from "../db";
 import { randomUUID } from "node:crypto";
 import { hintedPaths } from "../scheduler";
 
@@ -253,44 +227,4 @@ export function* suggestDecisionsSteps(q: Q, questionId: string, text: string) {
     suggestions.push({ ...decision, value: `/paws decision ${suggestionId}` });
   }
   return suggestions;
-}
-const SUGGESTION_GONE =
-  "This suggestion changed or is no longer accessible. Answer the question in your own words.";
-export function* confirmDecisionSteps(
-  q: Q,
-  questionId: string,
-  command: string,
-  linearUserId: string,
-  now: number,
-): Steps<string | null> {
-  const match = /^\/paws decision ([a-f0-9-]{36})$/.exec(command);
-  if (!match) return null;
-  const target = yield* decisionScopeSteps(q, questionId);
-  if (!target) throw new Error("This question is no longer accessible.");
-  const member = yield* workspaceLinearMemberSteps(q, target.workspaceId, linearUserId);
-  const actor = {
-    workspaceId: target.workspaceId,
-    userId: member?.userId ?? "",
-    clientId: target.clientId,
-  };
-  const saved = yield* openDecisionSuggestionSteps(q, match[1]!, questionId);
-  const decision = saved
-    ? yield* decisionRowSteps(q, saved.decisionId, { activeOnly: true })
-    : null;
-  const source = decision ? yield* decisionScopeSteps(q, decision.questionId) : null;
-  if (
-    !workspaceMemberUsable(member) ||
-    !saved ||
-    !decision ||
-    saved.revision !== decision.revision ||
-    !(yield* accessibleSteps(q, actor, target)) ||
-    !source ||
-    !(yield* accessibleSteps(q, actor, source)) ||
-    source.repository !== target.repository ||
-    source.teamId !== target.teamId
-  )
-    throw new Error(SUGGESTION_GONE);
-  if (!(yield* acceptDecisionSuggestionSteps(q, match[1]!, linearUserId, now)))
-    throw new Error(SUGGESTION_GONE);
-  return saved.statement;
 }

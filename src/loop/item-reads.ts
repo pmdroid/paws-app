@@ -1,20 +1,7 @@
 import { itemOwnerScopeSteps } from "../runner-placement";
-import {
-  activateLinearItemSteps,
-  getLinearSessionGenerationSteps,
-  getTaskModeSteps,
-  getWorkItemSteps,
-  listItemIdsSteps,
-  listWorkItemsSteps,
-  ownerAgentSignInSteps,
-  ownerHasSignedInAgentAccountSteps,
-  type Q,
-  type Steps,
-  type WorkItemRecord,
-  workAccountPolicySteps,
-} from "../db";
+import { getLinearSessionGenerationSteps, getTaskModeSteps, ownerAgentSignInSteps, ownerHasSignedInAgentAccountSteps, type Q, type Steps, type WorkItemRecord, workAccountPolicySteps } from "../db";
 import type { AgentProfiles } from "../config";
-import { IN_FLIGHT_ITEM_STATES, isResponseTaskMode, type RunnerSetupNeed } from "../core";
+import { isResponseTaskMode, type RunnerSetupNeed } from "../core";
 import { hasPublishedPullRequestSteps as hasPublishedPullRequestPolicySteps } from "./activity-policy";
 
 export type ProfileRole = "implementer" | "reviewer";
@@ -73,28 +60,4 @@ export function* hasPublishedPullRequestSteps(q: Q, sessionId: string): Steps<bo
     sessionId,
     yield* getLinearSessionGenerationSteps(q, sessionId),
   );
-}
-
-export function* assignSessionSteps(q: Q, delegationId: string, sessionId: string): Steps<void> {
-  const items = yield* delegationItemsSteps(q, delegationId);
-  const item =
-    items.find((entry) => (IN_FLIGHT_ITEM_STATES as readonly string[]).includes(entry.state)) ??
-    items.find((entry) => entry.state === "queued");
-  if (item) yield* activateLinearItemSteps(q, sessionId, item.id);
-}
-
-export function* itemsForSessionSteps(q: Q, sessionId: string): Steps<WorkItemRecord[]> {
-  return (yield* allItemsSteps(q)).filter((item) => null === sessionId);
-}
-
-export function* allItemsSteps(q: Q, includeArchived = false): Steps<WorkItemRecord[]> {
-  const items = yield* listWorkItemsSteps(q);
-  if (includeArchived) return items;
-  const present = new Set(yield* listItemIdsSteps(q, false));
-  return items.filter((item) => present.has(item.id));
-}
-
-export function* delegationItemsSteps(q: Q, delegationId: string): Steps<WorkItemRecord[]> {
-  const items = (yield* allItemsSteps(q)).filter((item) => item.delegationId === delegationId);
-  return items.sort((left, right) => left.position - right.position);
 }

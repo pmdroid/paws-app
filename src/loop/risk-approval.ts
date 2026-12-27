@@ -30,19 +30,13 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import type { RiskApproval } from "../merge";
-import { LINK_ASK_REPLY, shortCommit } from "../questions";
+import { shortCommit } from "../questions";
 import { isWorkspaceAdmin } from "../workspace";
 import { askWithLinkSteps, closeLinkAsksOnHead, linkAskAvailable } from "./link-ask";
-import { questionSession } from "./item-reads";
 
 /* Invariant: Why Workspace › Merging shows the risk gate as off on a Paws without an https dashboard link. */
 export const RISK_GATE_NEEDS_PUBLIC_URL =
   "The risk gate is off: a high-risk pull request is approved on the issue page in Paws, so it needs a dashboard link a person can open. Set PAWS_PUBLIC_URL to an https address. Until then high-risk pull requests merge like any other.";
-
-export const RISK_REPLY_NOTE = LINK_ASK_REPLY;
-
-export const RISK_ANSWERERS =
-  "Only the person who delegated this issue or the Linear project's lead can answer this risk approval. The task keeps waiting.";
 
 export function riskGateOn(publicUrl: string | null | undefined): boolean {
   return linkAskAvailable(publicUrl);
@@ -323,14 +317,6 @@ export function riskDecidedNote(
       ? `${by} approved the high-risk changes in ${commit} in Paws. The pull request joins the merge queue.`
       : `${by} requested changes to ${commit} in Paws. The agent picks them up.`;
   return note ? `${what}\n\n${note}` : what;
-}
-
-export function riskReplyHandoff(linkAsk: LinkAsk, reply: string): string {
-  return [
-    "Handoff from the previous session.",
-    `A person replied in Linear while Paws waited for the risk approval of ${shortCommit(linkAsk.headCommit)}. Treat the reply as requested changes; it approves nothing:`,
-    reply.trim(),
-  ].join("\n");
 }
 
 type RiskActivity = {

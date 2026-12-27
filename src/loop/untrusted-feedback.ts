@@ -1,26 +1,7 @@
-import {
-  ATTRIBUTION_SETTINGS_PATH,
-  enqueueOutboxOnceSteps,
-  claimUntrustedFeedbackNoticeSteps,
-  getWorkItemSteps,
-  recordUntrustedFeedbackSteps,
-  untrustedFeedbackOutboxKey,
-  untrustedFeedbackPostedSinceSteps,
-  type Db,
-  type Q,
-  type Steps,
-  type UntrustedFeedback,
-  type UntrustedFeedbackKind,
-} from "../db";
-import {
-  NOTICE_FOOTER,
-  NOTICE_MARKER,
-  noticeCommentId,
-  type TrackerAdapter,
-  type TrackerRequestOptions,
-} from "../linear";
+import { ATTRIBUTION_SETTINGS_PATH, enqueueOutboxOnceSteps, getWorkItemSteps, recordUntrustedFeedbackSteps, untrustedFeedbackOutboxKey, untrustedFeedbackPostedSinceSteps, type Q, type Steps, type UntrustedFeedback, type UntrustedFeedbackKind } from "../db";
+import { NOTICE_FOOTER, NOTICE_MARKER, noticeCommentId } from "../linear";
 
-export const UNTRUSTED_FEEDBACK_COMMENT_OP = "linear.untrusted_feedback_comment";
+const UNTRUSTED_FEEDBACK_COMMENT_OP = "linear.untrusted_feedback_comment";
 const COMMENT_WINDOW_MS = 60 * 60_000;
 const QUOTE_LIMIT = 1_000;
 
@@ -82,32 +63,6 @@ export function* recordDroppedFeedbackSteps(
     },
     now: drop.now,
   });
-}
-
-export async function deliverUntrustedFeedbackComment(
-  payload: Record<string, unknown>,
-  tracker: TrackerAdapter,
-  options: TrackerRequestOptions,
-  store: Db | undefined,
-  publicUrl: string | undefined,
-  now: number,
-): Promise<void> {
-  const { id, issueId, feedbackId, reason } = payload;
-  if (
-    typeof id !== "string" ||
-    typeof issueId !== "string" ||
-    typeof feedbackId !== "string" ||
-    (reason !== "unlinked" && reason !== "push" && reason !== "bot") ||
-    !store ||
-    !tracker.createIssueComment
-  )
-    throw new Error("Linear issue comment is unavailable.");
-  const row = await store.transaction((q) =>
-    claimUntrustedFeedbackNoticeSteps(q, feedbackId, now, COMMENT_WINDOW_MS),
-  );
-  if (row === null) return;
-  const body = untrustedFeedbackCommentBody(row, reason, publicUrl);
-  await tracker.createIssueComment({ id, issueId, body }, options);
 }
 
 const WROTE: Record<UntrustedFeedbackKind, string> = {

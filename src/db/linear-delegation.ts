@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import type { WorkItemRecord } from "./items";
 import { enqueueOutboxOnceSteps } from "./outbox";
@@ -9,7 +9,7 @@ export type LinearTaskDelegation = {
   teamId: string;
 };
 
-export function* getLinearTaskDelegationSteps(
+function* getLinearTaskDelegationSteps(
   q: Q,
   itemId: string,
   issueId: string,
@@ -67,7 +67,7 @@ type LinearTaskDelegationInput = {
   humanActorId?: string | null;
 };
 
-export function* requireLinearTaskDelegationSteps(
+function* requireLinearTaskDelegationSteps(
   q: Q,
   input: LinearTaskDelegationInput,
 ): Steps<void> {
@@ -114,88 +114,4 @@ export async function requireLinearTaskDelegation(
   input: LinearTaskDelegationInput,
 ): Promise<void> {
   await store.run((q) => requireLinearTaskDelegationSteps(q, input));
-}
-
-type DelegatedTeams = {
-  organizationId: string;
-  oauthClientId: string;
-  appUserId: string;
-  teamIds: readonly string[];
-};
-
-export function* linearSessionsForDelegatedTeamsSteps(
-  q: Q,
-  input: DelegatedTeams,
-): Steps<string[]> {
-  const { linearSession, linearTaskDelegation, linearTeamAccess, workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .selectDistinct({ sessionId: linearSession.sessionId })
-      .from(linearTaskDelegation)
-      .innerJoin(workItem, eq(workItem.id, linearTaskDelegation.itemId))
-      .innerJoin(linearSession, eq(linearSession.sessionId, workItem.sessionKey))
-      .innerJoin(
-        linearTeamAccess,
-        and(
-          eq(linearTeamAccess.organizationId, linearSession.organizationId),
-          eq(linearTeamAccess.oauthClientId, linearSession.oauthClientId),
-          eq(linearTeamAccess.appUserId, linearSession.appUserId),
-          eq(linearTeamAccess.teamId, linearTaskDelegation.teamId),
-          eq(linearTeamAccess.allowed, 0),
-        ),
-      )
-      .where(
-        and(
-          eq(linearSession.organizationId, input.organizationId),
-          eq(linearSession.oauthClientId, input.oauthClientId),
-          eq(linearSession.appUserId, input.appUserId),
-          inArray(linearTaskDelegation.teamId, [...input.teamIds]),
-        ),
-      )
-      .orderBy(linearSession.sessionId),
-  );
-  return rows.map((row) => row.sessionId);
-}
-
-type UndelegatedIssue = {
-  organizationId: string | null;
-  appUserId: string;
-  issueId: string;
-  createdAtMs: number;
-};
-
-function delegationIssueId(q: Q, item: string) {
-  const briefIssue = `${item}.brief #>> '{epic,issueId}'`;
-  return sql.raw(
-    `CASE WHEN ${briefIssue} IS NOT NULL AND ${briefIssue} <> ${item}.linear_issue_id THEN ${briefIssue} ELSE ${item}.linear_issue_id END`,
-  );
-}
-
-export function* linearSessionsForUndelegatedIssueSteps(
-  q: Q,
-  input: UndelegatedIssue,
-): Steps<string[]> {
-  const { linearSession } = q.t;
-  const { issueId, createdAtMs } = input;
-  const rows = yield* q.all(
-    q.orm
-      .select({ sessionId: linearSession.sessionId })
-      .from(linearSession)
-      .where(
-        and(
-          input.organizationId === null
-            ? undefined
-            : eq(linearSession.organizationId, input.organizationId),
-          eq(linearSession.appUserId, input.appUserId),
-          isNull(linearSession.stoppedAt),
-          lte(linearSession.createdAt, createdAtMs),
-          sql`(EXISTS (SELECT 1 FROM work_item i WHERE i.session_key = linear_session.session_id
-              AND i.state NOT IN ('completed', 'merged', 'cancelled') AND i.created_at <= ${createdAtMs}
-              AND (linear_session.issue_id = ${issueId} OR i.linear_issue_id = ${issueId} OR ${delegationIssueId(q, "i")} = ${issueId}))
-            OR (linear_session.issue_id = ${issueId} AND NOT EXISTS (SELECT 1 FROM work_item i WHERE i.session_key = linear_session.session_id)))`,
-        ),
-      )
-      .orderBy(linearSession.sessionId),
-  );
-  return rows.map((row) => row.sessionId);
 }

@@ -100,28 +100,3 @@ function* lockAuthorSteps(q: Q, feedback: UntrustedFeedback) {
     ? eq(t.authorLogin, feedback.authorLogin ?? "")
     : eq(t.authorGithubId, feedback.authorGithubId);
 }
-
-export function* claimUntrustedFeedbackNoticeSteps(
-  q: Q,
-  id: string,
-  now: number,
-  windowMs: number,
-): Steps<UntrustedFeedback | null> {
-  const t = q.t.untrustedPullFeedback;
-  const row = yield* getUntrustedFeedbackSteps(q, id);
-  if (row === null) return null;
-  const author = yield* lockAuthorSteps(q, row);
-  const claimed = yield* q.one(q.orm.select({ at: t.noticeClaimedAt }).from(t).where(eq(t.id, id)));
-  if (claimed?.at != null && claimed.at > now - windowMs) return row;
-  const recent = yield* q.all(
-    q.orm
-      .select({ id: t.id })
-      .from(t)
-      .where(
-        and(eq(t.itemId, row.itemId), author, ne(t.id, id), gt(t.noticeClaimedAt, now - windowMs)),
-      ),
-  );
-  if (recent.length > 0) return null;
-  yield* q.exec(q.orm.update(t).set({ noticeClaimedAt: now }).where(eq(t.id, id)));
-  return row;
-}

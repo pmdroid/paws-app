@@ -27,7 +27,7 @@ export type LinearSessionAccess = "allowed" | "revoked" | "team_removed" | "unkn
 
 type LinearNotification = LinearInstallationScope & { notificationId: string; createdAtMs: number };
 
-export function* hasLinearNotificationSteps(q: Q, input: LinearNotification): Steps<boolean> {
+function* hasLinearNotificationSteps(q: Q, input: LinearNotification): Steps<boolean> {
   const { linearAccessEvent } = q.t;
   const row = yield* q.one(
     q.orm
@@ -45,10 +45,6 @@ export async function hasLinearNotification(
   return store.run((q) => hasLinearNotificationSteps(q, input));
 }
 
-export function* recordLinearNotificationSteps(q: Q, input: LinearNotification): Steps<boolean> {
-  return yield* recordEventSteps(q, notificationKey(input), input.createdAtMs);
-}
-
 function notificationKey(input: LinearNotification): string {
   validate(input.organizationId, input.oauthClientId, input.appUserId, input.notificationId);
   validateTime(input.createdAtMs);
@@ -63,7 +59,7 @@ function notificationKey(input: LinearNotification): string {
 
 const ACCESS_REVOKED = "Linear installation access was revoked.";
 
-export function* dropLinearSessionDeliveriesSteps(
+function* dropLinearSessionDeliveriesSteps(
   q: Q,
   sessionId: string,
   restoring = false,
@@ -122,7 +118,7 @@ type LinearInstallationObservation = LinearInstallationScope & {
   observedAtMs: number;
 };
 
-export function* recordLinearInstallationSteps(
+function* recordLinearInstallationSteps(
   q: Q,
   input: LinearInstallationObservation,
 ): Steps<void> {
@@ -177,7 +173,7 @@ type LinearRevocationEvent = {
   createdAtMs: number;
 };
 
-export function* revokeLinearInstallationSteps(
+function* revokeLinearInstallationSteps(
   q: Q,
   input: LinearRevocationEvent,
 ): Steps<string[]> {
@@ -232,7 +228,7 @@ type LinearTeamAccessChange = LinearInstallationScope & {
   removedTeamIds: readonly string[];
 };
 
-export function* changeLinearTeamAccessSteps(q: Q, input: LinearTeamAccessChange): Steps<string[]> {
+function* changeLinearTeamAccessSteps(q: Q, input: LinearTeamAccessChange): Steps<string[]> {
   validate(input.eventKey, input.organizationId, input.oauthClientId, input.appUserId);
   validateTime(input.createdAtMs);
   validate(...input.addedTeamIds, ...input.removedTeamIds);
@@ -321,29 +317,9 @@ export async function changeLinearTeamAccess(
   return store.transaction((q) => changeLinearTeamAccessSteps(q, input));
 }
 
-type LinearInstallationSessionsScope = Pick<
-  LinearInstallationScope,
-  "organizationId" | "oauthClientId"
-> & { appUserId?: string };
-
-export function* listLinearInstallationSessionsSteps(
-  q: Q,
-  scope: LinearInstallationSessionsScope,
-): Steps<string[]> {
-  const { linearSession } = q.t;
-  return yield* sessionsSteps(
-    q,
-    and(
-      eq(linearSession.organizationId, scope.organizationId),
-      eq(linearSession.oauthClientId, scope.oauthClientId),
-      scope.appUserId === undefined ? undefined : eq(linearSession.appUserId, scope.appUserId),
-    ),
-  );
-}
-
 type LinearInstallationPermissions = { canAccessAllPublicTeams: boolean; observedAtMs: number };
 
-export function* getLinearInstallationPermissionsSteps(
+function* getLinearInstallationPermissionsSteps(
   q: Q,
   scope: LinearInstallationScope,
 ): Steps<LinearInstallationPermissions | null> {
@@ -481,29 +457,6 @@ export async function getLinearSessionAccess(
   sessionId: string,
 ): Promise<LinearSessionAccess> {
   return store.run((q) => getLinearSessionAccessSteps(q, sessionId));
-}
-
-type LinearTeamAccess = "allowed" | "removed" | "unknown";
-
-export function* getLinearTeamAccessSteps(
-  q: Q,
-  input: LinearInstallationScope & { teamId: string },
-): Steps<LinearTeamAccess> {
-  const { linearTeamAccess } = q.t;
-  const team = yield* q.one(
-    q.orm
-      .select({ allowed: linearTeamAccess.allowed })
-      .from(linearTeamAccess)
-      .where(
-        and(
-          eq(linearTeamAccess.organizationId, input.organizationId),
-          eq(linearTeamAccess.oauthClientId, input.oauthClientId),
-          eq(linearTeamAccess.appUserId, input.appUserId),
-          eq(linearTeamAccess.teamId, input.teamId),
-        ),
-      ),
-  );
-  return team === undefined ? "unknown" : team.allowed === 0 ? "removed" : "allowed";
 }
 
 type LinearAppIdentity = { oauthClientId: string | null; organizationId: string | null };

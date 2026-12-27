@@ -48,7 +48,6 @@ import { itemForBranchSteps, recordReviewDeliverySteps } from "./pull-reviews";
 import { worktreeBranch } from "./sources";
 import { outsidePushDelivery, outsidePushFollowUp, outsidePushSteps } from "./outside-push";
 import { resumeToolchainWaitsSteps, toolchainMerge } from "./toolchain-merged";
-import { questionSession } from "./item-reads";
 import { completeWithoutPullSteps } from "./nothing-to-publish";
 
 export const MERGE_OWNER_POLL_MS = 5_000;

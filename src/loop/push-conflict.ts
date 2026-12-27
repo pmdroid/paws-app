@@ -1,7 +1,6 @@
 import { emitJobReady, getWorkItemSteps, recordRebaseReturnSteps, type Db } from "../db";
 import { rebaseBudgetForSteps } from "../merge";
 import { askSteps, restartSteps } from "./operations";
-import { questionSession } from "./item-reads";
 
 export function pushConflictHandoff(branch: string, files: readonly string[]): string {
   const listed = files.length ? `:\n\n${files.map((file) => `- \`${file}\``).join("\n")}` : ".";

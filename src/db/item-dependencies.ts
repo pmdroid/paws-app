@@ -85,17 +85,6 @@ export function* itemSpecificationPresentSteps(q: Q, itemId: string) {
   return row?.present ?? null;
 }
 
-export function* itemSpecificationRevisionSteps(q: Q, itemId: string) {
-  const { workItemSpecification } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ revision: workItemSpecification.revision })
-      .from(workItemSpecification)
-      .where(eq(workItemSpecification.itemId, itemId)),
-  );
-  return row?.revision ?? null;
-}
-
 export function* readDependencyScopeSteps(
   q: Q,
   itemId: string,
@@ -243,17 +232,6 @@ export function* listDependencySnapshotsSteps(q: Q, itemIds: readonly string[]) 
       } satisfies DependencySnapshot,
     ]),
   );
-}
-
-export function* dependencySnapshotGenerationSteps(q: Q, itemId: string) {
-  const { itemDependencySnapshot } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ generation: itemDependencySnapshot.generation })
-      .from(itemDependencySnapshot)
-      .where(eq(itemDependencySnapshot.itemId, itemId)),
-  );
-  return row?.generation;
 }
 
 export function* delegationHasItemWithoutSnapshotSteps(q: Q, delegationId: string) {
@@ -424,68 +402,6 @@ export function* listManagedBlockerItemsSteps(
       ? { repository: owner !== null && repo !== null ? repositoryIdOf({ owner, repo }) : null }
       : {}),
   }));
-}
-
-export function* missingSnapshotTargetsSteps(q: Q) {
-  const { workItem, linearSession, workspace: w, workItemSpecification: spec } = q.t;
-  const { itemDependencySnapshot: snapshot } = q.t;
-  const done = ["completed", "merged", "cancelled"];
-  const picked = alias(workItem, "picked");
-  const s = alias(linearSession, "s");
-  const i = alias(workItem, "i");
-  const openSession = alias(linearSession, "open_session");
-  const gap = alias(workItem, "gap");
-  const absent = (item: { id: typeof i.id | typeof gap.id }) =>
-    exists(
-      q.orm
-        .select({ one: sql`1` })
-        .from(spec)
-        .where(and(eq(spec.itemId, item.id), eq(spec.present, 0))),
-    );
-  const first = q.orm
-    .select({ id: i.id })
-    .from(i)
-    .innerJoin(
-      openSession,
-      and(eq(openSession.sessionId, i.sessionKey), isNull(openSession.stoppedAt)),
-    )
-    .where(and(eq(i.delegationId, picked.delegationId), notInArray(i.state, done), not(absent(i))))
-    .orderBy(asc(i.position), asc(i.id))
-    .limit(1);
-  const unsnapshotted = q.orm
-    .select({ one: sql`1` })
-    .from(gap)
-    .where(
-      and(
-        eq(gap.delegationId, picked.delegationId),
-        notInArray(gap.state, done),
-        not(absent(gap)),
-        not(
-          exists(
-            q.orm
-              .select({ one: sql`1` })
-              .from(snapshot)
-              .where(eq(snapshot.itemId, gap.id)),
-          ),
-        ),
-      ),
-    );
-  return yield* q.all(
-    q.orm
-      .select({ itemId: picked.id, workspaceId: w.id })
-      .from(picked)
-      .innerJoin(s, eq(s.sessionId, picked.sessionKey))
-      .innerJoin(w, eq(w.linearOrganizationId, s.organizationId))
-      .where(
-        and(
-          sql`${picked.id} = (${first})`,
-          sql`COALESCE(${picked.taskKey}, '') NOT LIKE 'webhook-intake:%'`,
-          sql.raw(delegationHasOpenWork("picked.delegation_id")),
-          isNull(s.stoppedAt),
-          exists(unsnapshotted),
-        ),
-      ),
-  );
 }
 
 export type ItemDependencyTarget = {

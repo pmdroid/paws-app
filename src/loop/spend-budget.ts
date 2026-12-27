@@ -18,7 +18,6 @@ import {
 } from "../db";
 import { effectiveItemLimits } from "../config";
 import { askWithLinkSteps } from "./link-ask";
-import { questionSession } from "./item-reads";
 import { awaitQuestionSteps } from "./operations";
 
 const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry|spendSplit)$/;
