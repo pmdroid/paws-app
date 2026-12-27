@@ -85,7 +85,11 @@ const GIB = 1024 ** 3;
 
 export function filesystemAlmostFull(filesystem: RunnerFilesystem): string | null {
   const { mount, totalBytes, freeBytes, totalInodes, freeInodes } = filesystem;
-  if (freeBytes < 2 * GIB || freeBytes < totalBytes * 0.05) {
+  if (
+    freeBytes === 0 ||
+    (mount !== "/dev/shm" && freeBytes < 2 * GIB) ||
+    freeBytes < totalBytes * 0.05
+  ) {
     const free =
       freeBytes >= GIB
         ? `${(freeBytes / GIB).toFixed(1)} GB`
