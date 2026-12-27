@@ -28,6 +28,7 @@ test("with the experimental switch off, only the GitHub Issues choice and the VM
     expect((await request("POST", change, true)).status).toBe(403);
     expect((await request("POST", change)).status).toBe(200);
     expect(await (await request("GET")).json()).toEqual({
+      pluginSystem: false,
       admin: true,
       repositories: ["acme/web"],
       entries: [],
