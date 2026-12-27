@@ -229,6 +229,34 @@ test("a VM form refuses a value outside the plugin's choices, also when the plug
   });
 });
 
+test("saved values an updated VM provider no longer takes are named on its page", async () => {
+  const definition = (region: object, required: string[]) =>
+    definePlugin({
+      kind: "vm-provider",
+      name: "harbor",
+      apiVersion: 1,
+      implementationVersion: "1",
+      needs: [],
+      settings: {
+        schemaVersion: 1,
+        scope: "workspace",
+        schema: { type: "object", properties: { region: { type: "string", ...region } }, required },
+      },
+      vm: { label: "Harbor" },
+    });
+  const vms = [{ definition: definition({}, []) }];
+  const { entry, save } = await forms(vms);
+  expect((await save("harbor", { values: { region: "eu west" } })).status).toBe(200);
+  expect((await entry("harbor")).problem).toBeUndefined();
+  vms[0] = { definition: definition({ pattern: "^[a-z]+$" }, ["region"]) };
+  expect(await entry("harbor")).toMatchObject({
+    workspace: { region: "eu west" },
+    problem: expect.stringContaining("no longer fit this version of the plugin"),
+  });
+  expect((await save("harbor", { values: { region: "eu" } })).status).toBe(200);
+  expect((await entry("harbor")).problem).toBeUndefined();
+});
+
 test("a plugin that keeps its own settings gets its key and settings together and refuses a stale form", async () => {
   let stored: Record<string, string | boolean | null> = {
     location: "fsn1",

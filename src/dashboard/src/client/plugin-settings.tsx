@@ -344,7 +344,7 @@ function PluginPage({
       {!data && busy && <p role="status">Loading the plugin’s settings…</p>}
       {data && !plugin && (
         <p className="settings-empty">
-          {kind !== "vm-provider" && !data.pluginSystem ? (
+          {kind !== "vm-provider" && !data.pluginSystem && data.admin ? (
             <>
               Turn on the plugin system under{" "}
               <a href={routeHref({ view: "workspace", page: "experimental" })}>
@@ -360,7 +360,11 @@ function PluginPage({
       {data && plugin && (
         <div data-plugin-settings="">
           <SettingsSection>Settings</SettingsSection>
-          {plugin.problem && <p role="alert">{plugin.problem}</p>}
+          {plugin.problem && (
+            <p role={admin ? "alert" : undefined}>
+              {admin ? plugin.problem : "A workspace admin has to check these settings."}
+            </p>
+          )}
           {!admin && (
             <p className="ds-hint">View only. Ask a workspace admin to change these settings.</p>
           )}

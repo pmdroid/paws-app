@@ -175,6 +175,9 @@ test("one plugin's settings that no longer fit leave every page open and can be 
       workspace: { mode: "fast" },
       problem: expect.stringContaining("no longer fit this version of the plugin"),
     });
+    const again = await save(1, { mode: "fast" });
+    expect(again.status).toBe(400);
+    expect(await again.json()).toEqual({ error: 'Check "mode" and try again.' });
     expect(await entry(id)).toMatchObject({ effective: { count: 2 } });
     expect((await request({ id, expectedRevision: 0, values: { count: 3 } })).status).toBe(200);
     expect((await save(1, { mode: "slow" })).status).toBe(200);

@@ -32,7 +32,8 @@ export type VmPluginForm = {
   // Why: A plugin that keeps its own settings checks its key together with them, so one form takes both.
   secrets: readonly PluginSecretSlot[];
   canEdit(): boolean;
-  read(workspaceId: string): Promise<{ revision: number; values: PluginValues }>;
+  // Invariant: `fits` is false when Paws would leave out one of these values, or misses a required one, when it makes a VM.
+  read(workspaceId: string): Promise<{ revision: number; values: PluginValues; fits: boolean }>;
   save(input: {
     workspaceId: string;
     expectedRevision: number;
@@ -43,6 +44,18 @@ export type VmPluginForm = {
 
 function pick(values: PluginValues, names: readonly string[]) {
   return Object.fromEntries(Object.entries(values).filter(([key]) => names.includes(key)));
+}
+
+function vmFit(definition: PluginDefinition, saved: PluginValues, oldPatterns?: boolean) {
+  const { values, complete } = vmSettingValues(definition, saved, oldPatterns);
+  // Why: An older plugin's settings for runs have their own schema, which is checked with them.
+  const forRuns = settingNames(definition.settings ? null : runSettingsOf(definition));
+  const wrong = Object.keys(saved).find(
+    (key) => !forRuns.includes(key) && !isDeepStrictEqual(values[key], saved[key]),
+  );
+  const missing = (required: readonly string[]) =>
+    required.find((key) => !Object.hasOwn(values, key) && !forRuns.includes(key));
+  return { wrong, complete, missing };
 }
 
 /* Invariant: Returns what to save, without empty fields, or refuses it with words for the admin. */
@@ -64,16 +77,10 @@ function checked(
   if (!Object.keys(given).every((key) => names.includes(key)))
     throw new PluginConfigError("This plugin has no such setting. Reload and try again.");
   const next = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== ""));
-  const { values, complete } = vmSettingValues(definition, next, oldPatterns);
-  // Why: An older plugin's settings for runs have their own schema, which is checked below.
-  const forRuns = settingNames(definition.settings ? null : runSettingsOf(definition));
-  const wrong = Object.keys(next).find(
-    (key) => !forRuns.includes(key) && !isDeepStrictEqual(values[key], next[key]),
-  );
+  const { wrong, complete, missing: missingOf } = vmFit(definition, next, oldPatterns);
   if (wrong !== undefined) throw new PluginConfigError(`Check "${label(wrong)}" and try again.`);
   if (!complete) {
-    const required = (settings.schema.required ?? []) as readonly string[];
-    const missing = required.find((key) => !Object.hasOwn(values, key) && !forRuns.includes(key));
+    const missing = missingOf((settings.schema.required ?? []) as readonly string[]);
     throw new PluginConfigError(
       missing === undefined
         ? "Check the plugin settings and try again."
@@ -115,7 +122,7 @@ function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
           value === null || value === "" || !names.includes(key) ? [] : [[key, value]],
         ),
       );
-      return { revision: revisionOf(shown), values };
+      return { revision: revisionOf(shown), values, fits: true };
     },
     async save({ expectedRevision, values, secrets }) {
       if (!canEdit())
@@ -150,7 +157,9 @@ export function vmPluginForm(store: Db, home: string, plugin: VmFormPlugin): VmP
       const { revision, values } = await store.run((q) =>
         readPluginSettingsSteps(q, { definition, workspaceId }),
       );
-      return { revision, values: pick(values, names) };
+      const shown = pick(values, names);
+      const { wrong, complete } = vmFit(definition, shown);
+      return { revision, values: shown, fits: wrong === undefined && complete };
     },
     async save({ workspaceId, expectedRevision, values }) {
       if (!settings) throw new PluginConfigError("This plugin has no settings.");

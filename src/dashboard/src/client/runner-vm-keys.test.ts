@@ -4,6 +4,7 @@ import { createRunnerVmKeys } from "./runner-vm-keys";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
+import { waitFor } from "../../../../test/wait-for";
 import type { VmPluginStatus } from "./vm-provider-catalogue";
 
 const ENGINE = "http://127.0.0.1:8787";
@@ -270,6 +271,27 @@ test("a switch Paws refuses goes back and says why", async () => {
   await edit('[data-provider-on="boat"]', false);
   expect(root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!.checked).toBe(true);
   expect(card("boat").textContent).toContain("Paws is busy. Try again.");
+});
+
+test("the switch keeps the admin's choice while it saves", async () => {
+  const status = none();
+  status.boat = { set: true, off: false, check: check("working") };
+  const { root, calls, badge, edit } = await mount(status, undefined, { page: "boat" });
+  const answer = globalThis.fetch;
+  const gate = Promise.withResolvers<void>();
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+    if (init?.method === "PUT") await gate.promise;
+    return answer(url, init);
+  }) as typeof fetch;
+  const checked = () => root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!.checked;
+  await edit('[data-provider-on="boat"]', false);
+  expect(checked()).toBe(false);
+  await edit('[data-provider-on="boat"]', true);
+  expect(checked()).toBe(false);
+  gate.resolve();
+  await waitFor(() => badge("boat")?.startsWith("Off") ?? false, { what: "saved switch" });
+  expect(checked()).toBe(false);
+  expect(calls.filter(([method]) => method === "PUT")).toHaveLength(1);
 });
 
 test("the Runner VMs page saves its prices from the save bar", async () => {

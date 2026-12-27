@@ -269,3 +269,12 @@ test("settings Paws can't read show no Save", async () => {
   expect(text()).not.toContain("The operator of this Paws manages these settings.");
   expect(button("Save settings")).toBeUndefined();
 });
+
+test("a member is not asked to repair settings", async () => {
+  admin = false;
+  entries = [{ ...harbor, problem: "Check them and save." }];
+  await open();
+  expect(text()).toContain("A workspace admin has to check these settings.");
+  expect(text()).not.toContain("Check them and save.");
+  expect(button("Save settings")).toBeUndefined();
+});

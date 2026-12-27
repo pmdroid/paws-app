@@ -86,6 +86,7 @@ export function createRunnerVmKeys() {
   let saving = false;
   let saved: string | null = null;
   let saveError: string | null = null;
+  let switching: { id: string; off: boolean } | null = null;
   const priceDrafts = new Map<string, string>();
 
   const plugins = () => status?.plugins ?? [];
@@ -155,7 +156,7 @@ export function createRunnerVmKeys() {
         : "";
       return `<div class="settings-provider-actions">${clearKey}</div>`;
     }
-    const off = entryOf(id).off ?? false;
+    const off = switching?.id === id ? switching.off : (entryOf(id).off ?? false);
     const choice = canSwitch(id)
       ? settingsChoice({
           kind: "toggle",
@@ -437,7 +438,6 @@ export function createRunnerVmKeys() {
     const { providerOn, runnerPrice } = input.dataset;
     if (providerOn && canSwitch(providerOn)) {
       const off = !input.checked;
-      if (off === (entryOf(providerOn).off ?? false)) return;
       const key = `switch:${providerOn}:${off}`;
       // Why: A browser reports one click twice, as input and as change.
       if (busy === key) return;
@@ -445,12 +445,16 @@ export function createRunnerVmKeys() {
         input.checked = off;
         return;
       }
+      if (off === (entryOf(providerOn).off ?? false)) return;
+      switching = { id: providerOn, off };
       void run(providerOn, key, async () => {
         try {
           status = await call("/api/settings/vm-providers", "PUT", { provider: providerOn, off });
         } catch (error) {
           input.checked = off;
           throw error;
+        } finally {
+          switching = null;
         }
         return off
           ? `${title(providerOn)} is off for new VMs.`

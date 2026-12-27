@@ -204,7 +204,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       });
       const readForm = async (id: string) => {
         try {
-          return await forms.get(id)?.read(workspaceId);
+          const read = await forms.get(id)?.read(workspaceId);
+          if (read && !read.fits) problems.set(id, SETTINGS_PROBLEM);
+          return read;
         } catch (error) {
           journalCaught(error, "plugin-administration.read", null);
           problems.set(id, UNREADABLE);

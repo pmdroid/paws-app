@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { JsonValue, PluginDefinition } from "./api";
 import { pluginSettingsOf, runSettingsOf } from "./settings";
+import { wrongSetting } from "./vm-settings";
 
 type Values = Readonly<Record<string, JsonValue>>;
 type Source = "default" | "workspace" | "trusted-main";
@@ -120,7 +121,12 @@ export function resolvePluginInputs(
         !Object.hasOwn(repository?.values ?? {}, pluginId)
       )
         continue;
-      throw new PluginConfigError(pluginId + " invalid workspace configuration");
+      const wrong = mode === "settings" ? wrongSetting(spec, values) : null;
+      throw new PluginConfigError(
+        wrong === null
+          ? pluginId + " invalid workspace configuration"
+          : `Check "${wrong}" and try again.`,
+      );
     }
     merge("trusted-main", repository?.values[pluginId]);
     if (!registry.validateConfig(pluginId, values))
