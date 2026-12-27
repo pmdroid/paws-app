@@ -1129,6 +1129,9 @@ export function createRemoteAgentRunner(options: {
                 ? (open) =>
                     open.rulecheckMode === input.checksCommand!.rulecheckMode &&
                     Bun.deepEquals(open.tool, input.checksCommand!.tool) &&
+                    (!input.checkToolHead ||
+                      (open.repository.baseSha === input.checkToolHead &&
+                        (open.repository.mainSha ?? open.repository.baseSha) === input.mainSha)) &&
                     Bun.deepEquals(open.testRetries, input.checksCommand!.testRetries) &&
                     Bun.deepEquals(open.fromCi ?? [], input.fromCi ?? []) &&
                     Bun.deepEquals(open.carried ?? [], input.carried ?? []) &&
@@ -1804,6 +1807,8 @@ export function createRemoteAgentRunner(options: {
                 await owned((q) =>
                   saveCheckpointSteps(q, itemId, { phase: "running", baseSha, wipCommit: baseSha }),
                 );
+              if (input.checkToolHead && baseSha !== input.checkToolHead)
+                throw new Error("The check tool candidate moved before dispatch.");
               const checkpointBase = (await store.run((q) => getWorkItemSteps(q, itemId)))
                 ?.checkpoint?.baseSha;
               /* Why: The owner can commit while the work runs. The work of a folder keeps the
