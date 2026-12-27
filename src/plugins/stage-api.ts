@@ -73,6 +73,8 @@ export type StageTool = Readonly<{
   downloads: Readonly<{ x64: StageToolDownload; arm64: StageToolDownload }>;
   trustedFiles?: readonly Readonly<{ path: string; content: string }>[];
   discardStderr?: boolean;
+  outputJsonFields?: readonly Readonly<{ name: string; type: "string" | "integer" }>[];
+  httpsHosts?: readonly string[];
   refuseCandidateFiles?: readonly string[];
 }>;
 export type ToolRequest = Readonly<{
