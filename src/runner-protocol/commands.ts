@@ -529,7 +529,16 @@ export const RunnerCommandSchema = z
         command.profile.model !== null &&
         command.reviewCommand.base !== command.repository.baseSha),
   )
-  .refine((command) => command.type !== "checks" || !command.browser || (!command.tool && command.browser.head === (command.browser.on === "base" ? command.repository.mainSha : command.repository.baseSha)))
+  .refine(
+    (command) =>
+      command.type !== "checks" ||
+      !command.browser ||
+      (!command.tool &&
+        command.browser.head ===
+          (command.browser.on === "base"
+            ? (command.repository.mainSha ?? command.repository.baseSha)
+            : command.repository.baseSha)),
+  )
   .refine((command) => command.expiresAt > command.issuedAt)
   .refine(
     (command) =>
