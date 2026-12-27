@@ -26,7 +26,7 @@ export type VerifyRegistration = {
   plugin: StagePlugin<StageNeed>;
   displayName?: string;
   approvedScenarioDigest?(itemId: string): Promise<string>;
-  capabilities?(input: Attempt, checkId: string): Pick<StageHost, "candidate" | "isolatedVerifier">;
+  capabilities?(input: Attempt, checkId: string): Pick<StageHost, "candidate" | "isolatedVerifier" | "tools" | "pages">;
 };
 
 export const BUILTIN_VERIFY_STAGES: readonly VerifyRegistration[] = [
