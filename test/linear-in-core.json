@@ -280,7 +280,7 @@
   "src/server/request-routes/linear.ts": 3,
   "src/server/request-routes/other.ts": 4,
   "src/server/request-routes/settings.ts": 3,
-  "src/server/serve.ts": 104,
+  "src/server/serve.ts": 105,
   "src/session-controls/message-route.ts": 3,
   "src/settings/index.ts": 13,
   "src/settings/linear-client.ts": 40,

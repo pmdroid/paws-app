@@ -503,7 +503,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       const control = workControl();
       mcpEndpoint = createMcpEndpoint({
         store,
-        signInPath: `/auth/${workspaceAccess.signIn}`,
+        signInPath: workspaceAccess.signIn === "github" ? "/auth/github" : "/auth/linear",
         ...(control ? { control } : {}),
         origin: () => access.origin,
         reader: createLiveRuntimeReader({
