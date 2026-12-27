@@ -318,7 +318,6 @@ import {
   linearCaller,
   linearCallerFor,
   linearItem,
-  openLinear,
   openLinearConnection,
   hasLinearEngine,
   linearEngineOf,
@@ -349,12 +348,7 @@ import {
   createLinearArtifactReader,
   repositoryAtPath,
   repositoryAnswer,
-  LinearTaskAccess,
-  authorizeLinearTask,
   closeClosedIssueTasks,
-  FAILED_ISSUE_SWEEP_JOB,
-  FAILED_ISSUE_SWEEP_MS,
-  sweepFailedIssues,
   type Orchestrator,
   type OrchestratorOptions,
   type RepositoryBinding,
@@ -370,7 +364,6 @@ import {
   HAND_MERGE_SWEEP_MS,
   listedRepository,
   repositoryGrant,
-  recordMissingProjectTeams,
   createRepositoryGit,
   importLinearUploadManifests,
   backfillRunProfiles,
@@ -399,13 +392,6 @@ import {
 import { createFindingIssueRoute } from "./finding-issues";
 import { dashboardUrl } from "./dashboard-links";
 import {
-  BLOCKED_RELATIONS_POLL_MS,
-  createBlockerCheckRoute,
-  createItemReconciler,
-  createRelationsPolls,
-  createPublicationGate,
-  createPublicationReadiness,
-  RELATIONS_POLL_MS,
   liftCheckHoldsSteps,
   liftStartupPausesSteps,
   mainCommitRepository,
@@ -2931,7 +2917,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         runnersUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787", "/runners"),
         publicUrl: runtime.publicUrl,
         scheduling: async () => ({ ownerCap: ownerCap(paths.home) }),
-        publicationReady: async (itemId) => (await admission.canMerge(itemId)).ok,
         commitPolicyForItem,
         pullRequestMember: delegatorPullRequestMember(store, workspace?.access),
         secretsDir: paths.secretsDir,
@@ -3219,14 +3204,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await store.run((q) => runPendingJobNowSteps(q, id, Date.now()));
         }
       }
-      created.jobs.register("github.auth.recover", () => attached.recoverGitHubAuth());
-      await enqueueJobOnce(store, {
-        queue: "github.auth.recover",
-        jobKey: "github.auth.recover",
-        recurringEveryMs: 30_000,
-        priority: 0,
-        now: Date.now(),
-      });
     },
   }).catch((error: unknown) => startFailed(error, startedLinear));
   jobLoop = loops.jobs;

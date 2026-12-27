@@ -84,20 +84,6 @@ export function runnerWaitMs(
   return recoveringResume ? baseMs - resumeRetrySpreadMs(baseMs, state.options.random) : baseMs;
 }
 
-export async function waitingForConversation(
-  state: RunnerWaitState,
-
-  job: Job,
-  context: { isCurrent(): Promise<boolean> },
-): Promise<boolean> {
-  const itemId = readString(job.payload, "itemId");
-  const talk = itemId === null ? null : await state.options.conversations?.();
-  if (!talk || (await talk.open(itemId!)).length === 0 || !(await context.isCurrent()))
-    return false;
-  await waitForMergeTurn(state.store, job, state.now(), PULL_REVIEW_POLL_MS);
-  return true;
-}
-
 export async function waitingForRunnerSlot(
   state: RunnerWaitState,
   job: Job,

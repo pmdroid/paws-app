@@ -1,4 +1,3 @@
-import { legacySessionTeam } from "./linear-routing";
 import {
   sessionIssueTeamNameSteps,
   teamRepositoryAllowedSteps,
@@ -56,5 +55,5 @@ export async function workspaceAdministratorNames(
 }
 
 export function* issueTeamNameSteps(q: Q, item: WorkItemRecord): Steps<string> {
-  return item.teamName?.trim() || legacySessionTeam(null);
+  return item.teamName?.trim() || "this team";
 }

@@ -33,7 +33,6 @@ import type {
 import {
   readSettingSectionsSteps,
   archiveEligibleItemIdsSteps,
-  blockerCheckedAtForItemsSteps,
   commentsWaitingLineSteps,
   getLinearConversationSourcesSteps,
   getTaskModesSteps,
@@ -1383,7 +1382,7 @@ async function readIssueScope(
       jobs,
       storedRuns.get(record.id)?.length ?? 0,
     );
-    const held = heldOf(record, holds, reads.checkedAt);
+    const held = heldOf(record, holds);
     const session = sessionAttempt(reads, record, visible, itemsByIssue, storedRuns, facts);
     const history = historyFrom(
       record,
@@ -1746,7 +1745,6 @@ function* itemReadsSteps(
     fixes: yield* latestRiskFixesSteps(q, ids),
     risks: yield* latestCandidateRisksSteps(q, ids),
     blocked: new Set((yield* listBlockedConversationsSteps(q)).map((row) => row.itemId)),
-    checkedAt: yield* blockerCheckedAtForItemsSteps(q, ids),
     sources: yield* getLinearConversationSourcesSteps(
       q,
       records.flatMap((record) => record.sessionKey ?? []),
@@ -2098,17 +2096,14 @@ export function questionLine(body: string): string {
 export function heldOf(
   record: WorkItemRecord,
   holds: ReadonlyMap<string, ItemHold>,
-  checked?: ReadonlyMap<string, number>,
 ): { held?: StatusHeld } {
   const hold = record.state === "queued" ? holds.get(record.id) : undefined;
-  const checkedAt = hold?.reason === "blocked" ? (checked?.get(record.id) ?? null) : null;
   return hold
     ? {
         held: {
           reason: hold.reason,
           blockers: hold.blockers,
           ...(hold.files ? { files: hold.files } : {}),
-          ...(checkedAt === null ? {} : { checkedAt: new Date(checkedAt).toISOString() }),
         },
       }
     : {};

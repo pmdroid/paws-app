@@ -14,7 +14,7 @@ import type { TrackerAdapter } from "../linear";
 import { findOpenQuestionSteps } from "../questions";
 import { KEEPALIVE_MS } from "./activity";
 import { AFTER_PULL_REQUEST_RESPONSE, CLOSEOUT_KEEPALIVE_PREFIX } from "./activity-policy";
-import { activitySession, hasPublishedPullRequestSteps } from "./item-reads";
+import { hasPublishedPullRequestSteps } from "./item-reads";
 import { sessionProgressSteps, type Deferred } from "./session-activity";
 import {
   CLOSEOUT_KEEPALIVE_MS,
@@ -47,7 +47,6 @@ export type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"
 };
 
 export type KeepaliveOperation = {
-  sessionId: string | null;
   controller: AbortController;
   progress: string | null;
   refreshCloseout?: () => Promise<void>;
@@ -181,7 +180,6 @@ export function startKeepalive(
     timer.unref?.();
   };
   live.refreshCloseout = async () => {
-    if (!live.sessionId) return;
     const session = (q: Q) => sessionProgressSteps(state, q, item);
     await queuePost(state, item.id, function* (q) {
       const next = checkKey(yield* runningCloseoutSteps(q, item.id));

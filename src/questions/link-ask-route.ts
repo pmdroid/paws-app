@@ -10,7 +10,7 @@ import {
   type LinkAskDecision,
   type Db,
 } from "../db";
-import { pawsAnswererId, pawsOnlySession } from "./answer-route";
+import { pawsAnswererId } from "./answer-route";
 
 export const LINK_ASK_ANSWER_PATH = "/api/link-asks";
 
@@ -72,7 +72,6 @@ export async function handleLinkAskAnswer(
   const questionId = body.questionId;
   const ask = await store.run((q) => getLinkAskSteps(q, questionId));
   const item = ask ? await store.run((q) => getWorkItemSteps(q, ask.itemId)) : null;
-  const pawsOnly = item !== null;
   if (
     !ask ||
     ask.closedAt !== null ||
@@ -121,11 +120,7 @@ export async function handleLinkAskAnswer(
     );
   };
   if (!workspaceMemberUsable(member)) return refuse();
-  // Invariant: Work with no source has no Linear session: a Paws account decides without a Linear user.
-  const answeredBy =
-    member.linearUserId ??
-    (pawsOnly || item.issue === null ? pawsAnswererId(principal.userId) : null);
-  if (!answeredBy) return refuse();
+  const answeredBy = member.linearUserId ?? pawsAnswererId(principal.userId);
   const result = await options.submit({
     questionId: ask.questionId,
     decision,
@@ -133,7 +128,7 @@ export async function handleLinkAskAnswer(
     ...(bypasses ? { bypasses } : {}),
     answeredBy,
     actor: { workspaceId: principal.workspaceId, userId: principal.userId, name: member.name },
-    ...(pawsOnly && member.role === "admin" ? { workspaceAdmin: true } : {}),
+    ...(member.role === "admin" ? { workspaceAdmin: true } : {}),
   });
   if (result === "answered") return Response.json({ ok: true });
   if (result === "forbidden") return refuse();

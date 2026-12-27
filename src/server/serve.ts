@@ -292,11 +292,6 @@ export type ServerOptions = {
   /* Invariant: Reads live whether the GitHub App can still read a repository, before an MCP start. */
   readRepositoryAccess?: ReadRepositoryAccess;
   mcpControls?: () => ExecutionControlCore | null;
-  blockerChecks?: (
-    request: Request,
-    principal: WorkspacePrincipal,
-    sessionIds: readonly string[],
-  ) => Promise<Response | null>;
   linkAsks?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
@@ -601,7 +596,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
             ? { readRepositoryAccess: options.readRepositoryAccess }
             : {}),
           mcpWrites: workControl(),
-          ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.linearPath ? { linearPath: options.linearPath } : {}),
           linearMissing: options.linearMissing === true,
@@ -740,7 +734,6 @@ type Secrets = {
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   mcpWrites?: McpWorkControl | null;
-  blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
   linearPath?: ServerOptions["linearPath"];
   linearMissing: boolean;
@@ -1006,10 +999,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       );
       if (path === "/api/execution-controls" && secrets.executionControls !== undefined) {
         const response = await secrets.executionControls(request, access.principal, sessionIds);
-        if (response !== null) return response;
-      }
-      if (path === "/api/blocker-checks" && secrets.blockerChecks !== undefined) {
-        const response = await secrets.blockerChecks(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
       if (path === ISSUE_VMS_PATH)

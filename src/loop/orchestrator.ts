@@ -134,7 +134,7 @@ import {
   lockJobClaimSteps,
   refreshVerificationJobVersionSteps,
 } from "../db";
-import { failWorkItemSteps, runnerWorkHasResultSteps, releaseRunCapacitySteps } from "../db";
+import { failWorkItemSteps, pawsWorkInWorkspaceSteps, runnerWorkHasResultSteps, releaseRunCapacitySteps } from "../db";
 import {
   applyWorkItemEventSteps,
   cancelOpenJobsSteps,
@@ -178,7 +178,6 @@ import {
   noteCloseoutWait,
   noteMergeWait,
   probeStarted,
-  recordTurn,
   sessionProgress as openSessionProgress,
   sessionProgressSteps,
   startPost,
@@ -4253,7 +4252,7 @@ export class Orchestrator {
           pullRequest: this.pullRequestHook(item, run.id),
           postUpdate: this.updateHook(item),
           reply: this.replyHook(item),
-          publishArtifact: await this.artifactPublisher(item),
+          publishArtifact: await this.workFilePublisher(item),
           closeoutProgress: this.agentCloseoutHook(item, run.id),
           ...(focus ? { closeoutFocus: focus } : {}),
           ...commandRoute(route),
@@ -12377,7 +12376,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(isIndependentOfImplementer(reviewStage)
         ? { checkReviewer: () => this.checkReviewerModel(item, runId) }
         : {}),
-      publishArtifact: await this.artifactPublisher(item),
+      publishArtifact: await this.workFilePublisher(item),
       prepareInputFiles: this.prepareInputFiles(item, runId),
       onCandidate: async (identity) => {
         if (!(await this.signalForItem(item.id))?.aborted)

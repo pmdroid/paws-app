@@ -8,7 +8,6 @@ import {
   getOutboxSteps,
   getWorkItemSteps,
   lastOutboxSequenceSteps,
-  recordLinearTurnSteps,
   type Db,
   type Job,
   type Q,
@@ -17,12 +16,11 @@ import {
 } from "../db";
 import { startupProbeStartedSteps } from "../intake";
 import { journalCaught } from "../journal";
-import { FIRST_ACTIVITY_BODY, type AcceptedLinearEvent, type TrackerAdapter } from "../linear";
+import { FIRST_ACTIVITY_BODY, type TrackerAdapter } from "../linear";
 import type { MergeWait } from "../merge";
 import type { ActivityOrigin } from "./activity";
 import { fixRoundFinishedSteps, fixRoundNoticeSteps } from "./fix-round-notice";
-import { activitySession, questionSession } from "./item-reads";
-import { recordLinearSessionEventSteps } from "./linear-routing";
+import { questionSession } from "./item-reads";
 import { capacityWaitIn, readString } from "./runner-waits";
 import { createLinearSessionProgress, linearSessionProgressSteps } from "./session-progress";
 import type { StatusLines } from "./status-lines";
@@ -42,28 +40,6 @@ function itemEntries<V>(byItem: Map<string, Map<string, V>>, itemId: string): Ma
   const entries = byItem.get(itemId) ?? new Map<string, V>();
   byItem.set(itemId, entries);
   return entries;
-}
-
-export async function recordTurn(state: SessionActivityState, event: AcceptedLinearEvent) {
-  if (!event.sessionId || event.body === null) return null;
-  const sessionId = event.sessionId;
-  const body = event.body;
-  await state.store.transaction((q) => recordLinearSessionEventSteps(q, event, state.now()));
-  return await state.store.transaction((q) =>
-    recordLinearTurnSteps(q, {
-      eventKey: event.dedupeKey,
-      activityId: event.activityId,
-      sessionId,
-      actorId: "actorId" in event && typeof event.actorId === "string" ? event.actorId : null,
-      body,
-      payload: event.payload,
-      createdAtMs:
-        "activityCreatedAtMs" in event && typeof event.activityCreatedAtMs === "number"
-          ? event.activityCreatedAtMs
-          : event.updatedAtMs,
-      now: state.now(),
-    }),
-  );
 }
 
 export async function startPost(state: SessionActivityState, id: number): Promise<void> {

@@ -329,7 +329,6 @@ export interface StatusHeld {
   reason: HeldReason;
   blockers: string[];
   files?: string[];
-  checkedAt?: string;
 }
 
 export interface StatusActivity {
@@ -2796,7 +2795,6 @@ function readHeld(input: unknown, path: string): StatusHeld {
     reason: oneOf(string(body, "reason", path), HELD_REASONS, `${path}.reason`),
     blockers: stringArray(body, "blockers", path),
     ...(body.files === undefined ? {} : { files: stringArray(body, "files", path) }),
-    ...(body.checkedAt === undefined ? {} : { checkedAt: text(body, "checkedAt", path) }),
   };
 }
 

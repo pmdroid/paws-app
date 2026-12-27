@@ -10,7 +10,6 @@ export type { CommitResult, InboxClaim, InboxStore, QueuedLinearEvent } from "./
 export { webhookChecksNeeded, type LinearClientRead } from "./env";
 export { openLinearConnection } from "./connection";
 export type { LinearConnection } from "./connection";
-export { openLinear } from "./runtime";
 export { createLinearWebhookRoute } from "./plugin-webhook";
 export { followUpSessionOwner } from "./session-owner";
 export {
