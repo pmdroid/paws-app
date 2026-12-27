@@ -12488,24 +12488,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const runId = item.currentRunId;
     if (!runId) return false;
     const saved = (await this.readProfileSnapshot(runId))?.pipeline;
-    return (
-      changedStage(this.options.pawsRoot, saved, this.options.verifyStages) !== undefined &&
-      // Invariant: Unfinished runner work keeps its run, or the commits it still has to publish are lost. Ended work has published them.
-      !(await this.runHasWork(item, runId, { ended: false }))
-    );
-  }
-
-  private runHasWork(
-    item: WorkItemRecord,
-    runId: string,
-    { ended } = { ended: true },
-  ): Promise<boolean> {
+    if (!changedStage(this.options.pawsRoot, saved, this.options.verifyStages)) return false;
     const now = this.now();
+    // Invariant: Unfinished runner work keeps its run, or the commits it still has to publish are lost. Closeout checks the versions before it accepts them.
     return this.store.run(function* (q) {
-      if (yield* runnerHoldsRunWorkSteps(q, runId, now, item.cancelRequested)) return true;
-      if (item.cancelRequested) return false;
+      if (yield* runnerHoldsRunWorkSteps(q, runId, now, item.cancelRequested)) return false;
+      if (item.cancelRequested) return true;
       const held = yield* publicationHeldWorkSteps(q, runId, now);
-      return held !== null && (ended || held.endedAt === null);
+      return held === null || held.endedAt !== null;
     });
   }
 
@@ -12997,9 +12987,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
     try {
-      const working = await this.runHasWork(item, runId);
-      // Why: Work under way can still save its commits. Closeout checks the versions before it accepts them.
-      if (!working) checkPipeline(this.options.pawsRoot, saved.pipeline, this.options.verifyStages);
+      const working =
+        (await this.store.run((q) =>
+          runnerHoldsRunWorkSteps(q, runId, this.now(), item.cancelRequested),
+        )) ||
+        (!item.cancelRequested && (await this.heldByPublication(item)));
       await this.updatePluginInputs(item.id, runId, saved, working);
     } catch (error) {
       await this.fail(
