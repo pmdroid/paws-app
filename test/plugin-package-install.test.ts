@@ -467,7 +467,7 @@ test("a moved plugin is offered only while it is used and its package isn't inst
     expect(before.inUse).toEqual([]);
     expect(before.available.map(({ package: name }) => name)).toEqual(ships ? [] : [NAME]);
     await connect(db, actor.workspaceId);
-    const offered = (await packages.moved()).inUse;
+    const { inUse: offered, stopped } = await packages.moved();
     expect(offered).toEqual([
       {
         kind: "issue-provider",
@@ -478,9 +478,11 @@ test("a moved plugin is offered only while it is used and its package isn't inst
         bundled: ships,
       },
     ]);
-    expect(movedPluginChecks(offered).map(({ ok }) => ok)).toEqual(ships ? [] : [false]);
+    expect(movedPluginChecks({ inUse: offered, stopped }).map(({ ok }) => ok)).toEqual(
+      ships ? [] : [false],
+    );
     await packages.install(actor, wanted);
-    expect(await packages.moved()).toEqual({ inUse: [], available: [] });
+    expect(await packages.moved()).toEqual({ inUse: [], available: [], stopped: [] });
     const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
     expect(kept.map(({ state }) => state)).toEqual(["connected"]);
   }
@@ -496,9 +498,9 @@ test("a moved plugin without a release is named only once Paws no longer ships i
       ships ? [] : [null],
     );
     await connect(db, actor.workspaceId);
-    const { inUse } = await packages.moved();
+    const { inUse, stopped } = await packages.moved();
     expect(inUse.map(({ version }) => version)).toEqual(ships ? [] : [null]);
-    expect(movedPluginChecks(inUse).map(({ detail }) => detail)).toEqual(
+    expect(movedPluginChecks({ inUse, stopped }).map(({ detail }) => detail)).toEqual(
       ships ? [] : [expect.stringContaining(`install ${NAME} from a file`)],
     );
   }
@@ -579,7 +581,7 @@ test("only our own package installs as Claude, and a running one stays while it 
   expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);
 });
 
-test("Hetzner's own package stays while a server is open, because the bundled copy may not read its settings", async () => {
+test("Hetzner's package stays while a server is open or still costs money", async () => {
   const { db, actor, packages, publish } = await fixture();
   const hetzner = "@pmdroid/paws-plugin-hetzner";
   publish(
@@ -616,6 +618,8 @@ test("Hetzner's own package stays while a server is open, because the bundled co
   await db.run((q) =>
     q.exec(q.orm.update(q.t.hetznerAllocation).set({ endedAt: NOW, cleanup: "deleted" })),
   );
+  await expect(packages.remove(actor, hetzner)).rejects.toThrow("still has VMs");
+  await seed(db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted", deletedAt: NOW }));
   expect(await packages.remove(actor, hetzner)).toBe(true);
 });
 

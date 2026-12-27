@@ -10,6 +10,7 @@ import {
 } from "../src/issue-vm";
 import { fakeVmProvider } from "./fake-vm-provider";
 import { tempStore } from "./pglite";
+import { TEST_VMS } from "./vm-providers";
 import { withoutForeignKeys } from "./pglite-fixtures";
 
 const now = Date.UTC(2026, 11, 15);
@@ -81,8 +82,8 @@ test("installed VM sizes and rates appear in settings and price two awake hours"
     prices: { fake: 0.125 },
     spentUsd: 0.25,
     catalog: {
-      labels: { fake: "Test cloud", boat: "Boat" },
-      limits: { fake: [{ vcpus: 5, memoryGb: 9, diskGb: 600 }], "exe-dev": expect.any(Array) },
+      labels: { fake: "Test cloud" },
+      limits: { fake: [{ vcpus: 5, memoryGb: 9, diskGb: 600 }] },
       sizes: { fake: [{ vcpus: 5, memoryGb: 9, diskGb: 60, hourlyUsd: 0.125 }] },
     },
   });
@@ -190,7 +191,7 @@ test("a plugin that cannot confirm its price does not block another provider", a
       throw new Error("Quote unavailable");
     },
   };
-  const providers = buildIssueVmProviders([{ ...plugin, catalogue }]);
+  const providers = [...TEST_VMS, ...buildIssueVmProviders([{ ...plugin, catalogue }])];
   const store = postgresDb(db.orm, undefined, providers);
   const admit = (provider: string) =>
     store.run((q) =>

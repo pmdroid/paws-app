@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. GitHub, exe.dev, Boat and Hetzner ship with Paws. A new Paws has none of the others, such as Claude, Codex, OpenCode, Linear or Jira, and an admin [installs them](#install-our-plugins-from-files). Paws needs at least one coding agent before it can work.
+A plugin adds a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. GitHub ships with Paws. A new Paws has none of the others, such as Claude, Codex, OpenCode, exe.dev, Boat, Hetzner, Linear or Jira, and an admin [installs them](#install-our-plugins-from-files). Paws needs at least one coding agent before it can work.
 
 A plugin runs inside Paws and can do anything Paws can, including reading its secrets. Paws checks that a download matches npm's checksum, but not what the code does. For a file, it can't check who made it either. Only install plugins you trust.
 
@@ -13,7 +13,7 @@ You need to be an admin, and this Paws must have exactly one workspace.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
 4. Restart Paws. Until then the plugin shows **Waiting for restart**.
 
-A tracker then appears under **Workspace › Integrations**, where you connect it. People keep signing in with GitHub after you install or connect Linear. [Linear sign-in](workspace-access.md) is a choice for a new Paws. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent that Paws worked with before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them on the agent's page under **Workspace › Plugins**. Paws keeps using them when you turn that off again. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. A cloud VM provider can be installed, but not chosen for work yet. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
+A tracker then appears under **Workspace › Integrations**, where you connect it. People keep signing in with GitHub after you install or connect Linear. [Linear sign-in](workspace-access.md) is a choice for a new Paws. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent that Paws worked with before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them on the agent's page under **Workspace › Plugins**. Paws keeps using them when you turn that off again. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else can be installed, but not chosen for work yet. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
 
 A check verifies finished work. It runs once a repository names it in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and **Workspace › Experimental › Plugin system** is on. For now, Paws can't install a check that runs commands, reads CI results or starts a reviewer. The Plugins page says so when you select **Check package**.
 
@@ -28,6 +28,9 @@ These plugins have their own packages:
 | Claude        | `packages/plugin-claude`        | `@pmdroid/paws-plugin-claude`        |
 | Codex         | `packages/plugin-codex`         | `@pmdroid/paws-plugin-codex`         |
 | OpenCode      | `packages/plugin-opencode`      | `@pmdroid/paws-plugin-opencode`      |
+| exe.dev       | `packages/plugin-exe-dev`       | `@pmdroid/paws-plugin-exe-dev`       |
+| Boat          | `packages/plugin-boat`          | `@pmdroid/paws-plugin-boat`          |
+| Hetzner       | `packages/plugin-hetzner`       | `@pmdroid/paws-plugin-hetzner`       |
 | Linear        | `packages/plugin-linear`        | `@pmdroid/paws-plugin-linear`        |
 | Jira          | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
 | GitHub Issues | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
@@ -52,7 +55,11 @@ If Paws runs from this repository, stop it and install the folders directly inst
 bun run paws plugin install packages/plugin-claude packages/plugin-jira
 ```
 
-While a package that this Paws uses is missing, Doctor names it. Work for a missing coding agent waits until its package is back. Connections, settings and links stay stored, and running work goes on. Status updates wait, and Paws sends them after you install the package and restart. Nothing has to be connected again. What happens in the tracker meanwhile depends on the tracker:
+While a package that this Paws uses is missing, Doctor names it. Work for a missing coding agent waits until its package is back. Connections, settings and links stay stored, and running work goes on. Status updates wait, and Paws sends them after you install the package and restart. Nothing has to be connected again.
+
+Without the exe.dev, Boat or Hetzner package, Paws makes, wakes and deletes no VM there. Doctor and the log at the start name each of these VMs that still exists, a VM that is on keeps costing money, and an unfinished one still counts toward its member's VM limit. Paws keeps its record of each one, with your key, the sizes and the times, and goes on with them after you install the package and restart. A VM in which Paws was just preparing a Boat snapshot isn't named. Boat ends it after an hour, and Paws deletes it once the package is back. The cost record of a Hetzner server stays open and counts toward the month until Paws has deleted the server.
+
+What happens in the tracker meanwhile depends on the tracker:
 
 - **Linear:** Paws catches up on issues that people delegated or changed. It doesn't add its own messages from that time to the Linear session later; they are in Paws. If people sign in with Linear, those signed in stay in, and an admin gets in with [an admin link](workspace-access.md#when-nobody-can-sign-in).
 - **Jira:** Paws catches up on the last 7 days. Set older start labels again.

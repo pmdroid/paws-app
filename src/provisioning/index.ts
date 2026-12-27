@@ -1,6 +1,5 @@
-import { readTailscaleAuthKey, readVmProviderToken } from "../config";
+import { readTailscaleAuthKey } from "../config";
 export { isTailnetUrl } from "../config";
-import type { VmTokenReader } from "./types";
 
 export {
   ACCOUNT_HOMES_TMPFS_COMMAND,
@@ -62,10 +61,6 @@ export type {
   VmState,
   VmTokenReader,
 } from "./types";
-
-export function exeDevTokenReader(home: string): VmTokenReader {
-  return () => readVmProviderToken(home, "exe-dev");
-}
 
 // Why: Reads the `tailscale-authkey` key each time, so a key saved later is picked up.
 export function tailscaleAuthKeyReader(home: string): () => string | null {

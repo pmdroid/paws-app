@@ -2,6 +2,7 @@ import { SUPPORTED_AGENTS } from "../core";
 import { z } from "zod";
 import {
   AgentAccountError,
+  workspacePluginSwitchesSteps,
   AGENT_ACCOUNT_NAMES,
   type AgentAccountOverview,
   agentCredentialCiphertextSteps,
@@ -295,7 +296,10 @@ export function createAccountManagement(
             installed: installed?.has(id) ?? false,
             ...(installed?.has(id) ? pluginSignIns(id) : {}),
           }));
-          return { accounts: result, ...(plugins.length ? { plugins } : {}) };
+          const offAgents = (yield* workspacePluginSwitchesSteps(q, workspaceId)).off
+            .filter((id) => id.startsWith("agent-provider:"))
+            .map((id) => id.slice("agent-provider:".length));
+          return { accounts: result, offAgents, ...(plugins.length ? { plugins } : {}) };
         });
         return json({
           canManage: true,
