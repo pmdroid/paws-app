@@ -10,8 +10,7 @@ const implementationTools = new Set([
   "mcp__paws__run_check",
 ]);
 
-export async function openRouter(key: string, socket?: string) {
-  const request = globalThis.fetch;
+export async function openRouter(key: string, socket?: string, request = globalThis.fetch) {
   const api = "https://openrouter.ai/api/v1";
   const headers = { Authorization: "Bearer " + key, "Content-Type": "application/json" };
   async function usage() {
@@ -51,6 +50,7 @@ export async function openRouter(key: string, socket?: string) {
   const tools: string[] = [];
   let remaining = 45;
   let toolRounds = 8;
+  let reviewRounds = 6;
   const server = Bun.serve({
     ...(socket ? { unix: socket } : { hostname: "127.0.0.1", port: 0 }),
     maxRequestBodySize: 2_000_000,
@@ -111,6 +111,11 @@ export async function openRouter(key: string, socket?: string) {
         }
       }
       if (endpoint === "responses") {
+        if (data.tools?.length && reviewRounds-- <= 0) {
+          data.tools = [];
+          delete data.tool_choice;
+          delete data.parallel_tool_calls;
+        }
         data.max_output_tokens = Math.min(
           typeof data.max_output_tokens === "number" ? data.max_output_tokens : 2048,
           2048,
