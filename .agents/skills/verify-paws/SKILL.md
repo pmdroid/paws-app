@@ -140,13 +140,13 @@ Inspect the printed evidence directory after cleanup. Require exit zero, both Me
 
 ### Boat issue VM with live clients (F57 and F66)
 
-Ask the owner to approve one private Boat sandbox on personal included time, a temporary Cloudflare Quick Tunnel and free Flint calls. Confirm the current small sandbox rate and allow for two 900-second windows, one for creation and one for resume. At $0.018 per hour the compute estimate is $0.009. Use an empty personal wallet with network controls, 1,800 seconds of included time and two starts available. Install `cloudflared`, OpenSSL and GNU tar on the Linux host. Build the dashboard and use the browser prerequisites above.
+Ask the owner to approve one private Boat sandbox on personal included time, a temporary Cloudflare Quick Tunnel and free Flint calls. Confirm the current small sandbox rate and allow for two 900-second windows, one for creation and one for resume. At $0.018 per hour the compute estimate is $0.009. Use an empty personal wallet with network controls, 1,800 seconds of included time and two starts available. Install `cloudflared`, OpenSSL, GNU tar and `setpriv` from util-linux on the Linux host. Build the dashboard and use the browser prerequisites above.
 
 ```sh
 python3 -c 'import getpass; print(getpass.getpass("OpenRouter trial key: ")); print(getpass.getpass("Boat trial key: "))' | PAWS_BOAT_CONFIRM=one-personal-issue-vm bun --no-env-file .agents/skills/verify-paws/live.ts --live --boat
 ```
 
-Paws places the dashboard item on Boat. The verification bootstrap installs the pinned clients and starts the proof runner in the sandbox. The authenticated bridge forwards the two runner TLS connections and the per-run model relay. Both provider keys stay on the controller. Inspect `submitted.png` and the delivery evidence above. Match the sandbox and runner in `boat.json` to `accepted.json`. Require all three commands on one runner, closed billing intervals, runner revocation, deletion by Paws and independent cleanup verification. After an interruption, compare the recorded ID, name and `paws-proof` label to the personal inventory before removing that exact sandbox and verifying its absence.
+Paws places the dashboard item on Boat. The verification bootstrap installs the pinned clients and starts the proof runner in the sandbox. The authenticated bridge forwards the two runner TLS connections and the per-run model relay. Both provider keys stay on the controller. Inspect `submitted.png` and the delivery evidence above. Match the sandbox and runner in `boat.json` to `accepted.json`. Require all three commands on one runner, closed billing intervals, runner revocation, deletion by Paws and independent cleanup verification. After an interruption, check `recovery.json` for verified cleanup. If cleanup is unconfirmed, compare the recorded ID, name and `paws-proof` label to the personal inventory before removing that exact sandbox and verifying its absence.
 
 ## Agent accounts and usage limits
 

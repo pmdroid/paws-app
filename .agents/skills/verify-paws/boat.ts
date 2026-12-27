@@ -2,8 +2,7 @@ import { listeners, guestConnection } from "./boat-bridge";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import {
@@ -84,7 +83,10 @@ export async function boatFlow({
     limit: 1,
     endsAt: Date.now() + 3600000,
   });
-  const label = randomUUID().replaceAll("-", "");
+  const label = z
+    .string()
+    .regex(/^[a-f0-9]{32}$/)
+    .parse(process.env.PAWS_VERIFY_BOAT_LABEL);
   let name = "",
     sandbox = "",
     vm = "",
@@ -95,9 +97,10 @@ export async function boatFlow({
     stages.push(phase);
     console.log("Boat", phase);
     writeFileSync(
-      join(evidence, "boat.json"),
+      join(evidence, "boat.tmp"),
       JSON.stringify({ label, name, sandbox, vm, runnerId, stages }, null, 2),
     );
+    renameSync(join(evidence, "boat.tmp"), join(evidence, "boat.json"));
   };
   const headers = { Authorization: "Bearer " + boatKey, "X-Boat-Org": "personal" };
   const get = async (path: string) => {
@@ -506,7 +509,18 @@ export async function boatFlow({
     const bin = process.env.PAWS_CLOUDFLARED;
     assert(bin);
     const proc = Bun.spawn(
-      [bin, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", bridge.origin],
+      [
+        "/usr/bin/setpriv",
+        "--pdeathsig",
+        "KILL",
+        bin,
+        "tunnel",
+        "--no-autoupdate",
+        "--protocol",
+        "http2",
+        "--url",
+        bridge.origin,
+      ],
       { env: { HOME: root, PATH: "/usr/bin:/bin" }, stdout: "ignore", stderr: "pipe" },
     );
     cloud = proc;

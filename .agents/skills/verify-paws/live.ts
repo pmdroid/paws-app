@@ -1,3 +1,5 @@
+import { recoverBoat } from "./boat-recovery";
+import { randomUUID } from "node:crypto";
 import { boatFlow } from "./boat";
 import type { IssueVmDrivers } from "../../../src/issue-vm";
 import { kvmMachine } from "./kvm";
@@ -350,6 +352,7 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
   let code;
   try {
     const driverCommand = [process.execPath, "--no-env-file", import.meta.path];
+    const label = randomUUID().replaceAll("-", "");
     let boatKey: string | undefined;
     if (live) {
       const executable = Bun.spawnSync(["node", "-p", "process.execPath"]);
@@ -386,6 +389,7 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
       {
         env: {
           ...env,
+          PAWS_VERIFY_BOAT_LABEL: boat ? label : undefined,
           PAWS_CLOUDFLARED: boat ? (Bun.which("cloudflared") ?? undefined) : undefined,
           PAWS_TEST_VM_IMAGE: kvm ? process.env.PAWS_TEST_VM_IMAGE : undefined,
           PLAYWRIGHT_BROWSERS_PATH:
@@ -397,11 +401,14 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
         stderr: "inherit",
       },
     );
-    const interrupt = () => child.kill(kvm ? "SIGKILL" : "SIGTERM");
-    process.once("SIGINT", interrupt);
-    process.once("SIGTERM", interrupt);
+    const interrupt = () => {
+      if (child.exitCode === null) child.kill(kvm ? "SIGKILL" : "SIGTERM");
+    };
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", interrupt);
     try {
       code = await child.exited;
+      if (boatKey && code !== 0) await recoverBoat(evidence, label, boatKey);
     } finally {
       process.off("SIGINT", interrupt);
       process.off("SIGTERM", interrupt);
