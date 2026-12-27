@@ -44,10 +44,7 @@ export function stageToolCommand(
   };
 }
 
-export async function stageToolResult(
-  name: string,
-  result: RunAgentResult,
-): Promise<ToolResult> {
+export async function stageToolResult(name: string, result: RunAgentResult): Promise<ToolResult> {
   const report = result.toolReport;
   const output = result.checkToolOutput;
   if (
