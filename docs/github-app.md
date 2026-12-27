@@ -64,20 +64,22 @@ Each failing check prints one fix.
 
 ## Credit link
 
-Every commit is authored and committed by the App bot. To be credited, a member links a GitHub identity once in **Settings > Account > GitHub credit**:
+The App bot authors and commits the agent's changes. Paws credits the person who started the work, including work started through a linked Linear account. By default, Paws uses the GitHub account you signed in with. To choose a GitHub account for credit, open **Settings > Your account > GitHub credit**.
 
 1. Check the consent box for public commit and pull request credit.
 2. Select **Link GitHub identity** and approve the App on GitHub.
 
 Until the GitHub App is configured on the server, the section shows that prerequisite and **Refresh attribution** instead of the consent box.
 
-When that member delegates an issue, each commit of the run carries one `Co-authored-by: <name> <id+login@users.noreply.github.com>` trailer with their GitHub noreply address, and the pull request body credits their GitHub login. Paws reads the stored link at run start and makes no Linear or GitHub request for it. Work started in Paws has no Linear delegator and credits the person who started it the same way: their linked identity, or else the GitHub account they signed in to Paws with. A member who has not linked and did not sign in with GitHub, or who revoked the link with **Revoke attribution consent**, gets no trailer, and the run starts without waiting. The link also decides whose pull request feedback Paws follows: a review or comment reaches the agent only from a linked member who can push to the repository ([Ignored PR comments](configuration.md#merging)). The runner refuses a candidate whose new commits are not authored by the App bot or whose trailers differ from the run's credit.
+Your linked GitHub account takes precedence over the one you signed in with. Paws reads the account at run start and adds one `Co-authored-by: <name> <id+login@users.noreply.github.com>` trailer per commit and a credit line in the pull request body. If you have neither account or select **Revoke attribution consent**, work continues without credit. The runner checks the App bot identity and the credit trailers on the agent's new commits.
+
+Paws uses the same account to recognize your commits on the branch and your [pull request feedback](configuration.md#merging). You must be an active workspace member and have push access for feedback to reach the agent. Revoking consent also stops Paws from recognizing either account for these purposes.
 
 ### Open pull requests as me
 
 The same section has an **Open pull requests as me** box, off by default. Checking it runs the same App authorization again. Paws then keeps the user token, the refresh token and their expiry times from that exchange, sealed in `~/.paws/secrets` next to the envelope key. The file is tied to the member and to the verified GitHub id. The tokens never go into the database, a log line or an agent or runner environment. Paws refreshes the user token when it has less than five minutes left. Paws deletes the stored tokens when the member unchecks the box or revokes attribution. It also deletes them when GitHub refuses a refresh, the stored file is damaged, or the linked GitHub id changes. Relinking without the box keeps them. A GitHub outage or rate limit during a refresh keeps them too, and the next call tries again. If GitHub answers a link or a refresh with tokens Paws cannot read, the GitHub identity is still linked but no tokens are kept, and the box shows unchecked.
 
-When the member who delegated the issue has the box checked and a usable token, Paws creates that issue's pull request with their token, so GitHub shows it as opened by them with Paws. Only opening the pull request uses it. Pushing, title and body updates, comments, review requests, CI reruns, reviews and merging keep the App token. Paws does not ask the member to review a pull request they opened. If GitHub refuses the member's token with 401, 403 or 404, for example because the member cannot reach the repository, the App opens the pull request and the Linear session gets one line: "Opened as Paws: GitHub refused <login>'s token (<status>)." A delegator without the box, without a linked GitHub account, or whose token can't be refreshed gets a pull request opened by the App.
+If you started the work and checked the box, Paws uses your linked account's token to open the pull request. GitHub shows you as the author and Paws skips requesting your review. If the box is off, the link is missing, the token is unavailable or GitHub refuses it with 401, 403 or 404, the App opens the pull request. Pushing, title and body updates, comments, review requests, CI reruns, reviews and merging always use the App token.
 
 ## Screenshots on the pull request
 

@@ -137,7 +137,7 @@ async function fixture() {
   };
 }
 
-test.each(["closeoutStopLimits", "reviewFallback", "testRetries"] as const)(
+test.each(["closeoutStopLimits", "testRetries"] as const)(
   "command polling delivers %s only to compatible runners",
   async (capability) => {
     const f = await fixture();
@@ -153,18 +153,14 @@ test.each(["closeoutStopLimits", "reviewFallback", "testRetries"] as const)(
               closeoutRulesFirst: true as const,
               rulecheckMode: "shadow" as const,
             }
-          : capability === "closeoutStopLimits"
-            ? run
-            : { ...run, type: "review" as const };
+          : run;
       const extended =
         command.type === "checks"
           ? {
               ...command,
               testRetries: [{ id: "test", key: "a".repeat(64), attempt: 1, files: ["a.test.ts"] }],
             }
-          : command.type === "run"
-            ? { ...command, closeoutStopLimits: { refusals: 1, unavailable: 5 } }
-            : { ...command, fallback: true as const };
+          : { ...command, closeoutStopLimits: { refusals: 1, unavailable: 5 } };
       await f.work.assign(extended);
       const http = createRunnerWorkHttp(f.work);
       for (const supported of [false, true]) {

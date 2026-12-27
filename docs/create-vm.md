@@ -80,14 +80,15 @@ The Paws-managed firewall is retained when individual VMs are deleted. It is not
 
 The VM must reach Paws on both ports: 8787 for enrollment and 8788 for the runner's mTLS connection. With a [private enrollment address](runner-enrollment.md#a-private-enrollment-address), enrollment uses the port of `PAWS_RUNNER_ENROLLMENT_URL`, 8789 in its example, so open that port in place of 8787 below. When `PAWS_PUBLIC_URL` or `PAWS_RUNNER_URL` is a Tailscale hostname such as `https://agentbox.tailnet-name.ts.net:8787`, an exe.dev VM cannot reach it from the internet. Paws stays private, and the VM joins your tailnet instead.
 
-1. In the Tailscale admin console, under **Settings > Keys**, generate an auth key that is:
+1. In the Tailscale admin console, under **Settings > Trust credentials**, create an OAuth client for the tag `tag:paws-runner` with these scopes:
 
-   - **Reusable**, so each VM installation can use it.
-   - **Pre-approved** (pre-authorized), so the VM joins without a manual approval.
-   - **Tagged** `tag:paws-runner`, so the ACL below applies and the VM is not owned by your user.
-   - **Not ephemeral**, so a stopped VM is not removed from the tailnet.
+   - **Auth Keys** (`auth_keys`, write), so Paws can make one key for each VM.
+   - **Devices Core** (`devices:core`, write), so Paws can remove a VM from the tailnet when it deletes the VM.
+   - **Policy File** (`policy_file:read`) and **DNS** (`dns:read`), read only. Paws needs them only for the setup check below.
 
-   Save it on Workspace › Runner VMs.
+   Save the client secret (`tskey-client-…`) on Workspace › Runner VMs. The client belongs to the tailnet, not to the person who made it, so it keeps working when that person leaves. For each VM Paws makes a single-use, pre-approved key tagged `tag:paws-runner` that expires after 10 minutes, and only that key reaches the VM; the client secret stays with Paws. VMs join as lasting devices, not ephemeral ones, so a stopped VM is not removed from the tailnet while it sleeps. When Paws deletes a VM, it also removes the VM's device from the tailnet.
+
+   An auth key still works in the same field. Under **Settings > Keys**, make it reusable, pre-approved, tagged `tag:paws-runner` and not ephemeral. Every VM then shares that key, Paws can't remove deleted VMs from the tailnet, and only the next VM join tests it.
 
 2. In the tailnet policy file, declare the tag and let `tag:paws-runner` reach only the Paws host on ports 8787 and 8788. Replace `100.x.y.z` with the Paws machine's Tailscale IP, and keep your existing rules:
 
@@ -105,13 +106,13 @@ The VM must reach Paws on both ports: 8787 for enrollment and 8788 for the runne
 
    With grants instead of ACLs, the rule is `{ "src": ["tag:paws-runner"], "dst": ["paws"], "ip": ["tcp:8787", "tcp:8788"] }`. Nothing else should accept `tag:paws-runner` as a source.
 
-3. Open Workspace › Integrations. The `tailscale-authkey` check under Prerequisites passes when the key is present and readable.
+3. With an OAuth client saved, Workspace › Runner VMs checks the setup right away, again every 6 hours, and when you press **Check now** on the Tailscale row. It tests that the client signs in and has its scopes, makes a test key tagged `tag:paws-runner` and deletes it, reads the devices, looks in the policy file for an owner of the tag, a rule that lets it reach other machines and a rule that lets people reach it for previews, and checks that MagicDNS is on. A missing read scope or rule shows as something to fix and doesn't stop VMs. Tailscale has no way to report HTTPS certificates, so each VM join tests them when it reaches Paws. The `tailscale-authkey` check under Prerequisites on Workspace › Integrations shows the latest result; with an auth key it passes when the key is present and readable.
 
 With the key saved, provisioning adds a `tailnet` step after the install and before enrollment. The VM installs a pinned Tailscale static release whose SHA-256 Paws checks before unpacking. No install script runs. On an exe.dev VM, before the join it installs and enables `systemd-resolved` with exe.dev's resolver (`169.254.169.254`) as its upstream in `/etc/systemd/resolved.conf.d/paws-upstream.conf`, and links `/etc/resolv.conf` to its stub. A boat VM keeps its own systemd-resolved, which already works with Tailscale. tailscaled then configures MagicDNS through resolved, and `*.localhost` names resolve to loopback as on Ubuntu CI. The VM then joins with `tailscale up --hostname=<vm name>` and waits until it resolves the Paws host and `/health` answers. Last, it checks that it resolves github.com, the Paws host and `probe.localhost` (to a loopback address); a failure ends the step with "the VM cannot resolve *.localhost names" and the check's output. A VM that is already on the tailnet repeats the resolved setup, which changes nothing once in place, and both checks.
 
-The auth key never appears on a command line. The VM makes a fresh RSA key in its root-only stage directory, Paws sends the auth key encrypted to it, and the VM decrypts it into a root-only mode 0600 file. That file is deleted right after `tailscale up`, whether the join succeeded or failed. The key is not logged and not put in the agent environment.
+The VM's auth key never appears on a command line. The VM makes a fresh RSA key in its root-only stage directory, Paws sends the auth key encrypted to it, and the VM decrypts it into a root-only mode 0600 file. That file is deleted right after `tailscale up`, whether the join succeeded or failed. The key is not logged and not put in the agent environment.
 
-Without a saved Tailscale auth key, the step is skipped and a Paws on a public URL provisions as before. When `PAWS_RUNNER_URL`, or the URL the VM enrolls through (`PAWS_RUNNER_ENROLLMENT_URL`, else `PAWS_PUBLIC_URL`), ends in `.ts.net` and the key is missing, Paws refuses to create a VM before it calls exe.dev and names the missing key and the URL that needs it. With `PAWS_RUNNER_URL` set, the VM's runner connects to that origin instead of the `PAWS_PUBLIC_URL` host.
+Without a saved Tailscale OAuth client or auth key, the step is skipped and a Paws on a public URL provisions as before. When `PAWS_RUNNER_URL`, or the URL the VM enrolls through (`PAWS_RUNNER_ENROLLMENT_URL`, else `PAWS_PUBLIC_URL`), ends in `.ts.net` and the key is missing, Paws refuses to create a VM before it calls exe.dev and names the missing key and the URL that needs it. With `PAWS_RUNNER_URL` set, the VM's runner connects to that origin instead of the `PAWS_PUBLIC_URL` host.
 
 If the step fails, the Runners page shows a `tailnet:` message. `cannot resolve <host>` usually means MagicDNS is off for the tailnet. `<url> did not answer` usually means the ACL does not let `tag:paws-runner` reach port 8787.
 

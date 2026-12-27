@@ -48,20 +48,20 @@ export function checksFor(ids: string[]) {
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const guest = args.includes("--guest");
+  const kvm = args.includes("--kvm");
   const image = process.env.PAWS_TEST_VM_IMAGE;
-  const browser = guest || args.includes("--browser");
-  const ids = args.includes("--all")
-    ? families.map(([id]) => id!)
-    : [...new Set(args.filter((arg) => arg !== "--browser" && arg !== "--guest"))];
+  const browser = guest || kvm || args.includes("--browser");
+  const selected = args.filter((arg) => !["--browser", "--guest", "--kvm"].includes(arg));
+  const ids = args.includes("--all") ? families.map(([id]) => id!) : [...new Set(selected)];
   if (
     !ids.length ||
-    (guest && (!image || !ids.includes("F57"))) ||
+    (guest && kvm) ||
+    ((guest || kvm) && (!image || !ids.includes("F57"))) ||
     (browser && !ids.includes("F66")) ||
-    (args.includes("--all") &&
-      args.some((arg) => arg !== "--all" && arg !== "--browser" && arg !== "--guest"))
+    (args.includes("--all") && selected.length !== 1)
   )
     throw new Error(
-      "Choose workflow IDs or --all. Use --browser with F66 or --guest with F57, F66 and PAWS_TEST_VM_IMAGE.",
+      "Choose workflow IDs or --all. Use --browser with F66 or one of --guest and --kvm with F57, F66 and PAWS_TEST_VM_IMAGE.",
     );
   const { tests, proofs } = checksFor(ids);
   const parent = resolve(process.env.PAWS_EVIDENCE_DIR ?? join(root, "proof-evidence"));
@@ -81,7 +81,17 @@ if (import.meta.main) {
       stderr: "inherit",
       env: { ...process.env, PAWS_EVIDENCE_DIR: directory },
     });
-    if ((await child.exited) === 0) return true;
+    const interrupt = () => {
+      child.kill("SIGTERM");
+      process.exitCode = 130;
+    };
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", interrupt);
+    const code = await child.exited;
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+    if (process.exitCode === 130) process.exit(130);
+    if (code === 0) return true;
     process.exitCode = 1;
     return false;
   };
@@ -102,13 +112,15 @@ if (import.meta.main) {
   const captured =
     browser &&
     (await run("run", "build:dashboard")) &&
-    (await run(".agents/skills/verify-paws/live.ts", "--scripted"));
-  let checked = false;
+    (await run(".agents/skills/verify-paws/live.ts", "--scripted", ...(kvm ? ["--kvm"] : [])));
+  let vmResult: "Workflow" | "Pass" | "Fail" | "Not run" = "Not run";
+  if (kvm) vmResult = captured ? "Workflow" : "Fail";
   if (guest && captured && image) {
     try {
       verifyGuest(directory, image);
-      checked = true;
+      vmResult = "Pass";
     } catch (error) {
+      vmResult = "Fail";
       console.error("Guest checkout failed", error);
       process.exitCode = 1;
     }
@@ -118,7 +130,7 @@ if (import.meta.main) {
     ids.map((id) => ({ id, ...checksFor([id]) })),
     revision,
     browser ? (captured ? "Pass" : "Fail") : "Not run",
-    guest && captured ? (checked ? "Pass" : "Fail") : "Not run",
+    vmResult,
   );
   console.log(join(directory, "matrix-results.md"));
   if (!success) process.exitCode = 1;

@@ -754,7 +754,6 @@ function decodeHostAnswer(response: string, what: string): string {
 }
 
 export type RunnerWorkerEvent =
-  | { type: "preview_review"; head: string; checks: string[]; requestId: string }
   | { type: "closeout_output"; sha256: string }
   | {
       type: "closeout_policy";
@@ -772,6 +771,7 @@ export type RunnerWorkerEvent =
   | { type: "acp"; event: AcpEvent }
   | {
       type: "question";
+      previewReview?: { head: string; checks: string[] };
       requestId: string;
       question: string;
       context?: string;
@@ -3231,8 +3231,6 @@ export async function executeRunnerCommand(
       );
     }
     enterPhase("verify");
-    if (command.type === "review" && command.fallback === true && run.identity)
-      run.identity = { ...run.identity, fallback: true };
     const usage =
       command.type === "probe" || command.type === "login_check"
         ? undefined
@@ -3455,7 +3453,13 @@ export async function executeRunnerCommand(
         .map((c) => c.id);
       if (live && ids.length) {
         const requestId = randomUUID();
-        emit({ type: "preview_review", checks: ids, head, requestId });
+        emit({
+          type: "question",
+          question: "Approve the live preview for commit " + head + " in Paws.",
+          options: [],
+          previewReview: { checks: ids, head },
+          requestId,
+        });
         const cancel = new AbortController();
         const signal = AbortSignal.any([
           cancel.signal,

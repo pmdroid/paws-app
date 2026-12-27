@@ -197,12 +197,11 @@ for (const type of ["run", "review"] as const)
     20_000,
   );
 
-test("routed Codex rejects probes, fallback, other models and alternate endpoints before launch", async () => {
+test("routed Codex rejects probes, other models and alternate endpoints before launch", async () => {
   const f = await fixture();
   const probe = { ...common, type: "probe", expiresAt: f.run.expiresAt } as const;
   for (const command of [
     probe,
-    { ...f.review, fallback: true as const },
     { ...f.run, profile: { ...profile, model: "gpt-5.6-luna" } },
     { ...f.review, profile: { ...profile, model: "other/one:free" } },
     {

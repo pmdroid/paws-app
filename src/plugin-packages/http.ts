@@ -6,7 +6,12 @@ import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { createBodyReader } from "../webhook-body";
 import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
 import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
-import { pluginState, runnersUseOwnCopy, type InstalledPlugins } from "./startup";
+import {
+  pluginsNeedRestart,
+  pluginState,
+  runnersUseOwnCopy,
+  type InstalledPlugins,
+} from "./startup";
 
 const install = z.union([
   z.strictObject({ package: z.string().max(214), source: z.literal("clone") }),
@@ -74,6 +79,8 @@ export async function handlePluginPackages(
       moved: moved.inUse.map(({ vms: _vms, ...plugin }) => plugin),
       available: moved.available,
       canInstall: admin && (await packages.mayInstall(actor)),
+      pluginsOff: options.installed.off,
+      needsRestart: pluginsNeedRestart(options.installed, plugins),
       plugins: plugins.map(({ manifest, source, installedAt }) => ({
         package: manifest.package,
         version: manifest.version,

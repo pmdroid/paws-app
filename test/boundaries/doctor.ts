@@ -9,4 +9,5 @@ export default [
   "plugins",
   "closeout-spec",
   "repository-config",
+  "tailnet",
 ];

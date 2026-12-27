@@ -82,36 +82,6 @@ describePglite((open) => {
     }
   });
 
-  test("legacy Slack rows are retained but never leased", async () => {
-    const { db, close } = await open();
-    try {
-      await db.run((q) =>
-        q.exec(
-          q.orm.insert(q.t.outbox).values({
-            target: "slack",
-            op: "chat.postMessage",
-            idempotencyKey: "legacy-notification",
-            payload: {},
-            createdAt: 0,
-          }),
-        ),
-      );
-      const id = await enqueue(db, { op: "activity", idempotencyKey: "current" });
-      const claimed = await db.run((q) => claimOutboxHeadsSteps(q, { now: 2_000 }));
-      expect(claimed.map((row) => row.id)).toEqual([id]);
-      expect(await db.run((q) => listOutboxSteps(q))).toContainEqual(
-        expect.objectContaining({
-          target: "slack",
-          status: "pending",
-          lockedBy: null,
-          attempts: 0,
-        }),
-      );
-    } finally {
-      await close();
-    }
-  });
-
   test("a claim takes each key's head, skips blocked keys and leases the row", async () => {
     const { db, close } = await open();
     try {

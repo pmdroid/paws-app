@@ -31,23 +31,14 @@ const DEFAULTS = {
   implementer: {
     label: "Implementer",
     hint: "Used by every issue unless a repository's .agents/paws.yaml chooses otherwise. Defaults and presets support built-in agents only.",
-    empty: "",
     variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT",
   },
   reviewer: {
     label: "Reviewer",
     hint: "Reviews pull requests before Closeout accepts them.",
-    empty: "",
     variable: "PAWS_DEFAULT_REVIEWER_AGENT",
   },
-  reviewerFallback: {
-    label: "Reviewer fallback",
-    hint: "Reviews when the reviewer is unavailable, for example at its usage limit.",
-    empty: "None",
-    variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT",
-  },
 };
-type DefaultRole = keyof typeof DEFAULTS;
 const PROFILE_FIELDS = ["agent", "model", "effort"] as const;
 const sameProfiles = ({ implementer, reviewer }: AgentPreset) =>
   implementer.agent === reviewer.agent && implementer.model === reviewer.model;
@@ -139,7 +130,7 @@ export function renderAgentSettings(view: SettingsView): string {
   return `${view.catalogError ? loadFailed("model choices", 'data-settings="models"', "") : ""}<form id="agent-settings-form">
     <fieldset class="settings-agents" ${view.busy ? "disabled" : ""}>
       ${view.data?.retiredAgent ? '<p class="ds-hint">Grok is no longer supported. Paws uses defaults for affected settings. Save to clear this notice.</p>' : ""}
-    ${settingsSection(choice ? "Workspace defaults" : "Global defaults")}${(Object.keys(DEFAULTS) as DefaultRole[]).map((role) => defaultRow(view, role)).join("")}
+    ${settingsSection(choice ? "Workspace defaults" : "Global defaults")}${ROLES.map((role) => defaultRow(view, role)).join("")}
       ${settingsSection("Routing presets")}${settingsRow(
         {
           label: "Presets",
@@ -175,13 +166,9 @@ function code(text: string, attributes = ""): string {
 }
 
 /* Why: Where a default comes from. The Paws host's environment sets it, so the page only shows it. */
-function defaultSource(view: SettingsView, role: DefaultRole): string {
-  const profile = view.data!.defaults[role];
-  const { variable, empty } = DEFAULTS[role];
-  if (!profile && empty) return `Set ${code(variable)} on the Paws host to choose one.`;
-  const all = (profile?.source?.variable ?? variable).replace(/_AGENT$/, "_*");
-  if (empty) return `Set by ${code(all)} on the Paws host.`;
-  const { sources = {} } = view.data!.defaults[role as AgentRole];
+function defaultSource(view: SettingsView, role: AgentRole): string {
+  const { source, sources = {} } = view.data!.defaults[role];
+  const all = (source?.variable ?? DEFAULTS[role].variable).replace(/_AGENT$/, "_*");
   const set = PROFILE_FIELDS.filter((field) => sources[field]?.source === "environment");
   if (set.length === 0) return `Set ${code(all)} on the Paws host to change it.`;
   const names =
@@ -245,15 +232,15 @@ function workspaceImplementer(choice: Choice, pending?: string) {
   return `<div data-default="implementer">${settingsRow({ label: "Implementer", controlId: select ? "workspace-implementer" : undefined, hint }, select + prompt)}</div>`;
 }
 
-function defaultRow(view: SettingsView, role: DefaultRole): string {
+function defaultRow(view: SettingsView, role: AgentRole): string {
   const choice = view.data?.workspaceChoice;
   if (role === "implementer" && choice) return workspaceImplementer(choice, view.pendingAgent);
-  const { label, hint, empty } = DEFAULTS[role];
+  const { label, hint } = DEFAULTS[role];
   const profile = view.data!.defaults[role];
   const id = `default-${role}`;
   const problems = role === "reviewer" ? settingsProblems(view.data!) : [];
   const warnings = role === "reviewer" && view.saved ? (view.warnings ?? []) : [];
-  if (role === "reviewer" && choice && profile) {
+  if (role === "reviewer" && choice) {
     const current = view.pendingAgent ?? choice.selected?.agent;
     const model = current === choice.selected?.agent ? choice.selected?.model : null;
     if (current === profile.agent && model === profile.model)
@@ -261,16 +248,13 @@ function defaultRow(view: SettingsView, role: DefaultRole): string {
         "Independent review needs a different agent or model. Check your reviewer settings.",
       );
   }
-  const fields =
-    profile && role !== "reviewerFallback"
-      ? `<div data-design-primitive><div class="ws-profile">${profileParts(profile, view)
-          .map((value, index) => {
-            const fieldLabel = ["Agent", "Model", "Effort"][index]!;
-            const field = index === 0 ? id : id + "-" + fieldLabel.toLowerCase();
-            return `<div><label for="${field}">${fieldLabel}</label><input id="${field}" type="text" readonly value="${esc(value)}" aria-describedby="${id}-hint ${id}-source"></div>`;
-          })
-          .join("")}</div></div>`
-      : `<input id="${id}" type="text" readonly value="${esc(profile ? profileSummary(profile, view) : empty)}" aria-describedby="${id}-hint ${id}-source">`;
+  const fields = `<div data-design-primitive><div class="ws-profile">${profileParts(profile, view)
+    .map((value, index) => {
+      const fieldLabel = ["Agent", "Model", "Effort"][index]!;
+      const field = index === 0 ? id : id + "-" + fieldLabel.toLowerCase();
+      return `<div><label for="${field}">${fieldLabel}</label><input id="${field}" type="text" readonly value="${esc(value)}" aria-describedby="${id}-hint ${id}-source"></div>`;
+    })
+    .join("")}</div></div>`;
   return `<div data-default="${role}">${settingsRow(
     { label, controlId: id, hint },
     `${fields}<p class="ds-hint" id="${id}-source">${defaultSource(view, role)}</p>${problems.map((problem) => `<p class="settings-agents-error" role="alert">${esc(problem)}</p>`).join("")}${
@@ -406,13 +390,7 @@ function rowError(
 }
 
 function editableSettings({
-  defaults: {
-    implementer: _implementer,
-    reviewer: _reviewer,
-    reviewerFallback: _reviewerFallback,
-    helper: _helper,
-    ...defaults
-  },
+  defaults: { implementer: _implementer, reviewer: _reviewer, helper: _helper, ...defaults },
   presets,
   revision,
 }: AgentSettings) {

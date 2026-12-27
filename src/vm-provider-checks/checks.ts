@@ -29,10 +29,17 @@ export type VmProviderCheckResult = {
 
 export type VmProviderKeyCheck = (signal: AbortSignal) => Promise<VmProviderCheckResult>;
 
+/* Why: Null means this key has nothing to check now, such as a pasted Tailscale auth key that only
+ * a VM join can test, so no result is saved.
+ */
+export type VmProviderOptionalKeyCheck = (
+  signal: AbortSignal,
+) => Promise<VmProviderCheckResult | null>;
+
 export type VmProviderChecksOptions = {
   db: Db;
   home: string;
-  checks: Partial<Record<VmProviderKeyName, VmProviderKeyCheck>>;
+  checks: Partial<Record<VmProviderKeyName, VmProviderKeyCheck | VmProviderOptionalKeyCheck>>;
   now?: () => number;
   timeoutMs?: number;
 };
@@ -59,7 +66,7 @@ export function createVmProviderChecks(options: VmProviderChecksOptions): VmProv
     const check = canCheck(name) ? options.checks[name] : undefined;
     if (check === undefined) return null;
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-    const late = Promise.withResolvers<VmProviderCheckResult>();
+    const late = Promise.withResolvers<VmProviderCheckResult | null>();
     const onAbort = () => {
       const message = `The ${name} check did not finish within ${timeoutMs / 1000} s.`;
       late.resolve({

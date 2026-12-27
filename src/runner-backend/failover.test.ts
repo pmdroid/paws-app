@@ -2,7 +2,7 @@ import { tempStore } from "../../test/pglite";
 import { recoveryPrompt } from "./recovery-note";
 import { describe, expect, test } from "bun:test";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
-import { quotaSignal, RecoveryBudgetExhausted, usageLimitCause } from "../core";
+import { RecoveryBudgetExhausted } from "../core";
 import {
   failoverCallId,
   RetryableRunnerError,
@@ -294,148 +294,30 @@ describe("usage limits pause the task instead of failing it", () => {
   });
 });
 
-describe("a review whose agent is limited everywhere moves to the fallback profile", () => {
+test("a review whose agent is limited everywhere waits for the reset and stays with its agent", async () => {
   const claude = { agent: "claude" as const, model: "opus" };
-  const codex = { agent: "codex" as const, model: "gpt-6-sol" };
-  function review(fallbackProfile?: RunAgentOptions["fallbackProfile"]): RunAgentOptions {
-    return {
-      ...input(),
-      role: "reviewer",
-      profile: claude,
-      ...(fallbackProfile ? { fallbackProfile } : {}),
-    };
-  }
-  function reviewers() {
-    const profiles: (string | null)[] = [];
-    const fallbacks: (true | undefined)[] = [];
-    const progress: string[] = [];
-    let first = true;
-    const attempt: FailoverAttempt = async (options, _excluded, limit) => {
-      if (options.profile?.agent === "claude" && limit && limit.resumeAt > RESET - 3_600_000)
+  const reviewed: string[] = [];
+  const pauses: number[] = [];
+  const result = await runWithFailover(
+    { ...input(), role: "reviewer", profile: claude },
+    async (options, _excluded, limit) => {
+      if (limit && limit.resumeAt > RESET - 3_600_000)
         throw new UsageLimitPause("claude", limit.resumeAt, limit.resetsAt, limit.runnerId);
-      profiles.push(options.profile ? `${options.profile.agent}/${options.profile.model}` : null);
-      fallbacks.push(options.reviewFallback);
-      if (first) {
-        first = false;
-        throw limited("agentbox", RESET);
-      }
+      reviewed.push(`${options.profile!.agent}/${options.profile!.model}`);
+      if (reviewed.length === 1) throw limited("agentbox", RESET);
       return { ...done(), role: "reviewer" };
-    };
-    const pauses: number[] = [];
-    const wait = {
+    },
+    async () => undefined,
+    {
       now: () => RESET - 3 * 3_600_000,
-      async pause(limit: UsageLimitPause) {
+      async pause(limit) {
         pauses.push(limit.resumeAt);
       },
-    };
-    const onEvent: RunAgentOptions["onEvent"] = (event) => {
-      if (event.type === "progress") progress.push(event.text);
-    };
-    return { profiles, fallbacks, progress, pauses, attempt, wait, onEvent };
-  }
-
-  test("Claude at its weekly limit on every runner reviews with Codex instead of waiting", async () => {
-    const runners = reviewers();
-    const result = await runWithFailover(
-      { ...review(codex), onEvent: runners.onEvent },
-      runners.attempt,
-      async () => undefined,
-      runners.wait,
-    );
-    expect(result.stopReason).toBe("end_turn");
-    expect(runners.profiles).toEqual(["claude/opus", "codex/gpt-6-sol"]);
-    expect(runners.fallbacks).toEqual([undefined, true]);
-    expect(runners.pauses).toEqual([]);
-    expect(runners.progress).toEqual([
-      "claude reached its usage limit on every runner. Reviewing with codex gpt-6-sol instead.",
-    ]);
-  });
-
-  test("the note about the fallback names a plugin agent by its label", async () => {
-    const runners = reviewers();
-    await runWithFailover(
-      { ...review({ agent: "acme-quill" as "codex", model: null }), onEvent: runners.onEvent },
-      runners.attempt,
-      async () => undefined,
-      { ...runners.wait, label: async (id) => (id === "acme-quill" ? "Quill" : id) },
-    );
-    expect(runners.progress).toEqual([
-      "claude reached its usage limit on every runner. Reviewing with Quill instead.",
-    ]);
-  });
-
-  test("fallback placement does not add a stopped attempt after quota exhaustion", async () => {
-    let calls = 0;
-    const attempt: FailoverAttempt = async (_options, _excluded, limit) => {
-      switch (++calls) {
-        case 1:
-          throw limited("agentbox", RESET);
-        case 2:
-          throw new UsageLimitPause("claude", limit!.resumeAt, RESET, "agentbox");
-        case 3:
-          throw new RetryableRunnerError("backup", "Interrupted");
-        default:
-          throw new RetryableRunnerError("backup", "Lost the session");
-      }
-    };
-    await expect(
-      runWithFailover(review(codex), attempt, async () => {}, reviewers().wait),
-    ).rejects.toMatchObject({
-      name: "RecoveryBudgetExhausted",
-      attempts: 3,
-      stops: [
-        { where: "agentbox", reason: "The runner agent exhausted its observed quota." },
-        { where: "backup", reason: "Interrupted" },
-        { where: "backup", reason: "Lost the session" },
-      ],
-    });
-  });
-
-  test("a Codex usage limit moves the review to the configured fallback", async () => {
-    const reset = new Date(2030, 10, 11, 6, 35).getTime();
-    const { resetsAt } = quotaSignal(
-      `Run failed during agent: ${usageLimitCause(reset)}`,
-      reset - 3_600_000,
-    )!;
-    expect(resetsAt).toBe(reset);
-    const reviewed: string[] = [];
-    const pauses: number[] = [];
-    const attempt: FailoverAttempt = async (options, _excluded, limit) => {
-      if (options.profile?.agent === "codex" && limit)
-        throw new UsageLimitPause("codex", limit.resumeAt, limit.resetsAt, limit.runnerId);
-      reviewed.push(options.profile!.agent);
-      if (options.profile?.agent === "codex")
-        throw new RetryableRunnerError(
-          "agentbox",
-          "The reviewer agent reached its usage limit.",
-          "/nonexistent/acp.jsonl",
-          false,
-          { resetsAt },
-        );
-      return { ...done(), role: "reviewer" };
-    };
-    const result = await runWithFailover(
-      { ...input(), role: "reviewer", profile: codex, fallbackProfile: claude },
-      attempt,
-      async () => undefined,
-      {
-        now: () => reset - 3_600_000,
-        async pause(limit: UsageLimitPause) {
-          pauses.push(limit.resumeAt);
-        },
-      },
-    );
-    expect(result.stopReason).toBe("end_turn");
-    expect(reviewed).toEqual(["codex", "claude"]);
-    expect(pauses).toEqual([]);
-  });
-
-  test("without a fallback profile the review waits for the reset as before", async () => {
-    const runners = reviewers();
-    await runWithFailover(review(), runners.attempt, async () => undefined, runners.wait);
-    expect(runners.profiles).toEqual(["claude/opus", "claude/opus"]);
-    expect(runners.pauses).toEqual([RESET + 60_000]);
-  });
+    },
+  );
+  expect(result.stopReason).toBe("end_turn");
+  expect(reviewed).toEqual(["claude/opus", "claude/opus"]);
+  expect(pauses).toEqual([RESET + 60_000]);
 });
 
 describe("agent settings changed during a quota wait", () => {
@@ -443,12 +325,10 @@ describe("agent settings changed during a quota wait", () => {
   const codex = { agent: "codex" as const, model: "gpt-6-sol" };
 
   test("retries the same invocation using the changed profile without its stale quota", async () => {
-    let profiles: Awaited<ReturnType<NonNullable<RunAgentOptions["resolveProfiles"]>>> = {
-      profile: claude,
-    };
+    let profile: RunAgentOptions["profile"] = claude;
     const attempted: string[] = [];
     await runWithFailover(
-      { ...input(), ...profiles, resolveProfiles: async () => profiles },
+      { ...input(), profile, resolveProfile: async () => profile },
       async (options, excluded, limit) => {
         attempted.push(options.profile!.agent);
         if (attempted.length === 1) throw new UsageLimitPause("claude", RESET, RESET, null);
@@ -461,7 +341,7 @@ describe("agent settings changed during a quota wait", () => {
         now: () => RESET - 60_000,
         async pause(_limit, changed) {
           expect(await changed?.()).toBe(false);
-          profiles = { profile: codex };
+          profile = codex;
           expect(await changed?.()).toBe(true);
         },
       },
@@ -469,35 +349,13 @@ describe("agent settings changed during a quota wait", () => {
     expect(attempted).toEqual(["claude", "codex"]);
   });
 
-  test("unchanged settings preserve the active fallback after its own quota pause", async () => {
-    const profiles = { profile: claude, fallbackProfile: codex };
-    const attempted: string[] = [];
-    await runWithFailover(
-      { ...input(), ...profiles, role: "reviewer", resolveProfiles: async () => ({ ...profiles }) },
-      async (options) => {
-        attempted.push(options.profile!.agent);
-        if (attempted.length < 3)
-          throw new UsageLimitPause(options.profile!.agent, RESET, RESET, null);
-        return done();
-      },
-      async () => undefined,
-      {
-        now: () => RESET - 60_000,
-        async pause(_limit, changed) {
-          expect(await changed?.()).toBe(false);
-        },
-      },
-    );
-    expect(attempted).toEqual(["claude", "codex", "codex"]);
-  });
-
   test("settings changes do not reset the usage retry budget", async () => {
-    let profiles = { profile: claude as RunAgentOptions["profile"] };
+    let profile: RunAgentOptions["profile"] = claude;
     let attempts = 0;
     let waits = 0;
     await expect(
       runWithFailover(
-        { ...input(), ...profiles, resolveProfiles: async () => profiles },
+        { ...input(), profile, resolveProfile: async () => profile },
         async (options) => {
           attempts++;
           throw new UsageLimitPause(options.profile!.agent, RESET, RESET, null);
@@ -507,7 +365,7 @@ describe("agent settings changed during a quota wait", () => {
           now: () => RESET - 60_000,
           async pause(_limit, changed) {
             waits++;
-            profiles = { profile: profiles.profile!.agent === "claude" ? codex : claude };
+            profile = profile!.agent === "claude" ? codex : claude;
             expect(await changed?.()).toBe(true);
           },
         },
@@ -515,31 +373,6 @@ describe("agent settings changed during a quota wait", () => {
     ).rejects.toBeInstanceOf(RecoveryBudgetExhausted);
     expect(attempts).toBe(MAX_RECOVERIES + 1);
     expect(waits).toBe(MAX_RECOVERIES + 1);
-  });
-
-  test("a fallback added while waiting is used", async () => {
-    let profiles: Awaited<ReturnType<NonNullable<RunAgentOptions["resolveProfiles"]>>> = {
-      profile: claude,
-    };
-    const attempted: string[] = [];
-    await runWithFailover(
-      { ...input(), ...profiles, role: "reviewer", resolveProfiles: async () => profiles },
-      async (options) => {
-        attempted.push(options.profile!.agent);
-        if (options.profile!.agent === "claude")
-          throw new UsageLimitPause("claude", RESET, RESET, null);
-        return done();
-      },
-      async () => undefined,
-      {
-        now: () => RESET - 60_000,
-        async pause(_limit, changed) {
-          profiles = { profile: claude, fallbackProfile: codex };
-          expect(await changed?.()).toBe(true);
-        },
-      },
-    );
-    expect(attempted).toEqual(["claude", "claude", "codex"]);
   });
 });
 
@@ -824,7 +657,7 @@ test("switching to saved settings keeps that configuration's spent failures and 
   const claude = { agent: "claude" as const, model: "opus" };
   const codex = { agent: "codex" as const, model: "gpt-6-sol" };
   const { ledger } = memoryLedger();
-  const codexKey = JSON.stringify([["codex", "gpt-6-sol", null], null, null]);
+  const codexKey = JSON.stringify(["codex", "gpt-6-sol", null]);
   for (const runnerId of ["runner-1", "runner-2"])
     await ledger.record({
       policyKey: codexKey,
@@ -832,14 +665,12 @@ test("switching to saved settings keeps that configuration's spent failures and 
       runnerId,
       excludedKey: runnerId,
     });
-  let profiles: Awaited<ReturnType<NonNullable<RunAgentOptions["resolveProfiles"]>>> = {
-    profile: claude,
-  };
+  let profile: RunAgentOptions["profile"] = claude;
   let now = RESET - 1;
   const attempted: [string, string[]][] = [];
   await expect(
     runWithFailover(
-      { ...input(), ...profiles, resolveProfiles: async () => profiles },
+      { ...input(), profile, resolveProfile: async () => profile },
       async (options, avoid) => {
         attempted.push([options.profile!.agent, [...avoid]]);
         if (attempted.length === 1) throw new UsageLimitPause("claude", RESET, RESET, null);
@@ -849,7 +680,7 @@ test("switching to saved settings keeps that configuration's spent failures and 
       {
         now: () => now,
         async pause() {
-          profiles = { profile: codex };
+          profile = codex;
           now = RESET;
         },
       },

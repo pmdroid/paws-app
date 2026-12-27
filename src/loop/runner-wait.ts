@@ -21,9 +21,8 @@ export const missingModelReason = (role: string, agent: string, model: string) =
   `${MISSING_MODEL_REASON}${role}:${agent}:${model}`;
 
 export function* applyModelAnswersSteps(q: Q, itemId: string, profiles: AgentProfiles) {
-  for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
+  for (const role of ["implementer", "reviewer"] as const) {
     const profile = profiles[role];
-    if (!profile) continue;
     let model = profile.model;
     const seen = new Set<string>();
     while (model && !seen.has(model)) {
@@ -31,7 +30,7 @@ export function* applyModelAnswersSteps(q: Q, itemId: string, profiles: AgentPro
       const answer = yield* answeredItemQuestionSteps(
         q,
         itemId,
-        missingModelReason(role === "implementer" ? role : "reviewer", profile.agent, model),
+        missingModelReason(role, profile.agent, model),
       );
       if (!answer || answer === "Retry") break;
       model = answer;

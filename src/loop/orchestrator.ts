@@ -269,7 +269,6 @@ import {
   git,
   removeWorktree,
   resolveAdapter,
-  providerFor,
   worktreePath,
   mirrorPath,
   branchName,
@@ -6338,31 +6337,28 @@ export class Orchestrator {
     );
     if (conflict) return (await this.askAboutModel(item.id, conflict)) ? "asked" : null;
     if (!itemRunners) return null;
-    const { reviewer, reviewerFallback } = await this.profileSnapshot(runId);
-    const [codes, reasons, untils]: [string[], string[], number[]] = [[], [], []];
-    for (const profile of reviewerFallback ? [reviewer, reviewerFallback] : [reviewer]) {
-      const verdicts = runnerVerdictsOnly(
-        await this.store.run((q) =>
-          itemRunners(q, item.id, { ...profile, role: "reviewer" }, this.now()),
-        ),
-      );
-      if (!verdicts || verdicts.runners.some((runner) => !runner.rejection)) return null;
-      const alternatives = missingModelOptions(verdicts.runners);
-      if (
-        profile === reviewer &&
-        alternatives &&
-        profile.model &&
-        (await this.askAboutModel(
-          item.id,
-          new RunnerModelUnavailable("reviewer", profile.agent, profile.model, alternatives, []),
-        ))
-      )
-        return "asked";
-      if (!verdicts.runners.length) codes.push("offline");
-      codes.push(...verdicts.runners.map((runner) => runner.code ?? "other"));
-      reasons.push(...verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`));
-      untils.push(...verdicts.runners.flatMap((runner) => runner.cooldown?.until ?? []));
-    }
+    const { reviewer } = await this.profileSnapshot(runId);
+    const verdicts = runnerVerdictsOnly(
+      await this.store.run((q) =>
+        itemRunners(q, item.id, { ...reviewer, role: "reviewer" }, this.now()),
+      ),
+    );
+    if (!verdicts || verdicts.runners.some((runner) => !runner.rejection)) return null;
+    const alternatives = missingModelOptions(verdicts.runners);
+    if (
+      alternatives &&
+      reviewer.model &&
+      (await this.askAboutModel(
+        item.id,
+        new RunnerModelUnavailable("reviewer", reviewer.agent, reviewer.model, alternatives, []),
+      ))
+    )
+      return "asked";
+    const codes: string[] = verdicts.runners.length
+      ? verdicts.runners.map((runner) => runner.code ?? "other")
+      : ["offline"];
+    const reasons = verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`);
+    const untils = verdicts.runners.flatMap((runner) => runner.cooldown?.until ?? []);
     const until = Math.min(...untils);
     if (
       quotaOnlyRefusal(codes) &&
@@ -10402,7 +10398,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   ): Steps<ProfileSnapshot> {
     refusals?.splice(0);
     let route: ProfileSnapshot["route"];
-    const { defaults } = readAgentSettings(config);
     const sources: NonNullable<ProfileSnapshot["sources"]> = {
       implementer: "workspace",
       reviewer: "workspace",
@@ -10422,11 +10417,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const accepted: Partial<Record<ProfileRole, AgentProfile>> = {};
     const checked: Partial<Record<ProfileRole, AgentProfile | string>> = {};
     const requests = (repository?.error === undefined ? repository?.agents : undefined) ?? {};
-    const fallback = requests.reviewer_fallback ?? defaults.reviewerFallback;
-    if (fallback) {
-      requested.reviewerFallback = fallback;
-      sources.reviewerFallback = requests.reviewer_fallback ? "repository" : "environment";
-    }
     for (const role of roles) {
       const profile = requests[role];
       if (!profile) continue;
@@ -10582,12 +10572,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       sources.implementer = "override";
       delete selection.requestedModels?.implementer;
       if (route) route = { none: "a person chose the implementer" };
-    }
-    const { reviewer, reviewerFallback } = selection.profiles;
-    if (reviewerFallback?.agent === reviewer.agent) {
-      delete selection.profiles.reviewerFallback;
-      delete selection.requestedModels?.reviewerFallback;
-      delete sources.reviewerFallback;
     }
     return {
       ...selection,
@@ -11055,21 +11039,17 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!runner) return undefined;
     return async (options: RunAgentOptions) => {
       await this.assertJobCurrent(itemId);
-      const resolveProfiles = async () => {
+      const resolveProfile = async () => {
         await this.reconcileWaitingProfiles();
         const currentRunId = (await this.store.run((q) => getWorkItemSteps(q, itemId)))
           ?.currentRunId;
-        if (!currentRunId)
-          return { profile: options.profile, fallbackProfile: options.fallbackProfile };
-        const profiles = await this.profileSnapshot(currentRunId);
-        return {
-          profile: profiles[options.role],
-          fallbackProfile: options.role === "reviewer" ? profiles.reviewerFallback : undefined,
-        };
+        return currentRunId
+          ? (await this.profileSnapshot(currentRunId))[options.role]
+          : options.profile;
       };
       const result = await runner({
         ...options,
-        ...(await resolveProfiles()),
+        profile: await resolveProfile(),
         turnRecoveries: (await this.repositoryLimits(itemId))?.turn_recoveries,
         ...(options.role === "implementer" && !options.prepareOnly && !options.checksCommand
           ? {
@@ -11084,9 +11064,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
               },
             }
           : {}),
-        resolveProfiles,
+        resolveProfile,
         onEvent: async (event, origin) => {
-          const profile = (await resolveProfiles()).profile;
+          const profile = await resolveProfile();
           if (
             !options.prepareOnly &&
             options.role === "implementer" &&
@@ -11673,9 +11653,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     fault: string,
   ): Promise<{ key: string; alert: string | null } | null> {
     if (item.currentRunId === null) return null;
-    const { reviewer, reviewerFallback } = await this.profileSnapshot(item.currentRunId);
+    const { reviewer } = await this.profileSnapshot(item.currentRunId);
     const key = createHash("sha256")
-      .update(JSON.stringify({ reviewer, reviewerFallback }))
+      .update(JSON.stringify({ reviewer }))
       .digest("hex")
       .slice(0, 16);
     if (
@@ -12373,9 +12353,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const catalogs = (modelCatalogs ? yield* modelCatalogs(q, itemId) : null) ?? [];
     const profiles = { ...requested };
     const requestedModels: NonNullable<ProfileSelection["requestedModels"]> = {};
-    for (const role of ["implementer", "reviewer", "reviewerFallback"] as const) {
+    for (const role of ["implementer", "reviewer"] as const) {
       const profile = requested[role];
-      if (!profile) continue;
       const resolved = resolveProfileModel(profile, catalogs, role, saved);
       profiles[role] = resolved;
       if (profile.model !== null && resolved.model !== profile.model)
@@ -12530,8 +12509,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         profilesAt: now,
       });
       changedRuns += 1;
-      const reviewers = (entry: AgentProfiles) => [entry.reviewer, entry.reviewerFallback];
-      if (!Bun.deepEquals(reviewers(saved.profiles), reviewers(profiles)))
+      if (!Bun.deepEquals(saved.profiles.reviewer, profiles.reviewer))
         await this.store.run((q) => releaseReviewerFaultHoldsSteps(q, run.itemId, this.now()));
     }
     if (changedRuns > 0) await this.store.run((q) => wakeReviewerWaitsSteps(q, this.now()));
@@ -12568,17 +12546,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       if (!itemId) return stored;
       const profiles = { ...stored };
       if (profiles.reviewer.agent === "grok") profiles.reviewer = defaultReviewer!;
-      if (
-        profiles.reviewerFallback?.agent === "grok" ||
-        profiles.reviewerFallback?.agent === profiles.reviewer.agent
-      )
-        delete profiles.reviewerFallback;
       const answer = yield* answeredItemQuestionSteps(q, itemId, REVIEWER_MODEL_REASON);
       const [agent, model] = (answer ?? "").split(" ") as [AgentProfile["agent"], string?];
       if (model && isImplementer(agent)) {
         const same = agent === profiles.reviewer.agent ? profiles.reviewer : {};
         profiles.reviewer = { ...same, agent, model };
-        if (profiles.reviewerFallback?.agent === agent) delete profiles.reviewerFallback;
       }
       return yield* applyModelAnswersSteps(q, itemId, profiles);
     });
@@ -12586,7 +12558,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private async storedProfiles(runId: string): Promise<AgentProfiles> {
     const saved = await this.readProfileSnapshot(runId);
-    if (saved) return this.withReviewerModels(runId, saved);
+    if (saved) return this.withReviewerModel(runId, saved);
     const profiles = resolveAgentProfiles(loadSettings(this.options.pawsRoot));
     const run = await this.store.run((q) => getRunSteps(q, runId));
     if (run) {
@@ -12615,18 +12587,15 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return kept?.profiles ?? selection.profiles;
   }
 
-  private async withReviewerModels(runId: string, saved: ProfileSnapshot): Promise<AgentProfiles> {
-    const roles = (["reviewer", "reviewerFallback"] as const).filter(
-      (role) => saved.profiles[role] && saved.profiles[role].model === null,
-    );
-    if (!roles.length) return saved.profiles;
+  private async withReviewerModel(runId: string, saved: ProfileSnapshot): Promise<AgentProfiles> {
+    if (saved.profiles.reviewer.model !== null) return saved.profiles;
     const { modelCatalogs } = this.options;
     const catalogs = await this.store.run(function* (q) {
       const itemId = (yield* getRunSteps(q, runId))?.itemId;
       return (itemId && modelCatalogs ? yield* modelCatalogs(q, itemId) : null) ?? [];
     });
-    const profiles = { ...saved.profiles };
-    for (const role of roles) profiles[role] = resolveProfileModel(profiles[role]!, catalogs, role);
+    const reviewer = resolveProfileModel(saved.profiles.reviewer, catalogs, "reviewer");
+    const profiles = { ...saved.profiles, reviewer };
     if (Bun.deepEquals(profiles, saved.profiles)) return saved.profiles;
     await this.saveProfileSnapshot(runId, { ...saved, profiles });
     return profiles;
@@ -12720,9 +12689,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ...launched,
         ...(remote ? { onEvent: onRemoteEvent } : {}),
         profile,
-        ...(role === "reviewer" && profiles.reviewerFallback
-          ? { fallbackProfile: profiles.reviewerFallback }
-          : {}),
         role,
         itemId: itemPathId(item),
         runId: `${runId}-preflight-${role}`,
@@ -12765,11 +12731,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       return;
     }
     profiles.implementer.model ??= identities[0]!.model;
-    const preparedReviewer =
-      identities[1]!.provider === providerFor(profiles.reviewer.agent)
-        ? profiles.reviewer
-        : profiles.reviewerFallback;
-    if (preparedReviewer) preparedReviewer.model ??= identities[1]!.model;
+    profiles.reviewer.model ??= identities[1]!.model;
     await this.saveProfileSnapshot(runId, { ...latest, profiles });
   }
 
@@ -14064,7 +14026,7 @@ function resolveProfileModel(
   snapshot?: ProfileSelection | null,
 ): AgentProfile {
   if (profile.model === null) {
-    if (role !== "reviewer" && role !== "reviewerFallback") return profile;
+    if (role !== "reviewer") return profile;
     const model = defaultModel(profile.agent, catalogs);
     return model ? { ...profile, model } : profile;
   }
@@ -14118,8 +14080,7 @@ type MatchedRoute = RepositoryRoute & {
 };
 
 type ProfileSnapshot = ProfileSelection & {
-  sources?: Record<ProfileRole, RouteSource> &
-    Partial<Record<"reviewerFallback", "environment" | "repository">>;
+  sources?: Record<ProfileRole, RouteSource>;
   route?: MatchedRoute | { none: string };
   scopeRoute?: MatchedRoute;
   routeDisabled?: "scope_exceeded" | "escalated";

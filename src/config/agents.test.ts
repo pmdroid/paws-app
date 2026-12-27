@@ -11,7 +11,6 @@ const settings = {
   defaults: {
     implementer: { agent: "claude", model: "default" },
     reviewer: { agent: "codex", model: "review" },
-    reviewerFallback: { agent: "claude", model: "fallback" },
   },
   presets: {
     Opus: {
@@ -55,11 +54,8 @@ test("a saved preset's retired fast key loads and is dropped", () => {
   ).toThrow();
 });
 
-test("resolved profiles are the defaults, with the fallback kept apart from the reviewer", () => {
+test("resolved profiles are the defaults", () => {
   expect(resolveAgentProfiles(config())).toEqual(settings.defaults);
-  const cfg = config();
-  cfg.agentSettings!.defaults.reviewerFallback = cfg.agentSettings!.defaults.reviewer;
-  expect(resolveAgentProfiles(cfg).reviewerFallback).toBeUndefined();
 });
 
 test("a preset whose two roles match is refused with its name", () => {

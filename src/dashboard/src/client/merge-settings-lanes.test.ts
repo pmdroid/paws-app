@@ -185,9 +185,3 @@ test("saving the merges at once keeps every rule the person did not touch", asyn
   await settle();
   expect(puts).toEqual([mergeSettingsBody({ ...served, parallel: 1 })]);
 });
-
-test("the page has no project lane overrides", async () => {
-  const root = await mount();
-  for (const gone of ["#merge-projects-group", "#merge-add-project", "#new-project"])
-    expect(root.querySelector(gone)).toBeNull();
-});
