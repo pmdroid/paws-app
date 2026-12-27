@@ -395,6 +395,7 @@ describe("over the /mcp endpoint", () => {
       }),
     );
     const endpoint = createMcpEndpoint({
+      signInPath: "/auth/github",
       store: db,
       origin: () => ORIGIN,
       reader: reader(),

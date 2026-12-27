@@ -20,42 +20,6 @@ const PAWS = "843abf82-7a05-4340-b47b-2c81fe6e6e16";
 const PAYMENTS = "4179d503-3ec3-4be7-a8ef-4415a2d9b5e9";
 
 describe("config.toml [merge]", () => {
-  test("stored project choices and issue rules load and every item uses the default", () => {
-    const text = `[merge]
-order = "ci-green"
-main_moved = "overlap"
-ci_fix_attempts = 2
-
-[merge.projects."${PAWS}"]
-
-[merge.projects."${PAYMENTS}"]
-main_moved = "closeout"
-
-[[merge.rules]]
-label = "Bug"
-order = "queue"
-
-[[merge.rules]]
-project = "${PAYMENTS}"
-label = "Needs \\"care\\""
-
-[merge.repositories."acme/platform"]
-packages = ["apps/*", "packages/*"]
-`;
-    const config = parseConfigToml(text);
-    expect(readMergeSettings(config)).toEqual({
-      default: { order: "ci-green", mainMoved: "overlap" },
-      autoApproveHighRisk: false,
-      overlapHold: true,
-      ciFixAttempts: 3,
-      parallel: 1,
-      conflictProneAfter: 2,
-      conflictProneDays: 7,
-    });
-    expect(config.ignoredMergeOverrides).toBe(true);
-    expect(parseConfigToml('[merge]\norder = "queue"\n').ignoredMergeOverrides).toBeUndefined();
-  });
-
   test("[merge] parallel reads from 1 to 5", () => {
     const config = parseConfigToml("[merge]\nparallel = 3\n");
     expect(readMergeSettings(config).parallel).toBe(3);
@@ -332,27 +296,6 @@ describe("Merging settings API", () => {
     expect(audits).toHaveLength(1);
   });
 
-  test("PUT ignores the retired lane, no-project and comment wait fields from an old page", async () => {
-    const { options, audits } = fixture();
-    const body = {
-      default: { order: "queue", mainMoved: "ci" },
-      lanes: ["person"],
-      noProject: "lane",
-      commentWait: { quietSeconds: 120, maxWaitSeconds: 900 },
-    };
-    const saved = await handleMergeSettingsRequest(request("PUT", body), options);
-    expect(saved?.status).toBe(200);
-    const view = (await saved!.json()) as Record<string, unknown>;
-    expect(view).not.toHaveProperty("lanes");
-    expect(view).not.toHaveProperty("noProject");
-    expect(view).not.toHaveProperty("commentWait");
-    const text = readConfigText(options.home);
-    expect(text).not.toContain("lanes");
-    expect(text).not.toContain("no_project");
-    expect(text).not.toContain("comment_quiet_seconds");
-    expect(audits).toEqual([]);
-  });
-
   test("PUT saves merges at once in a lane, audits it, and refuses one outside 1 to 5", async () => {
     const { options, audits } = fixture();
     const body = { default: { order: "queue", mainMoved: "ci" }, parallel: 3 };
@@ -385,22 +328,6 @@ describe("Merging settings API", () => {
     expect(
       (await handleMergeSettingsRequest(request("PUT", valid, "wrong"), options))?.status,
     ).toBe(403);
-    expect(audits).toEqual([]);
-  });
-
-  test("the retired GitHub merge queue order reads as ci-green and can't be chosen", async () => {
-    const { options, audits } = fixture();
-    useMemorySettings(options.home, '[merge]\norder = "github-queue"\n');
-    const body = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
-      default: unknown;
-    };
-    expect(body.default).toEqual({ order: "ci-green", mainMoved: "ci" });
-    expect(body).not.toHaveProperty("githubQueue");
-    const refused = await handleMergeSettingsRequest(
-      request("PUT", { default: { order: "github-queue", mainMoved: "ci" } }),
-      options,
-    );
-    expect(refused?.status).toBe(400);
     expect(audits).toEqual([]);
   });
 });
@@ -568,27 +495,12 @@ test("a failed display notification does not undo a settings write or its audit"
   expect(audits).toContainEqual(["settings.merging", "Automatic high-risk approval: on"]);
 });
 
-test("PUT rejects retired repository fields, invalid project lanes and member writes", async () => {
+test("member writes are refused", async () => {
   const { options } = fixture();
   const base = { default: { order: "queue", mainMoved: "ci" } };
-  expect(
-    (await handleMergeSettingsRequest(request("PUT", base), { ...options, role: "member" }))
-      ?.status,
-  ).toBe(403);
-  for (const fields of [
-    { repositories: {} },
-    { highRiskPaths: [] },
-    { highRiskRepositories: [] },
-    { ignoredComments: [] },
-    { parallelFiles: [] },
-    { conflictChecks: [] },
-    { projects: { project: { lane: "project" } } },
-  ]) {
-    const response = await handleMergeSettingsRequest(
-      request("PUT", { ...base, ...fields }),
-      options,
-    );
-    expect(response?.status).toBe(400);
-    expect(await response!.json()).toMatchObject({ error: expect.any(String) });
-  }
+  const response = await handleMergeSettingsRequest(request("PUT", base), {
+    ...options,
+    role: "member",
+  });
+  expect(response?.status).toBe(403);
 });

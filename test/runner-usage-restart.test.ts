@@ -504,7 +504,7 @@ async function usageLimitScenario(
     worktreePath: worktree,
     pawsRoot: root,
     profile: { agent: "claude" as const, model: null },
-    resolveProfiles: async () => ({ profile: { agent: selectedAgent, model: null } }),
+    resolveProfile: async () => ({ agent: selectedAgent, model: null }),
     onEvent: (event: { type: string; text?: string }) => {
       if (event.type === "progress" && event.text?.startsWith("Waiting for ")) {
         pauseEvents++;

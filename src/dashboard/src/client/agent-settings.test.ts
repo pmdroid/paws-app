@@ -133,40 +133,6 @@ describe("agent settings", () => {
     expect(html).not.toContain("Also switch runs that are waiting");
   });
 
-  test("reviewer fallback renders read-only with the variables that set them", () => {
-    const unset = renderAgentSettings(view());
-    expect(unset).toContain(
-      '<input id="default-reviewerFallback" type="text" readonly value="None"',
-    );
-
-    expect(unset).toContain(
-      "Set <code>PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT</code> on the Paws host to choose one.",
-    );
-
-    const data = settings();
-    data.defaults.reviewerFallback = {
-      agent: "claude",
-      model: "sonnet",
-      effort: "high",
-      source: { variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT" },
-    };
-    data.defaults.helper = {
-      agent: "codex",
-      model: "gpt-5.4",
-      source: { variable: "PAWS_DEFAULT_HELPER_AGENT" },
-    };
-    const set = renderAgentSettings(view(data));
-    expect(set).toContain(
-      'id="default-reviewerFallback" type="text" readonly value="Claude · Sonnet · High effort"',
-    );
-
-    expect(set).toContain("Set by <code>PAWS_DEFAULT_REVIEWER_FALLBACK_*</code> on the Paws host.");
-    expect(set).not.toContain("default-helper");
-    expect(set).not.toContain('id="defaults-');
-    expect(set).not.toContain("Edit reviewer fallback");
-    expect(set).not.toContain("Edit helper");
-  });
-
   test("saved effort stays in the field", () => {
     const state = view(
       withPreset(
@@ -553,20 +519,10 @@ test("a rejected save keeps the draft and shows the server's error in the save b
   });
 });
 
-test("a save never sends the environment's reviewer fallback or helper", async () => {
+test("a save never sends the environment's defaults", async () => {
   await withSettingsDom(async (win) => {
     const { createAgentSettings } = await import("./agent-settings");
     const data = settings();
-    data.defaults.reviewerFallback = {
-      agent: "claude",
-      model: "sonnet",
-      source: { variable: "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT" },
-    };
-    data.defaults.helper = {
-      agent: "codex",
-      model: "gpt-5.4",
-      source: { variable: "PAWS_DEFAULT_HELPER_AGENT" },
-    };
     let submitted: Record<string, unknown> | undefined;
     globalThis.fetch = (async (url, init) => {
       if (String(url).endsWith("/api/agents")) return installedAgents();
@@ -586,7 +542,6 @@ test("a save never sends the environment's reviewer fallback or helper", async (
     try {
       controller.mount(root, "http://localhost:8787");
       await completed.promise;
-      expect(root.querySelector("#default-helper")).toBeNull();
       completed = Promise.withResolvers<void>();
       root
         .querySelector("form")!
@@ -595,9 +550,6 @@ test("a save never sends the environment's reviewer fallback or helper", async (
       expect(submitted?.defaults).toEqual({});
       expect(submitted).not.toHaveProperty("applyToWaiting");
       expect(saves).toBe(1);
-      expect(root.querySelector<HTMLInputElement>("#default-reviewerFallback")?.value).toContain(
-        "Claude · Sonnet",
-      );
     } finally {
       controller.mount(root, null);
     }

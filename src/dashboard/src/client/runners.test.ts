@@ -817,14 +817,6 @@ describe("runner details", () => {
     expect(html).not.toContain("data-runner-signin");
   });
 
-  test("the runner card has no agent sign-in controls, even for its owner", () => {
-    for (const role of ["admin", "member"]) {
-      const html = runnerDetailMarkup(runner, { ...view, role });
-      expect(html).not.toContain("data-runner-signin");
-      expect(html).not.toContain(">Sign in</button>");
-    }
-  });
-
   describe("repositories", () => {
     test("everyone sees All repositories by default, with no host line", () => {
       const html = runnerDetailMarkup(

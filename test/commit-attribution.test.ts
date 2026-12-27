@@ -1,23 +1,20 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { memberGitHubCommit } from "../src/core";
 import {
   beginGitHubAttribution,
-  bindLinearSessionTask,
   consumeGitHubAttributionRequest,
   githubAttribution,
-  insertQueuedItem,
   itemWorkspaceGitHubMembers,
-  putWorkspaceUser,
-  recordLinearInstallation,
   revokeGitHubAttribution,
   saveGitHubAttribution,
-  syncWorkspaceMember,
 } from "../src/db";
 import {
   delegatorCommitCredit,
   delegatorPullRequestToken,
   issueWorkspaceSession,
 } from "../src/workspace";
+import { saveAndStartWork } from "../src/work-start";
 import { delegatorPullRequestMember } from "../src/index";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -31,24 +28,30 @@ async function fixture() {
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)
-      .values({ id: "workspace", linearOrganizationId: "org", name: "Workspace", createdAt: now }),
+      .values({ id: "workspace", linearOrganizationId: null, name: "Workspace", createdAt: now }),
   );
   const bindings = new Map<string, { userId: string; workspaceId: string; sessionHash: string }>();
   for (const [index, id] of ["lead", "steerer"].entries()) {
-    await putWorkspaceUser(db, {
-      id,
-      linearUserId: id,
-      name: id,
-      email: `${id}@example.invalid`,
-    });
-    await syncWorkspaceMember(db, {
-      workspaceId: "workspace",
-      userId: id,
-      role: "member",
-      active: true,
-      teamIds: ["team"],
-      now,
-    });
+    const githubId = index + 10;
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.workspaceUser).values({
+          id,
+          githubId,
+          name: id,
+          email: `${githubId}+${id}-personal@users.noreply.github.com`,
+        }),
+      (q) =>
+        q.orm.insert(q.t.workspaceMember).values({
+          workspaceId: "workspace",
+          userId: id,
+          role: "member",
+          source: "invite",
+          active: 1,
+          checkedAt: now,
+        }),
+    );
     const session = await issueWorkspaceSession(db, {
       workspaceId: "workspace",
       userId: id,
@@ -74,16 +77,17 @@ async function fixture() {
       now,
     );
   }
-  const item = await insertQueuedItem(db, { id: "item", now, sessionKey: "session" });
-  await recordLinearInstallation(db, {
-    organizationId: "org",
-    oauthClientId: "client",
-    appUserId: "app",
-    sessionId: "session",
-    teamId: "team",
-    observedAtMs: now,
+  const started = await saveAndStartWork(db, {
+    actor: { workspaceId: "workspace", userId: "steerer" },
+    title: "Fix sorting",
+    brief: "Sort the list.",
+    mode: "code",
+    source: { provider: "linear", externalId: "issue-1", key: "ENG-1" },
+    sourceInstance: "linear",
+    idempotencyKey: "start:issue-1",
   });
-  await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "steerer" });
+  if (!started.ok) throw new Error(started.refusal.message);
+  const { item } = started;
   await seed(db, (q) =>
     q.orm.insert(q.t.workItemScheduling).values({
       itemId: item.id,
@@ -115,28 +119,29 @@ test("credit is the delegating member's linked GitHub identity, never the projec
 test("the item's workspace members with linked, unrevoked GitHub accounts may commit to its branch", async () => {
   const f = await fixture();
   try {
-    const logins = async () =>
-      (await itemWorkspaceGitHubMembers(f.db, f.item.id)).map((member) => member.login).sort();
-    expect(await itemWorkspaceGitHubMembers(f.db, f.item.id)).toContainEqual({
-      id: 1,
-      login: "lead",
-    });
-    expect(await logins()).toEqual(["lead", "steerer"]);
+    const members = await itemWorkspaceGitHubMembers(f.db, f.item.id);
+    const accepts = (id: number) => memberGitHubCommit(members, { id }, { id }, false);
+    expect(accepts(1)).toBe(true);
+    expect(accepts(2)).toBe(true);
+    expect(accepts(10)).toBe(false);
+    expect(accepts(11)).toBe(false);
     await revokeGitHubAttribution(f.db, f.bindings.get("lead")!, f.now);
-    expect(await logins()).toEqual(["steerer"]);
+    expect(await itemWorkspaceGitHubMembers(f.db, f.item.id)).toEqual([
+      { id: 2, login: "steerer" },
+    ]);
     await seed(f.db, (q) =>
       q.orm
         .update(q.t.workspaceMember)
         .set({ active: 0 })
         .where(eq(q.t.workspaceMember.userId, "steerer")),
     );
-    expect(await logins()).toEqual([]);
+    expect(await itemWorkspaceGitHubMembers(f.db, f.item.id)).toEqual([]);
   } finally {
     await f.close();
   }
 });
 
-test("a delegator who did not link GitHub gets no credit", async () => {
+test("revoking the credit link suppresses the starter's GitHub sign-in", async () => {
   const f = await fixture();
   try {
     await revokeGitHubAttribution(f.db, f.bindings.get("steerer")!, f.now);
@@ -147,24 +152,36 @@ test("a delegator who did not link GitHub gets no credit", async () => {
   }
 });
 
-for (const scenario of ["no-actor", "unknown-actor", "inactive", "no-workspace"] as const)
+for (const scenario of [
+  "no-owner",
+  "inactive",
+  "revoked",
+  "not-started",
+  "other-workspace",
+] as const)
   test(`no credit without a permitted delegating member: ${scenario}`, async () => {
     const f = await fixture();
     try {
+      if (scenario === "other-workspace")
+        await seed(f.db, (q) =>
+          q.orm.insert(q.t.workspace).values({ id: "other", name: "Other", createdAt: f.now }),
+        );
       await seed(f.db, (q) => {
-        const { workItem, workspaceMember, linearSession } = q.t;
-        if (scenario === "no-actor")
-          return q.orm.update(workItem).set({ ownerUserId: null, delegatedBy: null });
-        if (scenario === "unknown-actor")
-          return q.orm.update(workItem).set({ ownerUserId: null, delegatedBy: "stranger" });
-        if (scenario === "inactive")
-          return q.orm
-            .update(workspaceMember)
-            .set({ active: 0 })
-            .where(eq(workspaceMember.userId, "steerer"));
-        return q.orm.update(linearSession).set({ organizationId: "other" });
+        const { workItem, workspaceMember, workStart } = q.t;
+        if (scenario === "other-workspace")
+          return q.orm.update(workStart).set({ workspaceId: "other" });
+        if (scenario === "no-owner") return q.orm.update(workItem).set({ ownerUserId: null });
+        if (scenario === "not-started")
+          return q.orm.update(workStart).set({ startedAt: null, startedBy: null });
+        return q.orm
+          .update(workspaceMember)
+          .set(scenario === "inactive" ? { active: 0 } : { revokedAt: f.now })
+          .where(eq(workspaceMember.userId, "steerer"));
       });
       expect(await delegatorCommitCredit(f.db, f.item.id)).toBeNull();
+      expect(
+        await delegatorPullRequestToken(f.db, f.item.id, async () => expect.unreachable()),
+      ).toBeNull();
     } finally {
       await f.close();
     }

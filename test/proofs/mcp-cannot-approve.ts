@@ -80,6 +80,7 @@ export default {
     const refresh = randomBytes(32).toString("base64url");
     await connect(store, facts.workspaceId, access, refresh);
     const endpoint = createMcpEndpoint({
+      signInPath: "/auth/github",
       store,
       origin: () => ORIGIN,
       control,

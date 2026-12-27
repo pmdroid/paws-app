@@ -36,6 +36,31 @@ export function workspaceSecret(): string {
   return randomBytes(32).toString("base64url");
 }
 
+// Why: Leave space for the browser secret, name and attributes in a 4 KiB login cookie.
+export const MAX_MCP_SIGN_IN_QUERY = 3900;
+
+const LOGIN_COOKIE = "__Host-paws-login";
+
+// Security: Bind the consent query to this one login, keeping it out of the identity provider's request.
+export function beginLoginBrowser(mcp: string | null = null) {
+  const browser = workspaceSecret();
+  const query = mcp && new URLSearchParams(mcp).toString();
+  const value = query && query.length <= MAX_MCP_SIGN_IN_QUERY ? `${browser}?${query}` : browser;
+  return {
+    browser,
+    browserHash: workspaceTokenHash(value),
+    cookie: `${LOGIN_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600`,
+  };
+}
+
+export function readLoginBrowser(request: Request) {
+  const value = cookieValue(request, LOGIN_COOKIE);
+  if (!value) return null;
+  const match = /^([A-Za-z0-9_-]{43})(?:\?([A-Za-z0-9.*_%&=+-]+))?$/.exec(value);
+  if (!match || (match[2]?.length ?? 0) > MAX_MCP_SIGN_IN_QUERY) return null;
+  return { browser: match[1]!, browserHash: workspaceTokenHash(value), mcp: match[2] ?? null };
+}
+
 export function workspaceTokenHash(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }

@@ -25,7 +25,12 @@ export {
   usePublicationRepositories,
 } from "./publication";
 export { gitTempDirectory, useGitTempDirectory } from "./temp";
-export { readRepositoryCopy, type RepositoryCopy, type RepositorySource } from "./repository-copy";
+export {
+  readRepositoryCopy,
+  removeRepositoryCopies,
+  type RepositoryCopy,
+  type RepositorySource,
+} from "./repository-copy";
 export {
   copyChangedPaths,
   copyMergeBase,

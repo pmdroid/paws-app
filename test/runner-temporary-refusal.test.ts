@@ -53,7 +53,7 @@ async function start(
       recordFallbackAttemptSteps(q, {
         runId: run.id,
         callId: `implementer:work:${run.id}`,
-        policyKey: JSON.stringify([["claude", "opus", null], null, null]),
+        policyKey: JSON.stringify(["claude", "opus", null]),
         outcome: "failed",
         runnerId: runners.b,
         excludedKey: runners.b,

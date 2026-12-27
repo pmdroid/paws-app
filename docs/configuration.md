@@ -71,7 +71,7 @@ Set these variables in the Paws service environment and restart Paws to apply th
 | `PAWS_DEFAULT_REVIEWER_EFFORT`    | The agent's default effort |
 | `PAWS_DEFAULT_CI_FIX_ATTEMPTS`    | `3`, from 1 to 10          |
 
-Set `PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT` to enable a fallback. Its optional settings are `PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL` and `PAWS_DEFAULT_REVIEWER_FALLBACK_EFFORT`. Paws ignores the retired `PAWS_DEFAULT_HELPER_*` variables. Set the corresponding `_AGENT` whenever you set a `_MODEL` or `_EFFORT`. The implementer and reviewer must differ in agent or model. The fallback must be Claude or Codex and use a different agent than the reviewer. Paws reports invalid values at startup. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override deployment defaults. On upgrade, Paws ignores saved reviewer fallback and helper settings, journals their previous agents and models, and removes them from the saved settings. Copy the reviewer fallback you want to keep into the service environment or `.agents/paws.yaml`.
+Paws ignores the retired `PAWS_DEFAULT_REVIEWER_FALLBACK_*` and `PAWS_DEFAULT_HELPER_*` variables. Set the corresponding `_AGENT` whenever you set a `_MODEL` or `_EFFORT`. The implementer and reviewer must differ in agent or model. When the reviewer reaches its usage limit, reviews wait until it is available again. Paws reports invalid values at startup. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override deployment defaults. On upgrade, Paws ignores saved reviewer fallback and helper settings, journals their previous agents and models, and removes them from the saved settings.
 
 ## Settings
 
@@ -105,7 +105,7 @@ Workspace › Merging. Every item uses these choices. A save applies to items th
 - **When Paws finishes the Linear session**: **When the pull request opens** (default), **When CI is green**, or **When CI is green and the pull request has been quiet** for **Quiet for, minutes** (1 to 120, default 10). Paws keeps fixing review comments and CI either way.
 - **High-risk approval**: with the risk gate on, a pull request that changes a high-risk path waits for an approval on its issue page. **Let high-risk changes through when both reviews are clean**, off by default, lets a high-risk head through only if Closeout accepted that exact head under the current policy, `security-review` and `independent-review` passed without P2-or-worse findings, including in pre-existing code, and no rule probe failed. Missing evidence asks a person. Changes to `.paws/high-risk-paths`, a Closeout policy input, `AGENTS.md`, `CLAUDE.md`, `.agents/**` or `.claude/**` always need a person. Automatic approval does not carry to a new or rebased head.
 - Paws always classifies changes matching `.agents/**` or `.paws/**` as high-risk. The repository's `merge.high_risk_paths` in `.agents/paws.yaml` on main and its `.paws/high-risk-paths` at the candidate's base commit add to those built-in globs.
-- **Ignored PR comments**: a review, comment or review reply reaches the agent only from a GitHub account linked to an active member of the item's workspace who can push to the repository, or from a bot whose app is listed in `merge.review_apps`. GitHub's org membership doesn't count. `merge.ignore_comment_bots` and `merge.ignore_comment_markers` in the repository file control which of those are still ignored. Edits and deletions never restart the item. Paws writes a journal line for each one it drops as untrusted.
+- **Ignored PR comments**. Paws accepts reviews, comments and replies from active workspace members who can push to the repository and from bots listed in `merge.review_apps`. For each member, Paws uses the account on their [credit link](github-app.md#credit-link) or, if they have no link, the account they signed in with. Revoking consent excludes both accounts. GitHub organization membership alone doesn't count. `merge.ignore_comment_bots` and `merge.ignore_comment_markers` in the repository file control which of those are still ignored. Edits and deletions never restart the item. Paws writes a journal line for each one it drops as untrusted.
 - **Conflict-prone files**: a file is conflict-prone after **Conflicts before a file holds work** (1 to 20, default 2) merge-queue conflicts within **Counted over the last** days (1 to 30, default 7). While a running or merge-queue item changes one, a queued item that changes it too waits. **Hold work that changes conflict-prone files**, on by default, turns this off for every repository. A file listed in the repository's `merge.parallel_files` never holds work.
 
 Paws merges after verification, required CI, reviews and branch protection permit it. Follow the dashboard's merge queue for the current reason work is waiting.
@@ -134,7 +134,6 @@ When implementation reaches its limit, Paws stops the agent and asks in the Line
 Workspace › Agents. Repositories inherit the [deployment defaults](#deployment-defaults) unless they specify their own profiles.
 
 - **Global defaults** shows the effective implementer and reviewer. They come only from the [service environment](#deployment-defaults), so the Settings API refuses a change to them with HTTP 409. Extra usage is a setting of each account under Settings › Agent accounts.
-- **Reviewer fallback** shows the read-only profile from the service environment or **None**.
 - **Presets**: each has a **Name** (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. A routing rule in a repository's [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) names a preset to run matching changes with its implementer. Linear labels don't choose a preset.
 - When work moves to another agent, for example after a runner failure or a usage limit, the new agent starts fresh with a short recovery note: why the last attempt stopped, the work-in-progress commit and the latest checks.
 - Only workspace admins can read and change these settings.
@@ -186,7 +185,7 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### VM providers
 
-`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key on its page under Workspace › Plugins, and the Tailscale auth key on Workspace › Runner VMs.
+`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key on its page under Workspace › Plugins, and the Tailscale OAuth client or auth key on Workspace › Runner VMs.
 
 Paws ignores the `PAWS_MEMBER_VM_*` variables of older versions and names them in its journal at startup (`member_vm_settings_ignored`). You can remove them.
 

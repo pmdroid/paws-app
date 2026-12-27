@@ -86,8 +86,6 @@ export function accountSafeEvent(
     case "preview":
       if (event.url) guard(event.url);
       return { ...event, ...(event.message ? { message: text(event.message) } : {}) };
-    case "preview_review":
-      return guard(event.checks);
     case "tool":
       return guard(event.name, event.arguments);
     case "artifact":
@@ -95,7 +93,7 @@ export function accountSafeEvent(
     case "repository":
       return guard(event.repository);
     case "question":
-      return guard(event.question, event.context, event.options);
+      return guard(event.question, event.context, event.options, event.previewReview);
     case "pull_request":
       return guard(event.title, event.body, event.remaining, event.labels);
     case "recall":

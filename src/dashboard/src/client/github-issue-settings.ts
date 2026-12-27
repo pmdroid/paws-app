@@ -24,7 +24,7 @@ export async function mountGitHubIssues(root: HTMLElement, csrfToken: string) {
       settingsRow(
         {
           label: "GitHub Issues",
-          hint: "Choose repositories where collaborators with write access can request work. A label on the issue starts the work, paws:start by default. Set the labels in Plugins. Restart Paws after enabling a repository or changing labels. Turning intake off takes effect immediately. Linear blocker labels and planning sessions do not apply.",
+          hint: "Choose repositories where collaborators with write access can request work. A label on the issue starts the work, paws:start by default. Set the labels in Plugins. Restart Paws there after enabling a repository or changing labels. Turning intake off takes effect immediately. Linear blocker labels and planning sessions do not apply.",
         },
         '<div class="settings-stack">' +
           data.repositories
@@ -56,7 +56,7 @@ export async function mountGitHubIssues(root: HTMLElement, csrfToken: string) {
           });
           if (!result.ok) throw new Error("GitHub Issues switch was refused");
           notice.textContent = input.checked
-            ? "Saved. Restart Paws to start taking requests."
+            ? "Saved. Restart Paws under Workspace › Plugins to start taking requests."
             : "Intake turned off.";
         } catch (error) {
           journalCaught(error, "githubIssues.toggle", null);

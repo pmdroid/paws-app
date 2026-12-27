@@ -74,6 +74,9 @@ const PLUGINS_ACTION = {
 
 const RESTART = "It's installed. Restart Paws to start it.";
 
+const pluginAction = (state: "restart" | "missing") =>
+  state === "missing" ? PLUGINS_ACTION : { ...PLUGINS_ACTION, label: "Restart Paws" };
+
 function gitHubPluginStep(state: "restart" | "missing"): Step {
   return {
     title: "Install the GitHub plugin",
@@ -83,7 +86,7 @@ function gitHubPluginStep(state: "restart" | "missing"): Step {
         : "Needed to read repositories and open pull requests. Then connect the GitHub App.",
     done: () => false,
     result: () => "",
-    ...(state === "missing" ? { action: PLUGINS_ACTION } : {}),
+    action: pluginAction(state),
   };
 }
 
@@ -97,7 +100,7 @@ function agentPluginStep(state: "restart" | "missing", admin: boolean): Step {
         : "Paws has no coding agent yet, so work waits. Install one first.",
     done: () => false,
     result: () => "",
-    ...(admin && state === "missing" ? { action: PLUGINS_ACTION } : {}),
+    ...(admin ? { action: pluginAction(state) } : {}),
   };
 }
 
@@ -110,7 +113,7 @@ function placePluginStep(state: "restart" | "missing"): Step {
         : "Install a cloud VM plugin. Your own Linux machine needs none: add it in Workspace › Issue VMs.",
     done: (setup) => setup.issueVms,
     result: () => "Ready",
-    ...(state === "missing" ? { action: PLUGINS_ACTION } : {}),
+    action: pluginAction(state),
   };
 }
 

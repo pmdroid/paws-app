@@ -8,7 +8,15 @@ import {
 import { startDashboardFixture } from "./dashboard-fixture";
 import { seed } from "./pglite-fixtures";
 import { eq } from "drizzle-orm";
-import { hootItemState, type Q } from "../src/db";
+import {
+  claimStandaloneWorkspace,
+  hootItemState,
+  linkIdentitySteps,
+  memberSourceLinksSteps,
+  type Q,
+} from "../src/db";
+import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
+import { tempStore } from "./pglite";
 
 const scope = {
   workspaceId: "01KFHK0000RDQNVH54KG8FDVWT",
@@ -24,6 +32,128 @@ test("debug scope is disabled unless all trusted staging identifiers are valid",
   expect(parseIssueVmDebugScope(JSON.stringify({ ...scope, workspaceId: "*" }))).toBeNull();
   expect(parseIssueVmDebugScope(JSON.stringify({ ...scope, provider: "hetzner" }))).toBeNull();
   expect(parseIssueVmDebugScope(JSON.stringify(scope))).toEqual(scope);
+});
+
+test("debug checks the GitHub admin's current tracker link and fresh team membership", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const { workspaceId, organizationId, teamId } = scope;
+    const { userId } = await claimStandaloneWorkspace(db, {
+      tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, null, 1)),
+      workspaceId,
+      name: "Workspace",
+      github: { id: 7, login: "ada", name: "Ada", email: "7+ada@users.noreply.github.com" },
+      newUserId: "paws-admin",
+      now: 2,
+    });
+    const installId = "install";
+    await seed(db, (q) =>
+      q.orm.insert(q.t.issueSourceInstall).values({
+        id: installId,
+        workspaceId,
+        source: "linear",
+        instance: "tracker",
+        state: "connected",
+        accountId: organizationId,
+        connectedAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+    const linked = {
+      userId: "tracker-user",
+      organizationId,
+      teamIds: [teamId],
+      active: true,
+      guest: false,
+      admin: false,
+    };
+    let identity = linked;
+    let removeDuringCheck = false;
+    const reads: unknown[] = [];
+    let issues = 0;
+    const install = {
+      workspaceId,
+      instance: "tracker",
+      connection: async () => ({ connected: true as const }),
+      member: async (id: string, _signal?: AbortSignal, options?: { fresh?: boolean }) => {
+        reads.push({ id, options });
+        if (removeDuringCheck)
+          await seed(db, (q) => q.orm.update(q.t.workspaceMember).set({ revokedAt: 3 }));
+        return identity;
+      },
+      projectIssues: {
+        status: async () => {
+          issues++;
+          return {
+            id: "issue",
+            identifier: "PAS-1",
+            url: "https://linear.app/smoke/issue/PAS-1",
+            state: "started",
+            delegated: true,
+          };
+        },
+      },
+    };
+    const debug = createIssueVmDebug({ store: db, scope, install: () => install });
+    const origin = "https://paws.test";
+    const check = async () =>
+      (
+        await debug(
+          new Request(origin + ISSUE_VM_DEBUG_PATH, {
+            method: "POST",
+            headers: { origin, "x-paws-csrf": "csrf", "content-type": "application/json" },
+            body: JSON.stringify({ identifier: "PAS-1" }),
+          }),
+          {
+            principal: {
+              workspaceId,
+              userId,
+              role: "admin",
+              authenticatedAt: 2,
+              teamIds: [workspaceId],
+            },
+            origin,
+            csrfToken: "csrf",
+          },
+          async () => [],
+        )
+      ).status;
+    expect(await check()).toBe(403);
+    expect(reads).toHaveLength(0);
+    await db.transaction((q) =>
+      linkIdentitySteps(q, {
+        installId,
+        workspaceId,
+        userId,
+        externalId: linked.userId,
+        linkedBy: "connect",
+        now: 2,
+      }),
+    );
+    expect(await db.run((q) => memberSourceLinksSteps(q, workspaceId, userId))).toEqual([
+      { installId, externalId: linked.userId },
+    ]);
+    expect(await check()).toBe(200);
+    expect(reads).toEqual([{ id: linked.userId, options: { fresh: true } }]);
+    for (const change of [
+      { active: false },
+      { guest: true },
+      { teamIds: ["another-team"] },
+      { organizationId: "another-org" },
+      { userId: "another-user" },
+    ]) {
+      identity = { ...linked, ...change };
+      expect(await check()).toBe(403);
+    }
+    identity = linked;
+    removeDuringCheck = true;
+    expect(await check()).toBe(403);
+    expect(await check()).toBe(403);
+    expect(issues).toBe(1);
+  } finally {
+    await close();
+  }
 });
 
 test("debug preflight uses an authenticated, exact scoped Linear read and reports only authorized VM progress", async () => {
@@ -81,8 +211,6 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
       return createIssueVmDebug({
         store,
         install: (id) => (installed && id === install.workspaceId ? install : null),
-        member: async (_, principal, signal, source) =>
-          (await source.member(principal.userId, signal)).active && principal.userId === "admin",
         get scope() {
           return { ...fixtureScope, workspaceId };
         },
@@ -132,6 +260,17 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
     connected = false;
     expect((await post({ identifier: "PAS-1" })).status).toBe(404);
     connected = true;
+    expect((await post({ identifier: "PAS-1" })).status).toBe(403);
+    await fixture.db.transaction((q) =>
+      linkIdentitySteps(q, {
+        workspaceId,
+        installId: "install",
+        externalId: "admin",
+        userId: "admin",
+        linkedBy: "connect",
+        now: 1,
+      }),
+    );
     replaceDuringCheck = true;
     expect((await post({ identifier: "PAS-1" })).status).toBe(404);
     expect((await get(fixture.adminCookie)).status).toBe(404);

@@ -30,7 +30,6 @@ async function reviewOnRunner(input: {
   effort?: string;
   brief?: string;
   firstRound?: boolean;
-  fallback?: true;
   oauthToken?: string;
   apiKey?: string;
   requireToken?: boolean;
@@ -148,7 +147,6 @@ esac
       : {}),
     command: {
       type: "review",
-      ...(input.fallback ? { fallback: input.fallback } : {}),
       id: "review-cmd",
       runnerId: "runner",
       workspaceId: "workspace",
@@ -252,7 +250,6 @@ test("a Codex review command runs codex exec review of base..head in the run's c
   const { result, ran, base, head, accountHome, worktree } = await reviewOnRunner({
     agent: "codex",
     apiKey: "severity",
-    fallback: true,
     events: [
       { type: "thread.started", thread_id: "thread-1" },
       { type: "item.completed", item: { type: "agent_message", text: JSON.stringify([finding]) } },
@@ -280,7 +277,7 @@ test("a Codex review command runs codex exec review of base..head in the run's c
     role: "reviewer",
     stopReason: "end_turn",
     sessionId: "thread-1",
-    identity: { session: "thread-1", model: "review-model", provider: "openai", fallback: true },
+    identity: { session: "thread-1", model: "review-model", provider: "openai" },
   });
   expect(JSON.parse(result.reviewText!)).toEqual([finding]);
   expect(result.run.usage).toEqual({

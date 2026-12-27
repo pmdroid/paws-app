@@ -105,30 +105,26 @@ export function* itemPluginProfilesWaitSteps(
   const roles =
     !requiresReview && isResponseTaskMode(mode)
       ? (["implementer"] as const)
-      : (["implementer", "reviewer", "reviewerFallback"] as const);
+      : (["implementer", "reviewer"] as const);
   const check = function* (tx: db.Q): db.Steps<string | null> {
     if (pinAllowed) yield* db.lockWorkspacePluginSwitchesSteps(tx, workspaceId);
     const key = "item-implementer:" + itemId;
     const raw = yield* db.readSettingSteps(tx, key);
     if ((yield* db.getWorkItemSteps(tx, itemId))?.currentRunId && !raw) return null;
     for (const role of roles) {
-      const agent = profiles[role]?.agent;
-      if (agent && (yield* db.itemWorkspaceAgentOffSteps(tx, itemId, workspaceId, agent)))
+      const { agent } = profiles[role];
+      if (yield* db.itemWorkspaceAgentOffSteps(tx, itemId, workspaceId, agent))
         return (
           agent +
           " is off for this workspace. Choose an enabled " +
-          (role === "reviewerFallback" ? "reviewer fallback" : role) +
+          role +
           " or turn this plugin on."
         );
     }
     // Invariant: A formerly disabled role that became available and starts work stays available to this item.
     if (pinAllowed && raw) {
       const pin = JSON.parse(raw) as { workspaceId: string; offAtPin?: string[] };
-      const allowed = new Set(
-        roles.flatMap((role) =>
-          profiles[role] ? ["agent-provider:" + profiles[role]!.agent] : [],
-        ),
-      );
+      const allowed = new Set(roles.map((role) => "agent-provider:" + profiles[role].agent));
       const offAtPin = (pin.offAtPin ?? []).filter((id) => !allowed.has(id));
       if (pin.workspaceId === workspaceId && offAtPin.length !== (pin.offAtPin ?? []).length)
         yield* db.updateSettingSteps(

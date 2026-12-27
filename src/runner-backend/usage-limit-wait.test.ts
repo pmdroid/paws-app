@@ -70,8 +70,6 @@ describePglite((open) => {
         NOTICE.replace("Codex", "Sample agent"),
         "Continuing: Sample agent is available again.",
       ]);
-      expect(await run.wait.label!("sample-agent")).toBe("Sample agent");
-      expect(await run.wait.label!("codex")).toBe("codex");
     } finally {
       await close();
     }

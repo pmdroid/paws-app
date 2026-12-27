@@ -29,7 +29,6 @@ describe("agent settings config", () => {
       defaults: {
         implementer: { ...settings.defaults.implementer, effort: "high" },
         reviewer: { agent: "codex", model: "another-model", effort: "xhigh" },
-        reviewerFallback: { agent: "claude", model: "opus", effort: "medium" },
       },
     };
     const env = loadEnv({
@@ -39,9 +38,6 @@ describe("agent settings config", () => {
       PAWS_DEFAULT_REVIEWER_AGENT: "codex",
       PAWS_DEFAULT_REVIEWER_MODEL: "another-model",
       PAWS_DEFAULT_REVIEWER_EFFORT: "xhigh",
-      PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "claude",
-      PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: "opus",
-      PAWS_DEFAULT_REVIEWER_FALLBACK_EFFORT: "medium",
       PAWS_DEFAULT_HELPER_AGENT: "opencode",
       PAWS_DEFAULT_HELPER_MODEL: "helper",
       PAWS_DEFAULT_HELPER_EFFORT: "low",
@@ -72,7 +68,6 @@ describe("agent settings config", () => {
       PAWS_DEFAULT_CI_FIX_ATTEMPTS: "11",
       PAWS_DEFAULT_REVIEWER_AGENT: "unknown",
       PAWS_DEFAULT_IMPLEMENTER_MODEL: "opus",
-      PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: "opus",
     }))
       expect(() => loadEnv({ [variable]: value })).toThrow(variable);
     expect(() => loadEnv({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex" })).toThrow(
@@ -84,12 +79,13 @@ describe("agent settings config", () => {
         PAWS_DEFAULT_IMPLEMENTER_EFFORT: "unknown",
       }),
     ).toThrow("PAWS_DEFAULT_IMPLEMENTER_EFFORT");
-    for (const agent of ["opencode", "codex"])
-      expect(() => loadEnv({ PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: agent })).toThrow(
-        "PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT",
-      );
     expect(() =>
-      loadEnv({ PAWS_DEFAULT_HELPER_AGENT: "claude", PAWS_DEFAULT_HELPER_EFFORT: "ultra" }),
+      loadEnv({
+        PAWS_DEFAULT_HELPER_AGENT: "claude",
+        PAWS_DEFAULT_HELPER_EFFORT: "ultra",
+        PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "unknown",
+        PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: "opus",
+      }),
     ).not.toThrow();
     expect(
       loadEnv({
@@ -175,7 +171,6 @@ test("retired Grok settings use defaults until saved and new settings reject Gro
   const env = loadEnv({
     PAWS_DEFAULT_IMPLEMENTER_AGENT: "grok",
     PAWS_DEFAULT_REVIEWER_AGENT: "grok",
-    PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "grok",
   });
   expect(env.defaults.profiles).toEqual({
     implementer: { agent: "claude", model: null },

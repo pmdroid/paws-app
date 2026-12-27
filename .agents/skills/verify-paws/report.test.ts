@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { report } from "./report";
@@ -10,7 +10,7 @@ test("all workflows include the new journeys and every proof", () => {
   expect(ids).toContain("F66");
   const selected = checksFor(ids);
   expect(selected.proofs).toContain("standalone-local-folder");
-  expect(checksFor(["F59"]).proofs).toContain("reviewer-fallback");
+  expect(checksFor(["F59"]).proofs).toContain("reviewer-upgrade");
   expect(checksFor(["F63"]).proofs).toHaveLength(6);
 });
 
@@ -59,5 +59,46 @@ test("results preserve failed and skipped suites and require matching proof and 
     expect(rows()[0]).toMatchObject({ automated: "Unlinked", realKvm: "Fail" });
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("F57 requires a matching checked and reviewed head plus VM cleanup", () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-guest-report-"));
+  try {
+    const folder = join(root, "browser");
+    mkdirSync(folder);
+    for (const file of ["diff.png", "accepted.png"]) writeFileSync(join(folder, file), "test");
+    const receipt = {
+      clients: "scripted",
+      accepted: "head",
+      review: { head: "head", sawFix: true },
+      kvm: {
+        boot: "guest",
+        diskRemoved: true,
+        stopped: true,
+        runnerRevoked: true,
+        commands: [
+          { type: "run" },
+          { type: "checks", repository: { baseSha: "head" } },
+          { type: "review", repository: { baseSha: "head" } },
+        ],
+      },
+    };
+    const run = (value: unknown) => {
+      writeFileSync(join(folder, "accepted.json"), JSON.stringify(value));
+      return report(root, [{ id: "F57", tests: [], proofs: [] }], "abc", "Pass", "Workflow");
+    };
+    expect(run({ clients: "scripted" })).toBe(false);
+    expect(run(receipt)).toBe(true);
+    expect(readFileSync(join(root, "matrix-results.md"), "utf8")).toContain(
+      "[Workflow](browser/accepted.json)",
+    );
+    for (const field of ["diskRemoved", "stopped", "runnerRevoked"] as const) {
+      expect(run({ ...receipt, kvm: { ...receipt.kvm, [field]: false } })).toBe(false);
+    }
+    receipt.kvm.commands[2]!.repository!.baseSha = "different";
+    expect(run(receipt)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

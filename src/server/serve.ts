@@ -387,6 +387,10 @@ export type ServerOptions = {
       request: Request,
       context: { principal: WorkspacePrincipal; csrfToken: string; trustedOrigin?: string },
     ) => Promise<Response>;
+    restart?: (
+      request: Request,
+      context: { principal: WorkspacePrincipal; csrfToken: string; trustedOrigin?: string },
+    ) => Promise<Response>;
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
   };
   skillSettings?: {
@@ -497,8 +501,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   }
   let mcpEndpoint: McpEndpoint | undefined;
   function mcp(): McpEndpoint | null {
-    // Why: MCP clients sign in with Linear, which a local Paws doesn't have.
-    if (!workspaceAccess || workspaceAccess.mode === "local" || !store) return null;
+    if (!workspaceAccess?.signIn || !store) return null;
     if (mcpEndpoint === undefined) {
       const access = workspaceAccess;
       const env = options.statusEnv ?? process.env;
@@ -506,6 +509,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       const control = workControl();
       mcpEndpoint = createMcpEndpoint({
         store,
+        signInPath: workspaceAccess.signIn === "github" ? "/auth/github" : "/auth/linear",
         ...(control ? { control } : {}),
         origin: () => access.origin,
         reader: createLiveRuntimeReader({
@@ -1565,6 +1569,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
   if (path === PLUGIN_PACKAGES_PATH && principal && secrets.agentSettings?.pluginPackages)
     return secrets.agentSettings.pluginPackages(request, {
+      principal,
+      csrfToken,
+      trustedOrigin: workspace?.origin,
+    });
+  if (path === "/api/settings/restart" && principal && secrets.agentSettings?.restart)
+    return secrets.agentSettings.restart(request, {
       principal,
       csrfToken,
       trustedOrigin: workspace?.origin,

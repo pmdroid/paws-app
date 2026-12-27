@@ -63,6 +63,9 @@ test("the tooling checks run in a parallel job instead of after every test shard
     "bun run knip:production",
     'python3 -I -B deploy/linux/package.py --source "$GITHUB_WORKSPACE" --bun "$(command -v bun)" --version 0.0.0 --platform linux-x64 --output "$RUNNER_TEMP/runner-archive"\n',
     "bun scripts/check-runner-versions.ts --since-latest-release",
+    'python3 -I -B - "$RUNNER_TEMP/rulecheck" <<\'PY\'\nimport importlib.util, pathlib, sys\nspec = importlib.util.spec_from_file_location("paws_release", "deploy/linux/release.py")\nrelease = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(release)\nrelease.check_rulecheck_pin(pathlib.Path("mise.toml").read_text())\nout = pathlib.Path(sys.argv[1])\nout.mkdir(parents=True)\nfor name, content in release.download_rulecheck("linux-x64").items():\n    (out / name).write_bytes(content)\n    (out / name).chmod(0o755)\nPY\necho "$RUNNER_TEMP/rulecheck" >> "$GITHUB_PATH"\n',
+    "rulecheck test --strict-fixtures",
+    "rulecheck check --baseline .rulecheck/baseline.json",
   ]);
   expect(aggregate.steps.map((step) => step.run)).toEqual([gate.run!]);
 });
@@ -374,7 +377,7 @@ test("Closeout takes the test result from CI when the Postgres shards are skippe
   ) as { items: { id: string; ci?: string }[] };
   const pattern = ciPattern(policy.items.find((item) => item.id === "test")!.ci!);
   const skipped = workflow.jobs["test-postgres"]!.name;
-  expect(skipped).toBe("${{ format('test (postgres {0}/6)', matrix.shard) }}");
+  expect(skipped).toBe("${{ format('test (postgres {0}/3)', matrix.shard) }}");
   expect(pattern.test(skipped)).toBe(false);
   for (const name of CI_TEST_SHARDS) expect(pattern.test(name)).toBe(true);
 });

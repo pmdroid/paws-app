@@ -349,6 +349,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         origin,
         now: now(),
         bootstrap,
+        mcp: url.searchParams.get("mcp"),
       });
     }
     if (path === "/auth/linear/callback") {
@@ -365,12 +366,13 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   async function openDashboard(
     request: Request,
     member: { userId: string; workspaceId: string },
+    mcp: string | null = null,
   ): Promise<Response> {
     const previous = await requestWorkspaceSession(store, request, now());
     if (previous !== null) await deleteSession(previous.session.tokenHash);
     const issued = await issueWorkspaceSession(store, { ...member, now: now() });
     const headers = new Headers({
-      location: dashboardPath(),
+      location: mcp ? `/oauth/authorize?${mcp}` : dashboardPath(),
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
     });
@@ -511,7 +513,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
             organizationId: result.identity.organizationId,
           })
           .catch((error: unknown) => journalCaught(error, "workspaceAccess.onLinearSignIn", null));
-      return await openDashboard(request, { userId, workspaceId: workspace.id });
+      return await openDashboard(request, { userId, workspaceId: workspace.id }, result.mcp);
     } catch (caughtError4) {
       if (caughtError4 instanceof WorkspaceAccessRevoked) {
         const refusal = json({ error: caughtError4.message }, 403);
@@ -550,7 +552,13 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           );
         bootstrap = await issueWorkspaceBootstrap(options.store, null, now());
       }
-      return beginGitHubSignIn(options.store, { client, origin, now: now(), bootstrap });
+      return beginGitHubSignIn(options.store, {
+        client,
+        origin,
+        now: now(),
+        bootstrap,
+        mcp: path === "/auth/github" ? url.searchParams.get("mcp") : null,
+      });
     }
     if (path !== GITHUB_SIGN_IN_CALLBACK) return null;
     if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
@@ -612,7 +620,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           );
         userId = signedIn.userId;
       }
-      return await openDashboard(request, { userId, workspaceId: workspace.id });
+      return await openDashboard(request, { userId, workspaceId: workspace.id }, result.mcp);
     } catch (error) {
       if (error instanceof WorkspaceAccessRevoked) {
         const refusal = json({ error: error.message }, 403);

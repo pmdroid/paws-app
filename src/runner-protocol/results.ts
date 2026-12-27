@@ -35,7 +35,6 @@ export const RunnerResultSchema = z.strictObject({
       session: z.string().max(512),
       model: z.string().max(512),
       provider: z.string().max(512),
-      fallback: z.literal(true).optional(),
     })
     .optional(),
   candidateSha: z
@@ -113,10 +112,17 @@ export const RunnerResultSchema = z.strictObject({
 
 export type RunnerResult = z.infer<typeof RunnerResultSchema>;
 
-// Why: Results stored while runners pushed themselves can hold a failed push.
+/* Why: Stored results can hold a failed push from when runners pushed themselves, and a mark from
+ * when reviews had a fallback agent. */
 export const StoredRunnerResultSchema = z.preprocess((stored) => {
-  if (typeof stored !== "object" || stored === null || !("pushFailure" in stored)) return stored;
-  const { pushFailure: _, ...result } = stored;
+  if (typeof stored !== "object" || stored === null) return stored;
+  const result: Record<string, unknown> = { ...stored };
+  delete result.pushFailure;
+  if (typeof result.identity === "object" && result.identity !== null) {
+    const identity: Record<string, unknown> = { ...result.identity };
+    delete identity.fallback;
+    result.identity = identity;
+  }
   return result;
 }, RunnerResultSchema);
 

@@ -18,6 +18,7 @@ import {
   RunnerCommandSchema,
   StoredRunnerCommandSchema,
   RunnerEventSchema,
+  RunnerPreviewReviewSchema,
   RunnerTestPermitEventSchema,
   RECALL_LIMITS,
   HostToolArgumentsSchema,
@@ -48,6 +49,7 @@ const artifact = z.strictObject({
 });
 const question = z.strictObject({
   type: z.literal("question"),
+  previewReview: RunnerPreviewReviewSchema.optional(),
   requestId: z.uuid(),
   question: z.string().min(1).max(16_384),
   context: z.string().min(1).max(16_384).optional(),
@@ -164,7 +166,6 @@ const ANSWERED_TYPES = [
   "remember",
   "recall",
   "tool",
-  "preview_review",
 ] as const;
 const awaitsAnswer = inArray(sql`json_extract(${delivery.payload},'$.type')`, [...ANSWERED_TYPES]);
 const one = { one: sql`1` };
@@ -691,15 +692,6 @@ export function openExecutionJournal(root: string) {
                 throw new Error("Invalid runner Closeout output");
               event = parsed;
             }
-          } else if (
-            raw &&
-            typeof raw === "object" &&
-            "type" in raw &&
-            raw.type === "preview_review" &&
-            "requestId" in raw
-          ) {
-            requestId = z.uuid().parse(raw.requestId);
-            event = RunnerEventSchema.parse(raw);
           } else if (tool.success) {
             event = { type: "tool", name: tool.data.name, arguments: tool.data.arguments };
             requestId = tool.data.requestId;
@@ -736,6 +728,7 @@ export function openExecutionJournal(root: string) {
             event = {
               type: "question",
               text: asked.data.question,
+              ...(asked.data.previewReview ? { previewReview: asked.data.previewReview } : {}),
               ...(asked.data.context === undefined ? {} : { context: asked.data.context }),
               options: asked.data.options,
             };
