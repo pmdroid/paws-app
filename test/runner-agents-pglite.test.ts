@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { listRunnerAgentsSteps, recordRunnerAgentsSteps } from "../src/db";
+import { listRunnerAgentsSteps, postgresDb, recordRunnerAgentsSteps } from "../src/db";
 import { describePglite, type PgliteTestDb } from "./pglite-fixtures";
 import { insertRunnerSteps } from "./runner-dialect-seed";
 
@@ -12,7 +12,7 @@ describePglite((connect) => {
   test("a runner lists the version of each coding agent that it runs now", async () => {
     const handle = await connect();
     open.push(handle);
-    const { db } = handle;
+    const db = postgresDb(handle.db.orm, () => new Map([["sample-agent", "Sample agent"]]));
     const record = (rows: Parameters<typeof recordRunnerAgentsSteps>[2], at: number) =>
       db.run((q) => recordRunnerAgentsSteps(q, "box", rows, at));
     const list = () => db.run((q) => listRunnerAgentsSteps(q, "box"));
