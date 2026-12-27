@@ -239,7 +239,8 @@ export async function runTool(
     { signal, stderrTailBytes: STDERR_TAIL_BYTES },
   );
   signal.throwIfAborted();
-  if (!ran.started) throw new Error(`${tool.name} could not start.`);
+  if (!ran.started || (stage && ran.stderr.startsWith("bwrap:")))
+    throw new Error(`${tool.name} could not start in its isolated environment.`);
   if (ran.timedOut) throw new Error(`${tool.name} ran longer than ${tool.timeoutSeconds} seconds.`);
   if (ran.stdoutBytes.length > limits.outputBytes)
     throw new Error(`${tool.name} wrote more than ${limits.outputBytes} bytes.`);
