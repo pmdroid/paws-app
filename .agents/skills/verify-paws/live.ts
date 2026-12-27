@@ -54,6 +54,7 @@ async function drive(root: string, node: string, url: string, token: string, evi
   const check = (cwd: string) => Bun.spawnSync(["python3", "-B", "check.py"], { cwd }).exitCode;
   assert.equal(check(path), 1);
   const close: Array<() => Promise<unknown>> = [];
+  const agentPrograms = programs(root, node, url, token);
   const network = refuseNetwork(root, (address) =>
     address.href === "https://api.openai.com/v1/models"
       ? Response.json({ data: [] })
@@ -78,7 +79,7 @@ async function drive(root: string, node: string, url: string, token: string, evi
       limit: 1,
       steps: () => [],
       agents,
-      programs: programs(root, node, url, token),
+      programs: agentPrograms,
     });
     close.unshift(host.stop);
     const browser = await chromium.launch({
