@@ -172,3 +172,61 @@ test("cancelling ends a check that never answers", async () => {
   f.controller.abort(new Error("Cancelled"));
   await expect(result).rejects.toThrow("Cancelled");
 });
+
+const flint = "recursive/flint-v1.1:free";
+const routed = { provider: "openrouter", model: flint, session: "review" };
+const author = { provider: "anthropic", model: "opus", session: "implementation" };
+const native = { provider: "openai", model: "gpt-5", session: "review" };
+
+for (const [label, implementer, reviewer, differentModel, independent] of [
+  ["a native model and an unverified routed pin", author, routed, true, false],
+  [
+    "a routed alias and a native reviewer",
+    { ...author, provider: "OpenRouter" },
+    native,
+    true,
+    false,
+  ],
+  [
+    "distinct unverified routed pins",
+    { ...routed, model: "other/model:free", session: "implementation" },
+    routed,
+    true,
+    false,
+  ],
+  [
+    "the same model across providers",
+    { ...author, model: flint },
+    { ...native, model: flint },
+    true,
+    false,
+  ],
+  ["two native models", author, native, true, true],
+  ["a shared session under session-only review", routed, routed, false, false],
+  [
+    "separate sessions on one pin under session-only review",
+    { ...routed, session: "implementation" },
+    routed,
+    false,
+    true,
+  ],
+] as const) {
+  test(`independent verifier checks ${label}`, async () => {
+    const fixture = stageFixture();
+    const turn = fixture.host.isolatedVerifier!;
+    const run = turn.run;
+    turn.implementer = implementer;
+    turn.differentModel = differentModel;
+    turn.run = async (options) => ({ ...(await run(options)), identity: reviewer });
+    const invoke = installStage(
+      stage(["launchTrustedCandidate", "runIndependentVerifier"], async (_, ctx) => {
+        await ctx.runIndependentVerifier(await ctx.launchTrustedCandidate());
+        return { kind: "pass", evidence: [] };
+      }),
+    );
+    const verdict = invoke(attempt, fixture.host);
+    if (independent) expect((await verdict).kind).toBe("pass");
+    else await expect(verdict).rejects.toThrow("not independent");
+    expect(fixture.closed()).toBe(1);
+  });
+}

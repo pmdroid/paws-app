@@ -34,8 +34,32 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 }
 
 setDefaultTimeout(120_000);
-type Case = { reviewer?: string; fallback?: string; unsupported?: string; removed?: true };
+type Case = {
+  preparation?: { provider: string; model: string; session: string; fallback?: true };
+  reviewer?: string;
+  fallback?: string;
+  unsupported?: string;
+  removed?: true;
+};
 const cases: [string, Case][] = [
+  [
+    "an unverified OpenRouter reviewer cannot satisfy differentModel in preflight",
+    {
+      preparation: {
+        provider: "openrouter",
+        model: "recursive/flint-v1.1:free",
+        session: "reviewer",
+      },
+    },
+  ],
+  [
+    "a fallback cannot waive missing model evidence in preflight",
+    { preparation: { provider: "openrouter", model: "opus", session: "reviewer", fallback: true } },
+  ],
+  [
+    "padded session reuse is rejected in preflight",
+    { preparation: { provider: "openai", model: "gpt-other", session: " author " } },
+  ],
   ["an equal reviewer model asks", { reviewer: "implemented" }],
   [
     "an equal fallback model still places the primary reviewer",
@@ -72,10 +96,27 @@ for (const [name, setup] of cases)
     await withoutForeignKeys(db);
     const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
     const repository = { owner: "pmdroid", repo: "paws-demo" };
+    const prepared: string[] = [];
     const reviewed: (string | null | undefined)[] = [];
     const runner = h.cloneRunnerPg(
       repository,
       async (input) => {
+        if (setup.preparation) {
+          prepared.push(input.prepareOnly ? input.role : "work");
+          if (!input.prepareOnly) throw Error("Work reached a blocked setup");
+          return {
+            role: input.role,
+            identity:
+              input.role === "reviewer"
+                ? setup.preparation
+                : { provider: "anthropic", model: "test-claude-model", session: "author" },
+            stopReason: "end_turn",
+            authRequired: false,
+            timedOut: false,
+            cancelled: false,
+            agentExited: true,
+          };
+        }
         if (input.role === "reviewer" && !input.prepareOnly) reviewed.push(input.profile?.model);
         if (input.role === "implementer" && !input.prepareOnly) installed = ["claude"];
         const checks = input.role === "implementer" && input.checkpoint === false;
@@ -141,6 +182,21 @@ for (const [name, setup] of cases)
             ...{ state: "unsupported_model", source: "result", sourceId: "s", observedAt: 1 },
           });
       });
+      if (setup.preparation) {
+        await until(
+          async () =>
+            prepared.includes("work") ||
+            ["awaiting_input", "failed"].includes((await state()) ?? ""),
+        );
+        expect(prepared).toEqual(["implementer", "reviewer"]);
+        expect(await state()).toBe("awaiting_input");
+        expect(tracker.questions[0]?.body).toContain(
+          setup.preparation.session.trim() === "author"
+            ? "different reviewer session"
+            : "different reviewer model",
+        );
+        return;
+      }
       if (setup.removed) {
         await until(async () => ["awaiting_input", "failed"].includes((await state()) ?? ""));
         expect([await state(), reviewed]).toEqual(["awaiting_input", []]);
