@@ -119,6 +119,10 @@ export interface VerifyContext {
   runTool(request: ToolRequest): Promise<ToolResult>;
   visitPages(request: VisitPagesRequest): Promise<readonly PageObservation[]>;
   runIndependentVerifier(handle: ObservationHandle): Promise<VerifierObservation>;
+  compareScreenshots(
+    before: Blob,
+    after: Blob,
+  ): Promise<Readonly<{ same: boolean; changed: number; total: number; difference?: Blob }> | null>;
   storeEvidence(artifact: EvidenceDraft): Promise<EvidenceRef>;
   reportProgress(note: string): Promise<void>;
 }
