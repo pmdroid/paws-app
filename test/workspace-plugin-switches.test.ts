@@ -87,3 +87,30 @@ test("the workspace can turn an agent off without losing existing work or accoun
     await close();
   }
 });
+
+test("first work selection and switching the last agent off share a fence", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const { workspace, userId, queue } = await workspaceWithRunners(db);
+    const registry = () => [{ id: "opencode", label: "OpenCode", version: "1.0.0" }];
+    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
+    await queue("racing");
+    const who = { workspaceId: workspace.id, userId };
+    const [selection, switched] = await Promise.all([
+      store.run((q) => itemAgentSteps(q, "racing")),
+      store.transaction((q) =>
+        setWorkspacePluginSwitchSteps(
+          q,
+          who,
+          { id: "agent-provider:opencode", enabled: false, expectedRevision: 0 },
+          NOW,
+        ),
+      ),
+    ]);
+    expect(Number(selection?.profile !== null) + Number(switched.status === 200)).toBe(1);
+    if (switched.status === 200) expect(selection).toMatchObject({ reason: "Add a coding agent" });
+    else expect(selection).toMatchObject({ profile: { agent: "opencode" } });
+  } finally {
+    await close();
+  }
+});
