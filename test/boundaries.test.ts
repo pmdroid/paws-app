@@ -31,13 +31,18 @@ describe("module boundaries", () => {
     expect(nodeImports).toEqual([]);
   });
 
-  test("only the settings migration names a VM provider that ships with Paws", () => {
+  test("only the settings migration and the drivers of its own VMs name a VM provider of Paws", () => {
     const named = ["config", "settings", "issue-vm", "dashboard"]
       .flatMap((module) => walk(join(SRC, module)))
       .filter((file) => !relative(SRC, file).startsWith(join("dashboard", "dist")))
       .filter((file) => /boat|exe-?_?\.?dev/i.test(`${file}\n${readFileSync(file, "utf8")}`))
-      .map((file) => relative(SRC, file));
-    expect(named).toEqual([join("config", "vm-options-migration.ts")]);
+      .map((file) => relative(SRC, file))
+      .sort();
+    expect(named).toEqual([
+      join("config", "vm-options-migration.ts"),
+      join("issue-vm", "index.ts"),
+      join("issue-vm", "own-vms.ts"),
+    ]);
   });
 
   test("every src directory has a boundary file and every boundary file names a src directory", () => {

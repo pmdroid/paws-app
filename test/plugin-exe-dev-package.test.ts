@@ -2,7 +2,11 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createExeDevPackage } from "../packages/plugin-exe-dev/src/plugin";
+import {
+  createExeDev,
+  createExeDevPackage,
+  createExeDevVmPlugin,
+} from "../packages/plugin-exe-dev/src/plugin";
 import type { Db } from "../src/db";
 import {
   createIssueVmDrivers,
@@ -10,13 +14,15 @@ import {
   pluginVmId,
   recordIssueVmSteps,
   WakeCheckError,
+  type ExeDevVm,
 } from "../src/issue-vm";
 import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
-import { builtInVms, createExeDev, createExeDevVmPlugin, isVmProviderError } from "../src/plugins";
+import { testOwnVms } from "./vm-providers";
+import { isVmProviderError } from "../src/plugins";
 import { createFakeBoat, createFakeBootstrap } from "../src/provisioning";
 import { fakeBoatPlugin } from "./fake-boat-plugin";
-import { createFakeExeDevApi } from "./fake-exe-dev-api";
-import { installPackagedPlugin } from "./packaged-plugin";
+import { createFakeExeDevApi, refusal } from "./fake-exe-dev-api";
+import { installPackagedPlugin, packagedPlugin, storePlugin } from "./packaged-plugin";
 import { insertWorkItem, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -26,7 +32,7 @@ afterEach(async () => {
 });
 
 const isMissing = (error: unknown) => isVmProviderError(error) && error.code === "missing";
-const bundled = () =>
+const earlier = () =>
   createExeDevVmPlugin(createExeDev({ readToken: () => "exe-dev-key" }), isMissing);
 
 /* Why: The installed copy uses the global fetch, like in a running Paws. */
@@ -58,9 +64,9 @@ async function installedExeDev(db: Db) {
   return exeDev;
 }
 
-function driverOf(db: Db, { adapter }: Pick<ReturnType<typeof bundled>, "adapter">) {
+function driverOf(db: Db, { adapter }: Pick<ExeDevVm, "adapter">) {
   return createIssueVmDrivers(db, undefined, {
-    ...builtInVms({ exeDev: adapter, boat: fakeBoatPlugin(createFakeBoat()).adapter }),
+    ...testOwnVms({ exeDev: adapter, boat: fakeBoatPlugin(createFakeBoat()).adapter }),
     readToken: () => "exe-dev-key",
     bootstrap: async () => createFakeBootstrap(),
     clock: { now: Date.now, sleep: async () => undefined },
@@ -84,12 +90,12 @@ async function world() {
   return { db, id, call: { generation: 1, signal: new AbortController().signal } };
 }
 
-test("a VM of the bundled copy sleeps, and the installed copy wakes and deletes it", async () => {
+test("a VM that Paws' earlier copy made sleeps, and the installed copy wakes and deletes it", async () => {
   const { db, id, call } = await world();
   const api = exeDevApi();
   const name = issueVmName(id, "exe-dev");
-  await bundled().adapter.create(name, {}, "key");
-  await driverOf(db, bundled()).sleep(id, call);
+  await earlier().adapter.create(name, {}, "key");
+  await driverOf(db, earlier()).sleep(id, call);
 
   const driver = driverOf(db, await installedExeDev(db));
   expect(await driver.reconcile(id, call)).toBe("asleep");
@@ -101,26 +107,51 @@ test("a VM of the bundled copy sleeps, and the installed copy wakes and deletes 
   api.share = { status: "private", links: [{ token: "t" }] };
   await expect(driver.recheckWake!(id)).rejects.toBeInstanceOf(WakeCheckError);
 
-  // Why: Both directions of the switch: the bundled copy still finds the VM.
-  expect(await driverOf(db, bundled()).reconcile(id, call)).toBe("awake");
   await driver.delete(id, call);
   expect([...api.vms]).toEqual([]);
   expect(await driver.reconcile(id, call)).toBe("missing");
   expect([...api.keys]).toEqual(["Bearer exe-dev-key"]);
 });
 
+test("a VM that can't be checked stays asleep, so its work isn't lost", async () => {
+  const { db, id, call } = await world();
+  const api = exeDevApi();
+  const name = issueVmName(id, "exe-dev");
+  api.vms.set(name, "paused");
+  const driver = driverOf(db, await installedExeDev(db));
+  api.answer("share", () => refusal("command not allowed", 403));
+  const refused = await driver.wake(id, call).catch((error: unknown) => error);
+  expect(refused).not.toBeInstanceOf(WakeCheckError);
+  expect(String(refused)).toContain('allowed to run "share show"');
+  expect(await driver.reconcile(id, call)).toBe("asleep");
+  for (const answer of [
+    () => refusal("too many requests", 429),
+    () => new Response("", { status: 504 }),
+    () => Response.error(),
+    () => Response.json({ vm_name: name }),
+  ]) {
+    api.answer("share", answer);
+    const failed = await driver.wake(id, call).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect(failed).not.toBeInstanceOf(WakeCheckError);
+    expect(await driver.reconcile(id, call)).toBe("asleep");
+  }
+  await driver.wake(id, call);
+  expect([...api.vms]).toEqual([[name, "running"]]);
+});
+
 test("the installed copy finds and deletes a VM whose create was cut off by the switch", async () => {
   const { db, id, call } = await world();
   const api = exeDevApi();
   api.loseCreateReply = true;
-  await expect(bundled().adapter.create(issueVmName(id, "exe-dev"), {}, "key")).rejects.toThrow();
+  await expect(earlier().adapter.create(issueVmName(id, "exe-dev"), {}, "key")).rejects.toThrow();
   const driver = driverOf(db, await installedExeDev(db));
   expect(await driver.present!(id, call)).toBe(true);
   await driver.delete(id, call);
   expect(await driver.present!(id, call)).toBe(false);
 });
 
-test("an incomplete installed exe.dev leaves the bundled copy in place", () => {
+test("an incomplete installed exe.dev is not used", () => {
   const readKey = async () => null;
   const plugin = createExeDevPackage({ apiVersion: 1, vm: { readKey, vmId: async () => null } });
   expect(takeInstalledVms({ vmProviders: [plugin] }).exeDev).toBe(plugin);
@@ -130,6 +161,34 @@ test("an incomplete installed exe.dev leaves the bundled copy in place", () => {
     exeDev: null,
     vmProviders: [],
   });
+});
+
+test("an installed exe.dev without a part that Paws needs says so at the start", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  await packagedPlugin("exe-dev");
+  const dist = join(import.meta.dir, "../packages/plugin-exe-dev/dist");
+  const source = await Bun.file(join(dist, "plugin.js")).text();
+  expect(source).toContain("verifyInbound");
+  const code = new TextEncoder().encode(source.replaceAll("verifyInbound", "verifyNothing"));
+  const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
+  const sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex");
+  await storePlugin(db, { ...manifest, sha256 }, code);
+
+  const folder = mkdtempSync(join(tmpdir(), "paws-plugin-exe-dev-"));
+  closers.push(() => rmSync(folder, { recursive: true, force: true }));
+  const vmHost = () => ({ readKey: async () => "key", vmId: async () => null });
+  const started = await startInstalledPlugins({
+    store: db,
+    folder,
+    off: false,
+    integrations: {},
+    vmHost,
+  });
+  expect(started.vmProviders).toEqual([]);
+  expect(started.starts.get(manifest.package)).toMatchObject([
+    { problem: "This version lacks parts that Paws needs. Install another version." },
+  ]);
 });
 
 test("only the plugin's own code calls exe.dev's API", async () => {

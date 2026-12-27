@@ -1,13 +1,10 @@
+import { isBoatVm } from "../src/issue-vm";
 import { vmContract } from "./vm-provider-contract";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { packagedPlugin } from "./packaged-plugin";
 import { createPluginRegistry, vmCapabilityProblem, vmKeyOf } from "../src/plugins";
-import {
-  createBoatPackage,
-  createBoatVmPlugin,
-  isBoatVmPlugin,
-} from "../packages/plugin-boat/src/plugin";
+import { createBoatPackage, createBoatVmPlugin } from "../packages/plugin-boat/src/plugin";
 import { isProvisioningError } from "../src/provisioning";
 import { type ExeDevFetch } from "../packages/plugin-exe-dev/src/client";
 import { BOAT_ENDPOINT, createBoat } from "../src/plugins";
@@ -57,7 +54,7 @@ function fixture(respond: (request: RequestLog) => Response, kind: Kind = "bundl
           client,
           (error) => isProvisioningError(error) && error.code === "missing",
         );
-  expect(isBoatVmPlugin(plugin)).toBe(true);
+  expect(isBoatVm(plugin)).toBe(true);
   return { ids, requests, client, plugin, vm: plugin.adapter };
 }
 

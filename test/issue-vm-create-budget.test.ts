@@ -1,5 +1,6 @@
 import { fakeBoatAdapter } from "./fake-boat-plugin";
-import { createExeDevVmPlugin, builtInVms } from "../src/plugins";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
+import { testOwnVms } from "./vm-providers";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { IssueVm } from "../src/db";
@@ -85,7 +86,7 @@ async function world(
   ) as unknown as RunnerBootstrap;
   const exeDev = createFakeExeDev();
   const drivers = createIssueVmDrivers(db, undefined, {
-    ...builtInVms({
+    ...testOwnVms({
       exeDev: createExeDevVmPlugin(exeDev, () => false).adapter,
       boat: fakeBoatAdapter(createFakeBoat()),
     }),

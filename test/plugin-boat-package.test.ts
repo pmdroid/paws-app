@@ -10,17 +10,12 @@ import {
   pluginVmId,
   recordIssueVmSteps,
   WakeCheckError,
+  type BoatVm,
 } from "../src/issue-vm";
 import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
-import {
-  BOAT_ENDPOINT,
-  createBoat,
-  createBoatVmPlugin,
-  createExeDevVmPlugin,
-  isVmProviderError,
-  type BoatVmPlugin,
-  builtInVms,
-} from "../src/plugins";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
+import { testOwnVms } from "./vm-providers";
+import { BOAT_ENDPOINT, createBoat, createBoatVmPlugin, isVmProviderError } from "../src/plugins";
 import {
   createFakeBoat,
   createFakeBootstrap,
@@ -81,10 +76,10 @@ async function installedBoat(db: Db) {
   );
 }
 
-function boatDriver(db: Db, plugin: BoatVmPlugin) {
+function boatDriver(db: Db, plugin: Pick<BoatVm, "adapter">) {
   const exeDev = createExeDevVmPlugin(createExeDev({ readToken: () => null }), () => false);
   return createIssueVmDrivers(db, undefined, {
-    ...builtInVms({ exeDev: exeDev.adapter, boat: plugin.adapter }),
+    ...testOwnVms({ exeDev: exeDev.adapter, boat: plugin.adapter }),
     readToken: () => "boat-key",
     bootstrap: async () => createFakeBootstrap(),
     clock: { now: Date.now, sleep: async () => undefined },

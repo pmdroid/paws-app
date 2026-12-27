@@ -13,7 +13,7 @@ import { fakeVmProvider } from "./fake-vm-provider";
 import { createVmProviderChecks, vmPluginKeyChecks } from "../src/vm-provider-checks";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
-import { createExeDevVmPlugin } from "../src/plugins";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
 
 const base = "http://127.0.0.1:8787/api/settings";
 const headers = { "content-type": "application/json", "x-paws-csrf": "csrf" };

@@ -10,9 +10,11 @@ Paws creates issue VMs only. Older versions also created VMs for individual memb
 
 ## Give Paws an exe.dev token
 
+[Install the exe.dev plugin](plugins.md#install-a-plugin) first. Its page appears after the restart.
+
 Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pause`, `resume` and `share show`, and save it on the exe.dev page.
 
-The exe.dev plugin installed as a package runs `share show` before and after it creates a VM, and each time it wakes one. Paws gives the VM work only if exe.dev says that it is private and has no share links. Access you gave to people or teams in exe.dev, or through single sign-on, doesn't stop it. If the token may not run `share show`, Paws creates and wakes no exe.dev VM, so save a new token before you install the package. The copy that comes with Paws doesn't make this check.
+Paws runs `share show` before and after it creates a VM, and each time it wakes one. Paws gives the VM work only if exe.dev says that it is private and has no share links. Access you gave to people or teams in exe.dev, or through single sign-on, doesn't stop it. If the token may not run `share show`, Paws creates and wakes no exe.dev VM. A sleeping one stays asleep until you save a token that may.
 
 Each provider has its own page under **Workspace › Plugins**, with its key and its settings. **Workspace › Runner VMs** shows the state of every provider and links to its page. The Experimental Plugins switch does not affect VM providers.
 
@@ -30,7 +32,7 @@ Paws asks Boat for a sandbox with `boat-only` inbound and an empty inbound allow
 
 ## Issue VMs
 
-Each item can run in its own issue VM. Paws tries a VM host with a free slot first. By default, it then tries exe.dev, Boat and Hetzner Cloud in order. It skips disabled providers, providers without credentials and providers on hold.
+Each item can run in its own issue VM. Paws tries a VM host with a free slot first. By default, it then tries exe.dev, Boat and Hetzner Cloud in order. It skips providers whose plugin isn't installed, disabled providers, providers without credentials and providers on hold.
 
 Under **Workspace › Issue VMs › Cloud providers**, admins can use **Move up** and **Move down** to change the placement order. Changes apply immediately to new issue VMs and appear in the audit history. Members can view the order. Existing VMs keep their provider.
 

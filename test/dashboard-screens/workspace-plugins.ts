@@ -41,7 +41,7 @@ const packages = {
   ],
   bundled: [
     { id: "linear", kind: "issue-provider", label: "Linear" },
-    { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
+    { id: "boat", kind: "vm-provider", label: "Boat" },
   ],
   available: [
     {

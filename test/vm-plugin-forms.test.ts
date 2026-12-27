@@ -5,9 +5,9 @@ import { eq } from "drizzle-orm";
 import { useSettingsStore, vmProviderTokenPath } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
 import { putWorkspaceUser, syncWorkspaceMember } from "../src/db";
+import { exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
 import {
   boatVmDefinition,
-  exeDevVmDefinition,
   hetznerVmDefinition,
   hetznerVmTokenDefinition,
   type SetupVmPlugin,

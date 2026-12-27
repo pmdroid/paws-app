@@ -2,15 +2,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { withoutForeignKeys } from "../../test/pglite-fixtures";
 import { saveOldSnapshots } from "../../test/plugin-values";
 import { tempStore } from "../../test/pglite";
+import { exeDevVmDefinition, boatVmDefinition } from "../../test/vm-providers";
 import { SETTINGS_SECTIONS } from "../config";
 import { updateSetting, updateSettingSectionsSteps, type Db } from "../db";
 import { setJournalSink } from "../journal";
-import {
-  boatVmDefinition,
-  definePlugin,
-  exeDevVmDefinition,
-  type PluginDefinition,
-} from "../plugins";
+import { definePlugin, type PluginDefinition } from "../plugins";
 import {
   movePluginSettingsSteps,
   pluginSettingsRowSteps,

@@ -8,6 +8,7 @@ import {
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
   openVmAllocationsSteps,
+  liveIssueVmIdsSteps,
   pluginInUseSteps,
   pluginPackagesSteps,
   pluginPackageSteps,
@@ -17,6 +18,7 @@ import {
   type Db,
   type Q,
 } from "../db";
+import { issueVmName } from "../issue-vm";
 import { BUNDLED_PLUGINS, MOVED_PLUGINS, type MovedPlugin } from "../plugins";
 import { readPluginArchive } from "./archive";
 import {
@@ -53,6 +55,8 @@ export type MovedPluginInUse = Readonly<{
   version: string | null;
   /* Why: While true, the copy inside Paws still runs. When false, the plugin's work waits for the package. */
   bundled: boolean;
+  /* Why: These VMs still exist at their provider. Without its plugin, Paws can't wake or delete them. */
+  vms?: readonly string[];
 }>;
 
 function* requireInstallerSteps(q: Q, { workspaceId, userId }: PluginActor) {
@@ -285,15 +289,25 @@ export function createPluginPackages(options: {
     },
 
     /* Invariant: `inUse` needs its package to go on. `available` is what a new Paws can add from the fixed list. */
-    async moved(): Promise<{ inUse: MovedPluginInUse[]; available: MovedPluginInUse[] }> {
+    async moved(workspaceId?: string | null): Promise<{
+      inUse: MovedPluginInUse[];
+      available: MovedPluginInUse[];
+      /* Why: These have their package, but it didn't start, so Paws can't reach their VMs. */
+      stopped: { label: string; vms: readonly string[] }[];
+    }> {
       const keys = savedVmKeys();
       const exporters = await usedExporters();
       return store.run(function* (q) {
         const installed = new Set((yield* pluginPackagesSteps(q)).map((row) => row.package));
         const inUse: MovedPluginInUse[] = [];
         const available: MovedPluginInUse[] = [];
+        const stopped: { label: string; vms: readonly string[] }[] = [];
         for (const { kind, id, label, package: name, release } of moved) {
           const ships = bundled.some((entry) => entry.kind === kind && entry.id === id);
+          const vms = kind === "vm-provider" ? yield* liveIssueVmIdsSteps(q, id, workspaceId) : [];
+          const vmNames = vms.map((vm) => issueVmName(vm, id));
+          if (installed.has(name) && !ships && !running(name) && vms.length)
+            stopped.push({ label, vms: vmNames });
           if (installed.has(name) || (ships && release === null)) continue;
           const keyed = kind === "vm-provider" && keys.includes(id);
           const exporting = kind === "exporter" && exporters.includes(id);
@@ -306,9 +320,10 @@ export function createPluginPackages(options: {
             package: name,
             version: release?.version ?? null,
             bundled: ships,
+            ...(vms.length ? { vms: vmNames } : {}),
           });
         }
-        return { inUse, available };
+        return { inUse, available, stopped };
       });
     },
 
