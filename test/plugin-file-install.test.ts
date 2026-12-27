@@ -5,17 +5,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
-import { createFakeNpmRegistry } from "../src/agent-catalog";
-import { codeHostEngineOf } from "../src/code-host";
-import { PgliteInUseError, putWorkspaceUser, type Db } from "../src/db";
-import { linearEngineOf } from "../src/linear";
 import {
+  createFakeNpmRegistry,
   createPluginPackages,
   handlePluginPackages,
   pluginState,
   runPluginCli,
   startInstalledPlugins,
 } from "../src/plugin-packages";
+import { codeHostEngineOf } from "../src/code-host";
+import { PgliteInUseError, putWorkspaceUser, type Db } from "../src/db";
+import { linearEngineOf } from "../src/linear";
 import { MOVED_PLUGINS } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -90,7 +90,7 @@ async function fixture() {
   });
   const publish = (bytes: Uint8Array, version = "1.0.0") => {
     const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
-    npm.publish(NAME, version, { publishedAt: NOW, integrity });
+    npm.publish(NAME, version, { dist: { integrity } });
     downloads.set(`paws-tracker-${version}.tgz`, new Uint8Array(bytes));
   };
   const start = (store = db) =>
@@ -98,7 +98,6 @@ async function fixture() {
       store,
       folder: scratch(),
       off: false,
-      integrations: {},
       githubSignIn: true,
       runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
       runsLinear: (plugin) => linearEngineOf(plugin) !== null,

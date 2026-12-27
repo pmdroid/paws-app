@@ -682,7 +682,6 @@ test("repositories connected before go on with the installed package, each on it
       store: db,
       folder,
       off: false,
-      integrations: {},
       githubSignIn: true,
       codeHost: true,
     };

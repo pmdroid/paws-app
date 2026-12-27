@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { preparePlugins, verifyPlugins } from "../scripts/plugin-release";
-import { createFakeNpmRegistry } from "../src/agent-catalog";
+import { createFakeNpmRegistry } from "../src/plugin-packages";
 
 const FIXTURES = resolve(import.meta.dir, "fixtures");
 const ID = "@acme/paws-sample-tracker";
@@ -34,7 +34,7 @@ function fixture() {
   const publish = (bytes: Uint8Array<ArrayBuffer>) => {
     served = bytes;
     const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
-    npm.publish(ID, "1.2.0", { publishedAt: 0, integrity });
+    npm.publish(ID, "1.2.0", { dist: { integrity } });
     return integrity;
   };
   const said = () => lines.splice(0).join("\n");
@@ -79,7 +79,7 @@ test("another file on npm fails the check", async () => {
   expect(said()).toStartWith(`WRONG   ${ID} 1.2.0`);
 
   publish(bytes);
-  npm.replaceIntegrity(ID, "1.2.0", "sha512-other");
+  npm.publish(ID, "1.2.0", { dist: { integrity: "sha512-other" } });
   expect(await verifyPlugins(["sample"], given)).toBe(false);
   expect(said()).toStartWith(`WRONG   ${ID} 1.2.0`);
 });

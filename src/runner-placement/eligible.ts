@@ -87,7 +87,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
       if (upgradingTo !== null) return "upgrading";
       const provider = input.agent && workspaceAgent(q, input.workspaceId, input.agent);
       if (input.agent && !provider) return "agent-removed";
-      const program = provider && (provider.program || provider.packageTarget);
+      const program = provider && provider.program;
       if (input.purpose !== "prepare" || program) {
         if (
           !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
@@ -98,7 +98,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
           program &&
           !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
         )
-          return provider.packageTarget ? "agent-installing" : "program-unavailable";
+          return "program-unavailable";
       }
       if (input.purpose !== "prepare") {
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
@@ -145,8 +145,6 @@ export function eligibleReasonText({
   if (reason === "agent-removed") return "Agent not installed: " + missingAgent;
   if (reason === "program-unavailable")
     return "Update the runner and install the selected agent program";
-  if (reason === "agent-installing")
-    return "installing the agent from its plugin, for at most 15 minutes";
   if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
   if (reason === "disk-full" && diskFull) return diskFull;
   if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;

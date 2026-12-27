@@ -22,20 +22,9 @@ const runner = {
   slots: { used: 0, total: 2 },
   running: [],
   codingAgents: [
-    { agent: "claude", current: "2.0.14", pending: null, reportedAt: now },
-    {
-      agent: "codex",
-      current: "0.40.0",
-      pending: {
-        version: "0.41.0",
-        status: "installing",
-        sessions: null,
-        error: null,
-        requestedAt: now,
-      },
-      reportedAt: now,
-    },
-    { agent: "grok", current: "0.1.9", pending: null, reportedAt: now },
+    { agent: "claude", current: "2.0.14", reportedAt: now },
+    { agent: "codex", current: "0.40.0", reportedAt: now },
+    { agent: "grok", current: "0.1.9", reportedAt: now },
   ],
 };
 const requests: string[] = [];
@@ -60,11 +49,6 @@ const server = Bun.serve({
       return Response.json({
         runners: [runner],
         serverVersion: null,
-        agentVersions: [
-          { agent: "claude", offered: "2.0.20", refused: [], checkedAt: now },
-          { agent: "codex", offered: "0.41.0", refused: [], checkedAt: now },
-          { agent: "grok", offered: "0.1.9", refused: [], checkedAt: now },
-        ],
       });
     if (path === "/api/workspaces/repositories") return Response.json({ repositories: [] });
     if (path === "/api/runners/vm") return Response.json({ vms: [] });
@@ -106,9 +90,8 @@ try {
       const block = page.locator(`section[aria-labelledby="runner-${runner.id}-agents"]`);
       const list = block.getByRole("list", { name: `Agents on ${runner.name}` });
       await expect(list.locator('[data-coding-agent="claude"]')).toContainText("2.0.14");
-      await expect(list.locator('[data-coding-agent="claude"]')).toContainText("Update available");
-      await expect(list.locator('[data-coding-agent="codex"]')).toContainText("Installing");
-      await expect(list.locator('[data-coding-agent="grok"]')).toContainText("Up to date");
+      await expect(list.locator('[data-coding-agent="codex"]')).toContainText("0.40.0");
+      await expect(list.locator('[data-coding-agent="grok"]')).toContainText("0.1.9");
       await expect(block.locator("table, input[type=checkbox]")).toHaveCount(0);
       await expect(list).not.toContainText(/Sign|Usage|usage/);
       await expect(block.getByRole("link", { name: "Your agent accounts" })).toHaveAttribute(

@@ -3,18 +3,18 @@ import { Server, ServerCredentials, status, type sendUnaryData } from "@grpc/grp
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFakeNpmRegistry } from "../src/agent-catalog";
-import { exportAlerts } from "../src/alerts";
-import { useDatabaseSecrets } from "../src/credentials";
-import { insertMetricMinutesSteps, type Db } from "../src/db";
-import { setJournalSink } from "../src/journal";
 import {
   costExporter,
+  createFakeNpmRegistry,
   createPluginPackages,
   monitoringExporter,
   movedPluginChecks,
   startInstalledPlugins,
 } from "../src/plugin-packages";
+import { exportAlerts } from "../src/alerts";
+import { useDatabaseSecrets } from "../src/credentials";
+import { insertMetricMinutesSteps, type Db } from "../src/db";
+import { setJournalSink } from "../src/journal";
 import { createFakeExporter, MOVED_PLUGINS, type Exporter } from "../src/plugins";
 import { handleTelemetrySettingsRequest } from "../src/settings";
 import {
@@ -42,8 +42,7 @@ async function fixture() {
   cleanup.push(close);
   const secrets = await useDatabaseSecrets(db, join(home, "secrets"));
   cleanup.push(() => secrets.close());
-  const start = () =>
-    startInstalledPlugins({ store: db, folder: home, off: false, integrations: {} });
+  const start = () => startInstalledPlugins({ store: db, folder: home, off: false });
   return { db, home, start };
 }
 

@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { AGENT_PACKAGES } from "../agent-catalog";
-import type { ApprovedAgentPackage } from "../db";
 import {
   createPluginRegistry,
   type createAgentProviderRegistry,
@@ -15,14 +13,10 @@ import {
   ProviderLaunchRefSchema,
   type RunnerCommand,
   type RunnerPluginAgentTarget,
-  type RunnerInstalledAgent,
-  type RunnerAgentTarget,
   legacyAgent,
 } from "../runner-protocol";
 
 export type ProviderPilot = {
-  // Security: Only the host can bind a loaded provider to its verified package digest.
-  approved?: ReadonlyMap<AgentProvider, NonNullable<RunnerPluginAgentTarget["implementation"]>>;
   // Security: Supplied only after the release supporting credential delivery is required.
   credentials?: {
     refresh(accountId: string, signal: AbortSignal): Promise<boolean>;
@@ -32,17 +26,8 @@ export type ProviderPilot = {
   ): Pick<ReturnType<typeof createAgentProviderRegistry>, "resolve"> | undefined;
 };
 
-function targetFor(pilot: ProviderPilot, provider: AgentProvider) {
-  const approved = pilot.approved?.get(provider);
-  const target = RunnerPluginAgentTargetSchema.parse(
-    approved ? { implementation: approved, ...provider.program } : provider.program,
-  );
-  if (
-    legacyAgent(target.agent) &&
-    (!Bun.deepEquals(approved, target.implementation) ||
-      target.implementation?.version !== provider.definition.implementationVersion)
-  )
-    throw new Error("Unapproved agent package.");
+function targetFor(provider: AgentProvider) {
+  const target = RunnerPluginAgentTargetSchema.parse(provider.program);
   return { ...target, id: programId(target) };
 }
 
@@ -66,59 +51,21 @@ export function providerProgramPin(provider: AgentProvider) {
   return { program: { id: programId(result.data), version: result.data.version } };
 }
 
+/* Invariant: The programs that runners install for plugin agents. Our own agents come with the runner. */
 export function programTargets(
   pilot: ProviderPilot | undefined,
   workspace: string,
   names: readonly string[],
-  agentImplementations: boolean,
-) {
+): RunnerPluginAgentTarget[] {
   const registry = pilot?.forWorkspace(workspace);
-  const programs = names.flatMap((name) => {
-    if (!pilot || (!agentImplementations && legacyAgent(name))) return [];
+  return names.flatMap((name) => {
+    if (legacyAgent(name)) return [];
     const provider = registry?.resolve(name);
     if (provider?.runnerIntegrationId !== "plugin") return [];
-    // Invariant: An agent that can't launch must not keep the other agents from their updates.
-    if (!legacyAgent(name) && !providerProgramPin(provider).program) return [];
-    const target = targetFor(pilot, provider);
+    // Invariant: An agent that can't launch must not keep the other agents from their programs.
+    if (!providerProgramPin(provider).program) return [];
+    const target = targetFor(provider);
     return target.agent === name ? [target] : [];
-  });
-  return {
-    matches(row: RunnerInstalledAgent) {
-      const target = programs.find((t) => t.agent === row.agent);
-      return (
-        !!target &&
-        target.id === row.target &&
-        target.version === row.version &&
-        Bun.deepEquals(target.implementation, row.implementation)
-      );
-    },
-    merge(targets: (RunnerAgentTarget | RunnerPluginAgentTarget)[]) {
-      return [...targets.filter((t) => !programs.some((p) => p.agent === t.agent)), ...programs];
-    },
-  };
-}
-
-/* Invariant: The programs of the installed Claude, Codex and OpenCode packages, by agent. */
-export function agentPackageTargets(approved: NonNullable<ProviderPilot["approved"]>) {
-  return new Map<string, ApprovedAgentPackage>(
-    [...approved].map(([provider, implementation]) => [
-      provider.definition.name,
-      { ...targetFor({ approved, forWorkspace: () => undefined }, provider), implementation },
-    ]),
-  );
-}
-
-/* Why: A package without settings has nothing to freeze, so every launch of it carries the same digest. */
-const NO_SETTINGS = createHash("sha256").update("{}").digest("hex");
-
-export function agentPackageLaunch(target: ApprovedAgentPackage) {
-  return ProviderLaunchRefSchema.parse({
-    implementation: target.implementation,
-    providerId: target.agent,
-    runnerIntegrationId: "plugin",
-    implementationVersion: target.implementation.version,
-    program: target,
-    settingsSnapshotId: NO_SETTINGS,
   });
 }
 
@@ -126,8 +73,7 @@ export function agentPackageLaunch(target: ApprovedAgentPackage) {
  * refuses a known request ID whose content changed.
  */
 export function agentRequestFile(pilot: ProviderPilot, names: readonly string[]): string | null {
-  const targets = programTargets(pilot, "", names.toSorted(), pilot.approved !== undefined);
-  const parsed = RunnerAgentTargetsSchema.safeParse(targets.merge([]));
+  const parsed = RunnerAgentTargetsSchema.safeParse(programTargets(pilot, "", names.toSorted()));
   if (!parsed.success || parsed.data.length === 0) return null;
   const requests = parsed.data.map((target) => {
     if (!("program" in target)) return target;
@@ -157,7 +103,7 @@ export function resolveProviderLaunch(
     provider.definition.name !== providerId ||
     (provider.runnerIntegrationId === "plugin"
       ? provider.program?.agent !== providerId
-      : !Object.hasOwn(AGENT_PACKAGES, provider.runnerIntegrationId)) ||
+      : !legacyAgent(provider.runnerIntegrationId)) ||
     saved?.profiles?.implementer?.agent !== providerId ||
     inputs?.length !== 1 ||
     !settings ||
@@ -172,8 +118,7 @@ export function resolveProviderLaunch(
     (provider.definition.implementationVersion !== started.implementationVersion ||
       settings.implementationVersion !== started.implementationVersion ||
       pluginInputOutdated(installed, settings) ||
-      started.program?.id !== (provider.program && targetFor(pilot, provider).id)) &&
-    started.implementation?.package === pilot.approved?.get(provider)?.package
+      started.program?.id !== (provider.program && targetFor(provider).id))
   )
     return started;
   validatePluginInput(installed, settings);
@@ -183,9 +128,8 @@ export function resolveProviderLaunch(
   }
   if (command.resumeSessionId && !provider.restoresSessions)
     throw new Error("Provider cannot resume this session.");
-  const program = provider.program && targetFor(pilot, provider);
+  const program = provider.program && targetFor(provider);
   const ref = ProviderLaunchRefSchema.parse({
-    ...(program?.implementation ? { implementation: program.implementation } : {}),
     providerId,
     runnerIntegrationId: provider.runnerIntegrationId,
     implementationVersion: provider.definition.implementationVersion,

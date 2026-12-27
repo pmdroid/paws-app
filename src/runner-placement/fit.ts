@@ -13,7 +13,6 @@ import {
   getAgentAccountSteps,
   getRunnerSteps,
   holderSignInsSteps,
-  pendingRunnerAgentUpdatesSteps,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
   itemAllowsGoogleAiPlanSteps,
@@ -61,13 +60,7 @@ import type { EligibleRunner, PlacementAccount, PlacementPurpose, PlacementReque
 
 export type AccountRefusal = {
   reason: string;
-  code?:
-    | BindingUnavailableReason
-    | "account-home"
-    | "model"
-    | "not_signed_in"
-    | "upgrading"
-    | "repository";
+  code?: BindingUnavailableReason | "account-home" | "model" | "not_signed_in" | "repository";
   until?: number;
   account?: string;
   resetsAt?: number | null;
@@ -86,7 +79,7 @@ const ACCOUNT_REFUSAL_CODES: Partial<
 };
 
 export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCode {
-  if (refusal.code === "not_signed_in" || refusal.code === "upgrading") return refusal.code;
+  if (refusal.code === "not_signed_in") return refusal.code;
   return (refusal.code && ACCOUNT_REFUSAL_CODES[refusal.code]) ?? "other";
 }
 type SignInRunner = Pick<EligibleRunner, "id">;
@@ -192,18 +185,11 @@ export function* modelRefusalSteps(
   agent: string,
   model: string | null | undefined,
   routed: boolean,
-  at: number,
 ): Steps<AccountRefusal | null> {
   const version = yield* runnerAgentCurrentVersionSteps(q, runnerId, agent);
   // Why: Installed plugin programs have no built-in model probe. A named model still needs a catalog.
   if (version && !model && !legacyAgent(agent) && q.agentProviders?.()?.has(agent)) return null;
   const catalog = yield* runnerModelCatalogSteps(q, runnerId, agent);
-  const updating =
-    version !== null &&
-    (yield* pendingRunnerAgentUpdatesSteps(q, at, { runnerId, agent })).some(
-      (update) => !update.stalled,
-    );
-  if (updating) return { reason: `${agent} is updating on this runner`, code: "upgrading" };
   if (version && catalog && catalog.agentVersion !== version)
     return yield* notProbedSteps(q, runnerId, agent);
   if (googleAiPlanModel(model)) return null;
@@ -329,7 +315,7 @@ export function* resolveRunnerAccountSteps(
       const refusal =
         input.catalog === false
           ? null
-          : yield* modelRefusalSteps(q, runner.id, input.agent, input.model, !!routed, input.at);
+          : yield* modelRefusalSteps(q, runner.id, input.agent, input.model, !!routed);
       if (refusal) return refusal;
       return {
         account: { accountId: binding.accountId, bindingId: binding.id, named: true },

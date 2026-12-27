@@ -1,5 +1,4 @@
 export const routes: readonly string[] = `
-/api/settings/agent-updates
 /api/settings/agents
 /api/settings/alert-destinations
 /api/settings/brief

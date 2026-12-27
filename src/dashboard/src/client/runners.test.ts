@@ -3,7 +3,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  agentCatalogMarkup,
   compareVersions,
   listedRunners,
   runnerActionsMarkup,
@@ -45,7 +44,7 @@ const runner: Runner = {
   os: { id: "ubuntu", version: "24.04" },
   version: "1.2.0",
   idle: true,
-  codingAgents: [{ agent: "claude", current: "1", pending: null, reportedAt: now }],
+  codingAgents: [{ agent: "claude", current: "1", reportedAt: now }],
   agents: [{ agent: "claude", state: "signed-in" }],
 };
 /* Invariant: The single status line under the runner name, without its glyph. */
@@ -332,7 +331,7 @@ describe("runner list rows", () => {
       ...runner,
       idle: false,
       slots: { used: 2, total: 4 },
-      codingAgents: [{ agent: "claude", current: "2.0.55", pending: null, reportedAt: now }],
+      codingAgents: [{ agent: "claude", current: "2.0.55", reportedAt: now }],
       metrics: { ...runner.metrics!, cpuCount: 8, cpuPercent: 95 },
       running: [
         {
@@ -707,7 +706,7 @@ describe("runner details", () => {
     expect(
       runnerRowMarkup({ ...runner, slots: { used: 2, total: 10 } }, { now, serverVersion: null }),
     ).toContain('title="2 of 10 VMs in use"');
-    expect(html).toContain('<span class="runner-state ok">Up to date</span>');
+    expect(html).toContain(`<b>Claude</b><span class="mono">1</span>`);
     expect(html).not.toContain("Signed in");
     expect(html).not.toContain("data-runner-sharing");
     expect(html).not.toContain("Share this runner");
@@ -957,9 +956,7 @@ describe("simpler runner card", () => {
     expect(statusLine(html)).toBe(
       '<span class="runner-state running">Busy</span><span>Draining</span><span>Update available</span>',
     );
-    expect(html.match(/class="runner-state /g)?.length).toBe(
-      1 + (runner.codingAgents?.length ?? 0),
-    );
+    expect(html.match(/class="runner-state /g)?.length).toBe(1);
   });
 
   test("the runner id sits behind a copy action instead of a chip", () => {
@@ -970,24 +967,13 @@ describe("simpler runner card", () => {
     expect(html).not.toContain(`<code>${runner.id}</code>`);
   });
 
-  test("the Agents block lists each coding agent with its installed version and install status", () => {
+  test("the Agents block lists each coding agent with its installed version", () => {
     const html = runnerDetailMarkup(
       {
         ...runner,
         codingAgents: [
-          { agent: "claude", current: "2.0.0", pending: null, reportedAt: now },
-          {
-            agent: "codex",
-            current: "0.9.0",
-            pending: {
-              version: "1.0.0",
-              status: "installing",
-              sessions: null,
-              error: null,
-              requestedAt: now,
-            },
-            reportedAt: now,
-          },
+          { agent: "claude", current: "2.0.0", reportedAt: now },
+          { agent: "codex", current: "0.9.0", reportedAt: now },
         ],
       },
       view,
@@ -996,7 +982,7 @@ describe("simpler runner card", () => {
     expect(block).toContain('<li class="runner-skill" data-coding-agent="claude">');
     expect(block).toContain('<b>Claude</b><span class="mono">2.0.0</span>');
     expect(block).toContain('<b>Codex</b><span class="mono">0.9.0</span>');
-    expect(block).toContain('<span class="runner-state running">Installing</span>');
+    expect(block).not.toContain('class="runner-state');
     expect(block).toContain(
       '<a href="/settings/agent-accounts" data-runner-accounts>Your agent accounts</a>',
     );
@@ -1009,33 +995,6 @@ describe("simpler runner card", () => {
     for (const text of ["Sign-in<", "Usage<", "Extra usage", "Sign in first", "<table"])
       expect(block).not.toContain(text);
     expect(html).not.toContain("data-runner-extra-usage");
-  });
-
-  test("an agent package that installs or failed says which copy work uses", () => {
-    const html = (status: "installing" | "failed", error: string | null) =>
-      runnerDetailMarkup(
-        {
-          ...runner,
-          codingAgents: [
-            {
-              agent: "codex",
-              current: "0.9.0",
-              pending: {
-                ...{ version: "1.0.0", status, error, sessions: null },
-                ...{ requestedAt: now, plugin: true },
-              },
-              reportedAt: now,
-            },
-          ],
-        },
-        view,
-      );
-    expect(html("installing", null)).toContain(
-      "Installing 1.0.0 from its plugin. New work waits for it, for at most 15 minutes.",
-    );
-    const failed = html("failed", "npm refused it.");
-    expect(failed).toContain('<span class="runner-state bad">Install failed</span>');
-    expect(failed).toContain("npm refused it. Work uses the copy that came with the runner.");
   });
 
   test("a runner that reports no coding agents says so and still links to Agent accounts", () => {
@@ -1093,38 +1052,6 @@ test("versions compare numerically", () => {
   expect(compareVersions("v2.0", "2.0.0")).toBe(0);
   expect(compareVersions("2.1.0", "2.0.5")).toBe(1);
   expect(compareVersions("dev", "1.0.0")).toBeNull();
-});
-
-describe("coding agent versions", () => {
-  test("shows the offered version and why a version was refused", () => {
-    const at = Date.parse("2026-10-24T12:00:00Z");
-    const html = agentCatalogMarkup(
-      [
-        {
-          agent: "claude",
-          offered: "0.88.0",
-          refused: [
-            {
-              version: "0.89.0",
-              reason:
-                "The integrity of @agentclientprotocol/claude-agent-acp@0.89.0 changed <after>.",
-            },
-          ],
-          checkedAt: at - 2 * 60 * 60 * 1000,
-        },
-        { agent: "grok", offered: null, refused: [], checkedAt: at },
-      ],
-      [],
-      at,
-      { manages: false, busy: false, behind: 0 },
-    );
-    expect(html).toContain("Coding agent versions");
-    expect(html).toContain('<span class="mono">0.88.0</span>');
-    expect(html).toContain('Refused <span class="mono">0.89.0</span>');
-    expect(html).toContain("claude-agent-acp@0.89.0 changed &lt;after&gt;.");
-    expect(html).toContain("Checked 2 h ago");
-    expect(html).toContain("No version is eligible yet");
-  });
 });
 
 describe("hostEnrollmentCommand", () => {

@@ -47,7 +47,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/acp`                        | ACP agents, permissions, worktrees, checkpoints and tool servers      |
 | `src/alert-destinations`         | Where alerts of a workspace go: chat and email settings and sending   |
 | `src/alerts`                     | Health alerts read from metrics, jobs, outbox and Closeout            |
-| `src/agent-catalog`              | Agent and model catalog and registry                                  |
 | `src/agent-sessions`             | Stored agent session snapshots and their object storage               |
 | `src/auth`                       | GitHub App credentials and hosted workspace authentication            |
 | `src/closeout`                   | Verification gate, reports and independent review                     |

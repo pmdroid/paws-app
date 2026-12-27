@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { MINIMUM_RUNNER_VERSION, type RunnerVersion } from "./versions";
 
 export const RUNNER_CODING_AGENTS = ["claude", "codex", "grok", "opencode"] as const;
 export type RunnerCodingAgent = (typeof RUNNER_CODING_AGENTS)[number];
@@ -85,17 +84,6 @@ const RunnerPluginProgramSchema = z.strictObject({
   restoresSessions: z.boolean(),
   sessionVersions: z.array(RunnerAgentVersionSchema).max(32).optional(),
 });
-
-/* Invariant: This runner and older ones can't install the Claude, Codex and OpenCode packages, and they refuse every target sent with OpenCode's. Work stays on the runner's own copies until the minimum is newer. */
-const LAST_RUNNER_WITHOUT_AGENT_PACKAGES = "0.1.149";
-
-export function runnerInstallsAgentPackages(version: string) {
-  return Bun.semver.order(version, LAST_RUNNER_WITHOUT_AGENT_PACKAGES) > 0;
-}
-
-export function runnersInstallAgentPackages(minimum: RunnerVersion = MINIMUM_RUNNER_VERSION) {
-  return runnerInstallsAgentPackages(minimum.join("."));
-}
 
 export const AgentPackageSchema = z.strictObject({
   kind: z.literal("package"),

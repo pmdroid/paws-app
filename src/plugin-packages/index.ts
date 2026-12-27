@@ -3,6 +3,13 @@ export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
 export { createPluginPackages } from "./install";
 export {
+  createFakeNpmRegistry,
+  createNpmRegistry,
+  NPM_REGISTRY_URL,
+  type NpmRegistry,
+  type RegistryFetch,
+} from "./registry";
+export {
   installedPluginChecks,
   takeOwnAgents,
   missingStage,

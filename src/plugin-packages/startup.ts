@@ -20,7 +20,6 @@ import { journal, journalCaught } from "../journal";
 import {
   createAgentProviderRegistry,
   knownVm,
-  MOVED_PLUGINS,
   SHIPPED_PLUGIN_IDS,
   type AgentProvider,
   type CodeHostPlugin,
@@ -34,11 +33,6 @@ import {
   type VmPluginHost,
   type VmProviderPlugin,
 } from "../plugins";
-import {
-  RunnerPluginAgentTargetSchema,
-  runnersInstallAgentPackages,
-  type RunnerPluginAgentTarget,
-} from "../runner-protocol";
 import type { MovedPluginInUse } from "./install";
 import { loadPluginPackage, type LoadedPlugin } from "./load";
 import {
@@ -53,7 +47,6 @@ const LOAD_TIMEOUT_MS = 10_000;
 
 /* Why: A file can be rebuilt with the same version, so the checksum says which build was started. */
 export type PluginStart = Readonly<{ version: string; sha256: string; problem: string | null }>;
-type AgentPackagePin = NonNullable<RunnerPluginAgentTarget["implementation"]>;
 type InstalledStage = Readonly<{ plugin: StagePlugin<StageNeed>; displayName: string }>;
 export type InstalledPlugins = Readonly<{
   off: boolean;
@@ -69,8 +62,6 @@ export type InstalledPlugins = Readonly<{
   linear?: IssueSource;
   codeHost?: CodeHostPlugin;
   agentProviders: readonly AgentProvider[];
-  /* Security: Our own agents' packages whose programs runners install, each with the digest that was checked. */
-  agentPackages?: ReadonlyMap<AgentProvider, AgentPackagePin>;
   vmProviders: readonly VmProviderPlugin[];
   extensions?: readonly (AgentToolPlugin | EventSource | SecretsProvider)[];
   exporters: readonly Exporter[];
@@ -94,7 +85,6 @@ export async function startInstalledPlugins(options: {
   store: Db;
   folder: string;
   off: boolean;
-  integrations: Readonly<Record<string, unknown>>;
   vmHost?: (provider: string) => VmPluginHost;
   /* Why: GitHub Issues works through GitHub and people's GitHub sign-in, so without one of them the tracker says so and stays off. */
   githubSignIn?: boolean;
@@ -106,10 +96,9 @@ export async function startInstalledPlugins(options: {
   runsLinear?: (plugin: object) => boolean;
   timeoutMs?: number;
 }): Promise<InstalledPlugins> {
-  const { store, folder, off, integrations, timeoutMs = LOAD_TIMEOUT_MS } = options;
+  const { store, folder, off, timeoutMs = LOAD_TIMEOUT_MS } = options;
   const issueSources: IssueSource[] = [];
   const agentProviders: AgentProvider[] = [];
-  const agentPackages = new Map<AgentProvider, AgentPackagePin>();
   const vmProviders: VmProviderPlugin[] = [];
   const extensions: (AgentToolPlugin | EventSource | SecretsProvider)[] = [];
   const exporters: Exporter[] = [];
@@ -122,7 +111,6 @@ export async function startInstalledPlugins(options: {
     connectedApps,
     issueSources,
     agentProviders,
-    agentPackages,
     vmProviders,
     exporters,
     stages,
@@ -134,7 +122,7 @@ export async function startInstalledPlugins(options: {
   }
 
   async function start(row: StoredPluginPackage): Promise<LoadedPlugin> {
-    const { package: name, version, sha256 } = row;
+    const { package: name } = row;
     // Security: The stored manifest and code are checked again, also against this Paws version's rules.
     const checked = verifyPluginPackage(
       new TextEncoder().encode(JSON.stringify(row.manifest)),
@@ -152,18 +140,10 @@ export async function startInstalledPlugins(options: {
         // Security: Only our own package may carry the ID of one of Paws' own agents.
         const replacement = isOwnPackage("agent-provider", id, name);
         createAgentProviderRegistry({
-          integrations,
           builtins: replacement ? [provider] : [],
           installed: () => (replacement ? [] : [provider]),
           allowed: new Set([id]),
         });
-        if (replacement && provider.program) {
-          const implementation = { kind: "package" as const, package: name, version, sha256 };
-          const target = { ...provider.program, implementation };
-          if (!RunnerPluginAgentTargetSchema.safeParse(target).success)
-            throw new PluginPackageError("Runners can't install this package's programs.");
-          agentPackages.set(provider, implementation);
-        }
       }
       return plugin;
     } finally {
@@ -277,11 +257,10 @@ export function takeInstalledVms<T extends Pick<InstalledPlugins, "vmProviders">
   };
 }
 
-/* Invariant: Each of Paws' own agents has one provider, from its package. Sign-ins, models and usage come from it at once. Its programs run once every supported runner can install them, and until then a runner uses the copy it brings itself. */
-export function takeOwnAgents<T extends Pick<InstalledPlugins, "agentProviders" | "agentPackages">>(
+/* Invariant: Each of Paws' own agents has one provider, from its package. Sign-ins, models and usage come from it, and a runner starts the copy that its own package installed. */
+export function takeOwnAgents<T extends Pick<InstalledPlugins, "agentProviders">>(
   installed: T,
   others: readonly AgentProvider[] = [],
-  startPackages: boolean = runnersInstallAgentPackages(),
 ) {
   const shipped = SHIPPED_PLUGIN_IDS["agent-provider"];
   const own = installed.agentProviders.filter(({ definition }) =>
@@ -291,7 +270,6 @@ export function takeOwnAgents<T extends Pick<InstalledPlugins, "agentProviders" 
   return {
     ...installed,
     agentProviders: installed.agentProviders.filter((provider) => !own.includes(provider)),
-    agentPackages: new Map(startPackages ? installed.agentPackages : []),
     ownAgents: [
       ...own.map(({ program: _program, ...provider }): AgentProvider => ({
         ...provider,
@@ -300,15 +278,6 @@ export function takeOwnAgents<T extends Pick<InstalledPlugins, "agentProviders" 
       ...others.filter(({ definition }) => !names.has(definition.name)),
     ],
   };
-}
-
-/* Why: The plugin runs in Paws, but runners still use their own copy of its agent instead of this package's program. */
-export function runnersUseOwnCopy(installed: InstalledPlugins, name: string): boolean {
-  return (
-    MOVED_PLUGINS.some((p) => p.kind === "agent-provider" && p.package === name) &&
-    installed.starts.get(name)?.some(({ problem }) => problem === null) === true &&
-    ![...(installed.agentPackages?.values() ?? [])].some((pin) => pin.package === name)
-  );
 }
 
 /* Invariant: The last export installed runs. Null when none is installed. */
@@ -456,14 +425,11 @@ export function pluginsOffChecks(
 }
 
 export function installedPluginChecks(installed: InstalledPlugins) {
-  return [...installed.starts].flatMap(([name, tried]) => {
-    const copy = runnersUseOwnCopy(installed, name)
-      ? " Runners use their own copy of this agent for now."
-      : "";
-    return tried.map(({ version, problem }) => ({
+  return [...installed.starts].flatMap(([name, tried]) =>
+    tried.map(({ version, problem }) => ({
       name: `Plugin ${name}`,
       ok: problem === null,
-      detail: `Version ${version}${problem === null ? ` is running.${copy}` : `: ${problem}`}`,
-    }));
-  });
+      detail: `Version ${version}${problem === null ? " is running." : `: ${problem}`}`,
+    })),
+  );
 }

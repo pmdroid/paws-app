@@ -45,7 +45,6 @@ import {
   createPluginRegistry,
   resolvePluginInputs,
 } from "../src/plugins";
-import { AGENT_PACKAGES } from "../src/agent-catalog";
 import { repositoryBinding } from "./repository-binding";
 import { workspaceSettings } from "./plugin-values";
 
@@ -59,7 +58,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
     settings: workspaceSettings({ label: { type: "string" } }),
   };
   const installed = createAgentProviderRegistry({
-    integrations: AGENT_PACKAGES,
     builtins: [],
     installed: () => [provider],
     allowed: new Set([agent]),
@@ -314,10 +312,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
     let refreshes = 0;
     let failRefresh = false;
     let refused = false;
-    const restart = (
-      supported = true,
-      approved?: NonNullable<Parameters<typeof createRunnerWork>[0]["providerPilot"]>["approved"],
-    ) =>
+    const restart = (supported = true) =>
       createRunnerWork({
         store: db,
         secretsDir,
@@ -326,7 +321,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
         eventKey: Buffer.alloc(32, 7),
         now: () => now,
         providerPilot: {
-          approved,
           forWorkspace: () => (allowed ? installed : undefined),
           ...(supported
             ? {
@@ -424,15 +418,6 @@ test("provider commands require a dedicated current binding, frozen profile and 
     provider.definition = { ...provider.definition, implementationVersion: "1.0.0" };
     expect(await restart().refreshCredential("box", request)).toMatchObject({ version: 3 });
     expect(await poll()).toEqual([]);
-    const other = {
-      kind: "package" as const,
-      package: "@pmdroid/paws-plugin-other",
-      version: "1.0.0",
-      sha256: "a".repeat(64),
-    };
-    await expect(
-      restart(true, new Map([[provider, other]])).refreshCredential("box", request),
-    ).rejects.toThrow();
     allowed = false;
     await expect(restart().refreshCredential("box", request)).rejects.toThrow();
     allowed = true;

@@ -51,7 +51,6 @@ async function installedBoat(db: Db) {
       store: db,
       folder,
       off: false,
-      integrations: {},
       vmHost: (provider) => ({
         readKey: async () => `${provider}-key`,
         vmId: (name) => pluginVmId(db, provider, name),

@@ -100,7 +100,6 @@ const routes: Route[] = [
     "/api/runners/enrollments",
     `/api/runners/${RUNNER}/status`,
     `/api/runners/${RUNNER}/repositories`,
-    `/api/runners/${RUNNER}/coding-agents/claude/update`,
   ].map((path) => ({
     name: `runner-control ${path}`,
     path,

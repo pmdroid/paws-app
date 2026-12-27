@@ -16,14 +16,12 @@ import { followIssueVmSpendSteps } from "./records";
 const POLL_MS = 2_000;
 
 /* Invariant: The program the VM's own item needs, by the same identity that placement checks. Null
- * when Paws sends no program for that agent, so nothing has to be installed. When a package of one of
- * our own agents can't be installed, the work goes on with the runner's own copy.
+ * for the agents that come with the runner, so a new VM starts that work without installing anything.
  */
 export function* issueVmAgentSteps(q: Q, vm: Pick<IssueVm, "workspaceId" | "runnerId" | "spec">) {
   const agent = vm.spec?.probeAgent;
   const found = agent && workspaceAgent(q, vm.workspaceId, agent);
-  const packaged = found ? found.packageTarget : undefined;
-  const program = packaged ?? (found ? found.program : null);
+  const program = found ? found.program : null;
   if (!agent || !program) return null;
   const report = vm.runnerId
     ? yield* runnerAgentReportSteps(q, vm.runnerId, agent, program.id)
@@ -33,10 +31,7 @@ export function* issueVmAgentSteps(q: Q, vm: Pick<IssueVm, "workspaceId" | "runn
     report?.status === "failed" ? (report.error ?? "the installer gave no reason") : null;
   return {
     name,
-    bundled: packaged !== undefined,
-    ready:
-      (report?.status === "current" && report.version === program.version) ||
-      (packaged !== undefined && report?.status === "failed"),
+    ready: report?.status === "current" && report.version === program.version,
     error,
     line: error
       ? redactAgentText(`could not install ${name}, trying again: ${error}`)
@@ -88,9 +83,6 @@ export async function waitForIssueVmAgent(
     if (now() + POLL_MS >= deadlineAt || (failure !== null && found.want !== "awake")) {
       if (found.runnerId === null)
         throw new Error("The VM did not enroll a runner before its deadline");
-      // Why: The runner's own time limit ends soon after, and then the work uses the runner's own copy.
-      if (agent.bundled)
-        return journal(`issue_vm_agent_late vm=${vm.id} agent=${JSON.stringify(agent.name)}`);
       throw new IssueVmAgentError(
         `${agent.name} was not installed on the VM${failure ? `: ${failure}` : " before its deadline"}`,
       );

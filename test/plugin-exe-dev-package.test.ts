@@ -52,7 +52,6 @@ async function installedExeDev(db: Db) {
       store: db,
       folder,
       off: false,
-      integrations: {},
       vmHost: (provider) => ({
         readKey: async () => `${provider}-key`,
         vmId: (name) => pluginVmId(db, provider, name),
@@ -183,7 +182,6 @@ test("an installed exe.dev without a part that Paws needs says so at the start",
     store: db,
     folder,
     off: false,
-    integrations: {},
     vmHost,
   });
   expect(started.vmProviders).toEqual([]);
