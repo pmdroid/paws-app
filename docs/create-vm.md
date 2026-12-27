@@ -10,7 +10,9 @@ Paws creates issue VMs only. Older versions also created VMs for individual memb
 
 ## Give Paws an exe.dev token
 
-Generate an exe.dev API token that may run `new`, `ls`, `ssh` and `rm`, and save it on Workspace › Runner VMs.
+Generate an exe.dev API token that may run `new`, `ls`, `ssh`, `rm`, `pause`, `resume` and `share show`, and save it on Workspace › Runner VMs.
+
+The exe.dev plugin installed as a package runs `share show` before and after it creates a VM, and each time it wakes one. Paws gives the VM work only if exe.dev says that it is private and has no share links. Access you gave to people or teams in exe.dev, or through single sign-on, doesn't stop it. If the token may not run `share show`, Paws creates and wakes no exe.dev VM, so save a new token before you install the package. The copy that comes with Paws doesn't make this check.
 
 Connect providers in **Workspace › Runner VMs**. The Experimental Plugins switch does not affect VM providers.
 

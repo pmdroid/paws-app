@@ -2,7 +2,8 @@ import { afterAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRunnerBootstrap, createFakeExeDev, PINNED_TAILSCALE } from "../src/provisioning";
+import { createRunnerBootstrap, PINNED_TAILSCALE } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import { detaching, fakeClock } from "./provisioning-detached";
 
 const VM = "ada-paws";

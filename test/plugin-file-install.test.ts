@@ -7,6 +7,7 @@ import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
 import { PgliteInUseError, putWorkspaceUser, type Db } from "../src/db";
+import { linearEngineOf } from "../src/linear";
 import {
   createPluginPackages,
   handlePluginPackages,
@@ -98,6 +99,7 @@ async function fixture() {
       off: false,
       integrations: {},
       github: true,
+      runsLinear: (plugin) => linearEngineOf(plugin) !== null,
     });
   const stored = async () =>
     (await packages.list()).map(({ manifest, source: from }) => `${manifest.version} ${from}`);

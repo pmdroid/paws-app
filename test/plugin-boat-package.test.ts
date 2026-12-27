@@ -11,7 +11,7 @@ import {
   recordIssueVmSteps,
   WakeCheckError,
 } from "../src/issue-vm";
-import { startInstalledPlugins, takeInstalledBoat } from "../src/plugin-packages";
+import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
 import {
   BOAT_ENDPOINT,
   createBoat,
@@ -21,12 +21,12 @@ import {
   type BoatVmPlugin,
 } from "../src/plugins";
 import {
-  createExeDev,
   createFakeBoat,
   createFakeBootstrap,
   isProvisioningError,
   ProvisioningError,
 } from "../src/provisioning";
+import { createExeDev } from "../packages/plugin-exe-dev/src/client";
 import { fakeBoatPlugin } from "./fake-boat-plugin";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { insertWorkItem, withoutForeignKeys } from "./pglite-fixtures";
@@ -66,7 +66,7 @@ async function installedBoat(db: Db) {
   await installPackagedPlugin(db, "boat");
   const folder = mkdtempSync(join(tmpdir(), "paws-plugin-boat-"));
   closers.push(() => rmSync(folder, { recursive: true, force: true }));
-  return takeInstalledBoat(
+  return takeInstalledVms(
     await startInstalledPlugins({
       store: db,
       folder,
@@ -171,10 +171,11 @@ test("a plugin reads only the IDs of its own provider's VMs", async () => {
 
 test("an incomplete installed Boat leaves the bundled copy in place", () => {
   const plugin = fakeBoatPlugin(createFakeBoat());
-  expect(takeInstalledBoat({ vmProviders: [plugin] }).boat).toBe(plugin);
+  expect(takeInstalledVms({ vmProviders: [plugin] }).boat).toBe(plugin);
   const adapter = { ...plugin.adapter, inspect: undefined };
-  expect(takeInstalledBoat({ vmProviders: [{ ...plugin, adapter }] })).toEqual({
+  expect(takeInstalledVms({ vmProviders: [{ ...plugin, adapter }] })).toEqual({
     boat: null,
+    exeDev: null,
     vmProviders: [],
   });
 });

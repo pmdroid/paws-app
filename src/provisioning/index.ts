@@ -1,6 +1,6 @@
 import { readExeDevToken, readTailscaleAuthKey } from "../config";
 export { isTailnetUrl } from "../config";
-import type { VmTokenReader } from "./client";
+import type { VmTokenReader } from "./types";
 
 export {
   ACCOUNT_HOMES_TMPFS_COMMAND,
@@ -39,15 +39,6 @@ export type {
   TailnetJoinOutcome,
   TailscaleRelease,
 } from "./bootstrap";
-export {
-  createExeDev,
-  DEFAULT_MAX_RESPONSE_BYTES,
-  DEFAULT_TIMEOUT_MS,
-  EXE_DEV_ENDPOINT,
-  EXE_DEV_EXEC_LIMIT_MS,
-} from "./client";
-export type { ExeDevFetch, ExeDevOptions, VmTokenReader } from "./client";
-export { createFakeExeDev, FAKE_UNSCRIPTED_EXIT } from "./fake";
 export { createFakeBootstrap } from "./fake-bootstrap";
 export { createFakeBoat } from "./fake-boat";
 export type { FakeBoat, FakeBoatCall, FakeBoatOptions, FakeBoatSandbox } from "./fake-boat";
@@ -55,19 +46,13 @@ export { PINNED_MISE, PINNED_MISE_VERSION } from "./mise";
 export { PINNED_TAILSCALE, PINNED_TAILSCALE_VERSION } from "./tailscale";
 export { LATEST_RUNNER_RELEASE_URL, latestRunnerRelease, runnerPackageSha256 } from "./release";
 export type { FakeBootstrap, FakeBootstrapCall, FakeBootstrapOptions } from "./fake-bootstrap";
-export type { FakeExecScript, FakeExeDev, FakeExeDevCall, FakeFailure } from "./fake";
-export { isExeDevPoolName, isVmName, MAX_EXEC_COMMAND_BYTES } from "./names";
-export { exeDevVmState, isProvisioningError, ProvisioningError } from "./types";
+export { isProvisioningError, ProvisioningError } from "./types";
 export type {
   BoatProvider,
   CreatedVm,
-  ExeDev,
-  ExeDevCreatedVm,
   VmDeleteResult,
   VmExecOptions,
   VmExecResult,
-  ExeDevPool,
-  ExeDevVm,
   RequestedVmSize,
   ProvisioningErrorCode,
   ProviderVm,
@@ -75,6 +60,7 @@ export type {
   VmCreateRequest,
   VmProvider,
   VmState,
+  VmTokenReader,
 } from "./types";
 
 export function exeDevTokenReader(home: string): VmTokenReader {

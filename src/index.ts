@@ -53,13 +53,11 @@ import {
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
 import {
-  createExeDev,
   isProvisioningError,
   ProvisioningError,
   exeDevTokenReader,
   tailscaleAuthKeyReader,
   latestRunnerRelease,
-  type ExeDev,
   type RunnerBootstrap,
   type VmProvider,
   type BoatProvider,
@@ -263,6 +261,7 @@ import {
   vmPluginKey,
   type AgentProvider,
   type CodeHostPlugin,
+  type ExeDev,
   type IssueProviderInstance,
   type IssueSource,
   type PluginInstallation,
@@ -280,7 +279,7 @@ import {
   pluginSetup,
   runPluginCli,
   startInstalledPlugins,
-  takeInstalledBoat,
+  takeInstalledVms,
 } from "./plugin-packages";
 import {
   createGitHubIssueRoutes,
@@ -891,14 +890,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       throw error;
     });
   useLinearEngine(startedPlugins.linear ?? null);
-  const { createBoat } = await import("./plugins");
+  const { createBoat, createExeDev } = await import("./plugins");
   const bundledAgents =
     options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
   const {
     boat: installedBoat,
+    exeDev: installedExeDev,
     setupVms,
     ...installedPlugins
-  } = takeInstalledBoat(
+  } = takeInstalledVms(
     keepBundledAgents(startedPlugins, bundledAgents, options?.startAgentPackages),
   );
   const packageTargets = agentPackageTargets(installedPlugins.agentPackages);
@@ -1871,7 +1871,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return undefined;
     });
   const tailscaleAuthKey = tailscaleAuthKeyReader(paths.home);
-  const exeDevClient = createExeDev({ readToken: exeDevToken });
   const providerVmId = async (name: string) =>
     snapshotJobs.get("boat")?.vmId(name) ?? (await issueVmProviderVmId(store, name));
   const boatVm =
@@ -1900,11 +1899,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     closeInbound: boatAdapter.closeInbound,
     verifyInbound: boatAdapter.verifyInbound,
   };
-  const issueVmExeDev = options?.memberVm?.exeDev ?? exeDevClient;
-  const exeDevVm = vmPlugins.createExeDevVmPlugin(
-    issueVmExeDev,
-    (error) => isProvisioningError(error) && error.code === "missing",
-  );
+  const exeDevVm =
+    installedExeDev ??
+    vmPlugins.createExeDevVmPlugin(
+      options?.memberVm?.exeDev ??
+        createExeDev({
+          readToken: exeDevToken,
+          caught: (error, where) => journalCaught(error, where, null),
+          log: journal,
+        }),
+      (error) => isProvisioningError(error) && error.code === "missing",
+    );
   const exeDevVmAdapter = exeDevVm.adapter;
   const vmProviderChecks = createVmProviderChecks({
     db: store,

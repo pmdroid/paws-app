@@ -7,7 +7,7 @@ import { removeSecret, saveSecret } from "../src/credentials";
 import { vmProviderChecksSteps, type Db } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { createExeDevVmPlugin } from "../src/plugins";
-import { createFakeExeDev } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import {
   createVmProviderChecks,
   vmPluginKeyChecks,

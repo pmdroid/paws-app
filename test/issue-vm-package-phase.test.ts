@@ -2,12 +2,8 @@ import { createExeDevVmPlugin } from "../src/plugins";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { expect, test } from "bun:test";
 import { createBoatIssueVms, createRemoteIssueVms, createStartQueue } from "../src/issue-vm";
-import {
-  createFakeBoat,
-  createFakeBootstrap,
-  createFakeExeDev,
-  isProvisioningError,
-} from "../src/provisioning";
+import { createFakeBoat, createFakeBootstrap, isProvisioningError } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 
 const SIZE = { cpu: 4, memoryGb: 8 };
 const APT = /apt-get/;

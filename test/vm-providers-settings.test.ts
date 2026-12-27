@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { readVmProviderToken, loadSettings, useSettingsStore } from "../src/config";
 import { putWorkspaceUser, syncWorkspaceMember } from "../src/db";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
-import { createFakeExeDev } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import {
   vmProviderSettings,
   handleRunnerVmKeysSettingsRequest,
