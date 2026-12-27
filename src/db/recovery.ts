@@ -132,7 +132,7 @@ async function recoverItems(
     taken.push(candidate);
     if (recovered.decision) decisions.push(recovered.decision);
   }
-  await store.transaction((q) => finishRecoverySteps(q, taken, now, wake));
+  await store.transaction((q) => finishRecoverySteps(q, taken, now));
   if (wake.armed) emitJobReady(store);
   return decisions;
 }
@@ -212,7 +212,7 @@ function* recoverItemsSteps(
     taken.push(candidate);
     if (recovered.decision) decisions.push(recovered.decision);
   }
-  yield* finishRecoverySteps(q, taken, now, wake);
+  yield* finishRecoverySteps(q, taken, now);
   return decisions;
 }
 
@@ -260,21 +260,12 @@ function* finishRecoverySteps(
   q: Q,
   taken: readonly RecoveryCandidate[],
   now: number,
-  wake: { armed: boolean },
 ): Steps<void> {
   const takenIds = new Set(taken.map(({ item }) => item.id));
   for (const item of yield* listWorkItemsByStatesSteps(q, ["awaiting_input"])) {
     if (takenIds.has(item.id) && item.currentRunId !== null)
       yield* releaseRunCapacitySteps(q, item.currentRunId, now);
   }
-  if (!taken.some(({ item }) => item.state === "awaiting_input")) return;
-  const { inserted } = yield* enqueueJobOnceSteps(q, {
-    queue: JOB_KIND.catchup,
-    jobKey: `startup-questions:${now}`,
-    payload: { reason: "open_questions" },
-    now,
-  });
-  if (inserted) wake.armed = true;
 }
 
 function* hasParkedCapacityWaitSteps(q: Q, item: WorkItemRecord) {

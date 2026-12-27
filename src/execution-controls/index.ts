@@ -150,13 +150,12 @@ export function createExecutionControls(input: {
     itemId: string,
     principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
     sessionIds: readonly string[] | null,
-    options: { stoppedSession?: boolean } = {},
   ): Steps<WorkItemRecord | null> {
     const direct = yield* getWorkItemSteps(q, itemId);
-    if (direct) return yield* permittedSteps(q, direct, principal, sessionIds, options);
+    if (direct) return yield* permittedSteps(q, direct, principal, sessionIds);
     for (const id of yield* itemIdsWithKeySteps(q, itemId)) {
       const item = yield* getWorkItemSteps(q, id);
-      if (item && (yield* permittedSteps(q, item, principal, sessionIds, options))) return item;
+      if (item && (yield* permittedSteps(q, item, principal, sessionIds))) return item;
     }
     return null;
   }
@@ -165,7 +164,6 @@ export function createExecutionControls(input: {
     item: WorkItemRecord,
     principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
     sessionIds: readonly string[] | null,
-    options: { stoppedSession?: boolean },
   ): Steps<WorkItemRecord | null> {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
     return workspaceMemberUsable(member) &&
@@ -331,7 +329,7 @@ export function createExecutionControls(input: {
         principal.userId,
         clientId ?? "",
       );
-      const item = current ? yield* permittedSteps(q, current, principal, sessionIds, {}) : null;
+      const item = current ? yield* permittedSteps(q, current, principal, sessionIds) : null;
       return { item, sessionIds };
     });
     const { item, sessionIds } = checked;
@@ -398,9 +396,7 @@ export function createExecutionControls(input: {
       if (!(yield* request.allowedSteps(q))) return "denied";
       const member = yield* workspaceMemberSteps(q, request.workspaceId, request.userId);
       if (member?.role !== "admin" && request.userId !== request.starterId) return "denied";
-      const item = yield* authorizedSteps(q, request.itemId, principal, null, {
-        stoppedSession: true,
-      });
+      const item = yield* authorizedSteps(q, request.itemId, principal, null);
       if (!item) return "denied";
       const finished = function* () {
         yield* request.onAuthorizedSteps(q, "finished");
@@ -486,7 +482,7 @@ export function createExecutionControls(input: {
   ): Promise<ControlTarget | null> {
     const found = await store.run(function* (q): Steps<ControlTarget | null> {
       const direct = yield* getWorkItemSteps(q, workItemId);
-      const item = direct ? yield* permittedSteps(q, direct, principal, sessionIds, {}) : null;
+      const item = direct ? yield* permittedSteps(q, direct, principal, sessionIds) : null;
       if (!item) return null;
       return { item, actions: [], sessionGeneration: yield* sessionGenerationSteps(q, item) };
     });
@@ -580,12 +576,10 @@ export function createExecutionControls(input: {
           : request.method === "GET"
             ? url.searchParams.get("itemId")
             : body["itemId"];
-      const stoppedSession =
-        retryRef !== null && (await store.run((q) => deadDeliveryIsFinalStopSteps(q, retryRef)));
       const resolved =
         typeof itemId === "string"
           ? await store.run((q) =>
-              authorizedSteps(q, itemId, principal, sessionIds, { stoppedSession }),
+              authorizedSteps(q, itemId, principal, sessionIds),
             )
           : null;
       let item = resolved;
@@ -608,7 +602,7 @@ export function createExecutionControls(input: {
             : await store.run(function* (q): Steps<WorkItemRecord | null> {
                 const direct = yield* getWorkItemSteps(q, workItemId);
                 return direct && (direct.linearIdentifier === itemId || direct.id === itemId)
-                  ? yield* permittedSteps(q, direct, principal, sessionIds, {})
+                  ? yield* permittedSteps(q, direct, principal, sessionIds)
                   : null;
               });
         if ((pinned === null && resolved !== null) || (pinned && pinned.version !== version))

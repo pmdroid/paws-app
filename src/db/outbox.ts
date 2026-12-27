@@ -1048,39 +1048,10 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
     row.idempotencyKey.endsWith(ELICITATION_REDELIVERY_SUFFIX) ||
     row.idempotencyKey.endsWith(ELICITATION_REASK_SUFFIX);
   if (lastChance) {
-    const stays = () => {
-      journal(
-        `outbox ${row.id} elicitation dead again item=${itemId}; retry it from the issue page`,
-      );
-      return false;
-    };
-    if (!open) return stays();
-    const reasked = yield* q.one(
-      q.orm
-        .select({ origin: jsonField(job.payload, "questionId") })
-        .from(job)
-        .where(
-          and(
-            eq(job.queue, JOB_KIND.reaskQuestion),
-            eq(jsonField(job.payload, "reaskedAs"), questionId as string),
-          ),
-        )
-        .limit(1),
-    );
-    const origin = reasked?.origin ?? questionId;
-    const key = `${JOB_KIND.reaskQuestion}:${origin}`;
-    if (yield* q.one(q.orm.select({ id: job.id }).from(job).where(eq(job.jobKey, key))))
-      return stays();
-    const { inserted } = yield* enqueueJobOnceSteps(q, {
-      queue: JOB_KIND.reaskQuestion,
-      jobKey: key,
-      payload: { itemId, questionId },
-      now,
-    });
     journal(
-      `outbox ${row.id} elicitation dead again item=${itemId}; re-asking question ${questionId}`,
+      `outbox ${row.id} elicitation dead again item=${itemId}; retry it from the issue page`,
     );
-    return inserted;
+    return false;
   }
   const id = yield* insertOutboxSteps(
     q,

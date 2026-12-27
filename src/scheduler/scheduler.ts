@@ -121,7 +121,6 @@ export type SchedulerOptions = {
   defaultRepository?: RepositoryBinding | null;
   admissionRepository?: (itemId: string, version: number) => RepositoryBinding | undefined;
   handoffForItem?: (q: Q, itemId: string) => Steps<string | undefined>;
-  sessionFor?: (q: Q, itemId: string) => Steps<string | null>;
   onWaiting?: (itemIds: readonly string[]) => unknown;
   ownerHasRunner?: (q: Q, itemId: string) => Steps<boolean | "no-agent-account" | null>;
   onRunnerSetup?: (itemIds: readonly string[]) => void | Promise<void>;
@@ -517,67 +516,6 @@ function* yieldIdleMergeSessions(
   }
 }
 
-function* reportDependencyCycles(
-  q: Q,
-  items: readonly Item[],
-  admission: ItemAdmission,
-  sessionFor: (q: Q, itemId: string) => Steps<string | null>,
-  now: number,
-  inputs?: ReadinessInputs,
-): Steps<void> {
-  const delegations = new Map<string, Item[]>();
-  for (const item of items)
-    if (!item.absent)
-      delegations.set(item.delegationId, [...(delegations.get(item.delegationId) ?? []), item]);
-  for (const [delegationId, members] of delegations) {
-    const issueIds = members.flatMap((member) => (member.issueId === null ? [] : [member.issueId]));
-    const blocks = inputs?.blocks;
-    if (
-      !(blocks && issueIds.every((id) => blocks.has(id))
-        ? issueIds.some((id) => blocks.get(id)!.length)
-        : (yield* listBlocksOfSteps(q, issueIds)).length)
-    )
-      continue;
-    const workspaceId = members.find((member) => member.workspaceId)?.workspaceId;
-    if (!workspaceId || !(yield* admission.steps.canDispatchDelegation(q, delegationId, inputs)))
-      continue;
-    const held: Item[] = [];
-    try {
-      for (const member of members.sort((left, right) => left.position - right.position))
-        if (
-          (yield* readyItemsSteps(q, { itemId: member.id, workspaceId, inputs })).cycleHeldItemIds
-            .length
-        )
-          held.push(member);
-    } catch (caughtError2) {
-      journalCaught(caughtError2, "scheduler.reportDependencyCycles.filter", null);
-      continue;
-    }
-    if (!held.length) continue;
-    let session: string | null = null;
-    for (const member of held) {
-      session = yield* sessionFor(q, member.id);
-      if (session !== null) break;
-    }
-    if (!session) continue;
-    const digest = createHash("sha256")
-      .update(JSON.stringify(held.map((member) => member.id).sort()))
-      .digest("hex");
-    yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: session,
-      idempotencyKey: `dependency-cycle:${delegationId}:${digest}`,
-      payload: {
-        sessionId: session,
-        kind: "thought",
-        body: `Linear dependencies contain a cycle. Update the dependencies in Linear to release this work: ${held.map((member) => member.identifier).join(", ")}. Unaffected work can continue.`,
-      },
-      now,
-    });
-  }
-}
-
 type PassQueue = {
   tail: Promise<unknown>;
   next: { options: SchedulerOptions; result: Promise<string[]> } | null;
@@ -690,8 +628,6 @@ async function admit(
     const ready = new Set(starts.filter(({ start }) => start.ok).map(({ item }) => item.id));
     for (const id of ready) if ((policyRetries.get(id)?.runAt ?? now) > now) ready.delete(id);
     yield* yieldIdleMergeSessions(q, items, ready, admission, now, inputs);
-    if (options.sessionFor)
-      yield* reportDependencyCycles(q, items, admission, options.sessionFor, now, inputs);
     const saved = yield* listSchedulerAdmissionsSteps(q);
     const held: Admission[] = [];
     const releasable: typeof saved = [];

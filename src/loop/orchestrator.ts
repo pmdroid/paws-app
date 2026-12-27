@@ -10496,11 +10496,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   }
 
   private async continueAfterRateLimit(item: WorkItemRecord, retryAfterMs: number): Promise<void> {
-    const key = `linear-rate-limit:${item.id}:${item.version}`;
+    const key = `rate-limit:${item.id}:${item.version}`;
     await enqueueJobOnce(this.store, {
       queue: item.state === "running" ? JOB_KIND.resume : JOB_KIND.reverify,
       jobKey: key,
-      payload: { itemId: item.id, reason: "linear-rate-limit" },
+      payload: { itemId: item.id, reason: "rate-limit" },
       runAt: this.now() + Math.max(retryAfterMs, RATE_LIMIT_RETRY_MS),
       now: this.now(),
     });
@@ -11420,7 +11420,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const moving =
       this.shuttingDown ||
       item.cancelRequested ||
-      false ||
       (await this.store.run((q) => findOpenQuestionSteps(q, sessionId))) !== null ||
       (await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId))).length > 0 ||
       (await this.store.run((q) => hasOpenItemJobSteps(q, JOB_KIND.reverify, item.id, job.id)));

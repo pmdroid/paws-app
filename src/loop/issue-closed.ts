@@ -22,7 +22,8 @@ import {
 } from "../db";
 import { keepLeftForLaterSteps } from "./left-for-later";
 import { worktreeBranch } from "./sources";
-import { deliverStopCommands, type CommandContext } from "./stop-delivery";
+
+type CommandContext = { self: string | undefined; notifications: { ready: boolean } };
 
 export function issueClosedResponse(outcome: IssueClosedOutcome, sourceName: string): string {
   if (outcome === "withdrawn") return `Stopped: Paws was removed from the issue in ${sourceName}.`;
@@ -42,7 +43,6 @@ export async function closeClosedIssueTasks(
   closed: IssueClosedEvent,
   options: {
     notify: (command: LinearCommand) => void;
-    interrupt?: (sessionId: string) => Promise<void>;
     now?: () => number;
   },
 ): Promise<ClosedIssueTask[]> {
@@ -58,7 +58,6 @@ export async function closeClosedIssueTasks(
       ? `Paws was removed from its ${sourceName} issue`
       : `its ${sourceName} issue moved to ${closed.outcome === "completed" ? "Done" : "Canceled"}`;
   const commands: LinearCommand[] = [];
-  const sessions = new Set<string>();
   const results = await store.transaction(function* (q) {
     const outcomes: ClosedIssueTask[] = [];
     for (const row of yield* openIssueTasksSteps(q, closed)) {
@@ -106,7 +105,7 @@ export async function closeClosedIssueTasks(
     return outcomes;
   });
   if (context.notifications.ready) emitJobReady(store);
-  await deliverStopCommands(store, commands, sessions, options);
+  for (const command of commands) options.notify(command);
   return results;
 }
 

@@ -30,7 +30,6 @@ type Summaries = {
 
 const SWITCH_NAMES: Record<string, string> = {
   prLabelTool: "Pull request label tool",
-  linkedPullRequests: "Continue linked pull requests",
   pullRequestArtifacts: "Pull request artifacts",
   pluginSystem: "Plugin system",
 };
