@@ -61,6 +61,7 @@ async function drive(
   const check = (cwd: string) => Bun.spawnSync(["python3", "-B", "check.py"], { cwd }).exitCode;
   assert.equal(check(path), 1);
   const close: Array<() => Promise<unknown>> = [];
+  const agentPrograms = relay ? programs(root, relay.node, relay.url, relay.token) : undefined;
   const network = refuseNetwork(root, (address) =>
     address.href === "https://api.openai.com/v1/models"
       ? Response.json({ data: [] })
@@ -115,8 +116,8 @@ async function drive(
               },
             ]
           : [],
-      ...(relay
-        ? { agents, programs: programs(root, relay.node, relay.url, relay.token) }
+      ...(agentPrograms
+        ? { agents, programs: agentPrograms }
         : { programs: () => ({ providerCli: () => review }) }),
     });
     close.unshift(host.stop);

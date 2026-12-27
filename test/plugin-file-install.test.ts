@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
+import { codeHostEngineOf } from "../src/code-host";
 import { PgliteInUseError, putWorkspaceUser, type Db } from "../src/db";
 import { linearEngineOf } from "../src/linear";
 import {
@@ -98,7 +99,8 @@ async function fixture() {
       folder: scratch(),
       off: false,
       integrations: {},
-      github: true,
+      githubSignIn: true,
+      runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
       runsLinear: (plugin) => linearEngineOf(plugin) !== null,
     });
   const stored = async () =>
@@ -391,8 +393,7 @@ test("a check installs from a file and starts, unless it needs what Paws can't g
 test("every package of ours installs from its folder and starts", async () => {
   const { db, start } = await fixture();
   const root = resolve(import.meta.dir, "../packages");
-  // Why: Paws can't install a code host yet.
-  const folders = MOVED_PLUGINS.filter(({ kind }) => kind !== "code-host").map((moved) =>
+  const folders = MOVED_PLUGINS.map((moved) =>
     join(root, moved.package.replace("@pmdroid/paws-", "")),
   );
   expect(await paws(["install", ...folders], db)).toMatchObject({ code: 0 });

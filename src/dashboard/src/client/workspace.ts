@@ -12,11 +12,14 @@ import { renderSetupScreen, TWO_ROLE_REQUIREMENT } from "./setup-screen";
 import { errorBanner } from "./page-states";
 import { latestDoctorChecks } from "./doctor-checks";
 import { mountSecretRotations } from "./secret-rotation";
+import { routeHref } from "./route";
+import { settingsButtons } from "./settings-forms";
 import { settingsStatus } from "./settings-markup";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type BrowserSession = {
   linearMissing?: boolean;
+  codeHostMissing?: boolean;
   userId?: string;
   role: string;
   user?: { name: string; email: string } | null;
@@ -235,7 +238,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   }
   renderMarkup(
     root,
-    `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(named, linearRuns) : ""}`,
+    `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(named, linearRuns) : ""}${session.codeHostMissing ? GITHUB_MISSING : ""}`,
   );
   initializeAccountSettings(
     root.querySelector<HTMLElement>("#account-settings")!,
@@ -244,7 +247,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   );
   if (session.role === "admin") {
     if (linear && linearRuns) initializeLinearRotations(root, session.csrfToken);
-    initializeWorkspaceGitHub(root, session.csrfToken, linear);
+    if (!session.codeHostMissing) initializeWorkspaceGitHub(root, session.csrfToken, linear);
   }
   showWorkspaceSettingsPage(page());
   return true;
@@ -308,6 +311,14 @@ export function linearConnectionMarkup(name: string, runs = true): string {
       : settingsStatus("attention", "The Linear plugin isn't running"),
   )}</section>`;
 }
+
+const GITHUB_MISSING = `<section data-settings-page="integrations" id="workspace-github-integration">${settingsSection("GitHub")}${settingsRow(
+  {
+    label: "GitHub App",
+    hint: "Install or update the GitHub plugin and restart Paws. Then you can connect the GitHub App here.",
+  },
+  `${settingsStatus("attention", "The GitHub plugin isn't running")}${settingsButtons(`<a class="btn primary" href="${routeHref({ view: "workspace", page: "plugins" })}">Open Plugins</a>`)}`,
+)}</section>`;
 
 async function signOut(csrfToken: string) {
   const response = await fetch("/api/auth/logout", {

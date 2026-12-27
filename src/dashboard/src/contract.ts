@@ -1318,8 +1318,8 @@ export interface SetupResponse {
     type: "subscription" | "api_key" | "either";
     state: "wrong_type" | "missing" | "expired";
   }[];
-  /* Why: Whether a coding agent and a place to run work are installed. "restart" is installed but not running yet. */
-  plugins?: { agent: PluginSetupState; place: PluginSetupState };
+  /* Why: Whether GitHub, a coding agent and a place to run work are installed. "restart" is installed but not running yet. */
+  plugins?: { codeHost: PluginSetupState; agent: PluginSetupState; place: PluginSetupState };
   helperKey?: boolean;
   workspacePays?: boolean;
   role: "admin" | "member";
@@ -1337,6 +1337,7 @@ export interface SetupResponse {
 function pluginSetup(value: unknown, path: string): NonNullable<SetupResponse["plugins"]> {
   const plugins = object(value, path);
   return {
+    codeHost: oneOf(string(plugins, "codeHost", path), PLUGIN_SETUP_STATES, path),
     agent: oneOf(string(plugins, "agent", path), PLUGIN_SETUP_STATES, path),
     place: oneOf(string(plugins, "place", path), PLUGIN_SETUP_STATES, path),
   };

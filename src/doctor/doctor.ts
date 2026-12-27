@@ -225,13 +225,13 @@ export async function realProbe(
 }
 
 const NO_GITHUB_PLUGIN =
-  "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't deliver code to GitHub";
+  "the GitHub plugin (@pmdroid/paws-plugin-github) isn't running, so work on repositories waits; install or update it and restart Paws";
 
 function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorCheck[] {
-  if (facts.codeHost === null) return [note("github", NO_GITHUB_PLUGIN)];
   const { appId, privateKeyPath } = facts.githubDoctor;
   if (facts.local && appId === null && privateKeyPath === null)
     return [note("github", NOT_CONNECTED)];
+  if (facts.codeHost === null) return [note("github", NO_GITHUB_PLUGIN)];
   const credentials = githubAppCheck(probe, facts.githubDoctor);
   return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];
 }
@@ -268,15 +268,18 @@ function localWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
     : check("workspace", false, "this local Paws has no workspace", FIX.localWorkspace);
 }
 
-function repositoryChecks({ repos, pawsConfig }: ProbeFacts): DoctorCheck[] {
+function repositoryChecks({ repos, pawsConfig, codeHost }: ProbeFacts): DoctorCheck[] {
   const repoOk = repos.length > 0 && repos.every((repo) => /^[^/\s]+\/[^/\s]+$/.test(repo));
+  // Why: Without a code host nobody can read the file, and the GitHub row says so.
+  const unread = codeHost === null && repos.length > 0;
+  const config = check(
+    "paws-config",
+    pawsConfig.ok,
+    pawsConfig.detail,
+    pawsConfig.ok ? undefined : FIX.pawsConfig,
+  );
   return [
-    check(
-      "paws-config",
-      pawsConfig.ok,
-      pawsConfig.detail,
-      pawsConfig.ok ? undefined : FIX.pawsConfig,
-    ),
+    ...(unread ? [] : [config]),
     check(
       "repository",
       repoOk,

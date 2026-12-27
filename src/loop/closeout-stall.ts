@@ -27,6 +27,7 @@ export async function recoverStalledCloseout(
     now: number;
     candidateCiMaxWaitMs?: number;
     retryLimit?: (item: WorkItemRecord) => Promise<number | undefined>;
+    waiting?: (item: WorkItemRecord) => Promise<boolean>;
     cancel: (itemId: string) => Promise<void>;
     journal: (line: string) => void;
     checksActivity?: (itemId: string) => { since: number; running: boolean } | undefined;
@@ -79,7 +80,7 @@ export async function recoverStalledCloseout(
       ...records.map((p) => p.updatedAt),
       ...agentCloseout.map((e) => e.at),
     );
-    if (input.now - since < QUIET_WITHOUT_RUNNER_MS) continue;
+    if (input.now - since < QUIET_WITHOUT_RUNNER_MS || (await input.waiting?.(item))) continue;
     /* Invariant: A failed cancel must not stop the sweep: the job would go dead and strand the
      * other items.
      */

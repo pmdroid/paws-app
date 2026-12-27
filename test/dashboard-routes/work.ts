@@ -29,6 +29,10 @@ export const WORK_ROUTES: RouteEntry[] = [
   api("POST", "/api/local-repositories", "canonical", "PAS-4652", {
     sample: "/api/local-repositories",
   }),
+  api("POST", "/api/local-repositories/browse", "canonical", "PAS-4652", {
+    via: "/api/local-repositories",
+    sample: "/api/local-repositories/browse",
+  }),
   api("DELETE", "/api/local-repositories/:id", "canonical", "PAS-4652", {
     via: "/api/local-repositories",
     sample: "/api/local-repositories/local%3A01JWXRKF11E000000000000000",

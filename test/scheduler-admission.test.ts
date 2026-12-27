@@ -54,6 +54,24 @@ function brief(description: string): string {
   });
 }
 
+test("while no code host runs, only work without a GitHub repository is admitted", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const folder = { owner: "local:01J00000000000000000000000", repo: "", remoteUrl: "" };
+    for (const [index, id] of ["github", "folder", "question"].entries())
+      await insertQueuedItem(db, { id, now: index });
+    await bindWorkItemRepository(db, "github", repository);
+    await bindWorkItemRepository(db, "folder", folder);
+    const missing = { now: 1000, codeHostMissing: true };
+    assert.deepEqual(await workspaceDispatch(db, missing), ["folder", "question"]);
+    assert.equal((await getWorkItem(db, "github"))?.state, "queued");
+    // Invariant: It starts by itself once a code host runs.
+    assert.deepEqual(await workspaceDispatch(db, { now: 2000 }), ["github"]);
+  } finally {
+    await close();
+  }
+});
+
 test("three ready items in one project and repository are all admitted", async () => {
   const { db, close } = await tempStore();
   try {

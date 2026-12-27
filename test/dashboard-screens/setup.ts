@@ -111,7 +111,7 @@ export default [
         ...setup,
         linear: false,
         github: true,
-        plugins: { agent: "missing", place: "missing" },
+        plugins: { codeHost: "missing", agent: "missing", place: "missing" },
       },
     },
     ready: "[data-setup-checklist]",

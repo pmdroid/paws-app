@@ -23,11 +23,11 @@ test("the runner installer installs the coding agents from pinned, integrity-che
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 32 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 33 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
 }, 90_000);
 
-test("agents.json pins the same agent versions as package.json and lists every package's sha512", async () => {
+test("agents.json pins the agents instead of package.json and lists every package's sha512", async () => {
   const pkg = await Bun.file(new URL("../package.json", import.meta.url)).json();
   const manifest = await Bun.file(new URL("../deploy/linux/agents.json", import.meta.url)).json();
   const packages: Record<string, string> = {
@@ -39,7 +39,7 @@ test("agents.json pins the same agent versions as package.json and lists every p
   for (const [agent, name] of Object.entries(packages)) {
     const entry = manifest.agents[agent];
     expect(entry.package).toBe(name);
-    expect(entry.version).toBe(pkg.dependencies[name]);
+    expect({ ...pkg.dependencies, ...pkg.devDependencies }).not.toHaveProperty([name]);
     for (const item of entry.packages)
       expect(item.integrity).toMatch(/^sha512-[A-Za-z0-9+/]{86}==$/);
   }

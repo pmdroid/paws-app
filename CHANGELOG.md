@@ -2,6 +2,12 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-27: GitHub no longer ships with Paws
+
+### Changed
+
+- **Install the GitHub plugin so Paws can change code, open pull requests and merge them.** Finish or stop running work before you update. Then install `@pmdroid/paws-plugin-github` [as a plugin](docs/plugins.md#install-our-plugins) and restart Paws. The App, the connection and the chosen repositories stay stored, so nothing has to be connected again. People keep signing in with GitHub without the plugin, and work without a repository still runs. The GitHub Issues plugin runs only while the GitHub plugin does.
+
 ## 2026-12-27: Installed plugins always run
 
 ### Changed

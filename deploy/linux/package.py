@@ -140,11 +140,7 @@ def pack(arguments):
 
 
 def pack_with(arguments, source, bun, runtime, manifest, development, modules):
-    agents = release.parse_agent_manifest(read_package_file(source / "deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
-    pins = json.loads(manifest).get("dependencies") or {}
-    for agent, entry in agents["agents"].items():
-        if pins.get(entry["package"]) != entry["version"]:
-            raise ValueError(f"deploy/linux/agents.json pins {entry['package']}@{entry['version']} but package.json has {pins.get(entry['package'])}; run deploy/linux/agent-manifest.py")
+    release.parse_agent_manifest(read_package_file(source / "deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
     runner = runner_packages(manifest, modules)
     output = pathlib.Path(arguments.output)
     output.mkdir(mode=0o700)
