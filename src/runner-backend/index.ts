@@ -985,7 +985,9 @@ export function createRemoteAgentRunner(options: {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
         const isChecks = input.checksCommand !== undefined;
-        const isolatedCheck = isChecks && (input.checkToolHead !== undefined || input.checksCommand?.tool?.stage !== undefined);
+        const isolatedCheck =
+          isChecks &&
+          (input.checkToolHead !== undefined || input.checksCommand?.tool?.stage !== undefined);
         if (isolatedCheck) {
           const dedicated = await store.run(function* (q) {
             const vm = yield* latestItemIssueVmSteps(q, itemId);
