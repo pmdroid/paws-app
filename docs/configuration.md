@@ -13,22 +13,6 @@ version: 1
 
 The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.yaml` on `origin/main`, sets the checks and the [fix budgets](#closeout-retry).
 
-### Add verification stages
-
-With **Workspace › Experimental › Plugin system** on, you can add checks from [installed plugins](plugins.md) to `.agents/paws.yaml`. For example, for a plugin with the ID `verify-widgets` that accepts a count, use the following configuration.
-
-```yaml
-version: 1
-pipeline:
-  - use: verify-widgets
-    with:
-      count: 2
-```
-
-Paws takes the list from the trusted main branch and saves the stage versions and settings for each attempt. A change on the candidate branch cannot change its own checks. Closeout keeps every existing requirement and runs the added checks in list order. You cannot remove, replace or reorder existing checks here.
-
-A check whose plugin isn't running or invalid settings hold new work until you install the plugin or correct the file on main. If the plugin goes away later, the work waits at Closeout and says which plugin it needs. Keep credentials and commands out of `with`. If you update the plugin while work is open, that work stops at Closeout. Reply to it to start a new attempt with the new version. While the plugin system is off, Paws ignores `pipeline`, and an attempt that started then stays without these checks. Omit `pipeline` to use the existing checks alone.
-
 ## Environment variables
 
 | Variable                                      | What it sets                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Default                                |

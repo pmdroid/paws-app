@@ -226,4 +226,3 @@ export { createFakeGitReader, type GitReader } from "./policy/git";
 
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export type { VerifyStages } from "./verify";
-export { isVerifyConfig } from "./policy/document";

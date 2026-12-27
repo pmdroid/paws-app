@@ -410,7 +410,6 @@ export {
   pluginInputOutdated,
   validatePluginInput,
   resolvePluginInputs,
-  safeStageConfig,
   PluginConfigError,
   type PluginInputs,
 } from "./configuration";

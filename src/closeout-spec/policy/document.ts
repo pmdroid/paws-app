@@ -520,7 +520,7 @@ function decodeItem(value: unknown): PolicyItem {
   return item;
 }
 
-export function isVerifyConfig(
+function isVerifyConfig(
   value: unknown,
   ancestors = new Set<object>(),
 ): value is PolicyVerify["config"] {
