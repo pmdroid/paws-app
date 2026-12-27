@@ -222,7 +222,13 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
       (q) =>
         q.orm
           .update(q.t.workItem)
-          .set({ ownerUserId: "user-1" })
+          .set({
+            ownerUserId: "user-1",
+            linearIssueId: null,
+            issueProvider: null,
+            issueExternalId: null,
+            issueKey: null,
+          })
           .where(eq(q.t.workItem.id, item.id)),
     );
     let checkedAt = now;

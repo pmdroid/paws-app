@@ -1990,14 +1990,6 @@ function mapItem({
   };
 }
 
-export function* itemDelegationIdSteps(q: Q, itemId: string) {
-  const { workItem } = q.t;
-  const row = yield* q.one(
-    q.orm.select({ id: workItem.delegationId }).from(workItem).where(eq(workItem.id, itemId)),
-  );
-  return row?.id ?? null;
-}
-
 export function* itemLinearIdentifierSteps(q: Q, itemId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(

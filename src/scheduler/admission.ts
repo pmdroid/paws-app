@@ -1,28 +1,14 @@
-import {
-  itemDelegationIdSteps,
-  readinessInputsSteps,
-  type Db,
-  type Q,
-  type ReadinessInputs as Reads,
-  type Steps,
-} from "../db";
-import {
-  delegationReadinessSteps,
-  itemReadinessSteps,
-  type ReadinessHold,
-  type ReadinessPhase,
-} from "../intake";
+import { readItemDependencyTargetSteps, type Db, type Q, type Steps } from "../db";
+import { itemReadinessSteps, type ReadinessHold, type ReadinessPhase } from "../intake";
 
 export type HeldReason = "missing" | "project" | "workspace" | ReadinessHold;
 export type Admission = { ok: true } | { ok: false; held: HeldReason };
 export type ItemAdmission = {
-  canDispatchDelegation: (delegationId: string) => Promise<boolean>;
+  canDispatchDelegation: (delegationId: string) => boolean;
   canStart: (itemId: string) => Promise<Admission>;
   canMerge: (itemId: string) => Promise<Admission>;
   steps: {
-    canDispatchDelegation: (q: Q, delegationId: string, inputs?: Reads) => Steps<boolean>;
-    canStart: (q: Q, itemId: string, inputs?: Reads) => Steps<Admission>;
-    readiness?: (q: Q, itemIds: readonly string[]) => Steps<Reads>;
+    canStart: (q: Q, itemId: string) => Steps<Admission>;
     canMerge: (q: Q, itemId: string) => Steps<Admission>;
   };
 };
@@ -33,37 +19,29 @@ export function createAdmission(input: {
   workspace?: boolean;
 }): ItemAdmission {
   const store = input.db;
-  function* delegationHeld(q: Q, delegationId: string, inputs?: Reads): Steps<HeldReason | null> {
-    return input.authority?.(delegationId) === false
-      ? "project"
-      : yield* delegationReadinessSteps(q, delegationId, inputs);
-  }
-  function* decide(q: Q, itemId: string, phase: ReadinessPhase, inputs?: Reads): Steps<Admission> {
-    const delegationId =
-      inputs?.items.get(itemId)?.delegationId ?? (yield* itemDelegationIdSteps(q, itemId));
+  const dispatchable = (delegationId: string) => input.authority?.(delegationId) !== false;
+  function* decide(q: Q, itemId: string, phase: ReadinessPhase): Steps<Admission> {
+    const item = yield* readItemDependencyTargetSteps(q, itemId);
     const held =
-      delegationId === null
+      item === null
         ? "missing"
-        : ((yield* delegationHeld(q, delegationId, inputs)) ??
-          (yield* itemReadinessSteps(q, itemId, phase, inputs)));
+        : dispatchable(item.delegationId)
+          ? yield* itemReadinessSteps(q, item, phase)
+          : "project";
     return held === null ? { ok: true } : { ok: false, held };
-  }
-  function* canDispatchDelegation(q: Q, delegationId: string, inputs?: Reads): Steps<boolean> {
-    return (yield* delegationHeld(q, delegationId, inputs)) === null;
   }
   function* canMerge(q: Q, itemId: string): Steps<Admission> {
     return yield* decide(q, itemId, "merge");
   }
-  function* canStart(q: Q, itemId: string, inputs?: Reads): Steps<Admission> {
+  function* canStart(q: Q, itemId: string): Steps<Admission> {
     return input.workspace === false
       ? { ok: false, held: "workspace" }
-      : yield* decide(q, itemId, "start", inputs);
+      : yield* decide(q, itemId, "start");
   }
   return {
-    canDispatchDelegation: (delegationId) =>
-      store.run((q) => canDispatchDelegation(q, delegationId)),
+    canDispatchDelegation: dispatchable,
     canStart: (itemId) => store.run((q) => canStart(q, itemId)),
     canMerge: (itemId) => store.run((q) => canMerge(q, itemId)),
-    steps: { canDispatchDelegation, canStart, canMerge, readiness: readinessInputsSteps },
+    steps: { canStart, canMerge },
   };
 }

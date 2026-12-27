@@ -7,14 +7,12 @@ import {
   isNull,
   like,
   max,
-  ne,
   notInArray,
   or,
   sql,
 } from "drizzle-orm";
 import { repositoryIdOf } from "../core";
 import { type Db, type Q, type Steps } from "./db";
-import { jsonField } from "./json-text";
 import { getWorkItemRepositorySteps } from "./repositories";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 

@@ -84,7 +84,6 @@ describePglite((connect) => {
         itemId: "item",
         jobId: 7,
         repositoryKey: "acme/app",
-        sessionId: null,
         queue: "item.start",
         status: "running",
         lockedUntil: 500,
@@ -107,10 +106,7 @@ describePglite((connect) => {
         q.orm.update(workItem).set({ state: "merge_queue" }).where(eq(workItem.id, "merging")),
       );
       yield* q.exec(
-        q.orm
-          .update(workItem)
-          .set({ ownerUserId: "pascal", sessionKey: "session" })
-          .where(eq(workItem.id, "returned")),
+        q.orm.update(workItem).set({ ownerUserId: "pascal" }).where(eq(workItem.id, "returned")),
       );
       yield* q.exec(q.orm.update(workItem).set({ state: "merged" }).where(eq(workItem.id, "done")));
     });
@@ -160,17 +156,6 @@ describePglite((connect) => {
           .values({ itemId: "returned", reason: "no-runner", since: 0 }),
       (q) =>
         q.orm
-          .insert(q.t.linearSession)
-          .values({ sessionId: "session", organizationId: "org", createdAt: 0 }),
-      (q) =>
-        q.orm.insert(q.t.workspace).values({
-          id: "acme",
-          linearOrganizationId: "org",
-          name: "Acme",
-          createdAt: 0,
-        }),
-      (q) =>
-        q.orm
           .insert(q.t.workItemScheduling)
           .values({ itemId: "returned", projectKnown: 1, priority: 3 }),
       (q) =>
@@ -200,8 +185,7 @@ describePglite((connect) => {
       placed: 0,
       placing: 0,
       setupHeld: 0,
-      workspaceId: null,
-      sessionId: null,
+      sessionId: expect.any(String),
       priority: null,
       owner: null,
       repo: null,
@@ -214,8 +198,7 @@ describePglite((connect) => {
       liveJob: 1,
       placing: 1,
       setupHeld: 1,
-      workspaceId: "acme",
-      sessionId: "session",
+      sessionId: expect.any(String),
       priority: 3,
       owner: "acme",
       repo: "app",

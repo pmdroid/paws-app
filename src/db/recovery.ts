@@ -13,14 +13,13 @@ import {
   hasVerificationCandidate,
   JOB_KIND,
   MAX_TRANSIENT_RETRIES,
-  OUTBOX_ACTIVITY,
   transientRetryDelayMs,
   type StartupDecision,
   type WorkItemState,
 } from "../core";
 import { applyDecisionSteps } from "./decisions";
 import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
-import { enqueueOutboxOnceSteps } from "./outbox";
+import { recordSessionActivitySteps } from "./session-activity";
 import {
   applyWorkItemEventSteps,
   forgetRecoveryAttemptSteps,
@@ -465,13 +464,13 @@ export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResu
     const runless = yield* runlessSinceSteps(q, found, finished);
     if (runless !== null && runless > now - RUNLESS_BREACH_MS) continue;
     if (runless !== null && (yield* runlessRestartedSteps(q, found.id, now))) {
-      journal(`item ${found.linearIdentifier} is running without an active run again; asking`);
+      journal(`item ${found.key} is running without an active run again; asking`);
       armed = (yield* applyDecisionSteps(q, found, { type: "ask_restart" }, now)) || armed;
       continue;
     }
     if (runless !== null)
       journal(
-        `item ${found.linearIdentifier} is running without an active run or a pending start for 10 minutes; starting a fresh run`,
+        `item ${found.key} is running without an active run or a pending start for 10 minutes; starting a fresh run`,
       );
     const hold = yield* q.transaction((tx) => ensureRestartQuestionSteps(tx, found, now));
     armed ||= hold.armed;
@@ -498,21 +497,16 @@ export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResu
       now,
     });
     armed ||= inserted;
-    if (item.sessionKey !== null)
-      yield* q.transaction((tx) =>
-        enqueueOutboxOnceSteps(tx, {
-          target: OUTBOX_ACTIVITY.target,
-          op: OUTBOX_ACTIVITY.op,
-          orderingKey: item.sessionKey!,
-          idempotencyKey: key,
-          payload: {
-            sessionId: item.sessionKey,
-            kind: "thought",
-            body: `Nothing was moving ${item.linearIdentifier} forward, so Paws picked it up again.`,
-          },
-          now,
-        }),
-      );
+    yield* q.transaction((tx) =>
+      recordSessionActivitySteps(tx, {
+        sessionId: item.sessionId,
+        itemId: item.id,
+        kind: "thought",
+        body: `Nothing was moving ${item.key} forward, so Paws picked it up again.`,
+        sourceKey: `post:${key}`,
+        now,
+      }),
+    );
     requeued.push(item.id);
   }
   return { ids: requeued, armed };
@@ -552,7 +546,7 @@ export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResu
       ...(pending.spendSplit ? { carried: { spendSplit: pending.spendSplit } } : {}),
     });
     if (!restarted) continue;
-    journal(`item ${found.linearIdentifier} was running without a runner; queued it again`);
+    journal(`item ${found.key} was running without a runner; queued it again`);
     armed ||= restarted.armed;
     ids.push(id);
   }

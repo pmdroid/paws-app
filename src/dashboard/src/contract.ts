@@ -315,8 +315,6 @@ export interface StatusQueueWaitingFor {
 export const HELD_REASONS = [
   "blocked",
   "project",
-  "reconciling",
-  "snapshot",
   "cap",
   "slot",
   "workspace",

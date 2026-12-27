@@ -1,20 +1,15 @@
-import { randomUUID } from "node:crypto";
-import { ordinal, type RestartReason, type WorkItemState } from "../core";
+import { type RestartReason, type WorkItemState } from "../core";
 import {
-  enqueueOutboxOnceSteps,
-  getLinearSessionGenerationSteps,
   itemWaitSinceSteps,
   keepItemWaitsSteps,
   lastItemEventSteps,
   lastPausedBySteps,
-  linearSessionClosedSteps,
   pullRequestPostedSteps,
+  recordSessionActivitySteps,
   type ItemHold,
   type Q,
   type Steps,
 } from "../db";
-
-export const WAIT_KEEPALIVE_MS = 25 * 60 * 1000;
 
 export type ItemWait = {
   itemId: string;
@@ -46,7 +41,7 @@ type WaitItem = {
   absent: number;
   liveRun: number;
   liveJob: number;
-  sessionId: string | null;
+  sessionId: string;
 };
 
 const BUSY: readonly WorkItemState[] = [
@@ -78,8 +73,7 @@ export function* itemWaitsSteps(
   const held = new Map(holds.map((hold) => [hold.itemId, hold]));
   const sessions = new Map<string, WaitItem[]>();
   for (const item of [...items].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)))
-    if (item.sessionId && !item.absent)
-      sessions.set(item.sessionId, [...(sessions.get(item.sessionId) ?? []), item]);
+    if (!item.absent) sessions.set(item.sessionId, [...(sessions.get(item.sessionId) ?? []), item]);
   const waits: ItemWait[] = [];
   for (const [sessionId, members] of sessions) {
     const faces: ItemWait[] = [];
@@ -154,27 +148,9 @@ function bothChange(files: readonly string[]): string {
   return names.length ? ` (both change ${names.join(", ")})` : "";
 }
 
-export function waitingLine(wait: ItemWait): string | null {
-  if (wait.kind === "runner" && wait.reminderKey) return null;
-  if (wait.kind === "overlap") return `Still ${overlapLine(wait.blocker, wait.files, wait.start)}.`;
-  if (wait.kind === "blocked")
-    return `${
-      wait.blockers.length
-        ? `Still waiting for ${wait.blockers.join(", ")}.`
-        : "Still waiting for a blocking issue."
-    } Paws checks blockers in Linear every minute while it waits.`;
-  if (wait.kind === "runner")
-    return wait.noRunner
-      ? `Still waiting. ${wait.noRunner}.`
-      : `Still ${ordinal(wait.position)} in line for a runner.`;
-  return null;
-}
-
 /* Why: An item sent back to rebase and held behind another item that changes the same files says
- * so once per blocker, after its pull request response. The key adds the item to the
- * `merge-hold:<generation>:<blocker>` the activity gate lets through, because outbox keys are
- * unique across sessions and two items can wait for one blocker. Not `terminal`: the session goes
- * on. A blocker that has not started yet gets its line when it starts.
+ * so once per blocker, after its pull request response. A blocker that has not started yet gets its
+ * line when it starts.
  */
 export function* postConflictHoldsSteps(
   q: Q,
@@ -184,35 +160,20 @@ export function* postConflictHoldsSteps(
   for (const wait of waits) {
     if (wait.kind !== "overlap" || wait.start) continue;
     if ((yield* restartReasonSteps(q, wait.itemId)) !== "conflict") continue;
-    const generation = yield* getLinearSessionGenerationSteps(q, wait.sessionId);
-    if (
-      !(yield* pullRequestPostedSteps(q, wait.sessionId)) ||
-      (yield* linearSessionClosedSteps(q, wait.sessionId, generation))
-    )
-      continue;
-    yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: wait.sessionId,
-      idempotencyKey: `merge-hold:${generation}:${wait.blocker}:${wait.itemId}`,
-      delivery: "ordered",
-      payload: {
-        id: randomUUID(),
-        sessionId: wait.sessionId,
-        itemId: wait.itemId,
-        kind: "response",
-        body: `Waiting for ${wait.blocker} to merge first${bothChange(wait.files)}, then rebasing.`,
-      },
+    if (!(yield* pullRequestPostedSteps(q, wait.sessionId))) continue;
+    yield* recordSessionActivitySteps(q, {
+      sessionId: wait.sessionId,
+      itemId: wait.itemId,
+      kind: "response",
+      body: `Waiting for ${wait.blocker} to merge first${bothChange(wait.files)}, then rebasing.`,
+      sourceKey: `post:merge-hold:${wait.blocker}:${wait.itemId}`,
       now,
     });
   }
 }
 
-export function* postWaitKeepalivesSteps(
-  q: Q,
-  waits: readonly ItemWait[],
-  now: number,
-): Steps<void> {
+/* Why: The dashboard shows since when an item waits in the queue. */
+export function* keepQueuedWaitsSteps(q: Q, waits: readonly ItemWait[], now: number): Steps<void> {
   const queued = waits.filter(
     (wait) => wait.kind === "blocked" || wait.kind === "overlap" || wait.kind === "runner",
   );
@@ -220,27 +181,5 @@ export function* postWaitKeepalivesSteps(
     q,
     queued.map((wait) => wait.itemId),
   );
-  for (const wait of queued) {
-    const since = yield* itemWaitSinceSteps(q, wait.itemId, wait.version, now);
-    const mark = Math.floor((now - since) / WAIT_KEEPALIVE_MS);
-    const body = waitingLine(wait);
-    if (mark < 1 || body === null) continue;
-    const generation = yield* getLinearSessionGenerationSteps(q, wait.sessionId);
-    if (yield* linearSessionClosedSteps(q, wait.sessionId, generation)) continue;
-    yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: wait.sessionId,
-      idempotencyKey: `${wait.itemId}:wait:${wait.version}:keep:${mark}`,
-      priority: 1,
-      payload: {
-        sessionId: wait.sessionId,
-        itemId: wait.itemId,
-        kind: "thought",
-        body,
-        ephemeral: true,
-      },
-      now,
-    });
-  }
+  for (const wait of queued) yield* itemWaitSinceSteps(q, wait.itemId, wait.version, now);
 }

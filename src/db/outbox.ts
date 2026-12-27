@@ -16,7 +16,6 @@ import {
   isNull,
   like,
   lt,
-  lte,
   ne,
   notExists,
   notInArray,
@@ -1381,26 +1380,6 @@ function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
     lockedUntil: row.lockedUntil,
     error: row.error,
   };
-}
-
-export function* linearSessionClosedSteps(q: Q, sessionId: string, generation: number) {
-  const { outbox } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, sessionId),
-          eq(outbox.deliveryGeneration, generation),
-          inArray(outbox.deliveryKind, ["terminal", "stop"]),
-          ne(outbox.status, "dropped"),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
 }
 
 type SessionActivityDrop = { orderingKey: string; body: string; error: string; now: number };

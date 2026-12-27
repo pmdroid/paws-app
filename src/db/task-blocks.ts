@@ -1,93 +1,15 @@
-import { itemKeySql } from "./item-key";
 import { and, asc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
-import { LINEAR_PROVIDER, type BlockerHold } from "../core";
-import { type Q, type Db, type Steps } from "./db";
+import { type BlockerHold } from "../core";
+import { type Q, type Steps } from "./db";
 
-export type TaskBlock = {
-  blockerLinearIssueId: string;
-  blockedLinearIssueId: string;
-};
-
-/* Invariant: Replaces the stored blockers of the given Linear issues with `edges`. Every edge's blocked issue must be in `blockedLinearIssueIds`. Edges of other kinds are left alone. */
-export function* saveTaskBlocksSteps(
-  q: Q,
-  blockedLinearIssueIds: readonly string[],
-  edges: readonly TaskBlock[],
-) {
-  const { workDependency } = q.t;
-  const allowed = new Set(blockedLinearIssueIds);
-  for (const edge of edges) {
-    if (!allowed.has(edge.blockedLinearIssueId)) {
-      throw new Error(`blocked issue ${edge.blockedLinearIssueId} is outside the replaced set`);
-    }
-  }
-  if (blockedLinearIssueIds.length > 0) {
-    yield* q.exec(
-      q.orm
-        .delete(workDependency)
-        .where(
-          and(
-            eq(workDependency.blockedKind, LINEAR_PROVIDER),
-            eq(workDependency.blockerKind, LINEAR_PROVIDER),
-            inArray(workDependency.blockedRef, [...blockedLinearIssueIds]),
-          ),
-        ),
-    );
-  }
-  for (const edge of edges) {
-    yield* q.exec(
-      q.orm
-        .insert(workDependency)
-        .values({
-          blockerKind: LINEAR_PROVIDER,
-          blockerRef: edge.blockerLinearIssueId,
-          blockedKind: LINEAR_PROVIDER,
-          blockedRef: edge.blockedLinearIssueId,
-        })
-        .onConflictDoNothing(),
-    );
-  }
-}
-
-export async function saveTaskBlocks(
-  store: Db,
-  blockedLinearIssueIds: readonly string[],
-  edges: readonly TaskBlock[],
-): Promise<void> {
-  await store.transaction((q) => saveTaskBlocksSteps(q, blockedLinearIssueIds, edges));
-}
-
-function linearEdge(q: Q) {
-  const { workDependency } = q.t;
-  return and(
-    eq(workDependency.blockerKind, LINEAR_PROVIDER),
-    eq(workDependency.blockedKind, LINEAR_PROVIDER),
-  );
-}
-
-function* listTaskBlockersSteps(q: Q, blockedLinearIssueId: string) {
-  const { workDependency } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ blocker: workDependency.blockerRef })
-      .from(workDependency)
-      .where(and(linearEdge(q), eq(workDependency.blockedRef, blockedLinearIssueId)))
-      .orderBy(asc(workDependency.blockerRef)),
-  );
-  return rows.map((row) => row.blocker);
-}
-
-export async function listTaskBlockers(store: Db, blockedLinearIssueId: string): Promise<string[]> {
-  return store.run((q) => listTaskBlockersSteps(q, blockedLinearIssueId));
-}
-
-export function* listTaskBlockersForIssuesSteps(q: Q, blockedLinearIssueIds: readonly string[]) {
+/* Why: The blockers of each given end, by its ref: a tracker issue id or a work item id. */
+export function* listTaskBlockersOfSteps(q: Q, blockedRefs: readonly string[]) {
   const { workDependency } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({ blocker: workDependency.blockerRef, blocked: workDependency.blockedRef })
       .from(workDependency)
-      .where(and(linearEdge(q), inArray(workDependency.blockedRef, [...blockedLinearIssueIds])))
+      .where(inArray(workDependency.blockedRef, [...blockedRefs]))
       .orderBy(asc(workDependency.blockedRef), asc(workDependency.blockerRef)),
   );
   const blockers = new Map<string, string[]>();
@@ -96,7 +18,7 @@ export function* listTaskBlockersForIssuesSteps(q: Q, blockedLinearIssueIds: rea
   return blockers;
 }
 
-/* Invariant: Every stored edge, by the refs of its two ends: a Linear issue id for an edge from Linear, a work item id for an edge between work items. The two kinds of id never collide. */
+/* Invariant: Every stored edge, by the refs of its two ends: a tracker issue id for an edge from the tracker, a work item id for an edge between work items. The two kinds of id never collide. */
 export function* listTaskBlocksSteps(q: Q) {
   const { workDependency } = q.t;
   return yield* q.all(
@@ -111,25 +33,6 @@ export const ITEM_DEPENDENCY = "item";
 export type DependencyNode = { kind: string; ref: string };
 
 export type DependencyBlocker = DependencyNode & { hold?: BlockerHold; holdMet?: string | null };
-
-export function* openItemDependentsSteps(q: Q, itemId: string) {
-  const { workDependency, workItem } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ id: workItem.id, identifier: itemKeySql(workItem) })
-      .from(workDependency)
-      .innerJoin(workItem, eq(workItem.id, workDependency.blockedRef))
-      .where(
-        and(
-          eq(workDependency.blockerKind, ITEM_DEPENDENCY),
-          eq(workDependency.blockerRef, itemId),
-          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
-          notInArray(workItem.state, ["merged", "completed", "cancelled"]),
-        ),
-      )
-      .orderBy(asc(workItem.position), asc(workItem.id)),
-  );
-}
 
 export function* listItemBlockerNodesSteps(
   q: Q,

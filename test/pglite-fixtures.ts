@@ -309,3 +309,17 @@ export async function offerFixtureModels(
     updatedAt,
   });
 }
+
+/* Why: Stores that the first tracker issue blocks the second. */
+export function blockIssues(db: Db, ...edges: (readonly [blocker: string, blocked: string])[]) {
+  return seed(db, (q) =>
+    q.orm.insert(q.t.workDependency).values(
+      edges.map(([blockerRef, blockedRef]) => ({
+        blockerKind: "linear",
+        blockerRef,
+        blockedKind: "linear",
+        blockedRef,
+      })),
+    ),
+  );
+}

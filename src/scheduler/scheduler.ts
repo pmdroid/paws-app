@@ -70,7 +70,6 @@ import {
   type RunnerVerdictsMissing,
   type ItemRunnerVerdictsOutcome,
   type QueueWaitingFor,
-  type ReadinessInputs,
   type RunnerHostRefusal,
   type PrioritySlot,
   type JobLoop,
@@ -83,9 +82,9 @@ import { blockingIssuesSteps, startupProbeLive } from "../intake";
 import { createAdmission, type Admission as StartAdmission, type ItemAdmission } from "./admission";
 import {
   itemWaitsSteps,
+  keepQueuedWaitsSteps,
   overlapLine,
   postConflictHoldsSteps,
-  postWaitKeepalivesSteps,
   type ItemWait,
 } from "./waits";
 
@@ -103,7 +102,6 @@ type Item = SchedulerItem;
 type Admission = {
   itemId: string;
   repositoryKey: string;
-  sessionId: string | null;
 };
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 export type SchedulerOptions = {
@@ -141,8 +139,6 @@ const loggedPolicyHolds = new WeakMap<Db, Map<string, string>>();
 const HOLD_LINES: Record<ItemHold["reason"], string> = {
   blocked: "blocked by another issue",
   project: "its project has not released it yet",
-  reconciling: "issue changes are still syncing",
-  snapshot: "reading its dependencies",
   cap: "its owner already runs the most tasks at once",
   slot: "no free slot on any runner",
   workspace: "its workspace is not ready",
@@ -170,6 +166,7 @@ type Overlap = { blocker: Item; files: string[]; start?: true };
 function* overlapGate(
   q: Q,
   now: number,
+  items: readonly Item[],
   waiters: readonly Item[],
   admissions: ReadonlySet<string>,
   conflictProne: ConflictProneRule,
@@ -209,15 +206,23 @@ function* overlapGate(
     const theirs = places.get(other.id);
     return theirs !== undefined && (theirs < mine || (theirs === mine && other.id < item.id));
   };
-  const dependents = (issueId: string): Set<string> => {
+  // Why: A stored dependency names an end by its work item or by its tracker issue, so both refs of an item stand for it.
+  const sameWork = new Map<string, string[]>();
+  for (const { id, issueId } of hot.size ? items : [])
+    if (issueId !== null) {
+      sameWork.set(id, [issueId]);
+      sameWork.set(issueId, [...(sameWork.get(issueId) ?? []), id]);
+    }
+  const dependents = (item: Item): Set<string> => {
     const found = new Set<string>();
-    const next = [issueId];
+    const next = [item.id, ...(item.issueId === null ? [] : [item.issueId])];
     while (next.length)
-      for (const blocked of blocks.get(next.pop()!) ?? [])
-        if (!found.has(blocked)) {
-          found.add(blocked);
-          next.push(blocked);
-        }
+      for (const end of blocks.get(next.pop()!) ?? [])
+        for (const ref of [end, ...(sameWork.get(end) ?? [])])
+          if (!found.has(ref)) {
+            found.add(ref);
+            next.push(ref);
+          }
     return found;
   };
   return function* (item: Item, occupants: readonly Item[]): Steps<Overlap | null> {
@@ -226,10 +231,10 @@ function* overlapGate(
     const hotPaths = hot.get(key);
     const mine = hotPaths ? (paths.get(item.id) ?? []).filter((path) => hotPaths.has(path)) : [];
     if (!mine.length) return null;
-    const waiting = dependents(item.issueId ?? item.id);
+    const waiting = dependents(item);
     const sharedWith = (other: Item): string[] => {
       if (compare(other, item) >= 0 || other.owner === null || other.repo === null) return [];
-      if (waiting.has(other.issueId ?? other.id) || !mergesFirst(other, item)) return [];
+      if (waiting.has(other.id) || !mergesFirst(other, item)) return [];
       if (repositoryKey(other.owner, other.repo) !== key) return [];
       const theirs = new Set(paths.get(other.id) ?? []);
       return mine.filter((path) => theirs.has(path));
@@ -428,7 +433,6 @@ function footprint(item: Item, options: SchedulerOptions): Admission {
   return {
     itemId: item.id,
     repositoryKey: repository.toLowerCase(),
-    sessionId: item.sessionId,
   };
 }
 
@@ -496,13 +500,12 @@ function* yieldIdleMergeSessions(
   ready: ReadonlySet<string>,
   admission: ItemAdmission,
   now: number,
-  inputs?: ReadinessInputs,
 ): Steps<void> {
   for (const item of items) {
     if (
       item.state !== "merge_queue" ||
       item.absent ||
-      !(yield* admission.steps.canDispatchDelegation(q, item.delegationId, inputs)) ||
+      !admission.canDispatchDelegation(item.delegationId) ||
       !items.some(
         (other) =>
           other.id !== item.id && other.delegationId === item.delegationId && ready.has(other.id),
@@ -578,12 +581,6 @@ async function admit(
       if (!item || item.cancelRequested || item.absent) races?.delete(itemId);
       else if (race.count === 3 && !item.placing) skipped.add(itemId);
     }
-    const inputs = admission.steps.readiness
-      ? yield* admission.steps.readiness(
-          q,
-          items.filter((item) => !item.absent).map((item) => item.id),
-        )
-      : undefined;
     const starts: { item: Item; start: StartAdmission; pause?: string }[] = [];
     const policyHolds = new Map<string, string>();
     const outages = new Map(
@@ -607,7 +604,7 @@ async function admit(
               ? `item ${item.identifier ?? item.id} held: ${outage.repository}'s ${label} read is waiting for GitHub (${outage.error}).`
               : `item ${item.identifier ?? item.id} held: ${outage.repository} has no usable ${label} on main (${outage.error}); Paws starts it once main has one`,
           );
-        } else starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
+        } else starts.push({ item, start: yield* admission.steps.canStart(q, item.id) });
       }
     const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));
     for (const entry of starts) {
@@ -624,7 +621,7 @@ async function admit(
     );
     const ready = new Set(starts.filter(({ start }) => start.ok).map(({ item }) => item.id));
     for (const id of ready) if ((policyRetries.get(id)?.runAt ?? now) > now) ready.delete(id);
-    yield* yieldIdleMergeSessions(q, items, ready, admission, now, inputs);
+    yield* yieldIdleMergeSessions(q, items, ready, admission, now);
     const saved = yield* listSchedulerAdmissionsSteps(q);
     const held: Admission[] = [];
     const releasable: typeof saved = [];
@@ -670,7 +667,6 @@ async function admit(
             itemId: item.id,
             jobId,
             repositoryKey: entry.repositoryKey,
-            sessionId: entry.sessionId,
             now,
           });
         held.push(entry);
@@ -930,6 +926,7 @@ async function admit(
         : yield* overlapGate(
             q,
             now,
+            items,
             waiters,
             new Set(held.map((entry) => entry.itemId)),
             options.conflictProne,
@@ -1085,7 +1082,6 @@ async function admit(
         itemId: item.id,
         jobId,
         repositoryKey: next.repositoryKey,
-        sessionId: next.sessionId,
         now,
         ...(choices.has(item.id) ? { runnerId: choices.get(item.id)! } : {}),
       });
@@ -1203,7 +1199,7 @@ async function admit(
           reason: start.held,
           blockers:
             start.held === "blocked"
-              ? yield* blockingIssuesSteps(q, item.id, inputs)
+              ? yield* blockingIssuesSteps(q, item.id)
               : pause
                 ? [pause]
                 : [],
@@ -1299,7 +1295,7 @@ async function admit(
     );
     for (const wait of waits)
       if (wait.kind === "runner") wait.reminderKey = runnerReminders.get(wait.itemId);
-    yield* postWaitKeepalivesSteps(q, waits, now);
+    yield* keepQueuedWaitsSteps(q, waits, now);
     yield* postConflictHoldsSteps(q, waits, now);
     return {
       armed,

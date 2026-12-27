@@ -132,6 +132,14 @@ async function capacity(mixed: boolean) {
   const otherRun = await insertRun(db, { itemId: other.id, now, status: "active" });
   await db.run((q) =>
     q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({ state: "running", currentRunId: otherRun.id })
+        .where(eq(q.t.workItem.id, other.id)),
+    ),
+  );
+  await db.run((q) =>
+    q.exec(
       q.orm.insert(q.t.runnerWork).values({
         runId: otherRun.id,
         runnerId: busyRunner,

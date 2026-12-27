@@ -31,7 +31,6 @@ import {
   saveCloseoutRecovery,
   saveEvidence,
   saveTaskMode,
-  saveTaskBlocks,
   setCurrentRun,
   startCloseoutRound,
   upsertCloseoutStep,
@@ -43,7 +42,7 @@ import {
   saveRunProfileSteps,
 } from "../../../db";
 import { seedCommand, seedRunner, seedWork } from "../../../../test/runner-rows";
-import { seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
+import { blockIssues, seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import {
   type IssueCheckLogResponse,
@@ -1711,11 +1710,7 @@ describe("live status provider", () => {
     });
     const blocked = await insertQueuedItem(db, { id: "ENG-9", sessionKey: "ses_8", now: now + 1 });
     await insertQueuedItem(db, { id: "ENG-10", sessionKey: "ses_other", now });
-    await saveTaskBlocks(
-      db,
-      [blocked.linearIssueId!],
-      [{ blockerLinearIssueId: item.linearIssueId!, blockedLinearIssueId: blocked.linearIssueId! }],
-    );
+    await blockIssues(db, [item.linearIssueId!, blocked.linearIssueId!]);
     await beginImplementRun(db, item.id, now);
     await enterMergeQueue(db, item.id, {
       phase: "merge_queue",
@@ -2365,16 +2360,7 @@ describe("live status provider", () => {
           mergeSha,
           confirmedAt: 30,
         });
-      await saveTaskBlocks(
-        db,
-        [blocked.linearIssueId!],
-        [
-          {
-            blockerLinearIssueId: blocker.linearIssueId!,
-            blockedLinearIssueId: blocked.linearIssueId!,
-          },
-        ],
-      );
+      await blockIssues(db, [blocker.linearIssueId!, blocked.linearIssueId!]);
       const list = await createLiveStatusProvider(db).issues();
       const item = list.issues.find((entry) => entry.id === "PAS-710")!;
       expect(item.blockers).toEqual(named ? ["PAS-709"] : []);
@@ -2393,19 +2379,10 @@ describe("live status provider", () => {
       linearIdentifier: "ENG-NEW",
     });
     await updateItem(db, blocked.id, { linearIdentifier: "ENG-BLOCK" });
-    await saveTaskBlocks(
+    await blockIssues(
       db,
-      [blocked.linearIssueId!],
-      [
-        {
-          blockerLinearIssueId: older.linearIssueId!,
-          blockedLinearIssueId: blocked.linearIssueId!,
-        },
-        {
-          blockerLinearIssueId: "lin-missing",
-          blockedLinearIssueId: blocked.linearIssueId!,
-        },
-      ],
+      [older.linearIssueId!, blocked.linearIssueId!],
+      ["lin-missing", blocked.linearIssueId!],
     );
     const provider = createLiveStatusProvider(db, { now: () => new Date(30) });
     const list = await provider.issues();

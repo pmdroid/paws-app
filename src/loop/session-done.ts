@@ -10,9 +10,7 @@ import {
   sessionFinishedSteps,
   type Db,
   type OpenedSession,
-  type Q,
   type SessionDoneSettings,
-  type Steps,
   type WorkItemRecord,
 } from "../db";
 

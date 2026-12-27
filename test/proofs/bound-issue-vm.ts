@@ -243,7 +243,6 @@ export default {
         itemId,
         jobId,
         repositoryKey: repository,
-        sessionId: `session-${itemId}`,
         now: now(),
         ...(runnerId ? { runnerId } : {}),
       });
@@ -782,7 +781,6 @@ export default {
         itemId: boundId,
         jobId,
         repositoryKey: repository,
-        sessionId: null,
         now: now(),
       });
       await jobs.tick([JOB_KIND.resume]);

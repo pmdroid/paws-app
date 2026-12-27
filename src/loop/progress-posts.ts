@@ -1,5 +1,4 @@
 import {
-  getOutboxSteps,
   recordSessionActivitySteps,
   getWorkItemSteps,
   type Db,
