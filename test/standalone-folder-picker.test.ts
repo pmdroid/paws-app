@@ -15,6 +15,7 @@ import { createLocalRepositories } from "../src/local-repositories";
 import { createFolderBrowser } from "../src/local-repositories/browse";
 import { folderState, gitIn, ownersFolder } from "./local-folder";
 import { tempStore } from "./pglite";
+import { waitFor } from "./wait-for";
 
 const actor = { workspaceId: "01JZFOLDERS00000000000000W", userId: "01JZFOLDERS00000000000000U" };
 
@@ -185,7 +186,7 @@ test("a folder that doesn't answer gets a reason and is asked only once at a tim
   await reached.promise;
   expect(asked).toBe(1);
   away.resolve("");
-  while (!(await browse(actor.workspaceId, home)).ok) await Bun.sleep(1);
+  await waitFor(async () => (await browse(actor.workspaceId, home)).ok);
 });
 
 test("a list of very many folders says that there are more", async () => {
