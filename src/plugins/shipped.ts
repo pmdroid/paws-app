@@ -26,6 +26,13 @@ export type MovedPlugin = Readonly<{
 /* Security: Paws' own plugins that have a package. Only that package may use the ID, also after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
+    kind: "secrets-provider",
+    id: "1password",
+    label: "1Password",
+    package: "@pmdroid/paws-plugin-1password",
+    release: null,
+  },
+  {
     kind: "exporter",
     id: "parquet",
     label: "Cost export",

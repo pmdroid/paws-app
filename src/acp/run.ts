@@ -212,8 +212,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const accountEnv = sourceEnv.HOME ? accountAgentEnv(profile.agent, sourceEnv.HOME, route) : {};
   const redaction = options.accountRedaction ?? new AccountRedaction();
   redaction.remember(accountSecretValues(accountEnv));
+  redaction.remember(Object.values(options.agentSecretEnv ?? {}));
   const agentEnv = {
     ...baseEnv,
+    ...options.agentSecretEnv,
     ...accountEnv,
     ...openCodeModelEnv(profile.agent, profile.model),
     ...(options.openCodeHome && profile.agent === "opencode"
@@ -329,7 +331,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       })
     : undefined;
 
-  const terminals = new TerminalRegistry(guard, options.env ?? process.env, attributionEnv);
+  const terminals = new TerminalRegistry(guard, options.env ?? process.env, {
+    ...options.agentSecretEnv,
+    ...attributionEnv,
+  });
   runAbort.signal.addEventListener("abort", () => void terminals.close(graceMs), { once: true });
   const assertRunning = () => {
     if (state.cancelling) throw RequestError.invalidParams({}, "run cancelled");

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { storedCommitBot, storedCommitPolicy } from "../core";
 import { RunnerAgentIdSchema, RunnerPluginAgentTargetSchema } from "./agents";
 import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
-import { RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
+import { RUN_SECRET_MIME, RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
 import { HostToolDefinitionsSchema } from "./host-tools";
 import { RunnerLivePreviewSchema } from "./preview";
 import { RunnerBrowserSchema } from "./browser";
@@ -189,6 +189,13 @@ const work = {
   runtimes: RunnerRuntimesSchema.optional(),
 };
 
+export const RunnerSecretsSchema = z.strictObject({
+  fileId: z.number().int().min(0).max(21),
+  targets: z.record(
+    z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/),
+    z.array(z.enum(["agent", "checks", "preview"])).min(1),
+  ),
+});
 const agentWork = {
   ...work,
   profile: RunnerProfileSchema,
@@ -374,6 +381,7 @@ export const RunnerCommandSchema = z
       addRepositories: z.boolean().optional(),
       questionEndsTurn: z.literal(true).optional(),
       resumeSessionId: id.optional(),
+      secrets: RunnerSecretsSchema.optional(),
       livePreview: RunnerLivePreviewSchema.optional(),
       restoreSession: z
         .strictObject({
@@ -389,6 +397,8 @@ export const RunnerCommandSchema = z
     z.strictObject({
       ...common,
       type: z.literal("checks"),
+      secrets: RunnerSecretsSchema.optional(),
+      inputFiles: RunnerInputFilesSchema.optional(),
       ...work,
       // Why: With a tool, the command runs only that tool on the commit and no Closeout.
       tool: RunnerToolSchema.optional(),
@@ -570,8 +580,26 @@ export const RunnerCommandSchema = z
     (command) =>
       !("inputFiles" in command) ||
       (command.inputFiles?.length ?? 0) <= 20 ||
-      (command.type === "run" && command.skillsInputId !== undefined),
+      (command.type === "run" &&
+        (command.inputFiles?.length ?? 0) <=
+          20 + Number(command.skillsInputId !== undefined) + Number(!!command.secrets)),
   )
+  .refine((command) => {
+    if (!("inputFiles" in command)) return !("secrets" in command && command.secrets);
+    const secret = "secrets" in command ? command.secrets : undefined;
+    const files = command.inputFiles ?? [];
+    const matches = files.filter((f) => f.mimeType === RUN_SECRET_MIME);
+    if (!secret) return !matches.length && (command.type !== "checks" || !files.length);
+    return (
+      Object.keys(secret.targets).length > 0 &&
+      matches.length === 1 &&
+      matches[0]!.id === secret.fileId &&
+      (command.type !== "checks" || files.length === 1) &&
+      Object.values(secret.targets).every((ts) =>
+        ts.every((t) => (command.type === "checks" ? t === "checks" : t !== "checks")),
+      )
+    );
+  })
   .refine(
     (command) =>
       command.type !== "run" ||

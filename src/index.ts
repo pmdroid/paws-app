@@ -1,3 +1,4 @@
+import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -2119,6 +2120,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearWebhooks: true,
     linearClient,
   });
+  const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
   const forWorkspace = (id: string) =>
     pluginSettings(store, async () => id, { installations: vmPlugins.installations });
   const githubIssues =
@@ -2520,7 +2522,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           vms: vmPlugins.vms,
           forWorkspace,
           githubIssues,
-          checks: options?.pluginChecks,
+          ...(installedPlugins.extensions?.length
+            ? {
+                inspectRepository: async (workspaceId: string, repository: string) =>
+                  extensions.inspectRepository(
+                    workspaceId,
+                    repository,
+                    await readRepositoryConfig(repository),
+                  ),
+              }
+            : {}),
+          checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
@@ -2687,6 +2699,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ),
         missingStage: async (id) =>
           missingStage(installedPlugins, await store.run(pluginPackagesSteps), id),
+        extensions,
         pluginHost: {
           installations: vmPlugins.installations.filter(
             ({ definition }) =>

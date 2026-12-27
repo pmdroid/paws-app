@@ -1,3 +1,4 @@
+import { checkoutInputs, targetEnvironments } from "./secrets";
 import { AgentExitUnconfirmed } from "../process";
 import { accountSafeEvent } from "./account-events";
 import { sessionFor, type AgentSessionSupport } from "../plugins";
@@ -1466,6 +1467,9 @@ export async function executeRunnerCommand(
   let checkout: string | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
+  const envByTarget = targetEnvironments(command, options.inputs?.inputFiles ?? []);
+  const runValues = Object.values(envByTarget).flatMap((env) => Object.values(env));
+  redaction.remember(runValues);
   redaction.resetOnTool = !!talk;
   // Security: A short account value must not obscure a longer GitHub token prefix.
   if (command.type === "run" && command.githubRead)
@@ -1508,7 +1512,11 @@ export async function executeRunnerCommand(
     emit({ type: "closeout_output", sha256: createHash("sha256").update(snapshot).digest("hex") });
   }
   function finishResult(contents: string): void {
-    replaceOutputFile(options, "result.json", contents);
+    replaceOutputFile(
+      options,
+      "result.json",
+      runValues.length ? redactedJson(JSON.parse(contents), runValues) : contents,
+    );
     const directory = openSync(
       options.outputDirectory,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
@@ -1816,8 +1824,8 @@ export async function executeRunnerCommand(
           inputFiles[command.skillsInputId]!.bytes,
           options.workRoot,
         );
-        inputFiles = inputFiles.filter((_, index) => index !== command.skillsInputId);
       }
+      if (command.type === "run") inputFiles = checkoutInputs(command, inputFiles);
       await excludeRunnerInputs(
         worktree,
         inputFiles.map((file) => file.path),
@@ -2026,6 +2034,7 @@ export async function executeRunnerCommand(
         policy: () =>
           checkoutPolicyFiles(worktree, command.repository.mainSha ?? command.repository.baseSha),
         signal,
+        checkEnv: envByTarget.checks,
         builtinRulecheck: true,
         testRetries: command.testRetries,
         rulesFirst: command.closeoutRulesFirst,
@@ -2041,7 +2050,10 @@ export async function executeRunnerCommand(
         runtimeBinPaths: installed.binPaths,
         onProgress: recordCloseout,
       });
-      const closeoutReport = await closeout.runRemaining(command.rulecheckMode);
+      const rawReport = await closeout.runRemaining(command.rulecheckMode);
+      const closeoutReport = runValues.length
+        ? JSON.parse(redactedJson(rawReport, runValues))
+        : rawReport;
       signal.throwIfAborted();
       const result: RunnerWorkerResult = {
         executionId: job.executionId,
@@ -2298,6 +2310,7 @@ export async function executeRunnerCommand(
         : {}),
       ...(command.type === "run" && command.hooks?.length ? { workspaceHooks: command.hooks } : {}),
       env: agentEnv,
+      agentSecretEnv: envByTarget.agent,
       accountRedaction: redaction,
       ...(codexTurn ? { codexTurnHome: codexTurn.directory } : {}),
       ...(command.type === "run" && command.githubRead
@@ -2508,6 +2521,7 @@ export async function executeRunnerCommand(
                 ...(context.evidence ? { evidence: context.evidence } : {}),
               });
               if (
+                runValues.some((value) => Buffer.from(bytes).includes(value)) ||
                 bytes.length !== artifact.sizeBytes ||
                 createHash("sha256").update(bytes).digest("hex") !== artifact.sha256
               )
@@ -3031,6 +3045,7 @@ export async function executeRunnerCommand(
     if (runCommand?.livePreview && toolchainQuestion === undefined && !options.preserveStalled)
       preview = startLivePreview({
         preview: runCommand.livePreview,
+        secretEnv: envByTarget.preview,
         runner: runCommand.runnerId,
         worktree,
         signal: previewStart.signal,

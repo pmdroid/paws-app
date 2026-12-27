@@ -6,6 +6,17 @@ import {
   livePreviewFor,
   secretsForRun,
 } from "../src/repository-config";
+import { createPluginRegistry, type JsonValue, type ExtensionContext } from "../src/plugins";
+import { createProvider } from "../packages/plugin-1password/src/plugin";
+
+function context(settings: JsonValue, key = "example"): ExtensionContext {
+  return {
+    settings: async () => settings,
+    secret: async () => key,
+    signal: AbortSignal.timeout(2000),
+    now: () => 1000,
+  };
+}
 const yaml = `version: 1
 preview:
   command: bun run dev
@@ -43,4 +54,36 @@ test("trusted main supplies previews, browser checks and per-target names", asyn
   const legacy = parseRepositoryConfig("version: 1\nbrowser_check: { command: dev, port: 4321 }");
   expect(legacy.browser_check?.port).toBe(4321);
   expect(livePreviewFor(legacy)).toBeUndefined();
+});
+test("1Password reads only authorized vaults and distinguishes missing and unavailable", async () => {
+  const calls: string[] = [];
+  const provider = createProvider(async (token, args) => {
+    calls.push(args.at(-1)!);
+    if (token === "expired") throw new Error("expired");
+    return args.at(-1) === "op://ci/db/key" ? null : "fixture";
+  });
+  const config = { vaults: [{ name: "ci", repositories: ["acme/web"] }] };
+  const request = {
+    repository: "acme/web",
+    itemId: "item",
+    runId: "run",
+    refs: [
+      { name: "URL", ref: "op://ci/db/url" },
+      { name: "KEY", ref: "op://ci/db/key" },
+      { name: "DENIED", ref: "op://team/db/key" },
+    ],
+  };
+  expect(await provider.resolve(context(config), request)).toEqual({
+    values: { URL: "fixture" },
+    missing: [
+      { name: "KEY", reason: "not_found" },
+      { name: "DENIED", reason: "not_allowed" },
+    ],
+  });
+  expect(calls).toEqual(["op://ci/db/url", "op://ci/db/key"]);
+  expect((await provider.resolve(context(config, "expired"), request)).missing[0]?.reason).toBe(
+    "unavailable",
+  );
+  const registry = createPluginRegistry([provider]);
+  expect(registry.list()).toHaveLength(1);
 });

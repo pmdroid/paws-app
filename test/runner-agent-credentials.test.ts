@@ -1413,6 +1413,13 @@ test.skipIf(!shmTmpfs)(
       rmSync(join(claude, live));
       expect(runnerSleepLeftovers(agentHome, store, true)).toEqual([]);
       expect(readdirSync(claude)).toEqual([]);
+      const staged = join(agentHome, EXECUTION + ".secrets");
+      mkdirSync(staged);
+      expect(runnerSleepLeftovers(agentHome, store, true, agentHome)).toEqual([
+        "run secret cleanup is pending",
+      ]);
+      rmSync(staged, { recursive: true });
+      expect(runnerSleepLeftovers(agentHome, store, true, agentHome)).toEqual([]);
     } finally {
       rmSync(agentHome, { recursive: true, force: true });
     }

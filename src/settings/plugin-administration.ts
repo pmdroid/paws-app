@@ -37,6 +37,7 @@ export const PLUGIN_PACKAGES_PATH = "/api/settings/plugin-packages";
 type Health = { state: VmProviderCheckState; facts: readonly { name: string; text: string }[] };
 type Values = Record<string, unknown>;
 export type PluginAdministration = {
+  inspectRepository?: (workspaceId: string, repository: string) => Promise<unknown>;
   availableSources?: () => readonly { id: string; label: string }[];
   githubIssues?: {
     enabled(workspaceId: string): Promise<string[]>;
@@ -102,7 +103,7 @@ const UNREADABLE = "Paws can’t read the saved settings of this plugin. Reload 
 const isVmProvider = (definition: PluginDefinition): definition is VmFormPlugin["definition"] =>
   definition.kind === "vm-provider";
 
-function bindingName(workspace: string, id: string, slot: string, kind: string) {
+export function bindingName(workspace: string, id: string, slot: string, kind: string) {
   const hash = createHash("sha256")
     .update(JSON.stringify([workspace, id, slot, kind]))
     .digest("hex");
@@ -174,6 +175,16 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       };
     });
     if (request.method === "GET") {
+      const repository = new URL(request.url).searchParams.get("repository");
+      if (repository && plugins.inspectRepository) {
+        if (
+          !(await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))).includes(
+            repository,
+          )
+        )
+          return denied();
+        return json({ access: await plugins.inspectRepository(workspaceId, repository) });
+      }
       const saved = await settings.current();
       // Why: One plugin whose saved settings no longer fit must not take the other plugins' pages down, nor its own, where an admin repairs it.
       const problems = new Map<string, string>();
@@ -246,7 +257,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       );
       const githubIssues = admin ? await plugins.githubIssues?.enabled(workspaceId) : undefined;
       const repositories =
-        githubIssues && (await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId)));
+        githubIssues || plugins.inspectRepository
+          ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
+          : undefined;
       return json({ admin, entries, githubIssues, repositories, switches });
     }
     const body = await readJson(request).catch(() => null);

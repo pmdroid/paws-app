@@ -1,4 +1,5 @@
 import { livePreviewFor } from "../repository-config";
+import type { RunExtensions } from "../extensions";
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
 import {
   itemAgentSteps,
@@ -971,6 +972,7 @@ export type OrchestratorOptions = {
   executes?: boolean;
   pawsRoot: string;
   home?: string;
+  extensions?: RunExtensions;
   pluginHost?: PluginHost;
   verifyStages?: readonly VerifyRegistration[];
   /* Why: Says why a stage that a check names isn't registered. */
@@ -12738,6 +12740,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       | "ciRerun"
       | "hostTools"
       | "livePreview"
+      | "runSecrets"
       | "addRepositories"
       | "suggestedFindings"
       | "reviewFindings"
@@ -12749,6 +12752,33 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const repo = mirror ? (await this.itemHead(item)).repo : input.worktreePath;
     const runtimes = {
       runtimes: () => this.runtimeList(item, repo, mirror ? "mirror" : "checkout"),
+    };
+    const extensionInputs = async (
+      file: RepositoryConfig | undefined,
+      existing?: RunAgentOptions["hostTools"],
+    ): Promise<Pick<RunAgentOptions, "hostTools" | "runSecrets">> => {
+      if (!this.options.extensions) return { hostTools: existing };
+      const workspaceId = await this.store.run(function* (q) {
+        return (
+          (yield* itemOwnerScopeRowSteps(q, item.id))?.workspaceId ??
+          (yield* delegationWorkspaceIdSteps(q, item.delegationId))
+        );
+      });
+      if (!workspaceId) return { hostTools: existing };
+      if (!file || file.error || !file.mainCommit) return { hostTools: existing };
+      return {
+        ...(await this.options.extensions.forRun({
+          workspaceId,
+          itemId: item.id,
+          runId: input.runId,
+          repository: repositoryIdOf(repository),
+          file,
+          existing,
+          signal: input.signal,
+          role: input.role === "reviewer" ? "reviewer" : "implementer",
+          checks: !!input.checksCommand,
+        })),
+      };
     };
     if (input.role !== "implementer") return runtimes;
     const working =
@@ -12762,7 +12792,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const repositories = working
       ? await repositoryTools(this.store, item, this.options.readDescriptionConfig)
       : undefined;
-    const hostTools = joinHostTools(
+    const baseTools = joinHostTools(
       repositories,
       working ? await notebookToolsFor(this.notebookInput(item, repository)) : undefined,
       working
@@ -12779,6 +12809,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           })
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
+    );
+    const { hostTools, runSecrets } = await extensionInputs(
+      working || input.checksCommand ? file : undefined,
+      baseTools,
     );
     const livePreview = working && file?.mainCommit ? livePreviewFor(file) : undefined;
     if (livePreview && file?.mainCommit)
@@ -12797,6 +12831,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : {}),
       ...(hostTools ? { hostTools } : {}),
       ...(livePreview ? { livePreview } : {}),
+      ...(runSecrets ? { runSecrets } : {}),
       ...(repositories ? { addRepositories: true as const } : {}),
       ...(suggested.length ? { suggestedFindings: suggested } : {}),
       ...(failed.length ? { reviewFindings: failed } : {}),

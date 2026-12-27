@@ -97,7 +97,6 @@ export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => voi
 export type AgentIdentity = { session: string; model: string; provider: string };
 
 export interface RunAgentOptions {
-  livePreview?: import("../runner-protocol").RunnerLivePreview;
   route?: OpenRouterRoute;
   openCodeHome?: string;
   turnRecoveries?: number | undefined;
@@ -177,6 +176,12 @@ export interface RunAgentOptions {
   remember?: (operations: unknown) => Promise<string>;
   recall?: (request: unknown) => Promise<string>;
   hostTools?: HostTools;
+  livePreview?: import("../runner-protocol").RunnerLivePreview;
+  agentSecretEnv?: Record<string, string>;
+  runSecrets?: {
+    values: Record<string, string>;
+    targets: Record<string, ("checks" | "preview" | "agent")[]>;
+  };
   addRepository?: (repository: unknown) => Promise<HostToolResult>;
   addRepositories?: true;
   runtimes?: () => Promise<{
