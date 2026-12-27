@@ -32,8 +32,7 @@ export default () => ({
   program: ${JSON.stringify(PROGRAM)},
   definition: {
     ...agent.definition,
-    configSchema: { type: "object", properties: {} },
-    configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    settings: { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: {} } },
   },
 });`;
 

@@ -3,7 +3,6 @@ import { AGENT_PACKAGES } from "../agent-catalog";
 import type { ApprovedAgentPackage } from "../db";
 import {
   createPluginRegistry,
-  pluginSettingsOf,
   type createAgentProviderRegistry,
   pluginInputOutdated,
   validatePluginInput,
@@ -53,7 +52,7 @@ function programId(target: RunnerPluginAgentTarget) {
 
 export function providerProgramPin(provider: AgentProvider) {
   // Invariant: Provider launches require one frozen configuration and cannot accept secret slots.
-  const settings = pluginSettingsOf(provider.definition);
+  const { settings } = provider.definition;
   if (!legacyAgent(provider.definition.name) && (!settings || settings.secrets?.length))
     return { program: null };
   if (!provider.program) return {};
@@ -162,7 +161,7 @@ export function resolveProviderLaunch(
     saved?.profiles?.implementer?.agent !== providerId ||
     inputs?.length !== 1 ||
     !settings ||
-    pluginSettingsOf(provider.definition)?.secrets?.length
+    provider.definition.settings?.secrets?.length
   )
     throw new Error("Provider or saved settings unavailable.");
   const installed = createPluginRegistry([provider]);

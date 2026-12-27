@@ -62,19 +62,8 @@ export type PluginDefinition = Readonly<{
     Readonly<{
       label: string;
       member?: boolean;
-      // Why: Old way, read until the next plugin API version. Declare a "token" slot in `settings.secrets`.
-      secret?: { name: string; label: string; help?: string };
-      // Why: Old way, read until the next plugin API version. Use `settings`.
-      settings?: PluginSettingsSpec;
     }>;
-  // Why: Old way, read until the next plugin API version. Use `settings`.
-  configuration?: Readonly<{
-    schemaVersion: number;
-    defaults?: Readonly<Record<string, JsonValue>>;
-    repoOverrideKeys: readonly string[];
-    secretSlots?: readonly { id: string; credentialKind: string }[];
-  }>;
-  // Why: Old way, read until the next plugin API version. Use `settings.schema`. An issue source still describes its connection here.
+  // Why: Not settings. An issue source describes its connection here, and a check what the Closeout policy passes to it. Other kinds can't use it.
   configSchema?: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 
@@ -289,20 +278,6 @@ export type VmFirstBootContext = Readonly<{
   runnerVersion: string;
   generation: number;
   enrollment: Readonly<{ token: string; expiresAt: number }>;
-}>;
-
-export type PluginSettingsSpec = Readonly<{
-  scope: "workspace" | "installation";
-  restartRequired: boolean;
-  fields: readonly Readonly<{
-    id: string;
-    label: string;
-    type: "boolean" | "text" | "password";
-    help?: string;
-    required?: boolean;
-    pattern?: string;
-    choices?: readonly Readonly<{ value: string; label: string }>[];
-  }>[];
 }>;
 
 export type IssueLifecycleEvent = "start_requested" | "issue_changed" | "issue_closed";

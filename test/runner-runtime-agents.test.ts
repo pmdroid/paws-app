@@ -23,6 +23,7 @@ import {
 } from "../src/runner-protocol";
 import type { RunnerPluginAgentTarget } from "../src/runner-protocol/agents";
 import { RunnerHeartbeatSchema } from "../src/runner-daemon/work";
+import { workspaceSettings } from "./plugin-values";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -410,7 +411,7 @@ test("an agent whose program is wrong leaves the other agents their updates", ()
       const provider = createFakeAgentProvider(name, "plugin");
       provider.definition = {
         ...provider.definition,
-        configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+        settings: workspaceSettings(),
       };
       provider.program = { ...plugin, agent: name };
       return [name, provider];

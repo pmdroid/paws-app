@@ -37,7 +37,6 @@ export function createFakeExporter(name = "fake-exporter"): FakeExporter {
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "0.1.0",
       needs: [],
-      configSchema: false,
     },
     received: { costs: [], metrics: [], logs: [], alerts: [], traces: [], checks: [] },
     answer: { ok: true },

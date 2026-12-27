@@ -27,6 +27,7 @@ import { Orchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion, answerSteps } from "../src/questions";
 import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { workspaceSettings } from "./plugin-values";
 import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs } from "../src/plugins";
 import type { PluginHost } from "../src/loop/plugin-inputs";
 
@@ -582,8 +583,7 @@ test("a waiting run goes on with the new version of its updated agent", async ()
     definition: {
       ...definition,
       implementationVersion,
-      configSchema: { type: "object", properties: {} },
-      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+      settings: workspaceSettings(),
     },
   });
   const internal = f.orchestrator as unknown as {

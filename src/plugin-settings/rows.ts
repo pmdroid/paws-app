@@ -8,7 +8,6 @@ import {
 } from "../db";
 import {
   PluginConfigError,
-  pluginSettingsOf,
   settingNames,
   settingScope,
   vmSettingsOf,
@@ -80,7 +79,7 @@ function* rowsSteps(q: Q, { definition, workspaceId }: Target, startup?: Startup
 }
 
 function declaredScope(definition: PluginDefinition, key: string) {
-  const settings = pluginSettingsOf(definition);
+  const { settings } = definition;
   return settings && settingNames(settings).includes(key) ? settingScope(settings, key) : null;
 }
 
@@ -134,7 +133,7 @@ export function* savePluginSettingsSteps(
     throw new PluginConfigError("Plugin settings revision conflict");
   const current = visible(definition, rows);
   const next = input.next(current);
-  const schemaVersion = pluginSettingsOf(definition)?.schemaVersion ?? 1;
+  const schemaVersion = definition.settings?.schemaVersion ?? 1;
   const scopeOf = (key: string) =>
     declaredScope(definition, key) ??
     (Object.hasOwn(rows.installation.values, key) ? "installation" : "workspace");

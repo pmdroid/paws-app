@@ -12,11 +12,9 @@ import {
 import {
   createPluginRegistry,
   PluginConfigError,
-  pluginSettingsOf,
   resolvePluginInputs,
   runSettingsOf,
   settingNames,
-  setupSettingsOf,
   vmSettingValues,
   type JsonValue,
   type PluginDefinition,
@@ -46,15 +44,11 @@ function pick(values: PluginValues, names: readonly string[]) {
   return Object.fromEntries(Object.entries(values).filter(([key]) => names.includes(key)));
 }
 
-function vmFit(definition: PluginDefinition, saved: PluginValues, oldPatterns?: boolean) {
-  const { values, complete } = vmSettingValues(definition, saved, oldPatterns);
-  // Why: An older plugin's settings for runs have their own schema, which is checked with them.
-  const forRuns = settingNames(definition.settings ? null : runSettingsOf(definition));
-  const wrong = Object.keys(saved).find(
-    (key) => !forRuns.includes(key) && !isDeepStrictEqual(values[key], saved[key]),
-  );
+function vmFit(definition: PluginDefinition, saved: PluginValues) {
+  const { values, complete } = vmSettingValues(definition, saved);
+  const wrong = Object.keys(saved).find((key) => !isDeepStrictEqual(values[key], saved[key]));
   const missing = (required: readonly string[]) =>
-    required.find((key) => !Object.hasOwn(values, key) && !forRuns.includes(key));
+    required.find((key) => !Object.hasOwn(values, key));
   return { wrong, complete, missing };
 }
 
@@ -63,7 +57,6 @@ function checked(
   definition: PluginDefinition,
   settings: PluginSettingsDeclaration,
   input: Record<string, unknown>,
-  oldPatterns = definition.settings === undefined,
 ): PluginValues {
   const names = settingNames(settings);
   const label = (key: string) => settings.fields?.find(({ id }) => id === key)?.label ?? key;
@@ -77,7 +70,7 @@ function checked(
   if (!Object.keys(given).every((key) => names.includes(key)))
     throw new PluginConfigError("This plugin has no such setting. Reload and try again.");
   const next = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== ""));
-  const { wrong, complete, missing: missingOf } = vmFit(definition, next, oldPatterns);
+  const { wrong, complete, missing: missingOf } = vmFit(definition, next);
   if (wrong !== undefined) throw new PluginConfigError(`Check "${label(wrong)}" and try again.`);
   if (!complete) {
     const missing = missingOf((settings.schema.required ?? []) as readonly string[]);
@@ -99,10 +92,8 @@ function checked(
 }
 
 function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
-  const { setup } = plugin;
-  const settings = setupSettingsOf(plugin);
-  const definition: PluginDefinition = { ...plugin.definition, settings };
-  const { name } = definition;
+  const { definition, setup } = plugin;
+  const { name, settings } = definition;
   // Why: The plugin stores its settings in its own format, so what the form showed stands for its revision.
   const revisionOf = (values: unknown) =>
     Number.parseInt(
@@ -130,7 +121,7 @@ function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
       const shown = await setup.values();
       if (revisionOf(shown) !== expectedRevision)
         throw new PluginConfigError("Plugin settings revision conflict");
-      const next = checked(definition, settings, values, plugin.definition.settings === undefined);
+      const next = checked(definition, settings, values);
       const properties = settings.schema.properties as Readonly<Record<string, { type?: string }>>;
       const all = settingNames(settings).map((key) => [
         key,
@@ -147,7 +138,7 @@ function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
 export function vmPluginForm(store: Db, home: string, plugin: VmFormPlugin): VmPluginForm {
   const { definition, setup } = plugin;
   if (setup) return setupForm(home, { definition, setup });
-  const settings = pluginSettingsOf(definition);
+  const { settings } = definition;
   const names = settingNames(settings);
   return {
     definition,
@@ -162,7 +153,6 @@ export function vmPluginForm(store: Db, home: string, plugin: VmFormPlugin): VmP
       return { revision, values: shown, fits: wrong === undefined && complete };
     },
     async save({ workspaceId, expectedRevision, values }) {
-      if (!settings) throw new PluginConfigError("This plugin has no settings.");
       const next = checked(definition, settings, values);
       const { revision } = await store.transaction((q) =>
         savePluginSettingsSteps(q, {

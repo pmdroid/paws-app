@@ -1,4 +1,4 @@
-import type { PluginDefinition, JsonValue, PluginSettingsSpec } from "./api";
+import type { PluginDefinition, JsonValue } from "./api";
 
 export type AgentCredentialFile = Readonly<{ path: string; data: string }>;
 /* Invariant: Everything Paws stores for one sign-in. Core encrypts it and never reads inside it. */
@@ -17,7 +17,6 @@ type ReviewProgram = {
 export interface AgentProvider {
   definition: Omit<PluginDefinition, "kind"> & Readonly<{ kind: "agent-provider" }>;
   label: string;
-  settings: PluginSettingsSpec;
   program?: {
     id: string;
     agent: string;

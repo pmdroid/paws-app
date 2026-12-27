@@ -76,7 +76,7 @@ describe("plugin packages", () => {
 
   test("a package carries the licenses of the libraries it bundles", async () => {
     const folder = sample();
-    const entry = `export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [], configSchema: true } });`;
+    const entry = `export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [] } });`;
     const library = join(folder, "node_modules/@acme/colors");
     mkdirSync(library, { recursive: true });
     writeFileSync(join(library, "index.js"), "export const red = () => 'red';");
@@ -200,7 +200,7 @@ describe("plugin packages", () => {
     const write = (folder: string, name: string, rest: string, kind = "issue-provider") =>
       writeFileSync(
         join(folder, "src/index.ts"),
-        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [], configSchema: true }${rest} });`,
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: []${kind === "issue-provider" ? ", configSchema: true" : ""} }${rest} });`,
       );
     const reserved = sample();
     write(

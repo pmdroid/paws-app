@@ -40,7 +40,6 @@ export function createClaudeProvider(
     },
     label: "Claude",
     runnerIntegrationId: "claude",
-    settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: true,
     usage: (credential) => claudeUsage(credential, now, usageOrigin),
     models: () =>

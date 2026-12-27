@@ -57,21 +57,6 @@ export default function plugin(): VmProviderPlugin {
 }
 `;
 
-const OLD_SETTINGS = `
-import { definePlugin, type VmProviderPlugin } from "@pmdroid/paws-plugin";
-
-export const secret: VmProviderPlugin["secret"] = { name: "acme-old", label: "Acme key" };
-export default definePlugin({
-  kind: "vm-provider", name: "acme-old", apiVersion: 1, implementationVersion: "0.1.0", needs: [],
-  configSchema: { type: "object", additionalProperties: false },
-  configuration: { schemaVersion: 1, repoOverrideKeys: [] },
-  vm: {
-    label: "Acme", secret: { name: "acme-old", label: "Acme key" },
-    settings: { scope: "workspace", restartRequired: false, fields: [{ id: "region", type: "text", label: "Region" }] },
-  },
-});
-`;
-
 const CONTRACT = `
 import type { VmProviderContract, VmProviderPlugin } from "@pmdroid/paws-plugin";
 
@@ -116,7 +101,6 @@ test("an author outside this repository writes, builds and checks a VM plugin wi
   writeFileSync(join(folder, "index.ts"), PLUGIN);
   writeFileSync(join(folder, "contract.ts"), CONTRACT);
   writeFileSync(join(folder, "code-host.ts"), CODE_HOST);
-  writeFileSync(join(folder, "old-settings.ts"), OLD_SETTINGS);
   writeFileSync(
     join(folder, "package.json"),
     JSON.stringify({

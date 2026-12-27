@@ -169,7 +169,10 @@ test("a connected app keeps answering while its new build waits for the restart"
     const code = readFileSync(join(folder, "index.js"), "utf8");
     writeFileSync(
       join(folder, "index.js"),
-      code.replace("issue-provider", "connected-app").replace("provider()", "handle()"),
+      code
+        .replace("issue-provider", "connected-app")
+        .replace("provider()", "handle()")
+        .replace(/configSchema: .*,/, ""),
     );
     return folder;
   };

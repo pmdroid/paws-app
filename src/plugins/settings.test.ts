@@ -3,11 +3,9 @@ import {
   createPluginRegistry,
   definePlugin,
   PLUGIN_API_VERSION,
-  pluginSettingsOf,
   resolvePluginInputs,
   runSettingsOf,
-  usesOldSettings,
-  vmPluginKey,
+  vmKeyOf,
   type PluginDefinition,
   type PluginSettingsDeclaration,
 } from ".";
@@ -34,41 +32,6 @@ const settings = {
   fields: [{ id: "model", label: "Model" }],
 } as const satisfies PluginSettingsDeclaration;
 const plugin = definePlugin({ ...base, settings });
-const oldPlugin = definePlugin({
-  ...base,
-  configSchema: schema,
-  configuration: {
-    schemaVersion: 1,
-    defaults: { model: "small" },
-    repoOverrideKeys: ["effort"],
-    secretSlots: [{ id: "access", credentialKind: "api-key" }],
-  },
-});
-const oldVm = definePlugin({
-  ...base,
-  kind: "vm-provider",
-  vm: {
-    label: "Sample",
-    secret: { name: "sample", label: "Sample key", help: "From its site." },
-    settings: {
-      scope: "installation",
-      restartRequired: true,
-      fields: [
-        { id: "small", type: "boolean", label: "Small VMs" },
-        {
-          id: "region",
-          type: "text",
-          label: "Region",
-          help: "Near you.",
-          required: true,
-          pattern: "^[a-z]+$",
-          choices: [{ value: "eu", label: "Europe" }],
-        },
-      ],
-    },
-  },
-});
-
 function inputs(definition: PluginDefinition) {
   return resolvePluginInputs(
     createPluginRegistry([{ definition }]),
@@ -81,67 +44,33 @@ function inputs(definition: PluginDefinition) {
   );
 }
 
-test("the new declaration gives a run the same settings as the old fields", () => {
-  const [now] = inputs(plugin);
-  expect(now?.values).toEqual({ model: "large", effort: "high" });
-  // Invariant: A run that started before the plugin moved must still match it.
-  expect(inputs(oldPlugin)).toEqual([now!]);
-  expect(usesOldSettings(plugin)).toBe(false);
-  expect(usesOldSettings(oldPlugin)).toBe(true);
-  // Why: The startup journal asks this about plugins whose old fields nobody checked.
-  const sloppy = { ...base, configuration: { schemaVersion: 1, secretSlots: [null] } };
-  expect(usesOldSettings(sloppy as unknown as PluginDefinition)).toBe(true);
+test("a run gets the defaults, the saved values and what the repository may change", () => {
+  expect(inputs(plugin)[0]?.values).toEqual({ model: "large", effort: "high" });
 });
 
-test("a VM plugin's old form and key read as one declaration", () => {
-  expect(pluginSettingsOf(oldVm)).toEqual({
-    schemaVersion: 1,
-    scope: "installation",
-    restartRequired: true,
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        small: { type: "boolean" },
-        region: {
-          type: "string",
-          pattern: "^[a-z]+$",
-          oneOf: [{ const: "eu", title: "Europe" }],
-        },
-      },
-      required: ["region"],
-    },
-    secrets: [
-      { id: "token", credentialKind: "api-token", label: "Sample key", help: "From its site." },
-    ],
-    fields: [
-      { id: "small", label: "Small VMs", scope: "installation" },
-      { id: "region", label: "Region", help: "Near you.", scope: "installation" },
-    ],
-  });
-  expect(vmPluginKey({ definition: oldVm })?.label).toBe("Sample key");
-  expect(runSettingsOf(oldVm)).toBeNull();
-  expect(() => createPluginRegistry([{ definition: oldVm }])).not.toThrow();
-});
-
-test("a VM plugin with both old forms keeps every setting, and runs still get only the general ones", () => {
-  const both: PluginDefinition = {
-    ...oldVm,
-    configSchema: { type: "object", properties: { count: { type: "integer" } } },
-    configuration: {
-      schemaVersion: 3,
-      repoOverrideKeys: ["count"],
-      secretSlots: [{ id: "access", credentialKind: "api-key" }],
-    },
-  };
-  const all = pluginSettingsOf(both);
-  expect(all?.schemaVersion).toBe(3);
-  expect(Object.keys(all?.schema.properties as object)).toEqual(["count", "small", "region"]);
-  expect(all?.secrets?.map(({ id }) => id)).toEqual(["token", "access"]);
-  const run = resolvePluginInputs(createPluginRegistry([{ definition: both }]), {
-    "vm-provider:sample": { count: 2 },
-  });
-  expect(run[0]?.values).toEqual({ count: 2 });
+test("a plugin that declares settings in an old field is refused", () => {
+  const vm = { label: "Sample" };
+  const old: [string, Record<string, unknown>][] = [
+    ["configuration", { configuration: { schemaVersion: 1 } }],
+    ["configSchema", { configSchema: schema }],
+    ["vm.settings", { kind: "vm-provider", vm: { ...vm, settings: { fields: [] } } }],
+    ["vm.secret", { kind: "vm-provider", vm: { ...vm, secret: { name: "sample", label: "Key" } } }],
+  ];
+  for (const [field, change] of old)
+    for (const definition of [
+      { ...base, ...change },
+      { ...plugin, ...change },
+    ])
+      expect(() =>
+        createPluginRegistry([{ definition: definition as unknown as PluginDefinition }]),
+      ).toThrow(
+        `Plugin "sample" declares its settings in "${field}", which this Paws doesn't read. Declare them in "settings" and build the plugin again.`,
+      );
+  // Why: These two kinds use `configSchema` for something else than their settings.
+  for (const kind of ["issue-provider", "stage"] as const)
+    expect(() =>
+      createPluginRegistry([{ definition: { ...base, kind, configSchema: schema } }]),
+    ).not.toThrow();
 });
 
 test("a VM provider's own key and settings stay out of runs", () => {
@@ -162,7 +91,7 @@ test("a VM provider's own key and settings stay out of runs", () => {
   const unfilled = { ...own, settings: { ...own.settings!, schema: required, defaults: {} } };
   expect(() => createPluginRegistry([{ definition: unfilled }])).not.toThrow();
   expect(runSettingsOf(shared)?.secrets?.map(({ id }) => id)).toEqual(["access"]);
-  expect(vmPluginKey({ definition: own })?.label).toBe("Sample key");
+  expect(vmKeyOf(own)?.label).toBe("Sample key");
   expect(() =>
     createPluginRegistry([{ definition: { ...own, settings: { ...own.settings!, secrets: [] } } }]),
   ).toThrow('VM provider "sample" needs a secret with the ID "token".');
@@ -200,4 +129,19 @@ test("a declaration that doesn't fit its own schema is refused", () => {
   expect(() => createPluginRegistry([{ definition: plugin, config: { model: 1 } }])).toThrow(
     "invalid startup config",
   );
+});
+
+test("a check with settings still has its own rules for what the Closeout policy passes to it", () => {
+  const input = {
+    type: "object",
+    additionalProperties: false,
+    properties: { count: { type: "number" } },
+  } as const;
+  const definition = definePlugin({ ...base, kind: "stage", settings, configSchema: input });
+  const check = (config: { count?: number; model?: string }) =>
+    createPluginRegistry([{ definition, config }]);
+  expect(check({ count: 1 }).validateConfig("stage:sample", { model: "large" })).toBe(true);
+  expect(() => check({ model: "large" })).toThrow("invalid startup config");
+  const broken = { ...definition, configSchema: { type: "nonsense" } };
+  expect(() => createPluginRegistry([{ definition: broken }])).toThrow("invalid config schema");
 });

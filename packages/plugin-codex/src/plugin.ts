@@ -175,7 +175,6 @@ export function createCodexProvider(
     },
     label: "Codex",
     runnerIntegrationId: "codex",
-    settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: true,
     usage: (saved) => codexUsage(saved, now, usageOrigin),
     models: () =>

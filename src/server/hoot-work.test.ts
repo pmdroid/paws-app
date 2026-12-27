@@ -448,7 +448,6 @@ test("a connected app can start and read only its own marked work with a current
           name: id,
           implementationVersion: "1.0.0",
           apiVersion: 1,
-          configSchema: false,
           needs: [],
         },
         async handle({ path, body }, host) {

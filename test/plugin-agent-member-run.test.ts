@@ -71,6 +71,7 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 import { repositoryBinding } from "./repository-binding";
+import { workspaceSettings } from "./plugin-values";
 
 const linux = process.platform === "linux" && process.getuid!() !== 0;
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -211,8 +212,7 @@ for (const [kind, program] of [
           : {}),
         definition: {
           ...base.definition,
-          configSchema: { type: "object", properties: { label: { type: "string" } } },
-          configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+          settings: workspaceSettings({ label: { type: "string" } }),
         },
         signIns: [
           kind === "pasted token" ? pasted : device,
@@ -571,14 +571,17 @@ for (const [kind, program] of [
             await work.commands("box", { providerLaunch: true, pluginPrograms: true }),
           ).toEqual([]);
           // Why: A plugin from a file can change its program and settings without a new version.
-          const { configSchema } = provider.definition;
+          const settings = provider.definition.settings!;
           for (const change of [
             {},
             {
-              configSchema: {
-                ...configSchema,
-                properties: { ...configSchema.properties, area: { type: "string" } },
-                required: ["area"],
+              settings: {
+                ...settings,
+                schema: {
+                  ...settings.schema,
+                  properties: { label: { type: "string" }, area: { type: "string" } },
+                  required: ["area"],
+                },
               },
             },
           ]) {

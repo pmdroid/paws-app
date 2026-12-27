@@ -5,24 +5,25 @@ import { readSecretFile, writeSecretFile } from "../src/credentials";
 import { loadSettings, writeExperimentalSettings } from "../src/config";
 import { updateSettingSteps, workspaceAgentChoiceSteps, localOwnerSteps } from "../src/db";
 import { startPaws } from "../src/index";
-import {
-  createPluginRegistry,
-  createFakeAgentProvider,
-  definePlugin,
-  PLUGIN_API_VERSION,
-} from "../src/plugins";
+import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws, type LocalServer } from "./local-paws";
 import { seedSettings } from "./saved-settings";
+import { workspaceSettings } from "./plugin-values";
 
 const plugin = definePlugin({
   kind: "vm-provider",
   name: "fixture-provider",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
-  configSchema: { type: "object", additionalProperties: false },
   needs: [],
+  settings: {
+    schemaVersion: 1,
+    scope: "workspace",
+    schema: { type: "object", additionalProperties: false },
+    secrets: [{ id: "token", credentialKind: "api-token", label: "Fixture key" }],
+  },
 });
 const invalid = { definition: plugin, config: { unexpected: true } } as const;
 
@@ -130,7 +131,7 @@ test("Doctor lists enabled plugins and hides them when the flag is turned off", 
         detail: "vm-provider:fixture-provider@0.1.0",
       });
       expect(await vmCatalogue(paws.server)).toMatchObject({
-        plugins: vmProviders,
+        plugins: [...vmProviders, { id: plugin.name, canPlace: false, status: { set: false } }],
       });
       await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
       expect(await doctor(paws.server)).toBeUndefined();
@@ -309,22 +310,13 @@ test("a VM plugin with a declared key appears without enabling placement", async
   await withPluginHome(true, async (env) => {
     const definition = {
       ...plugin,
-      vm: {
-        label: "Fixture Cloud",
-        secret: { name: plugin.name, label: "Fixture key" },
-        settings: {
-          scope: "workspace",
-          restartRequired: false,
-          fields: [
-            {
-              id: "zone",
-              label: "Zone",
-              type: "text",
-              pattern: "^zone-[0-9]+$",
-              choices: [{ value: "zone-1", label: "One" }],
-            },
-          ],
-        } as const,
+      vm: { label: "Fixture Cloud" },
+      settings: {
+        ...plugin.settings,
+        schema: {
+          type: "object",
+          properties: { zone: { type: "string", oneOf: [{ const: "zone-1", title: "One" }] } },
+        },
       },
     };
     const paws = await startPaws(env, { pluginInstallations: [{ definition, config: {} }] });
@@ -389,17 +381,14 @@ test("trusted agent registrations work without the plugin switch, also in nested
     const provider = createFakeAgentProvider();
     provider.definition = {
       ...provider.definition,
-      configSchema: { type: "object", properties: {} },
-      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+      settings: workspaceSettings(),
     };
     const unsupported = createFakeAgentProvider("requires-slots");
     unsupported.definition = {
       ...unsupported.definition,
-      configSchema: { type: "object", properties: {} },
-      configuration: {
-        schemaVersion: 1,
-        repoOverrideKeys: [],
-        secretSlots: [{ id: "example", credentialKind: "example" }],
+      settings: {
+        ...workspaceSettings(),
+        secrets: [{ id: "example", credentialKind: "example", label: "Example" }],
       },
     };
     const paws = await startPaws(env, {
@@ -446,19 +435,4 @@ test("trusted agent registrations work without the plugin switch, also in nested
       await paws.stop();
     }
   });
-});
-
-test("VM forms reject password fields, duplicate IDs and malformed patterns at registration", () => {
-  const field = { id: "group", label: "Group", type: "text" } as const;
-  const vm = { label: "Fixture", secret: { name: plugin.name, label: "Token" } };
-  for (const fields of [
-    [{ ...field, type: "password" as const }],
-    [field, field],
-    [{ ...field, pattern: "[" }],
-  ]) {
-    const settings = { scope: "workspace", restartRequired: false, fields } as const;
-    expect(() =>
-      createPluginRegistry([{ definition: { ...plugin, vm: { ...vm, settings } } }]),
-    ).toThrow("Invalid VM settings");
-  }
 });
