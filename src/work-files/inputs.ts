@@ -4,7 +4,7 @@ import { chmod, link, lstat, mkdir, open, realpath, unlink } from "node:fs/promi
 import { join } from "node:path";
 import {
   excludeInputs,
-  LINEAR_INPUT_DIRECTORY,
+  INPUT_DIRECTORY,
   WORK_FILE_INPUT_DIRECTORY,
   type AgentInputFile,
 } from "../acp";
@@ -47,8 +47,8 @@ export function createWorkFileInputLoader(options: {
     const local = await localWorkspace(request.workspace);
     const root = local ?? request.workspace;
     if (local !== null) {
-      await excludeInputs(local, LINEAR_INPUT_DIRECTORY);
-      await guardDirectory(join(local, LINEAR_INPUT_DIRECTORY));
+      await excludeInputs(local, INPUT_DIRECTORY);
+      await guardDirectory(join(local, INPUT_DIRECTORY));
       await guardDirectory(join(local, WORK_FILE_INPUT_DIRECTORY));
     }
     const names = new Set<string>();

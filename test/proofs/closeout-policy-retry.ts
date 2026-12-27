@@ -19,7 +19,6 @@ export default {
   ],
   summary: "A GitHub policy read failure retries without a push to main.",
   clock,
-  secondIssue: true,
   noCi: true,
   restoreCandidateCommits: true,
   agent: widgetAgent,
@@ -37,13 +36,13 @@ export default {
     const shortRead = Promise.withResolvers<void>();
     proof.remote.gitAccess = async (...input) => {
       if (!status) return gitAccess(...input);
-      if (++reads === 3 && status === 429) {
+      if (++reads === 1 && status === 429) {
         shortRead.resolve();
         return shortLimit.promise;
       }
       return failed(status === 429 ? 60_000 : undefined);
     };
-    await proof.delegate();
+    await proof.start();
     const outage = () => getPolicyOutage(proof.store, ACME.repository);
     const pending = async () =>
       (await listJobs(proof.store)).find(
@@ -54,13 +53,13 @@ export default {
       proof.waitFor("startup schedules a retry", async () => !!(await pending()));
     const retryMessage = `Couldn't read ${ACME.repository}'s Closeout policy from GitHub (HTTP 500); retrying.`;
     await parked();
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
       "a single 500 leaves the issue queued with a retry message and no outage",
       (await proof.itemState()) === "queued" &&
         (await outage()) === null &&
         (await pending())?.runAt === clock.now() + 15_000 &&
-        proof.linear.progress.some(({ body }) => body === retryMessage),
+        (await proof.posts()).some(({ body }) => body === retryMessage),
     );
     status = 0;
     clock.advance(15_000);
@@ -69,10 +68,10 @@ export default {
       (await proof.waitFor("first issue starts", () => proof.launches.length === 1)) &&
         (await outage()) === null,
     );
-    await proof.cancelInLinear();
+    await proof.cancelIssue();
     await proof.waitFor("first issue stops", async () => (await proof.itemState()) === "cancelled");
     status = 500;
-    await proof.delegate(ACME_B);
+    await proof.start(ACME_B);
     await parked();
     const start = (await pending())!;
     const repository = ACME.repository;
@@ -89,6 +88,7 @@ export default {
     );
     clock.advance(1_000);
     status = 429;
+    reads = 0;
     const earlier = proof.checkPolicyBlocks();
     await shortRead.promise;
     await proof.checkPolicyBlocks();
@@ -100,7 +100,7 @@ export default {
     proof.expect(
       "a fresh 429 extends the earlier 500 deadline without spending a job attempt",
       (await parked()) &&
-        reads === 4 &&
+        reads === 2 &&
         (await pending())?.runAt === clock.now() + 46_000 &&
         (await pending())?.attempts === start.attempts,
     );
@@ -124,7 +124,7 @@ export default {
     proof.expect(
       "the periodic policy check alerts after 31 minutes without opening a question",
       (await outage())?.error === "GitHub has not answered for 30 min (HTTP 500)" &&
-        proof.linear.elicitationInputs.length === 0,
+        (await proof.questions()).length === 0,
       await outage(),
     );
     status = 0;

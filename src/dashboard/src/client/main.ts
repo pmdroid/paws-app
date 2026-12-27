@@ -101,7 +101,6 @@ import { openSplitFeedback, selectSplitDraft } from "./issue-split";
 import { syncSplitFeedback } from "./issue-split-feedback";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
-import { createBlockerCheck } from "./blocker-check";
 import { createReviewDraw } from "./review-draw";
 import type { RunEvidenceSource } from "./evidence";
 import {
@@ -172,7 +171,6 @@ livePoll(() => {
 const executionControls = createExecutionControls(reload);
 const mcpStartRequest = createMcpStartRequest(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
-const blockerCheck = createBlockerCheck(reload);
 const reviewDraw = createReviewDraw(reload);
 const issueBrowser = lazyPage(() => import("./issue-browser"));
 const pageRenderer = lazyPage(() => import("./render"));
@@ -1015,8 +1013,6 @@ function paint(): void {
   if (startRequestRoot) void mcpStartRequest.mount(startRequestRoot, currentEngine(), source());
   const deadRoot = document.querySelector<HTMLElement>("#dead-deliveries");
   if (deadRoot) deadDeliveryRetry.mount(deadRoot, currentEngine(), source());
-  const blockerRoot = document.querySelector<HTMLElement>("#blocker-check");
-  if (blockerRoot) blockerCheck.mount(blockerRoot, currentEngine(), source());
   const drawRoot = document.querySelector<HTMLElement>("#review-draw");
   if (drawRoot) reviewDraw.mount(drawRoot, data, currentEngine(), source());
   const runnerRoot = document.querySelector<HTMLElement>("#runner-settings");

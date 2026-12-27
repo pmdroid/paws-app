@@ -58,14 +58,14 @@ const NOTE_LABELS: Record<LinkAskKind, string> = {
   spend: "Note for the agent (optional)",
 };
 
-const LINEAR_REPLY: Record<LinkAskKind, string> = {
-  bypass: "A reply in Linear only sends the agent guidance.",
-  screenshots: "A reply in Linear only sends the agent guidance.",
-  risk: "A reply in Linear only requests changes and never approves.",
-  question: "A reply in Linear only sends the agent guidance.",
-  rounds: "A reply in Linear counts as Rethink the approach, with the reply as the note.",
-  rule: "A reply in Linear sends the finding back to the agent and never approves the break.",
-  spend: "Choose Keep going or Stop in Linear; any other reply only sends the agent guidance.",
+const ISSUE_REPLY: Record<LinkAskKind, string> = {
+  bypass: "A reply on the issue only sends the agent guidance.",
+  screenshots: "A reply on the issue only sends the agent guidance.",
+  risk: "A reply on the issue only requests changes and never approves.",
+  question: "A reply on the issue only sends the agent guidance.",
+  rounds: "A reply on the issue counts as Rethink the approach, with the reply as the note.",
+  rule: "A reply on the issue sends the finding back to the agent and never approves the break.",
+  spend: "Choose Keep going or Stop on the issue; any other reply only sends the agent guidance.",
 };
 
 const APPROVE: Record<Exclude<LinkAskKind, "question" | "rounds" | "spend">, string> = {
@@ -76,13 +76,10 @@ const APPROVE: Record<Exclude<LinkAskKind, "question" | "rounds" | "spend">, str
 };
 
 export const LINK_ASK_ANSWERERS =
-  "Only the person who delegated this issue or the Linear project's lead can decide.";
-
-export const LINK_ASK_SOURCELESS_ANSWERERS =
   "Only the person who started this work or a workspace admin can decide.";
 
 function answerersLine(kind: LinkAskKind, sourceless: boolean): string {
-  return sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS} ${LINEAR_REPLY[kind]}`;
+  return sourceless ? LINK_ASK_ANSWERERS : `${LINK_ASK_ANSWERERS} ${ISSUE_REPLY[kind]}`;
 }
 
 const selections = new Map<string, Set<string>>();
@@ -198,8 +195,8 @@ export function linkAskAnchor(hash: string): boolean {
 
 export function decisionScope(ask: StatusLinkAsk, options: LinkAskCardOptions): string {
   const sourceless = options.sourceless ?? false;
-  const linear = options.linear !== false ? ` ${LINEAR_REPLY[ask.kind]}` : "";
-  return `${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${sourceless ? LINK_ASK_SOURCELESS_ANSWERERS : `${LINK_ASK_ANSWERERS}${linear}`}`;
+  const linear = options.linear !== false ? ` ${ISSUE_REPLY[ask.kind]}` : "";
+  return `${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${sourceless ? LINK_ASK_ANSWERERS : `${LINK_ASK_ANSWERERS}${linear}`}`;
 }
 
 export function linkAskCard(question: StatusQuestion, options: LinkAskCardOptions = {}): string {

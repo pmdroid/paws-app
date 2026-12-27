@@ -22,7 +22,7 @@ export default {
       input.method === "POST" && input.path.endsWith("/reactions")
         ? Promise.resolve({ status: 201, body: { id: 1 } })
         : request(input);
-    await proof.delegate();
+    await proof.start();
     const queued = await proof.waitFor(
       "the pull request is open and waiting on CI",
       async () =>

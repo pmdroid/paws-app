@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { readSettingSectionsSteps } from "./settings";
@@ -34,42 +34,6 @@ export function* setMemberLinearSessionDetailSteps(
       .returning({ userId: workspaceMember.userId }),
   );
   return rows.length > 0;
-}
-
-export function* sessionDelegatorDetailSteps(q: Q, sessionId: string): Steps<string | null> {
-  const { linearSession, workItem, workspace, workspaceMember, workspaceUser } = q.t;
-  const item = yield* q.one(
-    q.orm
-      .select({
-        workspaceId: workspace.id,
-        delegatedBy: workItem.delegatedBy,
-        ownerUserId: workItem.ownerUserId,
-      })
-      .from(workItem)
-      .innerJoin(linearSession, eq(linearSession.sessionId, workItem.sessionKey))
-      .innerJoin(workspace, eq(workspace.linearOrganizationId, linearSession.organizationId))
-      .where(eq(workItem.sessionKey, sessionId))
-      .orderBy(desc(workItem.createdAt), desc(workItem.id))
-      .limit(1),
-  );
-  if (!item) return null;
-  if (item.delegatedBy) {
-    const delegator = yield* q.one(
-      q.orm
-        .select({ detail: workspaceMember.linearSessionDetail })
-        .from(workspaceMember)
-        .innerJoin(workspaceUser, eq(workspaceUser.id, workspaceMember.userId))
-        .where(
-          and(
-            eq(workspaceMember.workspaceId, item.workspaceId),
-            eq(workspaceUser.linearUserId, item.delegatedBy),
-          ),
-        ),
-    );
-    if (delegator) return delegator.detail;
-  }
-  if (!item.ownerUserId) return null;
-  return yield* memberLinearSessionDetailSteps(q, item.workspaceId, item.ownerUserId);
 }
 
 const DETAILS = ["quiet", "standard", "detailed"] as const;

@@ -1,24 +1,13 @@
 import { journalCaught } from "../journal";
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GitExec } from "../git";
 import { createFetchGitHubClient } from "../../packages/plugin-github/src/github";
-import { getWorkItem, recordLinearInstallation, syncSteps } from "../db";
-import { intakeDelegatedIssue } from "../intake";
-import {
-  createFakeLinearAccessReads,
-  createFakeLinearIssueLifecycle,
-  createFakeTracker,
-} from "../linear";
-import { LinearTaskAccess } from "./linear-task-access";
 import { guardedGitHub } from "../../packages/plugin-github/src/host";
 import { publicationGuard } from "./publication";
-import { seed } from "../../test/pglite-fixtures";
-import { tempStore } from "../../test/pglite";
 
 function fixture(
   gitExec?: GitExec,
@@ -71,95 +60,6 @@ function fixture(
 }
 
 test.each(["push", "pr", "merge"] as const)(
-  "human issue cancellation during the access read fences pending %s publication",
-  async (purpose) => {
-    const { db, close } = await tempStore();
-    let pushes = 0;
-    const f = fixture(async () => {
-      pushes++;
-      return { stdout: "", stderr: "" };
-    });
-    const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
-    const tracker = createFakeTracker([
-      {
-        linearIssueId: "issue",
-        identifier: "ENG-1",
-        title: "Request",
-        description: null,
-        subIssues: [],
-      },
-    ]);
-    try {
-      const task = await intakeDelegatedIssue(db, tracker, { linearIssueId: "issue" });
-      if (!task.ok) throw new Error("Unexpected dependency cycle");
-      await recordLinearInstallation(db, {
-        ...scope,
-        sessionId: "session",
-        teamId: "team",
-        observedAtMs: 1,
-      });
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ sessionKey: "session" })
-          .where(eq(q.t.workItem.delegationId, task.delegation.id)),
-      );
-      const access = createFakeLinearAccessReads({
-        installation: scope,
-        sessions: [{ ...scope, sessionId: "session", issueId: "issue", teamId: "team" }],
-        teams: ["team"],
-      });
-      const lifecycle = createFakeLinearIssueLifecycle({
-        id: "issue",
-        teamId: "team",
-        assigneeId: "human",
-        delegateId: "app",
-        stateType: "started",
-      });
-      const stopped: string[] = [];
-      const gate = new LinearTaskAccess(db, {
-        access: access.adapter,
-        lifecycle,
-        oauthClientId: "client",
-        appUserId: "app",
-        stopSession: (_q, id) =>
-          syncSteps(() => {
-            stopped.push(id);
-          }),
-      });
-      const item = (await getWorkItem(db, task.items[0]!.id))!;
-      f.state.verify = () => gate.assert(item, f.controller.signal);
-      const started = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const read = access.adapter.session;
-      access.adapter.session = async (...args) => {
-        started.resolve();
-        await release.promise;
-        return read(...args);
-      };
-      const work =
-        purpose === "push"
-          ? f.guarded.gitExec(["push", "origin", "HEAD"], { cwd: "/unused", env: {} })
-          : f.guarded.client.request({
-              method: purpose === "pr" ? "POST" : "PUT",
-              path: purpose === "pr" ? "/pulls" : "/pulls/1/merge",
-              token: "synthetic-token",
-            });
-      await started.promise;
-      lifecycle.issue.stateType = "canceled";
-      release.resolve();
-      await expect(work).rejects.toThrow("workflow");
-      expect(stopped).toEqual(["session"]);
-      expect(pushes).toBe(0);
-      expect(f.requests).toEqual([]);
-    } finally {
-      f.controller.abort();
-      await close();
-    }
-  },
-);
-
-test.each(["push", "pr", "merge"] as const)(
   "a new generation fences %s token acquisition",
   async (purpose) => {
     const f = fixture();
@@ -184,11 +84,11 @@ test.each(["POST", "PATCH", "PUT"] as const)(
     const f = fixture();
     await f.guarded.client.request({ method, path: "/first", token: "synthetic-token" });
     f.state.verify = async () => {
-      throw new Error("Linear delegation was removed");
+      throw new Error("The access was removed");
     };
     await expect(
       f.guarded.client.request({ method, path: "/second", token: "synthetic-token" }),
-    ).rejects.toThrow("delegation");
+    ).rejects.toThrow("access was removed");
     expect(f.requests).toHaveLength(1);
     expect(f.state.checks).toBe(2);
   },
@@ -351,11 +251,11 @@ test("removal after fetch prevents the actual Git push with an already acquired 
   await f.guarded.tokenProvider!.tokenFor("push");
   await f.guarded.gitExec(["fetch", "/local/remote"], { cwd: "/local/repo", env: {} });
   f.state.verify = async () => {
-    throw new Error("Delegation removed during fetch");
+    throw new Error("Access removed during fetch");
   };
   await expect(
     f.guarded.gitExec(["push", "/local/remote", "HEAD"], { cwd: "/local/repo", env: {} }),
-  ).rejects.toThrow("Delegation");
+  ).rejects.toThrow("Access removed");
   expect(commands).toEqual([["fetch", "/local/remote"]]);
 });
 

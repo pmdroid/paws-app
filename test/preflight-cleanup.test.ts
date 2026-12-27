@@ -17,7 +17,6 @@ import {
   openPawsStore,
   type WorkItemRecord,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
 import { attachOrchestrator, type Orchestrator } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { migratedHome } from "./helpers";
@@ -92,7 +91,6 @@ for await (const line of createInterface({ input: process.stdin })) {
           outbox: new OutboxDispatcher(db, systemClock),
           pawsRoot,
           home: root,
-          tracker: createFakeTracker(),
           repositories: [{ owner: "acme", repo: "app", remoteUrl: bare }],
           launch(input) {
             launches++;

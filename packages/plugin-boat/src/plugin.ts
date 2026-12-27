@@ -288,21 +288,3 @@ export function createBoatPackage(
     (error) => isVmProviderError(error) && error.code === "missing",
   );
 }
-
-/* Why: Core runs Boat through steps that need more than the general VM interface. An installed copy without them is left out. */
-export function isBoatVmPlugin(plugin: VmProviderPlugin): plugin is BoatVmPlugin {
-  const { adapter, checkKey, snapshots, definition } = plugin as Partial<BoatVmPlugin>;
-  const parts: unknown[] = [
-    checkKey,
-    snapshots?.saveSnapshot,
-    ...(
-      ["create", "status", "delete", "sleep", "wake", "exec", "inspect", "createRunnerVm"] as const
-    ).map((name) => adapter?.[name]),
-    adapter?.closeInbound,
-    adapter?.verifyInbound,
-    ...(["prepare", "install", "launch", "withBootstrapFirewall"] as const).map(
-      (name) => adapter?.bootstrap?.[name],
-    ),
-  ];
-  return definition?.name === "boat" && parts.every((part) => typeof part === "function");
-}

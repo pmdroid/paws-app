@@ -1,4 +1,3 @@
-import { readSettingSteps } from "./settings";
 import {
   isSessionActivityKind,
   linearQuestionMirrorSteps,
@@ -17,7 +16,6 @@ import {
   isNull,
   like,
   lt,
-  lte,
   ne,
   notExists,
   notInArray,
@@ -31,13 +29,12 @@ import {
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
   errorSummary,
-  JOB_KIND,
   retryBackoffMs,
   TERMINAL_WORK_ITEM_STATES,
 } from "../core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { jsonField } from "./json-text";
-import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
+import { emitJobReady } from "./jobs";
 import { journal } from "./journal";
 import { openQuestionFilter, sentOpenElicitation } from "./question-handoffs";
 import type * as pgSchema from "./schema-pg";
@@ -189,24 +186,6 @@ export function* enqueueOutboxOnceSteps(q: Q, row: NewOutbox) {
   return existing.id;
 }
 
-export function* lastOutboxSequenceSteps(q: Q, prefix: string) {
-  const { outbox } = q.t;
-  /* Why: Byte order on both: Postgres compares text by the database collation unless told
-   * otherwise.
-   */
-  const key = sql`${outbox.idempotencyKey}${sql.raw(' COLLATE "C"')}`;
-  const rows = yield* q.all(
-    q.orm
-      .select({ key: outbox.idempotencyKey })
-      .from(outbox)
-      .where(sql`${key} > ${prefix} AND ${key} < ${`${prefix}\u{10ffff}`}`),
-  );
-  return rows.reduce((last, row) => {
-    const suffix = row.key.slice(prefix.length);
-    return /^\d+$/.test(suffix) ? Math.max(last, Number(suffix)) : last;
-  }, 0);
-}
-
 export function* replaceUnsentOutboxPayloadSteps(q: Q, idempotencyKey: string, payload: unknown) {
   const { outbox } = q.t;
   yield* q.exec(
@@ -222,10 +201,6 @@ export function* replaceUnsentOutboxPayloadSteps(q: Q, idempotencyKey: string, p
         ),
       ),
   );
-}
-
-export function* linearOutboxRetryAfterSteps(q: Q, now: number) {
-  return Math.max(0, Number(yield* readSettingSteps(q, LINEAR_OUTBOX_NOT_BEFORE)) - now);
 }
 
 export function* getOutboxSteps(q: Q, id: number) {
@@ -1026,7 +1001,7 @@ export function oneLine(text: string, max = 200): string {
 }
 
 function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number): Steps<boolean> {
-  const { job, outbox, question, workItem } = q.t;
+  const { outbox, question, workItem } = q.t;
   const itemId = yield* outboxItemIdSteps(q, row.id);
   journal(
     `outbox ${row.id} ${row.target}.${row.op} dead item=${itemId ?? "-"} attempts=${row.attempts}/${row.maxAttempts} error=${oneLine(error)}`,
@@ -1053,39 +1028,8 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
     row.idempotencyKey.endsWith(ELICITATION_REDELIVERY_SUFFIX) ||
     row.idempotencyKey.endsWith(ELICITATION_REASK_SUFFIX);
   if (lastChance) {
-    const stays = () => {
-      journal(
-        `outbox ${row.id} elicitation dead again item=${itemId}; retry it from the issue page`,
-      );
-      return false;
-    };
-    if (!open) return stays();
-    const reasked = yield* q.one(
-      q.orm
-        .select({ origin: jsonField(job.payload, "questionId") })
-        .from(job)
-        .where(
-          and(
-            eq(job.queue, JOB_KIND.reaskQuestion),
-            eq(jsonField(job.payload, "reaskedAs"), questionId as string),
-          ),
-        )
-        .limit(1),
-    );
-    const origin = reasked?.origin ?? questionId;
-    const key = `${JOB_KIND.reaskQuestion}:${origin}`;
-    if (yield* q.one(q.orm.select({ id: job.id }).from(job).where(eq(job.jobKey, key))))
-      return stays();
-    const { inserted } = yield* enqueueJobOnceSteps(q, {
-      queue: JOB_KIND.reaskQuestion,
-      jobKey: key,
-      payload: { itemId, questionId },
-      now,
-    });
-    journal(
-      `outbox ${row.id} elicitation dead again item=${itemId}; re-asking question ${questionId}`,
-    );
-    return inserted;
+    journal(`outbox ${row.id} elicitation dead again item=${itemId}; retry it from the issue page`);
+    return false;
   }
   const id = yield* insertOutboxSteps(
     q,
@@ -1115,12 +1059,11 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
 
 export const QUESTIONS_NOT_MIRRORED = "Questions are not mirrored to the Linear agent session.";
 
-/* Why: A question, its reminder, its link on the session and the note that it was answered in Paws all belong to the question mirror. With the mirror switched off they are stored as dropped, so the question is asked and answered on the Paws session page only. */
+/* Why: A question, its reminder and the note that it was answered in Paws all belong to the question mirror. With the mirror switched off they are stored as dropped, so the question is asked and answered on the Paws session page only. */
 function* unmirroredQuestionSteps(q: Q, row: NewOutbox): Steps<boolean> {
   if (row.target !== "linear") return false;
   const question =
     row.op === "elicitation" ||
-    (row.op === "linear.session.links" && row.idempotencyKey.startsWith("link-ask-url")) ||
     (row.op === "activity" && row.idempotencyKey.startsWith("paws-answer:"));
   return question && !(yield* linearQuestionMirrorSteps(q));
 }
@@ -1438,49 +1381,6 @@ function mapOutbox(row: typeof pgSchema.outbox.$inferSelect): OutboxRow {
   };
 }
 
-export function* linearSessionClosedSteps(q: Q, sessionId: string, generation: number) {
-  const { outbox } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, sessionId),
-          eq(outbox.deliveryGeneration, generation),
-          inArray(outbox.deliveryKind, ["terminal", "stop"]),
-          ne(outbox.status, "dropped"),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
-export function* pullRequestReadyQueuedSteps(q: Q, sessionId: string, generation: number) {
-  const { outbox } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, sessionId),
-          eq(outbox.deliveryGeneration, generation),
-          or(
-            ilike(outbox.idempotencyKey, "pull-request-ready:%"),
-            ilike(outbox.idempotencyKey, "pull-request-opened:%"),
-          ),
-          ne(outbox.status, "dropped"),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
 type SessionActivityDrop = { orderingKey: string; body: string; error: string; now: number };
 
 export function* dropUnsentSessionActivitySteps(q: Q, input: SessionActivityDrop) {
@@ -1525,70 +1425,6 @@ export function* linearSessionGenerationSteps(q: Q, sessionId: string) {
   return (yield* getFenceSteps(q, "linear", sessionId)).generation;
 }
 
-export function* sessionHasFinalResponseSteps(
-  q: Q,
-  sessionId: string,
-  generation: number,
-  rowId?: number,
-) {
-  const { outbox } = q.t;
-  const prefixed = ilike;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, sessionId),
-          eq(outbox.deliveryGeneration, generation),
-          or(
-            prefixed(outbox.idempotencyKey, "pull-request-ready:%"),
-            prefixed(outbox.idempotencyKey, "merged:%"),
-            prefixed(outbox.idempotencyKey, "closed:%"),
-          ),
-          ne(outbox.status, "dropped"),
-          rowId === undefined ? undefined : or(lt(outbox.id, rowId), eq(outbox.status, "sent")),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
-export function* sessionPullRequestOpenSteps(
-  q: Q,
-  sessionId: string,
-  generation: number,
-  rowId?: number,
-) {
-  const { outbox } = q.t;
-  const prefixed = ilike;
-  const row = yield* q.one(
-    q.orm
-      .select({ key: outbox.idempotencyKey })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, sessionId),
-          lte(outbox.deliveryGeneration, generation),
-          or(
-            prefixed(outbox.idempotencyKey, "pull-request-ready:%"),
-            prefixed(outbox.idempotencyKey, "pull-request-opened:%"),
-            prefixed(outbox.idempotencyKey, "merged:%"),
-            prefixed(outbox.idempotencyKey, "closed:%"),
-          ),
-          ne(outbox.status, "dropped"),
-          rowId === undefined ? undefined : or(lt(outbox.id, rowId), eq(outbox.status, "sent")),
-        ),
-      )
-      .orderBy(desc(outbox.id))
-      .limit(1),
-  );
-  return /^pull-request-(ready|opened):/.test(row?.key ?? "");
-}
-
 export function* outboxKeyExistsSteps(q: Q, idempotencyKey: string) {
   const { outbox } = q.t;
   const row = yield* q.one(
@@ -1598,29 +1434,6 @@ export function* outboxKeyExistsSteps(q: Q, idempotencyKey: string) {
       .where(eq(outbox.idempotencyKey, idempotencyKey)),
   );
   return row !== undefined;
-}
-
-export function* outboxKeyStatusSteps(q: Q, idempotencyKey: string) {
-  const { outbox } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ status: outbox.status })
-      .from(outbox)
-      .where(eq(outbox.idempotencyKey, idempotencyKey)),
-  );
-  return (row?.status as OutboxStatus | undefined) ?? null;
-}
-
-export function* requeueDeadOutboxSteps(q: Q, idempotencyKey: string, now: number) {
-  const { outbox } = q.t;
-  const revived = yield* q.one(
-    q.orm
-      .update(outbox)
-      .set({ status: "pending", attempts: 0, notBefore: now, error: null })
-      .where(and(eq(outbox.idempotencyKey, idempotencyKey), eq(outbox.status, "dead")))
-      .returning({ id: outbox.id }),
-  );
-  if (revived) outboxReadyAt(q, now);
 }
 
 export function* dropQuestionElicitationsSteps(q: Q, questionId: string, error: string) {

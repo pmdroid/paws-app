@@ -42,7 +42,7 @@ function columns(q: Q) {
   };
 }
 
-export function* saveArtifactSteps(q: Q, artifact: NewArtifact, now: number) {
+function* saveArtifactSteps(q: Q, artifact: NewArtifact, now: number) {
   const { linearArtifact } = q.t;
   const identityHash = artifact.identityHash ?? null;
   yield* q.exec(
@@ -96,7 +96,7 @@ export async function saveArtifact(
   return store.run((q) => saveArtifactSteps(q, artifact, now));
 }
 
-export function* markArtifactSteps(q: Q, id: string, assetUrl: string | null) {
+function* markArtifactSteps(q: Q, id: string, assetUrl: string | null) {
   const { linearArtifact } = q.t;
   yield* q.exec(
     q.orm
@@ -126,17 +126,6 @@ export function* getArtifactUploadSteps(q: Q, artifactId: string) {
   return row ?? null;
 }
 
-export function* getArtifactUploadGrantSteps(q: Q, artifactId: string) {
-  const { linearArtifactUploadGrant } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ sealed: linearArtifactUploadGrant.sealed })
-      .from(linearArtifactUploadGrant)
-      .where(eq(linearArtifactUploadGrant.artifactId, artifactId)),
-  );
-  return row?.sealed ?? null;
-}
-
 export function* saveArtifactUploadSteps(
   q: Q,
   artifactId: string,
@@ -155,7 +144,7 @@ export function* saveArtifactUploadSteps(
     yield* q.exec(q.orm.insert(linearArtifactUploadGrant).values({ artifactId, sealed }));
 }
 
-export function* removeArtifactUploadGrantSteps(q: Q, artifactId: string) {
+function* removeArtifactUploadGrantSteps(q: Q, artifactId: string) {
   const { linearArtifactUploadGrant } = q.t;
   yield* q.exec(
     q.orm
@@ -190,39 +179,6 @@ export function* getArtifactSteps(q: Q, id: string) {
     q.orm.select(columns(q)).from(linearArtifact).where(eq(linearArtifact.id, id)),
   );
   return row ?? null;
-}
-
-export function* beginArtifactAttemptSteps(q: Q, itemId: string, identityHash: string) {
-  const { linearArtifactAttempt } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .insert(linearArtifactAttempt)
-      .values({ itemId, identityHash, version: 1, completedVersion: 0 })
-      .onConflictDoUpdate({
-        target: [linearArtifactAttempt.itemId, linearArtifactAttempt.identityHash],
-        set: { version: sql`${linearArtifactAttempt.version} + 1` },
-      })
-      .returning({ version: linearArtifactAttempt.version }),
-  );
-  return row!.version;
-}
-
-export function* completeArtifactAttemptSteps(
-  q: Q,
-  itemId: string,
-  identityHash: string,
-  version: number,
-) {
-  const { linearArtifactAttempt } = q.t;
-  const greatest = sql`GREATEST`;
-  yield* q.exec(
-    q.orm
-      .update(linearArtifactAttempt)
-      .set({
-        completedVersion: sql`${greatest}(${linearArtifactAttempt.completedVersion}, ${version})`,
-      })
-      .where(attempt(q, itemId, identityHash)),
-  );
 }
 
 export function* artifactPublicationReadySteps(q: Q, itemId: string) {
@@ -260,33 +216,4 @@ export function* artifactPublicationReadySteps(q: Q, itemId: string) {
 
 export async function artifactPublicationReady(store: Db, itemId: string): Promise<boolean> {
   return store.run((q) => artifactPublicationReadySteps(q, itemId));
-}
-
-export function* requestArtifactAttachmentSteps(q: Q, itemId: string, identityHash: string) {
-  const { linearArtifactAttempt } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(linearArtifactAttempt)
-      .set({ attachmentRequested: 1 })
-      .where(attempt(q, itemId, identityHash)),
-  );
-}
-
-export function* artifactAttachmentRequestedSteps(q: Q, itemId: string, identityHash: string) {
-  const { linearArtifactAttempt } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ requested: linearArtifactAttempt.attachmentRequested })
-      .from(linearArtifactAttempt)
-      .where(attempt(q, itemId, identityHash)),
-  );
-  return row?.requested === 1;
-}
-
-function attempt(q: Q, itemId: string, identityHash: string) {
-  const { linearArtifactAttempt } = q.t;
-  return and(
-    eq(linearArtifactAttempt.itemId, itemId),
-    eq(linearArtifactAttempt.identityHash, identityHash),
-  );
 }

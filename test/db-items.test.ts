@@ -7,8 +7,7 @@ import {
   configureWorkItemSteps,
   getWorkItemSteps,
   heldHandoffsSteps,
-  itemDelegationIdSteps,
-  itemLinearIdentifierSteps,
+  itemKeySteps,
   lastItemEventSteps,
   listLastWorkItemEventTimesSteps,
   listWorkItemEventRowsSteps,
@@ -127,10 +126,8 @@ describePglite((open) => {
       expect(await db.run((q) => listWorkItemsByStatesSteps(q, ["running"]))).toEqual([]);
       await db.run((q) => saveCheckpointSteps(q, "a", null));
       expect((await db.run((q) => getWorkItemSteps(q, "a")))!.checkpoint).toBeNull();
-      expect(await db.run((q) => itemDelegationIdSteps(q, "a"))).toBe("delegation-a");
-      expect(await db.run((q) => itemLinearIdentifierSteps(q, "a"))).toBe("a");
-      expect(await db.run((q) => itemDelegationIdSteps(q, "missing"))).toBeNull();
-      expect(await db.run((q) => itemLinearIdentifierSteps(q, "missing"))).toBeNull();
+      expect(await db.run((q) => itemKeySteps(q, "a"))).toBe("a");
+      expect(await db.run((q) => itemKeySteps(q, "missing"))).toBeNull();
     } finally {
       await close();
     }

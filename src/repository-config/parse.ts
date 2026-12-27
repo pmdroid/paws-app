@@ -60,6 +60,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError & {
   rulecheck?: RepositoryRulecheck;
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
+  browser_check?: { command: string; port: number };
   limits?: RepositoryLimits;
   merge?: RepositoryMerge;
   splits?: RepositorySplits;
@@ -77,6 +78,7 @@ type ConfigDocument = {
   rulecheck?: RepositoryRulecheck;
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
+  browser_check?: { command: string; port: number };
   limits?: RepositoryLimits;
   merge?: unknown;
   splits?: unknown;
@@ -209,6 +211,7 @@ export function parseRepositoryConfig(
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
+    ...(value.browser_check === undefined ? {} : { browser_check: value.browser_check }),
     ...(value.limits === undefined ? {} : { limits: value.limits }),
     vm: { ...value.vm, packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),

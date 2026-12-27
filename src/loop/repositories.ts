@@ -14,7 +14,7 @@ import { repositoryIdOf } from "../core";
 import { journal, journalCaught } from "../journal";
 import type { CodeHost } from "../plugins";
 import { repositoryDescriptionLine, type RepositoryConfigReader } from "../repository-config";
-import { delegatorSteps, unavailableHostTool, type HostTools } from "./linear-tools";
+import { unavailableHostTool, workStarterSteps, type HostTools } from "./host-tools";
 
 export const REPOSITORY_PAGE = 100;
 
@@ -26,7 +26,7 @@ function* otherRepositoriesSteps(
 ): Steps<{ workspaceId: string; names: string[] } | null> {
   const mode = yield* getTaskModeSteps(q, item.id);
   if (mode !== null && mode !== "code") return null;
-  const member = yield* delegatorSteps(q, item);
+  const member = yield* workStarterSteps(q, item);
   if (!member) return null;
   const own = yield* getWorkItemRepositorySteps(q, item.id);
   const ownName = own ? lower(repositoryIdOf(own)) : null;

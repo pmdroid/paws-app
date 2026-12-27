@@ -9,7 +9,6 @@ import {
   type Db,
   type WebhookDelivery,
 } from "../src/db";
-import { remindLinkAsk } from "../src/loop";
 import {
   NEEDS_INPUT_PATH,
   answerQuestionSteps,
@@ -29,11 +28,11 @@ async function workspace(db: Db) {
     (q) =>
       q.orm
         .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: NOW }),
+        .values({ id: "ws", linearOrganizationId: null, name: "Kyku", createdAt: NOW }),
     (q) =>
       q.orm
         .insert(q.t.workspaceUser)
-        .values({ id: "user-1", linearUserId: "linear-1", name: "Sam", email: "sam@example.com" }),
+        .values({ id: "user-1", githubId: 1, name: "Sam", email: "sam@example.com" }),
   );
   await syncWorkspaceMember(db, {
     workspaceId: "ws",
@@ -63,7 +62,7 @@ async function workspace(db: Db) {
 }
 
 async function item(db: Db, id: string) {
-  await insertQueuedItem(db, { id, title: `Work ${id}`, sessionKey: `ses-${id}` });
+  await insertQueuedItem(db, { id, title: `Work ${id}` });
   await seed(db, (q) =>
     q.orm
       .update(q.t.workItem)
@@ -140,9 +139,6 @@ test("a risk approval before the merge announces one waiting event and shows onc
         },
       ],
     });
-
-    expect(await remindLinkAsk(db, risk.question.id, NOW + 86_400_000)).toBe(false);
-    expect(await webhooks(db)).toHaveLength(1);
 
     for (let attempt = 0; attempt < 2; attempt++)
       await db.transaction((q) =>

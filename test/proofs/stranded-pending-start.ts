@@ -12,7 +12,7 @@ export default {
   clock,
   agent: widgetAgent,
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.dispatch();
     const db = proof.store;
     const [item] = await data.listWorkItems(db);

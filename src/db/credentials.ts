@@ -1,10 +1,6 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { type Q } from "./db";
 
-export type CredentialKey = { kind: "linear" | "slack"; workspace: string };
-
-export type CredentialWrite = { onlyIfMissing?: boolean };
-
 export type SecretRow = { name: string; ciphertext: string };
 
 export function* secretRowsSteps(q: Q) {
@@ -115,35 +111,4 @@ export function* replaceSecretSteps(
           .returning({ version: secret.version }),
   );
   return rows[0]?.version ?? null;
-}
-
-export function* legacyCredentialRowsSteps(q: Q, kind?: CredentialKey["kind"]) {
-  const { credential } = q.t;
-  const live = ne(credential.ciphertext, "");
-  return yield* q.all(
-    q.orm
-      .select()
-      .from(credential)
-      .where(kind === undefined ? live : and(live, eq(credential.kind, kind))),
-  );
-}
-
-export function* clearCredentialCiphertextSteps(q: Q, key: CredentialKey, ciphertext?: string) {
-  const { credential } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(credential)
-      .set({ ciphertext: "" })
-      .where(
-        and(
-          eq(credential.kind, key.kind),
-          eq(credential.workspace, key.workspace),
-          ciphertext === undefined
-            ? ne(credential.ciphertext, "")
-            : eq(credential.ciphertext, ciphertext),
-        ),
-      )
-      .returning({ kind: credential.kind }),
-  );
-  return rows.length > 0;
 }

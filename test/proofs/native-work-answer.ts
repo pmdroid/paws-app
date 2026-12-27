@@ -24,7 +24,6 @@ export default {
   ],
   summary:
     "Work started in Paws with no issue, saved as an answer, runs one answer turn. Its answer is the response on its Paws session, and no pull request opens. The finished item can then be archived and restored with its key and history intact.",
-  linearTaskModes: true,
   agent(input) {
     if (input.purpose !== "answer") return [];
     return [
@@ -216,11 +215,11 @@ export default {
       await server.stop(true);
     }
     proof.expect("no pull request opened", proof.github.opened.length === 0, proof.github.opened);
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
       "nothing was posted to Linear",
-      proof.linear.progress.length === 0 && proof.linear.questions.length === 0,
-      { progress: proof.linear.progress, questions: proof.linear.questions },
+      (await proof.rowsForLinear()).length === 0,
+      await proof.rowsForLinear(),
     );
   },
 } satisfies Proof;

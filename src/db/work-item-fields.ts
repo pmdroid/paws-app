@@ -1,9 +1,8 @@
-import { itemKeySql, pawsSessionIdOf } from "./item-key";
+import { itemKeySql } from "./item-key";
 import { repositoryIdSql } from "./repository-id";
-import { and, asc, desc, eq, isNull, lte, ne, notExists, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { delegationIssueIdSql, LINEAR_PROVIDER, parentTaskKeySql } from "../core";
 import { type Q } from "./db";
-import { hasTableSteps } from "./linear-session-url";
 
 export function* itemOwnerUserIdSteps(q: Q, itemId: string) {
   const { workItem } = q.t;
@@ -13,69 +12,9 @@ export function* itemOwnerUserIdSteps(q: Q, itemId: string) {
   return row?.owner ?? null;
 }
 
-export function* assignUnownedItemSteps(q: Q, itemId: string, ownerUserId: string) {
-  const { workItem } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(workItem)
-      .set({ ownerUserId })
-      .where(and(eq(workItem.id, itemId), isNull(workItem.ownerUserId))),
-  );
-}
-
 export function* setItemBranchNameSteps(q: Q, itemId: string, branchName: string) {
   const { workItem } = q.t;
   yield* q.exec(q.orm.update(workItem).set({ branchName }).where(eq(workItem.id, itemId)));
-}
-
-export function* clearItemRecoverySteps(q: Q, itemId: string) {
-  const { workItem } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(workItem)
-      .set({ cancelRequested: 0, recoveryAttempts: 0 })
-      .where(eq(workItem.id, itemId)),
-  );
-}
-
-export function* bumpItemVersionSteps(q: Q, itemId: string) {
-  const { workItem } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(workItem)
-      .set({ version: sql`${workItem.version} + 1` })
-      .where(eq(workItem.id, itemId)),
-  );
-}
-
-type SessionMove = { delegationId: string; from: string; to: string };
-
-export function* moveDelegationSessionSteps(q: Q, move: SessionMove) {
-  const { workItem } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(workItem)
-      .set({ sessionKey: move.to, sessionId: pawsSessionIdOf(move.to) })
-      .where(and(eq(workItem.delegationId, move.delegationId), eq(workItem.sessionKey, move.from))),
-  );
-}
-
-export function* issueOpenInOtherSessionSteps(q: Q, issueId: string, sessionId: string) {
-  const { workItem } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(workItem)
-      .where(
-        and(
-          eq(workItem.linearIssueId, issueId),
-          ne(workItem.sessionKey, sessionId),
-          notInArray(workItem.state, ["completed", "merged", "cancelled"]),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
 }
 
 export function* itemContinuedSteps(q: Q, previousItemId: string) {
@@ -90,26 +29,6 @@ export function* itemContinuedSteps(q: Q, previousItemId: string) {
       ),
   );
   return row !== undefined;
-}
-
-export function* listItemIdsSteps(q: Q, includeArchived: boolean) {
-  const { workItem, workItemSpecification } = q.t;
-  const archived =
-    !includeArchived && (yield* hasTableSteps(q, "work_item_specification"))
-      ? notExists(
-          q.orm
-            .select({ one: sql`1` })
-            .from(workItemSpecification)
-            .where(
-              and(
-                eq(workItemSpecification.itemId, workItem.id),
-                eq(workItemSpecification.present, 0),
-              ),
-            ),
-        )
-      : undefined;
-  const rows = yield* q.all(q.orm.select({ id: workItem.id }).from(workItem).where(archived));
-  return rows.map((row) => row.id);
 }
 
 export function* itemParentTaskKeySteps(q: Q, itemId: string) {
@@ -164,19 +83,6 @@ export function* latestRestartEventSteps(q: Q, itemId: string) {
   return row ? { reason: row.reason!, version: row.version } : null;
 }
 
-export function* delegationParentTaskKeySteps(q: Q, delegationId: string) {
-  const { workItem } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ taskKey: sql<string | null>`${sql.raw(parentTaskKeySql("work_item"))}` })
-      .from(workItem)
-      .where(eq(workItem.delegationId, delegationId))
-      .orderBy(asc(workItem.createdAt), asc(workItem.position), asc(workItem.id))
-      .limit(1),
-  );
-  return row?.taskKey ?? null;
-}
-
 export function* branchHeldByOtherItemSteps(q: Q, branchName: string, itemId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
@@ -193,17 +99,6 @@ export function* branchHeldByOtherItemSteps(q: Q, branchName: string, itemId: st
       .limit(1),
   );
   return row !== undefined;
-}
-
-export function* itemsForLinearIssueSteps(q: Q, issueId: string) {
-  const { workItem } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ id: workItem.id, state: workItem.state, createdAt: workItem.createdAt })
-      .from(workItem)
-      .where(eq(workItem.linearIssueId, issueId))
-      .orderBy(desc(workItem.createdAt), asc(workItem.id)),
-  );
 }
 
 export function* issueItemsCreatedBySteps(

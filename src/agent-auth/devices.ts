@@ -13,7 +13,6 @@ export function agentRegistry(providers: readonly AgentProvider[], plugins?: Plu
   const registry = createAgentProviderRegistry({
     integrations: AGENT_PACKAGES,
     builtins: providers,
-    pluginSystem: false,
     allowed: new Set(),
   });
   const resolve = (agent: string) => {

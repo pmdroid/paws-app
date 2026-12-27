@@ -37,30 +37,32 @@ export default {
     runnerId = await (
       await workspaceWithRunners(proof.store, ACME.repository)
     ).pair("runner", 1, null);
-    await proof.delegate();
-    await proof.waitFor("model question", () => proof.linear.questions.length > 0);
+    await proof.start();
+    await proof.waitFor("model question", async () => (await proof.questions()).length > 0);
     await proof.dispatch();
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
       "one question offers the available model before any turn",
-      proof.linear.questions.length === 1 &&
+      (await proof.questions()).length === 1 &&
         proof.launches.length === 0 &&
-        JSON.stringify(proof.linear.elicitationInputs).includes(available) &&
-        (proof.linear.questions[0]?.body ?? "").includes(
-          `No runner offers codex ${missing} for this repository. Pick another model or sign in with an account that offers it.\n\nReply`,
-        ),
-      proof.linear.elicitationInputs,
+        JSON.stringify((await proof.questions())[0]?.options).includes(available) &&
+        (await proof.questions())[0]?.body ===
+          `No runner offers codex ${missing} for this repository. Pick another model or sign in with an account that offers it.`,
+      await proof.questions(),
     );
     offered = missing;
-    await proof.answerInLinear(available);
-    await proof.waitFor("second model question", () => proof.linear.questions.length === 2);
+    await proof.answer(available);
+    await proof.waitFor(
+      "second model question",
+      async () => (await proof.questions()).length === 2,
+    );
     proof.expect(
       "the second question offers the restored model before any turn",
       proof.launches.length === 0 &&
-        JSON.stringify(proof.linear.elicitationInputs.at(-1)).includes(missing),
-      proof.linear.elicitationInputs,
+        JSON.stringify((await proof.questions()).at(-1)?.options).includes(missing),
+      await proof.questions(),
     );
-    await proof.answerInLinear(missing);
+    await proof.answer(missing);
     await proof.waitFor("first implementer turn", () =>
       proof.launches.some(({ purpose }) => purpose === "implement"),
     );

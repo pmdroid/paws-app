@@ -45,10 +45,10 @@ test("dispatch asks readiness itself instead of trusting a handed-in ready list"
     await sameDelegation(db, ["blocker", "blocked"]);
     await seed(db, (q) =>
       q.orm.insert(q.t.workDependency).values({
-        blockerKind: "linear",
-        blockerRef: "lin-item-blocker",
-        blockedKind: "linear",
-        blockedRef: "lin-item-blocked",
+        blockerKind: "item",
+        blockerRef: "blocker",
+        blockedKind: "item",
+        blockedRef: "blocked",
       }),
     );
     expect(await workspaceDispatchPg(db, { now: 1000 })).toEqual(["blocker"]);

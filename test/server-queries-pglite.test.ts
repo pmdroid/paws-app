@@ -7,17 +7,13 @@ import {
   enabledRunnerIdsSteps,
   findingHasGroupActionSteps,
   firstWorkspaceIdSteps,
-  latestCloseoutProgressMarkerSteps,
   listWorkspaceIdsSteps,
-  missingSnapshotTargetsSteps,
   oldestWorkspaceNameSteps,
-  openDelegationWorkspaceIdSteps,
   recordWakeSteps,
   releaseFindingGroupActionSteps,
   runnerAgentReadinessSteps,
   runnerNameAndOwnerSteps,
   workspaceOrganizationIdsSteps,
-  workspaceUserLinearIdSteps,
   type Db,
   type Q,
 } from "../src/db";
@@ -71,24 +67,14 @@ describePglite((open) => {
       expect(await db.run((q) => oldestWorkspaceNameSteps(q))).toBe("Second");
       expect(await db.run((q) => workspaceOrganizationIdsSteps(q, 1))).toEqual(["org-1"]);
       expect((await db.run((q) => listWorkspaceIdsSteps(q))).sort()).toEqual(["w1", "w2"]);
-      await seed(db, (q) =>
-        q.orm
-          .insert(q.t.workspaceUser)
-          .values({ id: "ada", linearUserId: "lin-ada", name: "Ada", email: "a@x" }),
-      );
-      expect(await db.run((q) => workspaceUserLinearIdSteps(q, "ada"))).toBe("lin-ada");
-      expect(await db.run((q) => workspaceUserLinearIdSteps(q, "bob"))).toBeNull();
       await db.run((q) => itemSteps(q, "open", "d1", "s1"));
       await db.run((q) => itemSteps(q, "done", "d2", "s2", "merged"));
-      expect(await db.run((q) => openDelegationWorkspaceIdSteps(q, "org-1", "d1"))).toBe("w1");
-      expect(await db.run((q) => openDelegationWorkspaceIdSteps(q, "org-1", "d2"))).toBeNull();
-      expect(await db.run((q) => openDelegationWorkspaceIdSteps(q, "org-3", "d1"))).toBeNull();
     } finally {
       await close();
     }
   });
 
-  test("repository, runner and Closeout progress reads", async () => {
+  test("repository and runner reads", async () => {
     const { db, close } = await open();
     try {
       await withoutForeignKeys(db);
@@ -129,7 +115,7 @@ describePglite((open) => {
         (q) =>
           q.orm
             .insert(q.t.workspaceUser)
-            .values({ id: "ada", linearUserId: "lin-ada", name: "Ada", email: "a@x" }),
+            .values({ id: "ada", githubId: 1, name: "Ada", email: "a@x" }),
         (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: "r1", agent: "codex" }),
         (q) =>
           q.orm.insert(q.t.agentAccount).values([
@@ -179,68 +165,6 @@ describePglite((open) => {
         { name: "beta", ready: true },
         { name: "gamma", ready: false },
       ]);
-      expect(await db.run((q) => latestCloseoutProgressMarkerSteps(q, "item"))).toBeNull();
-      const progress = (id: string, updatedAt: number) => (q: Q) =>
-        q.orm.insert(q.t.closeoutProgress).values({
-          id,
-          itemId: "item",
-          taskId: "task",
-          base: "b",
-          head: `h-${id}`,
-          policyDigest: "p",
-          startedAt: 0,
-          updatedAt,
-        });
-      await seed(db, progress("x", 5), progress("y", 9), progress("z", 9));
-      expect(await db.run((q) => latestCloseoutProgressMarkerSteps(q, "item"))).toEqual({
-        id: "z",
-        head: "h-z",
-        base: "b",
-        policy_digest: "p",
-        decision: null,
-      });
-    } finally {
-      await close();
-    }
-  });
-
-  test("a delegation without a dependency snapshot is picked at its first open item", async () => {
-    const { db, close } = await open();
-    try {
-      await withoutForeignKeys(db);
-      await workspaces(db);
-      await seed(
-        db,
-        (q) =>
-          q.orm
-            .insert(q.t.linearSession)
-            .values({ sessionId: "s1", organizationId: "org-1", createdAt: 0 }),
-        (q) =>
-          q.orm
-            .insert(q.t.linearSession)
-            .values({ sessionId: "s2", organizationId: "org-2", createdAt: 0, stoppedAt: 1 }),
-      );
-      await db.run(function* (q) {
-        yield* itemSteps(q, "a", "d1", "s1");
-        yield* itemSteps(q, "b", "d1", "s1");
-        yield* itemSteps(q, "c", "d2", "s2");
-        yield* q.exec(
-          q.orm.update(q.t.workItem).set({ position: 1 }).where(eq(q.t.workItem.id, "a")),
-        );
-      });
-      expect(await db.run((q) => missingSnapshotTargetsSteps(q))).toEqual([
-        { itemId: "b", workspaceId: "w1" },
-      ]);
-      const snapshot = (itemId: string) => (q: Q) =>
-        q.orm.insert(q.t.itemDependencySnapshot).values({
-          itemId,
-          workspaceId: "w1",
-          generation: 1,
-          scope: json(db, []),
-          blockerStates: json(db, {}),
-        });
-      await seed(db, snapshot("a"), snapshot("b"));
-      expect(await db.run((q) => missingSnapshotTargetsSteps(q))).toEqual([]);
     } finally {
       await close();
     }

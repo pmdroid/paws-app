@@ -35,9 +35,8 @@ export default {
     "src/loop/pull-request-response.ts",
   ],
   summary:
-    "Rulecheck reports monitor findings in the PR and Linear response and sends one fixing thought for a repeated enforce failure on the same head.",
+    "Rulecheck reports monitor findings in the PR and the session response and sends one fixing thought for a repeated enforce failure on the same head.",
   publicUrl: origin,
-  secondIssue: true,
   closeoutGate(options) {
     const gate = createCloseoutGate(options);
     return {
@@ -71,13 +70,13 @@ export default {
   },
   async run(proof) {
     await saveSessionDone(proof.store, { sessionDone: "pull_request", sessionQuietMinutes: 10 });
-    await proof.delegate();
+    await proof.start();
     const merged = await proof.waitFor(
       "the monitor-mode item merges",
       async () => (await proof.itemState()) === "merged",
     );
-    await proof.flushLinear();
-    const monitorResponse = proof.linear.progress.find(
+    await proof.flushPosts();
+    const monitorResponse = (await proof.posts()).find(
       ({ kind, body }) => kind === "response" && body.startsWith("Opened "),
     )?.body;
     const pr = proof.github.opened[0]?.body;
@@ -91,22 +90,22 @@ export default {
       pr,
     );
     proof.expect(
-      "the Linear response lists the monitor findings and item link",
+      "the session response lists the monitor findings and item link",
       monitorResponse?.includes(
         ["Rulecheck found 3 issues (monitor mode, not blocking):", ...details].join("\n"),
       ) === true,
       monitorResponse,
     );
     await proof.pushToMain("widgets.txt", "inventory pending\n", "Reset widget inventory");
-    await proof.delegate(ACME_B);
+    await proof.start(ACME_B);
     const cleaned = await proof.waitFor(
       "the enforce-mode item publishes its clean head",
-      () =>
-        proof.linear.progress.filter(
+      async () =>
+        (await proof.posts()).filter(
           ({ kind, body }) => kind === "response" && body.startsWith("Opened "),
         ).length === 2,
     );
-    const thoughts = proof.linear.progress.filter(({ body }) =>
+    const thoughts = (await proof.posts()).filter(({ body }) =>
       body.startsWith("Rulecheck found 2 issues; the agent is fixing them:"),
     );
     proof.expect(
@@ -120,7 +119,7 @@ export default {
           ["Rulecheck found 2 issues; the agent is fixing them:", ...lines].join("\n"),
       { blockedHeads, thoughts },
     );
-    const cleanResponse = proof.linear.progress.findLast(
+    const cleanResponse = (await proof.posts()).findLast(
       ({ kind, body }) => kind === "response" && body.startsWith("Opened "),
     )?.body;
     proof.expect(

@@ -23,7 +23,7 @@ export default {
         Date.now(),
       );
     queue.refusal = "Pull request Waiting on code owner review from acme/widget-owners.";
-    await proof.delegate();
+    await proof.start();
     const refused = await proof.waitFor(
       "GitHub refuses to queue the pull request for a review",
       () => queue.enqueued.length > 0,

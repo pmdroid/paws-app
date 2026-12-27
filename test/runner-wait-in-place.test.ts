@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { rm } from "node:fs/promises";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -11,12 +12,9 @@ import {
   listItemHolds,
   listJobs,
   listWorkItems,
-  saveTaskMode,
   wakeRunnerSlotWaitsSteps,
   type Db,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempHome } from "./helpers";
@@ -38,15 +36,9 @@ async function fixture() {
   const runnerId = await pair("agentbox", 1, null);
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
   const jobs = new JobLoop(db, clock, { concurrency: 1, pollMs: 5 });
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "issue-0",
-      identifier: "ENG-1",
-      title: "Task",
-      description: null,
-      subIssues: [],
-    },
-  ]);
+  const issues: TestIssue[] = [
+    { mode: "plan", id: "issue-0", identifier: "ENG-1", title: "Task", description: null },
+  ];
   const wait: { reason: string | null } = { reason: OFFLINE };
   const dispatchedBy: number[] = [];
   const agent = async (options: { itemId: string }): Promise<RunAgentResult> => {
@@ -56,15 +48,14 @@ async function fixture() {
     dispatchedBy.push(running?.id ?? -1);
     throw new Error("the fake runner stops after the dispatch");
   };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot,
-    tracker,
-    linearTaskModes: true,
+    issues,
     launch: () => ({ command: "false", args: [], env: process.env }),
     journal: () => {},
     remoteExecution: {
@@ -78,22 +69,8 @@ async function fixture() {
     await close();
     await rm(pawsRoot, { recursive: true, force: true });
   });
-  await orchestrator.onLinearEvent({
-    dedupeKey: "created:0",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "session-0",
-    issueId: "issue-0",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  });
+  await orchestrator.startIssue();
   const item = (await listWorkItems(db))[0]!;
-  await saveTaskMode(db, item.id, "plan");
   await seed(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
   const pass = () => dispatch(db, { now: Date.now(), admission: workspaceAdmission(db) });
   const tick = async () => {

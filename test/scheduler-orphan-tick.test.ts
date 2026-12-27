@@ -1,18 +1,12 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
-import {
-  JobLoop,
-  enqueueJob,
-  ensureLinearSession,
-  insertQueuedItem,
-  listJobs,
-  listOutbox,
-} from "../src/db";
+import { JobLoop, enqueueJob, ensureLinearSession, insertQueuedItem, listJobs } from "../src/db";
 import { registerScheduler } from "../src/scheduler";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { postedTexts } from "./start-work";
 
 const GRACE_MS = 10 * 60_000;
 
@@ -75,9 +69,9 @@ test("one scheduler tick requeues an orphan and admits its resume in the same pa
     ).toEqual({ itemId: "orphan", jobId: resume[0]!.id });
     expect(ticks).toEqual([["next"]]);
     expect(
-      (await listOutbox(db))
-        .filter((row) => row.idempotencyKey.startsWith("runless:orphan:"))
-        .map((row) => (row.payload as { body?: string }).body),
+      (await postedTexts(db))
+        .map((post) => post.body)
+        .filter((body) => body.startsWith("Nothing was moving")),
     ).toEqual(["Nothing was moving orphan forward, so Paws picked it up again."]);
 
     const claimed: string[] = [];

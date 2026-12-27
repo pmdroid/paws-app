@@ -1,15 +1,17 @@
 import { runAgent } from "../../src/acp";
 import { applyWorkItemEvent, getRun, listWorkItems } from "../../src/db";
-import { findOpenQuestion } from "../../src/questions";
 import { cloneRunnerPg } from "../e2e-harness";
-import { ACME, type Proof } from "./harness";
+import { saveAndStartWorkSteps } from "../../src/work-start";
+import { seedTestWorkspace } from "../start-work";
+import { STARTER, type Proof } from "./harness";
 
 const QUESTION = "Should the count include archived widgets?";
 let turns = 0;
 
 export default {
-  covers: ["src/loop/orchestrator.ts"],
-  summary: "A failed item restarts on the same run and opens its agent's question after dispatch.",
+  covers: ["src/loop/orchestrator.ts", "src/execution-controls/index.ts"],
+  summary:
+    "Failed work that a person retries restarts on the same run and opens its agent's question after dispatch.",
   remoteExecution: (db) => ({
     dispatchOnAssignment: true,
     agentForSession: () => runAgent,
@@ -32,7 +34,21 @@ export default {
       ? [{ type: "end", stopReason: "refusal" }]
       : [{ type: "ask_team", question: QUESTION }],
   async run(proof) {
-    await proof.delegate();
+    await seedTestWorkspace(proof.store, [
+      { owner: "acme", repo: "widgets", remoteUrl: proof.origin },
+    ]);
+    const started = await proof.store.transaction((q) =>
+      saveAndStartWorkSteps(q, {
+        actor: STARTER,
+        idempotencyKey: "question-after-restart",
+        title: "Count the widgets",
+        brief: "Count the widgets in widgets.txt.",
+        repository: "acme/widgets",
+        mode: "code",
+      }),
+    );
+    if (!started.ok) throw new Error(`The work did not start: ${JSON.stringify(started)}`);
+    await proof.dispatch();
     const failed = await proof.waitFor(
       "the first turn fails",
       async () => (await proof.itemState()) === "failed",
@@ -40,12 +56,25 @@ export default {
     const [item] = await listWorkItems(proof.store);
     if (!failed || !item?.currentRunId) throw new Error("Expected a failed item with a run");
 
-    await proof.answerInLinear("Try again.");
+    // Why: Paws refuses the retry while it still puts the failed run away.
+    const retried = await proof.waitFor("the starter's retry is taken", async () => {
+      const current = await proof.item();
+      if (current?.state !== "failed") return false;
+      const outcome = await proof.executionControls().control({
+        principal: STARTER,
+        sessionIds: [],
+        workItemId: current.id,
+        action: "restart_failed",
+        expected: { version: current.version },
+      });
+      return outcome === "applied";
+    });
+    proof.expect("Paws takes the starter's retry of the failed work", retried);
     await proof.waitFor(
-      "the restarted turn opens its question in Linear",
+      "the restarted turn opens its question",
       async () =>
         (await proof.itemState()) === "awaiting_input" &&
-        proof.linear.questions.some(({ body }) => body.includes(QUESTION)),
+        (await proof.questions()).some(({ body }) => body.includes(QUESTION)),
       20_000,
     );
 
@@ -61,14 +90,14 @@ export default {
           .join(",") === "restart,dispatched,blocking_question",
       { runId: current?.currentRunId, version: current?.version, transitions },
     );
-    const question = await findOpenQuestion(proof.store, ACME.sessionId);
+    const question = await proof.openQuestion();
     proof.expect(
       "the item waits for the restarted agent's open question",
       current?.state === "awaiting_input" &&
         question?.body === QUESTION &&
         question.runId === item.currentRunId &&
-        proof.linear.questions.some(({ body }) => body.includes(QUESTION)),
-      { state: current?.state, question, posted: proof.linear.questions },
+        (await proof.questions()).some(({ body }) => body.includes(QUESTION)),
+      { state: current?.state, question, posted: await proof.questions() },
     );
   },
 } satisfies Proof;

@@ -98,14 +98,14 @@ async function closeout(change: () => void): Promise<{ item?: DecisionItem; log:
   };
 }
 
-test("a change to src/db/commands.ts runs stop-keeps-issue-and-pr and keeps its bundle as evidence", async () => {
+test("a change to src/db/commands.ts runs stop-closes-pr and keeps its bundle as evidence", async () => {
   const { item, log } = await closeout(() =>
     appendFileSync(join(repo, "src/db/commands.ts"), "\n// fixture\n"),
   );
   expect(item?.state).toBe("passed");
-  expect(log).toMatch(/^Proof scenarios: .*stop-keeps-issue-and-pr$/m);
-  expect(log).toContain("# Proof: stop-keeps-issue-and-pr — PASS");
-  expect(log).toContain("- PASS the stop pauses the item\n");
+  expect(log).toMatch(/^Proof scenarios: .*stop-closes-pr$/m);
+  expect(log).toContain("# Proof: stop-closes-pr — PASS");
+  expect(log).toContain("- PASS the stop ends the item\n");
 }, 120_000);
 
 test("a change outside the proof paths skips the check", async () => {

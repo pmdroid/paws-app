@@ -20,17 +20,17 @@ export default {
     "src/loop/operations.ts",
   ],
   summary:
-    "Work taken in from a source other than Linear gets its own Paws session: its question is stored, found and answered by that session and nothing is posted to Linear, while a Linear-delegated issue beside it still merges.",
+    "Work taken in from another source gets its own Paws session: its question is stored, found and answered by that session and nothing is posted to Linear, while a Linear-delegated issue beside it still merges.",
   agent: widgetAgent,
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
-      "the Linear-delegated item is merged",
+      "the first item is merged",
       async () =>
         ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
       120_000,
     );
-    proof.expect("the Linear-delegated item merged", (await proof.itemState()) === "merged", {
+    proof.expect("the first item merged", (await proof.itemState()) === "merged", {
       state: await proof.itemState(),
     });
 
@@ -100,14 +100,11 @@ export default {
       { answered: answered.status, status: stored?.status, answer: stored?.answer },
     );
 
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
       "nothing about the synthetic item was posted to Linear",
-      proof.linear.questions.every(
-        (question) =>
-          question.sessionId !== item.sessionId && question.questionId !== asked.question.id,
-      ),
-      { questions: proof.linear.questions },
+      (await proof.rowsForLinear()).length === 0,
+      await proof.rowsForLinear(),
     );
   },
 } satisfies Proof;

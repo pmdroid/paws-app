@@ -1,15 +1,13 @@
 import { join } from "node:path";
 import {
-  enqueueOutbox,
   getLinkAsk,
   latestCandidateRisk,
   listWorkItemsByStates,
   listWorkspaceAudit,
-  putWorkspaceUser,
-  syncWorkspaceMember,
 } from "../../src/db";
-import { findOpenQuestion } from "../../src/questions";
-import { ACME, type Proof } from "./harness";
+import { pawsAnswererId } from "../../src/questions";
+import { addTestMember } from "../saved-work-item";
+import { STARTER, type Proof } from "./harness";
 
 const POLICY = ".agents/closeout.yaml";
 
@@ -17,13 +15,11 @@ export default {
   covers: [
     "src/core/risk.ts",
     "src/loop/candidate-risk.ts",
-    "src/loop/linear-link-ask.ts",
-    "src/loop/dispatch.ts",
-    "src/db/outbox.ts",
+    "src/loop/link-ask.ts",
+    "src/loop/risk-approval.ts",
   ],
   summary:
-    "A change to the Closeout policy alone records high risk and waits for an authorized approval in Linear.",
-  delegatePayload: { organizationId: "org", agentSession: { creatorId: "acme-user" } },
+    "A change to the Closeout policy alone records high risk and waits for an authorized approval in Paws.",
   publicUrl: "https://paws.example.test",
   agent: (input) =>
     input.purpose === "implement"
@@ -42,15 +38,7 @@ export default {
         ]
       : [],
   async run(proof) {
-    for (const id of ["acme-user", "other-user"]) {
-      await putWorkspaceUser(proof.store, {
-        id,
-        linearUserId: id,
-        name: id,
-        email: `${id}@example.test`,
-      });
-    }
-    await proof.delegate();
+    await proof.start();
     const waiting = await proof.waitFor(
       "the published candidate waits for approval",
       async () =>
@@ -63,70 +51,34 @@ export default {
       (call) => call.method === "PUT" && call.path.endsWith("/merge"),
     );
     proof.expect("Approval blocks the merge request", waiting && !mergeRequested);
-    const question = await findOpenQuestion(proof.store, ACME.sessionId);
+    const question = await proof.openQuestion();
     if (!question || !risk) throw new Error("Missing risk ask");
-    const approval = `Approve ${risk.head.slice(0, 7)}`;
-    const options = [approval, "Request changes", "Stop"].map((label) => ({ label, value: label }));
-    await proof.flushLinear();
     proof.expect(
-      "Linear shows all three risk options with identical labels and values",
-      proof.linear.elicitationInputs.some(
-        (input) =>
-          input["signal"] === "select" && Bun.deepEquals(input["signalMetadata"], { options }),
-      ),
-      proof.linear.elicitationInputs,
+      "The ask names the waiting head",
+      (await getLinkAsk(proof.store, question.id))?.headCommit === risk.head,
+      question.options,
     );
-    for (const userId of ["acme-user", "other-user"]) {
-      await syncWorkspaceMember(proof.store, {
-        workspaceId: "workspace",
-        userId,
-        active: true,
-        role: "member",
-        teamIds: ["team"],
-        now: Date.now(),
-      });
-    }
-    await proof.answerInLinear(approval, ACME, "other-user");
-    const body = "PR ready while approval is pending.";
-    await enqueueOutbox(proof.store, {
-      target: "linear",
-      op: "activity",
-      orderingKey: ACME.sessionId,
-      delivery: "ordered",
-      idempotencyKey: `pull-request-ready:${question.itemId}:proof`,
-      payload: { sessionId: ACME.sessionId, itemId: question.itemId, kind: "response", body },
-    });
-    await proof.flushLinear();
-    const audit = await listWorkspaceAudit(proof.store, "workspace", Date.now() + 1);
+    const other = { ...STARTER, userId: "other-user", name: "Other" };
+    await addTestMember(proof.store, other.userId);
+    const refused = await proof.decide("approve", { actor: other });
+    const audit = await listWorkspaceAudit(proof.store, STARTER.workspaceId, Date.now() + 1);
     proof.expect(
-      "An unauthorized approval is refused and audited",
-      (await getLinkAsk(proof.store, question.id))?.closedAt === null &&
+      "An unauthorized approval is refused and audited, and the ask stays open",
+      refused === "forbidden" &&
+        (await getLinkAsk(proof.store, question.id))?.closedAt === null &&
+        (await proof.openQuestion())?.id === question.id &&
         audit.entries.some(
-          (row) => row.action === "decision.refused" && row.actorId === "other-user",
+          (row) => row.action === "decision.refused" && row.actorId === other.userId,
         ),
+      { refused, entries: audit.entries },
     );
-    const ready = () => proof.linear.progress.filter((entry) => entry.body === body);
-    proof.expect(
-      "Neither the refusal nor PR-ready hides the risk options",
-      ready().length === 0 &&
-        !proof.linear.progress.some((entry) =>
-          entry.body.includes("Only the person who delegated"),
-        ),
-      [...proof.linear.progress],
-    );
-    await proof.answerInLinear(`  ${approval}  `);
-    await proof.flushLinear();
-    proof.expect(
-      "The deferred PR-ready response posts once after approval",
-      ready().length === 1,
-      ready(),
-    );
+    await proof.decide("approve");
     const decided = await getLinkAsk(proof.store, question.id);
     proof.expect(
-      "The delegator approves exactly the waiting head",
+      "The starter approves exactly the waiting head",
       decided?.decision === "approve" &&
         decided.headCommit === risk.head &&
-        decided.decidedBy === "acme-user",
+        decided.decidedBy === pawsAnswererId(STARTER.userId),
       decided,
     );
     proof.expect(

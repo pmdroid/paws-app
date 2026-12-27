@@ -1,4 +1,5 @@
 import { and, desc, eq, isNull, or } from "drizzle-orm";
+import { itemKeySql } from "./item-key";
 import type { Q, Steps } from "./db";
 import type { mcpWriteRequest as requestTable } from "./schema-pg";
 
@@ -147,7 +148,7 @@ export function* mcpWorkItemIdsSteps(q: Q, workId: string): Steps<string[]> {
         or(
           eq(workItem.id, workId),
           eq(workItem.issueKey, workId),
-          eq(workItem.linearIdentifier, workId),
+          eq(itemKeySql(workItem), workId),
         ),
       )
       .orderBy(desc(workItem.createdAt), desc(workItem.id)),

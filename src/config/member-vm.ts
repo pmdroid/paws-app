@@ -1,10 +1,8 @@
+import { KNOWN_VMS } from "../plugins";
 import type { SettingSections } from "./settings-store";
 import { withoutLegacyMemberVm } from "./vm-options-migration";
-import { vmProviders } from "./vm-provider-tokens";
 
-export const MEMBER_VM_PROVIDERS = vmProviders().flatMap((p) =>
-  "member" in p && p.member ? [p.id] : [],
-);
+export const MEMBER_VM_PROVIDERS = KNOWN_VMS.flatMap((p) => ("member" in p ? [p.id] : []));
 export type MemberVmProviderName = (typeof MEMBER_VM_PROVIDERS)[number];
 
 export type VmSizes = {

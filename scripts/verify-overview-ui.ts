@@ -331,16 +331,6 @@ try {
       });
     }
     if (!before && width === 390) {
-      full.intake = [
-        {
-          issue: "ENG-301",
-          title: "Export audit log as CSV",
-          receivedAt: at(4),
-          nextAttemptAt: null,
-          attempts: 1,
-          lastError: "unbroken-error-".repeat(12),
-        },
-      ];
       full.linearWebhook = {
         warning: "Linear has missed webhook deliveries.",
         fix: "Check webhook settings in Linear.",
@@ -348,7 +338,7 @@ try {
       };
       full.linearBudget!.holdUntil = at(-15);
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      const alerts = page.getByRole("alert", { name: "Linear and intake alerts" });
+      const alerts = page.getByRole("alert", { name: "Issue tracker alerts" });
       const webhook = alerts.locator("#overview-webhook");
       const integrations = webhook.getByRole("link", { name: "Open integrations" });
       await expect(webhook.locator("summary")).toHaveText("Linear webhooks are delayed.");
@@ -358,11 +348,6 @@ try {
       await expect(alerts).toContainText("Linear has missed webhook deliveries.");
       await expect(alerts).toContainText("Linear rate limit: waiting until");
       await expect(alerts).not.toContainText("requests left this hour");
-      await alerts.getByText("Intake: 1 waiting", { exact: false }).click();
-      await expect(alerts.getByText("Export audit log as CSV")).toBeVisible();
-      full.intake[0]!.attempts = 2;
-      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await expect(alerts.getByText(/2 failed attempts/)).toBeVisible();
       await expect(integrations).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,

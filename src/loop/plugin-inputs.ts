@@ -1,4 +1,3 @@
-import { experimentalSettings } from "../config";
 import type { Db } from "../db";
 import {
   pluginIdOf,
@@ -25,8 +24,6 @@ import { isWorkspaceAdmin } from "../workspace";
 
 export type PluginHost = {
   installations: readonly PluginInstallation[];
-  /* Why: True when Paws started without the experimental switch. Other plugins then need a restart. */
-  agentsOnly?: boolean;
   granted?: (itemId: string, pluginId: string, slot: string, kind: string) => Promise<boolean>;
 };
 
@@ -43,7 +40,6 @@ function splitValues(definition: PluginDefinition, values: PluginValues) {
 
 export function pluginSettings(
   store: Db,
-  home: string,
   workspace: () => Promise<string | null>,
   host?: PluginHost,
 ) {
@@ -52,26 +48,17 @@ export function pluginSettings(
     if (!id) throw new PluginConfigError("Plugin settings require a workspace");
     return id;
   }
-  const enabled = () => !host?.agentsOnly && experimentalSettings(home).pluginSystem;
   const isAgent = (id: string) => id.startsWith("agent-provider:");
-  /* Invariant: Installed agents work without the experimental switch. Every other plugin needs it. */
-  const available = () => {
-    const all = enabled();
-    return (host?.installations ?? []).filter(
-      ({ definition }) => all || definition.kind === "agent-provider",
-    );
-  };
-  const registry = () => createPluginRegistry(available());
+  const installations = host?.installations ?? [];
   function admin(role: string) {
-    if (!isWorkspaceAdmin(role) || !enabled())
-      throw new PluginConfigError("Plugin settings unavailable");
+    if (!isWorkspaceAdmin(role)) throw new PluginConfigError("Plugin settings unavailable");
   }
   /* Invariant: Only installed plugins with settings for runs. A removed plugin's values stay stored and hold nothing up. */
-  async function saved(installations: readonly PluginInstallation[]) {
+  async function saved(wanted: readonly PluginInstallation[]) {
     const id = await workspaceId();
     return store.run(function* (q) {
       const found: Record<PluginId, SavedPluginSettings> = {};
-      for (const { definition } of installations) {
+      for (const { definition } of wanted) {
         if (!runSettingsOf(definition)) continue;
         const target = { definition, workspaceId: id };
         const { revision, values } = yield* readPluginSettingsSteps(q, target);
@@ -109,11 +96,11 @@ export function pluginSettings(
   return {
     /* Why: Each plugin's settings have a revision of their own, so admins can save two plugins at once. */
     async current() {
-      return saved(available());
+      return saved(installations);
     },
     async read(role: string) {
       admin(role);
-      return saved(available());
+      return saved(installations);
     },
     async stored(pluginId: PluginId) {
       const id = await workspaceId();
@@ -126,7 +113,7 @@ export function pluginSettings(
       values: Record<string, unknown>,
     ) {
       admin(role);
-      const installation = available().find(
+      const installation = installations.find(
         ({ definition }) => pluginIdOf(definition) === pluginId && runSettingsOf(definition),
       );
       if (!installation) throw new PluginConfigError("Unknown plugin namespace");
@@ -152,34 +139,23 @@ export function pluginSettings(
       return { revision: next.revision, values: splitValues(definition, next.values).run };
     },
     async prepare(file?: RepositoryConfig, agent?: string | null) {
-      const all = enabled();
-      const installations = available();
-      if (!all && !installations.length) return;
       const trusted = file && trustedPluginOverrides(file);
       if (trusted && trusted.commit !== file?.mainCommit)
         throw new PluginConfigError("Plugin settings require matching main");
       // Invariant: Before selection validate explicit overrides. Only the chosen agent belongs to the run.
       const selected = (id: string) =>
         !isAgent(id) || agent === undefined || id === "agent-provider:" + agent;
-      // Why: Without the switch only the chosen agent's settings count, so no other plugin's can refuse the work.
-      const known = new Set<string>(
-        installations.map(({ definition }) => pluginIdOf(definition)).filter(selected),
-      );
-      const running = (values: Record<string, unknown>) =>
-        all ? values : Object.fromEntries(Object.entries(values).filter(([id]) => known.has(id)));
-      const overrides = trusted && { ...trusted, values: running(trusted.values) };
-      const required = (id: string) =>
-        selected(id) || (all && Object.hasOwn(overrides?.values ?? {}, id));
+      const required = (id: string) => selected(id) || Object.hasOwn(trusted?.values ?? {}, id);
       const wanted = installations.filter(({ definition }) => required(pluginIdOf(definition)));
       const installed = createPluginRegistry(wanted);
       if (!installed.list().length) {
-        if (overrides) resolvePluginInputs(installed, {}, { ...overrides, source: "trusted-main" });
+        if (trusted) resolvePluginInputs(installed, {}, { ...trusted, source: "trusted-main" });
         return;
       }
       const inputs = resolvePluginInputs(
         installed,
         valuesOf(await saved(wanted)),
-        overrides && { ...overrides, source: "trusted-main" },
+        trusted && { ...trusted, source: "trusted-main" },
       );
       const frozen = inputs.filter(({ pluginId }) => selected(pluginId));
       return frozen.length ? frozen : undefined;
@@ -192,8 +168,6 @@ export function pluginSettings(
       working = false,
     ) {
       if (!inputs?.length) return inputs;
-      if (!enabled() && inputs.some(({ pluginId }) => !isAgent(pluginId)))
-        throw new PluginConfigError("Plugin system disabled. Start a new attempt.");
       const id = "agent-provider:" + agent;
       // Why: Another agent's settings stay saved for a switch back to it, but they can't hold up this run.
       const own = inputs.filter(
@@ -202,7 +176,7 @@ export function pluginSettings(
           !pluginId.startsWith("issue-provider:") &&
           (agent === undefined || !isAgent(pluginId) || pluginId === id),
       );
-      const installed = registry();
+      const installed = createPluginRegistry(installations);
       const definition = agent ? installed.resolveInstalled("agent-provider", agent) : undefined;
       const old = own.find(
         (input) => input.pluginId === id && definition && pluginInputOutdated(installed, input),

@@ -87,7 +87,7 @@ items:
           }
           return fakeCi.respond(req) ?? request(req);
         };
-        await proof.delegate();
+        await proof.start();
         const terminal = await proof.waitFor(
           "benchmark reaches a terminal state",
           async () => {

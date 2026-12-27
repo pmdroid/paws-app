@@ -14,7 +14,7 @@ const reply = "Review replies\nR1 not changed: Checked.";
 export default {
   ...mainMoved,
   covers: ["src/**/pull-comments.ts", "src/loop/orchestrator.ts", "src/merge/advance.ts"],
-  summary: "GitHub feedback missed by the webhook reaches session and merge restarts.",
+  summary: "GitHub feedback missed by the webhook restarts the work before the merge.",
   config: "[merge]\ncomment_quiet_seconds = 0\ncomment_max_wait_seconds = 0\n",
   mergeQueue: true,
   agent: (input) =>
@@ -85,23 +85,21 @@ export default {
         received &&
           (await proof.store.run((q) => q.all(q.orm.select().from(q.t.pullComment)))).length === 0,
       );
-      await proof.delegate();
+      await proof.start();
       await proof.waitFor("the recorded PR waits on CI", async () =>
         Boolean(await proof.store.run((q) => openItemIdForPullSteps(q, "acme", "widgets", 1))),
       );
       await proof.linkReviewers(["reviewer"]);
-      await proof.answerInLinear("Please review the implementation again.");
-      await proof.waitFor("the follow-up agent starts", () => proof.launches.length >= 2);
+      proof.github.ci.pending = false;
+      await proof.waitFor("the feedback agent starts", () => proof.launches.length >= 2, 90_000);
       const prompt = proof.launches[1]?.prompt ?? "";
       proof.expect(
-        "The session handoff includes the review and PR commands",
-        prompt.includes(REVIEW) &&
-          prompt.includes("acme/widgets#1") &&
-          prompt.includes(EARLY) &&
-          prompt.includes("gh pr view --comments") &&
-          prompt.includes("gh api repos/acme/widgets/pulls/1/comments"),
+        "The next turn gets the missed review and the comment that came before the PR",
+        prompt.includes("New comments on pull request #1.") &&
+          prompt.includes(REVIEW) &&
+          prompt.includes(EARLY),
+        prompt,
       );
-      proof.github.ci.pending = false;
       await proof.waitFor(
         "a feedback agent starts or the PR merges",
         () => proof.launches.length >= 3 || proof.github.merged.size > 0,

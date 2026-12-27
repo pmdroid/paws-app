@@ -13,7 +13,7 @@ import {
   type Db,
 } from "../db";
 import { journalCaught } from "../journal";
-import { pawsAnswererId, pawsOnlySession } from "../questions";
+import { pawsAnswererId } from "../questions";
 import { createHash } from "node:crypto";
 import { sniffMedia } from "./media";
 import {
@@ -44,6 +44,7 @@ export type VisualReviewChanges = (input: {
   note: string;
   marks: readonly VisualReviewMark[];
   actor: { workspaceId: string; userId: string; name: string };
+  workspaceAdmin?: boolean;
   binding?: VisualReviewBinding;
 }) => Promise<"answered" | "forbidden" | "rejected">;
 
@@ -108,9 +109,8 @@ export async function handleVisualReviewChanges(
       { error: "This review is no longer waiting. Refresh the run." },
       { status: 409 },
     );
-  const pawsOnly = pawsOnlySession(item);
   const linearUserId = member.linearUserId?.trim() || null;
-  const answeredBy = linearUserId ?? (pawsOnly ? pawsAnswererId(principal.userId) : null);
+  const answeredBy = linearUserId ?? pawsAnswererId(principal.userId);
   const now = (options.now ?? Date.now)();
   const refuse = async (error: string) => {
     await store.run((q) =>
@@ -118,7 +118,7 @@ export async function handleVisualReviewChanges(
         workspaceId: principal.workspaceId,
         userId: principal.userId,
         action: "decision.refused",
-        subject: `${item.linearIdentifier ?? item.key ?? item.id} ${headCommit.slice(0, 7)} screenshots`,
+        subject: `${item.key ?? item.id} ${headCommit.slice(0, 7)} screenshots`,
         now,
       }),
     );
@@ -127,7 +127,6 @@ export async function handleVisualReviewChanges(
   if (!answeredBy)
     return Response.json({ error: "Your membership can't answer reviews." }, { status: 403 });
   if (
-    pawsOnly &&
     item.issue === null &&
     !(await store.run((q) =>
       sourcelessItemDeciderSteps(q, {
@@ -193,6 +192,7 @@ export async function handleVisualReviewChanges(
       note: note.trim() || NO_NOTE,
       marks,
       actor: { workspaceId: principal.workspaceId, userId: principal.userId, name: member.name },
+      ...(member.role === "admin" ? { workspaceAdmin: true } : {}),
       binding: {
         itemId: item.id,
         workspaceId: principal.workspaceId,

@@ -11,12 +11,7 @@ const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as con
 let failing: boolean;
 let requests: { method: string; path: string; body: unknown }[];
 
-const SWITCHES = [
-  "pr-label-tool",
-  "linked-pull-requests",
-  "pull-request-artifacts",
-  "plugin-system",
-];
+const SWITCHES = ["pr-label-tool", "pull-request-artifacts"];
 
 beforeEach(() => {
   window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/experimental" });
@@ -28,7 +23,7 @@ beforeEach(() => {
   }
   requests = [];
   failing = false;
-  let flags = { prLabelTool: true, linkedPullRequests: false };
+  let flags = { prLabelTool: true };
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const path = new URL(String(url)).pathname;
@@ -88,44 +83,32 @@ test("an admin sees every switch with its stored value and each sends its own PU
   expect(SWITCHES.filter((id) => toggle(root, id) === null)).toEqual([]);
   expect(SWITCHES.filter((id) => toggle(root, id)!.checked)).toEqual(["pr-label-tool"]);
   expect(root.querySelector("#experimental-admin")).toBeNull();
-  expect(await flip(root, "linked-pull-requests", "Saved")).toEqual({
-    method: "PUT",
-    path: "/api/settings/experimental",
-    body: { linkedPullRequests: true },
-  });
   expect(await flip(root, "pull-request-artifacts", "Saved")).toEqual({
     method: "PUT",
     path: "/api/settings/experimental",
     body: { pullRequestArtifacts: true },
   });
-  expect(await flip(root, "plugin-system", "Saved. Restart Paws to apply it.")).toEqual({
-    method: "PUT",
-    path: "/api/settings/experimental",
-    body: { pluginSystem: true },
-  });
 });
 
-test("old provider controls are absent and experimental shutdown leaves VM cleanup running", async () => {
+test("old provider controls and the plugin switch are absent", async () => {
   setSettingsAdmin(true);
   const root = await mounted();
   expect(toggle(root, "standalone-vms")).toBeNull();
   expect(toggle(root, "runner-image")).toBeNull();
-  expect(root.querySelector("#experimental-plugin-system-hint")?.textContent).toContain(
-    "cleaning up existing VMs",
-  );
+  expect(toggle(root, "plugin-system")).toBeNull();
 });
 
 test("a save that fails puts the switch back and says why in its row", async () => {
   setSettingsAdmin(true);
   const root = await mounted();
   failing = true;
-  toggle(root, "plugin-system")!.checked = true;
-  toggle(root, "plugin-system")!.dispatchEvent(
+  toggle(root, "pull-request-artifacts")!.checked = true;
+  toggle(root, "pull-request-artifacts")!.dispatchEvent(
     new window.Event("change", { bubbles: true }) as never,
   );
-  await until(() => note(root, "plugin-system") === "The setting was not saved.");
-  expect(toggle(root, "plugin-system")!.checked).toBe(false);
-  expect(toggle(root, "plugin-system")!.disabled).toBe(false);
+  await until(() => note(root, "pull-request-artifacts") === "The setting was not saved.");
+  expect(toggle(root, "pull-request-artifacts")!.checked).toBe(false);
+  expect(toggle(root, "pull-request-artifacts")!.disabled).toBe(false);
   expect(note(root, "pr-label-tool")).toBeUndefined();
 });
 

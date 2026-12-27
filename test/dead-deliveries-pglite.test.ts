@@ -1,14 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
-  deadDeliveryIsFinalStopSteps,
   deadDeliveryItemIdSteps,
-  dropDeadElicitationsSteps,
-  ELICITATION_REASK_SUFFIX,
   listDeadDeliveriesSteps,
-  questionHasLinkedRecordsSteps,
-  recordQuestionReaskSteps,
-  redeliverQuestionSteps,
   retryDeadDeliverySteps,
   setJournalSink,
   type Db,
@@ -104,7 +98,7 @@ const jobRow = (q: Q, id: number) =>
   );
 
 describePglite((connect) => {
-  test("dead rows and jobs of an item list oldest first, with their item and Stop kind", async () => {
+  test("dead rows and jobs of an item list oldest first, with their item", async () => {
     const handle = await connect();
     open.push(handle);
     const { db } = handle;
@@ -159,16 +153,6 @@ describePglite((connect) => {
     );
     expect(await db.run((q) => deadDeliveryItemIdSteps(q, { kind: "job", id: 1 }))).toBe("item-1");
     expect(await db.run((q) => deadDeliveryItemIdSteps(q, { kind: "job", id: 99 }))).toBeNull();
-
-    expect(await db.run((q) => deadDeliveryIsFinalStopSteps(q, { kind: "outbox", id: 2 }))).toBe(
-      true,
-    );
-    expect(await db.run((q) => deadDeliveryIsFinalStopSteps(q, { kind: "outbox", id: 1 }))).toBe(
-      false,
-    );
-    expect(await db.run((q) => deadDeliveryIsFinalStopSteps(q, { kind: "job", id: 1 }))).toBe(
-      false,
-    );
   });
 
   test("a retry revives a current dead row or job once and refuses an obsolete job", async () => {
@@ -197,93 +181,5 @@ describePglite((connect) => {
       status: "pending",
       attempts: 0,
     });
-  });
-
-  test("dead elicitations of a question drop with a note, and a re-ask is recorded on its job", async () => {
-    const handle = await connect();
-    open.push(handle);
-    const { db } = handle;
-    await deadItem(db);
-
-    expect(await db.run((q) => dropDeadElicitationsSteps(q, "q-1", "Asked again."))).toBe(1);
-    expect(await db.run((q) => dropDeadElicitationsSteps(q, "q-1", "Asked again."))).toBe(0);
-    const row = await db.run((q) =>
-      q.one(
-        q.orm
-          .select({ status: q.t.outbox.status, error: q.t.outbox.error })
-          .from(q.t.outbox)
-          .where(eq(q.t.outbox.id, 1)),
-      ),
-    );
-    expect(row).toEqual({ status: "dropped", error: "boom Asked again." });
-
-    await db.run((q) => recordQuestionReaskSteps(q, 1, "q-2"));
-    const payload = (await db.run((q) => jobRow(q, 1)))?.payload;
-    expect(payload).toEqual({
-      itemId: "item-1",
-      reaskedAs: "q-2",
-    });
-  });
-
-  test("a question with a linked record is delivered again under a fresh key", async () => {
-    const handle = await connect();
-    open.push(handle);
-    const { db } = handle;
-    await deadItem(db);
-
-    expect(await db.run((q) => questionHasLinkedRecordsSteps(q, "q-1"))).toBe(false);
-    await seed(db, (q) =>
-      q.orm.insert(q.t.pushOutage).values({
-        repository: "acme/paws",
-        startedAt: 0,
-        lastError: "refused",
-        lastFailedAt: 0,
-        nextProbeAt: 0,
-        questionId: "q-1",
-      }),
-    );
-    expect(await db.run((q) => questionHasLinkedRecordsSteps(q, "q-1"))).toBe(true);
-
-    expect(await db.transaction((q) => redeliverQuestionSteps(q, "q-2", 1_000))).toBeNull();
-    const id = await db.transaction((q) => redeliverQuestionSteps(q, "q-1", 1_000));
-    expect(id).not.toBeNull();
-    const rows = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({
-            id: q.t.outbox.id,
-            status: q.t.outbox.status,
-            key: q.t.outbox.idempotencyKey,
-            payload: q.t.outbox.payload,
-            kind: q.t.outbox.deliveryKind,
-            generation: q.t.outbox.deliveryGeneration,
-          })
-          .from(q.t.outbox)
-          .where(eq(q.t.outbox.op, "elicitation"))
-          .orderBy(q.t.outbox.id),
-      ),
-    );
-    const elicitation = json(db, {
-      questionId: "q-1",
-      body: "Which repository?",
-    });
-    expect(rows).toEqual([
-      {
-        id: 1,
-        status: "dropped",
-        key: "question:q-1",
-        payload: elicitation,
-        kind: "critical",
-        generation: 0,
-      },
-      {
-        id: id!,
-        status: "pending",
-        key: `question:q-1${ELICITATION_REASK_SUFFIX}`,
-        payload: elicitation,
-        kind: "critical",
-        generation: 0,
-      },
-    ]);
   });
 });

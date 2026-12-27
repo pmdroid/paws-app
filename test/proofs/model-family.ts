@@ -1,5 +1,5 @@
 import { AgentServiceError } from "../../src/core";
-import { getRunProfileSteps, listWorkItems, syncSteps } from "../../src/db";
+import { getRunProfileSteps, syncSteps } from "../../src/db";
 import { ACME, ACME_B, type Proof } from "./harness";
 
 let newest = "gpt-6.2-sol";
@@ -8,7 +8,6 @@ let turns = 0;
 export default {
   covers: ["src/loop/orchestrator.ts", "src/runner-models/index.ts"],
   summary: "Model families resolve from the catalog at run start and stay pinned across retries.",
-  secondIssue: true,
   env: {
     PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
     PAWS_DEFAULT_IMPLEMENTER_MODEL: "sol",
@@ -31,9 +30,9 @@ export default {
     throw new AgentServiceError("Overloaded");
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor("first issue retries", () => turns === 2);
-    await proof.delegate(ACME_B);
+    await proof.start(ACME_B);
     await proof.waitFor("second issue starts", () => turns === 3);
     const models = proof.launches
       .filter((launch) => launch.purpose === "implement")
@@ -47,9 +46,7 @@ export default {
       [ACME, "gpt-6.2-sol"],
       [ACME_B, "gpt-6.3-sol"],
     ] as const) {
-      const item = (await listWorkItems(proof.store)).find(
-        (row) => row.linearIssueId === issue.issueId,
-      );
+      const item = await proof.item(issue);
       const saved = (await proof.store.run((q) => getRunProfileSteps(q, item!.currentRunId!))) as {
         profiles: unknown;
         requestedModels: unknown;

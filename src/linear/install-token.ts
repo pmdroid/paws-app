@@ -8,13 +8,12 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { closeCredentialRefreshSteps, openSecret, sealSecret } from "../credentials";
+import { openSecret, sealSecret } from "../credentials";
 import {
   type StoredLinearToken,
   LINEAR_INSTALL_STATE,
   type Installation,
 } from "../../packages/plugin-linear/src/linear";
-import { readStoredTokenSteps } from "./token";
 
 type Sealer = {
   seal(name: string, value: string): string;
@@ -23,7 +22,7 @@ type Sealer = {
 
 const tokenName = (installId: string) => `issue-source:${installId}:${LINEAR_INSTALL_STATE.token}`;
 
-/* Invariant: The one writer of the Paws Linear sign-in into an install: the sealed token, own-token, the app installation, the mark old readers look for, and no reconnect flag. */
+/* Invariant: The one writer of the Paws Linear sign-in into an install: the sealed token, the app installation, the mark sign-in readers look for, and no reconnect flag. */
 export function* saveLinearSignInSteps(
   q: Q,
   input: {
@@ -35,14 +34,11 @@ export function* saveLinearSignInSteps(
   },
 ): Steps<void> {
   const { installId, now } = input;
-  const { ownToken, installation, adopted, reconnect } = LINEAR_INSTALL_STATE;
+  const { installation, adopted, reconnect } = LINEAR_INSTALL_STATE;
   const text = JSON.stringify({ ...input.token, clientId: null });
   const sealed = input.secrets.seal(tokenName(installId), text);
   yield* setIssueSourceValueSteps(q, installId, "secret", LINEAR_INSTALL_STATE.token, sealed, now);
-  const values: [string, unknown][] = [
-    [ownToken, true],
-    [adopted, now],
-  ];
+  const values: [string, unknown][] = [[adopted, now]];
   if (input.installation) values.push([installation, input.installation]);
   for (const [key, value] of values)
     yield* setIssueSourceValueSteps(q, installId, "value", key, value, now);
@@ -88,23 +84,15 @@ export const linearSignInSecrets = (secretsDir: string): Sealer => ({
   open: (name, text) => openSecret(secretsDir, name, text),
 });
 
-// Why: Until every Paws has moved the sign-in, it lives either in an install or in the old row.
 export function* currentLinearSignInSteps(
   q: Q,
   secretsDir: string,
 ): Steps<StoredLinearToken | null> {
   const install = yield* linearSignInInstallSteps(q);
-  if (install === null) return yield* readStoredTokenSteps(q, secretsDir);
+  if (install === null) return null;
   return yield* linearSignInTokenSteps(q, install.id, linearSignInSecrets(secretsDir));
 }
 
 export async function linearSignInSaved(db: Db, secretsDir: string): Promise<boolean> {
   return (await db.run((q) => currentLinearSignInSteps(q, secretsDir))) !== null;
-}
-
-// Security: Linear rotates the refresh token on use, so once the install holds the sign-in the old row's refresh must not run again.
-export function* endOldLinearRefreshSteps(q: Q, secretsDir: string): Steps<boolean> {
-  const old = yield* readStoredTokenSteps(q, secretsDir);
-  if (old?.refreshToken == null) return true;
-  return yield* closeCredentialRefreshSteps(q, "linear", old.refreshToken);
 }

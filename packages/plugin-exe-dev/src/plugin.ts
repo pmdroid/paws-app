@@ -23,7 +23,7 @@ type ExeDevTransport = {
     request: { key: string; image?: string },
   ): Promise<ProviderVmRef>;
   getVm(name: string): Promise<{ state: Exclude<ProviderVmState, "missing">; status: string }>;
-  checkSharingAllowed?(name: string): Promise<void>;
+  checkSharingAllowed?(name: string, operation?: "createVm" | "resumeVm"): Promise<void>;
   verifyInbound?(name: string): Promise<void>;
   listVms(): Promise<readonly { status: string }[]>;
   deleteVm(name: string): Promise<"deleted" | "missing">;
@@ -99,29 +99,6 @@ export function createExeDevPackage(
   );
 }
 
-/* Why: Core runs exe.dev through steps that need more than the general VM interface. An installed copy without them is left out. */
-export function isExeDevVmPlugin(plugin: VmProviderPlugin): plugin is ExeDevVmPlugin {
-  const { adapter, checkKey, definition } = plugin as Partial<ExeDevVmPlugin>;
-  const parts: unknown[] = [
-    checkKey,
-    ...(
-      [
-        "create",
-        "status",
-        "delete",
-        "sleep",
-        "wake",
-        "exec",
-        "inspect",
-        "createIssueVm",
-        "verifyInbound",
-      ] as const
-    ).map((name) => adapter?.[name]),
-    ...(["install", "start"] as const).map((name) => adapter?.bootstrap?.[name]),
-  ];
-  return definition?.name === "exe-dev" && parts.every((part) => typeof part === "function");
-}
-
 export function createExeDevVmPlugin(
   client: ExeDevTransport,
   isMissing: (error: unknown) => boolean,
@@ -157,6 +134,7 @@ export function createExeDevVmPlugin(
     },
     async wake(name, reporter?: VmLifecycleReporter) {
       await reporter?.report({ stage: "waking" });
+      await client.checkSharingAllowed?.(name, "resumeVm");
       await client.resumeVm(name);
     },
     exec: (name, command, options?: { timeoutMs?: number }) =>

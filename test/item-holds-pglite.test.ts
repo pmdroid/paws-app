@@ -1,13 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
-  blockerCheckedAtSteps,
   getItemCandidateSteps,
   itemWaitSinceSteps,
   keepItemWaitsSteps,
   listItemHoldsSteps,
   listOverlapHoldAgesSteps,
-  recordBlockerChecksSteps,
   recordItemCandidateSteps,
   saveItemHolds,
   saveItemHoldsSteps,
@@ -100,15 +98,5 @@ describePglite((open) => {
     expect(await db.run((q) => itemWaitSinceSteps(q, "b", 1, 500))).toBe(400);
     await db.run((q) => keepItemWaitsSteps(q, []));
     expect(await db.run((q) => itemWaitSinceSteps(q, "b", 1, 600))).toBe(600);
-  });
-
-  test("a blocker check keeps its latest time", async () => {
-    const db = await connect(open, "a", "b");
-    expect(await db.run((q) => blockerCheckedAtSteps(q, "a"))).toBeNull();
-    await db.transaction((q) => recordBlockerChecksSteps(q, ["a", "b"], 10));
-    await db.transaction((q) => recordBlockerChecksSteps(q, ["a"], 5));
-    expect(await db.run((q) => blockerCheckedAtSteps(q, "a"))).toBe(10);
-    await db.transaction((q) => recordBlockerChecksSteps(q, ["b"], 20));
-    expect(await db.run((q) => blockerCheckedAtSteps(q, "b"))).toBe(20);
   });
 });

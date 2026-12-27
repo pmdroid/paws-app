@@ -12,12 +12,7 @@ import {
   storeArtifactObjectSteps,
   type Db,
 } from "../src/db";
-import { createLinearFileTransfer } from "../src/linear";
-import {
-  backfillLinearSnapshots,
-  createLinearArtifactPublisher,
-  createLinearArtifactReader,
-} from "../src/loop";
+import { backfillLinearSnapshots, createLinearArtifactReader } from "../src/loop";
 import {
   createFakeRunFileObjects,
   withSealedRunFileObjects,
@@ -284,7 +279,7 @@ test("a database or bucket error on one snapshot is reported for that file and t
   expect(rerun).toMatchObject({ copied: [PENDING], alreadyShared: [SHARED, empty], failed: [] });
 });
 
-test("an empty home reads every migrated file and finishes the pending upload with the original disk gone", async () => {
+test("an empty home reads every migrated file with the original disk gone", async () => {
   const host = await originalHost();
   await backfillSharedStorage({ ...host, store: host.db, objects: host.bucket });
   rmSync(host.home, { recursive: true, force: true });
@@ -300,59 +295,6 @@ test("an empty home reads every migrated file and finishes the pending upload wi
     [SHARED, host.bytes.shared],
   ] as const)
     expect((await read(artifactId))?.bytes).toEqual(bytes);
-
-  const puts: { url: string; body: Uint8Array }[] = [];
-  let prepares = 0;
-  let uploaded: Uint8Array | null = null;
-  const files = createLinearFileTransfer({
-    client: {
-      async query() {
-        prepares++;
-        throw new Error("the pending upload should reuse its stored grant");
-      },
-    },
-    auth: { ensureFresh: async () => "host-only-token" },
-    fetch: async (url, request) => {
-      if (request?.method === "PUT") {
-        uploaded = new Uint8Array(request.body as Uint8Array);
-        puts.push({ url: String(url), body: uploaded });
-        return new Response(null, { status: 200 });
-      }
-      return uploaded === null ? new Response(null, { status: 404 }) : new Response(uploaded);
-    },
-  });
-  const publisher = await createLinearArtifactPublisher({
-    store: host.db,
-    files,
-    secretsDir,
-    objects,
-    itemId: "item",
-    issueId: "issue",
-    sessionId: "session",
-  });
-  const snapshot = host.bytes.pending;
-  expect(
-    await publisher.publish(
-      {
-        path: `${PENDING}.png`,
-        displayName: `${PENDING}.png`,
-        mimeType: "image/png",
-        sizeBytes: snapshot.byteLength,
-        sha256: sha256(snapshot),
-        bytes: new Blob([snapshot]),
-      },
-      {
-        itemId: "item",
-        runId: "run-2",
-        worktreePath: "/unused",
-        role: "implementer",
-        signal: new AbortController().signal,
-      },
-    ),
-  ).toMatchObject({ url: ASSET });
-  expect(prepares).toBe(0);
-  expect(puts).toEqual([{ url: SIGNED, body: snapshot }]);
-  expect(existsSync(join(secretsDir, "linear-artifacts"))).toBe(false);
 });
 
 test("paws storage backfill refuses to run without the shared deployment's database and key", async () => {

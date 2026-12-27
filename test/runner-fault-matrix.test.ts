@@ -1,3 +1,11 @@
+import {
+  attachTestWork,
+  postedTexts,
+  seedTestWorkspace,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "./start-work";
 import { boundResultSubmissions } from "./bound-runner-account";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
@@ -13,37 +21,27 @@ import { JOB_KIND, systemClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  bindLinearSessionTask,
-  consumeWorkspaceBootstrap,
   getWorkItem,
   heartbeatInstance,
   INSTANCE_DEAD_MS,
   listJobs,
   listRuns,
   listWorkItems,
-  putWorkspaceUser,
-  recordLinearInstallation,
   recordRunnerHostStatus,
   releaseRunnerReservationSteps,
   reserveRunnerSlot,
   resumeUsagePauseNow,
   runnerReservationHolder,
   saveRunProfileSteps,
+  standaloneTeamId,
   runnerTurnWaitSteps,
   takeOverGoneRuns,
   wakeRunnerTurnWaitSteps,
   type Q,
 } from "../src/db";
-import { syncItemDependencies } from "../src/intake";
 import { boundGitHubHost } from "../packages/plugin-github/src/host";
 import { BranchMovedError, createFakeRepositoryAccess, createRepositoryReader } from "../src/git";
 import type { GitHubClient } from "../packages/plugin-github/src/github";
-import {
-  createFakeLinearIssueLifecycle,
-  createFakeTracker,
-  createLinearClient,
-} from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import {
   createRemoteAgentRunner,
   publishBundleHandler,
@@ -59,7 +57,7 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork, RUNNER_LIVE_GRACE_MS, runnerTurnWaitHandler } from "../src/runner-work";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../src/runner-worker";
 import { restoredCheckpointNote } from "../src/runner-backend";
-import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { unownedGitExec } from "./e2e-harness";
 import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
@@ -77,7 +75,7 @@ type Fault =
   | "usage-limit"
   | "api-error"
   | "preparation-usage-limit"
-  | "linear-503"
+  | "service-503"
   | "restarted"
   | "restarted-again"
   | "silent-live"
@@ -104,6 +102,7 @@ const HUNG_RUN_MS = 900;
 const RUN_HUNG = "The agent sent nothing for ";
 const BELOW_MINIMUM = "Runner below minimum version ";
 const GITHUB_URL = "https://github.com/acme/fixture.git";
+const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 test.each([
   [
     "no paired runner",
@@ -353,8 +352,8 @@ test("a fenced lease on every attempt asks after three attempts instead of defer
   expect(result.questions[0]!.body).toContain(`WIP commit ${result.checkpointSha}`);
 }, 60_000);
 
-test("a Linear 503 while the task starts on its runner is retried and the task reaches Closeout", async () => {
-  const result = await runRemoteFault("linear-503");
+test("a service's 503 while the task starts on its runner is retried and the task reaches Closeout", async () => {
+  const result = await runRemoteFault("service-503");
   expect(result.state, result.detail).toBe("merge_queue");
   expect(result.errors, result.detail).toEqual([]);
   expect(result.retries, result.detail).toEqual([1]);
@@ -362,7 +361,7 @@ test("a Linear 503 while the task starts on its runner is retried and the task r
   expect(
     result.thoughts.some(
       (body) =>
-        body.includes("Linear GraphQL HTTP 503") && /Paws tries again in \d+ s\.$/.test(body),
+        body.includes("Identity service HTTP 503") && /Paws tries again in \d+ s\.$/.test(body),
     ),
     result.detail,
   ).toBe(true);
@@ -519,27 +518,7 @@ async function runRemoteFault(fault: Fault) {
 
   const { db, close } = await tempStore();
   const now = Date.now();
-  const userId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  const workspace = await consumeWorkspaceBootstrap(db, {
-    id: workspaceId(),
-    organizationId: "org",
-    name: "Fixture",
-    userId,
-    tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now)),
-    now,
-  });
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .insert(q.t.workspaceRepository)
-        .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "team" }),
-    ),
-  );
+  await seedTestWorkspace(db, [REPOSITORY]);
   const runnerRow = (q: Q, values: Partial<typeof q.t.runner.$inferInsert>) =>
     q.exec(q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, runnerId)));
   const control = createRunnerControl({
@@ -552,8 +531,8 @@ async function runRemoteFault(fault: Fault) {
     csr: fakeRunnerCsr("client"),
   };
   const owner = {
-    workspaceId: workspace.id,
-    userId,
+    workspaceId: TEST_WORKSPACE,
+    userId: TEST_STARTER,
     role: "admin" as const,
     authenticatedAt: now,
     teamIds: [],
@@ -582,14 +561,6 @@ async function runRemoteFault(fault: Fault) {
   const results = createRunnerResults({ store: db, work, now: clockNow });
   const health = createRunnerHealth({ store: db, work, now: clockNow });
   boundResultSubmissions(db, results, health);
-  const lifecycle = createFakeLinearIssueLifecycle({
-    id: "issue",
-    teamId: "team",
-    assigneeId: "owner",
-    delegateId: "app-user",
-    stateType: "started",
-    projectId: "project",
-  });
   const runner = {
     faulty: true,
     stale: false,
@@ -674,15 +645,14 @@ async function runRemoteFault(fault: Fault) {
       throw new Error("GitHub git push: the connection closed before the server replied");
   };
   let late: (() => Promise<void>) | null = null;
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-42",
       title: "Write output",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const publishLost = publishBundleHandler(
     db,
     publish,
@@ -780,16 +750,9 @@ async function runRemoteFault(fault: Fault) {
           await seedRun(db, "occupant", (await listWorkItems(db))[0]!.id);
           await reserveRunnerSlot(db, { runId: "occupant", runnerId, instanceId, now: clockNow() });
         }
-        if (fault === "linear-503" && runner.faulty) {
+        if (fault === "service-503" && runner.faulty) {
           runner.faultedAttempts++;
-          await createLinearClient({
-            auth: {
-              hasToken: async () => true,
-              ensureFresh: async () => "synthetic-linear-token",
-              forceRefresh: async () => "synthetic-linear-token",
-            },
-            fetch: async () => new Response("", { status: 503 }),
-          }).query("query { viewer { id } }");
+          throw Object.assign(new Error("Identity service HTTP 503"), { status: 503 });
         }
         return {
           login: "paws[bot]",
@@ -801,7 +764,7 @@ async function runRemoteFault(fault: Fault) {
 
     const jobs = new JobLoop(db, systemClock);
     if (fault !== "sealed-restart") jobs.register(PUBLISH_BUNDLE_JOB, recovery);
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
       ...(fault === "sealed-restart" ? { instanceId } : {}),
       ...(offlineIssueVm && {
@@ -815,8 +778,8 @@ async function runRemoteFault(fault: Fault) {
       outbox,
       pawsRoot: root,
       home: root,
-      tracker,
-      repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
+      issues,
+      repositories: [REPOSITORY],
       publicationGitExec: unownedGitExec,
       githubMirrors: sealed,
       githubForRepository: forGitHub(() => binding),
@@ -890,7 +853,7 @@ async function runRemoteFault(fault: Fault) {
   async function recoverOnce() {
     if (!runner.faulty) return;
     if (fault === "below-minimum-expired") {
-      if (!tracker.progress.some((update) => update.body.startsWith(BELOW_MINIMUM))) return;
+      if (!(await postedTexts(db)).some((update) => update.body.startsWith(BELOW_MINIMUM))) return;
       runner.faulty = false;
       live.clear();
       await recordRunnerHostStatus(
@@ -1391,9 +1354,9 @@ async function runRemoteFault(fault: Fault) {
           runner.outdated = (
             await db.run((q) =>
               eligibleRunnersSteps(q, {
-                workspaceId: workspace.id,
-                teamId: "team",
-                ownerUserId: userId,
+                workspaceId: TEST_WORKSPACE,
+                teamId: standaloneTeamId(TEST_WORKSPACE),
+                ownerUserId: TEST_STARTER,
                 agent: "claude",
                 purpose: "work",
               }),
@@ -1417,43 +1380,7 @@ async function runRemoteFault(fault: Fault) {
         locate: (path) => (path === mirror ? { access: remote, repository: "acme/fixture" } : null),
       }),
     );
-    await worker.orchestrator.onLinearEvent({
-      dedupeKey: "created:issue",
-      deliveryId: null,
-      source: "webhook",
-      action: "created",
-      sessionId: "session",
-      issueId: "issue",
-      activityId: null,
-      actorId: null,
-      body: null,
-      signal: null,
-      updatedAtMs: Date.now(),
-      payload: "{}",
-    });
-    const item = (await listWorkItems(db))[0]!;
-    await recordLinearInstallation(db, {
-      organizationId: "org",
-      oauthClientId: "app",
-      appUserId: "app-user",
-      sessionId: "session",
-      teamId: "team",
-      observedAtMs: now,
-    });
-    await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-    await db.run((q) =>
-      q.exec(
-        q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, item.id)),
-      ),
-    );
-    await syncItemDependencies(db, {
-      itemId: item.id,
-      workspaceId: workspace.id,
-      expectedGeneration: 0,
-      tracker,
-      lifecycle,
-    });
-    await worker.orchestrator.reconcileExecution();
+    const item = await worker.orchestrator.startIssue();
     const deadline = Date.now() + 45_000;
     while (
       Date.now() < deadline &&
@@ -1469,13 +1396,13 @@ async function runRemoteFault(fault: Fault) {
       }
     }
     while ((await outbox.tick()).length > 0) await outbox.idle();
-    const progress = (kind: string) =>
-      tracker.progress.filter((update) => update.kind === kind).map((update) => update.body);
+    const progress = async (kind: string) =>
+      (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body);
     return {
       state: (await getWorkItem(db, item.id))?.state ?? null,
-      thoughts: progress("thought"),
-      actions: progress("action"),
-      errors: progress("error"),
+      thoughts: await progress("thought"),
+      actions: await progress("action"),
+      errors: await progress("error"),
       retries: (await listJobs(db))
         .filter((job) => job.queue === JOB_KIND.resume)
         .map((job) => (job.payload as { retry?: number }).retry ?? 0),
@@ -1527,7 +1454,7 @@ async function runRemoteFault(fault: Fault) {
         jobs: (await listJobs(db)).map(
           (job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`,
         ),
-        progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+        progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
         faultedAttempts: runner.faultedAttempts,
         takeOvers: runner.takeOvers,
       }),

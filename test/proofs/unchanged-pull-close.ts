@@ -24,7 +24,7 @@ export default {
           ],
   async run(proof) {
     proof.github.ci.failed = true;
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the pull request is open and waits on CI",
       async () => (await proof.itemState()) === "merge_queue" && proof.github.opened.length === 1,
@@ -35,7 +35,7 @@ export default {
       async () => (await proof.itemState()) === "awaiting_input" && proof.launches.length === 2,
       120_000,
     );
-    const question = proof.linear.questions.at(-1);
+    const question = (await proof.questions()).at(-1);
     proof.expect(
       "the question names the open pull request and offers close or keep",
       asked &&
@@ -53,11 +53,11 @@ export default {
       await proof.transitions(),
     );
     const branch = proof.github.opened[0]!.head;
-    await proof.answerInLinear("Close the pull request and complete");
+    await proof.answer("Close the pull request and complete");
     const closed = await proof.waitFor("the pull request is closed", () =>
       proof.github.closed.has(1),
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     proof.expect(
       "the item completed with answer_completed and nothing merged",
       closed &&
@@ -76,10 +76,12 @@ export default {
       proof.github.calls.filter((call) => call.method === "DELETE"),
     );
     proof.expect(
-      "Linear got a final response and the issue moved to completed",
-      proof.linear.progress.at(-1)?.body.startsWith("Completed without merging") === true &&
-        proof.linear.issueStateTypes.get(ACME.issueId) === "completed",
-      proof.linear.progress.at(-1),
+      "The session got a final response and the issue moved to completed",
+      (await proof.posts()).at(-1)?.body.startsWith("Completed without merging") === true &&
+        proof.issueUpdates.some(
+          ({ update }) => update.kind === "status" && update.status === "done",
+        ),
+      (await proof.posts()).at(-1),
     );
   },
 } satisfies Proof;

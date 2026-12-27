@@ -87,7 +87,7 @@ export async function startWithFailedCi(
     return result;
   };
   github.ci.failed = true;
-  await proof.delegate();
+  await proof.start();
   if (!(await proof.waitFor("the pull request waits on its initial CI", () => waitingForCi(proof))))
     throw new Error("The pull request did not wait for initial CI");
   clock.advance(60_000);
@@ -157,8 +157,8 @@ items:
         transitions.at(-1)?.event === "closeout_accepted" &&
         transitions.at(-1)?.from === "running" &&
         transitions.filter((row) => row.to === "verifying").length === 1 &&
-        proof.linear.questions.length === 0,
-      { records, transitions, tools, questions: proof.linear.questions },
+        (await proof.questions()).length === 0,
+      { records, transitions, tools, questions: await proof.questions() },
     );
     const repository = { full_name: "acme/widgets" };
     const check = {
@@ -224,15 +224,15 @@ items:
     const asked = await proof.waitFor(
       "the rerun fails and Paws reaches the CI fix limit",
       async () =>
-        (await proof.itemState()) === "awaiting_input" && proof.linear.questions.length > 0,
+        (await proof.itemState()) === "awaiting_input" && (await proof.questions()).length > 0,
     );
     proof.expect(
       "the rerun-only turn used the single fix round",
       asked &&
         (await fixRounds(proof.store, item!.id)) === 1 &&
         proof.launches.length === 2 &&
-        proof.linear.questions[0]!.body.includes("used all 1 fix round"),
-      proof.linear.questions,
+        (await proof.questions())[0]!.body.includes("used all 1 fix round"),
+      await proof.questions(),
     );
   },
 } satisfies Proof;

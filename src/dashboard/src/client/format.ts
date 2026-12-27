@@ -147,11 +147,9 @@ export function waitReason(item: WaitingItem): string | null {
 const HELD_LINES: Record<HeldReason, string> = {
   blocked: "blocked by another issue",
   project: "its project has not released it yet",
-  reconciling: "Linear changes are still syncing",
-  snapshot: "reading its dependencies from Linear",
   cap: "its owner already runs the most items at once",
   slot: "no free slot on any runner",
-  workspace: "no Linear workspace is configured",
+  workspace: "its workspace is not ready",
   overlap: "another item that changes the same conflict-prone files has to merge first",
   paused: "new starts in its repository are paused",
 };

@@ -11,7 +11,6 @@ import {
   insertQueuedItem,
   type WorkItemRecord,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { tempStore } from "./pglite";
 
@@ -42,7 +41,6 @@ test("a task keeps the commit policy it started with when credit changes mid-fli
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: root,
-    tracker: createFakeTracker(),
     repositories: [
       {
         owner: "pmdroid",

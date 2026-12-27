@@ -1015,3 +1015,19 @@ test("the sign-in choice follows the agent, also after Cancel", async () => {
   expect(pick("agent").value).toBe("sample-agent");
   expect([pick("auth").disabled, pick("auth").value]).toEqual([true, "api_key"]);
 });
+
+test("off workspace agents keep saved accounts but aren't offered for new accounts", () => {
+  const html = renderAgentAccountSettings({
+    canManage: true,
+    accounts: [{ ...account("A1", "Old account"), agent: "opencode" }],
+    offAgents: ["opencode", "codex"],
+    runners: {},
+    busy: null,
+    error: null,
+    confirm: null,
+  });
+  expect(html).toContain("Old account");
+  expect(html).toContain("Off for this workspace");
+  expect(html).not.toContain('<option value="opencode">');
+  expect(html).not.toContain('<option value="codex">');
+});

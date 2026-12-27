@@ -1,3 +1,4 @@
+import { blockIssues } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { formatEvidenceSummary } from "../src/closeout";
@@ -12,7 +13,6 @@ import {
   getWorkItem,
   insertQueuedItem,
   putWorkspaceUser,
-  saveTaskBlocks,
   saveWorkItemProject,
   type Db,
 } from "../src/db";
@@ -75,16 +75,7 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
       id: "linear-exports",
       name: "Exports",
     });
-    await saveTaskBlocks(
-      db,
-      [merging.linearIssueId!],
-      [
-        {
-          blockerLinearIssueId: waiting.linearIssueId!,
-          blockedLinearIssueId: merging.linearIssueId!,
-        },
-      ],
-    );
+    await blockIssues(db, [waiting.linearIssueId!, merging.linearIssueId!]);
 
     const parked = await beginImplementRun(db, waiting.id, NOW);
     await applyWorkItemEvent(db, waiting.id, "blocking_question");

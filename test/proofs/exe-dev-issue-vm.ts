@@ -1,5 +1,6 @@
 import { fakeBoatAdapter } from "../fake-boat-plugin";
-import { createExeDevVmPlugin, builtInVms, exeDevVmDefinition } from "../../src/plugins";
+import { createExeDevVmPlugin, exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
+import { TEST_VMS, testOwnVms } from "../vm-providers";
 import { eq } from "drizzle-orm";
 import { vmProviderTokenPath } from "../../src/config";
 import { FakeClock } from "../../src/core";
@@ -80,7 +81,7 @@ export default {
       yield* reportIssueVmPhaseSteps(q, itemId, at);
     };
     const drivers = createIssueVmDrivers(db, undefined, {
-      ...builtInVms({
+      ...testOwnVms({
         exeDev: createExeDevVmPlugin(exeDev, () => false).adapter,
         boat: fakeBoatAdapter(createFakeBoat()),
       }),
@@ -269,7 +270,7 @@ export default {
         Bun.deepEquals(larger.provisionedSize, { vcpus: 4, memoryGb: 8, diskGb: 40 }) &&
         createLarger?.vm === thirdName &&
         createLarger?.command?.includes("--disk=40GB") === true &&
-        issueVmHourlyUsd(larger) === 0.21 + (15 * 0.08) / 730.5,
+        issueVmHourlyUsd(larger, TEST_VMS) === 0.21 + (15 * 0.08) / 730.5,
       { larger, createLarger },
     );
     proof.expect(
@@ -314,7 +315,7 @@ export default {
     }
     for (let index = 0; index < provisioned.length; index += 1) {
       clock.advance(31_000);
-      await proof.flushLinear();
+      await proof.flushPosts();
     }
     for (const [itemId, count] of [
       ["first", 1],
@@ -322,14 +323,14 @@ export default {
       ["boat-packages", 1],
       ["boat-plain", 0],
     ] as const) {
-      const lines = proof.linear.progress.filter(
-        ({ sessionId, kind, body }) =>
-          sessionId === `session-${itemId}` &&
+      const lines = (await proof.posts()).filter(
+        ({ itemId: posted, kind, body }) =>
+          posted === itemId &&
           kind === "thought" &&
           body === "Installing the repository's packages on the issue VM.",
       );
       proof.expect(
-        `Linear posts the package phase ${count} time(s) for ${itemId}`,
+        `The session gets the package phase ${count} time(s) for ${itemId}`,
         lines.length === count,
         lines,
       );

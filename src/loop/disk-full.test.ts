@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { enqueueOutbox } from "../db";
-import { hostDiskFullThoughtKeySteps } from "./disk-full";
+import { recordSessionActivitySteps } from "../db";
+import { HOST_DISK_FULL_THOUGHT, hostDiskFullThoughtKeySteps } from "./disk-full";
 import { tempStore } from "../../test/pglite";
 
 const HOUR = 60 * 60_000;
@@ -11,14 +11,16 @@ test("an item gets at most one disk-full thought per hour", async () => {
     const post = async (itemId: string, now: number) => {
       const key = await db.run((q) => hostDiskFullThoughtKeySteps(q, itemId, now));
       if (key !== null)
-        await enqueueOutbox(db, {
-          target: "linear",
-          op: "activity",
-          orderingKey: `ses-${itemId}`,
-          idempotencyKey: key,
-          payload: {},
-          now,
-        });
+        await db.run((q) =>
+          recordSessionActivitySteps(q, {
+            sessionId: `ses-${itemId}`,
+            itemId,
+            kind: "thought",
+            body: HOST_DISK_FULL_THOUGHT,
+            sourceKey: `post:${key}`,
+            now,
+          }),
+        );
       return key !== null;
     };
     const start = 10 * HOUR;

@@ -10,7 +10,6 @@ for (const create of [createCodexProvider, createOpencodeProvider]) {
     const registered = createAgentProviderRegistry({
       integrations: AGENT_PACKAGES,
       builtins: [provider],
-      pluginSystem: false,
       allowed: new Set(),
     }).resolve(provider.definition.name);
     const method = agentSignIn(registered, "subscription");

@@ -208,7 +208,6 @@ export default {
   ],
   summary:
     "Paws starts with no agent. Its first admin signs in with GitHub, connects a repository and saves work, which waits. The admin installs an agent's package and restarts Paws, and that agent's work on the same item is merged",
-  forbidLinear: true,
   agent: () => [],
   async run(proof) {
     const root = join(process.env.PAWS_VERIFY_ROOT!, "standalone");

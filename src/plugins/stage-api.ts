@@ -17,6 +17,7 @@ export type VerifierObservation = Readonly<{ findings: readonly Finding[] }>;
 
 export type VerifyVerdict =
   | { kind: "pass"; evidence: readonly EvidenceRef[] }
+  | { kind: "visual_review"; evidence: readonly EvidenceRef[] }
   | { kind: "send_back"; findings: readonly Finding[]; evidence: readonly EvidenceRef[] }
   | { kind: "fail"; code: string }
   | { kind: "needs_input"; question: QuestionDraft }
@@ -65,6 +66,47 @@ export type ImplementerTurn =
   | Readonly<{ ended: "asked"; question: QuestionDraft }>
   | Readonly<{ ended: "stopped"; code: string }>;
 
+export type CandidateSide = "head" | "base";
+export type StageToolDownload = Readonly<{ url: string; sha256: string; archiveMember?: string }>;
+export type StageTool = Readonly<{
+  name: string;
+  version: string;
+  downloads: Readonly<{ x64: StageToolDownload; arm64: StageToolDownload }>;
+  trustedFiles?: readonly Readonly<{ path: string; content: string }>[];
+  discardStderr?: boolean;
+  outputJsonFields?: readonly Readonly<{ name: string; type: "string" | "integer" }>[];
+  httpsHosts?: readonly string[];
+  requiresFullHistory?: boolean;
+  refuseCandidateFiles?: readonly string[];
+}>;
+export type ToolRequest = Readonly<{
+  tool: string;
+  args: readonly string[];
+  on: CandidateSide;
+}>;
+export type ToolResult = Readonly<{
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  files: readonly Readonly<{ path: string; source: Blob }>[];
+}>;
+export type VisitPagesRequest = Readonly<{
+  handle: ObservationHandle;
+  paths: readonly string[];
+  script: string;
+  viewport: Readonly<{ width: number; height: number }>;
+  colorScheme?: "light" | "dark";
+  fixedTime?: string;
+  disableAnimations?: boolean;
+  ignoreSelectors?: readonly string[];
+}>;
+export type PageObservation = Readonly<{
+  path: string;
+  status: number;
+  result: JsonValue;
+  screenshot: Blob;
+}>;
+
 export interface VerifyContext {
   readTask(): Promise<ImplementTask>;
   /* Invariant: One turn of the configured implementer on the work item's own branch. Only the built-in implement stage gets it. */
@@ -73,8 +115,14 @@ export interface VerifyContext {
   runChecks(): Promise<CheckResults>;
   /* Invariant: One turn of the configured reviewer on a read-only checkout. Only the built-in review stage gets it. */
   runReviewer(): Promise<Readonly<{ findings: readonly Finding[] }>>;
-  launchTrustedCandidate(): Promise<ObservationHandle>;
+  launchTrustedCandidate(on?: CandidateSide): Promise<ObservationHandle>;
+  runTool(request: ToolRequest): Promise<ToolResult>;
+  visitPages(request: VisitPagesRequest): Promise<readonly PageObservation[]>;
   runIndependentVerifier(handle: ObservationHandle): Promise<VerifierObservation>;
+  compareScreenshots(
+    before: Blob,
+    after: Blob,
+  ): Promise<Readonly<{ same: boolean; changed: number; total: number; difference?: Blob }> | null>;
   storeEvidence(artifact: EvidenceDraft): Promise<EvidenceRef>;
   reportProgress(note: string): Promise<void>;
 }

@@ -225,6 +225,7 @@ export function createIssueVmLifecycle(
     ...options.deadlineMs,
   };
   const checkedAt = new Map<string, number>();
+  const undriven = new Set<string>();
   const shutdown = new AbortController();
   const claims = new Set<Claim>();
   const advancing = new Map<string, Promise<void>>();
@@ -593,7 +594,13 @@ export function createIssueVmLifecycle(
     const driver = Object.hasOwn(options.drivers, vm.provider)
       ? options.drivers[vm.provider]
       : undefined;
-    if (driver === undefined) throw new Error(`No issue VM driver for ${vm.provider}`);
+    if (driver === undefined) {
+      // Why: A provider's plugin only appears at a start, so one line for each VM says it all.
+      if (!undriven.has(vm.id))
+        journal(`issue_vm_kept vm=${vm.id} reason="No issue VM driver for ${vm.provider}"`);
+      undriven.add(vm.id);
+      return false;
+    }
     if (vm.state === "unknown") return reconcile(vm, driver);
     if (vm.operation !== null) {
       if (now() < (vm.deadlineAt ?? 0)) return false;

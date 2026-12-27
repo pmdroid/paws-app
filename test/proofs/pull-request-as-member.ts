@@ -23,14 +23,14 @@ export const implement: Proof["agent"] = (input) =>
     : [];
 
 export async function openedPullCalls(proof: ProofContext) {
-  await proof.delegate();
+  await proof.start();
   await proof.waitFor(
     "the item is merged",
     async () =>
       ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
     120_000,
   );
-  await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+  await proof.waitFor("queued posts are saved", () => false, 1_000);
   const creates = proof.github.calls.filter(
     (call) => call.method === "POST" && call.path.endsWith("/pulls"),
   );

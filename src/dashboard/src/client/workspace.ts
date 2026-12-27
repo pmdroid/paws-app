@@ -16,7 +16,6 @@ import { settingsStatus } from "./settings-markup";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type BrowserSession = {
-  pluginSystem?: boolean;
   linearMissing?: boolean;
   userId?: string;
   role: string;
@@ -245,7 +244,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   );
   if (session.role === "admin") {
     if (linear && linearRuns) initializeLinearRotations(root, session.csrfToken);
-    initializeWorkspaceGitHub(root, session.csrfToken, linear, session.pluginSystem === true);
+    initializeWorkspaceGitHub(root, session.csrfToken, linear);
   }
   showWorkspaceSettingsPage(page());
   return true;

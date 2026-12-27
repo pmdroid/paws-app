@@ -12,7 +12,6 @@ import {
   failedWorkspaceKeysSteps,
   firstWorkspaceIdSteps,
   reachedCostBudgetLevelsSteps,
-  inboxBacklogSteps,
   activeIssueVmProviderHoldsSteps,
   ISSUE_VM_TAILNET_HOLD_STATUS,
   listIssueVmOversizeSteps,
@@ -63,8 +62,6 @@ export const TEST_TIMEOUT_WINDOW_MS = 2 * 60 * MINUTE_MS;
 export const DEAD_OUTBOX_WINDOW_MS = 60 * MINUTE_MS;
 export const IDLE_FREE_SLOTS = 2;
 export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
-export const INTAKE_BACKLOG_WARNING_MS = 10 * MINUTE_MS;
-export const INTAKE_BACKLOG_CRITICAL_MS = 30 * MINUTE_MS;
 export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
@@ -211,22 +208,6 @@ function idleCapacity(
       detail: `No item has been queued for ${IDLE_WINDOW_MS / MINUTE_MS} minutes.`,
       since: facts.lastQueuedAt ?? now - IDLE_WINDOW_MS,
       count: facts.freeSlots,
-    },
-  ];
-}
-
-function intakeBacklog(backlog: { depth: number; oldestAt: number }, now: number): Alert[] {
-  const age = now - backlog.oldestAt;
-  if (backlog.depth === 0 || age <= INTAKE_BACKLOG_WARNING_MS) return [];
-  const minutes = Math.floor(age / MINUTE_MS);
-  return [
-    {
-      id: "intake_backlog",
-      severity: age >= INTAKE_BACKLOG_CRITICAL_MS ? "critical" : "warning",
-      title: `Linear intake is ${minutes} minutes behind`,
-      detail: `${backlog.depth} Linear events wait for intake; the oldest arrived ${minutes} minutes ago.`,
-      since: backlog.oldestAt,
-      count: backlog.depth,
     },
   ];
 }
@@ -870,7 +851,6 @@ export async function readAlerts(
       deadOutbox: now - DEAD_OUTBOX_WINDOW_MS,
     }),
   );
-  const backlog = await db.run((q) => inboxBacklogSteps(q, now));
   const orphans = orphanedBlockers(await db.run((q) => orphanedBlockerFactsSteps(q)), now);
   const sessionAlerts = new Map(orphans.map((alert) => [alert.id, alert]));
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
@@ -955,7 +935,6 @@ export async function readAlerts(
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),
     ...idleCapacity(facts, now),
-    ...intakeBacklog(backlog, now),
     ...sessionAlerts.values(),
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),

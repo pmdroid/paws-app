@@ -15,6 +15,7 @@ import type {
 type Ref = { id: string; sha256: string };
 type StageVerdict =
   | { kind: "pass"; evidence: readonly Ref[] }
+  | { kind: "visual_review"; evidence: readonly Ref[] }
   | { kind: "send_back"; findings: readonly Finding[]; evidence: readonly Ref[] }
   | { kind: "blocked"; reason: string }
   | { kind: "fail"; code: string };
@@ -23,6 +24,7 @@ type Stage = {
   displayName: string;
   implementationVersion: string;
   inputDigests: Readonly<Record<string, string>>;
+  reviewed?(head: string, evidence: readonly Ref[]): Promise<boolean>;
   run(candidate: {
     base: string;
     head: string;
@@ -67,6 +69,7 @@ function validate(verdict: StageVerdict): StageVerdict {
       if (verdict.code.trim()) return { kind: "fail", code: verdict.code };
       break;
     case "pass":
+    case "visual_review":
     case "send_back": {
       const evidence = verdict.evidence.map(({ id, sha256 }) => {
         if (!id.trim() || !/^(sha256:)?[0-9a-f]{64}$/i.test(sha256))
@@ -74,6 +77,11 @@ function validate(verdict: StageVerdict): StageVerdict {
         return { id, sha256 };
       });
       if (verdict.kind === "pass") return { kind: "pass", evidence };
+      if (verdict.kind === "visual_review") {
+        if (!evidence.length || new Set(evidence.map((ref) => ref.id)).size !== evidence.length)
+          throw new Error("Visual review needs distinct evidence");
+        return { kind: "visual_review", evidence };
+      }
       const parsed = parseFindings(JSON.stringify(verdict.findings));
       if (parsed.ok && parsed.findings.length)
         return { kind: "send_back", findings: parsed.findings, evidence };
@@ -165,6 +173,19 @@ export async function verifyItems(
               flag: "wx",
             });
             await rename(tmp, file);
+          }
+          if (result.kind === "visual_review") {
+            const approved = (await now.reviewed?.(head, result.evidence)) === true;
+            row.state = approved ? "passed" : "missing";
+            row.message = approved
+              ? "Screenshots approved"
+              : "These pages look different. Is that right?";
+            row.stage = {
+              ...info,
+              evidence: [...result.evidence],
+              ...(approved ? {} : { visualReview: true }),
+            };
+            return;
           }
           row.state = result.kind === "pass" ? "passed" : "failed";
           row.message =

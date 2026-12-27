@@ -17,7 +17,6 @@ import { journal } from "../journal";
 import { REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";
-import { questionSession } from "./item-reads";
 
 export type MainPolicyError = {
   message: string;
@@ -178,7 +177,7 @@ function* askAboutPolicySteps(
   now: number,
 ): Steps<void> {
   const current = yield* getWorkItemSteps(q, item.id);
-  if (!current || current.cancelRequested || questionSession(current) === null) return;
+  if (!current || current.cancelRequested) return;
   if (outage.path === REPOSITORY_CONFIG_PATH && current.state !== "queued") return;
   const asked = yield* askSteps(
     q,

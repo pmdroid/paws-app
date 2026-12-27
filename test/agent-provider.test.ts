@@ -14,20 +14,16 @@ const sample = createFakeAgentProvider();
 const host = {
   integrations: AGENT_PACKAGES,
   builtins: [],
-  pluginSystem: true,
   allowed: new Set(["sample-agent"]),
-  experimental: () => [sample],
+  installed: () => [sample],
 };
 
-test("the host keeps shipped agents available with plugins off and preserves default profiles", () => {
+test("the host keeps shipped agents available without installed ones and preserves default profiles", () => {
   const builtins = ["claude", "codex", "opencode"].map((id) => createFakeAgentProvider(id, id));
   const registry = createAgentProviderRegistry({
     ...host,
     builtins,
-    pluginSystem: false,
-    experimental: () => {
-      throw new Error("initialized while off");
-    },
+    installed: undefined,
   });
   const defaults = resolveAgentProfiles(emptyConfigFile(loadDeploymentDefaults({})));
   expect(registry.list().map((entry) => entry.name)).toEqual(["claude", "codex", "opencode"]);
@@ -57,10 +53,10 @@ test("discovery, stage selection and sign-ins use scoped IDs", async () => {
 
 test("ambiguous registrations and installation instructions fail before discovery", () => {
   const register = (changes: Partial<AgentProvider>) =>
-    createAgentProviderRegistry({ ...host, experimental: () => [{ ...sample, ...changes }] });
-  expect(() =>
-    createAgentProviderRegistry({ ...host, experimental: () => [sample, sample] }),
-  ).toThrow(/Duplicate plugin/);
+    createAgentProviderRegistry({ ...host, installed: () => [{ ...sample, ...changes }] });
+  expect(() => createAgentProviderRegistry({ ...host, installed: () => [sample, sample] })).toThrow(
+    /Duplicate plugin/,
+  );
   expect(() => register({ signIns: [...sample.signIns, ...sample.signIns] })).toThrow(
     /duplicate sign-in/,
   );
@@ -102,8 +98,8 @@ test("a chosen provider restores only when ACP initialize advertises loadSession
 test("agent IDs have one reserved namespace and the gate controls membership", () => {
   for (const id of ["claude", "codex", "opencode", "grok", "constructor", "a".repeat(65)])
     expect(() =>
-      createAgentProviderRegistry({ ...host, experimental: () => [createFakeAgentProvider(id)] }),
+      createAgentProviderRegistry({ ...host, installed: () => [createFakeAgentProvider(id)] }),
     ).toThrow(/reserved/);
   expect(createAgentProviderRegistry(host).labels().get("sample-agent")).toBe("Sample agent");
-  expect(createAgentProviderRegistry({ ...host, pluginSystem: false }).labels().size).toBe(0);
+  expect(createAgentProviderRegistry({ ...host, allowed: new Set() }).labels().size).toBe(0);
 });

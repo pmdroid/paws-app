@@ -773,11 +773,9 @@ describe("status views", () => {
       [{ reason: "blocked", blockers: ["PAS-367"] }, "Waiting: blocked by PAS-367"],
       [{ reason: "blocked", blockers: [] }, "Waiting: blocked by another issue"],
       [{ reason: "project", blockers: [] }, "Waiting: its project has not released it yet"],
-      [{ reason: "reconciling", blockers: [] }, "Waiting: Linear changes are still syncing"],
-      [{ reason: "snapshot", blockers: [] }, "Waiting: reading its dependencies from Linear"],
       [{ reason: "cap", blockers: [] }, "Waiting: its owner already runs the most items at once"],
       [{ reason: "slot", blockers: [] }, "Waiting: no free slot on any runner"],
-      [{ reason: "workspace", blockers: [] }, "Waiting: no Linear workspace is configured"],
+      [{ reason: "workspace", blockers: [] }, "Waiting: its workspace is not ready"],
       [
         { reason: "overlap", blockers: ["PAS-785"], files: ["src/dashboard/src/live/provider.ts"] },
         "Held: waiting for PAS-785 to merge (both change provider.ts)",
@@ -789,7 +787,7 @@ describe("status views", () => {
     }
     item.held = { reason: "workspace", blockers: [] };
     expect(render(model({ snapshot, route: { view: "issues", id: null } })).content).toContain(
-      "data-wait-reason>Waiting: no Linear workspace is configured</span>",
+      "data-wait-reason>Waiting: its workspace is not ready</span>",
     );
     item.held = { reason: "slot", blockers: [] };
     item.queue = { position: 2, busySlots: 4, totalSlots: 4 };
@@ -797,23 +795,6 @@ describe("status views", () => {
     expect(issue()).toContain("Waiting: no free slot on any runner.");
     item.state = "running";
     expect(issue()).not.toContain("Waiting:");
-  });
-
-  test("a blocked item shows when its blockers were last checked and a check button", () => {
-    const snapshot = fullStatusFixture();
-    const item = snapshot.items[0]!;
-    item.state = "queued";
-    delete item.queue;
-    const issue = () => render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
-    item.held = { reason: "blocked", blockers: ["ACME-12"] };
-    expect(issue()).toContain("Blockers not checked yet; checked every minute while blocked");
-    item.held.checkedAt = new Date(Date.parse(snapshot.generatedAt) - 2 * 60_000).toISOString();
-    expect(issue()).toContain("Blockers last checked 2m ago; checked every minute while blocked");
-    expect(issue()).toContain(
-      `data-check-blockers="${item.id}" hidden>Check blockers now</button>`,
-    );
-    item.held = { reason: "slot", blockers: [] };
-    expect(issue()).not.toContain("Check blockers now");
   });
 
   test("the issue page shows how many Linear requests the item made", () => {

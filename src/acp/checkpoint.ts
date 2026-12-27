@@ -14,7 +14,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { commitIdentityEnv, type GitCommitIdentity } from "../core";
 import { git } from "./git";
-import { LINEAR_INPUT_DIRECTORY } from "./input-exclude";
+import { INPUT_DIRECTORY } from "./input-exclude";
 
 export interface CheckpointResult {
   committed: boolean;
@@ -75,13 +75,13 @@ export async function commitCheckpoint(
       );
     const status = (await git(["-C", tree, "status", "--porcelain"], { env })).trim();
     if (!status || signal?.aborted) return unchanged;
-    const inputs = `:(literal)${LINEAR_INPUT_DIRECTORY}`;
+    const inputs = `:(literal)${INPUT_DIRECTORY}`;
     const paths = (await git(["-C", tree, "ls-files", "-z", "-mo", "--exclude-standard"], { env }))
       .split("\0")
       .filter(
         (path) =>
           path &&
-          ![LINEAR_INPUT_DIRECTORY, ...excludePaths].some(
+          ![INPUT_DIRECTORY, ...excludePaths].some(
             (excluded) => path === excluded || path.startsWith(`${excluded}/`),
           ),
       );

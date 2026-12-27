@@ -4,7 +4,6 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { orderByBlocks } from "../src/intake";
 import { createFakeTracker, type LinearClient } from "../src/linear";
 import {
   DemoResetError,
@@ -121,18 +120,6 @@ test("resetDemo creates and then resets the epic against the fakes", async () =>
   expect(epic.subIssues.map((issue) => issue.identifier)).toEqual(["ENG-2", "ENG-3", "ENG-4"]);
   const deps = await tracker.listDeps(first.parent.id);
   expect(deps).toEqual(first.relations);
-  const ordered = orderByBlocks(
-    epic.subIssues.map((issue) => ({
-      linearIssueId: issue.linearIssueId,
-      identifier: issue.identifier,
-      title: issue.title,
-    })),
-    deps,
-  );
-  expect(ordered.ok).toBe(true);
-  if (ordered.ok) {
-    expect(ordered.ordered.map((issue) => issue.identifier)).toEqual(["ENG-2", "ENG-3", "ENG-4"]);
-  }
   expect(tracker.progress).toEqual([]);
   expect(tracker.questions).toEqual([]);
   expect(github.minted).toEqual([]);

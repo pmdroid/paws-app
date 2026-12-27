@@ -1,17 +1,19 @@
 import { afterAll, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import {
-  ensureLinearSessionSteps,
   getWorkItemSteps,
   insertRunSteps,
-  putWorkspaceUserSteps,
   syncWorkspaceMemberSteps,
   writeRepositoryDescriptionSteps,
   type Db,
 } from "../db";
 import { createFakeRepositoryConfigReader } from "../repository-config";
 import { listedRepository, repositoryGrant, repositoryNote, repositoryTools } from "./repositories";
-import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
+import {
+  insertWorkItemSteps,
+  insertWorkStartSteps,
+  withoutForeignKeys,
+} from "../../test/pglite-fixtures";
 import { validHostToolDefinitions } from "../../test/host-tool-definitions";
 import { tempStore } from "../../test/pglite";
 import { createRepositoryHost } from "../../test/repository-host";
@@ -31,12 +33,9 @@ async function setup(options: { mode?: string; repositories?: string[] } = {}) {
     yield* q.exec(
       q.orm
         .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "ws", createdAt: 0 }),
+        .values({ id: "ws", linearOrganizationId: null, name: "ws", createdAt: 0 }),
     );
     yield* insertWorkItemSteps(q, "item");
-    yield* q.exec(
-      q.orm.update(q.t.workItem).set({ sessionKey: "session" }).where(eq(q.t.workItem.id, "item")),
-    );
     yield* q.exec(
       q.orm.insert(q.t.workItemTask).values({ itemId: "item", mode: options.mode ?? "code" }),
     );
@@ -45,22 +44,12 @@ async function setup(options: { mode?: string; repositories?: string[] } = {}) {
         .insert(q.t.workItemRepository)
         .values({ itemId: "item", owner: "acme", repo: "app", remoteUrl: "" }),
     );
-    yield* ensureLinearSessionSteps(q, {
-      ...{ sessionId: "session", organizationId: "org", appUserId: "app" },
-      ...{ issueId: "issue-item", now: 0 },
-    });
+    yield* insertWorkStartSteps(q, "item", { workspaceId: "ws", userId: "ann" });
     yield* q.exec(
       q.orm
-        .update(q.t.linearSession)
-        .set({ creatorId: "linear-ann" })
-        .where(eq(q.t.linearSession.sessionId, "session")),
+        .insert(q.t.workspaceUser)
+        .values({ id: "ann", linearUserId: null, githubId: 1, name: "A", email: "a@x" }),
     );
-    yield* putWorkspaceUserSteps(q, {
-      id: "ann",
-      linearUserId: "linear-ann",
-      name: "A",
-      email: "a@x",
-    });
     yield* syncWorkspaceMemberSteps(q, {
       ...{ workspaceId: "ws", userId: "ann", role: "member", active: true },
       ...{ teamIds: ["eng"], now: 1 },

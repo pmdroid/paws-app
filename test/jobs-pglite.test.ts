@@ -25,7 +25,6 @@ import {
   itemJobRunningSteps,
   jobVersionCurrentSteps,
   latestItemJobIdSteps,
-  leasedJobsForItemSteps,
   listJobsSteps,
   nextClaimableRunAtSteps,
   noteJobErrorSteps,
@@ -350,9 +349,6 @@ describePglite((open) => {
       expect(await db.run((q) => hasLiveJobSteps(q, "item", 10))).toBe(true);
       expect(await db.run((q) => hasLiveJobSteps(q, "item", 10, start))).toBe(false);
       expect(await db.run((q) => itemJobRunningSteps(q, JOB_KIND.start, "item"))).toBe(true);
-      expect(await db.run((q) => leasedJobsForItemSteps(q, JOB_KIND.start, "item", 10))).toEqual([
-        { id: start, attempts: 1, worker: started.lockedBy! },
-      ]);
       expect(
         await db.run((q) =>
           latestItemJobIdSteps(q, "item", [JOB_KIND.start, JOB_KIND.reverify], ["pending"]),

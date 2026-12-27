@@ -14,7 +14,7 @@ import {
   listQueuePositions,
   type Db,
   listRunsForItemsSteps,
-  listTaskBlockersForIssuesSteps,
+  listTaskBlockersOfSteps,
   listVisualReviewsForItemsSteps,
   listWorkItemEventRowsForItemsSteps,
   runnerWorkActiveForRunsSteps,
@@ -39,6 +39,7 @@ import { overviewQuestion } from "../contract";
 import { currentPhasesFor } from "./phases";
 import {
   blockersFrom,
+  dependencyRefs,
   closeoutState,
   doingFrom,
   heldOf,
@@ -46,7 +47,7 @@ import {
   historyFrom,
   itemProject,
   itemState,
-  latestByLinearIssue,
+  latestByDependencyRef,
   listedRecords,
   mergePlaces,
   mergeJob,
@@ -116,10 +117,10 @@ export async function readOverview(
   const shownIds = shown.map((record) => record.id);
   for (const run of await store.run((q) => listRunsForItemsSteps(q, shownIds)))
     storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
-  const itemsByIssue = latestByLinearIssue(visible, facts);
+  const itemsByRef = latestByDependencyRef(visible, facts);
   const jobs = await store.run((q) => listMergeJobsForItemsSteps(q, shownIds));
   const reads = await store.run((q) =>
-    overviewReadsSteps(q, shown, itemsByIssue, storedRuns, nowMs, jobs),
+    overviewReadsSteps(q, shown, itemsByRef, storedRuns, nowMs, jobs),
   );
   const context: IssueContext = {
     reads,
@@ -149,7 +150,6 @@ export async function readOverview(
     issues,
     questions,
     mergedTimes: (await mergedTimesFor(store, visible, facts, nowMs, changed)).mergedTimes ?? null,
-    intake: intake.intake ?? [],
     linearBudget: intake.linearBudget ?? null,
     linearWebhook: intake.linearWebhook ?? null,
     pushOutages: (await readPushOutages(store, options)).pushOutages ?? [],
@@ -164,7 +164,6 @@ export function emptyOverview(now = new Date()): OverviewResponse {
     issues: [],
     questions: [],
     mergedTimes: null,
-    intake: [],
     linearBudget: null,
     linearWebhook: null,
     pushOutages: [],
@@ -178,7 +177,7 @@ type OverviewReads =
 function* overviewReadsSteps(
   q: Q,
   records: readonly WorkItemRecord[],
-  itemsByIssue: ReadonlyMap<string, WorkItemRecord>,
+  itemsByRef: ReadonlyMap<string, WorkItemRecord>,
   storedRuns: ReadonlyMap<string, readonly StoredRun[]>,
   now: number,
   jobs: readonly Job[],
@@ -187,17 +186,14 @@ function* overviewReadsSteps(
   const currents = records.flatMap(
     (record) => storedRuns.get(record.id)?.find((run) => run.id === record.currentRunId)?.id ?? [],
   );
-  const edges = yield* listTaskBlockersForIssuesSteps(
-    q,
-    records.flatMap((record) => record.linearIssueId ?? []),
-  );
-  const blockers = [...edges.values()].flat().flatMap((issue) => itemsByIssue.get(issue)?.id ?? []);
+  const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
+  const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
   return {
     mergeStatuses: yield* mergeStatusesSteps(q, records, jobs),
     pauses: yield* usagePausesSteps(q, currents),
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
-    items: itemsByIssue,
+    items: itemsByRef,
     modes: yield* getTaskModesSteps(q, [...ids, ...blockers]),
     names: yield* itemRepositoryNamesSteps(q, ids),
     merges: yield* listConfirmedMergeShasSteps(q, blockers),
