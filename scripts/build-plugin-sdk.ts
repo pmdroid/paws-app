@@ -39,7 +39,9 @@ try {
   const text = readFileSync(api, "utf8");
   const stages = 'export type * from "./stage-api";\n';
   if (!text.includes(stages)) throw new Error("api.ts no longer exports the stage types.");
-  writeFileSync(api, text.replace(stages, ""));
+  const stageTools = '  tools?: readonly import("./stage-api").StageTool[];\n';
+  if (!text.includes(stageTools)) throw new Error("api.ts no longer declares stage tools.");
+  writeFileSync(api, text.replace(stages, "").replace(stageTools, ""));
   // Why: The rest of Paws' core isn't part of the package, so the code host takes these types from a copy.
   cpSync(join(root, "src/core/repository-access.ts"), join(sources, "repository-access.ts"));
   const hosts = join(sources, "code-host-api.ts");
