@@ -304,7 +304,7 @@ if (process.argv[2] === "--scripted") {
   const { root, env } = throwawayEnvironment();
   console.log("Evidence", evidence);
   try {
-    const drive = [
+    const driverCommand = [
       process.execPath,
       "--no-env-file",
       import.meta.path,
@@ -323,9 +323,9 @@ if (process.argv[2] === "--scripted") {
             "-ec",
             '/usr/sbin/ip link set lo up && exec "$@"',
             "paws-kvm",
-            ...drive,
+            ...driverCommand,
           ]
-        : drive,
+        : driverCommand,
       {
         env: {
           ...env,
