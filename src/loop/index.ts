@@ -8,8 +8,6 @@ export {
 } from "./activity";
 export { activityDetail } from "./activity-policy";
 export { hintedRepository, repositoryAnswer } from "./repository-selection";
-export { type GitHubDenial, type GitHubIntegration } from "./github-integration";
-export { FakeGitHubIntegration } from "./fake-installation";
 export {
   createAcpReviewer,
   createReviewCommandReviewer,
@@ -31,10 +29,8 @@ export { POLICY_BLOCK_CHECK_JOB, POLICY_BLOCK_CHECK_MS } from "./policy-block";
 export { HAND_MERGE_SWEEP_JOB, HAND_MERGE_SWEEP_MS } from "./hand-merges";
 
 export { closeClosedIssueTasks, issueClosedResponse } from "./issue-closed";
-export { TASK_ACCESS_TTL_MS } from "./github-integration";
 export { createRepositoryGit } from "./repository-git";
 export { listedRepository, repositoryGrant } from "./repositories";
-export { inputSources } from "./input-files";
 export { createLinearSessionProgress } from "./session-progress";
 export {
   createEvidenceArtifactPublisher,

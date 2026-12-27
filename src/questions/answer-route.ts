@@ -33,6 +33,7 @@ const PAWS_ANSWER_KINDS = [
   "plan-approval",
   "split",
   "push-outage",
+  "visual-review",
   "policy-outage",
 ] as const;
 

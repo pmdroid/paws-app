@@ -1,18 +1,5 @@
 import { pawsSessionIdOf } from "./item-key";
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  inArray,
-  isNotNull,
-  isNull,
-  lte,
-  notInArray,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm";
 import { IN_FLIGHT_ITEM_STATES, JOB_KIND } from "../core";
 import { type Db, type Q, type Steps } from "./db";
 import { mergeLaneSql } from "./jobs";
@@ -530,25 +517,6 @@ export function* linearSessionClientIdSteps(q: Q, sessionId: string): Steps<stri
       .where(eq(linearSession.sessionId, sessionId)),
   );
   return row?.clientId ?? null;
-}
-
-type SessionRun = { itemId: string; runId: string };
-
-export function* sessionActiveRunsSteps(q: Q, sessionId: string): Steps<SessionRun[]> {
-  const { workItem } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ itemId: workItem.id, runId: sql<string>`${workItem.currentRunId}` })
-      .from(workItem)
-      .where(
-        and(
-          eq(workItem.sessionKey, sessionId),
-          isNotNull(workItem.currentRunId),
-          inArray(workItem.state, ["running", "verifying", "recovering"]),
-        ),
-      )
-      .limit(2),
-  );
 }
 
 export function* linearSessionForQuestionSteps(

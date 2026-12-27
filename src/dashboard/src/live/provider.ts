@@ -2419,13 +2419,13 @@ function latestBy(
   facts: ReadonlyMap<string, WorkItemFact>,
   keys: (record: WorkItemRecord) => string[],
 ): Map<string, WorkItemRecord> {
-  const latest = new Map<string, WorkItemRecord>();
+  const byKey = new Map<string, WorkItemRecord>();
   for (const record of records)
     for (const key of keys(record)) {
-      const current = latest.get(key);
-      if (current === undefined || newerItem(record, current, facts)) latest.set(key, record);
+      const current = byKey.get(key);
+      if (current === undefined || newerItem(record, current, facts)) byKey.set(key, record);
     }
-  return latest;
+  return byKey;
 }
 
 function newerItem(

@@ -15,7 +15,6 @@ import {
   saveTaskMode,
   type WorkItemRecord,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { parseRepositoryConfig } from "../src/repository-config";
 import type { RuntimeList } from "../src/runtimes";

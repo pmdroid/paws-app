@@ -6,7 +6,7 @@ import { FakeClock, type RepositoryBinding, type RepositoryHints } from "../src/
 import {
   JobLoop,
   OutboxDispatcher,
-  applyLinearCommand,
+  applyWorkCommand,
   enqueueJob,
   getWorkItem,
   getWorkItemRepository,
@@ -208,7 +208,7 @@ async function fixture(
     },
     answer: (answer: string) => orchestrator.answerQuestion(answer, item.sessionId),
     async stop() {
-      await applyLinearCommand(
+      await applyWorkCommand(
         db,
         { type: "stop", source: "dashboard", itemId: item.id, requestedAt: clock.now() },
         clock.now(),

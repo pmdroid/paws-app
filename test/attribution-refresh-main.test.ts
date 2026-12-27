@@ -21,7 +21,6 @@ import {
 } from "../src/db";
 import { createFakeRepositoryAccess } from "../src/git";
 import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/src/github";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { KEEP_FOREIGN_COMMITS } from "../src/loop/attribution-return";
 import { questionEffects } from "../src/loop/question-effects";

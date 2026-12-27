@@ -180,8 +180,8 @@ describeSharedPglite((store) => {
     expect((await db.run((q) => getJobSteps(q, ids.elsewhere)))?.runAt).toBe(500);
   });
 
-  test("a session's generation, final response and keyed rows", async () => {
-    const final = await db.run(function* (q) {
+  test("a session's generation and keyed rows", async () => {
+    await db.run(function* (q) {
       yield* q.exec(
         q.orm.insert(q.t.outboxSessionFence).values({
           target: "linear",
@@ -190,7 +190,7 @@ describeSharedPglite((store) => {
           updatedAt: 1,
         }),
       );
-      return yield* enqueueOutboxSteps(q, {
+      yield* enqueueOutboxSteps(q, {
         target: "linear",
         op: "activity",
         orderingKey: "session",

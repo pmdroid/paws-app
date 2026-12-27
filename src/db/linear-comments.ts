@@ -46,8 +46,6 @@ type LinearCommentRecord = Omit<LinearCommentReceipt, "removed"> & {
   settledAt: number | null;
 };
 
-export type LinearCommentChange = "inserted" | "updated" | "removed" | "unchanged";
-
 const OPEN_STATES: readonly LinearCommentState[] = ["received", "queued"];
 
 type LinearCommentOutcome = {

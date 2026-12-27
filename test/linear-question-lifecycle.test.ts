@@ -4,7 +4,7 @@ import { FakeClock, JOB_KIND } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  applyLinearCommand,
+  applyWorkCommand,
   applyWorkItemEvent,
   beginImplementRun,
   getWorkItem,
@@ -159,7 +159,7 @@ test("a continuation write failure rolls back the answer and state transition", 
 test("Stop ends work that waits on a question, and a late answer restarts nothing", async () => {
   const { db, close, item, question, orchestrator, answer } = await setup();
   try {
-    await applyLinearCommand(
+    await applyWorkCommand(
       db,
       { type: "stop", source: "dashboard", itemId: item.id, requestedAt: NOW + 1 },
       NOW + 1,

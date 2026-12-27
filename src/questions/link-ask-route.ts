@@ -20,9 +20,6 @@ const MAX_BYPASSES = 100;
 const DECISIONS = new Set<LinkAskDecision>(Object.values(LINK_ASK_DECISIONS).flat());
 
 export const LINK_ASK_ANSWERERS =
-  "Only the person who delegated this issue or the Linear project's lead can decide this.";
-
-export const LINK_ASK_SOURCELESS_ANSWERERS =
   "Only the person who started this work or a workspace admin can decide this.";
 
 type LinkAskAnswer = (input: {
@@ -114,10 +111,7 @@ export async function handleLinkAskAnswer(
         now: (options.now ?? Date.now)(),
       }),
     );
-    return Response.json(
-      { error: item.issue === null ? LINK_ASK_SOURCELESS_ANSWERERS : LINK_ASK_ANSWERERS },
-      { status: 403 },
-    );
+    return Response.json({ error: LINK_ASK_ANSWERERS }, { status: 403 });
   };
   if (!workspaceMemberUsable(member)) return refuse();
   const answeredBy = member.linearUserId ?? pawsAnswererId(principal.userId);

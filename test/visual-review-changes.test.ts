@@ -126,6 +126,10 @@ async function harness(input: { active?: boolean; native?: boolean } | boolean =
         })
         .where(eq(q.t.workItem.id, "item")),
     );
+  else
+    await seed(db, (q) =>
+      q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, "item")),
+    );
   await insertQueuedItem(db, { id: "foreign", sessionKey: "ses_foreign" });
   const home = mkdtempSync(join(tmpdir(), "paws-review-marks-"));
   roots.push(home);

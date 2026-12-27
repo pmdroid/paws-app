@@ -6,7 +6,7 @@ import { eq, sql } from "drizzle-orm";
 import { CommandBus, FakeClock, JOB_KIND, type Checkpoint } from "../core";
 import {
   accrueAwake,
-  applyLinearCommand,
+  applyWorkCommand,
   applyDecision,
   applyWorkItemEvent,
   beginImplementRun,
@@ -900,7 +900,7 @@ describe("linear commands", () => {
     expect(rows.some((row) => row.op === "status")).toBe(false);
     expect(rows.find((row) => row.op === "activity")?.payload).toMatchObject({
       kind: "response",
-      body: "Stopped from Paws. Branch paws/eng-5 has 1 commit; PR #12 stays open. Re-delegate to continue.",
+      body: "Stopped from Paws. Branch paws/eng-5 has 1 commit; PR #12 stays open.",
     });
     expect(rows.find((row) => row.op === "linear.session.plan")?.payload).toMatchObject({
       sessionId: "ses",
@@ -942,7 +942,7 @@ describe("linear commands", () => {
     const stop = (await listOutbox(db)).filter((row) => row.delivery === "stop");
     expect(stop.find((row) => row.op === "activity")?.payload).toMatchObject({
       kind: "response",
-      body: "Stopped from Paws. Branch paws/eng-6 has no commits; no PR was opened. Re-delegate to continue.",
+      body: "Stopped from Paws. Branch paws/eng-6 has no commits; no PR was opened.",
     });
     expect(stop.find((row) => row.op === "linear.session.plan")?.payload).toMatchObject({
       summary: `${identifier}: stopped`,
@@ -968,7 +968,7 @@ describe("linear commands", () => {
       recordedAt: clock.now(),
     });
     for (const itemId of ["eng-7", "eng-8"])
-      await applyLinearCommand(
+      await applyWorkCommand(
         db,
         { type: "cancel", source: "linear", itemId, requestedAt: clock.now() },
         clock.now(),

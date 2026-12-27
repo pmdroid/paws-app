@@ -23,9 +23,6 @@ export const VISUAL_REVIEW_ROUNDS = 3;
 
 export const VISUAL_REVIEW_CONTINUE_OPTIONS = ["Keep going"] as const;
 
-export const VISUAL_REVIEW_DESCRIBE =
-  "Reply with the changes you want to the screens. The task keeps waiting.";
-
 export function visualReviewContinueQuestion(rounds: number): string {
   return `Visual review: ${rounds} rounds of changes so far. Keep going, or stop the task. A reply other than Keep going goes to the agent with the last feedback.`;
 }

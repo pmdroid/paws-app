@@ -7,7 +7,7 @@ import { JOB_KIND } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  applyLinearCommand,
+  applyWorkCommand,
   bindWorkItemRepository,
   getWorkItem,
   listOutbox,
@@ -138,6 +138,6 @@ test("a Stop after the sweep re-entered the item still finishes it as merged", a
     source: "linear",
     requestedAt: h.clock.now(),
   } as const;
-  expect(await applyLinearCommand(h.db, stop)).toEqual({ applied: false });
+  expect(await applyWorkCommand(h.db, stop)).toEqual({ applied: false });
   expect(await settle(item.id)).toBe("merged");
 });

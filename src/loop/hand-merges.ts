@@ -23,7 +23,6 @@ import {
   cancelItemQuestionsSteps,
   cancelQuestionSteps,
   getQuestionSteps,
-  removeLinkAskUrlSteps,
 } from "../questions";
 
 export const HAND_MERGE_SWEEP_JOB = "merge.hand-merge.sweep";
@@ -134,7 +133,6 @@ function* enterHandMergedSteps(
       note: HAND_MERGE_NOTE,
       now,
     });
-    yield* removeLinkAskUrlSteps(q, ask.questionId, now);
   }
   yield* recordConfirmedRemoteMergeSteps(q, { ...merge, itemId, confirmedAt: now });
   yield* applyWorkItemEventSteps(q, itemId, "closeout_accepted", { now });

@@ -52,7 +52,6 @@ import {
   parseVisualReviewAnswer,
   recordVisualReviewAnswerSteps,
   rejectedEvidenceIdsSteps,
-  removeLinkAskUrlSteps,
   shortCommit,
   visualReviewAcceptedHandoff,
   visualReviewChangesHandoff,
@@ -203,7 +202,6 @@ export function* cancelVisualReviewQuestionSteps(
   yield* cancelQuestionSteps(q, questionId, now);
   if ((yield* getLinkAskSteps(q, questionId))?.closedAt !== null) return;
   yield* closeLinkAskSteps(q, questionId, { reason, now });
-  yield* removeLinkAskUrlSteps(q, questionId, now);
 }
 
 export function reviewable(item: WorkItemRecord | null): item is WorkItemRecord {

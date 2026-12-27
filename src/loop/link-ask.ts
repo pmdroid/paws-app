@@ -49,7 +49,6 @@ import {
   linkAskDecidedNote,
   linkAskHandoff,
   openLinkAskSteps,
-  removeLinkAskUrlSteps,
   shortCommit,
   type StoredQuestion,
 } from "../questions";
@@ -71,9 +70,6 @@ import { dashboardIssuePath } from "../dashboard-links";
 
 export const LINK_ASK_NEEDS_PUBLIC_URL =
   "Asking with a link needs a dashboard link a person can open. Set PAWS_PUBLIC_URL.";
-
-export const REVIEW_ROUNDS_REPLY_NOTE =
-  "Sent your reply to the agent: it rethinks the approach with the open findings and a new round budget.";
 
 const ENDED = new Set(["cancelled", "merged", "failed", "completed"]);
 
@@ -163,12 +159,6 @@ export type LinkAskEffects = Partial<
 >;
 
 export type LinkAskBypass = { checkId: string; reason: string };
-
-export const BYPASS_REPLY_NOTE =
-  "A reply in Linear cannot bypass a Closeout check. I sent it to the agent as guidance. Bypass a check with a reason on the item page in Paws:";
-
-export const RULE_REPLY_NOTE =
-  "A reply in Linear cannot approve a rule break. I sent the finding back to the agent with your reply. Approve a break with a reason on the item page in Paws:";
 
 function linkAskAnswerAllowed(linkAsk: LinkAsk, answeredBy: string): boolean {
   return canAnswer({ kind: "link", allowedIds: linkAsk.answerers }, { id: answeredBy });
@@ -300,7 +290,6 @@ export async function decideLinkAsk(
       subject: [item.key, shortCommit(linkAsk.headCommit), ...(note ? [note] : [])].join(" · "),
       now,
     });
-    yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
     /* Why: A risk ask comes after the pull request response, so it posts through the risk gate's
      * keys.
      */
@@ -447,7 +436,6 @@ function* stopRiskAskSteps(
     ),
     now,
   });
-  yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
   if (
     !(yield* stopForRiskSteps(
       q,
@@ -531,7 +519,6 @@ export async function closeLinkAsksOnHead(
       const question = yield* getQuestionSteps(q, linkAsk.questionId);
       if (question?.status === "open" || question?.status === "queued")
         yield* cancelQuestionSteps(q, linkAsk.questionId, now);
-      yield* removeLinkAskUrlSteps(q, linkAsk.questionId, now);
       if (item !== null && question !== null && question.status === "open")
         yield* postNoteSteps(
           q,
@@ -596,7 +583,6 @@ export async function keepGoingUnderLimit(
       ...{ userId: null, action: "decision.spend.continue", now },
       subject: [label, shortCommit(linkAsk.headCommit), LIMIT_RAISED_NOTE].join(" · "),
     });
-    yield* removeLinkAskUrlSteps(q, questionId, now);
     const key = `link-ask-decided:${questionId}`;
     yield* postNoteSteps(q, question.sessionId, item, LIMIT_RAISED_NOTE, key, now);
     const current = (yield* getWorkItemSteps(q, item.id))!;

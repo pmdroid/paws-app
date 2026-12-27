@@ -22,7 +22,6 @@ import {
   getRun,
   getWorkItem,
   listJobs,
-  listWorkItems,
   recordItemCandidate,
   type Db,
   type Job,

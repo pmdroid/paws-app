@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createLiveStatusProvider, parseIssueDetailResponse } from "../src/dashboard";
 import {
   closesIssue,
-  type LinearCommand,
+  type WorkCommand,
   type WorkBrief,
   publishedPullRequestBody,
 } from "../src/core";
@@ -44,7 +44,7 @@ let home: string;
 let store: { db: Db; close(): Promise<void> };
 let skew = 0;
 let messages: { itemId: string; userId: string; body: string }[] = [];
-let notify: (command: LinearCommand) => void;
+let notify: (command: WorkCommand) => void;
 let wiring: Awaited<ReturnType<typeof createSourceWiring>> | null;
 
 beforeEach(async () => {

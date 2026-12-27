@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND, type LinearCommand } from "../src/core";
+import { JOB_KIND, type WorkCommand } from "../src/core";
 import {
   enqueueCommand,
-  applyLinearCommandSteps,
+  applyWorkCommandSteps,
   applyCommandRowsSteps,
   pauseFromLinearSteps,
   getWorkItemSteps,
@@ -16,7 +16,7 @@ describePglite((open) => {
   test("a command is enqueued once per type, item and request time", async () => {
     const { db, close } = await open();
     try {
-      const command: LinearCommand = {
+      const command: WorkCommand = {
         type: "stop",
         itemId: "item",
         source: "dashboard",
@@ -49,13 +49,13 @@ describePglite((open) => {
     const { db, close } = await open();
     try {
       for (const id of ["pause", "cancel"]) await insertWorkItem(db, id);
-      const stop = (itemId: string): LinearCommand => ({
+      const stop = (itemId: string): WorkCommand => ({
         type: "stop",
         itemId,
         source: "linear",
         requestedAt: 10,
       });
-      expect(await db.transaction((q) => applyLinearCommandSteps(q, stop("pause")))).toEqual({
+      expect(await db.transaction((q) => applyWorkCommandSteps(q, stop("pause")))).toEqual({
         applied: true,
       });
       const paused = (await db.run((q) => getWorkItemSteps(q, "pause")))!;
@@ -77,13 +77,13 @@ describePglite((open) => {
     const { db, close } = await open();
     try {
       await insertWorkItem(db, "item");
-      const command: LinearCommand = {
+      const command: WorkCommand = {
         type: "stop",
         itemId: "item",
         source: "dashboard",
         requestedAt: 10,
       };
-      const delivered: LinearCommand[] = [];
+      const delivered: WorkCommand[] = [];
       expect(
         await db.run((q) =>
           submitCommandSteps(

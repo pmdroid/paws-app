@@ -33,7 +33,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { journalCaught } from "../journal";
-import { CommandBus, TERMINAL_WORK_ITEM_STATES, type LinearCommand } from "../core";
+import { CommandBus, TERMINAL_WORK_ITEM_STATES, type WorkCommand } from "../core";
 import { actorRefusalSteps } from "../work-start";
 import type { WorkspacePrincipal } from "../workspace";
 
@@ -311,7 +311,7 @@ export function createExecutionControls(input: {
         if (self === undefined) return;
         const at = now();
         const command = { type: "stop", source: "dashboard", itemId: item.id, requestedAt: at };
-        ready = (yield* forwardCommandSteps(q, self, command as LinearCommand, at)).inserted;
+        ready = (yield* forwardCommandSteps(q, self, command as WorkCommand, at)).inserted;
       });
       if (ready) emitJobReady(input.db);
       return paused;

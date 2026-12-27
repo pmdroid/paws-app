@@ -367,9 +367,7 @@ export function* applyWorkItemEventSteps(
       actor: record.actor ?? null,
     }),
   );
-  journal(
-    `transition ${next.linearIdentifier} ${current.state} --${event}--> ${next.state} v${next.version}`,
-  );
+  journal(`transition ${next.key} ${current.state} --${event}--> ${next.state} v${next.version}`);
   if (next.state !== current.state && next.state === "failed")
     yield* enqueueWorkspaceWebhookSteps(q, {
       type: "item.failed",
@@ -1326,7 +1324,7 @@ function* pauseAtTimeLimitSteps(q: Q, item: WorkItemRecord, stage: TimeStage, no
     if (run?.status === "active") yield* markRunSteps(q, run.id, "ended", now);
   }
   yield* extendAwakeCapSteps(q, item.id, stage, TIME_LIMIT_EXTENSION_MS);
-  journal(`item ${item.linearIdentifier} reached its time cap after acceptance; paused`);
+  journal(`item ${item.key} reached its time cap after acceptance; paused`);
   yield* enqueueOutboxOnceSteps(q, {
     target: OUTBOX_ACTIVITY.target,
     op: OUTBOX_ACTIVITY.op,
@@ -1506,7 +1504,7 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
   if (!closed || !parent) return;
   if (parent.issueInstance && !parent.linearIssueId)
     yield* finishSourceSplitSteps(q, parent.id, closed.split.id, now);
-  const identifier = parent.linearIdentifier ?? parent.key;
+  const identifier = parent.key;
   const links = closed.parts.map((part) =>
     part.url ? `[${part.identifier}](<${part.url}>)` : part.identifier,
   );
@@ -1602,7 +1600,7 @@ export function* deferWorkItemSteps(q: Q, item: WorkItemRecord, input: DeferInpu
     yield* applyWorkItemEventSteps(q, item.id, "deferred");
   const current = (yield* getWorkItemSteps(q, item.id)) ?? item;
   journal(
-    `item ${item.linearIdentifier} deferred: ${reverify ? "re-verify" : "retry"} ${input.retry} in ${input.delayMs} ms`,
+    `item ${item.key} deferred: ${reverify ? "re-verify" : "retry"} ${input.retry} in ${input.delayMs} ms`,
   );
   if (current.currentRunId !== null) {
     const run = yield* getRunSteps(q, current.currentRunId);
@@ -1833,7 +1831,7 @@ function* commitFailureSteps(
   stoppedByAnswer = false,
 ) {
   const version = yield* moveToFailedSteps(q, item, stoppedByAnswer, { now, reason });
-  journal(`item ${item.linearIdentifier} failed: ${reason}`);
+  journal(`item ${item.key} failed: ${reason}`);
   yield* setItemSteps(q, item.id, { cancelRequested: 1 });
   if (item.currentRunId !== null) {
     const run = yield* getRunSteps(q, item.currentRunId);
@@ -1988,7 +1986,7 @@ function mapItem({
   };
 }
 
-export function* itemLinearIdentifierSteps(q: Q, itemId: string) {
+export function* itemKeySteps(q: Q, itemId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(
     q.orm

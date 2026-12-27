@@ -73,11 +73,6 @@ export async function listOpenQuestions(store: Db): Promise<OpenQuestionRecord[]
   return store.run((q) => listOpenQuestionsSteps(q));
 }
 
-export type DeliveredLinearIssueState = {
-  stateType: string | null;
-  identifier: string | null;
-};
-
 function stringList(value: string): string[] {
   try {
     const parsed: unknown = JSON.parse(value);

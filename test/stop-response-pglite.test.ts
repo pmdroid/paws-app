@@ -25,7 +25,7 @@ describePglite((open) => {
     try {
       await insertWorkItem(db, "item");
       expect(await db.run((q) => stoppedResponseSteps(q, item, "Stopped."))).toBe(
-        "Stopped. Branch paws/item has no commits; no PR was opened. Re-delegate to continue.",
+        "Stopped. Branch paws/item has no commits; no PR was opened.",
       );
       expect(await db.run((q) => stoppedResponseSteps(q, item, "Closed.", { reason: true }))).toBe(
         "Closed.",
@@ -68,9 +68,7 @@ describePglite((open) => {
       expect(await db.run((q) => getItemPullRequestSteps(q, "none"))).toBeNull();
       expect(
         await db.run((q) => stoppedResponseSteps(q, item, "Stopped.", { pullClosing: true })),
-      ).toBe(
-        "Stopped. Branch paws/item has 2 commits; PR #12 will be closed. Re-delegate to continue.",
-      );
+      ).toBe("Stopped. Branch paws/item has 2 commits; PR #12 will be closed.");
     } finally {
       await close();
     }

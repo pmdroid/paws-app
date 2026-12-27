@@ -9,11 +9,6 @@ import {
   type Db,
 } from "../src/db";
 import { eq } from "drizzle-orm";
-import {
-  createFakeTracker,
-  FIRST_ACTIVITY_BODY,
-  type AcceptedLinearEvent,
-} from "../src/linear";
 import { askSteps } from "../src/loop";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";

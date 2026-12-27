@@ -8,7 +8,7 @@ import { systemClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  applyLinearCommand,
+  applyWorkCommand,
   getTaskMode,
   getWorkItem,
   listWorkItems,
@@ -236,7 +236,7 @@ test("a stop during an answer ends the work, keeps its plan open and posts no an
     await waitFor(async () => (await f.mirrored(sessionId, "plan")).length > 0, {
       timeoutMs: 15_000,
     });
-    await applyLinearCommand(
+    await applyWorkCommand(
       f.db,
       { type: "stop", source: "dashboard", itemId: id, requestedAt: Date.now() },
       Date.now(),

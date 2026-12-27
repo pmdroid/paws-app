@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, link, lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { excludeInputs, requestText, type AgentInputFile } from "../acp";
+import { excludeInputs, type AgentInputFile } from "../acp";
 import { getVisualReviewMarkSteps, type Db } from "../db";
 import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
 
@@ -49,28 +49,6 @@ export function createReviewMarkLoader(options: {
     const prompt = request.prompt.replace(REVIEW_MARK, (path, id: string) => local.get(id) ?? path);
     return { prompt, inputFiles: inputs };
   };
-}
-
-export function inputSources(prompt: string): Map<string, string[]> {
-  const sources = new Map<string, string[]>();
-  for (const match of requestText(prompt).matchAll(
-    /https:\/\/uploads\.linear\.app\/[^\s<>"'\\)\]]+/g,
-  )) {
-    const original = match[0];
-    const url = new URL(original);
-    if (
-      url.origin !== "https://uploads.linear.app" ||
-      url.username ||
-      url.password ||
-      url.pathname === "/"
-    )
-      continue;
-    url.search = "";
-    url.hash = "";
-    const asset = url.href;
-    sources.set(asset, [...(sources.get(asset) ?? []), original]);
-  }
-  return sources;
 }
 
 async function guardDirectory(path: string): Promise<void> {

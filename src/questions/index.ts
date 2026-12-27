@@ -11,7 +11,6 @@ export {
   linkAskTitle,
   reviewRoundsDetail,
   openLinkAskSteps,
-  removeLinkAskUrlSteps,
   shortCommit,
 } from "./link-ask";
 export {
@@ -77,7 +76,6 @@ export {
   visualReviewRoundsSteps,
   visualReviewStaleHandoff,
   VISUAL_REVIEW_CONTINUE_OPTIONS,
-  VISUAL_REVIEW_DESCRIBE,
   VISUAL_REVIEW_ROUNDS,
   VISUAL_REVIEW_OPTIONS,
   VISUAL_REVIEW_QUESTION,

@@ -16,11 +16,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
 import { sql, type SQL } from "drizzle-orm";
-import { JOB_KIND, systemClock, type LinearCommand } from "../src/core";
+import { JOB_KIND, systemClock, type WorkCommand } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  applyLinearCommand,
+  applyWorkCommand,
   getRunnerSetupHold,
   getWorkItem,
   insertQueuedItem,
@@ -514,13 +514,13 @@ test.each(["stop", "cancel"] as const)(
     try {
       const { db, itemId } = fixture;
       expect(await getRunnerSetupHold(db, itemId)).not.toBeNull();
-      const command: LinearCommand = {
+      const command: WorkCommand = {
         type,
         itemId,
         source: "dashboard",
         requestedAt: Date.now(),
       };
-      expect((await applyLinearCommand(db, command)).applied).toBe(true);
+      expect((await applyWorkCommand(db, command)).applied).toBe(true);
       expect(await getRunnerSetupHold(db, itemId)).toBeNull();
       expect((await getWorkItem(db, itemId))!.state).toBe("cancelled");
     } finally {

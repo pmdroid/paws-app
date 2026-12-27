@@ -2460,7 +2460,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       visualReviewChanges: async (input) => {
         if (!orchestrator) return "rejected";
         const question = await store.run((q) => getQuestionSteps(q, input.questionId));
-        if (question?.kind !== "link") return orchestrator.requestVisualReviewChanges(input);
+        if (question?.kind !== "link") return "rejected";
         return orchestrator.decideLinkAsk({
           questionId: input.questionId,
           decision: "changes",
@@ -2468,6 +2468,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           answeredBy: input.answeredBy,
           actor: input.actor,
           marks: input.marks,
+          ...(input.workspaceAdmin ? { workspaceAdmin: true } : {}),
           ...(input.binding ? { binding: input.binding } : {}),
         });
       },

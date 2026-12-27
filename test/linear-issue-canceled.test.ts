@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { JOB_KIND, type WorkItemState } from "../src/core";
 import {
-  applyLinearCommand,
+  applyWorkCommand,
   applyWorkItemEvent,
   beginImplementRun,
   getRun,
@@ -120,7 +120,7 @@ test("a Duplicate issue arrives as canceled and closes the PR the same way", asy
 test("a Linear session stop of the same item still pauses it and keeps the PR", async () => {
   const { db } = await itemIn("running");
   const stop = { type: "stop", itemId: ITEM, source: "linear", requestedAt: 10 } as const;
-  expect((await applyLinearCommand(db, stop)).applied).toBe(true);
+  expect((await applyWorkCommand(db, stop)).applied).toBe(true);
   expect((await getWorkItem(db, ITEM))?.state).toBe("paused");
   expect(await closeJobs(db)).toEqual([]);
 });

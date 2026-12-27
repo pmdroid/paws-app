@@ -17,7 +17,6 @@ import {
   openPawsStore,
   type WorkItemRecord,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
 import { attachOrchestrator, type Orchestrator } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { migratedHome } from "./helpers";

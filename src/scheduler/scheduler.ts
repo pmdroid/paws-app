@@ -20,7 +20,7 @@ import {
   cancelPendingItemJobsSteps,
   dropSchedulerAdmissionSteps,
   hotFilesSteps,
-  itemLinearIdentifierSteps,
+  itemKeySteps,
   hasLiveIssueVm,
   issueVmRunnersSteps,
   drainingRunnerIdsSteps,
@@ -1266,7 +1266,7 @@ async function admit(
     for (const change of yield* saveItemHoldsSteps(q, holds, now)) {
       const name =
         byId.get(change.itemId)?.identifier ??
-        (yield* itemLinearIdentifierSteps(q, change.itemId)) ??
+        (yield* itemKeySteps(q, change.itemId)) ??
         change.itemId;
       if (change.held?.reason === "blocked" && !change.held.blockers.length)
         journal(`scheduler inconsistency: item ${name} is held as blocked but has no open blocker`);

@@ -2,7 +2,7 @@ import { automaticRiskApprovalSteps } from "./automatic-risk-approval";
 import { randomUUID } from "node:crypto";
 import { JOB_KIND, riskLine } from "../core";
 import {
-  applyLinearCommandSteps,
+  applyWorkCommandSteps,
   applyWorkItemEventSteps,
   deleteRiskFixSteps,
   emitJobReady,
@@ -294,7 +294,7 @@ export function* stopForRiskSteps(
   self: string | undefined,
   notifications: { ready: boolean },
 ): Steps<boolean> {
-  return (yield* applyLinearCommandSteps(
+  return (yield* applyWorkCommandSteps(
     q,
     { type: "stop", source: "dashboard", itemId: item.id, requestedAt: now },
     now,

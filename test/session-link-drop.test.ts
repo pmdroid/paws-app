@@ -1,7 +1,7 @@
 import { workspaceDispatchPg } from "./fake-workspace";
 import { expect, test } from "bun:test";
 import {
-  applyLinearCommand,
+  applyWorkCommand,
   beginImplementRun,
   bindLinearSessionTask,
   delegatedLinearUserId,
@@ -43,7 +43,7 @@ test("a stop command resolves the session through session_key alone", async () =
     });
     expect(
       (
-        await applyLinearCommand(db, {
+        await applyWorkCommand(db, {
           type: "stop",
           source: "linear",
           itemId: item.id,

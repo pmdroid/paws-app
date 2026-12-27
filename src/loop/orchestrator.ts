@@ -60,7 +60,6 @@ import {
 import {
   clearConversationBlockSteps,
   deferWorkItem,
-  delegatedLinearUserIdSteps,
   agentCopies,
   type AgentCopies,
   enqueueJobOnce,
@@ -423,7 +422,7 @@ import {
   USAGE_LIMIT_RETRY_MS,
   usageLimitNotice,
   systemClock,
-  parseLinearCommand,
+  parseWorkCommand,
   errorSummary,
   withPostgresReason,
   isHostDiskFull,
@@ -468,7 +467,7 @@ import {
 import {
   listWaitingProfileRunsSteps,
   syncSteps,
-  applyLinearCommand,
+  applyWorkCommand,
   type ConfirmedRemoteMerge,
   completeAnswerTaskSteps,
   completePlanResponseTaskSteps,
@@ -519,8 +518,6 @@ import {
   runRunnerAvailability,
   releaseTestPermit,
   takeTestPermit,
-  saveVisualReviewMarksSteps,
-  type VisualReviewMark,
   listRunsSteps,
   connectionReadsSteps,
   itemFiledIssuesSteps,
@@ -618,7 +615,6 @@ import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../
 import {
   createAdmission,
   dispatch,
-  projectLeadId,
   type IssueVmPlacement,
   type ItemAdmission,
   type ItemWait,
@@ -630,7 +626,6 @@ import {
   answerSteps,
   type AnswerEffects,
   type QuestionReply,
-  canAnswer,
   cancelItemQuestionsSteps,
   cancelQuestionSteps,
   findAskedQuestionSteps,
@@ -640,13 +635,8 @@ import {
   getQuestionSteps,
   isPawsAnswerKind,
   itemReviewDecisionsSteps,
-  getVisualReviewSteps,
-  parseVisualReviewAnswer,
   markVisualReviewStaleSteps,
   visualReviewStaleHandoff,
-  VISUAL_REVIEW_DESCRIBE,
-  type StoredQuestion,
-  type StoredVisualReview,
 } from "../questions";
 import {
   askForVisualReviewSteps,
@@ -655,7 +645,6 @@ import {
   dueVisualReviewSteps,
   pendingVisualReviewSteps,
   planVisualReviewCarry,
-  postNoteSteps,
   reviewable,
   visualReviewApprovalsSteps,
   visualReviewPullRequestNote,
@@ -1308,9 +1297,7 @@ export class Orchestrator {
     this.closing.abort();
     const owned = [...this.live.values()];
     for (const live of owned) live.controller.abort(new PawsShutdown());
-    const joined = await Promise.allSettled([
-      ...owned.map((live) => live.done),
-    ]);
+    const joined = await Promise.allSettled([...owned.map((live) => live.done)]);
     for (const held of this.heldFlushes) clearTimeout(held);
     this.heldFlushes.clear();
     await Promise.allSettled([
@@ -1390,10 +1377,10 @@ export class Orchestrator {
     });
     jobs.register(JOB_KIND.command, async (job, context) => {
       if (!(await context.isCurrent())) return;
-      const command = parseLinearCommand(job.payload);
+      const command = parseWorkCommand(job.payload);
       if (!command) return;
       const saved = job.payload as { response?: string; options?: { keepPullRequest?: boolean } };
-      const result = await applyLinearCommand(
+      const result = await applyWorkCommand(
         this.store,
         command,
         this.now(),
@@ -11872,107 +11859,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     }
   }
 
-  async requestVisualReviewChanges(input: {
-    questionId: string;
-    answeredBy: string;
-    note: string;
-    marks: readonly VisualReviewMark[];
-    actor?: { workspaceId: string; userId: string; name: string };
-  }): Promise<"answered" | "forbidden" | "rejected"> {
-    const open = await this.store.run((q) => getQuestionSteps(q, input.questionId));
-    const review = open ? await this.store.run((q) => getVisualReviewSteps(q, open.id)) : null;
-    if (open?.status !== "open" || review?.kind !== "review") return "rejected";
-    if (open.kind === "link")
-      return input.actor
-        ? this.decideLinkAsk({
-            questionId: open.id,
-            decision: "changes",
-            note: input.note,
-            answeredBy: input.answeredBy,
-            actor: input.actor,
-            marks: input.marks,
-          })
-        : "rejected";
-    const item = await this.store.run((q) => getWorkItemSteps(q, open.itemId));
-    if (item === null) return "rejected";
-    if (!(await this.canAnswerVisualReview(item, input.answeredBy))) return "forbidden";
-    return this.answerVisualReview(
-      open,
-      review,
-      `dashboard:${crypto.randomUUID()}`,
-      `Request changes: ${input.note}`,
-      input.answeredBy,
-      input.marks,
-    );
-  }
-
   private async answerInStore(reply: QuestionReply, effects: AnswerEffects) {
     const outcome = await this.store.transaction((q) => answerSteps(q, reply, effects));
     emitJobReady(this.store);
-    return outcome;
-  }
-
-  private async answerVisualReview(
-    open: StoredQuestion,
-    review: StoredVisualReview,
-    eventKey: string,
-    answer: string,
-    answeredBy: string,
-    marks?: readonly VisualReviewMark[],
-  ): Promise<"answered" | "rejected"> {
-    const sessionId = open.sessionId;
-    const now = this.now();
-    const effects = questionEffects(this.store, {
-      now,
-      ...(marks ? { marks } : {}),
-    });
-    const outcome = await this.store.transaction(function* (q) {
-      const item = yield* getWorkItemSteps(q, open.itemId);
-      const waiting =
-        item?.state === "awaiting_input" ||
-        (item?.state === "verifying" && review.kind === "review");
-      if (
-        item === null ||
-        !waiting ||
-        item.cancelRequested ||
-        (yield* getQuestionSteps(q, open.id))?.status !== "open"
-      )
-        return "rejected" as const;
-      if (review.kind === "review" && parseVisualReviewAnswer(answer).kind === "describe") {
-        if (marks) yield* saveVisualReviewMarksSteps(q, marks);
-        yield* postNoteSteps(
-          q,
-          sessionId,
-          item,
-          VISUAL_REVIEW_DESCRIBE,
-          `visual-review-describe:${eventKey}`,
-          now,
-        );
-        return "rejected" as const;
-      }
-      const answered = yield* answerSteps(
-        q,
-        {
-          sessionId,
-          expectedQuestionId: open.id,
-          deliveryId: eventKey,
-          body: answer,
-          answeredBy,
-          now,
-        },
-        effects,
-      );
-      return answered.status === "answered" ? ("answered" as const) : ("rejected" as const);
-    });
-    emitJobReady(this.store);
-    if (
-      outcome === "answered" &&
-      (await this.store.run((q) => getWorkItemSteps(q, open.itemId)))?.state === "queued"
-    ) {
-      this.abortItem(open.itemId);
-      await this.dispatch();
-    }
-    await this.flush();
     return outcome;
   }
 
@@ -12028,17 +11917,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (resumed) emitJobReady(this.store);
     if (resumed) await this.flush();
     return resumed;
-  }
-
-  private async canAnswerVisualReview(item: WorkItemRecord, actorId: string): Promise<boolean> {
-    return canAnswer(
-      {
-        kind: "visual-review",
-        delegatorId: await this.store.run((q) => delegatedLinearUserIdSteps(q, item.id)),
-        leadId: await projectLeadId(this.store, item.id),
-      },
-      { id: actorId },
-    );
   }
 
   private prepareInputFiles(item: WorkItemRecord, turnId: string) {
@@ -13514,10 +13392,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
           ))
         )
           return false;
-        const gateOpen = async () => {
-          return true;
-        };
-        if (savedAnswer && !(await gateOpen())) return false;
         const accessible =
           !this.options.repositoryAccess ||
           (await this.options.repositoryAccess(selected, controller.signal, access));
@@ -13525,21 +13399,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         if (await this.stopped(item.id)) return false;
         if (accessible) {
           await this.store.transaction((q) => bindWorkItemRepositorySteps(q, item.id, selected!));
-          if (!savedAnswer && !(await gateOpen())) return false;
-          if (savedAnswer)
-            await this.store.transaction((q) =>
-              enqueueOutboxOnceSteps(q, {
-                target: "linear",
-                op: "linear.repository_label",
-                orderingKey: item.id,
-                idempotencyKey: `repository-label:${item.id}`,
-                payload: {
-                  issueId: null,
-                  repository: repositoryIdOf(selected),
-                },
-                now: this.now(),
-              }),
-            );
           return true;
         }
         candidates.splice(selectedIndex, 1);

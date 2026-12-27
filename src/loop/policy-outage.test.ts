@@ -15,7 +15,6 @@ import {
   syncSteps,
   type Db,
 } from "../db";
-import { createFakeTracker } from "../linear";
 import { cancelItemQuestionsSteps, getQuestion } from "../questions";
 import { readMirrorRepositoryConfig, createFakeRepositoryConfigReader } from "../repository-config";
 import { attachOrchestrator } from "./orchestrator";

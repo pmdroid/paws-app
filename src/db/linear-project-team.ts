@@ -1,13 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 
-export type LinearProjectTeams = {
-  workspaceId: string;
-  projectId: string;
-  teamIds: readonly string[];
-  now: number;
-};
-
 export function* linearProjectTeamsSteps(
   q: Q,
   workspaceId: string,

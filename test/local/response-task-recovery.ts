@@ -19,7 +19,6 @@ import {
   saveConversation,
   saveTaskMode,
 } from "../../src/db";
-import { createFakeTracker } from "../../src/linear";
 import { Orchestrator } from "../../src/loop";
 import { tempStore } from "../pglite";
 

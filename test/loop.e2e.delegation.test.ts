@@ -929,7 +929,7 @@ test.each(["claude", "codex"])(
     expect((await listRuns(db)).some((run) => run.status === "active")).toBe(false);
     expect((await postedTexts(db)).at(-1)).toMatchObject({
       kind: "response",
-      body: `Stopped from Paws. Branch paws/ENG-9 has no commits; no PR was opened. Re-delegate to continue.`,
+      body: `Stopped from Paws. Branch paws/ENG-9 has no commits; no PR was opened.`,
     });
     expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.merge)).toBe(false);
     const agents = (await listRuns(db)).map((run) => run.agent);

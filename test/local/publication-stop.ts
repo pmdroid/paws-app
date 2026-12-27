@@ -13,9 +13,9 @@ import {
   setCurrentRun,
   saveCheckpoint,
   saveRunResult,
-  applyLinearCommand,
+  applyWorkCommand,
   applyWorkItemEvent,
-  applyLinearCommandSteps,
+  applyWorkCommandSteps,
   type Q,
 } from "../../src/db";
 import { boundGitHubHost } from "../../packages/plugin-github/src/host";
@@ -185,7 +185,7 @@ export async function probePublicationStop(
     });
     await assert.rejects(
       db.transaction(function* (q) {
-        yield* applyLinearCommandSteps(q, {
+        yield* applyWorkCommandSteps(q, {
           type: "stop",
           source: "dashboard",
           itemId,
@@ -200,7 +200,7 @@ export async function probePublicationStop(
         (await jobRows(eq(job.queue, "github.close_stopped"))).length === 0,
       (await getWorkItem(db, itemId))?.state,
     );
-    await applyLinearCommand(
+    await applyWorkCommand(
       db,
       { type: "stop", source: "dashboard", itemId, requestedAt: clock.now() },
       clock.now(),
@@ -338,7 +338,7 @@ export async function probePublicationStop(
         calls.length === beforePending,
       { successor, calls: calls.length },
     );
-    await applyLinearCommand(db, {
+    await applyWorkCommand(db, {
       type: "stop",
       source: "dashboard",
       itemId: held.id,

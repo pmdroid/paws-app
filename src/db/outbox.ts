@@ -1059,12 +1059,11 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
 
 export const QUESTIONS_NOT_MIRRORED = "Questions are not mirrored to the Linear agent session.";
 
-/* Why: A question, its reminder, its link on the session and the note that it was answered in Paws all belong to the question mirror. With the mirror switched off they are stored as dropped, so the question is asked and answered on the Paws session page only. */
+/* Why: A question, its reminder and the note that it was answered in Paws all belong to the question mirror. With the mirror switched off they are stored as dropped, so the question is asked and answered on the Paws session page only. */
 function* unmirroredQuestionSteps(q: Q, row: NewOutbox): Steps<boolean> {
   if (row.target !== "linear") return false;
   const question =
     row.op === "elicitation" ||
-    (row.op === "linear.session.links" && row.idempotencyKey.startsWith("link-ask-url")) ||
     (row.op === "activity" && row.idempotencyKey.startsWith("paws-answer:"));
   return question && !(yield* linearQuestionMirrorSteps(q));
 }

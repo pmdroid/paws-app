@@ -24,7 +24,7 @@ import {
   type Db,
 } from "../../src/db";
 import { createExecutionControls, type ExecutionControlPort } from "../../src/execution-controls";
-import { createFakeTracker, createLinearMembershipReads } from "../../src/linear";
+import { createLinearMembershipReads } from "../../src/linear";
 import { Orchestrator } from "../../src/loop";
 import { startServer } from "../../src/server";
 import {

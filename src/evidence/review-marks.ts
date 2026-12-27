@@ -44,6 +44,7 @@ export type VisualReviewChanges = (input: {
   note: string;
   marks: readonly VisualReviewMark[];
   actor: { workspaceId: string; userId: string; name: string };
+  workspaceAdmin?: boolean;
   binding?: VisualReviewBinding;
 }) => Promise<"answered" | "forbidden" | "rejected">;
 
@@ -191,6 +192,7 @@ export async function handleVisualReviewChanges(
       note: note.trim() || NO_NOTE,
       marks,
       actor: { workspaceId: principal.workspaceId, userId: principal.userId, name: member.name },
+      ...(member.role === "admin" ? { workspaceAdmin: true } : {}),
       binding: {
         itemId: item.id,
         workspaceId: principal.workspaceId,

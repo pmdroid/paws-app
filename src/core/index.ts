@@ -112,7 +112,7 @@ export {
   type StageLimits,
   type TimeStage,
 } from "./caps";
-export { CommandBus, parseLinearCommand, type LinearCommand } from "./commands";
+export { CommandBus, parseWorkCommand, type WorkCommand } from "./commands";
 export { WAKE_GAP_MS } from "./limits";
 export { JOB_KIND, MERGE_WORK, OUTBOX_ACTIVITY, isMergeWork } from "./kinds";
 export {

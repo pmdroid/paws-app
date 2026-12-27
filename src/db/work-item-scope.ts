@@ -69,19 +69,3 @@ export async function saveWorkItemProject(
 ): Promise<void> {
   await store.run((q) => saveWorkItemProjectSteps(q, itemId, project));
 }
-
-export function* applyLinearIssueProjectSteps(
-  q: Q,
-  linearIssueId: string,
-  project: WorkItemProject | null,
-) {
-  const { workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(workItem)
-      .set(projectSet(q, project))
-      .where(eq(workItem.linearIssueId, linearIssueId))
-      .returning({ id: workItem.id }),
-  );
-  return rows.length;
-}

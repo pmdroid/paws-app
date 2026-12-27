@@ -1,4 +1,3 @@
-export const SHORTENED_MARKER = "[Shortened by Paws to fit the runner's prompt limit.]";
 const RUNNER_ERROR_LINES = 20;
 
 export function boundRunnerError(text: string): string {
