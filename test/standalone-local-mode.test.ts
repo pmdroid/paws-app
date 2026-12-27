@@ -2,11 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSecretFile } from "../src/credentials";
-import type { Db } from "../src/db";
+import { claimStandaloneWorkspace, type Db } from "../src/db";
 import { startPaws } from "../src/index";
 import {
   decideWorkspaceMode,
   issueWorkspaceSession,
+  issueWorkspaceBootstrap,
+  workspaceTokenHash,
   LOCAL_WORKSPACE_COOKIE,
   startLocalWorkspaceAccess,
   WORKSPACE_COOKIE,
@@ -216,6 +218,37 @@ describe("the mode at start", () => {
 });
 
 describe.skipIf(!process.env.PAWS_TEST_DATABASE_URL)("on a Postgres server", () => {
+  test("two setup callbacks can create only one GitHub workspace and admin", async () => {
+    const server = await serverPostgres(process.env.PAWS_TEST_DATABASE_URL!);
+    closers.push(server.close);
+    const other = secondConnection(server.url);
+    closers.push(other.close);
+    const now = Date.now();
+    const tokens = await Promise.all(
+      [1, 2].map(() => issueWorkspaceBootstrap(server.store, null, now)),
+    );
+    const claims = await Promise.allSettled(
+      [server.store, other.db].map((db, index) =>
+        claimStandaloneWorkspace(db, {
+          tokenHash: workspaceTokenHash(tokens[index]!),
+          workspaceId: "workspace-" + index,
+          newUserId: "admin-" + index,
+          name: "Paws",
+          github: {
+            id: index + 1,
+            login: "user-" + index,
+            name: "Admin",
+            email: "admin" + index + "@example.invalid",
+          },
+          now,
+        }),
+      ),
+    );
+    expect(claims.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(await count(server.store, "workspace")).toBe(1);
+    expect(await owners(server.store)).toHaveLength(1);
+  });
+
   test("two processes starting at once end with one mode and one owner", async () => {
     const server = await serverPostgres(process.env.PAWS_TEST_DATABASE_URL!);
     closers.push(server.close);

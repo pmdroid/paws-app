@@ -359,6 +359,11 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       .returning({ tokenHash: bootstrap.tokenHash }),
   );
   if (claimed.length !== 1) throw new Error("Workspace bootstrap is invalid or expired.");
+  if ((yield* claimWorkspaceModeSteps(q, "connected")).mode !== "connected")
+    throw new Error("This Paws is local. Nobody can sign in to it.");
+  // Security: Separate callbacks have different bootstrap rows. Serialize them before checking for an admin.
+  const mode = q.t.workspaceMode;
+  yield* q.one(q.orm.select({ id: mode.id }).from(mode).where(eq(mode.id, 1)).for("update"));
   if (input.organizationId !== null) {
     yield* lockLinearOrganizationSteps(q, input.organizationId);
     if (yield* linearTrackerWorkspaceSteps(q, input.organizationId))
@@ -369,8 +374,6 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       ? yield* anyWorkspaceSteps(q)
       : (yield* workspaceForOrganizationSteps(q, input.organizationId)) !== null;
   if (existing) throw new Error("This workspace already has an admin.");
-  if ((yield* claimWorkspaceModeSteps(q, "connected")).mode !== "connected")
-    throw new Error("This Paws is local. Nobody can sign in to it.");
   yield* q.exec(
     q.orm.insert(workspace).values({
       id: input.id,
