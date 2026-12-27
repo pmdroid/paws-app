@@ -21,7 +21,7 @@ import { refuseNetwork } from "../../../test/proofs/fixtures/refused-network";
 import { getWorkItem } from "../../../src/db";
 import { waitFor } from "../../../test/wait-for";
 import { openRouter, model } from "./router";
-import { agents, programs } from "./programs";
+import { agents, programs, reviewReadFix } from "./programs";
 
 const fixture = {
   "add.py": "def add(a,b):\n    return a - b\n",
@@ -50,7 +50,7 @@ async function drive(
   evidence: string,
   relay?: { node: string; url: string; token: string },
 ) {
-  const image = relay ? undefined : process.env.PAWS_TEST_VM_IMAGE;
+  const image = process.env.PAWS_TEST_VM_IMAGE;
   const reviewerModel = relay ? model : "test-model";
   const { path, head } = await ownersFolder(
     join(root, "owner", "math"),
@@ -121,16 +121,20 @@ async function drive(
         ],
       },
     ];
-    const guest = image ? await kvmMachine(root, image, repair, review) : undefined;
+    const guest = image
+      ? await kvmMachine(root, image, relay ? [] : repair, review, relay)
+      : undefined;
     const host = await addVmHost(app, {
       root,
       signIn: "sk-ant-oat01-local",
       limit: 1,
       machines: guest?.machines,
       steps: (command) => (!relay && command.type === "run" ? repair : []),
-      ...(relay
-        ? { agents, programs: programs(root, relay.node, relay.url, relay.token) }
-        : { programs: () => ({ providerCli: () => review }) }),
+      ...(guest
+        ? {}
+        : relay
+          ? { agents, programs: programs(root, relay.node, relay.url, relay.token) }
+          : { programs: () => ({ providerCli: () => review }) }),
     });
     close.unshift(host.stop);
     const browser = await chromium.launch({
@@ -232,20 +236,8 @@ async function drive(
           c.repository.baseSha === diff.headSha,
       ),
     );
-    const sessions = join(root, "review", "sessions");
-    let sawFix = !!kvm || (!relay && (await Bun.file(join(root, "read-fix")).exists()));
-    if (relay)
-      for (const file of new Bun.Glob("**/rollout*.jsonl").scanSync({ cwd: sessions })) {
-        const lines = await Bun.file(join(sessions, file)).text();
-        for (const line of lines.trim().split("\n")) {
-          const event = JSON.parse(line);
-          if (
-            event.payload?.type === "function_call_output" &&
-            event.payload.output?.includes("return a + b")
-          )
-            sawFix = true;
-        }
-      }
+    const sawFix =
+      !!kvm || (relay ? reviewReadFix(root) : await Bun.file(join(root, "read-fix")).exists());
     assert(sawFix, "Codex must read the corrected source");
     await page.goto(origin + "/dashboard/issues/" + key);
     await page.locator("input[name=newBranch]").fill("addition");
@@ -294,23 +286,31 @@ async function drive(
   }
 }
 
-if (process.argv[2] === "--scripted") {
+if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
+  const live = process.argv[2] === "--live";
   const kvm = process.argv[3] === "--kvm";
+  assert(process.argv.length === (kvm ? 4 : 3));
   if (kvm) assert(process.env.PAWS_TEST_VM_IMAGE);
-  const evidence = process.env.PAWS_EVIDENCE_DIR
-    ? join(process.env.PAWS_EVIDENCE_DIR, "browser")
-    : mkdtempSync(join(tmpdir(), "paws-browser-"));
-  if (process.env.PAWS_EVIDENCE_DIR) mkdirSync(evidence, { mode: 0o700 });
+  const evidence =
+    !live && process.env.PAWS_EVIDENCE_DIR
+      ? join(process.env.PAWS_EVIDENCE_DIR, "browser")
+      : mkdtempSync(join(tmpdir(), live ? "paws-live-" : "paws-browser-"));
+  if (!live && process.env.PAWS_EVIDENCE_DIR) mkdirSync(evidence, { mode: 0o700 });
   const { root, env } = throwawayEnvironment();
   console.log("Evidence", evidence);
+  let relay: Awaited<ReturnType<typeof openRouter>> | undefined;
+  let code;
   try {
-    const driverCommand = [
-      process.execPath,
-      "--no-env-file",
-      import.meta.path,
-      "--drive-scripted",
-      evidence,
-    ];
+    const driverCommand = [process.execPath, "--no-env-file", import.meta.path];
+    if (live) {
+      const executable = Bun.spawnSync(["node", "-p", "process.execPath"]);
+      assert.equal(executable.exitCode, 0);
+      driverCommand.push("--drive", realpathSync(executable.stdout.toString().trim()), evidence);
+      assert(!process.stdin.isTTY, "Supply the trial key on standard input");
+      const key = (await Bun.stdin.text()).trim();
+      if (!key.startsWith("sk-or-v1-")) throw Error("Missing OpenRouter key");
+      relay = await openRouter(key, kvm ? join(root, "openrouter.sock") : undefined);
+    } else driverCommand.push("--drive-scripted", evidence);
     const child = Bun.spawn(
       kvm
         ? [
@@ -338,7 +338,7 @@ if (process.argv[2] === "--scripted") {
             process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME!, ".cache/ms-playwright"),
           PLAYWRIGHT_CHROMIUM_EXECUTABLE: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
         },
-        stdin: "ignore",
+        stdin: relay ? Buffer.from(JSON.stringify([relay.url, relay.token])) : "ignore",
         stdout: "inherit",
         stderr: "inherit",
       },
@@ -347,62 +347,22 @@ if (process.argv[2] === "--scripted") {
     process.once("SIGINT", interrupt);
     process.once("SIGTERM", interrupt);
     try {
-      assert.equal(await child.exited, 0);
+      code = await child.exited;
     } finally {
       process.off("SIGINT", interrupt);
       process.off("SIGTERM", interrupt);
     }
-    console.log("PASS", await Bun.file(join(evidence, "accepted.json")).json());
   } finally {
     rmSync(root, { recursive: true, force: true });
-  }
-} else if (process.argv[2] === "--live") {
-  const executable = Bun.spawnSync(["node", "-p", "process.execPath"]);
-  assert.equal(executable.exitCode, 0);
-  const node = executable.stdout.toString().trim();
-  const evidence = mkdtempSync(join(tmpdir(), "paws-live-"));
-  console.log("Evidence", evidence);
-  assert(!process.stdin.isTTY, "Supply the trial key on standard input");
-  const key = (await Bun.stdin.text()).trim();
-  if (!key.startsWith("sk-or-v1-")) throw Error("Missing OpenRouter key");
-  const { env, root } = throwawayEnvironment();
-  if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE)
-    env.PLAYWRIGHT_CHROMIUM_EXECUTABLE = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
-  else
-    env.PLAYWRIGHT_BROWSERS_PATH =
-      process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME!, ".cache/ms-playwright");
-  try {
-    const relay = await openRouter(key);
-    let code;
-    try {
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          "--no-env-file",
-          import.meta.path,
-          "--drive",
-          realpathSync(node),
-          evidence,
-        ],
-        {
-          env,
-          stdin: Buffer.from(JSON.stringify([relay.url, relay.token])),
-          stdout: "inherit",
-          stderr: "inherit",
-        },
-      );
-      code = await child.exited;
-    } finally {
+    if (relay) {
       const usage = await relay.close();
       writeFileSync(join(evidence, "usage.json"), JSON.stringify(usage), { flag: "wx" });
       assert.equal(usage.spent, 0);
       if (code === 0) assert(usage.calls.messages > 0 && usage.calls.responses > 0);
     }
-    assert.equal(code, 0);
-    console.log("PASS", await Bun.file(join(evidence, "accepted.json")).json());
-  } finally {
-    rmSync(root, { recursive: true, force: true });
   }
+  assert.equal(code, 0);
+  console.log("PASS", await Bun.file(join(evidence, "accepted.json")).json());
 } else if (process.argv[2] === "--drive" || process.argv[2] === "--drive-scripted") {
   const root = process.env.PAWS_VERIFY_ROOT!;
   assert(
