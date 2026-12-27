@@ -6,7 +6,10 @@ import { readSettingSteps, updateSettingSteps } from "./settings";
 import { auditWorkspaceAccessSteps, workspaceMemberUsable } from "./workspace";
 
 const key = (workspaceId: string) => "workspace-plugins-off:" + workspaceId;
-const saved = z.strictObject({ revision: z.number().int().nonnegative(), off: z.array(z.string()) });
+const saved = z.strictObject({
+  revision: z.number().int().nonnegative(),
+  off: z.array(z.string()),
+});
 export const PluginSwitch = z.strictObject({
   id: z.string().regex(/^(issue-provider|agent-provider):[a-z][a-z0-9-]*$/),
   enabled: z.boolean(),
@@ -24,7 +27,9 @@ export function* workspacePluginOffSteps(q: Q, workspaceId: string, id: string) 
 
 export function* lockWorkspacePluginSwitchesSteps(q: Q, workspaceId: string) {
   const w = q.t.workspace;
-  return yield* q.one(q.orm.select({ id: w.id }).from(w).where(eq(w.id, workspaceId)).for("update"));
+  return yield* q.one(
+    q.orm.select({ id: w.id }).from(w).where(eq(w.id, workspaceId)).for("update"),
+  );
 }
 
 export function* setWorkspacePluginSwitchSteps(
@@ -37,8 +42,11 @@ export function* setWorkspacePluginSwitchSteps(
   const { workspaceMember: m } = q.t;
   const workspace = yield* lockWorkspacePluginSwitchesSteps(q, workspaceId);
   const member = yield* q.one(
-    q.orm.select({ role: m.role, active: m.active, revokedAt: m.revokedAt })
-      .from(m).where(and(eq(m.workspaceId, workspaceId), eq(m.userId, userId))).for("update"),
+    q.orm
+      .select({ role: m.role, active: m.active, revokedAt: m.revokedAt })
+      .from(m)
+      .where(and(eq(m.workspaceId, workspaceId), eq(m.userId, userId)))
+      .for("update"),
   );
   if (!workspace || !workspaceMemberUsable(member) || member.role !== "admin")
     return { status: 403, error: "Workspace access denied." };
@@ -56,7 +64,10 @@ export function* setWorkspacePluginSwitchSteps(
       if (choice && JSON.parse(choice).profile?.agent === name)
         return {
           status: 409,
-          error: "Choose a different coding agent in Workspace › Agents before turning off " + name + ".",
+          error:
+            "Choose a different coding agent in Workspace › Agents before turning off " +
+            name +
+            ".",
         };
     }
   }

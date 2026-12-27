@@ -391,12 +391,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
 
   return {
     async identities(workspaceId: string, userId: string) {
-      const { installs, off } = await db.run(function* (q) {
-        return {
-          installs: yield* issueSourceInstallsSteps(q, workspaceId),
-          off: (yield* workspacePluginSwitchesSteps(q, workspaceId)).off,
-        };
-      });
+      const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId));
       const links = await db.run((q) => memberSourceLinksSteps(q, workspaceId, userId));
       return installs.flatMap((install) => {
         const { source, state, id, revokedAt } = install;
@@ -495,18 +490,24 @@ export function createIssueSources(options: IssueSourcesOptions) {
       for (const instance of [...active.keys()]) deactivate(instance);
     },
 
-    available: () => [...sources.values()].map((source) => ({
-      id: "issue-provider:" + source.definition.name,
-      label: source.label,
-    })),
+    available: () =>
+      [...sources.values()].map((source) => ({
+        id: "issue-provider:" + source.definition.name,
+        label: source.label,
+      })),
 
     async list(workspaceId: string): Promise<IssueSourceListing[]> {
-      const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId));
+      const { installs, off } = await db.run(function* (q) {
+        return {
+          installs: yield* issueSourceInstallsSteps(q, workspaceId),
+          off: (yield* workspacePluginSwitchesSteps(q, workspaceId)).off,
+        };
+      });
       const bySource = new Map(installs.map((install) => [install.source, install]));
       const listings = await Promise.all(
-        [...sources.values()].filter((source) => !off.includes("issue-provider:" + source.definition.name)).map((source) =>
-          listingOf(source, bySource.get(source.definition.name) ?? null),
-        ),
+        [...sources.values()]
+          .filter((source) => !off.includes("issue-provider:" + source.definition.name))
+          .map((source) => listingOf(source, bySource.get(source.definition.name) ?? null)),
       );
       return listings.sort((a, b) => a.label.localeCompare(b.label));
     },

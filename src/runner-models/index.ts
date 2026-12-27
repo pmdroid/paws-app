@@ -1,6 +1,9 @@
 import { IMPLEMENTERS, isImplementer } from "../config";
 import {
   afterCommit,
+  getWorkItemSteps,
+  itemOwnerScopeRowSteps,
+  workspacePluginOffSteps,
   agentAccountOverviewSteps,
   workAccountPolicySteps,
   agentModelSourcesSteps,
@@ -124,6 +127,14 @@ export function* repositoryProfileSteps(
   repository?: { owner: string; repo: string },
 ): Steps<AgentProfile | string> {
   const { agent, model, effort } = profile;
+  const item = yield* getWorkItemSteps(q, itemId);
+  const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
+  if (
+    !item?.currentRunId &&
+    workspaceId &&
+    (yield* workspacePluginOffSteps(q, workspaceId, "agent-provider:" + agent))
+  )
+    return "this agent is off for this workspace";
   const preview = placement?.previewSteps;
   if (!preview) return "no usable agent account";
   const request = { itemId, role, repository, purpose: "work" as const };
