@@ -26,7 +26,7 @@ import {
 import type { PawsAddresses } from "../../../test/proofs/fixtures/standalone-vms";
 import { waitFor } from "../../../test/wait-for";
 
-const command = z.object({
+export const command = z.object({
   type: z.enum(["run", "checks", "review"]),
   itemId: z.string(),
   runId: z.string(),
