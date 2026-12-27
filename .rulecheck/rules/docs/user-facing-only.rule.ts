@@ -17,6 +17,7 @@ export default defineRule({
     ".agents/skills/review-paws/SKILL.md",
     ".agents/skills/security-paws/SKILL.md",
     ".agents/skills/verify-paws/SKILL.md",
+    ".agents/skills/verify-paws/matrix.md",
     ".claude/skills/plan-paws/SKILL.md",
     ".github/pull_request_template.md",
     "AGENTS.md",
