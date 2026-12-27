@@ -41,8 +41,9 @@ A Paws that already has its workspace and Linear app settings starts and opens w
 | doesn't answer            | people who are signed in                                          | nothing, Paws asks again by itself                             |
 | refuses the saved sign-in | people who are signed in; everyone else sees **Reconnect Linear** | a Linear workspace admin opens `<PAWS_PUBLIC_URL>/auth/linear` |
 | removed the app           | admins who are signed in; everyone else sees **Reconnect Linear** | the same                                                       |
+| has no plugin             | people who are signed in                                          | [install the Linear plugin](plugins.md) and restart Paws       |
 
-Nobody new can sign in with Linear until it works again, and work from Linear waits. The last two also show as an alert and in Doctor. A session still ends at its next membership check, at most 6 hours after the last one. [An admin link](#when-nobody-can-sign-in) works in all three cases. While people sign in with Linear, **Integrations** can't disconnect it, because that would lock everyone out.
+Nobody new can sign in with Linear until it works again, and work from Linear waits. All but the first also show as an alert, and a refused sign-in or a removed app shows in Doctor too. A session still ends at its next membership check, at most 6 hours after the last one. [An admin link](#when-nobody-can-sign-in) works in every case. While people sign in with Linear, **Integrations** can't disconnect it, because that would lock everyone out.
 
 Subsequent members use **Sign in with Linear** to open the workspace. A connected instance verifies each user's current membership against its installed Linear workspace.
 

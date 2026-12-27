@@ -4,11 +4,12 @@ import {
   type LinearEngine,
 } from "../../packages/plugin-linear/src/linear";
 
-let current: LinearEngine = linearEngine;
+let current: LinearEngine | null = linearEngine;
 
-/* Invariant: Set once when Paws starts. Without an installed copy, Paws uses its own. */
-export function useLinearEngine(installed: object | null): void {
-  current = (installed && linearEngineOf(installed)) ?? linearEngine;
+/* Invariant: Set once when Paws starts. Without an installed copy, Paws uses its own if it ships one. Says whether this Paws has Linear at all. */
+export function useLinearEngine(installed: object | null, bundled = true): boolean {
+  current = (installed && linearEngineOf(installed)) ?? (bundled ? linearEngine : null);
+  return current !== null;
 }
 
 /* Security: A copy that lacks a part or was made for another Paws never runs, so sign-in can't fail halfway. */
@@ -24,7 +25,10 @@ export function linearEngineOf(plugin: object): LinearEngine | null {
 }
 
 function use<K extends keyof LinearEngine>(name: K): LinearEngine[K] {
-  const call = (...args: unknown[]) => (current[name] as (...args: unknown[]) => unknown)(...args);
+  const call = (...args: unknown[]) => {
+    if (current === null) throw new Error("This Paws has no Linear plugin.");
+    return (current[name] as (...args: unknown[]) => unknown)(...args);
+  };
   return call as LinearEngine[K];
 }
 

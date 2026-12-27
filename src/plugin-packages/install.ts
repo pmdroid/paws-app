@@ -348,9 +348,10 @@ export function createPluginPackages(options: {
                 `Server ${open.name} still has an open billing record. Wait for confirmed deletion before removing the plugin.`,
               );
           }
-          // Why: The bundled copy takes over again, so nothing in use loses its plugin.
+          // Why: While Paws ships its own copy, that one takes over again, so nothing in use loses its plugin.
+          const ships = bundled.some((entry) => entry.kind === kind && entry.id === pluginId);
           if (
-            !replacesBundled(kind as PluginManifest["kind"], pluginId, name) &&
+            !(ships && replacesBundled(kind as PluginManifest["kind"], pluginId, name)) &&
             (yield* pluginInUseSteps(q, kind, pluginId))
           )
             throw new PluginPackageError(

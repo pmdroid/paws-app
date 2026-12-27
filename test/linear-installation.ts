@@ -1,12 +1,14 @@
 import "./quiet-journal";
 import { afterEach } from "bun:test";
+import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { copyLinearStateToPluginSteps, type Db } from "../src/db";
-import { startPaws, type PawsProcess } from "../src/index";
+import { startPaws, type PawsProcess, type StartOptions } from "../src/index";
 import { linearSignInSecrets, saveLinearSignInSteps } from "../src/linear";
 import { createAdminLink, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { migratedHome, withHomeStore } from "./helpers";
+import { packagedPlugin, storePlugin } from "./packaged-plugin";
 
 export const ORIGIN = "https://paws.example";
 const cleanups: (() => Promise<unknown> | void)[] = [];
@@ -77,7 +79,27 @@ export function linearAnswers(status: number, body: unknown = {}) {
   });
 }
 
-export async function openInstallation(home: string) {
+export const LINEAR_AUTHORIZE = "https://linear.app/oauth/authorize";
+export const INSTALLED_AUTHORIZE = "https://linear.example/oauth/authorize";
+
+/* Why: The installed copy sends people to another address, so a test can tell whose sign-in ran. */
+export async function installLinear(
+  db: Db,
+  change = (code: string) => code.replaceAll(LINEAR_AUTHORIZE, INSTALLED_AUTHORIZE),
+) {
+  await packagedPlugin("linear");
+  const dist = join(import.meta.dir, "../packages/plugin-linear/dist");
+  const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
+  const code = new TextEncoder().encode(change(await Bun.file(join(dist, "plugin.js")).text()));
+  const sha256 = createHash("sha256").update(code).digest("hex");
+  await storePlugin(db, { ...manifest, sha256 }, code);
+}
+
+export async function openInstallation(
+  home: string,
+  options: StartOptions = {},
+  env: Record<string, string> = {},
+) {
   const paws: PawsProcess = await startPaws(
     {
       PAWS_HOME: home,
@@ -88,8 +110,9 @@ export async function openInstallation(home: string) {
       PAWS_PUBLIC_URL: ORIGIN,
       LINEAR_CLIENT_ID: "client",
       LINEAR_CLIENT_SECRET: "fake-secret",
+      ...env,
     },
-    { linearPlugin: true },
+    { linearPlugin: true, ...options },
   );
   cleanups.push(() => paws.stop());
   await paws.ready;
@@ -114,5 +137,6 @@ export async function openInstallation(home: string) {
     const cookie = response.headers.getSetCookie().find((c) => c.startsWith(WORKSPACE_COOKIE));
     return session(cookie?.split(";")[0]);
   };
-  return { server: paws.server, store: paws.store, get, session, alerts, adminLink };
+  const { server, store, stop } = paws;
+  return { server, store, stop, get, session, alerts, adminLink };
 }

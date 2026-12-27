@@ -267,6 +267,9 @@ export type SettingsPage = UserSettingsPage | WorkspacePage;
 let settingsAdmin = false;
 export const userSettingsPages = () => USER_SETTINGS_PAGES;
 let pluginsEnabled = false;
+let linearRuns = true;
+/* Why: A Paws without a Linear plugin shows no Linear settings. */
+export const hasLinearPlugin = () => linearRuns;
 export const workspacePages = () => WORKSPACE_PAGES;
 
 const settingsRoleListeners = new Set<() => void>();
@@ -297,9 +300,10 @@ export function settingsAreEditable(): boolean {
   return settingsAdmin;
 }
 
-export function setSettingsAdmin(admin: boolean, plugins = false): void {
-  if (settingsAdmin === admin && pluginsEnabled === plugins) return;
+export function setSettingsAdmin(admin: boolean, plugins = false, linear = true): void {
+  if (settingsAdmin === admin && pluginsEnabled === plugins && linearRuns === linear) return;
   pluginsEnabled = plugins;
+  linearRuns = linear;
   settingsAdmin = admin;
   for (const listener of [...settingsRoleListeners]) listener();
 }

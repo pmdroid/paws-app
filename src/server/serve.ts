@@ -240,6 +240,12 @@ import {
   VM_HOSTS_PATH,
 } from "../vm-hosts";
 
+const LINEAR_SETTINGS_PATHS = [
+  LINEAR_CLIENT_SETTINGS_PATH,
+  LINEAR_WEBHOOK_SECRET_SETTINGS_PATH,
+  LINEAR_SESSION_SETTINGS_PATH,
+];
+
 export type ServerOptions = {
   metrics?: RequestMetrics;
   server?: Bun.Server<undefined>;
@@ -327,6 +333,7 @@ export type ServerOptions = {
   linearWebhookSecret?: string | null | (() => Promise<string | null>);
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
+  linearMissing?: boolean;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<
     IssueSources,
@@ -596,6 +603,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.linearPath ? { linearPath: options.linearPath } : {}),
+          linearMissing: options.linearMissing === true,
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
@@ -733,6 +741,7 @@ type Secrets = {
   blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
   linearPath?: ServerOptions["linearPath"];
+  linearMissing: boolean;
   questionAnswers?: ServerOptions["questionAnswers"];
   sessionMessages?: ServerOptions["sessionMessages"];
   needsInput?: ServerOptions["needsInput"];
@@ -1396,6 +1405,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       checks: await secrets.doctor({ workspaceId: principal?.workspaceId ?? null }),
     });
   }
+  if (secrets.linearMissing && LINEAR_SETTINGS_PATHS.includes(path))
+    return Response.json({ error: "This Paws has no Linear plugin." }, { status: 404 });
   if (
     (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH || path === LINEAR_CLIENT_SETTINGS_PATH) &&
     secrets.store
