@@ -1,3 +1,4 @@
+import { ownAgents } from "./plugin-sources";
 import { runnerAccessFiles } from "../src/agent-auth";
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
@@ -1161,6 +1162,7 @@ test("central Codex credentials are access-only, replaced ten minutes before exp
     const expiry = plane.now + 3_600_000;
     const credential = (exp: number) =>
       runnerAccessFiles(
+        ownAgents(),
         "codex",
         JSON.stringify([
           {

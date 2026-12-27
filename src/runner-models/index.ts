@@ -33,7 +33,7 @@ import {
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
-import { builtinAgentProviders, type AgentProvider } from "../plugins";
+import type { AgentProvider } from "../plugins";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
 import {
@@ -388,7 +388,7 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
   const { store, secretsDir } = options;
   const now = options.now ?? Date.now;
   const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
-  const agents = options.agents ?? builtinAgentProviders;
+  const { agents = () => [] } = options;
   let added: ReadonlyMap<string, readonly string[]> = new Map();
   let addedAt = 0;
   let openRouter: OpenRouterModel[] = [];

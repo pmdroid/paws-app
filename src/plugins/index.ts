@@ -9,8 +9,6 @@ import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
-import { createClaudeProvider } from "../../packages/plugin-claude/src/plugin";
-import { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
 import { boatCatalogue } from "../../packages/plugin-boat/src/catalogue";
 import { type createBoatVmPlugin, boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
 import { exeDevCatalogue } from "../../packages/plugin-exe-dev/src/catalogue";
@@ -18,7 +16,6 @@ import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
 import { hetznerCatalogue } from "../../packages/plugin-hetzner/src/catalogue";
 import { createHetznerPackage, isHetznerVmPlugin } from "../../packages/plugin-hetzner/src/package";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
-import { createOpencodeProvider } from "../../packages/plugin-opencode/src/plugin";
 import { VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
@@ -353,21 +350,9 @@ export function createAgentProviderRegistry(options: {
   };
 }
 
-export { createClaudeProvider, createCodexProvider, createOpencodeProvider };
-export { checkClaudeToken } from "../../packages/plugin-claude/src/plugin";
-
-export { createGoogleAiPlanProvider } from "../../packages/plugin-opencode/src/google-ai-plan";
-export function builtinAgentProviders(
-  now = Date.now,
-  check?: (token: string) => Promise<boolean>,
-  request?: (url: string, init?: RequestInit) => Promise<Response>,
-): AgentProvider[] {
-  return [
-    createClaudeProvider(now, check, request),
-    createCodexProvider(undefined, now, request),
-    createOpencodeProvider(undefined, now, request),
-  ];
-}
+/* Why: Only the runner uses it, to renew a Codex sign-in. */
+export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
+export { defineApiKeySignIn } from "./key-check";
 export { boatCatalogue, exeDevCatalogue, hetznerCatalogue };
 
 export {

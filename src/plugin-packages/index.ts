@@ -5,7 +5,7 @@ export { createPluginPackages } from "./install";
 export { journalOldPluginSettings } from "./old-settings";
 export {
   installedPluginChecks,
-  keepBundledAgents,
+  takeOwnAgents,
   missingStage,
   costExporter,
   monitoringExporter,

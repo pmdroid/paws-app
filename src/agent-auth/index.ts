@@ -1,11 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import {
-  builtinAgentProviders,
-  type AgentCredential,
-  type AgentDevicePrompt,
-  type AgentProvider,
-} from "../plugins";
+import type { AgentCredential, AgentDevicePrompt, AgentProvider } from "../plugins";
 import { backfillAgentSignIns, googlePlan } from "./methods";
 export { googlePlan, legacySignInMethod } from "./methods";
 import { agentRegistry, type PluginAgents } from "./devices";
@@ -32,7 +27,7 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { legacyAgent } from "../runner-protocol";
-export { runnerAccessFiles } from "./devices";
+export { runnerAccessFiles, type PluginAgents } from "./devices";
 export { guardedProvider, PluginSignInError } from "./plugin-calls";
 
 export class BrowserSignInError extends Error {}
@@ -53,13 +48,12 @@ type State = {
 export function createAgentAuth(options: {
   store: Db;
   secretsDir: string;
-  providers?: readonly AgentProvider[];
+  providers: readonly AgentProvider[];
   plugins?: PluginAgents;
   now?: () => number;
 }) {
-  const { store, secretsDir } = options;
+  const { store, secretsDir, providers } = options;
   const now = options.now ?? Date.now;
-  const providers = options.providers ?? builtinAgentProviders(now);
   const registry = agentRegistry(providers, options.plugins);
   const plan = googlePlan(providers);
   async function browser(workspaceId: string, id: string) {
@@ -362,10 +356,4 @@ export function createAgentAuth(options: {
 }
 export { createAccountUsage } from "./account-usage";
 export { createSignInPolicy } from "./sign-in-policy";
-export {
-  checkApiKey,
-  fakeApiKeyProvider,
-  accountProvider,
-  runnerAgentSignInRefusal,
-  runnerAgentSignIns,
-} from "./api-key";
+export { fakeApiKeyProvider, runnerAgentSignInRefusal, runnerAgentSignIns } from "./api-key";

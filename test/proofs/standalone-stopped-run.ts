@@ -3,10 +3,16 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import type { FakeStep } from "../../src/acp/testing/script";
 import { getItemCandidateSteps, getWorkItemSteps, latestItemIssueVmSteps } from "../../src/db";
-import { migratedHome } from "../helpers";
 import { folderState, gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
-import { addVmHost, machineEnv, openPaws, reachable, waitCalmly } from "./fixtures/standalone-paws";
+import {
+  addVmHost,
+  homeWithClaude,
+  machineEnv,
+  openPaws,
+  reachable,
+  waitCalmly,
+} from "./fixtures/standalone-paws";
 import type { Proof } from "./harness";
 
 const POLICY = `specVersion: "0.1"
@@ -48,7 +54,7 @@ export default {
         ".agents/closeout.yaml": POLICY,
       });
       const before = folderState(folder.path);
-      const home = await migratedHome(join(root, "paws"));
+      const home = await homeWithClaude(root);
       const paws = await openPaws({
         ...machineEnv(root, home, network.path),
         // Why: The owner signs in one agent, which then also reviews.

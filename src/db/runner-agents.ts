@@ -47,7 +47,7 @@ export type RunnerAgentView = {
     sessions: number | null;
     error: string | null;
     requestedAt: number;
-    /* Why: Work waits for a plugin's program or uses the copy in Paws, while it goes on during any other update. */
+    /* Why: Work waits for a plugin's program or uses the runner's own copy, while it goes on during any other update. */
     plugin?: true;
   } | null;
   reportedAt: number | null;
@@ -172,7 +172,7 @@ export function* storedRunnerAgentReportsSteps(q: Q, runnerId: string) {
 /* Invariant: What Paws records for each package that this runner reports as neither installed nor
  * failed. The "installing" row keeps the time of the first heartbeat that lacked the outcome, also
  * across a restart. After the limit the package
- * counts as failed, so work uses the copy in Paws. A later success replaces both rows.
+ * counts as failed, so work uses the runner's own copy. A later success replaces both rows.
  */
 export function* awaitedAgentPackagesSteps(
   q: Q,

@@ -1,3 +1,4 @@
+import { ownAgents } from "./plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -23,10 +24,10 @@ import {
 } from "../src/db";
 import {
   installedPluginChecks,
-  keepBundledAgents,
+  takeOwnAgents,
   startInstalledPlugins,
 } from "../src/plugin-packages";
-import { builtinAgentProviders } from "../src/plugins";
+
 import {
   commandAgentPackage,
   runnersInstallAgentPackages,
@@ -67,12 +68,12 @@ async function fixture() {
   const version = (runnerVersion: string) =>
     store.db.transaction((q) => recordRunnerHostStatusSteps(q, runnerId, { runnerVersion }, NOW));
   await version("0.1.150");
-  const bundled = builtinAgentProviders();
+  const runnerCopies = ownAgents();
   const clock = { t: NOW };
   let commands = 0;
   const generations = new Map<string, number>();
 
-  /* Why: What Paws does at a start: load the stored packages and choose the copy for each agent. */
+  /* Why: What Paws does at a start: load the stored packages. The runner keeps its own copy of every agent. */
   async function restart(startPackages?: boolean) {
     const started = await startInstalledPlugins({
       store: store.db,
@@ -80,10 +81,10 @@ async function fixture() {
       off: false,
       integrations: {},
     });
-    const installed = keepBundledAgents(started, bundled, startPackages);
+    const installed = takeOwnAgents(started, runnerCopies, startPackages);
     const targets = agentPackageTargets(installed.agentPackages);
     const db = postgresDb(store.db.orm, undefined, undefined, undefined, () =>
-      bundled.map(({ definition, label }) => ({
+      runnerCopies.map(({ definition, label }) => ({
         id: definition.name,
         label,
         version: definition.implementationVersion,
@@ -236,7 +237,9 @@ test("installed agent packages start work only when every supported runner can i
   const { store, restart, newRun, saved, version } = await fixture();
   await installPackagedPlugin(store, "claude");
   const off = await restart(false);
-  expect(detail(off)).toEqual(["Version 1.1.0 can start. Paws uses its own copy, version 1.0.0."]);
+  expect(detail(off)).toEqual([
+    "Version 1.1.0 is running. Runners use their own copy of this agent for now.",
+  ]);
   expect(await off.beat()).toEqual([]);
   const run = await newRun(off, "off", "claude");
   expect(await off.turn(run, "claude")).toBeNull();
@@ -287,7 +290,7 @@ test("after an install and a restart new runs start the packages, and earlier ru
   expect(await paws.turn(unmarked, "claude")).toBeNull();
 });
 
-test("a runner that is still installing the package waits, and one that can't install it uses the copy in Paws", async () => {
+test("a runner that is still installing the package waits, and one that can't install it uses its own copy", async () => {
   const { store, restart, newRun, saved, runnerId, workspaceId } = await fixture();
   await installPackagedPlugin(store, "opencode");
   const paws = await restart(true);
@@ -324,7 +327,7 @@ test("a runner that is still installing the package waits, and one that can't in
 });
 
 test.each(["silent", "installing", "without an installer"] as const)(
-  "after 15 minutes without an outcome (%s) work uses the copy in Paws, also after a restart",
+  "after 15 minutes without an outcome (%s) work uses the runner's own copy, also after a restart",
   async (report) => {
     const { store, restart, newRun, saved, runnerId, clock } = await fixture();
     let paws = await restart(true);
@@ -451,7 +454,7 @@ test.each([0, 1, 2, 3, 4, 5])(
   },
 );
 
-test("a removed or broken package gives way to the copy in Paws, for its runs too", async () => {
+test("without its package, a run goes on with the runner's own copy", async () => {
   const { store, restart, newRun, saved } = await fixture();
   await installPackagedPlugin(store, "claude");
   await installPackagedPlugin(store, "codex");
@@ -468,7 +471,7 @@ test("a removed or broken package gives way to the copy in Paws, for its runs to
   );
   expect(await store.run(pluginPackagesSteps)).toHaveLength(1);
   paws = await restart(true);
-  expect(detail(paws)[0]).toEndWith("Paws uses its own copy, version 1.0.0.");
+  expect(detail(paws)[0]).toContain("doesn't match the checksum");
   expect(await paws.beat()).toEqual([]);
   expect(await paws.turn(runs[0], "claude")).toBeNull();
   expect(await paws.turn(runs[1], "codex")).toBeNull();

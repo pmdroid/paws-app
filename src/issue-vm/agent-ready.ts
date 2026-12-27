@@ -16,8 +16,8 @@ import { followIssueVmSpendSteps } from "./records";
 const POLL_MS = 2_000;
 
 /* Invariant: The program the VM's own item needs, by the same identity that placement checks. Null
- * when Paws sends no program for that agent, so nothing has to be installed. When a package of an
- * agent that ships with Paws can't be installed, the work goes on with the copy in Paws.
+ * when Paws sends no program for that agent, so nothing has to be installed. When a package of one of
+ * our own agents can't be installed, the work goes on with the runner's own copy.
  */
 export function* issueVmAgentSteps(q: Q, vm: Pick<IssueVm, "workspaceId" | "runnerId" | "spec">) {
   const agent = vm.spec?.probeAgent;
@@ -88,7 +88,7 @@ export async function waitForIssueVmAgent(
     if (now() + POLL_MS >= deadlineAt || (failure !== null && found.want !== "awake")) {
       if (found.runnerId === null)
         throw new Error("The VM did not enroll a runner before its deadline");
-      // Why: The runner's own time limit ends soon after, and then the work uses the copy in Paws.
+      // Why: The runner's own time limit ends soon after, and then the work uses the runner's own copy.
       if (agent.bundled)
         return journal(`issue_vm_agent_late vm=${vm.id} agent=${JSON.stringify(agent.name)}`);
       throw new IssueVmAgentError(

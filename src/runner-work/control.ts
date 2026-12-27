@@ -6,6 +6,7 @@ import {
   resolveProviderLaunch,
   type ProviderPilot,
 } from "./provider";
+import type { AgentProvider } from "../plugins";
 import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
@@ -215,6 +216,8 @@ export const STOP_CHECKPOINT_WINDOW_MS = RUNNER_CHECKPOINT_LIMIT_MS + 30_000;
 
 export function createRunnerWork(options: {
   providerPilot?: ProviderPilot;
+  /* Why: Paws' own agents. Work on a sign-in of an agent that isn't here waits. */
+  agents?: readonly AgentProvider[];
   store: Db;
   keyId: string;
   privateKey: KeyObject;
@@ -223,8 +226,8 @@ export function createRunnerWork(options: {
   onFirstHeartbeat?: (runnerId: string) => Promise<void>;
   now?: () => number;
 }) {
-  const { store } = options;
-  const { eventKey } = options;
+  const { store, eventKey } = options;
+  const ownAgents = options.agents ?? [];
   const now = options.now ?? Date.now;
   const unsealableJournaledAt = new Map<string, number>();
   function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
@@ -1089,6 +1092,7 @@ export function createRunnerWork(options: {
             const blob = needsAccess
               ? JSON.stringify(
                   runnerAccessFiles(
+                    ownAgents,
                     stored.agent,
                     stored.blob,
                     yield* agentAccountSignInMethodSteps(q, named.account.accountId),
@@ -1143,6 +1147,7 @@ export function createRunnerWork(options: {
             pem,
             JSON.stringify(
               runnerAccessFiles(
+                ownAgents,
                 stored.agent,
                 stored.blob,
                 yield* agentAccountSignInMethodSteps(q, accountId),

@@ -1,3 +1,4 @@
+import { ownAgents } from "./plugin-sources";
 import { createLinearBrowserSignIn } from "../src/linear";
 import { createCostsHandler } from "../src/costs";
 import { useMemorySettings, experimentalSettings } from "../src/config";
@@ -16,7 +17,7 @@ import {
 } from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
 import type { LinearUsage } from "../src/linear";
-import { builtinAgentProviders } from "../src/plugins";
+
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";
 import { createRunnerModelCatalog } from "../src/runner-models";
 import { startServer, type ServerOptions } from "../src/server";
@@ -185,8 +186,8 @@ export async function startDashboardFixture(
     workspaceAccess: access,
     issueVmDebug: options.issueVmDebug?.(db),
     issueVmProviders: options.issueVmProviders,
-    runnerModels: createRunnerModelCatalog({ store: db }).browser,
-    installedAgents: builtinAgentProviders,
+    runnerModels: createRunnerModelCatalog({ store: db, agents: ownAgents }).browser,
+    installedAgents: ownAgents,
     runnerControl: options.runnerControl,
     costs: createCostsHandler(db, () => clock),
     evidenceDir,

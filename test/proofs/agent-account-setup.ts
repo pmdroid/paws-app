@@ -1,3 +1,4 @@
+import { ownAgents } from "../plugin-sources";
 import { join } from "node:path";
 import { createAccountManagement } from "../../src/account-management";
 import * as data from "../../src/db";
@@ -79,7 +80,7 @@ export default {
     const api = createAccountManagement({
       store: db,
       secretsDir: join(pawsRoot, "secrets"),
-      checkApiKey: async () => true,
+      providers: ownAgents(undefined, undefined, async () => new Response()),
     });
     const response = await api(
       new Request(`http://127.0.0.1/api/runners/agent-accounts/${account.id}/api-key`, {

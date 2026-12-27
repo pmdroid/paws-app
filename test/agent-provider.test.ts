@@ -1,3 +1,4 @@
+import { createOpencodeProvider } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { runAgentProviderContract } from "./agent-provider-contract";
 import { AGENT_PACKAGES } from "../src/agent-catalog";
@@ -6,7 +7,6 @@ import {
   agentSignIn,
   createAgentProviderRegistry,
   createFakeAgentProvider,
-  createOpencodeProvider,
   type AgentProvider,
 } from "../src/plugins";
 

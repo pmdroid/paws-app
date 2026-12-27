@@ -71,7 +71,7 @@ const packageCopy = (pin: { package: string; version: string }): AgentCopy => ({
   version: pin.version,
 });
 
-/* Why: What a new run saves for each agent that ships with Paws, so its later turns, retries and reviews stay on the same copy. */
+/* Why: What a new run saves for each of our own agents, so its later turns, retries and reviews stay on the same copy. */
 export function agentCopies(q: Q, workspaceId: string): AgentCopies | undefined {
   const copies: AgentCopies = {};
   for (const { id, version, packageTarget } of q.workspaceAgents?.(workspaceId) ?? [])
@@ -82,7 +82,7 @@ export function agentCopies(q: Q, workspaceId: string): AgentCopies | undefined 
   return Object.keys(copies).length ? copies : undefined;
 }
 
-/* Invariant: The package whose programs this command has to start, or undefined for the copy in Paws. A run without a saved choice started before the package was installed and stays on the copy in Paws. A run whose package was removed or can't be installed goes on with the copy in Paws, and that is saved. */
+/* Invariant: The package whose programs this command has to start, or undefined for the runner's own copy. A run without a saved choice started before the package was installed and stays on the runner's own copy. A run whose package was removed or can't be installed goes on with the runner's own copy, and that is saved. */
 export function* chooseAgentPackageSteps(q: Q, command: RunnerCommand, now: number) {
   const agent =
     "profile" in command ? command.profile.agent : "agent" in command ? command.agent : null;

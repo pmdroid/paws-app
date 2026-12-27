@@ -60,7 +60,8 @@ type Host = {
   store: Db;
   secretsDir?: string;
   requiredAgents?: () => readonly string[];
-  provider?: (agent: string) => AgentProvider;
+  /* Invariant: Returns undefined for an agent whose plugin isn't running. */
+  provider: (agent: string) => AgentProvider | undefined;
   canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean>;
   now?: () => number;
 };

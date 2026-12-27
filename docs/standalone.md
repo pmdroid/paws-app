@@ -1,6 +1,6 @@
 # Run Paws on your own, without GitHub or Linear
 
-A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace: you open the dashboard, sign one coding agent in, and Paws answers questions, writes plans and makes files. It can also change code in a copy of a [folder on the computer](#work-on-a-folder-of-this-computer), and add the finished change to the folder as a new branch once you accept it. Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
+A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace: you open the dashboard, install the plugin of one coding agent, sign that agent in, and Paws answers questions, writes plans and makes files. It can also change code in a copy of a [folder on the computer](#work-on-a-folder-of-this-computer), and add the finished change to the folder as a new branch once you accept it. Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
 
 [What a standalone Paws can't do yet](#what-a-standalone-paws-cant-do-yet) lists the limits. To check a whole installation step by step, use the [checklist](#check-the-installation) at the end.
 
@@ -108,9 +108,15 @@ If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](
 
 Keep Paws and the runner on releases that belong together. A Paws that is newer than the newest runner in the package repository can fail at step 2 with apt's `Conflicting values set for option Signed-By`. When you publish your own releases, publish the runner before the dashboard, or together with it.
 
-## Sign one agent in
+## Install one agent and sign it in
 
-Open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
+A new Paws has no coding agent. Stop Paws and install the plugin of the one you use, here Claude, from the repository folder. For the others, take `packages/plugin-codex` or `packages/plugin-opencode`:
+
+```sh
+bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-claude
+```
+
+Start Paws again, open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
 
 ## Ask, plan and make files
 
@@ -223,7 +229,7 @@ Use this list on a clean computer, before you rely on an installation or after a
 2. **Open Paws without an account.** [Make the certificate](#make-a-certificate-for-the-issue-vms) and [start Paws](#start-paws) with a new `~/.paws`, adding `2>&1 | tee ~/paws.log` to the start command. The dashboard opens on **New work** and never asks who you are.
 3. **Build the base disk.** Both commands in [Build the base disk](#build-the-base-disk) finish without an error.
 4. **Add the machine.** After [Add this computer as the machine](#add-this-computer-as-the-machine), **Runners** shows it online and turned on.
-5. **Sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Then run `sudo nft list table inet paws_offline` and note the three counters.
+5. **Install and sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Then run `sudo nft list table inet paws_offline` and note the three counters.
 6. **Run all three kinds of work at once.** To give each its own VM, first set **Each member** to 3 at once. Start a question ("What is a leap year?"), a plan ("Plan a backup of my photos") and a file ("Make a CSV file with the ten largest countries and their area"). `systemctl list-units 'paws-issue-vm@*'` shows three VMs, and each work ends with its answer, plan or file.
 7. **Compare the file after a restart.** Download the CSV file, restart Paws, download it again from the same page, and run `sha256sum` on both. The two lines must match. The transcript of each work still opens.
 8. **Check that a VM can't reach the dashboard.** Take the VM's slot from its unit name, `paws-issue-vm@<id>-<slot>-<cpus>-<memory>.service`. Ask Paws a question that has the agent run `curl -sS -m 5 http://<address>:8787/` in its shell and report the output, for `10.199.0.1`, `10.199.<slot>.1` and the computer's own network address. None may answer.

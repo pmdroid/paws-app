@@ -11,12 +11,7 @@ import {
   type Db,
 } from "../db";
 import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
-import {
-  builtinAgentProviders,
-  type AgentSignIn,
-  type AgentProvider,
-  type AgentUsageResult,
-} from "../plugins";
+import type { AgentSignIn, AgentProvider, AgentUsageResult } from "../plugins";
 
 const CredentialFiles = z.array(z.object({ path: z.string(), data: z.string() }));
 const READ_TIMEOUT_MS = 45_000;
@@ -49,32 +44,26 @@ const UsageResult = z.discriminatedUnion("state", [
 const unavailable = (message: string) =>
   ({ state: "unavailable", code: "vendor-error", message }) as const;
 
-type UsageProvider = Pick<AgentProvider, "usage"> &
-  Partial<Pick<AgentProvider, "signIns" | "definition">>;
+type UsageProvider = Pick<AgentProvider, "usage" | "signIns"> &
+  Partial<Pick<AgentProvider, "definition">>;
 export function createAccountUsage(options: {
   store: Db;
   secretsDir: string;
   now?: () => number;
-  /* Invariant: Asked before the built-in agents. Return undefined for an agent it does not know. */
-  provider?: (agent: string) => UsageProvider | undefined;
+  /* Invariant: Returns undefined for an agent whose plugin isn't running. */
+  provider: (agent: string) => UsageProvider | undefined;
   readTimeoutMs?: number;
 }) {
   const now = options.now ?? Date.now;
-  const builtins = new Map(builtinAgentProviders(now).map((p) => [p.definition.name, p]));
-  const providerFor = (agent: string) => options.provider?.(agent) ?? builtins.get(agent);
+  const providerFor = options.provider;
   const active = new Map<string, Promise<void>>();
   type Account = Awaited<ReturnType<typeof accounts>>[number];
   type Files = z.infer<typeof CredentialFiles>;
   function resolve(account: Account, files: Files) {
     const provider = providerFor(account.agent);
     if (!provider || (provider.definition && provider.definition.name !== account.agent)) return;
-    const builtin = builtins.get(account.agent)?.signIns;
-    const signIns = provider.signIns ?? builtin;
-    const methods = signIns?.filter((m) => m.billing === "subscription");
-    if (!methods) return;
-    const id =
-      account.signInMethod ??
-      (signIns === builtin ? legacySignInMethod(account.agent, files) : undefined);
+    const methods = provider.signIns.filter((m) => m.billing === "subscription");
+    const id = account.signInMethod ?? legacySignInMethod(account.agent, files);
     if (id === undefined && methods.length !== 1) return;
     const method = methods.find((m) => id === undefined || m.id === id);
     if (method) return { provider, method };

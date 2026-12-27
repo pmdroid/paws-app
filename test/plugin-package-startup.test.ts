@@ -7,10 +7,10 @@ import { join, resolve } from "node:path";
 import { insertPluginPackageSteps, pluginPackagesSteps, type Db } from "../src/db";
 import { startPaws } from "../src/index";
 import { setJournalSink } from "../src/journal";
-import { builtinAgentProviders } from "../src/plugins";
+
 import {
   installedPluginChecks,
-  keepBundledAgents,
+  takeOwnAgents,
   missingStage,
   pluginSetup,
   pluginState,
@@ -185,7 +185,7 @@ test("each broken plugin is left out with its reason, and the others start", asy
   expect(globalThis).not.toHaveProperty("ranChanged");
 });
 
-test("only our own package may carry Claude's, Codex's or OpenCode's ID, and work stays on the copy in Paws", async () => {
+test("only our own package may carry Claude's, Codex's or OpenCode's ID, and runners keep their own copy for now", async () => {
   const { db, start } = await fixture();
   const agent = (id: string, before = "") => `
     ${before}
@@ -218,13 +218,14 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and wor
   ] as const)
     expect(problem(name)).toBe(`The ID "${id}" belongs to one of Paws' own plugins.`);
 
-  const kept = keepBundledAgents(started, builtinAgentProviders());
+  const kept = takeOwnAgents(started);
+  expect(kept.ownAgents.map(({ definition }) => definition.name)).toEqual(["claude"]);
   expect(kept.agentProviders.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
   const details = installedPluginChecks(kept).map(({ detail }) => detail);
-  expect(details).toContain("Version 3.0.0 can start. Paws uses its own copy, version 1.0.0.");
   expect(details).toContain(
-    "Version 3.0.0: The plugin failed to start. Paws uses its own copy, version 1.0.0.",
+    "Version 3.0.0 is running. Runners use their own copy of this agent for now.",
   );
+  expect(details).toContain("Version 3.0.0: The plugin failed to start.");
   expect(details).toContain("Version 3.0.0 is running.");
 });
 
@@ -337,7 +338,7 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
 });
 
-test("Paws starts with an installed agent package, and work keeps the copy in Paws until runners can install it", async () => {
+test("Paws starts with an installed agent package, and runners keep their own copy until they can install it", async () => {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
@@ -353,19 +354,19 @@ test("Paws starts with an installed agent package, and work keeps the copy in Pa
     }
   };
   expect(await check({ startAgentPackages: false })).toBe(
-    "Version 1.1.0 can start. Paws uses its own copy, version 1.0.0.",
+    "Version 1.1.0 is running. Runners use their own copy of this agent for now.",
   );
   expect(await check({ startAgentPackages: true })).toBe("Version 1.1.0 is running.");
 });
 
-test("a Paws without bundled agents asks for one, then for a restart, and then it's ready", async () => {
+test("a new Paws asks for a coding agent, then for a restart, and then it's ready", async () => {
   const { start } = await fixture();
   const empty = await start();
   const row = {
     manifest: { kind: "agent-provider" as const, package: NAME, version: "1.0.0", sha256: "a" },
   };
   const setup = (installed: typeof empty, stored: (typeof row)[]) =>
-    pluginSetup(installed, stored, "agent-provider", []);
+    pluginSetup(installed, stored, "agent-provider");
   expect(setup(empty, [])).toBe("missing");
   expect(setup(empty, [row])).toBe("restart");
   expect(pluginSetup(empty, [row], "vm-provider", [])).toBe("missing");
@@ -373,7 +374,6 @@ test("a Paws without bundled agents asks for one, then for a restart, and then i
   expect(setup({ ...empty, starts: failed }, [row])).toBe("missing");
   const running = { ...empty, agentProviders: [{} as (typeof empty.agentProviders)[number]] };
   expect(setup(running, [row])).toBe("ready");
-  expect(pluginSetup(empty, [], "agent-provider")).toBe("ready");
 });
 
 test("an upgrade lacking a promised VM operation leaves the working version in place", async () => {

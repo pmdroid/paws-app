@@ -41,6 +41,7 @@ import {
   withoutForeignKeys,
   type PgliteTestDb,
 } from "./pglite-fixtures";
+import { ownAgents } from "./plugin-sources";
 import { seedRunner, seedCommand } from "./runner-rows";
 
 const NOW = 1_800_000_000_000;
@@ -197,6 +198,7 @@ describePglite((connect) => {
         privateKey: signing.privateKey,
         eventKey: randomBytes(32),
         secretsDir,
+        agents: ownAgents(),
         now: () => refreshClock,
       });
     const work = createWork();
@@ -357,6 +359,7 @@ describePglite((connect) => {
       privateKey: signing.privateKey,
       eventKey: randomBytes(32),
       secretsDir,
+      agents: ownAgents(),
       now: () => clock,
     });
     const poll = () =>

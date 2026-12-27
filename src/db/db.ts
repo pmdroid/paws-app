@@ -24,7 +24,7 @@ export type Q = {
     label: string;
     version: string;
     program?: { id: string; version: string } | null;
-    /* Invariant: The installed package of an agent that also ships with Paws. The fields above describe the copy in Paws. */
+    /* Invariant: The installed package of one of our own agents. The fields above describe the runner's own copy. */
     packageTarget?: ApprovedAgentPackage;
   }[];
   readonly vmProviders?: readonly VmProviderCatalogue[];

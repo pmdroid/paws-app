@@ -1,10 +1,5 @@
 import { AGENT_PACKAGES } from "../agent-catalog";
-import {
-  agentSignIn,
-  builtinAgentProviders,
-  createAgentProviderRegistry,
-  type AgentProvider,
-} from "../plugins";
+import { agentSignIn, createAgentProviderRegistry, type AgentProvider } from "../plugins";
 import {
   legacyAgent,
   retiredAgentAccess,
@@ -14,10 +9,7 @@ import { guardedProvider } from "./plugin-calls";
 
 export type PluginAgents = (agent: string) => AgentProvider | undefined;
 
-export function agentRegistry(
-  providers: readonly AgentProvider[] = builtinAgentProviders(),
-  plugins?: PluginAgents,
-) {
+export function agentRegistry(providers: readonly AgentProvider[], plugins?: PluginAgents) {
   const registry = createAgentProviderRegistry({
     integrations: AGENT_PACKAGES,
     builtins: providers,
@@ -44,13 +36,17 @@ export function agentRegistry(
     },
   };
 }
-let defaults: ReturnType<typeof agentRegistry> | undefined;
-export function runnerAccessFiles(agent: string, blob: string, storedId?: string | null) {
+
+export function runnerAccessFiles(
+  providers: readonly AgentProvider[],
+  agent: string,
+  blob: string,
+  storedId?: string | null,
+) {
   const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(blob));
   const legacy = retiredAgentAccess(agent, files);
   if (legacy) return legacy;
-  defaults ??= agentRegistry();
   return RunnerAgentCredentialFilesSchema.parse(
-    defaults.renewal(agent, storedId).runnerFiles({ files, expiresAt: 0 }),
+    agentRegistry(providers).renewal(agent, storedId).runnerFiles({ files, expiresAt: 0 }),
   );
 }

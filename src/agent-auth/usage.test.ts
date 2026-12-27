@@ -1,12 +1,10 @@
-import { expect, test } from "bun:test";
 import {
   createClaudeProvider,
   createCodexProvider,
   createOpencodeProvider,
-  type AgentCredentialFile,
-  type AgentProvider,
-  type AgentUsageResult,
-} from "../plugins";
+} from "../../test/plugin-sources";
+import { expect, test } from "bun:test";
+import { type AgentCredentialFile, type AgentProvider, type AgentUsageResult } from "../plugins";
 
 const reader =
   (provider: AgentProvider) =>

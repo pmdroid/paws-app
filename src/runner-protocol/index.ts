@@ -212,7 +212,6 @@ export {
   agentInventory,
   RUNNER_CODING_AGENTS,
   RunnerPluginAgentTargetSchema,
-  runnerInstallsAgentPackages,
   runnersInstallAgentPackages,
   type RunnerPluginAgentTarget,
   RunnerAgentTargetSchema,

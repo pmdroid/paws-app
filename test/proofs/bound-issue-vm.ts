@@ -1,3 +1,4 @@
+import { ownAgents } from "../plugin-sources";
 import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -415,7 +416,7 @@ export default {
         store,
         secretsDir: join(layout.pawsRoot, "secrets"),
         now,
-        checkApiKey: async () => true,
+        providers: ownAgents(undefined, undefined, async () => new Response()),
       });
       const signIn = async (id: string, owner: string, role: "admin" | "member") => {
         const principal = {

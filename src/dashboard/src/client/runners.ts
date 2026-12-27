@@ -377,7 +377,7 @@ function codingAgentRows(
       let error = "";
       if (pending?.status === "failed") {
         tag = ["bad", "Install failed"];
-        error = `<p class="runner-skill-error" role="note">${esc(pending.error ?? "The runner did not report why.")}${pending.plugin ? " Work uses the copy that ships with Paws." : ""}</p>`;
+        error = `<p class="runner-skill-error" role="note">${esc(pending.error ?? "The runner did not report why.")}${pending.plugin ? " Work uses the copy that came with the runner." : ""}</p>`;
       } else if (pending?.status === "waiting") {
         tag = ["running", "Waiting"];
         const sessions = pending.sessions === null ? "sessions" : sessionCount(pending.sessions);

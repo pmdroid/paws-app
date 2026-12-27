@@ -2,11 +2,11 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import { getItemCandidateSteps, getWorkItemSteps, type Db } from "../../src/db";
-import { migratedHome } from "../helpers";
 import { folderState, gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
   addVmHost,
+  homeWithClaude,
   filesHolding,
   machineEnv,
   openPaws,
@@ -67,7 +67,7 @@ export default {
           Bun.deepEquals(folderState(folder.path), before),
           { entries: before.length },
         );
-      const home = await migratedHome(join(root, "paws"));
+      const home = await homeWithClaude(root);
       const paws = await openPaws({
         ...machineEnv(root, home, network.path),
         // Why: The owner signs in one agent, which then also reviews.

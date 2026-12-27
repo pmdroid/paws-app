@@ -12,7 +12,8 @@ import { setupLink } from "../../src/onboarding";
 import { WORKSPACE_COOKIE } from "../../src/workspace";
 import { openRunnerAgents } from "../../src/runner-runtime";
 import { installPackage, packaged } from "../agent-package";
-import { migratedHome } from "../helpers";
+import { migratedHome, withHomeStore } from "../helpers";
+import { installPackagedPlugin } from "../packaged-plugin";
 import { ADMIN_TRAILER, gitForGitHub, gitHubOverFetch } from "./fixtures/github-over-fetch";
 import { machineEnv, reachable, spaced, waitCalmly } from "./fixtures/standalone-paws";
 import { startVmHost, type PawsAddresses } from "./fixtures/standalone-vms";
@@ -75,7 +76,7 @@ const pending = ({ t }: Q, queue: string) =>
   and(eq(t.job.queue, queue), eq(t.job.status, "pending"));
 
 async function open(env: Record<string, string>) {
-  const paws = await startPaws(env, { bundledAgents: [] });
+  const paws = await startPaws(env);
   let cookie = "";
   let csrf = "";
   const ask = (path: string, init: RequestInit = {}) =>
@@ -282,6 +283,9 @@ export default {
       proof.expect("the installed package waits for a restart", installed === "restart", installed);
       await first.stop();
       closers.shift();
+
+      // Why: The reviewer is another agent, and its plugin is a package too.
+      await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
 
       const again = await open(env);
       closers.push(again.stop);

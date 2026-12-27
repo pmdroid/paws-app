@@ -1,3 +1,9 @@
+import {
+  createClaudeProvider,
+  createCodexProvider,
+  createGoogleAiPlanProvider,
+  createOpencodeProvider,
+} from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,14 +13,7 @@ import { agentAccessProfile } from "../src/acp";
 import { runnerAccessFiles } from "../src/agent-auth";
 import { fakeCodexOAuth, fakeGoogleOAuth, fakeOpencodeConsole } from "../src/agent-auth/fake";
 import { startInstalledPlugins } from "../src/plugin-packages";
-import {
-  agentSignIn,
-  createClaudeProvider,
-  createCodexProvider,
-  createGoogleAiPlanProvider,
-  createOpencodeProvider,
-  type AgentProvider,
-} from "../src/plugins";
+import { agentSignIn, type AgentProvider } from "../src/plugins";
 import { RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
 import { runAgentProviderContract } from "./agent-provider-contract";
 import { installPackagedPlugin, packagedPlugin } from "./packaged-plugin";
@@ -97,7 +96,7 @@ test("a device sign-in made with the bundled copy renews with the package, and b
       saved = await device(provider).refresh(saved);
       seen.push(stored().refresh_token);
       const files = device(provider).runnerFiles(saved);
-      expect(files).toEqual(runnerAccessFiles("codex", JSON.stringify(saved.files)));
+      expect(files).toEqual(runnerAccessFiles([bundled], "codex", JSON.stringify(saved.files)));
       expect(JSON.stringify(files.map(({ data }) => atob(data)))).not.toContain("refresh-secret");
     }
     expect(new Set(seen).size).toBe(4);
@@ -127,7 +126,7 @@ test("an OpenCode device sign-in made with the bundled copy renews with the pack
       saved = { files: next.files.map((file) => ({ ...file })), expiresAt: next.expiresAt };
       seen.add(JSON.parse(atob(saved.files[0]!.data)).refresh);
       expect(method.runnerFiles(saved)).toEqual(
-        runnerAccessFiles("opencode", JSON.stringify(saved.files)),
+        runnerAccessFiles(providers.slice(1), "opencode", JSON.stringify(saved.files)),
       );
     }
     expect(seen.size).toBe(4);
