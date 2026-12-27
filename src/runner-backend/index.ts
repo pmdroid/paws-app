@@ -150,10 +150,8 @@ import type { RunnerInputStore } from "../runner-inputs";
 import { CandidateMismatch, fastForwardToBranchTip, restartCandidateFrom } from "./candidate";
 import { agentName, usageLimitWait } from "./usage-limit-wait";
 import { createRemoteCancellation } from "./cancel";
-import { conversationTurns } from "./conversation";
 import { ZodError } from "zod";
 import { commandRejected, HELPER_LANE_BUSY, noRunnerError } from "./helpers";
-import type { RunnerHelpers } from "../runner-helpers";
 import { createRemoteCheckpoint, recordRunnerCheckpoint } from "./checkpoint";
 import {
   CheckpointLookupFailed,
@@ -3859,14 +3857,6 @@ export type StoredCheckpoint = {
   baseSha: string;
   publish(ref: string, expected: string | null, beforePush: () => Promise<void>): Promise<boolean>;
 };
-
-export function createConversationTurns(options: {
-  store: Db;
-  helpers: RunnerHelpers;
-  now?: () => number;
-}) {
-  return conversationTurns({ ...options, holder: sessionHolderSteps });
-}
 
 export { fastForwardToBranchTip, fetchRunnerCandidate, restartCandidateFrom } from "./candidate";
 export { recordRunnerCheckpoint } from "./checkpoint";

@@ -4,7 +4,6 @@ import { routes as agentsRoutes } from "./request-routes/agents";
 import { routes as alertsRoutes } from "./request-routes/alerts";
 import { routes as aliasesRoutes } from "./request-routes/aliases";
 import { routes as authRoutes } from "./request-routes/auth";
-import { routes as blockerChecksRoutes } from "./request-routes/blocker-checks";
 import { routes as closeoutArtifactRoutes } from "./request-routes/closeout-artifact";
 import { routes as costsRoutes } from "./request-routes/costs";
 import { routes as evidenceRoutes } from "./request-routes/evidence";
@@ -44,7 +43,6 @@ const ROUTES = [
   ...alertsRoutes,
   ...aliasesRoutes,
   ...authRoutes,
-  ...blockerChecksRoutes,
   ...closeoutArtifactRoutes,
   ...costsRoutes,
   ...evidenceRoutes,

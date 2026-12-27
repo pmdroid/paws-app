@@ -20,7 +20,6 @@ import {
 } from "../src/db";
 import { useMemorySettings, type AgentProfile } from "../src/config";
 import { setJournalSink } from "../src/journal";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { parseRepositoryConfig } from "../src/repository-config";
 
@@ -65,7 +64,6 @@ async function fixture(
   });
   const clock = new FakeClock(1000);
   const orchestrator = new Orchestrator({
-    tracker: createFakeTracker(),
     store: db,
     pawsRoot: root,
     jobs: new JobLoop(db, clock),

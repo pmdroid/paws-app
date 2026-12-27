@@ -1,12 +1,9 @@
 import { join } from "node:path";
 import * as db from "../../src/db";
-import { findOpenQuestion } from "../../src/questions";
-import { seed } from "../pglite-fixtures";
 import { runnerCheckout } from "../helpers";
 import storedCandidate from "./mirrors-off-rulecheck";
-import { ACME, type Proof } from "./harness";
+import { STARTER, type Proof } from "./harness";
 
-const LEAD = { id: "lead", linearUserId: "acme-user", name: "Lea", email: "lea@example.test" };
 const TITLE = "This item reached its agent turn limit.";
 let turns = 0;
 let commits = 0;
@@ -14,7 +11,7 @@ let commits = 0;
 export default {
   covers: ["src/loop/spend-budget.ts", "src/questions/link-ask.ts"],
   summary:
-    "With limits.item_turns: 1, a recovery after the first turn asks in Linear and starts no command; Keep going (+1 turn) runs one more turn and the item merges.",
+    "With limits.item_turns: 1, a recovery after the first turn asks and starts no command; Keep going (+1 turn) runs one more turn and the item merges.",
   restoreCandidateCommits: true,
   files: {
     "widgets.txt": "round 0\n",
@@ -43,7 +40,12 @@ items:
             await store.transaction((q) =>
               db.recordAgentUsageSteps(q, () => undefined, {
                 ...{ runId: item!.currentRunId!, generation: 1, commandId: `turn-${++turns}` },
-                ...{ itemId: item!.id, workspaceId: "workspace", repository: null, agent: "a" },
+                ...{
+                  itemId: item!.id,
+                  workspaceId: STARTER.workspaceId,
+                  repository: null,
+                  agent: "a",
+                },
                 ...{ model: null, accountId: null, observedAt: Date.now() },
               }),
             );
@@ -68,31 +70,30 @@ items:
     ];
   },
   async run(proof) {
-    await seed(proof.store, (q) => q.orm.insert(q.t.workspaceUser).values(LEAD));
     await proof.store.transaction((q) =>
       db.updateSettingSectionsSteps(q, ["item_limits"], (stored) => ({
         item_limits: stored["item_limits"] ?? { turns: 15 },
       })),
     );
-    await proof.delegate();
-    await db.syncWorkspaceMember(proof.store, {
-      ...{ workspaceId: "workspace", userId: "lead", active: true, role: "member" },
-      ...{ teamIds: ["team"], now: Date.now() },
-    });
-    await seed(proof.store, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "acme-user" }));
-    const asks = () => proof.linear.questions.filter((ask) => ask.body.includes(TITLE)).length;
-    const asked = await proof.waitFor("the turn question is asked", () => asks() > 0, 120_000);
-    const question = (await findOpenQuestion(proof.store, ACME.sessionId))!;
+    await proof.start();
+    const asks = async () =>
+      (await proof.questions()).filter((ask) => ask.body.includes(TITLE)).length;
+    const asked = await proof.waitFor(
+      "the turn question is asked",
+      async () => (await asks()) > 0,
+      120_000,
+    );
+    const question = (await proof.openQuestion())!;
     const ask = await db.getLinkAsk(proof.store, question.id);
     proof.expect(
-      "a recovery after one turn asks in Linear, names the turns, and starts no command",
+      "a recovery after one turn asks, names the turns, and starts no command",
       asked &&
         turns === 1 &&
         (await proof.itemState()) === "awaiting_input" &&
         ask?.spend?.turns?.count === 1 &&
         ask.detail.startsWith("It had 1 agent turn; the limit is 1."),
     );
-    await proof.answerInLinear("Keep going (+1 turn)");
+    await proof.decide("continue");
     const merged = await proof.waitFor(
       "the item is merged",
       async () => ["merged", "failed", "cancelled"].includes((await proof.itemState()) ?? ""),
@@ -101,7 +102,7 @@ items:
     proof.expect(
       "Keep going runs one more turn under the new limit of 2 and asks nothing more",
       turns === 2 &&
-        asks() === 1 &&
+        (await asks()) === 1 &&
         (await db.getLinkAsk(proof.store, question.id))?.spend?.turns?.granted === 1,
     );
     proof.expect("the item is merged", merged && (await proof.itemState()) === "merged");

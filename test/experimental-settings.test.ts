@@ -52,11 +52,10 @@ test("members read experimental switches, only admins change them, and retired s
 
   expect(experimentalSettings(home)).toMatchObject({
     prLabelTool: false,
-    linkedPullRequests: false,
+    pullRequestArtifacts: false,
   });
   expect(await read()).toEqual({
     prLabelTool: false,
-    linkedPullRequests: false,
     pullRequestArtifacts: false,
     pluginSystem: false,
   });
@@ -66,7 +65,6 @@ test("members read experimental switches, only admins change them, and retired s
   expect((await call(put(path, {}), "admin")).status).toBe(400);
   expect(await read()).toEqual({
     prLabelTool: false,
-    linkedPullRequests: false,
     pullRequestArtifacts: false,
     pluginSystem: false,
   });
@@ -74,7 +72,6 @@ test("members read experimental switches, only admins change them, and retired s
 
   expect(await (await call(put(path, { prLabelTool: true }), "admin")).json()).toEqual({
     prLabelTool: true,
-    linkedPullRequests: false,
     pullRequestArtifacts: false,
     pluginSystem: false,
   });
@@ -83,23 +80,23 @@ test("members read experimental switches, only admins change them, and retired s
   ]);
   expect(experimentalSettings(home)).toMatchObject({
     prLabelTool: true,
-    linkedPullRequests: false,
+    pullRequestArtifacts: false,
   });
 
   const raced = await Promise.all([
     call(put(path, { prLabelTool: false }), "admin"),
-    call(put(path, { linkedPullRequests: true }), "admin"),
+    call(put(path, { pullRequestArtifacts: true }), "admin"),
   ]);
   expect(raced.map((response) => response.status)).toEqual([200, 200]);
   expect(experimentalSettings(home)).toMatchObject({
     prLabelTool: false,
-    linkedPullRequests: true,
+    pullRequestArtifacts: true,
   });
   expect(audits.slice(1).toSorted()).toEqual([
-    "settings.experimental: Set linked pull requests (experimental) from off to on",
+    "settings.experimental: Set pull request artifacts (experimental) from off to on",
     "settings.experimental: Set the pull request label tool (experimental) from on to off",
   ]);
-  await call(put(path, { prLabelTool: true, linkedPullRequests: false }), "admin");
+  await call(put(path, { prLabelTool: true, pullRequestArtifacts: false }), "admin");
   expect((await call(put(path, { moveStoredSessions: true }), "admin")).status).toBe(400);
 
   expect((await call(put(path, { pluginSystem: true }), "member")).status).toBe(403);
@@ -178,7 +175,7 @@ test("the item spend budget and agent turn limit switches are gone from the API"
   ).not.toContainAnyKeys(["itemSpendBudget", "agentTurnLimit"]);
   for (const key of ["itemSpendBudget", "agentTurnLimit"])
     expect(() => parseExperimentalSettings({ [key]: true })).toThrow(
-      "experimental takes prLabelTool, linkedPullRequests, pullRequestArtifacts or pluginSystem, true or false",
+      "experimental takes prLabelTool, pullRequestArtifacts or pluginSystem, true or false",
     );
 });
 

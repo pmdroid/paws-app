@@ -37,13 +37,13 @@ export default {
   async run(proof) {
     failing = true;
     failures = 0;
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the item asks after repeated merge failures",
       async () => (await proof.itemState()) === "awaiting_input",
       120_000,
     );
-    const questions = proof.linear.questions;
+    const questions = await proof.questions();
     proof.expect(
       "one question names the error and offers Retry merge, after three failures",
       questions.length === 1 &&
@@ -53,7 +53,7 @@ export default {
       { questions, failures },
     );
     failing = false;
-    await proof.answerInLinear("Retry merge");
+    await proof.answer("Retry merge");
     proof.expect(
       "age the Paws publication record",
       await proof.waitFor("publication is recorded", () => proof.ageCandidate()),

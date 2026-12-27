@@ -5,7 +5,6 @@ const EXPERIMENTAL = "/api/settings/experimental";
 const path = "/workspace/experimental";
 const flags = {
   prLabelTool: true,
-  linkedPullRequests: true,
   pullRequestArtifacts: false,
   pluginSystem: false,
 };

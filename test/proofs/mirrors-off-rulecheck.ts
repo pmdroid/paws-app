@@ -25,7 +25,6 @@ export default {
   summary:
     "Closeout schedules Rulecheck and reuses an agent pass with stored candidates and mirrors disabled.",
   restoreCandidateCommits: true,
-  secondIssue: true,
   ciPending: true,
   files: {
     ".agents/paws.yaml": "version: 1\nrulecheck: { mode: enforce }\n",
@@ -96,7 +95,7 @@ export default {
         branch: item.branchName,
         recordedAt: Date.now(),
       });
-      if (item.linearIdentifier === ACME_B.identifier) {
+      if (item.key === ACME_B.identifier) {
         const answer = await session.run("rulecheck");
         if (!answer.startsWith("rulecheck passed.")) throw new Error(answer);
         for (const event of events) await options.closeoutProgress?.record(event);
@@ -108,7 +107,7 @@ export default {
     const path = scratch(process.env.PAWS_HOME!);
     for (const issue of [ACME, ACME_B]) {
       const hadScratch = existsSync(path);
-      await proof.delegate(issue);
+      await proof.start(issue);
       const pass = issue === ACME_B;
       await proof.waitFor(
         "Closeout opens the pull request",

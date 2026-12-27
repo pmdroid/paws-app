@@ -11,12 +11,7 @@ const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as con
 let failing: boolean;
 let requests: { method: string; path: string; body: unknown }[];
 
-const SWITCHES = [
-  "pr-label-tool",
-  "linked-pull-requests",
-  "pull-request-artifacts",
-  "plugin-system",
-];
+const SWITCHES = ["pr-label-tool", "pull-request-artifacts", "plugin-system"];
 
 beforeEach(() => {
   window = new Window({ url: "http://127.0.0.1:8787/dashboard/workspace/experimental" });
@@ -28,7 +23,7 @@ beforeEach(() => {
   }
   requests = [];
   failing = false;
-  let flags = { prLabelTool: true, linkedPullRequests: false };
+  let flags = { prLabelTool: true };
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     const path = new URL(String(url)).pathname;
@@ -88,11 +83,6 @@ test("an admin sees every switch with its stored value and each sends its own PU
   expect(SWITCHES.filter((id) => toggle(root, id) === null)).toEqual([]);
   expect(SWITCHES.filter((id) => toggle(root, id)!.checked)).toEqual(["pr-label-tool"]);
   expect(root.querySelector("#experimental-admin")).toBeNull();
-  expect(await flip(root, "linked-pull-requests", "Saved")).toEqual({
-    method: "PUT",
-    path: "/api/settings/experimental",
-    body: { linkedPullRequests: true },
-  });
   expect(await flip(root, "pull-request-artifacts", "Saved")).toEqual({
     method: "PUT",
     path: "/api/settings/experimental",

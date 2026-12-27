@@ -25,7 +25,7 @@ export default {
       : [],
   async run(proof) {
     const queue = proof.github.queue!;
-    await proof.delegate();
+    await proof.start();
     const enqueued = await proof.waitFor(
       "the pull request joins GitHub's merge queue",
       () => queue.enqueued.length > 0,

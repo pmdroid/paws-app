@@ -37,8 +37,6 @@ export function retriesCloseout(question: Pick<StoredQuestion, "options" | "answ
   );
 }
 
-export const BYPASS_REPLY = /^\s*\/?(?:paws\s+)?bypass\b/i;
-
 export async function recoveryOptions(
   store: Db,
   itemId: string,

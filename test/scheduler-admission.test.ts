@@ -2,29 +2,25 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import {
   applyWorkItemEvent,
-  bindLinearSessionTask,
   bindWorkItemRepository,
   claimNextJob,
   consumeWorkspaceBootstrap,
   enqueueJob,
-  ensureLinearSession,
   getQueuePosition,
   getWorkItem,
   insertQueuedItem,
   insertRun,
   listQueuePositions,
   putWorkspaceUser,
-  recordLinearInstallation,
   type Db,
 } from "../src/db";
-import { asc, eq, sql, type SQL } from "drizzle-orm";
-import { intakeDelegatedIssue, readyItemsSteps, syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { saveSchedulingContextSteps } from "../src/scheduler";
+import { asc, sql, type SQL } from "drizzle-orm";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { JOB_KIND } from "../src/core";
 import { confirmFakeMergePg, workspaceDispatchPg as workspaceDispatch } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { saveSchedulingContext } from "./scheduling-context";
+import { postedTexts, startTestWork, testIssue } from "./start-work";
 
 const exec = (db: Db, query: SQL) => db.run((q) => q.exec(q.orm.execute(query)));
 
@@ -41,13 +37,6 @@ const admissions = (db: Db) =>
         .orderBy(asc(q.t.schedulerAdmission.itemId)),
     ),
   );
-
-const hasOutbox = async (db: Db, key: string) =>
-  (
-    await db.run((q) =>
-      q.all(q.orm.select().from(q.t.outbox).where(eq(q.t.outbox.orderingKey, key))),
-    )
-  ).length > 0;
 
 const repository = { owner: "owner", repo: "repo", remoteUrl: "https://example.invalid/repo.git" };
 
@@ -72,56 +61,17 @@ test("three ready items in one project and repository are all admitted", async (
     for (const [index, id] of ids.entries()) {
       await insertQueuedItem(db, { id, now: index });
       await bindWorkItemRepository(db, id, repository);
-      await db.run((q) =>
-        saveSchedulingContextSteps(q, { itemId: id, projectId: "project", paths: ["src/same.ts"] }),
-      );
+      await saveSchedulingContext(db, {
+        itemId: id,
+        projectId: "project",
+        paths: ["src/same.ts"],
+      });
     }
     assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), ids);
     assert.deepEqual(
       await admissions(db),
       ids.map(() => ({ projectKey: "*", paths: [], hot: 0 })),
     );
-  } finally {
-    await close();
-  }
-});
-
-test("ready items without a Linear issue id are not held as the same issue", async () => {
-  const { db, close } = await tempStore();
-  try {
-    const ids = ["first", "second", "third"];
-    for (const [index, id] of ids.entries()) {
-      await insertQueuedItem(db, { id, now: index });
-      await bindWorkItemRepository(db, id, repository);
-    }
-    await exec(db, sql`UPDATE work_item SET linear_issue_id=NULL`);
-    assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), ids);
-  } finally {
-    await close();
-  }
-});
-
-test("two ready items that share a Linear session are both admitted", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await insertQueuedItem(db, { id: "one", now: 1, sessionKey: "shared" });
-    await insertQueuedItem(db, { id: "two", now: 2, sessionKey: "shared" });
-    await exec(db, sql`UPDATE work_item SET delegation_id='epic-one' WHERE id='two'`);
-    await ensureLinearSession(db, { sessionId: "shared", issueId: "lin-one", now: 1000 });
-    await bindLinearSessionTask(db, "shared", "epic-one");
-    const sessions = await db.run((q) =>
-      q.all(
-        q.orm
-          .select({ id: q.t.workItem.id, sessionId: q.t.workItem.sessionKey })
-          .from(q.t.workItem)
-          .orderBy(asc(q.t.workItem.id)),
-      ),
-    );
-    assert.deepEqual(sessions, [
-      { id: "one", sessionId: "shared" },
-      { id: "two", sessionId: "shared" },
-    ]);
-    assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), ["one", "two"]);
   } finally {
     await close();
   }
@@ -149,75 +99,23 @@ test("two ready items with overlapping path hints are both admitted", async () =
   }
 });
 
-test("a task_block dependency is admitted only after its blocker item is merged", async () => {
+test("work blocked by an issue is admitted only after that issue's work is merged", async () => {
   const { db, close } = await tempStore();
   try {
-    const tracker = createFakeTracker([
-      {
-        linearIssueId: "parent",
-        identifier: "DEP-1",
-        title: "Parent",
-        description: null,
-        subIssues: ["a", "b"].map((id, index) => ({
-          linearIssueId: id,
-          identifier: `DEP-${index + 2}`,
-          title: id,
-        })),
-      },
-    ]);
-    const lifecycle = createFakeLinearIssueLifecycle({
-      id: "a",
-      teamId: "team",
-      stateType: "started",
-      assigneeId: null,
-      delegateId: null,
-    });
-    const intake = await intakeDelegatedIssue(db, tracker, {
-      linearIssueId: "parent",
-      now: 1000,
-    });
-    assert(intake.ok);
-    const ids = new Map(intake.items.map((item) => [item.linearIssueId, item.id]));
-    await exec(db, sql`INSERT INTO workspace VALUES('workspace','org','Workspace',1000)`);
-    await recordLinearInstallation(db, {
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      sessionId: "session",
-      teamId: "team",
-      observedAtMs: 1000,
-    });
-    await bindLinearSessionTask(db, "session", intake.delegation.id, {
-      actorId: "owner",
-    });
-    for (const item of intake.items)
-      await syncItemDependencies(db, {
-        itemId: item.id,
-        workspaceId: "workspace",
-        expectedGeneration: (
-          await db.run((q) => readyItemsSteps(q, { itemId: item.id, workspaceId: "workspace" }))
-        ).generation,
-        tracker,
-        lifecycle,
-      });
-    await exec(
-      db,
-      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('linear', 'a', 'linear', 'b')`,
-    );
-    const blocker = ids.get("a");
-    const blocked = ids.get("b");
-    assert(blocker);
-    assert(blocked);
-    assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), [blocker]);
-    await confirmFakeMergePg(db, blocker);
-    await exec(db, sql`UPDATE work_item SET state='merged' WHERE id=${blocker}`);
-    assert.deepEqual(await workspaceDispatch(db, { now: 1001 }), [blocked]);
+    const blocker = await startTestWork(db, testIssue("DEP-2", { id: "a" }));
+    const blocked = await startTestWork(db, testIssue("DEP-3", { id: "b", blockedBy: ["a"] }));
+    for (const { id } of [blocker, blocked]) await bindWorkItemRepository(db, id, repository);
+    assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), [blocker.id]);
+    await exec(db, sql`UPDATE work_item SET state='merged' WHERE id=${blocker.id}`);
+    assert.deepEqual(await workspaceDispatch(db, { now: 1001 }), []);
+    await confirmFakeMergePg(db, blocker.id);
+    assert.deepEqual(await workspaceDispatch(db, { now: 1002 }), [blocked.id]);
   } finally {
     await close();
   }
 });
 
-test("a longer task_block chain is admitted before an unrelated ready item", async () => {
+test("a longer blocker chain is admitted before an unrelated ready item", async () => {
   const { db, close } = await tempStore();
   try {
     for (const [index, id] of ["d", "c", "b", "a"].entries()) {
@@ -226,11 +124,11 @@ test("a longer task_block chain is admitted before an unrelated ready item", asy
     }
     await exec(
       db,
-      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('linear', 'lin-item-a', 'linear', 'lin-item-b')`,
+      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('item', 'a', 'item', 'b')`,
     );
     await exec(
       db,
-      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('linear', 'lin-item-b', 'linear', 'lin-item-c')`,
+      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('item', 'b', 'item', 'c')`,
     );
     const admitted = await workspaceDispatch(db, {
       now: 1000,
@@ -242,7 +140,7 @@ test("a longer task_block chain is admitted before an unrelated ready item", asy
   }
 });
 
-test("task_block depth stays on the active item when a merged row shares its issue", async () => {
+test("blocker depth stays on the active item when a merged row shares its issue", async () => {
   const { db, close } = await tempStore();
   try {
     for (const [index, id] of ["old", "d", "b", "a"].entries()) {
@@ -251,11 +149,11 @@ test("task_block depth stays on the active item when a merged row shares its iss
     }
     await exec(
       db,
-      sql`UPDATE work_item SET state='merged', linear_issue_id='lin-item-a' WHERE id='old'`,
+      sql`UPDATE work_item SET issue_provider='tracker', issue_instance='tracker', issue_external_id='issue-a', issue_key='DEP-1', state=CASE id WHEN 'old' THEN 'merged' ELSE state END WHERE id IN ('old', 'a')`,
     );
     await exec(
       db,
-      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('linear', 'lin-item-a', 'linear', 'lin-item-b')`,
+      sql`INSERT INTO work_dependency(blocker_kind, blocker_ref, blocked_kind, blocked_ref) VALUES('tracker', 'issue-a', 'item', 'b')`,
     );
     assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), ["a", "d"]);
   } finally {
@@ -404,13 +302,13 @@ test("work back in flight without an admission is re-admitted, so its jobs run i
 test("work stuck in flight with no job is queued again and doesn't block other starts", async () => {
   const { db, close } = await tempStore();
   try {
-    await insertQueuedItem(db, { id: "stuck", now: 0, sessionKey: "stuck-session" });
-    await bindWorkItemRepository(db, "stuck", repository);
-    await applyWorkItemEvent(db, "stuck", "dispatched");
-    await applyWorkItemEvent(db, "stuck", "turn_ended");
+    const { id: stuck } = await startTestWork(db, testIssue("SCH-1"));
+    await bindWorkItemRepository(db, stuck, repository);
+    await applyWorkItemEvent(db, stuck, "dispatched");
+    await applyWorkItemEvent(db, stuck, "turn_ended");
     const finished = await enqueueJob(db, {
       queue: JOB_KIND.reverify,
-      payload: { itemId: "stuck" },
+      payload: { itemId: stuck },
       now: 0,
     });
     await exec(db, sql`UPDATE job SET status='done', finished_at=0 WHERE id=${finished}`);
@@ -421,43 +319,44 @@ test("work stuck in flight with no job is queued again and doesn't block other s
     const claimed = [await claimNextJob(db, { now }), await claimNextJob(db, { now })].map(
       (job) => `${job?.queue}:${(job?.payload as { itemId?: string } | undefined)?.itemId}`,
     );
-    assert.deepEqual(claimed.sort(), [`${JOB_KIND.start}:next`, `${JOB_KIND.reverify}:stuck`]);
-    assert.equal(await hasOutbox(db, "stuck-session"), true);
+    assert.deepEqual(claimed.sort(), [`${JOB_KIND.start}:next`, `${JOB_KIND.reverify}:${stuck}`]);
+    assert.equal((await postedTexts(db)).filter((text) => text.itemId === stuck).length, 1);
   } finally {
     await close();
   }
 });
 
-async function mergeQueueItem(db: Db, id: string): Promise<void> {
-  await insertQueuedItem(db, { id, now: 0, sessionKey: `${id}-session` });
+async function mergeQueueItem(db: Db): Promise<string> {
+  const { id } = await startTestWork(db, testIssue("SCH-2"));
   await bindWorkItemRepository(db, id, repository);
   await applyWorkItemEvent(db, id, "dispatched");
   await applyWorkItemEvent(db, id, "turn_ended");
   await applyWorkItemEvent(db, id, "closeout_accepted");
+  return id;
 }
 
 test("an item in merge_queue whose merge job is gone fails closed into a re-verify", async () => {
   const { db, close } = await tempStore();
   try {
-    await mergeQueueItem(db, "merging");
+    const merging = await mergeQueueItem(db);
     const finished = await enqueueJob(db, {
       queue: JOB_KIND.merge,
-      payload: { itemId: "merging", head: "h", summary: "s" },
+      payload: { itemId: merging, head: "h", summary: "s" },
       now: 0,
     });
     await exec(db, sql`UPDATE job SET status='dead', finished_at=0 WHERE id=${finished}`);
     const now = 10 * 60_000;
     await workspaceDispatch(db, { now });
-    assert.equal((await getWorkItem(db, "merging"))?.state, "verifying");
+    assert.equal((await getWorkItem(db, merging))?.state, "verifying");
     const job = await claimNextJob(db, { now });
     assert.equal(job?.queue, JOB_KIND.reverify);
     assert.deepEqual(job?.payload, {
-      itemId: "merging",
+      itemId: merging,
       runId: null,
       recheckHead: true,
       failClosed: true,
     });
-    assert.equal(await hasOutbox(db, "merging-session"), true);
+    assert.equal((await postedTexts(db)).filter((text) => text.itemId === merging).length, 1);
   } finally {
     await close();
   }
@@ -466,21 +365,21 @@ test("an item in merge_queue whose merge job is gone fails closed into a re-veri
 test("an item in merge_queue with a parked merge job is left in the queue", async () => {
   const { db, close } = await tempStore();
   try {
-    await mergeQueueItem(db, "waiting");
+    const waiting = await mergeQueueItem(db);
     await enqueueJob(db, {
       queue: JOB_KIND.merge,
-      payload: { itemId: "waiting", head: "h", summary: "s" },
+      payload: { itemId: waiting, head: "h", summary: "s" },
       now: 0,
       runAt: 60 * 60_000,
     });
     const older = await enqueueJob(db, {
       queue: JOB_KIND.reverify,
-      payload: { itemId: "waiting" },
+      payload: { itemId: waiting },
       now: 0,
     });
     await exec(db, sql`UPDATE job SET status='done', finished_at=0 WHERE id=${older}`);
     await workspaceDispatch(db, { now: 10 * 60_000 });
-    assert.equal((await getWorkItem(db, "waiting"))?.state, "merge_queue");
+    assert.equal((await getWorkItem(db, waiting))?.state, "merge_queue");
     const pending = await db.run((q) =>
       q.all(
         q.orm

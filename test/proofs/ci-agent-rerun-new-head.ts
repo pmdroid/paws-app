@@ -29,7 +29,7 @@ export default {
         transitions.at(-1)?.from === "verifying" &&
         transitions.at(-1)?.event === "closeout_accepted" &&
         transitions.filter((row) => row.to === "verifying").length === 2 &&
-        proof.linear.questions.length === 0,
+        (await proof.questions()).length === 0,
       { accepted: item!.acceptedHead, agent, transitions },
     );
   },

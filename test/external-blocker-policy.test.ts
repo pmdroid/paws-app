@@ -1,29 +1,27 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { createDeployLagCheck, runningDeployIncludes } from "../src/alerts";
-import {
-  bindLinearSessionTask,
-  recordLinearInstallation,
-  registerInstance,
-  saveTaskMode,
-  stopInstance,
-  type Db,
-} from "../src/db";
-import {
-  blockingIssuesSteps,
-  intakeDelegatedIssue,
-  readyItemsSteps,
-  syncItemDependencies,
-} from "../src/intake";
-import { createFakeTracker, createFakeLinearIssueLifecycle } from "../src/linear";
 import { createFakeRunnerReleases } from "../packages/plugin-github/src/github";
-import { seed } from "./pglite-fixtures";
+import { createDeployLagCheck, runningDeployIncludes } from "../src/alerts";
+import { registerInstance, stopInstance, type Db } from "../src/db";
+import { blockingIssuesSteps, checkBlockerHolds, itemReadiness } from "../src/intake";
 import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
+import {
+  startTestWork,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  testIssue,
+  type TestIssue,
+} from "./start-work";
+
+const SHA = "c".repeat(40);
+const BLOCKER = testIssue("DEP-3", { id: "a", title: "Code blocker" });
+const DEPENDENT = testIssue("DEP-2", { id: "b", title: "Dependent", blockedBy: ["a"] });
 
 function setItem(
   db: Db,
   id: string,
-  set: { state?: string; createdAt?: number; cancelRequested?: number },
+  set: { state?: string; createdAt?: number; cancelRequested?: number; issueExternalId?: string },
 ): Promise<void> {
   return seed(db, (q) => q.orm.update(q.t.workItem).set(set).where(eq(q.t.workItem.id, id)));
 }
@@ -33,7 +31,7 @@ function recordMerge(db: Db, itemId: string, pullNumber: number, sha: string, at
     q.orm.insert(q.t.remoteMergeFact).values({
       itemId,
       repositoryOwner: "owner",
-      repositoryName: "repo",
+      repositoryName: "runner",
       pullNumber,
       mergeSha: sha,
       confirmedAt: at,
@@ -43,322 +41,77 @@ function recordMerge(db: Db, itemId: string, pullNumber: number, sha: string, at
 
 async function fixture() {
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "parent",
-      identifier: "DEP-1",
-      title: "Parent",
-      description: null,
-      subIssues: [{ linearIssueId: "b", identifier: "DEP-2", title: "Dependent" }],
-    },
-  ]);
-  const lifecycle = createFakeLinearIssueLifecycle({
-    id: "a",
-    teamId: "team",
-    stateType: "completed",
-    assigneeId: null,
-    delegateId: null,
-  });
-  tracker.deps.set("parent", [{ blockerLinearIssueId: "a", blockedLinearIssueId: "b" }]);
-  const intake = await intakeDelegatedIssue(db, tracker, {
-    linearIssueId: "parent",
-    now: 1000,
-  });
-  if (!intake.ok) throw new Error("Intake failed");
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.workspace).values({
-        id: "workspace",
-        linearOrganizationId: "org",
-        name: "Workspace",
-        createdAt: 1000,
-      }),
-    (q) =>
-      q.orm.insert(q.t.workspaceUser).values({
-        id: "person",
-        linearUserId: "linear-person",
-        name: "Person",
-        email: "person@example.test",
-      }),
-    (q) =>
-      q.orm.insert(q.t.workspaceMember).values({
-        workspaceId: "workspace",
-        userId: "person",
-        role: "member",
-        source: "linear",
-        active: 1,
-        checkedAt: 1000,
-      }),
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceUserTeam)
-        .values({ workspaceId: "workspace", userId: "person", teamId: "team" }),
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceRepository)
-        .values({ workspaceId: "workspace", repository: "owner/repo", teamId: "team" }),
-  );
-  await recordLinearInstallation(db, {
-    organizationId: "org",
-    oauthClientId: "client",
-    appUserId: "app",
-    sessionId: "session",
-    teamId: "team",
-    observedAtMs: 1000,
-  });
-  await bindLinearSessionTask(db, "session", intake.delegation.id, {
-    actorId: "linear-person",
-  });
-  const itemId = intake.items[0]!.id;
-  const target = { workspaceId: "workspace", itemId };
-  const releases = createFakeRunnerReleases();
-  const refresh = async (extra: Partial<Parameters<typeof syncItemDependencies>[1]> = {}) =>
-    syncItemDependencies(db, {
-      ...target,
-      expectedGeneration: (await db.run((q) => readyItemsSteps(q, target))).generation,
-      tracker,
-      lifecycle,
-      releases: releases.lookup,
-      ...extra,
-    });
+  const dependent = await startTestWork(db, DEPENDENT);
   return {
     db,
     close,
-    target,
-    tracker,
-    lifecycle,
-    releases,
-    refresh,
-    ready: async () =>
-      (await db.run((q) => readyItemsSteps(q, target))).readyItemIds.includes(itemId),
+    dependent,
+    start: (issue: Partial<TestIssue> = {}) => startTestWork(db, { ...BLOCKER, ...issue }),
+    ready: async () => (await itemReadiness(db, dependent.id, "start")) === null,
+    held: () => db.run((q) => blockingIssuesSteps(q, dependent.id)),
   };
 }
 
-test("an outside blocker completed in Linear releases the item", async () => {
+test("an open blocker that Paws doesn't work on holds its dependent", async () => {
   const f = await fixture();
   try {
-    f.lifecycle.issue.stateType = "started";
-    await f.refresh();
     expect(await f.ready()).toBe(false);
-    f.lifecycle.issue.stateType = "completed";
-    await f.refresh();
-    expect(await f.ready()).toBe(true);
-  } finally {
-    await f.close();
-  }
-});
-
-test("an outside blocker canceled in Linear releases the item; an open one holds it", async () => {
-  const f = await fixture();
-  try {
-    f.lifecycle.issue.stateType = "started";
-    await f.refresh();
-    expect(await f.ready()).toBe(false);
-    f.lifecycle.issue.stateType = "canceled";
-    await f.refresh();
-    expect(await f.ready()).toBe(true);
-  } finally {
-    await f.close();
-  }
-});
-
-test("Managed blockers in another delegation require canonical delivery", async () => {
-  const f = await fixture();
-  try {
-    f.tracker.epics.set("a", {
-      linearIssueId: "a",
-      identifier: "DEP-3",
-      title: "Code blocker",
-      description: null,
-      subIssues: [],
-    });
-    const intake = await intakeDelegatedIssue(f.db, f.tracker, {
-      linearIssueId: "a",
-      now: 2000,
-    });
-    if (!intake.ok) throw new Error("Intake failed");
-    await recordLinearInstallation(f.db, {
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      sessionId: "other-session",
-      teamId: "team",
-      observedAtMs: 2000,
-    });
-    await bindLinearSessionTask(f.db, "other-session", intake.delegation.id, {
-      actorId: "linear-person",
-    });
-    const item = intake.items[0]!;
-    await saveTaskMode(f.db, item.id, "code");
-    f.lifecycle.issue.stateType = "started";
-    await f.refresh();
-    expect(await f.ready()).toBe(false);
-    await setItem(f.db, item.id, { state: "completed" });
-    expect(await f.ready()).toBe(false);
-    await setItem(f.db, item.id, { state: "merged" });
-    expect(await f.ready()).toBe(false);
-    await recordMerge(f.db, item.id, 12, "b".repeat(40), 2000);
-    expect(await f.ready()).toBe(true);
-    await setItem(f.db, item.id, { cancelRequested: 1 });
+    expect(await f.held()).toEqual(["a"]);
+    await f.start({ id: "unrelated", identifier: "DEP-9" });
     expect(await f.ready()).toBe(false);
   } finally {
     await f.close();
   }
 });
 
-async function managedBlocker(f: Awaited<ReturnType<typeof fixture>>) {
-  f.tracker.epics.set("a", {
-    linearIssueId: "a",
-    identifier: "DEP-3",
-    title: "Code blocker",
-    description: null,
-    subIssues: [],
-  });
-  const intake = await intakeDelegatedIssue(f.db, f.tracker, { linearIssueId: "a", now: 2000 });
-  if (!intake.ok) throw new Error("Intake failed");
-  await recordLinearInstallation(f.db, {
-    organizationId: "org",
-    oauthClientId: "client",
-    appUserId: "app",
-    sessionId: "other-session",
-    teamId: "team",
-    observedAtMs: 2000,
-  });
-  await bindLinearSessionTask(f.db, "other-session", intake.delegation.id, {
-    actorId: "linear-person",
-  });
-  return intake.items[0]!;
-}
-
-const held = (f: Awaited<ReturnType<typeof fixture>>) =>
-  f.db.run((q) => blockingIssuesSteps(q, f.target.itemId));
-
-test("A managed code blocker completed without a change releases its dependent once Linear is Done", async () => {
+test("a blocker started in Paws releases its dependent only with a confirmed merge", async () => {
   const f = await fixture();
   try {
-    const item = await managedBlocker(f);
-    await saveTaskMode(f.db, item.id, "code");
-    await setItem(f.db, item.id, { state: "completed" });
-    f.lifecycle.issue.stateType = "started";
-    await f.refresh();
+    const blocker = await f.start();
     expect(await f.ready()).toBe(false);
-    expect(await held(f)).toEqual(["a"]);
-    f.lifecycle.issue.stateType = "completed";
-    await f.refresh();
+    expect(await f.held()).toEqual(["DEP-3"]);
+    await setItem(f.db, blocker.id, { state: "completed" });
+    expect(await f.ready()).toBe(false);
+    await setItem(f.db, blocker.id, { state: "merged" });
+    expect(await f.ready()).toBe(false);
+    await recordMerge(f.db, blocker.id, 12, SHA, 2000);
     expect(await f.ready()).toBe(true);
-    expect(await held(f)).toEqual([]);
+    expect(await f.held()).toEqual([]);
     for (const state of ["failed", "manual", "running", "cancelled"]) {
-      await setItem(f.db, item.id, { state });
-      expect(await f.ready()).toBe(state === "cancelled");
+      await setItem(f.db, blocker.id, { state });
+      expect(await f.ready()).toBe(false);
     }
-    await setItem(f.db, item.id, { state: "completed", cancelRequested: 1 });
+    await setItem(f.db, blocker.id, { state: "merged", cancelRequested: 1 });
     expect(await f.ready()).toBe(false);
   } finally {
     await f.close();
   }
 });
 
-test("A managed response blocker completed in Paws releases its dependent whatever Linear says", async () => {
+test("a response blocker releases its dependent once its answer is complete", async () => {
   const f = await fixture();
   try {
-    const item = await managedBlocker(f);
-    await saveTaskMode(f.db, item.id, "answer");
-    await setItem(f.db, item.id, { state: "completed" });
-    f.lifecycle.issue.stateType = "started";
-    await f.refresh();
-    expect(await f.ready()).toBe(true);
-  } finally {
-    await f.close();
-  }
-});
-
-test("A blocker whose Paws tasks were all cancelled follows its Linear state", async () => {
-  const f = await fixture();
-  try {
-    f.tracker.epics.set("a", {
-      linearIssueId: "a",
-      identifier: "DEP-3",
-      title: "Code blocker",
-      description: null,
-      subIssues: [],
-    });
-    const intake = await intakeDelegatedIssue(f.db, f.tracker, {
-      linearIssueId: "a",
-      now: 2000,
-    });
-    if (!intake.ok) throw new Error("Intake failed");
-    await recordLinearInstallation(f.db, {
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      sessionId: "other-session",
-      teamId: "team",
-      observedAtMs: 2000,
-    });
-    await bindLinearSessionTask(f.db, "other-session", intake.delegation.id, {
-      actorId: "linear-person",
-    });
-    await setItem(f.db, intake.items[0]!.id, { state: "cancelled" });
-    await f.refresh();
-    expect(await f.ready()).toBe(true);
-    f.lifecycle.issue.stateType = "started";
-    await f.refresh();
+    const blocker = await f.start({ mode: "answer" });
     expect(await f.ready()).toBe(false);
+    await setItem(f.db, blocker.id, { state: "completed" });
+    expect(await f.ready()).toBe(true);
   } finally {
     await f.close();
   }
 });
 
-test("Re-delegated managed blockers follow the latest active item", async () => {
+test("a blocker started again follows its latest active work", async () => {
   const f = await fixture();
   try {
-    f.tracker.epics.set("a", {
-      linearIssueId: "a",
-      identifier: "DEP-3",
-      title: "Code blocker",
-      description: null,
-      subIssues: [],
-    });
-    const intake = await intakeDelegatedIssue(f.db, f.tracker, {
-      linearIssueId: "a",
-      now: 2000,
-    });
-    if (!intake.ok) throw new Error("Intake failed");
-    await recordLinearInstallation(f.db, {
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      sessionId: "other-session",
-      teamId: "team",
-      observedAtMs: 2000,
-    });
-    await bindLinearSessionTask(f.db, "other-session", intake.delegation.id, {
-      actorId: "linear-person",
-    });
-    const newer = intake.items[0]!;
+    const older = await f.start({ id: "earlier" });
+    await setItem(f.db, older.id, { state: "cancelled", createdAt: 1000, issueExternalId: "a" });
+    const newer = await f.start();
     await setItem(f.db, newer.id, { state: "merged", createdAt: 3000 });
     await recordMerge(f.db, newer.id, 12, "b".repeat(40), 3000);
-    await seed(f.db, (q) =>
-      q.orm.insert(q.t.workItem).values({
-        id: "older-blocker",
-        delegationId: intake.delegation.id,
-        linearIssueId: "a",
-        linearIdentifier: "DEP-3",
-        title: "Code blocker",
-        state: "cancelled",
-        branchName: "paws/dep-3-older",
-        position: 0,
-        createdAt: 1000,
-        taskKey: "initial:a:item:a:reappearance:1",
-        sessionKey: "other-session",
-      }),
-    );
-    await f.refresh();
     expect(await f.ready()).toBe(true);
     await setItem(f.db, newer.id, { state: "running" });
-    await setItem(f.db, "older-blocker", { state: "merged" });
-    await recordMerge(f.db, "older-blocker", 11, "c".repeat(40), 1000);
+    await setItem(f.db, older.id, { state: "merged" });
+    await recordMerge(f.db, older.id, 11, SHA, 1000);
     expect(await f.ready()).toBe(false);
     await setItem(f.db, newer.id, { cancelRequested: 1 });
     expect(await f.ready()).toBe(true);
@@ -401,74 +154,57 @@ test("Linear blocker links require complete attachment pagination and exact issu
   await expect(tracker.listIssuePullRequests!("a")).rejects.toThrow("another blocker");
 });
 
-async function releaseBlocker(f: Awaited<ReturnType<typeof fixture>>, label: string) {
-  Object.assign(f.lifecycle.issue, { identifier: "DEP-3", labels: [label] });
-  f.tracker.epics.set("a", {
-    ...{ linearIssueId: "a", identifier: "DEP-3", title: "Runner half" },
-    ...{ description: null, subIssues: [] },
-  });
-  const intake = await intakeDelegatedIssue(f.db, f.tracker, { linearIssueId: "a", now: 2000 });
-  if (!intake.ok) throw new Error("Intake failed");
-  await recordLinearInstallation(f.db, {
-    organizationId: "org",
-    oauthClientId: "client",
-    appUserId: "app",
-    sessionId: "other-session",
-    teamId: "team",
-    observedAtMs: 2000,
-  });
-  await bindLinearSessionTask(f.db, "other-session", intake.delegation.id, {
-    actorId: "linear-person",
-  });
-  const blocker = intake.items[0]!.id;
-  await saveTaskMode(f.db, blocker, "code");
-  const repository = { owner: "owner", repo: "repo", remoteUrl: "https://github.com/owner/repo" };
-  const runner = { workspaceId: "workspace", ownerUserId: "person", name: "r", status: "active" };
+async function mergedBlocker(
+  f: Awaited<ReturnType<typeof fixture>>,
+  hold: "runner_release" | "deploy" | null,
+) {
+  const blocker = await f.start();
+  const at = Date.now();
   await seed(
     f.db,
     (q) =>
-      q.orm.insert(q.t.repositoryCatalog).values({
-        ...{ repository: "owner/repo", ...repository },
-        ...{ defaultBranch: "main", refreshedAt: 1 },
+      q.orm.update(q.t.workDependency).set({ hold }).where(eq(q.t.workDependency.blockerRef, "a")),
+    (q) =>
+      q.orm.insert(q.t.runner).values({
+        isolation: "issue_vm",
+        id: "runner",
+        workspaceId: TEST_WORKSPACE,
+        ownerUserId: TEST_STARTER,
+        name: "r",
+        status: "active",
+        createdAt: at,
       }),
-    (q) =>
-      q.orm
-        .insert(q.t.workItemRepository)
-        .values({ itemId: blocker, ...repository, repo: "runner" }),
-    (q) =>
-      q.orm
-        .insert(q.t.runner)
-        .values({ isolation: "issue_vm", id: "runner", ...runner, createdAt: Date.now() }),
   );
-  await setItem(f.db, blocker, { state: "merged" });
-  await recordMerge(f.db, blocker, 12, "c".repeat(40), 2000);
+  await setItem(f.db, blocker.id, { state: "merged" });
+  await recordMerge(f.db, blocker.id, 12, SHA, 2000);
 }
 
 function runnerOn(db: Db, runnerVersion: string) {
+  const at = Date.now();
   return seed(
     db,
-    (q) => q.orm.update(q.t.runner).set({ lastSeenAt: Date.now() }),
+    (q) => q.orm.update(q.t.runner).set({ lastSeenAt: at }),
     (q) =>
       q.orm
         .insert(q.t.runnerHostStatus)
-        .values({ runnerId: "runner", runnerVersion, reportedAt: Date.now() })
+        .values({ runnerId: "runner", runnerVersion, reportedAt: at })
         .onConflictDoUpdate({ target: q.t.runnerHostStatus.runnerId, set: { runnerVersion } }),
   );
 }
 
-test("A 'needs runner release' blocker holds its dependent until a runner runs the release", async () => {
+test("a blocker that needs a runner release holds its dependent until a live runner runs it", async () => {
   const f = await fixture();
   try {
-    await releaseBlocker(f, "Needs runner release");
+    const releases = createFakeRunnerReleases();
+    const check = () => checkBlockerHolds(f.db, f.dependent.id, { releases: releases.lookup });
+    await mergedBlocker(f, "runner_release");
     await runnerOn(f.db, "0.1.109");
-    await f.refresh();
+    await check();
     expect(await f.ready()).toBe(false);
-    expect(await f.db.run((q) => blockingIssuesSteps(q, f.target.itemId))).toEqual([
-      "waiting for a runner release with DEP-3",
-    ]);
-    expect(f.releases.calls).toEqual([{ repository: "owner/runner", mergeSha: "c".repeat(40) }]);
-    f.releases.releases.set("c".repeat(40), "v0.1.110");
-    await f.refresh();
+    expect(await f.held()).toEqual(["waiting for a runner release with DEP-3"]);
+    expect(releases.calls).toEqual([{ repository: "owner/runner", mergeSha: SHA }]);
+    releases.releases.set(SHA, "v0.1.110");
+    await check();
     expect(await f.ready()).toBe(false);
     await runnerOn(f.db, "0.1.110");
     expect(await f.ready()).toBe(true);
@@ -483,60 +219,62 @@ test("A 'needs runner release' blocker holds its dependent until a runner runs t
   }
 });
 
-test("A merged blocker without the release label releases its dependent", async () => {
+test("a merged blocker without a hold releases its dependent and looks up no release", async () => {
   const f = await fixture();
   try {
-    await releaseBlocker(f, "bug");
-    await f.refresh();
+    const releases = createFakeRunnerReleases();
+    await mergedBlocker(f, null);
+    await checkBlockerHolds(f.db, f.dependent.id, { releases: releases.lookup });
     expect(await f.ready()).toBe(true);
-    expect(f.releases.calls).toEqual([]);
+    expect(releases.calls).toEqual([]);
   } finally {
     await f.close();
   }
 });
 
-test("A 'needs deploy' blocker holds its dependent until the running Paws contains the merge", async () => {
+test("a blocker that needs a deploy holds its dependent until the running Paws contains the merge", async () => {
   const f = await fixture();
   try {
-    await releaseBlocker(f, "Needs deploy");
+    await mergedBlocker(f, "deploy");
     const contains = new Set<string>();
-    const check = createDeployLagCheck(f.db, {
+    const lag = createDeployLagCheck(f.db, {
       name: "owner/repo",
       defaultBranch: async () => "main",
       missing: async () => null,
       contains: async (base, sha) => contains.has(`${base}:${sha}`),
       latestRelease: async () => null,
     });
-    const deployed = (sha: string) => runningDeployIncludes(check, sha);
+    const check = () =>
+      checkBlockerHolds(f.db, f.dependent.id, {
+        deployed: (sha) => runningDeployIncludes(lag, sha),
+      });
     const register = (version: string) =>
       registerInstance(f.db, { role: "all", host: "h", version, now: Date.now() });
     const old = await register("git:old");
-    contains.add(`new:${"c".repeat(40)}`);
-    await f.refresh({ deployed });
+    contains.add(`new:${SHA}`);
+    await check();
     expect(await f.ready()).toBe(false);
-    expect(await f.db.run((q) => blockingIssuesSteps(q, f.target.itemId))).toEqual([
-      "waiting for the DEP-3 fix to be deployed",
-    ]);
+    expect(await f.held()).toEqual(["waiting for the DEP-3 fix to be deployed"]);
     await stopInstance(f.db, old.id, Date.now());
     await register("git:new");
-    await f.refresh({ deployed });
+    await check();
     expect(await f.ready()).toBe(true);
   } finally {
     await f.close();
   }
 });
 
-test("A 'needs deploy' blocker holds when the source repository is unknown", async () => {
+test("a blocker that needs a deploy keeps holding when the source repository is unknown", async () => {
   const f = await fixture();
   try {
-    await releaseBlocker(f, "needs deploy");
+    await mergedBlocker(f, "deploy");
     await registerInstance(f.db, { role: "all", host: "h", version: "git:new", now: Date.now() });
-    const check = createDeployLagCheck(f.db, null);
-    await f.refresh({ deployed: (sha) => runningDeployIncludes(check, sha) });
+    const lag = createDeployLagCheck(f.db, null);
+    await checkBlockerHolds(f.db, f.dependent.id, {
+      deployed: (sha) => runningDeployIncludes(lag, sha),
+    });
     expect(await f.ready()).toBe(false);
-    expect(await f.db.run((q) => blockingIssuesSteps(q, f.target.itemId))).toEqual([
-      "waiting for the DEP-3 fix to be deployed; the deploy can't be checked: the running checkout has no GitHub origin remote",
-    ]);
+    expect(await f.held()).toEqual(["waiting for the DEP-3 fix to be deployed"]);
   } finally {
     await f.close();
   }

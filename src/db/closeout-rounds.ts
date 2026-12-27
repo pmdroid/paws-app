@@ -55,7 +55,7 @@ export function* listCloseoutRoundsSteps(q: Q, itemId?: string): Steps<CloseoutR
 }
 
 // Invariant: Capture evidence only at admission of a human turn, never on redispatch.
-export function* saveHumanRetryWindowSteps(
+function* saveHumanRetryWindowSteps(
   q: Q,
   itemId: string,
   jobId: number,

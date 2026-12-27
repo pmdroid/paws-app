@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { runAgent, type RunAgentOptions } from "../../src/acp";
 import { evidencePath } from "../../src/closeout";
 import { reviewRecordsSince } from "../../src/closeout-spec";
-import { getRun, lastSuccessfulImplementationSteps, listWorkItems, syncSteps } from "../../src/db";
+import { getRun, lastSuccessfulImplementationSteps, syncSteps } from "../../src/db";
 import { readMirrorRepositoryConfig } from "../../src/repository-config";
 import { runWithFailover, UsageLimitPause } from "../../src/runner-backend/failover";
 import { itemPathId } from "../../src/loop/sources";
@@ -22,7 +22,6 @@ export default {
   covers: ["src/config/agents.ts", "src/loop/orchestrator.ts", "src/runner-backend/failover.ts"],
   summary:
     "Closeout uses Codex when available and accepts an Opus fallback after Codex reaches its quota.",
-  secondIssue: true,
   config: `[agents.defaults.implementer]
 agent = "claude"
 model = "${opus}"
@@ -142,26 +141,22 @@ items:
       [ACME, "codex", sol, undefined],
       [ACME_B, "claude", opus, true],
     ] as const) {
-      await proof.delegate(issue);
+      await proof.start(issue);
       await proof.waitFor("Closeout completes or asks", async () =>
         ["merged", "manual", "failed", "awaiting_input"].includes(
           (await proof.itemState(issue)) ?? "",
         ),
       );
-      const workItem = (await listWorkItems(proof.store)).find(
-        ({ linearIssueId }) => linearIssueId === issue.issueId,
-      )!;
+      const workItem = (await proof.item(issue))!;
       const taskId = itemPathId(workItem);
       const selected = reviews.filter(({ item }) => item === taskId);
       const implementation = await proof.store.run((q) =>
         lastSuccessfulImplementationSteps(q, workItem.id),
       );
       const records = await reviewRecordsSince(evidencePath(taskId, process.env.PAWS_HOME!), []);
-      const questions = proof.linear.questions.filter(
-        ({ sessionId }) => sessionId === issue.sessionId,
-      );
+      const questions = await proof.questions(issue);
       proof.expect(
-        `${issue.identifier} merges with ${agent} review evidence and no Linear question`,
+        `${issue.identifier} merges with ${agent} review evidence and no question`,
         (await proof.itemState(issue)) === "merged" &&
           implementation?.model === opus &&
           Bun.deepEquals(selected, [{ item: taskId, profile: { agent, model }, fallback }]) &&

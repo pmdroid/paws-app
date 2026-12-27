@@ -1,7 +1,6 @@
-import { workspaceDispatchPg } from "./fake-workspace";
 import { expect, test } from "bun:test";
 import {
-  applyLinearCommand,
+  applyWorkCommand,
   beginImplementRun,
   bindLinearSessionTask,
   delegatedLinearUserId,
@@ -43,7 +42,7 @@ test("a stop command resolves the session through session_key alone", async () =
     });
     expect(
       (
-        await applyLinearCommand(db, {
+        await applyWorkCommand(db, {
           type: "stop",
           source: "linear",
           itemId: item.id,
@@ -79,31 +78,6 @@ test("a transcript lookup resolves the session through session_key alone", async
       { store: db, sessionIds: ["other-session"] },
     );
     expect(denied?.status).toBe(404);
-  } finally {
-    await close();
-  }
-});
-
-test("the scheduler resolves a session item through session_key alone", async () => {
-  const { db, close } = await tempStore();
-  try {
-    const item = await insertQueuedItem(db, {
-      id: "sched-item",
-      sessionKey: "sched-session",
-      now: 1,
-    });
-    await ensureLinearSession(db, {
-      sessionId: "sched-session",
-      issueId: item.linearIssueId,
-      now: 1,
-    });
-    expect(await workspaceDispatchPg(db, { now: 2 })).toEqual([item.id]);
-    const rows = await db.run((q) =>
-      q.all(
-        q.orm.select({ sessionId: q.t.schedulerAdmission.sessionId }).from(q.t.schedulerAdmission),
-      ),
-    );
-    expect(rows[0]?.sessionId).toBe("sched-session");
   } finally {
     await close();
   }

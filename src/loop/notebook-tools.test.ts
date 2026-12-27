@@ -9,15 +9,11 @@ import {
   JobLoop,
   OutboxDispatcher,
   bindWorkItemRepository,
-  ensureLinearSessionSteps,
   getWorkItem,
-  linearProjectTeamsSteps,
-  putWorkspaceUserSteps,
   syncWorkspaceMemberSteps,
   type Db,
   type WorkItemRecord,
 } from "../db";
-import { createFakeTracker } from "../linear";
 import { validHostToolDefinitions } from "../../test/host-tool-definitions";
 import { editNotebook, notebookChanges, readNotebook } from "../notebook";
 import {
@@ -30,13 +26,24 @@ import {
 } from "./notebook-tools";
 import { HOST_TOOL_LIMITS } from "../runner-protocol";
 import { Orchestrator } from "./orchestrator";
-import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
+import {
+  insertWorkItemSteps,
+  insertWorkStartSteps,
+  withoutForeignKeys,
+} from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 
 const stores: { close(): Promise<void> }[] = [];
 afterAll(() => Promise.all(stores.map((store) => store.close())));
 
 const repository = { owner: "Acme", repo: "Widgets", remoteUrl: "https://example.com/acme.git" };
+const SOURCE = {
+  issueProvider: "tracker",
+  issueInstance: "main",
+  issueExternalId: "issue-item",
+  issueKey: "ENG-1",
+  linearIssueId: null,
+};
 const repoScope = { workspaceId: "ws", kind: "repository", id: "acme/widgets" } as const;
 
 async function setup(
@@ -50,30 +57,24 @@ async function setup(
     yield* q.exec(
       q.orm
         .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "ws", createdAt: 0 }),
+        .values({ id: "ws", linearOrganizationId: null, name: "ws", createdAt: 0 }),
     );
     yield* insertWorkItemSteps(q, "item");
     yield* q.exec(
       q.orm
         .update(q.t.workItem)
-        .set({ sessionKey: "session", projectId: options.project ?? null })
+        .set({ projectId: options.project ?? null, ...SOURCE })
         .where(eq(q.t.workItem.id, "item")),
     );
     const mode = options.mode === undefined ? "code" : options.mode;
     if (mode) yield* q.exec(q.orm.insert(q.t.workItemTask).values({ itemId: "item", mode }));
-    yield* ensureLinearSessionSteps(q, {
-      ...{ sessionId: "session", organizationId: "org", appUserId: "app" },
-      ...{ issueId: "issue-item", now: 0 },
-    });
+    for (const itemId of ["item", "item-2"])
+      yield* insertWorkStartSteps(q, itemId, { workspaceId: "ws", userId: "ann" });
     yield* q.exec(
       q.orm
-        .update(q.t.linearSession)
-        .set({ creatorId: "linear-ann" })
-        .where(eq(q.t.linearSession.sessionId, "session")),
+        .insert(q.t.workspaceUser)
+        .values({ id: "ann", linearUserId: null, githubId: 1, name: "Ann", email: "a@x" }),
     );
-    yield* putWorkspaceUserSteps(q, {
-      ...{ id: "ann", linearUserId: "linear-ann", name: "Ann", email: "a@x" },
-    });
     yield* syncWorkspaceMemberSteps(q, {
       ...{ workspaceId: "ws", userId: "ann", role: "member", active: true },
       ...{ teamIds: ["eng"], now: 1 },
@@ -244,7 +245,7 @@ test("no tool is offered for an answer task", async () => {
 
 async function orchestratorFor(
   db: Db,
-  tracker = createFakeTracker(),
+  sourceProjectOverview: () => Promise<string> = async () => "",
   clock = new FakeClock(1_000),
   journal: string[] = [],
 ) {
@@ -254,13 +255,12 @@ async function orchestratorFor(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: mkdtempSync(join(tmpdir(), "paws-notebook-tools-")),
-    tracker,
     repositories: [repository],
+    sourceProjectOverview,
     journal: (line) => journal.push(line),
   });
   return orchestrator as unknown as {
     shutdown(): Promise<void>;
-    loadProjectOverview(itemId: string, signal: AbortSignal): Promise<void>;
     workContext(item: WorkItemRecord, work: boolean): Promise<string>;
     trustedRunInputs(
       item: WorkItemRecord,
@@ -304,10 +304,8 @@ test("a working code run gets the notebook tool and no remember or recall; read-
 
 const NOTE = NOTEBOOK_BRIEF_NOTE;
 
-test("a project item's brief has the Linear overview, then both notebooks after the note", async () => {
+test("a project item's brief has the source's overview, then both notebooks after the note", async () => {
   const { db, item, call } = await setup({ project: "project-1" });
-  const tracker = createFakeTracker();
-  tracker.projectOverviews.set("issue-item", { name: "Shelves", content: "Count every shelf." });
   await call({
     notebook: "repository",
     operations: [{ action: "add", content: "Run bun check." }],
@@ -316,7 +314,10 @@ test("a project item's brief has the Linear overview, then both notebooks after 
     notebook: "project",
     operations: [{ action: "add", content: "Counts are whole." }],
   });
-  const orchestrator = await orchestratorFor(db, tracker);
+  const orchestrator = await orchestratorFor(
+    db,
+    async () => "Project overview: Shelves\n\nCount every shelf.",
+  );
   try {
     const brief = await orchestrator.workContext(item, false);
     const parts = [
@@ -357,15 +358,14 @@ test("an item without a project gets only the repository notebook", async () => 
   }
 });
 
-test("a stored overview older than ten minutes is read again, and a failed read shows no old text", async () => {
+test("a stored overview older than ten minutes is read again, and a failed read keeps the stored text", async () => {
   const { db, item } = await setup({ project: "project-1" });
-  const tracker = createFakeTracker();
   const clock = new FakeClock(1_000);
-  tracker.projectOverviews.set("issue-item", { name: "Shelves", content: "Old plan." });
-  const orchestrator = await orchestratorFor(db, tracker, clock);
+  let read = async () => "Old plan.";
+  const orchestrator = await orchestratorFor(db, () => read(), clock);
   try {
     expect(await orchestrator.workContext(item, false)).toContain("Old plan.");
-    tracker.projectOverviews.set("issue-item", { name: "Shelves", content: "New plan." });
+    read = async () => "New plan.";
     clock.advance(9 * 60_000);
     expect(await orchestrator.workContext(item, false)).toContain("Old plan.");
     clock.advance(2 * 60_000);
@@ -373,17 +373,12 @@ test("a stored overview older than ten minutes is read again, and a failed read 
     expect(reread).toContain("New plan.");
     expect(reread).not.toContain("Old plan.");
     clock.advance(11 * 60_000);
-    tracker.projectOverview = async () => {
-      throw new Error("Linear is down");
+    read = async () => {
+      throw new Error("the source is down");
     };
-    const failed = await orchestrator.workContext(item, false);
-    expect(failed).toContain("Project context from Linear is not available right now.");
-    expect(failed).not.toContain("plan.");
-    tracker.projectOverview = async () => ({ overview: null, project: null });
-    clock.advance(11 * 60_000);
-    const removed = await orchestrator.workContext(item, false);
-    expect(removed).toContain("Project context from Linear is not available right now.");
-    expect(removed).not.toContain("plan.");
+    expect(await orchestrator.workContext(item, false)).toContain("New plan.");
+    read = async () => "";
+    expect(await orchestrator.workContext(item, false)).not.toContain("plan.");
   } finally {
     await orchestrator.shutdown();
   }
@@ -403,98 +398,6 @@ test("an entry another item adds between two turns is in the second turn's brief
     expect(await orchestrator.workContext(item, false)).toContain(
       `${NOTE}\n\nProject notebook:\n- Exports use cents.`,
     );
-  } finally {
-    await orchestrator.shutdown();
-  }
-});
-
-async function secondItem(db: Db) {
-  await db.run(function* (q) {
-    yield* insertWorkItemSteps(q, "item-2");
-    yield* q.exec(
-      q.orm
-        .update(q.t.workItem)
-        .set({ sessionKey: "session", projectId: "project-1" })
-        .where(eq(q.t.workItem.id, "item-2")),
-    );
-  });
-}
-
-const storedTeams = (db: Db) => db.run((q) => linearProjectTeamsSteps(q, "ws", "project-1"));
-
-test("starting an item replaces its Linear project's stored teams with the ones Linear returns", async () => {
-  const { db, item } = await setup({ project: "project-1" });
-  await secondItem(db);
-  const tracker = createFakeTracker();
-  tracker.projectOverviews.set("issue-item", { name: "Shelves", content: "Count every shelf." });
-  tracker.projects.set("issue-item", { id: "project-1", teamIds: ["team-b", "team-a"] });
-  tracker.projects.set("issue-item-2", { id: "project-1", teamIds: ["team-b"] });
-  const orchestrator = await orchestratorFor(db, tracker);
-  try {
-    await orchestrator.loadProjectOverview("item", new AbortController().signal);
-    expect(await storedTeams(db)).toEqual(["team-a", "team-b"]);
-    expect(await orchestrator.workContext(item, false)).toContain(
-      "Project overview: Shelves\n\nCount every shelf.",
-    );
-    await orchestrator.loadProjectOverview("item-2", new AbortController().signal);
-    expect(await storedTeams(db)).toEqual(["team-b"]);
-  } finally {
-    await orchestrator.shutdown();
-  }
-});
-
-test("a failed project read keeps the stored teams and journals the error", async () => {
-  const { db } = await setup({ project: "project-1" });
-  await secondItem(db);
-  const tracker = createFakeTracker();
-  tracker.projects.set("issue-item", { id: "project-1", teamIds: ["team-a"] });
-  const journal: string[] = [];
-  const orchestrator = await orchestratorFor(db, tracker, new FakeClock(1_000), journal);
-  try {
-    await orchestrator.loadProjectOverview("item", new AbortController().signal);
-    tracker.issueMergeContext = async () => {
-      throw new Error("Linear is down");
-    };
-    await orchestrator.loadProjectOverview("item-2", new AbortController().signal);
-    expect(await storedTeams(db)).toEqual(["team-a"]);
-    expect(journal.join("\n")).toContain("orchestrator.mergeSettingsFor.issueMergeContext");
-  } finally {
-    await orchestrator.shutdown();
-  }
-});
-
-test("a project overview read without merge context stores the teams, and a failed one keeps them", async () => {
-  const { db } = await setup({ project: "project-1" });
-  await secondItem(db);
-  const tracker = createFakeTracker();
-  const untracked = tracker as { issueMergeContext?: unknown };
-  delete untracked.issueMergeContext;
-  tracker.projects.set("issue-item", { id: "project-1", teamIds: ["team-a", "team-b"] });
-  const journal: string[] = [];
-  const orchestrator = await orchestratorFor(db, tracker, new FakeClock(1_000), journal);
-  try {
-    await orchestrator.loadProjectOverview("item", new AbortController().signal);
-    expect(await storedTeams(db)).toEqual(["team-a", "team-b"]);
-    tracker.projectOverview = async () => {
-      throw new Error("Linear is down");
-    };
-    await orchestrator.loadProjectOverview("item-2", new AbortController().signal);
-    expect(await storedTeams(db)).toEqual(["team-a", "team-b"]);
-    expect(journal.join("\n")).toContain("orchestrator.loadProjectOverview.projectOverview");
-  } finally {
-    await orchestrator.shutdown();
-  }
-});
-
-test("an issue without a project stores no teams", async () => {
-  const { db, item } = await setup();
-  const tracker = createFakeTracker();
-  const orchestrator = await orchestratorFor(db, tracker);
-  try {
-    const before = await orchestrator.workContext(item, false);
-    await orchestrator.loadProjectOverview("item", new AbortController().signal);
-    expect(await db.run((q) => q.all(q.orm.select().from(q.t.linearProjectTeam)))).toEqual([]);
-    expect(await orchestrator.workContext(item, false)).toBe(before);
   } finally {
     await orchestrator.shutdown();
   }
@@ -537,7 +440,7 @@ test("a turn records each rendered notebook once until its entries change", asyn
   await add(call, "project", "Counts are whole.");
   const journal: string[] = [];
   const clock = new FakeClock(1_000);
-  const orchestrator = await orchestratorFor(db, createFakeTracker(), clock, journal);
+  const orchestrator = await orchestratorFor(db, undefined, clock, journal);
   try {
     await orchestrator.workContext(item, true);
     const first = [

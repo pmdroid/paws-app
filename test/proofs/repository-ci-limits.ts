@@ -51,8 +51,8 @@ export default {
         round?.fixLimit === 1 &&
         round.next === "agent" &&
         proof.launches.length === 2 &&
-        proof.linear.questions.length === 1,
-      { records, round, questions: proof.linear.questions },
+        (await proof.questions()).length === 1,
+      { records, round, questions: await proof.questions() },
     );
   },
 } satisfies Proof;

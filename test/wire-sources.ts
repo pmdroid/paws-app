@@ -16,7 +16,6 @@ export async function wireSources(db: Db, options: Options) {
     closeIssue: async (closed) => {
       await closeClosedIssueTasks(db, closed, { notify: () => {} });
     },
-    connectionChanged: async () => {},
     issueSources: [],
     linearWebhooks: false,
     activityDetail,

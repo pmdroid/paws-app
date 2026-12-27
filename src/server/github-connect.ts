@@ -5,8 +5,6 @@ import {
   auditWorkspaceAccessSteps,
   claimGithubOAuthSteps,
   completeGithubOAuthSteps,
-  emitJobReady,
-  enqueueJobSteps,
   ensureGithubConnectionSteps,
   failGithubOAuthSteps,
   githubConnectionSteps,
@@ -638,7 +636,6 @@ export function createHostedGitHubConnect(options: {
       });
       const secretId = randomUUID();
       await activation.save(secretId, { ...intent.app, installationId: intent.installationId });
-      const job = { ready: false };
       const response = await store.transaction(function* (q) {
         const currentApp = activation.template();
         if (
@@ -673,8 +670,6 @@ export function createHostedGitHubConnect(options: {
           subject: `${intent.app.appId}:${intent.installationId}:${human.id}`,
           now: now(),
         });
-        yield* enqueueJobSteps(q, { queue: "github.auth.recover", now: now() });
-        job.ready = true;
         return new Response(null, {
           status: 303,
           headers: {
@@ -683,7 +678,6 @@ export function createHostedGitHubConnect(options: {
           },
         });
       });
-      if (job.ready) emitJobReady(store);
       return response;
     } catch (caughtError7) {
       journalCaught(caughtError7, "github-connect.createHostedGitHubConnect.read", null);

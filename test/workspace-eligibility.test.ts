@@ -87,10 +87,10 @@ test("a verified member without Paws sign-in can reply but must sign in before d
 });
 
 test("restricted answers also honor actor eligibility", () => {
-  const question = { kind: "visual-review", delegatorId: "human", leadId: null } as const;
+  const question = { kind: "link", allowedIds: ["human"] } as const;
   expect(canAnswer(question, actor("member"))).toBe(true);
   expect(canAnswer(question, actor("member", false))).toBe(false);
-  expect(canAnswer({ ...question, delegatorId: "other" }, actor("member"))).toBe(false);
+  expect(canAnswer({ ...question, allowedIds: ["other"] }, actor("member"))).toBe(false);
   expect(canAnswer({ kind: "github-auth", actorId: "human" }, actor("member", false))).toBe(false);
 });
 

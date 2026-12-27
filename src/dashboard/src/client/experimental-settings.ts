@@ -9,7 +9,6 @@ import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup
 
 type Flags = {
   prLabelTool: boolean;
-  linkedPullRequests: boolean;
   pullRequestArtifacts: boolean;
   pluginSystem?: boolean;
 };
@@ -33,14 +32,6 @@ const GROUPS: readonly (readonly [string, readonly Switch[]])[] = [
         label: "Pull request label tool",
         hint: "The agent can change labels at any time, not only when it opens the pull request. Agents get it with the runner release that ships it.",
         choice: "Let agents add and remove labels",
-        saved: "Saved",
-      },
-      {
-        id: "experimental-linked-pull-requests",
-        key: "linkedPullRequests",
-        label: "Continue linked pull requests",
-        hint: "When a Linear issue links an open pull request in the same repository, Paws does not open a new one.",
-        choice: "Keep working on the linked pull request",
         saved: "Saved",
       },
       {

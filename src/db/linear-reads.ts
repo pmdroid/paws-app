@@ -45,24 +45,3 @@ export function* getTaskLinearReadEntrySteps(q: Q, itemId: string, kind: TaskLin
       .where(and(eq(workItemLinearRead.itemId, itemId), eq(workItemLinearRead.kind, kind))),
   );
 }
-
-export function* linearActivitiesListedAtSteps(q: Q, sessionId: string) {
-  const { linearSession } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ generation: linearSession.activitiesListedGeneration })
-      .from(linearSession)
-      .where(eq(linearSession.sessionId, sessionId)),
-  );
-  return row?.generation ?? null;
-}
-
-export function* markLinearActivitiesListedSteps(q: Q, sessionId: string, generation: number) {
-  const { linearSession } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(linearSession)
-      .set({ activitiesListedGeneration: generation })
-      .where(eq(linearSession.sessionId, sessionId)),
-  );
-}

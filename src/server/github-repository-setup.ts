@@ -16,8 +16,6 @@ import {
   claimGithubOAuthSteps,
   completeGithubOAuthSteps,
   deleteGithubOAuthSteps,
-  emitJobReady,
-  enqueueJobSteps,
   ensureGithubConnectionSteps,
   expiredGithubOAuthSteps,
   failGithubOAuthSteps,
@@ -219,7 +217,6 @@ export function createGitHubRepositorySetup(options: {
       await activation.save(activeId, { ...input.app, installationId });
       let committed = false;
       try {
-        const job = { ready: false };
         const result = await store.transaction(function* (q) {
           if (!(yield* input.stillSteps(q))) return denied();
           yield* q.transaction((savepoint) =>
@@ -250,11 +247,8 @@ export function createGitHubRepositorySetup(options: {
             subject: input.subject,
             now: now(),
           });
-          yield* enqueueJobSteps(q, { queue: "github.auth.recover", now: now() });
-          job.ready = true;
           return reply({ ok: true });
         });
-        if (job.ready) emitJobReady(store);
         committed = result.status === 200;
         return result;
       } finally {

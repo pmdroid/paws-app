@@ -1,86 +1,30 @@
 import { expect, test } from "bun:test";
 import { isTerminalWorkItemState } from "../src/core";
 import {
-  completeAnswerTask,
+  applyWorkItemEvent,
   beginImplementRun,
+  completeAnswerTaskSteps,
   getTaskMode,
   getWorkItem,
-  insertQueuedItem,
-  applyWorkItemEvent,
   listOutbox,
-  saveTaskMode,
+  saveTaskModeSteps,
+  type Db,
 } from "../src/db";
-import { classification } from "../src/loop";
 import { createLiveStatusProvider } from "../src/dashboard";
 import { tempHome, withHomeStore } from "./helpers";
 import { tempStore } from "./pglite";
+import { postedTexts, startTestWork, testIssue } from "./start-work";
 
-test("task classification accepts supported modes and explicit clarification", () => {
-  expect(classification({ mode: "code" })).toEqual({ mode: "code" });
-  expect(classification({ mode: "answer" })).toEqual({ mode: "answer" });
-  expect(classification({ mode: "artifact" })).toEqual({ mode: "artifact" });
-  // Invariant: A plan always reads the repository it splits the work for.
-  expect(classification({ mode: "plan" })).toEqual({ mode: "plan", repository: true });
-  expect(classification({ mode: "plan", repository: false })).toEqual({
-    mode: "plan",
-    repository: true,
-  });
-  expect(classification({ mode: "answer", repository: true })).toEqual({
-    mode: "answer",
-    repository: true,
-  });
-  expect(classification({ mode: "artifact", repository: false })).toEqual({
-    mode: "artifact",
-  });
-  expect(() => classification({ mode: "answer", repository: "true" })).toThrow("boolean");
-  expect(classification({ mode: "clarify", question: "Create a file or explain it?" })).toEqual({
-    mode: "clarify",
-    question: "Create a file or explain it?",
-  });
-  for (const text of [[], null, { mode: "unknown" }, { mode: "clarify" }, "probably code"])
-    expect(() => classification(text)).toThrow();
-});
-
-test("task classification keeps a valid understood sentence and drops any other value", () => {
-  const sentence = "I understand this as a request to explain the retry policy.";
-  expect(classification({ mode: "answer", understood: `  ${sentence} ` })).toEqual({
-    mode: "answer",
-    understood: sentence,
-  });
-  expect(classification({ mode: "plan", understood: sentence })).toEqual({
-    mode: "plan",
-    repository: true,
-    understood: sentence,
-  });
-  expect(classification({ mode: "code", understood: "x".repeat(280) })).toEqual({
-    mode: "code",
-    understood: "x".repeat(280),
-  });
-  for (const understood of [
-    "x".repeat(281),
-    "First line.\nSecond line.",
-    "   ",
-    "",
-    42,
-    null,
-    ["a"],
-  ])
-    expect(classification({ mode: "code", understood })).toEqual({
-      mode: "code",
-    });
-  expect(
-    classification({ mode: "clarify", question: "Which file?", understood: sentence }),
-  ).toEqual({ mode: "clarify", question: "Which file?" });
-});
+const complete = (db: Db, itemId: string, response: string) =>
+  db.transaction((q) => completeAnswerTaskSteps(q, itemId, response));
 
 test("answer mode and full prepared response survive reopen as a terminal completion", async () => {
   const home = tempHome();
   const response = "Full public answer. ".repeat(1_000);
   const item = await withHomeStore(home, async (db) => {
-    const queued = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
+    const queued = await startTestWork(db, testIssue("ENG-1", { mode: "answer" }));
     await beginImplementRun(db, queued.id, 1);
-    await saveTaskMode(db, queued.id, "answer");
-    await completeAnswerTask(db, queued.id, response);
+    await complete(db, queued.id, response);
     return queued;
   });
   await withHomeStore(home, async (restored) => {
@@ -89,13 +33,17 @@ test("answer mode and full prepared response survive reopen as a terminal comple
     expect(isTerminalWorkItemState((await getWorkItem(restored, item.id))!.state)).toBe(true);
     const dashboard = await createLiveStatusProvider(restored).issues();
     expect(dashboard.issues[0]?.state).toBe("completed");
-    expect((await createLiveStatusProvider(restored).issue(item.id))?.runs[0]?.state).toBe("done");
-    expect((await listOutbox(restored, "session"))[0]?.payload).toEqual({
-      sessionId: "session",
-      itemId: item.id,
-      kind: "response",
-      body: response,
-    });
+    expect((await createLiveStatusProvider(restored).issue("ENG-1"))?.runs[0]?.state).toBe("done");
+    expect(await postedTexts(restored)).toEqual([
+      { itemId: item.id, kind: "response", body: response },
+    ]);
+    const sent = await listOutbox(restored);
+    expect(sent.filter((row) => row.target === "linear")).toEqual([]);
+    expect(
+      sent
+        .filter((row) => row.op === "status")
+        .map((row) => (row.payload as { update: { status: string } }).update.status),
+    ).toEqual(["started", "done"]);
     await expect(applyWorkItemEvent(restored, item.id, "restart")).rejects.toThrow();
   });
 });
@@ -105,13 +53,14 @@ test.each(["code", "artifact"] as const)(
   async (mode) => {
     const { db, close } = await tempStore();
     try {
-      const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
+      const item = await startTestWork(db, testIssue("ENG-1", { mode }));
       await applyWorkItemEvent(db, item.id, "dispatched");
-      await saveTaskMode(db, item.id, mode);
-      await expect(completeAnswerTask(db, item.id, "Done")).rejects.toThrow("Only answer tasks");
+      await expect(complete(db, item.id, "Done")).rejects.toThrow("Only answer tasks");
       expect((await getWorkItem(db, item.id))?.state).toBe("running");
-      expect(await listOutbox(db)).toEqual([]);
-      await expect(saveTaskMode(db, item.id, "answer")).rejects.toThrow("already selected");
+      expect(await postedTexts(db)).toEqual([]);
+      await expect(db.transaction((q) => saveTaskModeSteps(q, item.id, "answer"))).rejects.toThrow(
+        "already selected",
+      );
     } finally {
       await close();
     }
@@ -121,13 +70,12 @@ test.each(["code", "artifact"] as const)(
 test("Stop and empty responses cannot complete an answer task", async () => {
   const { db, close } = await tempStore();
   try {
-    const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
+    const item = await startTestWork(db, testIssue("ENG-1", { mode: "answer" }));
     await applyWorkItemEvent(db, item.id, "dispatched");
-    await saveTaskMode(db, item.id, "answer");
-    await expect(completeAnswerTask(db, item.id, " ")).rejects.toThrow("prepared response");
+    await expect(complete(db, item.id, " ")).rejects.toThrow("prepared response");
     await applyWorkItemEvent(db, item.id, "cancel");
-    await expect(completeAnswerTask(db, item.id, "Done")).rejects.toThrow("no longer running");
-    expect(await listOutbox(db)).toEqual([]);
+    await expect(complete(db, item.id, "Done")).rejects.toThrow("no longer running");
+    expect(await postedTexts(db)).toEqual([]);
   } finally {
     await close();
   }

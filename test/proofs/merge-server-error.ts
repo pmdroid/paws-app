@@ -29,7 +29,7 @@ export default {
     const lines: string[] = [];
     const restore = setJournalSink((line) => lines.push(line));
     try {
-      await proof.delegate();
+      await proof.start();
       await proof.waitFor(
         "the head waits",
         async () => (await proof.itemState()) === "merge_queue",

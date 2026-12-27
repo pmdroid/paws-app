@@ -13,14 +13,13 @@ import {
   hasVerificationCandidate,
   JOB_KIND,
   MAX_TRANSIENT_RETRIES,
-  OUTBOX_ACTIVITY,
   transientRetryDelayMs,
   type StartupDecision,
   type WorkItemState,
 } from "../core";
 import { applyDecisionSteps } from "./decisions";
 import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
-import { enqueueOutboxOnceSteps } from "./outbox";
+import { recordSessionActivitySteps } from "./session-activity";
 import {
   applyWorkItemEventSteps,
   forgetRecoveryAttemptSteps,
@@ -132,7 +131,7 @@ async function recoverItems(
     taken.push(candidate);
     if (recovered.decision) decisions.push(recovered.decision);
   }
-  await store.transaction((q) => finishRecoverySteps(q, taken, now, wake));
+  await store.transaction((q) => finishRecoverySteps(q, taken, now));
   if (wake.armed) emitJobReady(store);
   return decisions;
 }
@@ -212,7 +211,7 @@ function* recoverItemsSteps(
     taken.push(candidate);
     if (recovered.decision) decisions.push(recovered.decision);
   }
-  yield* finishRecoverySteps(q, taken, now, wake);
+  yield* finishRecoverySteps(q, taken, now);
   return decisions;
 }
 
@@ -256,25 +255,12 @@ function* decideRecoverySteps(
   return decision;
 }
 
-function* finishRecoverySteps(
-  q: Q,
-  taken: readonly RecoveryCandidate[],
-  now: number,
-  wake: { armed: boolean },
-): Steps<void> {
+function* finishRecoverySteps(q: Q, taken: readonly RecoveryCandidate[], now: number): Steps<void> {
   const takenIds = new Set(taken.map(({ item }) => item.id));
   for (const item of yield* listWorkItemsByStatesSteps(q, ["awaiting_input"])) {
     if (takenIds.has(item.id) && item.currentRunId !== null)
       yield* releaseRunCapacitySteps(q, item.currentRunId, now);
   }
-  if (!taken.some(({ item }) => item.state === "awaiting_input")) return;
-  const { inserted } = yield* enqueueJobOnceSteps(q, {
-    queue: JOB_KIND.catchup,
-    jobKey: `startup-questions:${now}`,
-    payload: { reason: "open_questions" },
-    now,
-  });
-  if (inserted) wake.armed = true;
 }
 
 function* hasParkedCapacityWaitSteps(q: Q, item: WorkItemRecord) {
@@ -478,13 +464,13 @@ export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResu
     const runless = yield* runlessSinceSteps(q, found, finished);
     if (runless !== null && runless > now - RUNLESS_BREACH_MS) continue;
     if (runless !== null && (yield* runlessRestartedSteps(q, found.id, now))) {
-      journal(`item ${found.linearIdentifier} is running without an active run again; asking`);
+      journal(`item ${found.key} is running without an active run again; asking`);
       armed = (yield* applyDecisionSteps(q, found, { type: "ask_restart" }, now)) || armed;
       continue;
     }
     if (runless !== null)
       journal(
-        `item ${found.linearIdentifier} is running without an active run or a pending start for 10 minutes; starting a fresh run`,
+        `item ${found.key} is running without an active run or a pending start for 10 minutes; starting a fresh run`,
       );
     const hold = yield* q.transaction((tx) => ensureRestartQuestionSteps(tx, found, now));
     armed ||= hold.armed;
@@ -511,21 +497,16 @@ export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResu
       now,
     });
     armed ||= inserted;
-    if (item.sessionKey !== null)
-      yield* q.transaction((tx) =>
-        enqueueOutboxOnceSteps(tx, {
-          target: OUTBOX_ACTIVITY.target,
-          op: OUTBOX_ACTIVITY.op,
-          orderingKey: item.sessionKey!,
-          idempotencyKey: key,
-          payload: {
-            sessionId: item.sessionKey,
-            kind: "thought",
-            body: `Nothing was moving ${item.linearIdentifier} forward, so Paws picked it up again.`,
-          },
-          now,
-        }),
-      );
+    yield* q.transaction((tx) =>
+      recordSessionActivitySteps(tx, {
+        sessionId: item.sessionId,
+        itemId: item.id,
+        kind: "thought",
+        body: `Nothing was moving ${item.key} forward, so Paws picked it up again.`,
+        sourceKey: `post:${key}`,
+        now,
+      }),
+    );
     requeued.push(item.id);
   }
   return { ids: requeued, armed };
@@ -565,7 +546,7 @@ export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResu
       ...(pending.spendSplit ? { carried: { spendSplit: pending.spendSplit } } : {}),
     });
     if (!restarted) continue;
-    journal(`item ${found.linearIdentifier} was running without a runner; queued it again`);
+    journal(`item ${found.key} was running without a runner; queued it again`);
     armed ||= restarted.armed;
     ids.push(id);
   }

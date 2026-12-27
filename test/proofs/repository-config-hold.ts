@@ -12,7 +12,6 @@ export default {
   covers: ["src/loop/orchestrator.ts", "src/loop/policy-outage.ts", "src/repository-config/**"],
   summary: "Both queued issues start after main gets a valid repository config.",
   repositoryConfig: null,
-  secondIssue: true,
   readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror),
   agent: () => [],
   async run(proof) {
@@ -22,7 +21,7 @@ export default {
       if (line.includes(" has no usable ")) holdLines.add(line);
     });
     try {
-      await proof.delegate();
+      await proof.start();
       const message = `${ACME.repository} has no usable \`${path}\` on main (${missing}); Paws starts it once main has one`;
       const hold = (id: string) => `item ${id} held: ${message}`;
       const firstObserved = await proof.waitFor(
@@ -44,12 +43,12 @@ export default {
       );
 
       if (!firstHeld) return;
-      await proof.delegate(ACME_B);
+      await proof.start(ACME_B);
       const secondHeld = await proof.waitFor("second issue is held", () =>
         holdLines.has(hold(ACME_B.identifier)),
       );
-      await proof.flushLinear();
-      const questions = proof.linear.elicitationInputs;
+      await proof.flushPosts();
+      const questions = await proof.questions();
       const alerts = await readAlerts(proof.store, Date.now());
       const alert = alerts.find(
         (entry) => entry.id === `closeout_policy_missing:${ACME.repository}`,

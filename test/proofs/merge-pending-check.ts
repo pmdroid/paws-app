@@ -54,7 +54,7 @@ export default {
       }
       return fake(request);
     };
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor("the head waits", async () => (await proof.itemState()) === "merge_queue");
     proof.expect(
       "age the Paws publication record",
@@ -87,8 +87,10 @@ export default {
     );
     proof.expect(
       "the refusal leaves the item waiting in the merge queue, not asking",
-      waiting && (await proof.itemState()) === "merge_queue" && proof.linear.questions.length === 0,
-      { state: await proof.itemState(), questions: proof.linear.questions },
+      waiting &&
+        (await proof.itemState()) === "merge_queue" &&
+        (await proof.questions()).length === 0,
+      { state: await proof.itemState(), questions: await proof.questions() },
     );
     proof.expect(
       "the parked merge job records the queued check on the pending head",
@@ -152,9 +154,9 @@ export default {
     );
     proof.expect(
       "nobody was asked",
-      proof.linear.questions.length === 0 &&
-        proof.linear.progress.every((update) => update.kind !== "elicitation"),
-      proof.linear.progress,
+      (await proof.questions()).length === 0 &&
+        (await proof.posts()).every((update) => update.kind !== "elicitation"),
+      await proof.posts(),
     );
   },
 } satisfies Proof;

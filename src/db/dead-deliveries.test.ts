@@ -7,7 +7,6 @@ import {
   ELICITATION_REASK_SUFFIX,
   OutboxDispatcher,
   QUESTION_LINKS,
-  deadDeliveryIsFinalStopSteps,
   getOutboxSteps,
   redeliverQuestion,
   claimNextJob,
@@ -20,7 +19,6 @@ import {
   listDeadDeliveries,
   listJobs,
   listOutbox,
-  recordQuestionReaskSteps,
   retryDeadDelivery,
   setJournalSink,
   pgSchema,
@@ -122,7 +120,7 @@ describe("dead outbox rows and jobs", () => {
   test("a dead job writes one journal line whatever its queue", async () => {
     const { db } = await harness();
     await enqueueJob(db, {
-      queue: JOB_KIND.catchup,
+      queue: JOB_KIND.ciHistory,
       payload: { itemId: "item-a" },
       maxAttempts: 1,
       now: 0,
@@ -130,15 +128,15 @@ describe("dead outbox rows and jobs", () => {
     const job = await claimNextJob(db, {
       workerId: "w",
       now: 1_000,
-      queues: [JOB_KIND.catchup],
+      queues: [JOB_KIND.ciHistory],
     });
     await failJob(db, job!, new Error("gone"), { now: 1_000 });
     expect(lines.filter((line) => line.startsWith("job "))).toEqual([
-      `job 1 ${JOB_KIND.catchup} dead item=item-a attempts=1/1 error=gone`,
+      `job 1 ${JOB_KIND.ciHistory} dead item=item-a attempts=1/1 error=gone`,
     ]);
   });
 
-  test("a dead elicitation of a waiting item is re-enqueued once, then re-asked", async () => {
+  test("a dead elicitation of a waiting item is re-enqueued once, then waits for a retry", async () => {
     const { clock, db, dispatcher } = await harness();
     await waiting(db, "item-q", "ses-q");
     await elicit(db, "item-q", "ses-q");
@@ -163,93 +161,12 @@ describe("dead outbox rows and jobs", () => {
       "outbox 1 linear.elicitation dead item=item-q attempts=1/1 error=Linear is down",
       "outbox 1 elicitation re-enqueued as outbox 2 item=item-q",
       "outbox 2 linear.elicitation dead item=item-q attempts=5/5 error=Linear is down",
-      "outbox 2 elicitation dead again item=item-q; re-asking question q-item-q",
+      "outbox 2 elicitation dead again item=item-q; retry it from the issue page",
     ]);
     expect((await listDeadDeliveries(db, "item-q")).map((dead) => [dead.kind, dead.id])).toEqual([
       ["outbox", 2],
     ]);
-    const reask = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.reaskQuestion);
-    expect(reask.map((job) => [job.jobKey, job.payload])).toEqual([
-      [`${JOB_KIND.reaskQuestion}:q-item-q`, { itemId: "item-q", questionId: "q-item-q" }],
-    ]);
-  });
-
-  test("each question gets its own re-ask, and a re-asked question does not get another", async () => {
-    const { clock, db, dispatcher } = await harness();
-    await waiting(db, "item-q", "ses-q");
-    dispatcher.setHandler(() => {
-      throw new Error("Linear is down");
-    });
-    const question = async (id: string) => {
-      await addQuestion(db, id, "item-q", "ses-q", "And the branch?");
-      await enqueueOutbox(db, {
-        target: "linear",
-        op: "elicitation",
-        orderingKey: "ses-q",
-        idempotencyKey: `question:${id}`,
-        payload: { id, sessionId: "ses-q", questionId: id, body: "And the branch?" },
-        maxAttempts: 1,
-      });
-    };
-    const reasks = async () =>
-      (await listJobs(db))
-        .filter((job) => job.queue === JOB_KIND.reaskQuestion)
-        .map((job) => job.jobKey);
-    const settle = (id: string) =>
-      seed(
-        db,
-        (q) =>
-          q.orm.update(q.t.question).set({ status: "answered" }).where(eq(q.t.question.id, id)),
-        (q) =>
-          q.orm.update(q.t.outbox).set({ status: "dropped" }).where(eq(q.t.outbox.status, "dead")),
-      );
-
-    await elicit(db, "item-q", "ses-q");
-    await deliverAll(dispatcher, clock, 10);
-    await settle("q-item-q");
-    await question("q2");
-    await deliverAll(dispatcher, clock, 10);
-    expect(await reasks()).toEqual([
-      `${JOB_KIND.reaskQuestion}:q-item-q`,
-      `${JOB_KIND.reaskQuestion}:q2`,
-    ]);
-
-    const q2Job = (await listJobs(db)).find(
-      (job) => job.jobKey === `${JOB_KIND.reaskQuestion}:q2`,
-    )!;
-    await db.run((q) => recordQuestionReaskSteps(q, q2Job.id, "q3"));
-    await settle("q2");
-    await question("q3");
-    lines = [];
-    await deliverAll(dispatcher, clock, 10);
-    expect(await reasks()).toHaveLength(2);
-    expect(lines.filter((line) => line.startsWith("outbox ")).at(-1)).toMatch(
-      /^outbox \d+ elicitation dead again item=item-q; retry it from the issue page$/,
-    );
-
-    await settle("q3");
-    await addQuestion(db, "q4", "item-q", "ses-q", "Accept?");
-    const reaskJob = await enqueueJob(db, {
-      queue: JOB_KIND.reaskQuestion,
-      jobKey: `${JOB_KIND.reaskQuestion}:q4`,
-      payload: { itemId: "item-q", questionId: "q4", reaskedAs: "q4" },
-    });
-    await enqueueOutbox(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses-q",
-      idempotencyKey: `question:q4${ELICITATION_REASK_SUFFIX}`,
-      payload: { id: "q4", sessionId: "ses-q", questionId: "q4", body: "Accept?" },
-      maxAttempts: 1,
-    });
-    await deliverAll(dispatcher, clock, 10);
-    expect(
-      (await listOutbox(db, "ses-q"))
-        .filter((row) => row.idempotencyKey.startsWith("question:q4"))
-        .map((row) => [row.idempotencyKey, row.status]),
-    ).toEqual([[`question:q4${ELICITATION_REASK_SUFFIX}`, "dead"]]);
-    expect(await reasks()).toHaveLength(3);
-    expect((await getJob(db, reaskJob))?.status).toBe("pending");
+    expect(await listJobs(db)).toEqual([]);
   });
 
   test("the re-enqueued elicitation is delivered when Linear recovers", async () => {
@@ -425,30 +342,6 @@ describe("dead outbox rows and jobs", () => {
     ).toEqual([[dead, true]]);
     expect(lines.at(-1)).toMatch(
       /^question q-item-q could not be delivered again: .*retry it from the issue page$/,
-    );
-  });
-
-  test("only a dead final Stop delivery counts as one for a stopped session", async () => {
-    const { db } = await harness();
-    await waiting(db, "item-q", "ses-q");
-    const question = await elicit(db, "item-q", "ses-q");
-    const stop = await enqueueOutbox(db, {
-      target: "linear",
-      op: "activity",
-      orderingKey: "ses-q",
-      delivery: "stop",
-      idempotencyKey: "stop:item-q",
-      payload: { itemId: "item-q", kind: "response", body: "Stopped." },
-    });
-    await markDead(db, [question, stop]);
-    expect(await db.run((q) => deadDeliveryIsFinalStopSteps(q, { kind: "outbox", id: stop }))).toBe(
-      true,
-    );
-    expect(
-      await db.run((q) => deadDeliveryIsFinalStopSteps(q, { kind: "outbox", id: question })),
-    ).toBe(false);
-    expect(await db.run((q) => deadDeliveryIsFinalStopSteps(q, { kind: "job", id: stop }))).toBe(
-      false,
     );
   });
 });

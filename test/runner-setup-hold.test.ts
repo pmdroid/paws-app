@@ -1,3 +1,11 @@
+import {
+  attachTestWork,
+  postedTexts,
+  seedTestWorkspace,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "./start-work";
 import { boundHeartbeat, boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
@@ -8,34 +16,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
 import { sql, type SQL } from "drizzle-orm";
-import { JOB_KIND, systemClock, type LinearCommand } from "../src/core";
+import { JOB_KIND, systemClock, type WorkCommand } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  applyLinearCommand,
-  bindLinearSessionTask,
-  consumeWorkspaceBootstrap,
+  applyWorkCommand,
   getRunnerSetupHold,
   getWorkItem,
   insertQueuedItem,
   insertRun,
   listJobs,
   listOutbox,
-  listWorkItems,
-  putWorkspaceUser,
-  recordLinearInstallation,
   bindAgentAccount,
   createAgentAccount,
   listAgentBindings,
   setAgentAccountEnabled,
-  syncWorkspaceMember,
+  standaloneTeamId,
   writeAgentAuthSteps,
   writeAgentCredentialCiphertextSteps,
   type Db,
 } from "../src/db";
-import { syncItemDependencies } from "../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../src/linear";
-import { attachOrchestrator, stopUndelegatedIssue } from "../src/loop";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
@@ -45,12 +45,14 @@ import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
-import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
-import { seedCredential } from "./pglite-fixtures";
+import { workspaceId } from "../src/workspace";
+import { seed, seedCredential } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
+const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
+const OWNER = "owner";
 const RUNNERS_URL = "https://paws.example/dashboard/runners";
 const DAY_MS = 24 * 60 * 60_000;
 const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
@@ -70,9 +72,9 @@ const rows = async (db: Db, query: SQL): Promise<Rows> => {
   return Array.isArray(result) ? result : result.rows;
 };
 
-type DelegatorRunner = "none" | "unsigned" | "busy" | "offline" | "reviewer-signed-out" | "expired";
+type StarterRunner = "none" | "unsigned" | "busy" | "offline" | "reviewer-signed-out" | "expired";
 
-async function delegate(delegatorRunner: DelegatorRunner) {
+async function holdFixture(starterRunner: StarterRunner) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-setup-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -111,35 +113,21 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   const { db, close } = await tempStore();
   const exec = (query: SQL) => rows(db, query);
   const now = Date.now();
-  const ownerId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  const workspace = await consumeWorkspaceBootstrap(db, {
-    id: workspaceId(),
-    organizationId: "org",
-    name: "Fixture",
-    userId: ownerId,
-    tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now)),
-    now,
-  });
-  const memberId = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "member",
-    name: "Member",
-    email: "member@example.invalid",
-  });
-  await syncWorkspaceMember(db, {
-    workspaceId: workspace.id,
-    userId: memberId,
-    role: "member",
-    active: true,
-    teamIds: ["team"],
-    now,
-  });
-  await exec(sql`INSERT INTO workspace_repository VALUES(${workspace.id},'acme/fixture','team')`);
+  await seedTestWorkspace(db, [REPOSITORY]);
+  await exec(
+    sql`INSERT INTO workspace_user(id,github_id,name,email) VALUES(${OWNER},2,'Owner','owner@example.invalid')`,
+  );
+  await exec(
+    sql`INSERT INTO workspace_member(workspace_id,user_id,role,source,active,checked_at) VALUES(${TEST_WORKSPACE},${OWNER},'admin','invite',1,${now})`,
+  );
+  await exec(sql`UPDATE workspace_member SET role='member' WHERE user_id=${TEST_STARTER}`);
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workspaceUserTeam).values({
+      workspaceId: TEST_WORKSPACE,
+      userId: TEST_STARTER,
+      teamId: standaloneTeamId(TEST_WORKSPACE),
+    }),
+  );
   const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
@@ -156,8 +144,8 @@ async function delegate(delegatorRunner: DelegatorRunner) {
       token: (
         await control.createEnrollment(
           {
-            workspaceId: workspace.id,
-            userId: ownerId,
+            workspaceId: TEST_WORKSPACE,
+            userId: OWNER,
             role: "admin",
             authenticatedAt: now,
             teamIds: [],
@@ -167,12 +155,12 @@ async function delegate(delegatorRunner: DelegatorRunner) {
       ).token,
     });
     await exec(
-      sql`UPDATE runner SET status='active', isolation=${userId === memberId ? "issue_vm" : "none"} WHERE id=${runnerId}`,
+      sql`UPDATE runner SET status='active', isolation=${userId === TEST_STARTER ? "issue_vm" : "none"} WHERE id=${runnerId}`,
     );
     await exec(sql`UPDATE runner SET owner_user_id=${userId} WHERE id=${runnerId}`);
     await exec(sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${runnerId},'claude')`);
-    if (ready || ["unsigned", "offline"].includes(delegatorRunner)) {
-      const common = { workspaceId: workspace.id, now };
+    if (ready || ["unsigned", "offline"].includes(starterRunner)) {
+      const common = { workspaceId: TEST_WORKSPACE, now };
       const { id } = await createAgentAccount(db, {
         ownerUserId: userId,
         ...common,
@@ -181,7 +169,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
       });
       await seedCredential(db, id, "claude", now);
       await bindAgentAccount(db, { userId: userId, ...common, accountId: id, runnerId });
-      if (delegatorRunner === "expired" && userId === memberId)
+      if (starterRunner === "expired" && userId === TEST_STARTER)
         await db.transaction((q) =>
           writeAgentAuthSteps(
             q,
@@ -189,7 +177,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
             JSON.stringify({ health: "auth-expired", version: 1, failures: 1 }),
           ),
         );
-      if (!ready && delegatorRunner === "unsigned")
+      if (!ready && starterRunner === "unsigned")
         await setAgentAccountEnabled(db, {
           ...common,
           accountId: id,
@@ -208,25 +196,25 @@ async function delegate(delegatorRunner: DelegatorRunner) {
     eventKey: Buffer.alloc(32, 7),
   });
   boundHeartbeat(db, work);
-  const freeRunner = await pair("owner-runner", ownerId, 1);
+  const freeRunner = await pair("owner-runner", OWNER, 1);
   await work.heartbeat(freeRunner, 8);
   let memberRunner: string | null = null;
-  if (delegatorRunner !== "none") {
-    const ready = ["busy", "reviewer-signed-out", "expired"].includes(delegatorRunner);
-    memberRunner = await pair("member-vm", memberId, ready ? 1 : 0);
-    if (delegatorRunner === "reviewer-signed-out")
+  if (starterRunner !== "none") {
+    const ready = ["busy", "reviewer-signed-out", "expired"].includes(starterRunner);
+    memberRunner = await pair("member-vm", TEST_STARTER, ready ? 1 : 0);
+    if (starterRunner === "reviewer-signed-out")
       await exec(
         sql`INSERT INTO runner_agent_policy(runner_id,agent) VALUES(${memberRunner},'codex')`,
       );
-    if (delegatorRunner === "offline")
+    if (starterRunner === "offline")
       await exec(sql`UPDATE runner SET last_seen_at=${now - 10 * 60_000} WHERE id=${memberRunner}`);
     else await work.heartbeat(memberRunner, 1);
   }
-  if (delegatorRunner === "busy") {
+  if (starterRunner === "busy") {
     const other = await insertQueuedItem(db, { id: "other", now });
     const otherRun = await insertRun(db, { itemId: other.id, now, status: "active" });
     await exec(
-      sql`INSERT INTO runner_work(run_id,runner_id,workspace_id,generation,runner_fence,command_id,lease_until) VALUES(${otherRun.id},${memberRunner},${workspace.id},1,0,'other',${now + 60 * 60_000})`,
+      sql`INSERT INTO runner_work(run_id,runner_id,workspace_id,generation,runner_fence,command_id,lease_until) VALUES(${otherRun.id},${memberRunner},${TEST_WORKSPACE},1,0,'other',${now + 60 * 60_000})`,
     );
   }
 
@@ -252,42 +240,22 @@ async function delegate(delegatorRunner: DelegatorRunner) {
       };
     },
   });
-  const fake = createFakeTracker([
-    {
-      linearIssueId: "issue-1",
-      identifier: "ENG-1",
-      title: "Task ENG-1",
-      description: null,
-      subIssues: [],
-    },
-  ]);
-  const linearWhileHeld: string[] = [];
-  const linearCalls: string[] = [];
-  const tracker = new Proxy(fake, {
-    get(target, key, receiver) {
-      const value = Reflect.get(target, key, receiver);
-      if (typeof value !== "function") return value;
-      return async (...args: unknown[]) => {
-        linearCalls.push(String(key));
-        if ((await exec(sql`SELECT 1 FROM runner_setup_hold`)).length > 0)
-          linearWhileHeld.push(String(key));
-        return value.apply(target, args);
-      };
-    },
-  });
+  const issues: TestIssue[] = [
+    { id: "issue-1", identifier: "ENG-1", title: "Task ENG-1", description: null },
+  ];
   const jobs = new JobLoop(db, systemClock, { concurrency: 2, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, systemClock);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     pawsRoot: root,
     home: root,
-    tracker,
-    repositories: [{ owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL }],
+    issues,
+    repositories: [REPOSITORY],
     scheduling: async () => ({}),
     runnersUrl: RUNNERS_URL,
-    ...(delegatorRunner === "reviewer-signed-out"
+    ...(starterRunner === "reviewer-signed-out"
       ? {
           reviewRequirements: async () => ({
             ok: true as const,
@@ -323,8 +291,8 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   const heartbeats = (async () => {
     while (!sim.stopped) {
       await work.heartbeat(freeRunner, 8);
-      if (memberRunner && delegatorRunner !== "offline") await work.heartbeat(memberRunner, 1);
-      if (memberRunner && delegatorRunner === "reviewer-signed-out")
+      if (memberRunner && starterRunner !== "offline") await work.heartbeat(memberRunner, 1);
+      if (memberRunner && starterRunner === "reviewer-signed-out")
         for (const envelope of await work.commands(memberRunner)) {
           const command = JSON.parse(
             Buffer.from(envelope.payload, "base64url").toString(),
@@ -351,45 +319,7 @@ async function delegate(delegatorRunner: DelegatorRunner) {
     }
   })();
 
-  await orchestrator.onLinearEvent({
-    dedupeKey: "created:1",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "session-1",
-    issueId: "issue-1",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  });
-  const item = (await listWorkItems(db)).find((row) => row.sessionKey === "session-1")!;
-  await recordLinearInstallation(db, {
-    organizationId: "org",
-    oauthClientId: "app",
-    appUserId: "app-user",
-    sessionId: "session-1",
-    teamId: "team",
-    observedAtMs: now,
-  });
-  await bindLinearSessionTask(db, "session-1", item.delegationId, { actorId: "member" });
-  await exec(sql`UPDATE work_item SET owner_user_id=${memberId} WHERE id=${item.id}`);
-  await syncItemDependencies(db, {
-    itemId: item.id,
-    workspaceId: workspace.id,
-    expectedGeneration: 0,
-    tracker,
-    lifecycle: createFakeLinearIssueLifecycle({
-      id: "issue-1",
-      teamId: "team",
-      assigneeId: "member",
-      delegateId: "app-user",
-      stateType: "started",
-      projectId: "project",
-    }),
-  });
+  const item = await orchestrator.startIssue();
   await dispatch(db, { now: Date.now() });
 
   const controller = new AbortController();
@@ -412,16 +342,8 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   return {
     db,
     itemId: item.id,
-    memberId,
     memberRunner,
-    tracker,
-    linearWhileHeld,
-    linearCalls,
-    thoughts: async () =>
-      (await listOutbox(db, "session-1"))
-        .map((row) => row.payload as { kind?: string; body?: string })
-        .filter((payload) => payload.kind === "thought")
-        .map((payload) => payload.body),
+    thoughts: async () => (await postedTexts(db, "thought")).map(({ body }) => body),
     itemJobs: async () =>
       (await listJobs(db)).filter((job) => (job.payload as { itemId?: string }).itemId === item.id),
     async close() {
@@ -436,8 +358,8 @@ async function delegate(delegatorRunner: DelegatorRunner) {
   };
 }
 
-test("a delegator without a runner gets one thought and a quiet hold that takes no slot", async () => {
-  const fixture = await delegate("none");
+test("a starter without a runner gets one thought and a quiet hold that takes no slot", async () => {
+  const fixture = await holdFixture("none");
   try {
     const { db, itemId } = fixture;
     const detail = JSON.stringify({
@@ -448,7 +370,7 @@ test("a delegator without a runner gets one thought and a quiet hold that takes 
     expect((await getWorkItem(db, itemId))!.state, detail).toBe("queued");
     expect(await getRunnerSetupHold(db, itemId), detail).toMatchObject({
       reason: "no-agent-account",
-      ownerUserId: fixture.memberId,
+      ownerUserId: TEST_STARTER,
       notifiedAt: expect.any(Number),
     });
     expect(await fixture.thoughts(), detail).toEqual([
@@ -468,6 +390,7 @@ test("a delegator without a runner gets one thought and a quiet hold that takes 
     ).toEqual([]);
 
     const outboxBefore = (await listOutbox(db)).length;
+    const thoughtsBefore = await fixture.thoughts();
     const waiting: string[] = [];
     for (const offset of [60_000, 2 * 60 * 60_000, DAY_MS, DAY_MS + 60_000]) {
       const admitted = await dispatch(db, {
@@ -486,6 +409,7 @@ test("a delegator without a runner gets one thought and a quiet hold that takes 
     ).toEqual([JOB_KIND.resume]);
     expect((await getWorkItem(db, itemId))!.state).toBe("queued");
     expect((await listOutbox(db)).length).toBe(outboxBefore);
+    expect(await fixture.thoughts()).toEqual(thoughtsBefore);
     expect((await fixture.thoughts()).join("\n")).not.toMatch(
       /Stopped after|couldn't start|Queued:/,
     );
@@ -494,8 +418,8 @@ test("a delegator without a runner gets one thought and a quiet hold that takes 
   }
 }, 60_000);
 
-test("a delegator with a disabled account hears that they need to sign in", async () => {
-  const fixture = await delegate("unsigned");
+test("a starter with a disabled account hears that they need to sign in", async () => {
+  const fixture = await holdFixture("unsigned");
   try {
     const { db, itemId } = fixture;
     expect((await getWorkItem(db, itemId))!.state).toBe("queued");
@@ -512,7 +436,7 @@ test("a delegator with a disabled account hears that they need to sign in", asyn
 }, 60_000);
 
 test("a reviewer preflight on a runner whose reviewer agent is signed out holds the item without a question", async () => {
-  const fixture = await delegate("reviewer-signed-out");
+  const fixture = await holdFixture("reviewer-signed-out");
   try {
     const { db, itemId } = fixture;
     const detail = JSON.stringify(await fixture.thoughts());
@@ -530,8 +454,8 @@ test("a reviewer preflight on a runner whose reviewer agent is signed out holds 
   }
 }, 60_000);
 
-test("a delegator whose runner is only busy still waits for capacity", async () => {
-  const fixture = await delegate("busy");
+test("a starter whose runner is only busy still waits for capacity", async () => {
+  const fixture = await holdFixture("busy");
   try {
     const { db, itemId } = fixture;
     expect(await getRunnerSetupHold(db, itemId)).toBeNull();
@@ -559,8 +483,8 @@ test("a delegator whose runner is only busy still waits for capacity", async () 
   }
 }, 60_000);
 
-test("a delegator whose own runner is offline waits for it instead of hearing they have none", async () => {
-  const fixture = await delegate("offline");
+test("a starter whose own runner is offline waits for it instead of hearing they have none", async () => {
+  const fixture = await holdFixture("offline");
   try {
     const { db, itemId } = fixture;
     expect(await getRunnerSetupHold(db, itemId)).toBeNull();
@@ -583,39 +507,31 @@ test("a delegator whose own runner is offline waits for it instead of hearing th
   }
 }, 60_000);
 
-test("Stop ends the hold", async () => {
-  const fixture = await delegate("none");
-  try {
-    const { db, itemId } = fixture;
-    expect(await getRunnerSetupHold(db, itemId)).not.toBeNull();
-    const stop: LinearCommand = { type: "stop", itemId, source: "linear", requestedAt: Date.now() };
-    expect((await applyLinearCommand(db, stop)).applied).toBe(true);
-    expect(await getRunnerSetupHold(db, itemId)).toBeNull();
-    expect((await getWorkItem(db, itemId))!.state).toBe("paused");
-  } finally {
-    await fixture.close();
-  }
-}, 60_000);
+test.each(["stop", "cancel"] as const)(
+  "a %s from Paws cancels a held item and ends its hold",
+  async (type) => {
+    const fixture = await holdFixture("none");
+    try {
+      const { db, itemId } = fixture;
+      expect(await getRunnerSetupHold(db, itemId)).not.toBeNull();
+      const command: WorkCommand = {
+        type,
+        itemId,
+        source: "dashboard",
+        requestedAt: Date.now(),
+      };
+      expect((await applyWorkCommand(db, command)).applied).toBe(true);
+      expect(await getRunnerSetupHold(db, itemId)).toBeNull();
+      expect((await getWorkItem(db, itemId))!.state).toBe("cancelled");
+    } finally {
+      await fixture.close();
+    }
+  },
+  60_000,
+);
 
-test("undelegation cancels a held item and ends its hold", async () => {
-  const fixture = await delegate("none");
-  try {
-    const { db, itemId } = fixture;
-    expect(await getRunnerSetupHold(db, itemId)).not.toBeNull();
-    await stopUndelegatedIssue(
-      db,
-      { organizationId: "org", appUserId: "app-user", issueId: "issue-1", createdAtMs: Date.now() },
-      { notify() {} },
-    );
-    expect((await getWorkItem(db, itemId))!.state).toBe("cancelled");
-    expect(await getRunnerSetupHold(db, itemId)).toBeNull();
-  } finally {
-    await fixture.close();
-  }
-}, 60_000);
-
-test("re-enabling an account resumes the held item in the same run and session, without reading Linear", async () => {
-  const fixture = await delegate("unsigned");
+test("re-enabling an account resumes the held item in the same run and session", async () => {
+  const fixture = await holdFixture("unsigned");
   try {
     const { db, itemId } = fixture;
     const hold = (await getRunnerSetupHold(db, itemId))!;
@@ -645,7 +561,7 @@ test("re-enabling an account resumes the held item in the same run and session, 
     expect(await getRunnerSetupHold(db, itemId)).toBeNull();
     expect(await active()).toBe(true);
     expect(resumed.currentRunId).toBe(hold.runId);
-    expect(resumed.sessionKey).toBe("session-1");
+    expect(resumed.sessionId).toBe(item.sessionId);
     expect(
       await rows(db, sql`SELECT CAST(count(*) AS integer) AS n FROM run WHERE item_id=${itemId}`),
     ).toEqual([{ n: 1 }]);
@@ -653,18 +569,16 @@ test("re-enabling an account resumes the held item in the same run and session, 
       "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
       "Starting ENG-1 on member-vm.",
     ]);
-    expect((await fixture.thoughts()).filter((body) => body?.startsWith("Starting "))).toHaveLength(
+    expect((await fixture.thoughts()).filter((body) => body.startsWith("Starting "))).toHaveLength(
       1,
     );
-    expect(fixture.linearCalls.length).toBeGreaterThan(0);
-    expect(fixture.linearWhileHeld).toEqual([]);
   } finally {
     await fixture.close();
   }
 }, 60_000);
 
 test("an expired sign-in holds the item with one line until a new sign-in starts it", async () => {
-  const fixture = await delegate("expired");
+  const fixture = await holdFixture("expired");
   try {
     const { db, itemId } = fixture;
     const detail = JSON.stringify(await fixture.thoughts());
@@ -695,7 +609,7 @@ test("an expired sign-in holds the item with one line until a new sign-in starts
       what: "the resume line",
     });
     expect(
-      (await fixture.thoughts()).filter((body) => body?.startsWith("Your Claude sign-in")),
+      (await fixture.thoughts()).filter((body) => body.startsWith("Your Claude sign-in")),
     ).toHaveLength(1);
   } finally {
     await fixture.close();

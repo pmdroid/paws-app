@@ -42,7 +42,7 @@ test.each([
   90_000,
 );
 
-test("a full disk while a run starts retries, and Linear hears it once within the hour", async () => {
+test("a full disk while a run starts retries, and the session page says it once within the hour", async () => {
   const result = await runWithFault({
     error: () => new HostDiskFullError("/tmp", 0, "fatal: No space left on device"),
     times: 2,
@@ -59,14 +59,15 @@ test("a full disk while a run starts retries, and Linear hears it once within th
   ).toEqual([]);
 }, 90_000);
 
-test("a tracker 503 retries without applying run_failed", async () => {
+test("a tracker 503 while the project overview is read lets the task go on without it", async () => {
   const result = await runWithFault({
     error: () => new LinearHttpError(503, "", new Headers()),
     times: 1,
-    tracker: true,
+    overview: true,
   });
+  expect(result.faults, result.detail).toBe(1);
   expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.retries, result.detail).toEqual([1]);
+  expect(result.retries, result.detail).toEqual([]);
   expect(result.errors, result.detail).toEqual([]);
   expect(result.states, result.detail).not.toContain("failed");
 }, 90_000);
@@ -92,11 +93,11 @@ test("a mirror fetch that times out once during a run is retried and the run con
   expect(result.implementations, result.detail).toBe(1);
 }, 90_000);
 
-test("a Linear rate limit while a run starts is waited out without a retry", async () => {
+test("a tracker rate limit while a run starts is waited out without spending a retry", async () => {
   const result = await runWithFault({ error: rateLimit, times: 1 });
   expect(result.state, result.detail).toBe("merge_queue");
   expect(result.errors, result.detail).toEqual([]);
-  expect(result.retries, result.detail).toEqual([]);
+  expect(result.retries, result.detail).toEqual([0]);
 }, 90_000);
 
 test("an agent usage limit waits for its reset without spending retries or failing the task", async () => {

@@ -40,7 +40,7 @@ items:
         ]
       : [{ type: "run_check", id: "first" }, { type: "end" }],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the item merges",
       async () => (await proof.itemState()) === "merged",
@@ -48,8 +48,8 @@ items:
     );
     proof.expect(
       "omitted check does not require a question",
-      proof.linear.questions.length === 0,
-      proof.linear.questions,
+      (await proof.questions()).length === 0,
+      await proof.questions(),
     );
     proof.expect("the item merged", (await proof.itemState()) === "merged");
   },

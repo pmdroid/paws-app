@@ -11,12 +11,7 @@ import {
   openPawsStore,
   type Db,
 } from "../src/db";
-import {
-  changeDecision,
-  confirmDecisionSteps,
-  listDecisions,
-  suggestDecisionsSteps,
-} from "../src/decisions";
+import { changeDecision, listDecisions, suggestDecisionsSteps } from "../src/decisions";
 import { getQuestion } from "../src/questions";
 import { jsonValue, seed } from "./pglite-fixtures";
 import { answerQuestionPg, openQuestionPg } from "./questions";
@@ -101,16 +96,12 @@ export async function probeDecisionMemory(root: string) {
     await applyWorkItemEvent(f.db, "controlled", "blocking_question");
     const suggest = (questionId: string, body: string) =>
       f.db.run((q) => suggestDecisionsSteps(q, questionId, body));
-    const confirm = (questionId: string, value: string, userId: string) =>
-      f.db.transaction((q) => confirmDecisionSteps(q, questionId, value, userId, Date.now()));
     const options = await suggest(pending.id, pending.body);
     assert.equal(options.length, 1);
     assert.equal((await getQuestion(f.db, pending.id))?.status, "open");
     assert.equal((await getWorkItem(f.db, "controlled"))?.state, "awaiting_input");
     assert.equal(await resumeJobs(f.db), 0);
     observations.push("Search and persisted suggestions leave work awaiting human input");
-    await assert.rejects(confirm(pending.id, options[0]!.value, "inactive"));
-    await assert.rejects(confirm(pending.id, options[0]!.value, "outside"));
     await changeDecision(
       f.db,
       actor,
@@ -123,36 +114,11 @@ export async function probeDecisionMemory(root: string) {
       },
       Date.now(),
     );
-    await assert.rejects(confirm(pending.id, options[0]!.value, "member"));
-    await f.orchestrator.onLinearEvent({
-      deliveryId: "stale-decision-delivery",
-      source: "webhook",
-      activityId: "stale-decision-activity",
-      dedupeKey: "stale-decision",
-      action: "prompted",
-      sessionId: "session-controlled",
-      issueId: "controlled",
-      body: options[0]!.value,
-      signal: null,
-      actorId: "member",
-      activityCreatedAtMs: Date.now() + 500,
-      updatedAtMs: Date.now() + 500,
-      payload: JSON.stringify({ questionId: pending.id, answeredBy: "member" }),
-    });
-    assert.equal((await getWorkItem(f.db, "controlled"))?.state, "awaiting_input");
-    const rejected = await f.db.run((q) =>
-      q.one(
-        q.orm
-          .select({ payload: q.t.outbox.payload })
-          .from(q.t.outbox)
-          .where(eq(q.t.outbox.idempotencyKey, "decision-rejected:stale-decision")),
-      ),
-    );
-    assert.equal((rejected?.payload as { kind?: string } | undefined)?.kind, "error");
+    const corrected = await suggest(pending.id, pending.body);
+    assert.equal(corrected.length, 0);
     assert.equal((await getQuestion(f.db, pending.id))?.status, "open");
-    observations.push(
-      "Corrected decisions invalidate old choices without changing the waiting answer",
-    );
+    assert.equal((await getWorkItem(f.db, "controlled"))?.state, "awaiting_input");
+    observations.push("A corrected scope ends old suggestions without changing the waiting answer");
     await answerQuestionPg(f.db, pending.id, {
       answer: "Use cursor pagination.",
       answeredBy: "member",
@@ -179,40 +145,17 @@ export async function probeDecisionMemory(root: string) {
     await setPaths(f.db, ["src/dashboard/index.ts"]);
     assert.equal((await suggest(next.id, next.body)).length, 0);
     await setPaths(f.db, ["src/api/pagination.ts"]);
-    const suggestion = (await suggest(next.id, next.body))[0]!;
-    await assert.rejects(
-      f.db.transaction(function* (q) {
-        yield* confirmDecisionSteps(q, next.id, suggestion.value, "member", Date.now());
-        throw new Error("rollback");
-      }),
-    );
-    assert.equal((await listDecisions(f.db, actor))[0]?.accepted, 0);
+    assert.equal((await suggest(next.id, next.body))[0]?.statement, "Use cursor pagination.");
     const second = await openPawsStore({ url: f.url, pgliteDir: "" });
     assert.equal((await listDecisions(second.store, actor))[0]?.shown, 2);
     await second.close();
-    const event = {
-      deliveryId: "delivery",
-      source: "webhook" as const,
-      activityId: "decision-activity",
-      dedupeKey: "confirm-decision",
-      action: "prompted" as const,
-      sessionId: "session-controlled",
-      issueId: "controlled",
-      body: suggestion.value,
-      signal: null,
-      actorId: "member",
-      activityCreatedAtMs: Date.now() + 1000,
-      updatedAtMs: Date.now() + 1000,
-      payload: JSON.stringify({ questionId: next.id, answeredBy: "member" }),
-    };
-    await f.orchestrator.onLinearEvent(event);
-    await f.orchestrator.onLinearEvent(event);
-    assert.equal((await getQuestion(f.db, next.id))?.answer, "Use cursor pagination.");
-    assert.equal((await listDecisions(f.db, actor))[0]?.accepted, 1);
-    assert.equal(await resumeJobs(f.db), 1);
-    observations.push(
-      "Persisted choices survive reopening the database and one human confirmation schedules exactly one resume",
-    );
+    assert.equal((await getQuestion(f.db, next.id))?.status, "open");
+    assert.equal(await resumeJobs(f.db), 0);
+    observations.push("Suggestions survive reopening the database and schedule no resume");
+    await answerQuestionPg(f.db, next.id, {
+      answer: "Use cursor pagination.",
+      answeredBy: "member",
+    });
     await changeDecision(f.db, actor, { id, revision: 2, retire: true }, Date.now());
     const retired = await openQuestionPg(f.db, {
       itemId: "controlled",

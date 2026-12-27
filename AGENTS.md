@@ -56,7 +56,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/config`                     | Home paths, environment, saved settings, agent and merge settings     |
 | `src/core`                       | Domain types, states, pure transition() and execution policies        |
 | `src/costs`                      | Workspace cost totals and member visibility                           |
-| `src/credentials`                | Secret file access and credential refresh                             |
+| `src/credentials`                | Secret files and sealed secrets                                       |
 | `src/dashboard`                  | Dashboard client, server contract and build                           |
 | `src/dashboard-links`            | Canonical dashboard paths and links                                   |
 | `src/db`                         | Postgres schema, migrations, domain rows, jobs, outbox and writes     |
@@ -161,7 +161,7 @@ A plugin may import files in its own directory, the plugin API at `src/plugins/a
 
 GitHub lives only in `packages/plugin-github` and is bundled with Paws. `src/code-host/bundled.ts` is the one place that imports it; ask the active code host everywhere else. The package may import its own files, `src/plugins/api.ts` and `src/plugins/bundled-host.ts`, which holds what an in-process host shares with Paws, such as Git, the journal and metrics. `test/boundaries.test.ts` checks both directions.
 
-Linear's code lives in `packages/plugin-linear` under the same import rule. Only `src/linear` imports it. `src/linear` keeps the parts that use the Paws database and passes the rest on.
+Linear's code lives in `packages/plugin-linear` under the same import rule. Only `src/linear` imports it. `src/linear` keeps the parts that use the Paws database and passes the rest on. `test/linear-in-core.test.ts` counts the mentions of Linear in each file outside the package against `test/linear-in-core.json`; a new file or a new mention fails. Put Linear code in the package and name general code for issue sources. Lower a count when you remove mentions; never raise one.
 
 Run the exe.dev plugin adapter by itself with `bun test test/vm-provider-exe-dev.test.ts`. It builds the package and answers exe.dev's commands with `test/fake-exe-dev-api.ts`; no Paws server, database, enrolled runner, account credentials, or cloud VM is needed. Run `bun test test/issue-vm-dispatch.test.ts test/plugin-startup.test.ts` separately for host wiring and restart parity with a disposable database. Changes to the plugin switch take effect for VM routing at restart.
 

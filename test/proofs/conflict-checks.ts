@@ -73,7 +73,7 @@ export default {
     ];
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "Closeout accepts and the item waits in the merge queue on CI",
       async () =>

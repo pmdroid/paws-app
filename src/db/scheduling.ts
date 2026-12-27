@@ -40,8 +40,7 @@ export type SchedulerItem = {
   placed: number;
   placing: number;
   setupHeld: number;
-  workspaceId: string | null;
-  sessionId: string | null;
+  sessionId: string;
   priority: number | null;
   owner: string | null;
   repo: string | null;
@@ -135,7 +134,6 @@ export function* listSchedulerAdmissionsSteps(q: Q) {
         itemId: schedulerAdmission.itemId,
         jobId: schedulerAdmission.jobId,
         repositoryKey: schedulerAdmission.repositoryKey,
-        sessionId: schedulerAdmission.sessionId,
         queue: job.queue,
         status: job.status,
         lockedUntil: job.lockedUntil,
@@ -156,7 +154,6 @@ type SchedulerAdmission = {
   itemId: string;
   jobId: number;
   repositoryKey: string;
-  sessionId: string | null;
   now: number;
   runnerId?: string;
 };
@@ -171,7 +168,6 @@ export function* saveSchedulerAdmissionSteps(q: Q, row: SchedulerAdmission) {
         jobId: row.jobId,
         projectKey: "*",
         repositoryKey: row.repositoryKey,
-        sessionId: row.sessionId,
         paths: [],
         hot: 0,
         createdAt: row.now,
@@ -210,8 +206,6 @@ export function* schedulerItemsSteps(q: Q, now: number) {
   yield* clearAbandonedRunnerReservationsSteps(q, now);
   const i = alias(q.t.workItem, "i");
   const e = alias(q.t.mergeQueueEntry, "e");
-  const s = alias(q.t.linearSession, "s");
-  const w = alias(q.t.workspace, "w");
   const c = alias(q.t.workItemScheduling, "c");
   const r = alias(q.t.workItemRepository, "r");
   const heldItem = jsonItemId(sql.raw("held.payload"));
@@ -221,7 +215,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
       .select({
         id: i.id,
         delegationId: i.delegationId,
-        issueId: i.linearIssueId,
+        issueId: sql<string | null>`COALESCE(${i.issueExternalId},${i.linearIssueId})`,
         identifier: itemKeySql(i),
         position: i.position,
         absent: num(
@@ -248,8 +242,7 @@ export function* schedulerItemsSteps(q: Q, now: number) {
           AND start.queue IN (${sql.raw(`'${JOB_KIND.start}','${JOB_KIND.resume}','${JOB_KIND.reverify}'`)}))
           AND NOT EXISTS(SELECT 1 FROM runner_reservation v WHERE v.run_id=i.current_run_id AND v.expires_at>${now})`),
         setupHeld: num(sql`EXISTS(SELECT 1 FROM runner_setup_hold h WHERE h.item_id=i.id)`),
-        workspaceId: w.id,
-        sessionId: s.sessionId,
+        sessionId: i.sessionId,
         priority: c.priority,
         owner: r.owner,
         repo: r.repo,
@@ -269,8 +262,6 @@ export function* schedulerItemsSteps(q: Q, now: number) {
       .from(i)
       .leftJoin(q.t.itemPullRequest, eq(q.t.itemPullRequest.itemId, i.id))
       .leftJoin(e, and(eq(e.itemId, i.id), inArray(i.state, ["merge_queue", "verifying"])))
-      .leftJoin(s, eq(s.sessionId, i.sessionKey))
-      .leftJoin(w, eq(w.linearOrganizationId, s.organizationId))
       .leftJoin(c, eq(c.itemId, i.id))
       .leftJoin(r, eq(r.itemId, i.id))
       .where(

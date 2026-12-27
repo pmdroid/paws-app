@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import {
   bindWorkItemRepository,
   getWorkItemRepository,
-  getWorkItemRepositoryAnswer,
+  getWorkItemRepositoryAnswerSteps,
   getWorkItemRepositoryChoice,
   rememberWorkItemRepositoryChoiceSteps,
   saveWorkItemRepositoryQuestionSteps,
@@ -96,7 +96,7 @@ test("an interpreted offered repository survives restart without changing the an
     ({ db, close } = await openStore(pgliteDir));
     expect(await getWorkItemRepositoryChoice(db, item.id)).toEqual(repositories[1]!);
     expect(await getWorkItemRepository(db, item.id)).toBeNull();
-    expect((await getWorkItemRepositoryAnswer(db, item.id))?.answer).toBe(
+    expect((await db.run((q) => getWorkItemRepositoryAnswerSteps(q, item.id)))?.answer).toBe(
       "Use the second repository for this change.",
     );
     const replacement = await openQuestionPg(db, {

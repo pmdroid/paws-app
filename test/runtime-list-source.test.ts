@@ -15,7 +15,6 @@ import {
   saveTaskMode,
   type WorkItemRecord,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { parseRepositoryConfig } from "../src/repository-config";
 import type { RuntimeList } from "../src/runtimes";
@@ -74,7 +73,6 @@ async function runtimesFor(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: fixture.pawsRoot,
-    tracker: createFakeTracker(),
     repositories: [fixture.repository],
     readRepositoryConfig: async () => parseRepositoryConfig("version: 1"),
     ...(options.remote

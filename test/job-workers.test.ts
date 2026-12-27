@@ -2,7 +2,6 @@ import { workspaceDispatchPg } from "./fake-workspace";
 import { expect, test } from "bun:test";
 import { bindWorkItemRepository, insertQueuedItem, listJobs, startLoops } from "../src/db";
 import { JOB_KIND } from "../src/core";
-import { saveSchedulingContextSteps } from "../src/scheduler";
 import { tempStore } from "./pglite";
 
 const repository = { owner: "owner", repo: "repo", remoteUrl: "https://example.invalid/repo.git" };
@@ -13,9 +12,6 @@ test("Paws runs more task starts at once than the four workers it used to have",
   for (const [index, id] of ids.entries()) {
     await insertQueuedItem(db, { id, now: index });
     await bindWorkItemRepository(db, id, repository);
-    await db.run((q) =>
-      saveSchedulingContextSteps(q, { itemId: id, projectId: "project", paths: [`src/${id}.ts`] }),
-    );
   }
   expect(await workspaceDispatchPg(db, { now: Date.now() })).toEqual(ids);
   const controller = new AbortController();

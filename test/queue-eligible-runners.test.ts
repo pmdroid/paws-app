@@ -5,13 +5,10 @@ import { FakeClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  bindLinearSessionTask,
-  ensureLinearSession,
   getWorkItem,
   insertQueuedItem,
   listOutbox,
   putWorkspaceUser,
-  recordLinearInstallation,
   listJobs,
   syncWorkspaceMember,
   type Db,
@@ -20,7 +17,7 @@ import { Orchestrator } from "../src/loop";
 import { itemOwnerHasEligibleRunnerSteps } from "../src/runner-placement";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
-import { seed } from "./pglite-fixtures";
+import { insertWorkStartSteps, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -54,29 +51,17 @@ async function workspace(db: Db) {
   }
   await addRunner(db, "theirs", users.other!, START);
   await insertQueuedItem(db, { id: "busy", now: -1, sessionKey: "busy-session" });
-  const item = await insertQueuedItem(db, { id: "mine", now: START, sessionKey: "session" });
+  await insertQueuedItem(db, { id: "mine", now: START, sessionKey: "session" });
   await seed(db, (q) =>
     q.orm
       .update(q.t.workItem)
       .set({ linearIdentifier: "PAS-1", ownerUserId: users.me! })
       .where(eq(q.t.workItem.id, "mine")),
   );
-  await ensureLinearSession(db, {
-    sessionId: "session",
-    issueId: item.linearIssueId,
-    organizationId: "org",
-    creatorId: "linear-me",
-    now: START,
+  await db.run(function* (q) {
+    yield* insertWorkStartSteps(q, "busy", { workspaceId: "ws", userId: users.other! });
+    yield* insertWorkStartSteps(q, "mine", { workspaceId: "ws", userId: users.me! });
   });
-  await recordLinearInstallation(db, {
-    sessionId: "session",
-    organizationId: "org",
-    oauthClientId: "client",
-    appUserId: "app",
-    teamId: "team",
-    observedAtMs: 0,
-  });
-  await bindLinearSessionTask(db, "session", item.delegationId);
   return users;
 }
 

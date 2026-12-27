@@ -42,7 +42,11 @@ import {
   type WorkspaceClient,
 } from "../workspace";
 import { linearSetupPage, handleStatusRequest } from "../dashboard";
-import { createLinearReconnect, type LinearReconnectSnapshot } from "./reconnect";
+import {
+  connectLinearInstallSteps,
+  createLinearReconnect,
+  type LinearReconnectSnapshot,
+} from "./reconnect";
 import { forgetSetupToken, setupNeededPage } from "./setup-token";
 import { dashboardPath, isDashboardPage } from "../dashboard-links";
 
@@ -375,10 +379,14 @@ export function createBrowserOnboarding(options: {
             return false;
           const found = yield* issueSourceInstallSteps(q, target, "linear");
           const installId =
-            found?.state === "connected"
-              ? found.id
-              : yield* copyLinearStateToPluginSteps(q, target, timestamp);
+            found?.id ?? (yield* copyLinearStateToPluginSteps(q, target, timestamp));
           if (installId === null) return false;
+          if (found && found.state !== "connected")
+            yield* connectLinearInstallSteps(q, installId, {
+              account: { id: organization.id, name: organization.name },
+              userId,
+              now: timestamp,
+            });
           yield* saveLinearSignInSteps(q, {
             installId,
             token,

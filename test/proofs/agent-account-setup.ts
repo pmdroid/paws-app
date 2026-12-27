@@ -1,4 +1,5 @@
 import { ownAgents } from "../plugin-sources";
+import { eq } from "drizzle-orm";
 import { join } from "node:path";
 import { createAccountManagement } from "../../src/account-management";
 import * as data from "../../src/db";
@@ -13,14 +14,13 @@ export default {
   covers: [
     "src/{db/agent-accounts.ts,runner-placement/eligible.ts,loop/orchestrator.ts,scheduler/scheduler.ts,account-management/**}",
   ],
-  summary: "A Codex delegation starts after its owner saves a credential.",
+  summary: "Work for Codex starts after its owner saves a credential.",
   env: {
     PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
     PAWS_DEFAULT_REVIEWER_AGENT: "codex",
     PAWS_DEFAULT_REVIEWER_MODEL: "gpt-5.4",
   },
   publicUrl: origin,
-  delegatePayload: { organizationId: "org", agentSession: { creatorId: "owner" } },
   agent: widgetAgent,
   ownerHasRunner: (q, itemId, agent, now) =>
     placement.itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
@@ -49,12 +49,12 @@ export default {
       label: "Codex",
       now: principal.authenticatedAt,
     });
-    await proof.delegate();
+    await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });
     const [item] = await data.listWorkItems(db);
-    if (!item) throw new Error("The delegation did not create an item");
+    if (!item) throw new Error("The start did not create an item");
     const hold = () => data.getRunnerSetupHold(db, item.id);
     await proof.waitFor("the Codex setup hold", async () => (await hold()) !== null, 2_000);
-    await proof.flushLinear();
+    await proof.flushPosts();
     const stored = await hold();
     proof.expect(
       "the item is held before its implementer starts",
@@ -63,13 +63,20 @@ export default {
         proof.launches.length === 0,
       stored,
     );
-    const thoughts = () => proof.linear.progress.filter(({ body }) => body === line);
+    const thoughts = async () => (await proof.posts()).filter(({ body }) => body === line);
     const key = `runner-setup:${item.id}:no-agent-account:codex:${stored?.since}`;
-    const notified = (await data.listOutbox(db)).filter((row) => row.idempotencyKey === key);
+    const notified = await db.run((q) =>
+      q.all(
+        q.orm
+          .select()
+          .from(q.t.sessionActivity)
+          .where(eq(q.t.sessionActivity.sourceKey, `outbox:${key}`)),
+      ),
+    );
     proof.expect(
-      "Linear receives one Codex sign-in thought with the dashboard link",
-      thoughts().length === 1 && notified.length === 1,
-      { thoughts: thoughts(), notified: notified.length },
+      "The session gets one Codex sign-in thought with the dashboard link",
+      (await thoughts()).length === 1 && notified.length === 1,
+      { thoughts: await thoughts(), notified: notified.length },
     );
     if (!stored) return;
     const pendingCheck = async () =>
@@ -95,10 +102,10 @@ export default {
         ({ purpose, profile }) => purpose === "implement" && profile?.agent === "codex",
       );
     const started = await proof.waitFor("the Codex implementer to start", codexStarted, 15_000);
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
       "the hold ends and Codex starts without repeating the thought",
-      started && (await hold()) === null && thoughts().length === 1,
+      started && (await hold()) === null && (await thoughts()).length === 1,
       await hold(),
     );
   },

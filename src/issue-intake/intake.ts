@@ -111,7 +111,6 @@ export type IssueIntakeHandlers = {
     outcome: IssueClosedOutcome;
     closedAtMs: number;
   }): Promise<void>;
-  connectionChanged(input: { source: string; change: IssueConnectionChange }): Promise<void>;
 };
 
 export type IssueActorAuthorizer = (
@@ -227,7 +226,6 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       }
       if (change.change === "revoked")
         await hooks.get(entry.instance)?.revoked?.(change.occurredAtMs);
-      await options.handlers.connectionChanged({ source: entry.definition.name, change });
       if (change.change === "notification" && change.externalId)
         reload.push({
           instance: entry.instance,

@@ -18,8 +18,6 @@ import { ROUTE_ESCALATION_REASON, answerRouteEscalationSteps } from "./route-esc
 import { answerSplitSteps } from "./issue-split";
 import {
   agentTurnStageSteps,
-  announceLinearTurnSteps,
-  applyLinearTurnsSteps,
   applyWorkItemEventSteps,
   completePlanTaskSteps,
   enqueueJobOnceSteps,
@@ -52,7 +50,6 @@ import {
   findOpenQuestionSteps,
   getVisualReviewSteps,
   handoffNote,
-  pawsOnlySession,
   type AnswerEffects,
   type StoredQuestion,
 } from "../questions";
@@ -102,17 +99,11 @@ import {
   keepsPull,
 } from "./nothing-to-publish";
 
-function* consumeTurnSteps(q: Q, question: StoredQuestion): Steps<void> {
-  if (question.answerEventKey === null) return;
-  const item = yield* getWorkItemSteps(q, question.itemId);
-  if (item?.sessionId === question.sessionId && !pawsOnlySession(item))
-    yield* applyLinearTurnsSteps(q, question.sessionId, [question.answerEventKey], question.itemId);
-}
+function* noEffect(): Steps<void> {}
 
 type VerifyInput = { now: number; key?: string };
 
 export function* verifyAgainSteps(q: Q, question: StoredQuestion, input: VerifyInput) {
-  yield* consumeTurnSteps(q, question);
   if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
   const item = yield* getWorkItemSteps(q, question.itemId);
   if (item?.state !== "awaiting_input") return;
@@ -149,7 +140,6 @@ export function questionEffects(
     marks?: readonly VisualReviewMark[];
   },
 ): AnswerEffects {
-  const consumeTurn = (q: Q, question: StoredQuestion) => consumeTurnSteps(q, question);
   function* restartWithAnswers(
     q: Q,
     question: StoredQuestion,
@@ -216,9 +206,6 @@ export function questionEffects(
     freshRun = false,
     recoveryAgent?: string,
   ) {
-    if (input.redirect && question.answerEventKey !== null)
-      yield* announceLinearTurnSteps(q, question.sessionId, question.answerEventKey, input.now);
-    else yield* consumeTurn(q, question);
     if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
     yield* restartWithAnswers(
       q,
@@ -258,7 +245,6 @@ export function questionEffects(
     const canStop =
       reviewerFault || (question.reason === "blocked_check" && question.options.includes("Stop"));
     if (canStop && question.answer?.trim().toLowerCase() === "stop") {
-      yield* consumeTurn(q, question);
       const item = yield* getWorkItemSteps(q, question.itemId);
       if (item?.state === "awaiting_input")
         yield* failWorkItemSteps(
@@ -279,7 +265,6 @@ export function questionEffects(
     const item = restartFrom ? yield* getWorkItemSteps(q, question.itemId) : null;
     if (restartFrom && item)
       yield* saveCheckpointSteps(q, item.id, { phase: "running", ...item.checkpoint, restartFrom });
-    yield* consumeTurn(q, question);
     if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
     const freshRun =
       question.reason === ROUTE_ESCALATION_REASON &&
@@ -298,7 +283,6 @@ export function questionEffects(
       (reply) => reply.restartKey === `ci-help:${question.id}`,
     );
     if (question.reason === "budget_spent" && /^\s*stop\b/i.test(question.answer ?? "")) {
-      yield* consumeTurn(q, question);
       yield* recordReviewRepliesSteps(q, {
         itemId: question.itemId,
         restartKey: `ci-help:${question.id}`,
@@ -320,7 +304,6 @@ export function questionEffects(
     const foreign = question.reason === FOREIGN_COMMITS_REASON;
     const answer = (question.answer ?? "").trim().toLowerCase();
     if (foreign && answer === RESET_FOREIGN_COMMITS.toLowerCase()) {
-      yield* consumeTurn(q, question);
       const item = yield* getWorkItemSteps(q, question.itemId);
       if (item?.state !== "awaiting_input") return;
       const head = yield* getPublishedHeadSteps(q, item.id);
@@ -339,7 +322,6 @@ export function questionEffects(
       return;
     }
     if (question.reason === NOTHING_TO_PUBLISH_REASON && completesWithoutPull(question)) {
-      yield* consumeTurn(q, question);
       yield* completeWithoutPullSteps(q, question.itemId, input.now);
       return;
     }
@@ -351,13 +333,11 @@ export function questionEffects(
       yield* resume(q, question, [], replyListSection(replies));
       return;
     }
-    yield* consumeTurn(q, question);
     if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
     yield* mergeAcceptedWorkSteps(q, question.itemId, { now: input.now });
   }
   function* timeLimit(q: Q, question: StoredQuestion): Steps<void> {
     if ((question.answer ?? "").trim().toLowerCase() === TIME_LIMIT_MERGE.toLowerCase()) {
-      yield* consumeTurn(q, question);
       yield* mergeAcceptedWorkSteps(q, question.itemId, { now: input.now });
       return;
     }
@@ -386,7 +366,6 @@ export function questionEffects(
       else yield* resume(q, question, held, "", true);
       return;
     }
-    yield* consumeTurn(q, question);
     const item = yield* getWorkItemSteps(q, question.itemId);
     if (item?.state !== "awaiting_input") return;
     yield* failWorkItemSteps(
@@ -403,7 +382,6 @@ export function questionEffects(
     if (review === null) return;
     if (input.marks) yield* saveVisualReviewMarksSteps(q, input.marks);
     const outcome = yield* recordVisualReviewOutcomeSteps(q, question, review, input.now);
-    if (!input.marks) yield* consumeTurn(q, question);
     const item = yield* getWorkItemSteps(q, question.itemId);
     if (outcome === "asked" || !item) return;
     yield* restartSteps(q, item, {
@@ -417,7 +395,6 @@ export function questionEffects(
     const proposal = yield* getPlanProposalSteps(q, question.id);
     const item = yield* getWorkItemSteps(q, question.itemId);
     if (proposal === null || item === null) return;
-    yield* consumeTurn(q, question);
     if (item.state !== "awaiting_input" || item.cancelRequested) return;
     if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
     const answer = question.answer ?? "";
@@ -470,7 +447,6 @@ export function questionEffects(
       yield* resume(q, question);
       return;
     }
-    yield* consumeTurn(q, question);
     const item = yield* getWorkItemSteps(q, question.itemId);
     if (item?.state === "awaiting_input")
       yield* applyWorkItemEventSteps(q, item.id, "pause", { now: input.now });
@@ -484,7 +460,6 @@ export function questionEffects(
       yield* resume(q, question, [], "", question.reason === RECOVERY_BUDGET_REASON);
       return;
     }
-    yield* consumeTurn(q, question);
     const item = yield* getWorkItemSteps(q, question.itemId);
     if (
       (question.reason === UNCHANGING_ERROR_REASON ||
@@ -509,7 +484,6 @@ export function questionEffects(
   return {
     "plan-approval": planApproval,
     split: function* (q, question) {
-      yield* consumeTurn(q, question);
       yield* answerSplitSteps(q, question, input.now);
     },
     "visual-review": visualReview,
@@ -579,7 +553,6 @@ export function questionEffects(
         const chosen = offered.find((option) => option.toLowerCase() === answer);
         if (chosen && chosen !== "Stop")
           return yield* verifyAgainSteps(q, question, { now: input.now, key: "reviewer-model" });
-        yield* consumeTurn(q, question);
         const item = yield* getWorkItemSteps(q, question.itemId);
         if (item?.state !== "awaiting_input") return;
         if (!chosen)
@@ -601,7 +574,6 @@ export function questionEffects(
           );
         return;
       }
-      yield* consumeTurn(q, question);
       if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
       const item = yield* getWorkItemSteps(q, question.itemId);
       if (item?.state !== "awaiting_input") return;
@@ -616,7 +588,6 @@ export function questionEffects(
     },
     "time-limit": timeLimit,
     "runner-repository": function* (q, question) {
-      yield* consumeTurn(q, question);
       yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
         ready: false,
       });
@@ -626,7 +597,7 @@ export function questionEffects(
     repository: resume,
     "ci-help": mergeHelp,
     "closeout-help": closeoutHelp,
-    "push-outage": consumeTurn,
-    "policy-outage": consumeTurn,
+    "push-outage": noEffect,
+    "policy-outage": noEffect,
   };
 }

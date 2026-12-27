@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
+import type { TaskMode } from "../src/core";
 import {
   bindAgentAccount,
   createAgentAccount,
@@ -58,6 +59,26 @@ export function* insertWorkItemSteps(q: Q, id: string, now = 0) {
       branchName: `paws/${id}`,
       position: 0,
       createdAt: now,
+    }),
+  );
+}
+
+/* Why: Says who started the item, the way the New work form does. */
+export function* insertWorkStartSteps(
+  q: Q,
+  itemId: string,
+  input: { workspaceId: string; userId: string; mode?: TaskMode },
+) {
+  yield* q.exec(
+    q.orm.insert(q.t.workStart).values({
+      itemId,
+      workspaceId: input.workspaceId,
+      idempotencyKey: `start:${itemId}`,
+      mode: input.mode ?? "code",
+      proposedBy: input.userId,
+      proposedAt: 0,
+      startedBy: input.userId,
+      startedAt: 0,
     }),
   );
 }
@@ -308,4 +329,18 @@ export async function offerFixtureModels(
     }),
     updatedAt,
   });
+}
+
+/* Why: Stores that the first tracker issue blocks the second. */
+export function blockIssues(db: Db, ...edges: (readonly [blocker: string, blocked: string])[]) {
+  return seed(db, (q) =>
+    q.orm.insert(q.t.workDependency).values(
+      edges.map(([blockerRef, blockedRef]) => ({
+        blockerKind: "linear",
+        blockerRef,
+        blockedKind: "linear",
+        blockedRef,
+      })),
+    ),
+  );
 }

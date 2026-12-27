@@ -1,4 +1,3 @@
-import { linearBudgetIsLow } from "./core";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -50,15 +49,12 @@ import {
 import { tailscaleAuthKeyReader, latestRunnerRelease } from "./provisioning";
 import {
   envelopeSubkey,
-  moveCredentialGrants,
   loadSecretKey,
   storeSecretKeys,
   useDatabaseSecrets,
   completeSecretStart,
   migrateAgentCredentials,
   readAgentCredentialSteps,
-  openSecret,
-  sealSecret,
 } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
@@ -99,8 +95,6 @@ import {
   resolveAgentProfiles,
   loadEnv,
   loadSettings,
-  linearSessionDetail,
-  readSettingSections,
   ignoredAgentDefaults,
   savedVmProviderKeys,
   readVmProviderToken,
@@ -123,11 +117,8 @@ import {
   type RuntimeConfig,
 } from "./config";
 import {
-  type LinearCommand,
   type GitCommitPolicy,
   type Clock,
-  connectionChangeResetsAccess,
-  type ConnectionChangedEvent,
   isTransient,
   JOB_KIND,
   type IssueClosedEvent,
@@ -140,16 +131,7 @@ import {
 } from "./core";
 import {
   workspaceMemberUsable,
-  enqueueCommandSteps,
-  getWorkItemSteps,
-  listRepositoryCandidatesSteps,
-  localRepositoryNamesSteps,
   journal,
-  getWorkItemRepositoryChoiceSteps,
-  getWorkItemRepositoryAnswerSteps,
-  getTaskModeSteps,
-  taskRequiresRepositorySteps,
-  listWorkItemsSteps,
   countLinearRequest,
   linearBudgetStore,
   UnknownDatabaseError,
@@ -180,10 +162,7 @@ import {
   workspaceMemberSteps,
   enabledRunnerIdsSteps,
   listWorkspaceIds,
-  missingSnapshotTargetsSteps,
   applyLinearUserChangeSteps,
-  commandInstance,
-  delegatedLinearUserIdSteps,
   CLOSEOUT_POLICY_REFRESH,
   enqueueCloseoutPolicyRefresh,
   githubConnectionSteps,
@@ -192,23 +171,13 @@ import {
   shortenRecurringJob,
   maintainPglite,
   jobRunAtByKeySteps,
-  getLinearSessionInstallationSteps,
-  getLinearSessionSteps,
   getPullRequestDraftSteps,
   getWorkItemRepositorySteps,
   getWorkspaceSteps,
   listSkillsSteps,
-  submitCommandSteps,
-  workspaceForOrganizationSteps,
   openOldPathLinearItemsSteps,
-  workspaceLinearMemberSteps,
-  latestCloseoutProgressMarkerSteps,
-  listWorkspaceMembersSteps,
-  syncSteps,
-  workspaceUserLinearIdSteps,
   type Db,
   clearUsagePausesSteps,
-  emitJobReady,
   heartbeatInstanceSteps,
   isLinearAppRevokedSteps,
   jobInstanceElsewhereSteps,
@@ -220,7 +189,6 @@ import {
   takeOverGoneRuns,
   enqueueRunnerSetupChecks,
   failedWorkspaceKeysSteps,
-  type Steps,
   githubBlobCache,
   leftoverMachinesSteps,
   postgresDb,
@@ -271,12 +239,11 @@ import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
   createSourceWiring,
-  linearAdoptionChecks,
   linearMissingAlert,
   linearOffMembers,
   linearOutageAlert,
   opensWithoutLinear,
-  linearCredentialAuth,
+  createLinearSignInAuth,
 } from "./source-wiring";
 import {
   ALERTS_EXPORT_EVERY_MS,
@@ -320,21 +287,15 @@ import {
   recoverRunnerWorkStall,
 } from "./runner-work";
 import {
-  linearCaller,
-  linearCallerFor,
-  linearItem,
-  openLinear,
   openLinearConnection,
   hasLinearEngine,
   linearEngineOf,
   useLinearEngine,
   createLinearLedger,
-  importLinearTokenFile,
-  createLinearAuth,
   createLinearBrowserSignIn,
-  type LinearAuth,
   linearNeedsReconnect,
   linearSignInSaved,
+  linearSignInSecrets,
   linearSignInSavedAtSteps,
   linearSignInRemovedSteps,
   parseLinearUserChange,
@@ -355,20 +316,10 @@ import {
   reportIssueVmPhaseSteps,
   createLinearArtifactReader,
   repositoryAtPath,
-  repositoryAnswer,
-  LinearTaskAccess,
-  authorizeLinearTask,
   closeClosedIssueTasks,
-  FAILED_ISSUE_SWEEP_JOB,
-  FAILED_ISSUE_SWEEP_MS,
-  sweepFailedIssues,
   type Orchestrator,
   type OrchestratorOptions,
   type RepositoryBinding,
-  type GitHubDenial,
-  type GitHubIntegration,
-  teamMemberDenialSteps,
-  teamRepositoryDenial,
   riskGateOn,
   RISK_GATE_NEEDS_PUBLIC_URL,
   POLICY_BLOCK_CHECK_JOB,
@@ -377,7 +328,6 @@ import {
   HAND_MERGE_SWEEP_MS,
   listedRepository,
   repositoryGrant,
-  recordMissingProjectTeams,
   createRepositoryGit,
   importLinearUploadManifests,
   backfillRunProfiles,
@@ -405,18 +355,7 @@ import {
 } from "./session-controls";
 import { createFindingIssueRoute } from "./finding-issues";
 import { dashboardUrl } from "./dashboard-links";
-import {
-  BLOCKED_RELATIONS_POLL_MS,
-  createBlockerCheckRoute,
-  createItemReconciler,
-  createRelationsPolls,
-  createPublicationGate,
-  createPublicationReadiness,
-  RELATIONS_POLL_MS,
-  liftCheckHoldsSteps,
-  liftStartupPausesSteps,
-  mainCommitRepository,
-} from "./intake";
+import { liftCheckHoldsSteps, liftStartupPausesSteps, mainCommitRepository } from "./intake";
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
 import { sessionPageActs } from "./session-mirror";
 import {
@@ -437,12 +376,7 @@ import {
   issueVmDriverProblem,
   type IssueVmDrivers,
 } from "./issue-vm";
-import {
-  createAdmission,
-  registerScheduler,
-  workspaceAdmitsStarts,
-  saveSchedulingContextSteps,
-} from "./scheduler";
+import { createAdmission, registerScheduler } from "./scheduler";
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
@@ -515,7 +449,6 @@ import {
   ADMIN_LINK_MINUTES,
   canAct,
   createAdminLink,
-  isWorkspaceAdmin,
   startWorkspaceAccess,
   startLocalWorkspaceAccess,
   decideWorkspaceMode,
@@ -599,7 +532,6 @@ import {
 } from "./storage-backfill";
 import {
   createRemoteAgentRunner,
-  createConversationTurns,
   fetchRunnerCandidate,
   publishBundleHandler,
   type PublishReceipt,
@@ -987,7 +919,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const transcriptObjects = transcriptStorage?.objects;
   await importLinearUploadManifests(store, paths.secretsDir);
   const linearArtifactObjects = () => sharedObjects;
-  await importLinearTokenFile(store, paths.secretsDir, runtime.linearTokenFile);
   await store.run(clearUsagePausesSteps);
   for (const duplicate of await store.run(duplicateAgentAccountsSteps))
     journal(
@@ -1014,23 +945,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
     return linearRefused !== null;
   };
-  const linearInstallAuth = (auth: LinearAuth) =>
-    linearCredentialAuth(
-      {
-        db: store,
-        secretsDir: paths.secretsDir,
-        secrets: {
-          seal: (name, value) => sealSecret(paths.secretsDir, name, value),
-          open: (name, text) => openSecret(paths.secretsDir, name, text),
-        },
-        env: envSource,
-        client: linearClient,
-        now: Date.now,
-        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
-        onReconnect: needsReconnect,
-      },
-      auth,
-    );
+  const linearAuth = createLinearSignInAuth({
+    db: store,
+    secrets: linearSignInSecrets(paths.secretsDir),
+    env: envSource,
+    client: linearClient,
+    now: Date.now,
+    isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
+    onReconnect: needsReconnect,
+  });
   const linearClientId = async () => (await linearClient()).clientId ?? "";
   const linearRevoked = async () => {
     const { clientId, reconnect } = await linearClient();
@@ -1049,7 +972,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       // Why: With a stored workspace, Paws opens without Linear, so its admins get in and reconnect it from there.
       ((await linearRevoked()) &&
         (await storedLinearWorkspace(store, runtime.linearOrganizationId)) === null) ||
-      (runtime.linearAccessToken === null && !(await linearSignInSaved(store, paths.secretsDir))))
+      !(await linearSignInSaved(store, paths.secretsDir)))
   ) {
     const reconnect = await linearRevoked();
     if (!components.web) {
@@ -1291,21 +1214,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }
   const abort = new AbortController();
   let orchestrator: Orchestrator | null = null;
-  let reconciler: ReturnType<typeof createItemReconciler> | null = null;
   const closeIssue = async (closed: IssueClosedEvent) => {
     await closeClosedIssueTasks(store, closed, {
       notify: (command) => {
         if (orchestrator === null) throw new Error("The loop is not attached.");
         orchestrator.bus.emit(command);
       },
-      interrupt: async (sessionId) => {
-        if (orchestrator === null) throw new Error("The loop is not attached.");
-        await orchestrator.interruptLinearSession(sessionId);
-      },
     });
   };
-  let blockerChecks: ReturnType<typeof createBlockerCheckRoute> | null = null;
-  let publication: ReturnType<typeof createPublicationReadiness> | null = null;
   let executionControls: ReturnType<typeof createExecutionControls> | null = null;
   const repositories = runtime.repos
     .map(repositoryBinding)
@@ -1446,32 +1362,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
   });
   const webhooks = runtime.webhooks;
-
-  function* submitSteps(q: Q, command: LinearCommand): Steps<void> {
-    if (orchestrator === null) {
-      const { inserted } = yield* enqueueCommandSteps(q, command);
-      if (inserted) emitJobReady(store);
-      return;
-    }
-    const bus = orchestrator.bus;
-    yield* submitCommandSteps(
-      q,
-      command,
-      (c) => bus.emit(c),
-      () => emitJobReady(store),
-      commandInstance(store),
-    );
-  }
-  let linearTaskAccess: LinearTaskAccess | null = null;
-  const invalidateAuthorization = async (
-    scope: { sessionId?: string; issueId?: string } = {},
-  ): Promise<void> => {
-    linearTaskAccess?.invalidate(scope);
-    await orchestrator?.invalidateGitHubAuthorization(scope);
-  };
-  const connectionChanged = async (changed: ConnectionChangedEvent): Promise<void> => {
-    if (connectionChangeResetsAccess(changed)) await invalidateAuthorization();
-  };
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
   let linearSourcePlugin: LinearSource | null = null;
   let members: ReturnType<typeof cacheLinearMemberships> | null = null;
@@ -1481,24 +1371,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (membershipChange) await memberSync?.enqueue(membershipChange);
     const userChange = parseLinearUserChange(event);
     if (!userChange) return false;
-    const changed = await store.transaction((q) =>
+    await store.transaction((q) =>
       applyLinearUserChangeSteps(q, { ...userChange, now: Date.now() }),
     );
-    if (changed) await invalidateAuthorization();
     return true;
   };
-  function* stopLinearSessionSteps(q: Q, sessionId: string): Steps<void> {
-    for (const item of yield* listWorkItemsSteps(q)) {
-      if (item.sessionKey !== sessionId) continue;
-      if (["cancelled", "completed", "merged"].includes(item.state)) continue;
-      yield* submitSteps(q, {
-        type: "cancel",
-        source: "linear",
-        itemId: item.id,
-        requestedAt: Date.now(),
-      });
-    }
-  }
 
   let linearOutSince: number | null = null;
   const linearAlerts = async () => {
@@ -1512,61 +1389,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         : linearMissingAlert(linearOutSince),
     ];
   };
-  const linear = !hasLinear
-    ? null
-    : await openLinear({
-        db: store,
-        countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
-        budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
-        secretsDir: paths.secretsDir,
-        client: linearClient,
-        wrapAuth: linearInstallAuth,
-        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
-        onReconnect: needsReconnect,
-        env: linearEnv(runtime, envSource),
-      });
-  const linearConnection = !hasLinear
-    ? null
-    : await openLinearConnection({
-        db: store,
-        secretsDir: paths.secretsDir,
-        env: linearEnv(runtime, envSource),
-        client: linearClient,
-        wrapAuth: linearInstallAuth,
-        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
-        onReconnect: needsReconnect,
-        ledger: createLinearLedger({
-          countItem: async (itemId) => await countLinearRequest(store, itemId),
-          shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
-        }),
-      });
+  const linearLedger = hasLinear
+    ? createLinearLedger({
+        countItem: async (itemId) => await countLinearRequest(store, itemId),
+        shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
+      })
+    : null;
+  const linearConnection =
+    linearLedger &&
+    (await openLinearConnection({ auth: linearAuth, client: linearClient, ledger: linearLedger }));
 
   if (hasLinear && publicDashboard && (await linearSignInSaved(store, paths.secretsDir)))
-    await linearInstallAuth(
-      await createLinearAuth({
-        db: store,
-        secretsDir: paths.secretsDir,
-        clientId: null,
-        clientSecret: null,
-        client: linearClient,
-      }),
-    )
-      .ensureFresh()
-      .catch(needsReconnect);
-  if (linear !== null)
-    linearTaskAccess = new LinearTaskAccess(store, {
-      access: linearConnection && linearCallerFor(linearConnection.access, "task-access"),
-      lifecycle: linear.issueLifecycle && linearCallerFor(linear.issueLifecycle, "task-access"),
-      oauthClientId: async () => (await linearClient()).clientId,
-      appUserId: runtime.linearViewerId,
-      organizationId: runtime.linearOrganizationId,
-      stopSession: stopLinearSessionSteps,
-      interruptSession: async (sessionId) => {
-        if (orchestrator === null) throw new Error("The loop is not attached.");
-        await orchestrator.interruptLinearSession(sessionId);
-      },
-    });
-
+    await linearAuth.ensureFresh().catch(needsReconnect);
   const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
   const linearSignIn = linearConnection && {
     ...linearConnection.memberships,
@@ -1627,10 +1461,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   } else if (publicDashboard) {
-    const signsIn =
-      linear?.issueLifecycle && linear.tracker && linearTaskAccess ? linearConnection : null;
     if (
-      signsIn === null &&
+      linearConnection === null &&
       (await storedLinearWorkspace(store, runtime.linearOrganizationId)) === null
     ) {
       releaseSettings();
@@ -1660,13 +1492,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         publicUrl: runtime.publicUrl!,
         clientId: linearClientId,
         organizationId: runtime.linearOrganizationId,
-        ...(signsIn === null
+        ...(linearConnection === null
           ? { memberships: linearOffMembers }
           : {
-              memberships: signsIn.memberships,
+              memberships: linearConnection.memberships,
               signIn: linearSignIn!,
-              verifyTeam: (id, signal) => signsIn.access.team(id, { signal }),
-              readTeams: (signal) => signsIn.access.teams!({ signal }),
+              verifyTeam: (id, signal) => linearConnection.access.team(id, { signal }),
+              readTeams: (signal) => linearConnection.access.teams!({ signal }),
             }),
         onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
         retryable: (error) => needsReconnect(error) || linearRefused !== null || isTransient(error),
@@ -2256,7 +2088,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearSessionStarterFor,
     sourceRepositorySuggestions,
     linearSource,
-    linearAdoption,
   } = await createSourceWiring({
     store,
     paths,
@@ -2271,7 +2102,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       stop: () => executionControls?.stopAs ?? null,
     }),
     closeIssue,
-    connectionChanged,
     linearMembersChanged,
     releases,
     deployed,
@@ -2408,7 +2238,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ok: false,
             detail,
           })),
-          ...linearAdoptionChecks(linearAdoption),
           ...(await linearAlerts()).map(({ title, detail }) => ({
             name: title,
             ok: false,
@@ -2511,7 +2340,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
-      linearUsage: linear === null ? undefined : () => linear.usage(),
+      ...(linearLedger ? { linearUsage: async () => linearLedger.usage() } : {}),
       linearMissing: !hasLinear,
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
@@ -2535,9 +2364,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }
       },
       hostname: env.host,
-      blockerChecks: async (request, _principal, sessionIds) =>
-        blockerChecks?.(request, sessionIds) ??
-        Response.json({ error: "Blocker checks are starting." }, { status: 503 }),
       executionControls: async (...args) =>
         executionControls?.handle(...args) ??
         Response.json({ error: "Execution controls are starting." }, { status: 503 }),
@@ -2592,10 +2418,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 },
                 accept: async (raw) => {
                   const delivery = bundled.delivery(raw);
-                  if (delivery.event === "release")
-                    void reconciler
-                      ?.recheckBlocked(abort.signal)
-                      .catch((error) => journalCaught(error, "index.githubWebhook.release", null));
                   const moved = mainCommitRepository(delivery.event, delivery.body);
                   if (moved)
                     await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
@@ -2638,7 +2460,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       visualReviewChanges: async (input) => {
         if (!orchestrator) return "rejected";
         const question = await store.run((q) => getQuestionSteps(q, input.questionId));
-        if (question?.kind !== "link") return orchestrator.requestVisualReviewChanges(input);
+        if (question?.kind !== "link") return "rejected";
         return orchestrator.decideLinkAsk({
           questionId: input.questionId,
           decision: "changes",
@@ -2646,6 +2468,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           answeredBy: input.answeredBy,
           actor: input.actor,
           marks: input.marks,
+          ...(input.workspaceAdmin ? { workspaceAdmin: true } : {}),
           ...(input.binding ? { binding: input.binding } : {}),
         });
       },
@@ -2713,12 +2536,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,
         runnerReadiness: (agent) => activeRunnerReadiness(store, agent),
         fleet: () => activeAgentFleet(store),
-        ...(linear?.tracker?.readBriefIssue
-          ? {
-              readIssue: (identifier: string, signal: AbortSignal) =>
-                linear.tracker!.readBriefIssue!(identifier, { signal }),
-            }
-          : {}),
         home: paths.home,
         repos: repositories.map((value) => repositoryIdOf(value)),
         readRepositoryConfig,
@@ -2754,65 +2571,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     journalCaught(error, "storage-cleanup.sweep", null),
   );
 
-  const tracker = linear?.tracker ?? null;
-  const managed = workspaceAdmitsStarts({
-    workspace: workspace !== undefined,
-    githubSignIn: withoutLinear,
-    linear: linear?.tracker ? { issueLifecycle: linear.issueLifecycle !== null } : null,
-  });
+  const managed = workspace !== undefined && (withoutLinear || linearConnection !== null);
   if (!managed && !withoutLinear) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });
-  const publicationGate = createPublicationGate({
-    store,
-    linear: () => publication,
-    canMerge: async (itemId) => (await admission.canMerge(itemId)).ok,
-  });
   if (components.worker) {
     await store.transaction((q) => liftStartupPausesSteps(q, null, "Paws started"));
     await store.transaction((q) => liftCheckHoldsSteps(q, null, "Paws started", Date.now()));
   }
-  const enqueueMissingSnapshots = async () => {
-    const targets = await store.run(missingSnapshotTargetsSteps);
-    for (const target of targets)
-      await enqueueJobOnce(store, {
-        queue: "linear.item.reconcile",
-        jobKey: `linear.item.reconcile:${target.itemId}`,
-        payload: target,
-        now: Date.now(),
-      });
-  };
-  let commentAccess: Awaited<NonNullable<typeof workspace>["access"]> | null = null;
-  void workspace?.access
-    .then((access) => {
-      commentAccess = access;
-    })
-    .catch((caughtError) => {
-      journalCaught(caughtError, "index.commentAccess", null);
-    });
-  const teamMemberships = members;
-  if (components.worker && workspace && tracker && teamMemberships)
-    void workspace.access
-      .then(async () => {
-        const organization = await teamMemberships.installation(
-          AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]),
-        );
-        const current = await store.run((q) => workspaceForOrganizationSteps(q, organization.id));
-        if (current)
-          await recordMissingProjectTeams({
-            store,
-            tracker,
-            workspaceId: current.id,
-            now: Date.now,
-            signal: abort.signal,
-          });
-      })
-      .catch((caughtError) => {
-        journalCaught(caughtError, "index.recordMissingProjectTeams", null);
-      });
   let mergeParallel = { at: -Infinity, value: 1 };
   const startedLinear = [
     ...startedServer,
-    { name: "reconciler", stop: () => reconciler?.close() },
     { name: "orchestrator", stop: () => orchestrator?.shutdown() },
   ];
   const loops = await startLoops({
@@ -2921,13 +2689,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: ISSUE_VM_SWEEP_EVERY_MS,
         now: Date.now(),
       });
-      const conversations = placeOnRunner
-        ? runnerReady.then((coordinator) =>
-            coordinator
-              ? createConversationTurns({ store, helpers: coordinator.helpers, ...signInChecks })
-              : null,
-          )
-        : Promise.resolve(null);
       const attached = attachOrchestrator({
         verifyStages: verifyRegistrations(
           BUILTIN_VERIFY_STAGES,
@@ -2953,10 +2714,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         outbox: created.outbox,
         executes: components.worker,
         pawsRoot: paths.home,
-        linearSessionDetail: () =>
-          linearSessionDetail(readSettingSections(paths.home)["linear_session"]),
-        tracker,
-        linearTaskModes: true,
         sourceProjectOverview,
         sourceRepositoryHints,
         sourceRepositorySuggestions,
@@ -2991,7 +2748,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ? {
               remoteFollowUp: async (itemId: string, body: string, key?: string) =>
                 (await runnerReady)?.results.deliverFollowUp(itemId, body, key) ?? false,
-              conversations: () => conversations,
+              runnerPlacement: placement,
               ownerHasRunner: (q: Q, itemId: string, agent: string, now: number) =>
                 itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
               itemRunners: (
@@ -3008,7 +2765,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   signInChecks,
                 ),
               onRunnerHostRefusals: runnerHostRefusals.report,
-              intakePlacement: placement,
               issueVm: function* (q, itemId, now, opts) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
@@ -3094,178 +2850,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               },
             }
           : {}),
-        linearAccess: linearTaskAccess ?? undefined,
         admission,
         journal,
         runnersUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787", "/runners"),
         publicUrl: runtime.publicUrl,
-        linearComments: {
-          appUserId: runtime.linearViewerId,
-          ...(workspace
-            ? {
-                authorize: async (actor: { id: string; teamId: string | null }) => {
-                  commentAccess = await workspace!.access;
-                  return commentAccess.authorizeLinearCommentActor(actor);
-                },
-                recheck: (q: Q, actor: { id: string; teamId: string | null }) =>
-                  commentAccess?.recheckLinearCommentActorSteps(q, actor) ?? syncSteps(() => null),
-              }
-            : {}),
-        },
-        scheduling: async () => {
-          await enqueueMissingSnapshots();
-          return {
-            ownerCap: ownerCap(paths.home),
-          };
-        },
-        publicationReady: (
-          ...args: Parameters<NonNullable<OrchestratorOptions["publicationReady"]>>
-        ) => publicationGate.publicationReady(...args),
-        githubInstallation: createGitHubIntegration({
-          runtime,
-          installed: async (...asked) => connected().installed(...asked),
-          repositoryForItem: (item) =>
-            store.run(function* (q) {
-              const bound = yield* getWorkItemRepositorySteps(q, item.id);
-              if (bound) return bound;
-              const answer = yield* getWorkItemRepositoryAnswerSteps(q, item.id);
-              const selected =
-                (yield* getWorkItemRepositoryChoiceSteps(q, item.id)) ??
-                (answer
-                  ? repositoryAnswer(
-                      answer.answer,
-                      answer.candidates,
-                      yield* localRepositoryNamesSteps(q, answer.candidates.map(repositoryIdOf)),
-                    )
-                  : null);
-              const configured = yield* listRepositoryCandidatesSteps(q, item, repositories);
-              return selected
-                ? (configured.find(
-                    (candidate) =>
-                      candidate.owner === selected.owner &&
-                      candidate.repo === selected.repo &&
-                      candidate.remoteUrl === selected.remoteUrl,
-                  ) ?? null)
-                : configured.length === 1
-                  ? configured[0]!
-                  : null;
-            }),
-          accessForItem: (item) =>
-            store.run(function* (q) {
-              return (yield* getTaskModeSteps(q, item.id)) !== "code" &&
-                (yield* taskRequiresRepositorySteps(q, item.id))
-                ? "read"
-                : "write";
-            }),
-          authorizeItem: async (item, signal, selectedRepository, { fresh }) => {
-            const deny = <T>(result: T): T => {
-              members?.forget();
-              return result;
-            };
-            if (linearTaskAccess && !(await authorizeLinearTask(linearTaskAccess, item, signal)))
-              return deny(false);
-            if (!workspace) return true;
-            const sessionKey = item.sessionKey;
-            const session = sessionKey
-              ? await store.run((q) => getLinearSessionInstallationSteps(q, sessionKey))
-              : null;
-            const organizationId = session?.organizationId;
-            const currentWorkspace = organizationId
-              ? await store.run((q) => workspaceForOrganizationSteps(q, organizationId))
-              : null;
-            const actorId = await store.run((q) => delegatedLinearUserIdSteps(q, item.id));
-            // Why: A denial cancels the work, so a Paws that signs in with Linear and runs without it holds the work instead.
-            if (!members && !githubSignIn)
-              throw new Error("Paws can't check Linear memberships right now.");
-            if (!currentWorkspace?.organizationId || !actorId || !session?.teamId || !members)
-              return deny(false);
-            const currentOrganizationId = currentWorkspace.organizationId;
-            const member = await store.run((q) =>
-              workspaceLinearMemberSteps(q, currentWorkspace.id, actorId),
-            );
-            const identity = await members
-              .member(currentOrganizationId, actorId, signal, { fresh })
-              .catch((error: unknown) => {
-                members?.forget();
-                throw error;
-              });
-            const latest = await store.run((q) =>
-              workspaceLinearMemberSteps(q, currentWorkspace.id, actorId),
-            );
-            const currentSession = sessionKey
-              ? await store.run((q) => getLinearSessionInstallationSteps(q, sessionKey))
-              : null;
-            if (
-              currentSession === null ||
-              currentSession.organizationId !== session.organizationId ||
-              currentSession.oauthClientId !== session.oauthClientId ||
-              currentSession.appUserId !== session.appUserId ||
-              currentSession.teamId !== session.teamId ||
-              identity.organizationId !== currentOrganizationId ||
-              identity.userId !== actorId
-            )
-              return deny(false);
-            if (
-              !canAct({ id: actorId, identity, member, teamId: session.teamId }, "github")
-                .allowed ||
-              !canAct({ id: actorId, identity, member: latest, teamId: session.teamId }, "github")
-                .allowed
-            )
-              return deny(await store.run((q) => teamMemberDenialSteps(q, item)));
-            const repositoryDenial = await teamRepositoryDenial(
-              store,
-              item,
-              { workspaceId: currentWorkspace.id, teamId: session.teamId },
-              selectedRepository,
-            );
-            return repositoryDenial ? deny(repositoryDenial) : true;
-          },
-          *currentIntegrationItem(q, item) {
-            if (!workspace) return true;
-            const session = item.sessionKey
-              ? yield* getLinearSessionInstallationSteps(q, item.sessionKey)
-              : null;
-            const currentWorkspace = session?.organizationId
-              ? yield* workspaceForOrganizationSteps(q, session.organizationId)
-              : null;
-            const actorId = yield* delegatedLinearUserIdSteps(q, item.id);
-            if (!currentWorkspace || !actorId || !session?.teamId) return false;
-            const member = yield* workspaceLinearMemberSteps(q, currentWorkspace.id, actorId);
-            return (
-              canAct({ id: actorId, member, teamId: session.teamId }, "github").allowed ||
-              (yield* teamMemberDenialSteps(q, item))
-            );
-          },
-          *integrationIdentity(q, item) {
-            return JSON.stringify([
-              yield* delegatedLinearUserIdSteps(q, item.id),
-              (yield* getWorkItemRepositorySteps(q, item.id)) ??
-                (yield* getWorkItemRepositoryChoiceSteps(q, item.id)),
-              yield* latestCloseoutProgressMarkerSteps(q, item.id),
-            ]);
-          },
-          *administratorsForItem(q, item) {
-            const session = item.sessionKey
-              ? yield* getLinearSessionSteps(q, item.sessionKey)
-              : null;
-            const currentWorkspace = session?.organizationId
-              ? yield* workspaceForOrganizationSteps(q, session.organizationId)
-              : null;
-            if (!currentWorkspace) return [];
-            const administrators: string[] = [];
-            for (const member of yield* listWorkspaceMembersSteps(q, currentWorkspace.id)) {
-              if (!workspaceMemberUsable(member) || !isWorkspaceAdmin(member.role)) continue;
-              const linked = yield* workspaceUserLinearIdSteps(q, member.id);
-              if (linked) administrators.push(linked);
-            }
-            return administrators;
-          },
-        }),
+        scheduling: async () => ({ ownerCap: ownerCap(paths.home) }),
         commitPolicyForItem,
         pullRequestMember: delegatorPullRequestMember(store, workspace?.access),
-        files: linear?.files,
         secretsDir: paths.secretsDir,
-        linearArtifactObjects,
         closeoutEvidenceObjects: evidenceObjects,
         closeoutLogs,
         workFiles,
@@ -3332,86 +2924,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       created.jobs.register(SESSION_MESSAGE_JOB, async (job) => {
         await runQueuedSessionMessage(store, job, (input) => attached.sendFromPaws(input));
       });
-      if (workspace && linear?.tracker && linear.issueLifecycle) {
-        reconciler = createItemReconciler({
-          store,
-          tracker: linear.tracker,
-          lifecycle: linear.issueLifecycle,
-          releases,
-          deployed,
-          onChanges: function* (q, changes) {
-            for (const { itemId, issue } of changes.issues)
-              yield* saveSchedulingContextSteps(q, {
-                itemId,
-                ...("projectId" in issue ? { projectId: issue.projectId } : {}),
-                ...("projectLeadId" in issue ? { projectLeadId: issue.projectLeadId } : {}),
-                priority: issue.priority,
-              });
-            yield* attached.applyDelegationChangesSteps(q, changes);
-          },
-          afterChanges: (changes) => attached.finishDelegationChanges(changes),
-        });
-        if (components.worker)
-          void reconciler
-            .recheckBlocked(abort.signal)
-            .catch((error) => journalCaught(error, "index.reconciler.startupRecheck", null));
-        publication = createPublicationReadiness({
-          store,
-          reconciler,
-          canMerge: async (itemId) => (await admission.canMerge(itemId)).ok,
-        });
-        created.jobs.register("linear.item.reconcile", async (job) => {
-          const target = job.payload as { itemId: string; workspaceId: string };
-          const item = await store.run((q) => getWorkItemSteps(q, target.itemId));
-          const reconcile = () => reconciler?.reconcile({ ...target, signal: abort.signal });
-          await linearCaller("item-reconcile", () =>
-            item ? linearItem(item.key, reconcile, item.id) : reconcile(),
-          );
-          await attached.reconcileExecution();
-        });
-        created.jobs.register("linear.epics.reconcile", async () => {
-          await linearCaller("epics-sweep", () => reconciler?.sweep({ signal: abort.signal }));
-          await attached.reconcileExecution();
-        });
-        await enqueueJobOnce(store, {
-          queue: "linear.epics.reconcile",
-          jobKey: "linear.epics.reconcile",
-          recurringEveryMs: 1_800_000,
-          now: Date.now(),
-        });
-        const relations = createRelationsPolls({
-          store,
-          reconciler,
-          lowBudget: async () =>
-            linearBudgetIsLow((await linear?.usage())?.budget ?? null, Date.now()),
-          reconcileExecution: () => attached.reconcileExecution(),
-          read: (run) => linearCaller("relations-poll", run),
-        });
-        blockerChecks = createBlockerCheckRoute({
-          store,
-          polls: relations,
-          blockedItemIds: reconciler.blockedItemIds,
-          signal: abort.signal,
-        });
-        created.jobs.register("linear.relations.poll", async () => {
-          await relations.all(abort.signal);
-        });
-        await enqueueJobOnce(store, {
-          queue: "linear.relations.poll",
-          jobKey: "linear.relations.poll",
-          recurringEveryMs: RELATIONS_POLL_MS,
-          now: Date.now(),
-        });
-        created.jobs.register("linear.relations.poll.blocked", async () => {
-          await relations.blocked(abort.signal);
-        });
-        await enqueueJobOnce(store, {
-          queue: "linear.relations.poll.blocked",
-          jobKey: "linear.relations.poll.blocked",
-          recurringEveryMs: BLOCKED_RELATIONS_POLL_MS,
-          now: Date.now(),
-        });
-      }
       await registerFindingGrouping(created.jobs, {
         groupingTime: () => loadSettings(paths.home).findingsGroupingTime ?? "06:00",
         workspaces: () => listWorkspaceIds(store),
@@ -3427,30 +2939,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: 30_000,
         now: Date.now(),
       });
-      const readIssueClosures = tracker?.readIssueClosures?.bind(tracker);
-      if (readIssueClosures) {
-        const sweepFailed = (signal: AbortSignal) =>
-          sweepFailedIssues(store, {
-            readIssueClosures,
-            signal: AbortSignal.any([signal, abort.signal]),
-            notify: (command) => attached.bus.emit(command),
-            interrupt: (sessionId) => attached.interruptLinearSession(sessionId),
-          });
-        created.jobs.register(FAILED_ISSUE_SWEEP_JOB, async (_job, context) => {
-          await sweepFailed(context.signal);
-        });
-        const sweep = await enqueueJobOnce(store, {
-          queue: FAILED_ISSUE_SWEEP_JOB,
-          jobKey: FAILED_ISSUE_SWEEP_JOB,
-          recurringEveryMs: FAILED_ISSUE_SWEEP_MS,
-          now: Date.now(),
-        });
-        if (
-          roleRunsJobs(runtime.role) &&
-          !(await store.run((q) => jobInstanceElsewhereSteps(q, instance.id, Date.now())))
-        )
-          await store.run((q) => runPendingJobNowSteps(q, sweep, Date.now()));
-      }
       created.jobs.register(POLICY_BLOCK_CHECK_JOB, () => attached.checkPolicyBlocks());
       const policyCheck = await enqueueJobOnce(store, {
         queue: POLICY_BLOCK_CHECK_JOB,
@@ -3654,14 +3142,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           await store.run((q) => runPendingJobNowSteps(q, id, Date.now()));
         }
       }
-      created.jobs.register("github.auth.recover", () => attached.recoverGitHubAuth());
-      await enqueueJobOnce(store, {
-        queue: "github.auth.recover",
-        jobKey: "github.auth.recover",
-        recurringEveryMs: 30_000,
-        priority: 0,
-        now: Date.now(),
-      });
     },
   }).catch((error: unknown) => startFailed(error, startedLinear));
   jobLoop = loops.jobs;
@@ -3882,72 +3362,6 @@ function repositoryBinding(value: string | null): RepositoryBinding | null {
   }
 }
 
-export function createGitHubIntegration(input: {
-  runtime: RuntimeConfig;
-  installed: (
-    repository: string,
-    access: "read" | "write",
-    signal: AbortSignal,
-  ) => Promise<boolean>;
-  repositoryForItem: (item: WorkItemRecord) => Promise<RepositoryBinding | null>;
-  authorizeItem?: (
-    item: WorkItemRecord,
-    signal: AbortSignal,
-    repository: RepositoryBinding,
-    options: { fresh: boolean },
-  ) => Promise<boolean | GitHubDenial>;
-  integrationIdentity: (q: Q, item: WorkItemRecord) => Steps<string>;
-  currentIntegrationItem?: (q: Q, item: WorkItemRecord) => Steps<boolean | GitHubDenial>;
-  administratorsForItem?: (q: Q, item: WorkItemRecord) => Steps<readonly string[]>;
-  accessForItem?: (item: WorkItemRecord) => Promise<"read" | "write">;
-}): GitHubIntegration {
-  return {
-    recoveryUrl: dashboardUrl(
-      input.runtime.publicUrl ?? "http://127.0.0.1:8787",
-      "/settings/integrations",
-    ),
-    administrators: input.administratorsForItem ?? (() => syncSteps(() => [])),
-    current: input.currentIntegrationItem ?? (() => syncSteps(() => true)),
-    unavailableRetryMs: [2_000, 5_000, 10_000, 20_000, 30_000],
-    identity: input.integrationIdentity,
-    authorize: async (item: WorkItemRecord, signal: AbortSignal, options: { fresh: boolean }) => {
-      const selected = await input.repositoryForItem(item);
-      if (selected === null)
-        return {
-          denied: true,
-          reason:
-            "Paws couldn't work out which repository this task uses, so it stopped. Label the issue with the repository or write [repo=owner/name] in it, then delegate it again.",
-        };
-      if (isLocalRepository(selected.owner)) return true;
-      return input.authorizeItem ? input.authorizeItem(item, signal, selected, options) : true;
-    },
-    async check(item: WorkItemRecord, signal: AbortSignal) {
-      const selected = await input.repositoryForItem(item);
-      return (
-        selected !== null &&
-        (isLocalRepository(selected.owner) ||
-          (await input.installed(
-            repositoryIdOf(selected),
-            (await input.accessForItem?.(item)) ?? "write",
-            signal,
-          )))
-      );
-    },
-  };
-}
-
-function linearEnv(runtime: RuntimeConfig, source: EnvSource): EnvSource {
-  const next: EnvSource = { ...source };
-  if (runtime.linearTeamId !== null) next.LINEAR_TEAM_ID = runtime.linearTeamId;
-  else if (runtime.linearTeam !== null) next.LINEAR_TEAM = runtime.linearTeam;
-  if (runtime.linearViewerId !== null) next.LINEAR_APP_USER_ID = runtime.linearViewerId;
-  if (runtime.linearAccessToken !== null) next.LINEAR_ACCESS_TOKEN = runtime.linearAccessToken;
-  if (runtime.linearRefreshToken !== null) next.LINEAR_REFRESH_TOKEN = runtime.linearRefreshToken;
-  if (runtime.publicUrl !== null) next.PAWS_PUBLIC_URL = runtime.publicUrl;
-  next.PAWS_WEBHOOKS = runtime.webhooks ? "true" : "false";
-  return next;
-}
-
 const CLI_HELP = `usage: paws
 
 Commands:
@@ -4103,7 +3517,6 @@ async function withDatabaseSecrets(
       throw error;
     });
     await migrateAgentCredentials(opened.store, secretsDir);
-    await moveCredentialGrants(opened.store, secretsDir);
     return {
       store: opened.store,
       close: async () => {

@@ -1,5 +1,7 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import path from "node:path";
 import { expect, test } from "bun:test";
+import { asc } from "drizzle-orm";
 import {
   runAgent,
   type AcpEvent,
@@ -12,15 +14,12 @@ import { systemClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  listOutbox,
   listWorkItems,
   openPawsStore,
   prepareShutdown,
   recoverOnStartup,
   type Db,
 } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import { emptyReview, repoLayout } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { migratedHome } from "./helpers";
@@ -30,22 +29,21 @@ const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).p
 
 type Update = { text: string; origin?: AcpEventOrigin };
 
-test("updates from a run that Paws resumes after a restart all land in the outbox once", async () => {
+test("updates from a run that Paws resumes after a restart all land on the session page once", async () => {
   const layout = await repoLayout("paws-restart-activity-");
   await migratedHome(layout.pawsRoot);
   const reopen = () =>
     openPawsStore({ url: null, pgliteDir: pawsPaths(layout.pawsRoot).pgliteDir });
   let opened = await reopen();
   let db = opened.store;
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-9",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const origin = (sequence: number): AcpEventOrigin => ({
     runId: "remote",
     generation: 1,
@@ -57,12 +55,12 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
   const open = (database: Db) => {
     const jobs = new JobLoop(database, systemClock, { leaseMs: 1_000 });
     const outbox = new OutboxDispatcher(database, systemClock);
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: database,
       admission: workspaceAdmission(database),
       jobs,
       outbox,
-      tracker,
+      issues,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
@@ -120,7 +118,7 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
       { text: "Paws note before the restart." },
       { text: "Wrote the first test.", origin: origin(2) },
     ];
-    await paws.orchestrator.onLinearEvent(createdEvent());
+    await paws.orchestrator.startIssue();
     await until(paws, 3);
     expect(sent).toBe(3);
     const runId = (await listWorkItems(db))[0]!.currentRunId!;
@@ -142,9 +140,18 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
     expect(sent).toBe(7);
     expect((await listWorkItems(db))[0]!.currentRunId).toBe(runId);
 
-    const bodies = (await listOutbox(db))
-      .filter((row) => row.idempotencyKey.startsWith(`${runId}:acp:`))
-      .map((row) => (row.payload as { body: string }).body);
+    const posted = await db.run((q) => {
+      const { sessionActivity } = q.t;
+      return q.all(
+        q.orm
+          .select({ body: sessionActivity.body, sourceKey: sessionActivity.sourceKey })
+          .from(sessionActivity)
+          .orderBy(asc(sessionActivity.id)),
+      );
+    });
+    const bodies = posted
+      .filter((row) => row.sourceKey.startsWith(`post:${runId}:acp:`))
+      .map((row) => row.body);
     expect(bodies).toEqual([
       "Read the issue.",
       "Paws note before the restart.",
@@ -159,20 +166,3 @@ test("updates from a run that Paws resumes after a restart all land in the outbo
     await layout.cleanup();
   }
 }, 90_000);
-
-function createdEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
-}

@@ -3,6 +3,7 @@ import { rmSync } from "node:fs";
 import { writeAgentSettings } from "./fixture-agent-defaults";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 import { FakeClock } from "../src/core";
 import {
   JobLoop,
@@ -15,7 +16,6 @@ import {
   type WorkItemRecord,
 } from "../src/db";
 import { loadSettings, useMemorySettings, type AgentProfiles } from "../src/config";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { parseRepositoryConfig } from "../src/repository-config";
 
@@ -46,10 +46,9 @@ async function fixture(confidence: number) {
     },
   });
   const clock = new FakeClock(1000);
-  const tracker = createFakeTracker();
+  const requests: string[] = [];
   const read: string[] = [];
   const orchestrator = new Orchestrator({
-    tracker,
     store: db,
     pawsRoot: root,
     jobs: new JobLoop(db, clock),
@@ -62,13 +61,23 @@ async function fixture(confidence: number) {
         "version: 1\nagents:\n  implementer: { agent: opencode, model: deepseek }\n",
       );
     },
+    sourceRepositorySuggestions: async (issue) => {
+      requests.push(issue.externalId);
+      return [{ hostname: "github.com", repositoryFullName: "acme/widgets", confidence }];
+    },
     repositoryProfile: (_q, _id, _role, profile) => syncSteps(() => profile),
     itemRunners: () => syncSteps(() => null),
   });
   const item = await insertQueuedItem(db, { id: "item-1", now: 1000 });
-  tracker.repositorySuggestions.set(item.linearIssueId!, [
-    { hostname: "github.com", repositoryFullName: "acme/widgets", confidence },
-  ]);
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({
+      linearIssueId: null,
+      issueProvider: "tracker",
+      issueInstance: "main",
+      issueExternalId: "issue-1",
+      issueKey: "ACME-1",
+    }),
+  );
   const internal = orchestrator as unknown as {
     readRepositoryAdmission(item: WorkItemRecord): Promise<void>;
     admissionProfilesSteps(
@@ -79,7 +88,7 @@ async function fixture(confidence: number) {
   };
   const current = async () => (await getWorkItem(db, item.id))!;
   return {
-    tracker,
+    requests,
     read,
     admit: async () => internal.readRepositoryAdmission(await current()),
     profiles: async () => {
@@ -95,7 +104,7 @@ test("a queued item with no repository hint takes the implementer from the sugge
   expect(f.read).toEqual([expect.stringContaining("acme/widgets")]);
   expect((await f.profiles())?.implementer).toMatchObject({ agent: "opencode", model: "deepseek" });
   await f.admit();
-  expect(f.tracker.repositorySuggestionRequests).toHaveLength(1);
+  expect(f.requests).toEqual(["issue-1"]);
 });
 
 test("an unsure suggestion leaves the queued item on the workspace default", async () => {

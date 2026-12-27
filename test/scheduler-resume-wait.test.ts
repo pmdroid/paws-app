@@ -13,9 +13,9 @@ import {
   type Db,
 } from "../src/db";
 import { eq, sql, type SQL } from "drizzle-orm";
-import { saveSchedulingContextSteps } from "../src/scheduler";
 import { workspaceDispatchPg as workspaceDispatch } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { saveSchedulingContext } from "./scheduling-context";
 
 const NOW = 1_000_000;
 const BACKOFF = NOW + 4 * 60_000;
@@ -56,7 +56,7 @@ async function fixture() {
   await work(busy, null);
 
   await insertQueuedItem(db, { id: "X", now: 1 });
-  await db.run((q) => saveSchedulingContextSteps(q, { itemId: "X", priority: 1 }));
+  await saveSchedulingContext(db, { itemId: "X", priority: 1 });
   await applyWorkItemEvent(db, "X", "dispatched");
   const lost = (await insertRun(db, { itemId: "X", now: 1, status: "lost" })).id;
   await exec(db, sql`UPDATE work_item SET current_run_id=${lost} WHERE id='X'`);
@@ -76,7 +76,7 @@ async function fixture() {
   });
 
   await insertQueuedItem(db, { id: "Y", now: 2 });
-  await db.run((q) => saveSchedulingContextSteps(q, { itemId: "Y", priority: 4 }));
+  await saveSchedulingContext(db, { itemId: "Y", priority: 4 });
 
   const runAt = async () =>
     (await db.run((q) =>
@@ -95,8 +95,8 @@ async function fixture() {
 test("resumed work gets a free slot before new work of the same owner", async () => {
   const { db, close, runAt, free } = await fixture();
   try {
-    await db.run((q) => saveSchedulingContextSteps(q, { itemId: "Y", priority: 1 }));
-    await db.run((q) => saveSchedulingContextSteps(q, { itemId: "X", priority: 4 }));
+    await saveSchedulingContext(db, { itemId: "Y", priority: 1 });
+    await saveSchedulingContext(db, { itemId: "X", priority: 4 });
     expect(await workspaceDispatch(db, { now: NOW })).toEqual([]);
     expect(await runAt()).toBe(BACKOFF);
     await free(NOW + 1);
@@ -112,10 +112,10 @@ test("resumed work gets a free slot before new work of the same owner", async ()
 test("a started queued item ranked ahead of the waiting item takes the freed slot", async () => {
   const { db, close, runAt, free } = await fixture();
   try {
-    await db.run((q) => saveSchedulingContextSteps(q, { itemId: "Y", priority: 1 }));
+    await saveSchedulingContext(db, { itemId: "Y", priority: 1 });
     const yRun = (await insertRun(db, { itemId: "Y", now: 2, status: "ended" })).id;
     await exec(db, sql`UPDATE work_item SET current_run_id=${yRun} WHERE id='Y'`);
-    await db.run((q) => saveSchedulingContextSteps(q, { itemId: "X", priority: 4 }));
+    await saveSchedulingContext(db, { itemId: "X", priority: 4 });
     await free(NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["Y"]);
     expect(await runAt()).toBe(BACKOFF);
@@ -179,10 +179,10 @@ test("with another runner free, the waiting item's slot stays off limits to the 
 test("a waiting item ranked behind a started queued item that took the last slot reserves nothing", async () => {
   const { db, close, runAt, free } = await fixture();
   try {
-    await db.run((q) => saveSchedulingContextSteps(q, { itemId: "Y", priority: 1 }));
+    await saveSchedulingContext(db, { itemId: "Y", priority: 1 });
     const yRun = (await insertRun(db, { itemId: "Y", now: 2, status: "ended" })).id;
     await exec(db, sql`UPDATE work_item SET current_run_id=${yRun} WHERE id='Y'`);
-    await db.run((q) => saveSchedulingContextSteps(q, { itemId: "X", priority: 4 }));
+    await saveSchedulingContext(db, { itemId: "X", priority: 4 });
     await free(NOW + 1);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["Y"]);
     expect(await prioritySlotsReserved(db, "A", "Y", NOW + 2)).toBe(0);

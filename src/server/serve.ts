@@ -293,11 +293,6 @@ export type ServerOptions = {
   /* Invariant: Reads live whether the GitHub App can still read a repository, before an MCP start. */
   readRepositoryAccess?: ReadRepositoryAccess;
   mcpControls?: () => ExecutionControlCore | null;
-  blockerChecks?: (
-    request: Request,
-    principal: WorkspacePrincipal,
-    sessionIds: readonly string[],
-  ) => Promise<Response | null>;
   linkAsks?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
@@ -376,11 +371,10 @@ export type ServerOptions = {
   hootIntegration?: (request: Request) => Promise<Response>;
   hootInstalled?: boolean;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
-    readIssue?: BriefSettingsOptions["readIssue"];
     readRunValues?: (
       identifier: string,
       workspaceId?: string,
-    ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
+    ) => ReturnType<BriefSettingsOptions["readRunValues"]>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     riskGate?: { on: boolean; reason?: string };
     plugins?: PluginAdministration;
@@ -603,7 +597,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
             ? { readRepositoryAccess: options.readRepositoryAccess }
             : {}),
           mcpWrites: workControl(),
-          ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.linearPath ? { linearPath: options.linearPath } : {}),
           linearMissing: options.linearMissing === true,
@@ -742,7 +735,6 @@ type Secrets = {
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   mcpWrites?: McpWorkControl | null;
-  blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
   linearPath?: ServerOptions["linearPath"];
   linearMissing: boolean;
@@ -1008,10 +1000,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       );
       if (path === "/api/execution-controls" && secrets.executionControls !== undefined) {
         const response = await secrets.executionControls(request, access.principal, sessionIds);
-        if (response !== null) return response;
-      }
-      if (path === "/api/blocker-checks" && secrets.blockerChecks !== undefined) {
-        const response = await secrets.blockerChecks(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
       if (path === ISSUE_VMS_PATH)
@@ -1669,9 +1657,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       })) ??
       (await handleBriefSettingsRequest(request, {
         ...shared,
-        readRunValues: shared.readRunValues
-          ? (identifier) => shared.readRunValues!(identifier, principal?.workspaceId)
-          : undefined,
+        readRunValues: async (identifier) =>
+          (await shared.readRunValues?.(identifier, principal?.workspaceId)) ?? null,
         ...(path === BRIEF_SETTINGS_PATH && secrets.store
           ? {
               repos: [...(shared.repos ?? []), ...(await repositoryNames(secrets.store))],
@@ -1804,7 +1791,7 @@ function* overlapHoldsSteps(q: Q): Steps<OverlapHoldView[]> {
     if (!binding) continue;
     const item = yield* getWorkItemSteps(q, hold.itemId);
     holds.push({
-      held: item?.linearIdentifier ?? hold.itemId,
+      held: item?.key ?? hold.itemId,
       holder: hold.blockers[0]!,
       repository: repositoryIdOf(binding),
       files: hold.files ?? [],
