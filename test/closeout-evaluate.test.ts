@@ -929,6 +929,20 @@ describe("closeout evaluate", () => {
     },
   );
 
+  test.each([
+    [{ session: " author " }, "differentSession"],
+    [{ model: " opus " }, "differentModel"],
+    [{ provider: " " }, "differentModel"],
+  ] as const)("a reviewer with %j cannot satisfy %s", (identity, rule) => {
+    const candidate = { session: "author", model: "opus", provider: "anthropic" };
+    const decision = run(
+      repo({ items: [review("review")] }),
+      [reviewRecord("review", [], identity)],
+      { candidate },
+    );
+    expect(decision.items[0]?.message).toBe(`reviewer does not satisfy ${rule}`);
+  });
+
   test("path patterns match by prefix and glob", () => {
     const cases: Array<{ pattern: string; changed: string; skipped: boolean }> = [
       { pattern: "apps/engine/**", changed: "apps/engine/src/main.ts", skipped: false },

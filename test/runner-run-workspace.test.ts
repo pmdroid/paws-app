@@ -312,28 +312,31 @@ test("a symlinked leftover run checkout is refused before checkout", async () =>
   expect(existsSync(join(root, `${FIRST}-trace.json`))).toBe(false);
 });
 
+function routedAccount(home: string, agent: "claude" | "codex") {
+  const route = {
+    method: "openrouter",
+    accountId: RUNNER_ACCOUNT.accountId,
+    revision: 2,
+    model: "example/one:free",
+    agent,
+  } as const;
+  const account = { ...RUNNER_ACCOUNT, route };
+  const key = "synthetic-routed-account-key";
+  runnerAgentCredentials(home).write(account, agent, [
+    {
+      path: ".paws/api-key.json",
+      data: Buffer.from(JSON.stringify({ kind: "api_key", agent, key, route })).toString("base64"),
+    },
+  ]);
+  return { account, route, key };
+}
+
 for (const agent of ["claude", "codex"] as const)
   test(
     "a managed " + agent + " implementation keeps its OpenRouter pin through checkout and ACP",
     async () => {
       const runner = await fixture(agent);
-      const route = {
-        method: "openrouter",
-        accountId: RUNNER_ACCOUNT.accountId,
-        revision: 2,
-        model: "example/one:free",
-        agent,
-      } as const;
-      const account = { ...RUNNER_ACCOUNT, route };
-      const key = "synthetic-routed-account-key";
-      runnerAgentCredentials(runner.home).write(account, agent, [
-        {
-          path: ".paws/api-key.json",
-          data: Buffer.from(JSON.stringify({ kind: "api_key", agent, key, route })).toString(
-            "base64",
-          ),
-        },
-      ]);
+      const { account, route, key } = routedAccount(runner.home, agent);
       runner.output(FIRST);
       const { result, trace } = await runner.execute(
         FIRST,
@@ -368,3 +371,43 @@ for (const agent of ["claude", "codex"] as const)
     },
     20_000,
   );
+
+for (const [provider, amounts, expected] of [
+  ["native", [0.18], 0.18],
+  ["openrouter", [0], 0],
+  ["openrouter", [0.18], undefined],
+  ["openrouter", [0, 0.18], undefined],
+  ["openrouter", [], undefined],
+] as const)
+  test(`Claude ${provider} session costs ${JSON.stringify(amounts)} yield ${expected ?? "unknown"} with token usage intact`, async () => {
+    const runner = await fixture("claude");
+    const binding = provider === "openrouter" ? routedAccount(runner.home, "claude") : undefined;
+    const command = binding
+      ? runner.run({
+          account: binding.account,
+          profile: { agent: "claude", model: binding.route.model },
+        })
+      : runner.run();
+    runner.output(FIRST);
+    const { result } = await runner.execute(FIRST, command, {
+      sessionId: "cost-session",
+      steps: [
+        ...amounts.map((amount) => ({
+          type: "update" as const,
+          update: {
+            sessionUpdate: "usage_update",
+            used: 12,
+            size: 1000,
+            cost: { amount, currency: "USD" },
+          },
+        })),
+        { type: "end", usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } },
+      ],
+    });
+    expect(result.run.stopReason, result.run.errorMessage).toBe("end_turn");
+    expect(result.run.usage).toEqual({
+      sessionId: "cost-session",
+      tokens: { input: 10, output: 2, total: 12 },
+      ...(expected === undefined ? {} : { cost: { amount: expected, currency: "USD" } }),
+    });
+  }, 20_000);
