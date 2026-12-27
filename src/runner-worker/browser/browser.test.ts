@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sealedCheckCommand } from "../sealed-launch";
 import { RunnerBrowserSchema } from "../../runner-protocol";
 import { browserSandboxArgs } from "./index";
+import { assertIsolatedCheckGuest, trustedCheckInstall } from "../isolated-guest";
 
 const browser = {
   on: "head",
@@ -24,13 +30,7 @@ test("only relative pages, capped script and bounded viewport are accepted", () 
 });
 
 test("outer namespace mounts only named runtime, work and report paths", () => {
-  const args = browserSandboxArgs(
-    "/checkout",
-    "/scratch-dir",
-    "/bun",
-    "/playwright",
-    "/driver-child",
-  );
+  const args = browserSandboxArgs("/checkout", "/bun", "/playwright");
   expect(args).toContain("--unshare-all");
   expect(args).toContain("--die-with-parent");
   expect(args).toContain("--clearenv");
@@ -46,48 +46,85 @@ test("outer namespace mounts only named runtime, work and report paths", () => {
 test.skipIf(Bun.env.PAWS_VERIFY_BROWSER_SANDBOX !== "1")(
   "real app cannot read host files or driver files, and the isolated page is measured",
   async () => {
-    const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const { tmpdir } = await import("node:os");
     const { runBrowser } = await import("./index");
     const root = mkdtempSync(join(tmpdir(), "paws-browser-proof-"));
     const outside = join(root, "outside");
     const work = join(root, "work");
     try {
       await Bun.write(outside, "synthetic-account-marker");
-      const { mkdirSync } = await import("node:fs");
       mkdirSync(work);
-      writeFileSync(
-        join(work, "app.ts"),
-        `
-        import { existsSync } from "node:fs";
-        const exposed = [${JSON.stringify(outside)}, "/scratch/request.json", "/driver/child.ts"]
-          .some((path) => existsSync(path));
-        Bun.serve({ hostname: "127.0.0.1", port: 8080, fetch: () =>
-          new Response("<html><body>" + (exposed ? "exposed" : "private") + "</body></html>",
-          { headers: { "Content-Type": "text/html" } }) });
-      `,
-      );
-      const bytes = await runBrowser(
-        RunnerBrowserSchema.parse({
-          ...browser,
-          preview: { command: "bun --no-env-file --config=/dev/null app.ts", port: 8080 },
-          scriptGzip: Buffer.from(Bun.gzipSync(Buffer.from("document.body.textContent"))).toString(
-            "base64",
-          ),
-        }),
-        work,
-        AbortSignal.timeout(180_000),
-      );
-      const [page] = JSON.parse(bytes.toString());
-      expect(page.status).toBe(200);
-      expect(page.result).toBe("private");
-      expect(Buffer.from(page.screenshotBase64, "base64").subarray(0, 8).toString("hex")).toBe(
-        "89504e470d0a1a0a",
-      );
+      for (const on of ["base", "head"] as const) {
+        writeFileSync(
+          join(work, "app.ts"),
+          `
+          import { existsSync } from "node:fs";
+          const exposed = [${JSON.stringify(outside)}, "/scratch/request.json", "/driver/child.ts"]
+            .some((path) => existsSync(path));
+          Bun.serve({ hostname: "127.0.0.1", port: 8081, fetch: () =>
+            new Response("other origin", { headers: { "Access-Control-Allow-Origin": "*" } }) });
+          Bun.serve({ hostname: "127.0.0.1", port: 8080, fetch: () =>
+            new Response("<html><body>${on}-" + (exposed ? "exposed" : "private") + "</body></html>",
+            { headers: { "Content-Type": "text/html" } }) });
+        `,
+        );
+        const script = `(async () => {
+          let other = "blocked";
+          try { other = await (await fetch("http://127.0.0.1:8081/")).text(); } catch {}
+          return { body: document.body.textContent, other };
+        })()`;
+        const bytes = await runBrowser(
+          RunnerBrowserSchema.parse({
+            ...browser,
+            on,
+            preview: { command: "bun --no-env-file --config=/dev/null app.ts", port: 8080 },
+            scriptGzip: Buffer.from(Bun.gzipSync(Buffer.from(script))).toString("base64"),
+          }),
+          work,
+          AbortSignal.timeout(180_000),
+        );
+        const [page] = JSON.parse(bytes.toString());
+        expect(page.status).toBe(200);
+        expect(page.result).toEqual({ body: `${on}-private`, other: "blocked" });
+        expect(Buffer.from(page.screenshotBase64, "base64").subarray(0, 8).toString("hex")).toBe(
+          "89504e470d0a1a0a",
+        );
+      }
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
   },
-  190_000,
+  370_000,
 );
+
+test("same-UID staging paths cannot substitute browser installation files", () => {
+  expect(() => trustedCheckInstall("/tmp")).toThrow();
+  expect(() => assertIsolatedCheckGuest("/tmp/nonexistent-paws-browser-marker")).toThrow();
+});
+
+test("a same-UID replacement of the signed request is refused before bwrap launches", () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-browser-seal-"));
+  try {
+    const source = join(root, "request");
+    const approved = Buffer.from('{"path":"/approved"}');
+    const args = sealedCheckCommand(
+      [],
+      ["/bin/echo", "browser-started"],
+      [
+        {
+          source,
+          dest: "/scratch/request.json",
+          sha256: createHash("sha256").update(approved).digest("hex"),
+          sizeBytes: approved.length,
+          mode: "0400",
+        },
+      ],
+    );
+    writeFileSync(source, Buffer.alloc(approved.length, 65));
+    const result = Bun.spawnSync(args, { env: { PATH: "/usr/bin:/bin" } });
+    expect(result.exitCode).toBe(125);
+    expect(result.stdout.toString()).not.toContain("browser-started");
+    expect(result.stderr.toString()).toContain("paws sealed launch");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
