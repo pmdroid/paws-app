@@ -1,3 +1,4 @@
+import { evidenceModel } from "../../core";
 import {
   SPEC_VERSION,
   STALE_POLICY_EVIDENCE,
@@ -694,12 +695,15 @@ function independenceFailure(
   if (item.independence.differentSession && !distinct(candidate.session, record.producer.session)) {
     return "reviewer does not satisfy differentSession";
   }
-  if (
-    item.independence.differentModel &&
-    record.producer.fallback !== true &&
-    !distinct(candidate.model, record.producer.model)
-  ) {
-    return "reviewer does not satisfy differentModel";
+  if (item.independence.differentModel) {
+    const implementation = evidenceModel(candidate);
+    const reviewer = evidenceModel(record.producer);
+    if (
+      implementation === null ||
+      reviewer === null ||
+      (record.producer.fallback !== true && !distinct(implementation, reviewer))
+    )
+      return "reviewer does not satisfy differentModel";
   }
   return undefined;
 }

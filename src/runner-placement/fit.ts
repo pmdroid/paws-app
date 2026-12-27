@@ -1,5 +1,6 @@
 import type { RunnerAccountLimit } from "../core";
 import { repositoryIdOf } from "../core";
+import { matchingAccounts } from "./account-route";
 import { itemWorkPlacementSteps } from "./session";
 import {
   previewRunnerPlacementSteps,
@@ -11,6 +12,7 @@ import {
   bindingAccountHealthSteps,
   getAgentAccountSteps,
   getRunnerSteps,
+  holderSignInsSteps,
   pendingRunnerAgentUpdatesSteps,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
@@ -254,11 +256,29 @@ export function* resolveRunnerAccountSteps(
     requesterId: input.requesterId ?? null,
     itemId: input.itemId,
   });
-  const bindings = (yield* runnerAgentBindingsSteps(q, {
+  const eligible = (yield* runnerAgentBindingsSteps(q, {
     workspaceId,
     runnerId: runner.id,
     agent: input.agent,
-  })).flatMap(({ binding, ...account }) => (policy.mayPay(account) ? [binding] : []));
+  })).filter(policy.mayPay);
+  const ownerUserId = eligible[0]?.ownerUserId;
+  const accounts =
+    ownerUserId && (input.agent === "claude" || input.agent === "codex")
+      ? matchingAccounts(
+          yield* holderSignInsSteps(q, { ...policy.payer, ownerUserId }, input.agent),
+          input.model,
+          input.preferredAccountId ??
+            eligible.find((a) => a.binding.id === input.bindingId)?.binding.accountId,
+        )
+      : null;
+  const bindings = eligible.flatMap(({ binding }) =>
+    !accounts || accounts.includes(binding.accountId) ? [binding] : [],
+  );
+  if (accounts && !bindings.length)
+    return {
+      reason: "The selected account and model are unavailable on this runner.",
+      code: "model",
+    };
   if (input.preferredAccountId)
     bindings.sort(
       (a, b) =>

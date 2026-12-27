@@ -2,6 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { eq, ne } from "drizzle-orm";
 import {
+  bindAgentAccount,
+  createAgentAccount,
+  listAgentBindings,
   getWorkItem,
   listItemHolds,
   recordRunnerAgentsSteps,
@@ -11,13 +14,18 @@ import {
   quotaCooldownLine,
   type Db,
 } from "../src/db";
-import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../src/runner-placement";
+import {
+  createRunnerPlacement,
+  itemRunnerVerdictsSteps,
+  bindingReadinessSteps,
+  resolveRunnerAccountSteps,
+} from "../src/runner-placement";
 import { repositoryProfileSteps } from "../src/runner-models";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
-import { offerFixtureModels, seed, signInFixtureRunner } from "./pglite-fixtures";
+import { offerFixtureModels, seed, seedCredential, signInFixtureRunner } from "./pglite-fixtures";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
 import { createAgentCatalog, createFakeNpmRegistry } from "../src/agent-catalog";
 import { createAgentUpdates } from "../src/agent-updates";
@@ -489,3 +497,62 @@ test("full Claude ids select and place against a catalog of aliases", async () =
   expect(await delivered("probe-alias", "sonnet")).toBe("sonnet");
   expect(await delivered("probe-missing", "claude-opus-4-8")).toBe("claude-opus-4-8");
 });
+
+test.each(["claude", "codex"] as const)(
+  "%s routed sign-ins cannot use native runners or spill over to native credentials",
+  async (agent) => {
+    const { db, workspace, userId, pair } = await fixture();
+    const runnerId = await pair("runner", 2, null);
+    if (agent === "codex") await signInFixtureRunner(db, runnerId, agent);
+    const workspaceId = workspace.id;
+    const native = (await listAgentBindings(db, workspaceId)).find((b) => b.agent === agent)!;
+    const fit = (model: string | null, preferredAccountId?: string) =>
+      db.run((q) =>
+        resolveRunnerAccountSteps(q, { id: runnerId }, workspaceId, {
+          agent,
+          model,
+          at: NOW,
+          purpose: "work",
+          requesterId: userId,
+          catalog: false,
+          preferredAccountId,
+        }),
+      );
+    expect(await fit(null)).toMatchObject({ account: { accountId: native.accountId } });
+    const x = "example/one:free";
+    const y = "example/two:free";
+    const add = async (label: string, modelPin: string, position: number) => {
+      const { id } = await createAgentAccount(db, {
+        workspaceId,
+        ownerUserId: userId,
+        agent,
+        label,
+        now: NOW,
+      });
+      await seedCredential(db, id, agent, NOW);
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ auth: "api_key", signInMethod: "openrouter", modelPin, position })
+          .where(eq(q.t.agentAccount.id, id)),
+      );
+      return id;
+    };
+    const b = await add("B", y, 1);
+    const a = await add("A", x, 0);
+    const bind = (accountId: string) =>
+      bindAgentAccount(db, { workspaceId, userId, runnerId, accountId, now: NOW });
+    await bind(b);
+    expect(await fit(null)).toMatchObject({ code: "model" });
+    const binding = await bind(a);
+    expect(
+      await db.run((q) => bindingReadinessSteps(q, { bindingId: binding.id, now: NOW })),
+    ).toMatchObject({ ready: false, reason: "unsupported-route" });
+    for (const model of [null, x, y]) expect(await fit(model)).toHaveProperty("reason");
+    expect(await fit(y, a)).toMatchObject({ code: "model" });
+    expect(await fit(x, native.accountId)).toMatchObject({ code: "model" });
+    expect(await fit(null, native.accountId)).toMatchObject({
+      account: { accountId: native.accountId },
+    });
+  },
+);

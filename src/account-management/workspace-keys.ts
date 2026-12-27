@@ -40,6 +40,7 @@ export function* saveApiKeySteps(
   key: string,
   method: string,
   now: number,
+  modelPin?: string,
 ) {
   const data = Buffer.from(JSON.stringify({ kind: "api_key", agent, key })).toString("base64");
   const previous = yield* agentCredentialCiphertextSteps(q, accountId);
@@ -51,6 +52,7 @@ export function* saveApiKeySteps(
     blob: JSON.stringify([{ path: API_KEY_FILE, data }]),
     replaced: true,
     signInMethod: method,
+    modelPin,
     auth: "api_key",
   });
   if (written !== "written") throw new Error("Agent credential write conflicted");

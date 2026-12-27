@@ -4,13 +4,19 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../src/credentials";
 import {
+  agentCredentialAuth,
+  readAgentCredentialSteps,
+  writeAgentCredentialSteps,
+} from "../src/credentials";
+import {
+  agentAccountRouteSteps,
   createAgentAccountSteps,
   putWorkspaceUser,
   writeAgentAuthSteps,
   assignRunnerWorkSteps,
   bindAgentAccountSteps,
+  removeAgentBindingSteps,
   agentAccountOverviewSteps,
   bindingAccountHealthSteps,
   nextRoutineHealthCommandSteps,
@@ -29,6 +35,7 @@ import {
   RUNNER_CREDENTIAL_REFRESH_MS,
   rotatingRunnerCredential,
   RunnerCommandSchema,
+  RunnerWorkFencedError,
   RunnerAgentCredentialFilesSchema,
   signRunnerCommand,
   type RunnerCommand,
@@ -256,6 +263,40 @@ describePglite((connect) => {
     );
     const [memory] = await work.attachCredentials("new", [envelope("new", "login_check", "mem")]);
     expect(memory!.credential?.version).toBe(1);
+    const credential = (path: string, body: object) => [
+      { path, data: Buffer.from(JSON.stringify(body)).toString("base64") },
+    ];
+    const bind = (accountId: string, runnerId = "new") =>
+      db.transaction((q) =>
+        bindAgentAccountSteps(q, {
+          userId: "owner",
+          workspaceId: "acme",
+          accountId,
+          runnerId,
+          now: NOW,
+        }),
+      );
+    await expect(
+      work.storeCredential("new", { accountId: stored, version: 2, files }),
+    ).rejects.toThrow();
+    const uploads = [await bind(stored), await bind(stored, "old"), await bind(fresh)];
+    const changeOwner = (ownerUserId: string) =>
+      seed(db, (q) =>
+        q.orm.update(q.t.agentAccount).set({ ownerUserId }).where(eq(q.t.agentAccount.id, stored)),
+      );
+    await changeOwner("other-member");
+    await expect(
+      work.storeCredential("new", { accountId: stored, version: 2, files }),
+    ).rejects.toThrow(RunnerWorkFencedError);
+    expect((await db.run((q) => readAgentCredentialSteps(q, secretsDir, stored)))?.version).toBe(1);
+    await changeOwner("owner");
+    await expect(
+      work.storeCredential("new", {
+        accountId: fresh,
+        version: 1,
+        files: credential(".paws/api-key.json", { kind: "api_key", agent: "codex", key: "fake" }),
+      }),
+    ).rejects.toThrow();
     for (const invalid of [
       [...files, ...files],
       [{ ...files[0]!, path: ".claude/.credentials.json" }],
@@ -267,9 +308,12 @@ describePglite((connect) => {
     expect(await work.storeCredential("new", { accountId: stored, version: 2, files })).toBe(
       "written",
     );
+    const storedRoute = await db.run((q) => agentAccountRouteSteps(q, stored));
+    expect(storedRoute?.method).toBe("device");
     expect(await work.storeCredential("new", { accountId: stored, version: 2, files })).toBe(
       "written",
     );
+    expect(await db.run((q) => agentAccountRouteSteps(q, stored))).toEqual(storedRoute);
     expect(await work.storeCredential("old", { accountId: stored, version: 2, files })).toBe(
       "stale_version",
     );
@@ -287,13 +331,17 @@ describePglite((connect) => {
       writeAgentAuthSteps(q, stored, JSON.stringify({ state: "signed-in" })),
     );
     const http = createRunnerWorkHttp(work);
-    const upload = (accountId: string, version = 3) =>
+    const upload = (accountId: string, version = 3, signIn = files) =>
       new Request("https://runner/v1/agent-credentials", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ accountId, version, files }),
+        body: JSON.stringify({ accountId, version, files: signIn }),
       });
     expect((await http(upload(stored), "new"))?.status).toBe(409);
+    for (const { id } of uploads)
+      await db.transaction((q) =>
+        removeAgentBindingSteps(q, { workspaceId: "acme", bindingId: id, now: NOW }),
+      );
     const claude = await db.transaction((q) =>
       createAgentAccountSteps(q, {
         ownerUserId: "owner",
@@ -303,7 +351,10 @@ describePglite((connect) => {
         now: NOW,
       }),
     );
-    expect((await http(upload(claude.id, 1), "new"))?.status).toBe(200);
+    const claudeBinding = { accountId: claude.id, bindingId: (await bind(claude.id)).id };
+    expect((await http(upload(claude.id, 1), "new"))?.status).toBe(409);
+    const claudeFiles = [{ path: ".claude/.credentials.json", data: "e30=" }];
+    expect((await http(upload(claude.id, 1, claudeFiles), "new"))?.status).toBe(200);
     const centralFiles = [
       {
         path: ".codex/auth.json",
@@ -346,7 +397,7 @@ describePglite((connect) => {
         accountId: claude.id,
         runnerId: "old",
         version: 2,
-        blob: JSON.stringify([{ path: ".claude/.credentials.json", data: "e30=" }]),
+        blob: JSON.stringify(claudeFiles),
         now: NOW,
       }),
     );
@@ -383,16 +434,6 @@ describePglite((connect) => {
     if (existsSync("/dev/shm") && onTmpfs("/dev/shm")) {
       const home = mkdtempSync("/dev/shm/paws-claude-probe-");
       dirs.push(home);
-      const { id: bindingId } = await db.transaction((q) =>
-        bindAgentAccountSteps(q, {
-          userId: "owner",
-          workspaceId: "acme",
-          accountId: claude.id,
-          runnerId: "new",
-          now: NOW,
-        }),
-      );
-      const claudeBinding = { accountId: claude.id, bindingId };
       const fit = () =>
         db.run((q) =>
           resolveRunnerAccountSteps(q, { id: "new" }, "acme", {
@@ -452,15 +493,7 @@ describePglite((connect) => {
       await models.refresh();
       expect(await fit()).toMatchObject({ account: claudeBinding });
     }
-    const binding = await db.transaction((q) =>
-      bindAgentAccountSteps(q, {
-        userId: "owner",
-        workspaceId: "acme",
-        accountId: stored,
-        runnerId: "new",
-        now: NOW,
-      }),
-    );
+    const binding = await bind(stored);
     await seedCommand(db, "bound-run", {
       runnerId: "new",
       runId: "run",
@@ -516,8 +549,16 @@ describePglite((connect) => {
     await expect(work.currentCredential("old", stored)).rejects.toThrow();
     expect((await db.run((q) => readAgentCredentialSteps(q, secretsDir, stored)))?.version).toBe(3);
     await seed(db, (q) => q.orm.update(q.t.agentAccountBinding).set({ removedAt: NOW }));
+    await expect(
+      work.storeCredential("new", { accountId: claude.id, version: 3, files: claudeFiles }),
+    ).rejects.toThrow();
     await expect(work.currentCredential("new", stored)).rejects.toThrow();
-    await seed(db, (q) => q.orm.update(q.t.agentAccountBinding).set({ removedAt: null }));
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.agentAccountBinding)
+        .set({ removedAt: null })
+        .where(eq(q.t.agentAccountBinding.id, binding.id)),
+    );
     await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: NOW }));
     await expect(work.currentCredential("new", stored)).rejects.toThrow();
     await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: null, lostAt: NOW }));
@@ -565,27 +606,25 @@ describePglite((connect) => {
     }
 
     await seed(db, (q) => q.orm.update(q.t.runner).set({ isolation: "none" }));
-    const credential = (path: string, body: object) => [
-      { path, data: Buffer.from(JSON.stringify(body)).toString("base64") },
-    ];
     const bound = async (
       agent: "claude" | "codex" | "grok",
       label: string,
       signIn: typeof files,
     ) => {
       const accountId = (await account("acme", label, agent)).id;
-      await work.storeCredential("old", { accountId, version: 1, files: signIn });
+      await db.transaction((q) =>
+        writeAgentCredentialSteps(q, secretsDir, {
+          accountId,
+          runnerId: null,
+          version: 1,
+          now: NOW,
+          blob: JSON.stringify(signIn),
+          auth: agentCredentialAuth(signIn),
+        }),
+      );
       return Promise.all(
         ["old", "new"].map(async (runnerId) => {
-          const { id: bindingId } = await db.transaction((q) =>
-            bindAgentAccountSteps(q, {
-              userId: "owner",
-              workspaceId: "acme",
-              accountId,
-              runnerId,
-              now: NOW,
-            }),
-          );
+          const { id: bindingId } = await bind(accountId, runnerId);
           const commandId = `${runnerId}-${accountId}`;
           await seedCommand(db, commandId, { runnerId, runId: commandId, kind: "login_check" });
           await seed(db, (q) =>
@@ -822,6 +861,45 @@ describePglite((connect) => {
       const apiKeyFile = credential(".paws/api-key.json", { kind: "api_key", agent, key: "fake" });
       const [runner] = await bound(agent, `key-${agent}`, apiKeyFile);
       expect((await work.refreshCredential(runner!.runnerId, runner!.input)).state).toBe("ready");
+      if (agent === "grok") continue;
+      const { accountId, commandId } = runner!.input;
+      const returned = agent === "claude" ? claudeFiles : files;
+      for (const attempted of [apiKeyFile, returned]) {
+        await expect(
+          work.storeCredential("old", { accountId, version: 2, files: attempted }),
+        ).rejects.toThrow();
+      }
+      const route = () => db.run((q) => agentAccountRouteSteps(q, accountId));
+      const delivery = envelope("old", "login_check", commandId, agent, accountId);
+      expect((await work.attachCredentials("old", [delivery]))[0]?.credential?.version).toBe(1);
+      expect(
+        await db.transaction((q) =>
+          writeAgentCredentialSteps(q, secretsDir, {
+            accountId,
+            runnerId: null,
+            version: 2,
+            now: NOW,
+            blob: JSON.stringify(apiKeyFile),
+            auth: "api_key",
+            signInMethod: "openrouter",
+            modelPin: "vendor/test:free",
+          }),
+        ),
+      ).toBe("written");
+      const before = await route();
+      expect(before).toMatchObject({ method: "openrouter", model: "vendor/test:free" });
+      const restarted = createWork();
+      expect(await restarted.attachCredentials("old", [delivery])).toEqual([]);
+      await expect(restarted.refreshCredential("old", runner!.input)).rejects.toThrow();
+      for (const attempted of [apiKeyFile, returned]) {
+        await expect(
+          restarted.storeCredential("old", { accountId, version: 3, files: attempted }),
+        ).rejects.toThrow();
+      }
+      expect(await route()).toEqual(before);
+      expect(
+        (await db.run((q) => readAgentCredentialSteps(q, secretsDir, accountId)))?.version,
+      ).toBe(2);
     }
     const setup = credential(".claude/paws-oauth.json", { token: "sk-ant-oat01-test" });
     const [runner] = await bound("claude", "setup", setup);

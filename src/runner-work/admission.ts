@@ -1,9 +1,9 @@
+import { isRoutedAccount } from "../core";
 import {
   activeAccountRunnerWorkSteps,
-  agentAccountSignInMethodSteps,
+  agentAccountRouteSteps,
   bindingAccountHealthSteps,
   agentCredentialCiphertextSteps,
-  lockAgentAccountSteps,
   getRunProfileSteps,
   commandAccountSteps,
   runnerAccountUnsupportedSteps,
@@ -18,6 +18,11 @@ import {
   runnerReleaseAtLeast,
   type RunnerCommand,
 } from "../runner-protocol";
+
+export function* runnerAccountRouteSteps(q: Q, accountId: string) {
+  const route = yield* agentAccountRouteSteps(q, accountId, true);
+  return route && !isRoutedAccount(route.agent, route.method, route.model) ? route : null;
+}
 
 function isAgentWork(
   command: RunnerCommand,
@@ -59,7 +64,8 @@ export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {
     (yield* runnerAccountUnsupportedSteps(q, runnerId, account.bindingId, agent))
   )
     return null;
-  yield* lockAgentAccountSteps(q, account.accountId);
+  const route = yield* runnerAccountRouteSteps(q, account.accountId);
+  if (route?.agent !== agent) return null;
   const credential = yield* agentCredentialCiphertextSteps(q, account.accountId, true);
   if (
     credential &&
@@ -68,8 +74,13 @@ export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {
     return null;
   const health = yield* bindingAccountHealthSteps(q, account.bindingId, undefined, now);
   if (health.some((row) => row.state === "auth_required")) return null;
-  const method = yield* agentAccountSignInMethodSteps(q, account.accountId);
-  return JSON.stringify([pin, account.accountId, account.bindingId, method, credential?.version]);
+  return JSON.stringify([
+    pin,
+    account.accountId,
+    account.bindingId,
+    route.method,
+    credential?.version,
+  ]);
 }
 
 export function* currentWorkAdmissionSteps(
