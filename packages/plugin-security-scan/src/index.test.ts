@@ -78,3 +78,33 @@ test("scanner definitions pin safe arguments, archive and report fields", () => 
   }
   expect(dependencies.discardStderr).toBe(true);
 });
+
+test("new high vulnerability blocks, low is recorded, known advisory stays baseline", async () => {
+  const bom = (score: number, version: string, id: string) =>
+    JSON.stringify({
+      bomFormat: "CycloneDX",
+      components: [
+        {
+          "bom-ref": "p",
+          name: "sample",
+          version,
+          purl: `pkg:npm/sample@${version}`,
+          evidence: { occurrences: [{ location: "bun.lock" }] },
+        },
+      ],
+      vulnerabilities: [{ id, ratings: [{ score }], affects: [{ ref: "p" }] }],
+    });
+  const scan = (score: number, id: string) =>
+    run({ osv: true }, ({ tool, on }) =>
+      tool === "gitleaks"
+        ? result(empty)
+        : result(on === "base" ? bom(8.2, "1.0.0", "CVE-2026-1") : bom(score, "2.0.0", id), 1),
+    );
+  expect((await scan(8.2, "CVE-2026-2").verdict).kind).toBe("send_back");
+  const low = scan(3.2, "CVE-2026-2");
+  expect((await low.verdict).kind).toBe("pass");
+  expect(await low.stored[0]!.text()).toContain("CVE-2026-2");
+  const known = scan(9.8, "CVE-2026-1");
+  expect((await known.verdict).kind).toBe("pass");
+  expect(known.stored).toHaveLength(0);
+});
