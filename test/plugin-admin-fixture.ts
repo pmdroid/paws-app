@@ -4,7 +4,7 @@ import { definePlugin, type PluginInstallation } from "../src/plugins";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { fakeVmProvider } from "./fake-vm-provider";
 
-export async function pluginFixture(enabled = true) {
+export async function pluginFixture() {
   const fake = fakeVmProvider();
   const definition = definePlugin({
     ...fake.plugin.definition,
@@ -32,9 +32,7 @@ export async function pluginFixture(enabled = true) {
   const repositories = new Set<string>();
   const site = await startDashboardFixture({
     agentSettings: true,
-    initialSettings: "[experimental]\nplugin_system = " + enabled + "\n",
-    plugins: (db, home) => ({
-      loaded: enabled,
+    plugins: (db) => ({
       installations,
       githubIssues: {
         async enabled() {
@@ -46,7 +44,7 @@ export async function pluginFixture(enabled = true) {
           return true;
         },
       },
-      forWorkspace: (id) => pluginSettings(db, home, async () => id, { installations }),
+      forWorkspace: (id) => pluginSettings(db, async () => id, { installations }),
       checks: new Map([
         [
           "vm-provider:fake",

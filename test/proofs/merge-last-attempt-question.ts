@@ -15,7 +15,7 @@ export default {
       ? FAILURE
       : null,
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const lastAttempt = () =>
       proof.store.run((q) =>
         q.exec(
@@ -30,7 +30,7 @@ export default {
       },
       120_000,
     );
-    const questions = proof.linear.questions;
+    const questions = await proof.questions();
     proof.expect(
       "the last attempt asks with the error instead of failing the item",
       (await proof.itemState()) === "awaiting_input" &&

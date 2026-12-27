@@ -5,10 +5,8 @@ import {
   OutboxDispatcher,
   beginImplementRun,
   recordSessionActivitySteps,
-  setLinearPluginPathSteps,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
-import { deliverLinearOutbox, Orchestrator } from "../src/loop";
+import { Orchestrator } from "../src/loop";
 import { noteQueued, type WaitNoteState } from "../src/loop/wait-notes";
 import type { ItemWait } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
@@ -48,14 +46,6 @@ async function delegatedIssue() {
         checkedAt: Date.now(),
         revokedAt: null,
       }),
-  );
-  await db.transaction((q) =>
-    setLinearPluginPathSteps(q, {
-      workspaceId: "workspace",
-      mode: "plugin",
-      changedBy: "ada",
-      now: Date.now(),
-    }),
   );
   const wiring = await wireSourceHost(db, {
     env: { LINEAR_WEBHOOK_SECRET: FINEAR.webhookSecret },
@@ -97,10 +87,6 @@ async function delegatedIssue() {
 
   const clock = new FakeClock(Date.now());
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker();
-  outbox.setHandler((row, context) =>
-    deliverLinearOutbox(row, tracker, async () => {}, context, db),
-  );
   const orchestrator = new Orchestrator({
     store: db,
     admission: workspaceAdmission(db),
@@ -108,7 +94,6 @@ async function delegatedIssue() {
     outbox,
     clock,
     pawsRoot: tempHome(),
-    tracker,
     scheduling: async () => ({}),
   });
   const item = async () => (await db.run((q) => q.one(q.orm.select().from(q.t.workItem))))!;

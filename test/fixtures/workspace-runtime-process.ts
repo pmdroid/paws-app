@@ -4,23 +4,18 @@ import { createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { get, request } from "node:https";
 import { join } from "node:path";
-import {
-  consumeWorkspaceBootstrap,
-  type WorkspaceMember,
-  putWorkspaceUser,
-  workspaceMember,
-} from "../../src/db";
+import { type WorkspaceMember, workspaceMember } from "../../src/db";
 import type { HealthReport } from "../../src/server";
 import { startPaws } from "../../src/index";
 import {
-  issueWorkspaceBootstrap,
   issueWorkspaceSession,
   workspaceId,
   workspaceTokenHash,
   WORKSPACE_COOKIE,
 } from "../../src/workspace";
 import { runtimeLinear, runtimeNativeFetch } from "./workspace-runtime-linear";
-import { withHomeStore, migratedHome } from "../helpers";
+import { withHomeStore } from "../helpers";
+import { addLinearAdministrator, signedInLinearHome } from "./linear-sign-in";
 
 const mode = process.argv[2]!;
 const failures: unknown[] = [];
@@ -63,7 +58,7 @@ if (mode === "public") {
 }
 const readiness = Promise.withResolvers<void>();
 if (mode === "pending" || mode === "pending-stop") runtimeLinear.installation = readiness.promise;
-await migratedHome(source.PAWS_HOME!);
+await signedInLinearHome(source.PAWS_HOME!);
 const paws = await startPaws(source, {
   healthStatfs: () => ({ bavail: 100 * 1024 ** 3, blocks: 200 * 1024 ** 3, bsize: 1 }),
 });
@@ -148,20 +143,7 @@ function permissionPayload() {
 
 async function createOwner() {
   const now = Date.now();
-  const userId = await putWorkspaceUser(paws.store, {
-    id: workspaceId(),
-    linearUserId: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  const workspace = await consumeWorkspaceBootstrap(paws.store, {
-    id: workspaceId(),
-    organizationId: "org",
-    name: "Local workspace",
-    userId,
-    tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(paws.store, "org", now)),
-    now,
-  });
+  const { userId, workspace } = await addLinearAdministrator(paws.store, now);
   const issued = await issueWorkspaceSession(paws.store, {
     userId,
     workspaceId: workspace.id,
@@ -253,7 +235,7 @@ try {
     health.status === 200 &&
       healthReport.failedChecks.length === 0 &&
       paws.server.hostname === "127.0.0.1" &&
-      status.status === (mode === "legacy" || mode === "failed" ? 503 : 401),
+      status.status === (mode === "legacy" ? 503 : 401),
     {
       health: health.status,
       healthReport,

@@ -50,10 +50,8 @@ import {
   lastVisualReviewFeedbackSteps,
   openVisualReviewContinueSteps,
   parseVisualReviewAnswer,
-  pawsOnlySession,
   recordVisualReviewAnswerSteps,
   rejectedEvidenceIdsSteps,
-  removeLinkAskUrlSteps,
   shortCommit,
   visualReviewAcceptedHandoff,
   visualReviewChangesHandoff,
@@ -204,7 +202,6 @@ export function* cancelVisualReviewQuestionSteps(
   yield* cancelQuestionSteps(q, questionId, now);
   if ((yield* getLinkAskSteps(q, questionId))?.closedAt !== null) return;
   yield* closeLinkAskSteps(q, questionId, { reason, now });
-  yield* removeLinkAskUrlSteps(q, questionId, now);
 }
 
 export function reviewable(item: WorkItemRecord | null): item is WorkItemRecord {
@@ -293,7 +290,7 @@ export function* postNoteSteps(
       id: randomUUID(),
       sessionId,
       itemId: item.id,
-      issueId: item.linearIssueId,
+      issueId: null,
       kind: "thought",
       body,
     },
@@ -339,9 +336,6 @@ export function* recordVisualReviewOutcomeSteps(
   return "asked";
 }
 
-export const VISUAL_REVIEW_REPLY_NOTE =
-  "Sent your reply to the agent as the changes you want. A reply in Linear never approves the screens; approve them in Paws.";
-
 export function* visualReviewBindingValidSteps(
   q: Q,
   input: {
@@ -383,8 +377,7 @@ export function* visualReviewBindingValidSteps(
     evidenceIds.some((id) => !bound.includes(id))
   )
     return false;
-  if (pawsOnlySession(item) && !(yield* pawsWorkInWorkspaceSteps(q, item.id, binding.workspaceId)))
-    return false;
+  if (!(yield* pawsWorkInWorkspaceSteps(q, item.id, binding.workspaceId))) return false;
   for (const mark of input.marks ?? []) {
     if (mark.questionId !== input.questionId || !bound.includes(mark.evidenceId)) return false;
     const evidence = yield* getEvidenceSteps(q, mark.evidenceId);

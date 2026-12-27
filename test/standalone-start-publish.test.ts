@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import { standaloneTeamId, type Db } from "../src/db";
-import { createPublicationGate } from "../src/intake";
-import { createAdmission, workspaceAdmitsStarts } from "../src/scheduler";
+import { createAdmission } from "../src/scheduler";
 import { saveAndStartWorkSteps } from "../src/work-start";
-import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const WORKSPACE = "01JZSTANDALONE00000000000W";
@@ -72,122 +70,16 @@ async function standaloneWorkspace(db: Db) {
   return started.item.id;
 }
 
-function linearItem(db: Db, id: string) {
-  return seed(db, (q) =>
-    q.orm.insert(q.t.workItem).values({
-      id,
-      delegationId: id,
-      linearIssueId: `issue-${id}`,
-      linearIdentifier: "ACME-1",
-      title: id,
-      state: "merge_queue",
-      branchName: `paws/${id}`,
-      position: 0,
-      createdAt: 0,
-    }),
-  );
-}
-
-test("starts are let through with GitHub sign-in and no Linear, and held with neither", () => {
-  expect(workspaceAdmitsStarts({ workspace: true, githubSignIn: true, linear: null })).toBe(true);
-  expect(workspaceAdmitsStarts({ workspace: true, githubSignIn: false, linear: null })).toBe(false);
-  expect(workspaceAdmitsStarts({ workspace: false, githubSignIn: true, linear: null })).toBe(false);
-  expect(workspaceAdmitsStarts({ workspace: false, githubSignIn: false, linear: null })).toBe(
-    false,
-  );
-});
-
-test("a workspace with Linear keeps needing Linear's issue lifecycle to start work", () => {
-  for (const githubSignIn of [true, false]) {
-    expect(
-      workspaceAdmitsStarts({ workspace: true, githubSignIn, linear: { issueLifecycle: true } }),
-    ).toBe(true);
-    expect(
-      workspaceAdmitsStarts({ workspace: true, githubSignIn, linear: { issueLifecycle: false } }),
-    ).toBe(false);
-    expect(
-      workspaceAdmitsStarts({ workspace: false, githubSignIn, linear: { issueLifecycle: true } }),
-    ).toBe(false);
-  }
-});
-
-test("admission lets work with no issue start with GitHub sign-in and no Linear", async () => {
+test("admission lets work with no issue start and merge in a set up workspace, and holds starts without one", async () => {
   const { db, close } = await tempStore();
   try {
     const itemId = await standaloneWorkspace(db);
-    const signedIn = createAdmission({
-      db,
-      workspace: workspaceAdmitsStarts({ workspace: true, githubSignIn: true, linear: null }),
-    });
-    expect(await signedIn.canStart(itemId)).toEqual({ ok: true });
-    const neither = createAdmission({
-      db,
-      workspace: workspaceAdmitsStarts({ workspace: true, githubSignIn: false, linear: null }),
-    });
-    expect(await neither.canStart(itemId)).toEqual({ ok: false, held: "workspace" });
-  } finally {
-    await close();
-  }
-});
-
-test("work with no issue passes the publication check whenever it may merge", async () => {
-  const { db, close } = await tempStore();
-  try {
-    const itemId = await standaloneWorkspace(db);
-    let mayMerge = true;
-    const gate = createPublicationGate({
-      store: db,
-      linear: () => null,
-      canMerge: async () => mayMerge,
-    });
-    expect(await gate.publicationReady(itemId, "publish")).toBe(true);
-    expect(await gate.publicationReady(itemId, "merge")).toBe(true);
-    mayMerge = false;
-    expect(await gate.publicationReady(itemId, "merge")).toBe(false);
-    expect(await gate.publicationReady("absent", "publish")).toBe(false);
-  } finally {
-    await close();
-  }
-});
-
-test("with Linear connected, work with no issue is ready and a Linear item waits for sync", async () => {
-  const { db, close } = await tempStore();
-  try {
-    const nativeId = await standaloneWorkspace(db);
-    await linearItem(db, "linear-item");
-    const asked: string[] = [];
-    let synced = false;
-    const gate = createPublicationGate({
-      store: db,
-      linear: () => ({
-        publicationReady: async (itemId) => {
-          asked.push(itemId);
-          return synced;
-        },
-      }),
-      canMerge: async () => true,
-    });
-    expect(await gate.publicationReady(nativeId, "merge")).toBe(true);
-    expect(await gate.publicationReady("linear-item", "merge")).toBe(false);
-    synced = true;
-    expect(await gate.publicationReady("linear-item", "merge")).toBe(true);
-    expect(asked).toEqual(["linear-item", "linear-item"]);
-  } finally {
-    await close();
-  }
-});
-
-test("a Linear item never counts as ready while Linear is not reconciling", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await linearItem(db, "linear-item");
-    const gate = createPublicationGate({
-      store: db,
-      linear: () => null,
-      canMerge: async () => true,
-    });
-    expect(await gate.publicationReady("linear-item", "publish")).toBe(false);
-    expect(await gate.publicationReady("linear-item", "merge")).toBe(false);
+    const ready = createAdmission({ db, workspace: true });
+    expect(await ready.canStart(itemId)).toEqual({ ok: true });
+    expect(await ready.canMerge(itemId)).toEqual({ ok: true });
+    expect(await ready.canMerge("absent")).toEqual({ ok: false, held: "missing" });
+    const unset = createAdmission({ db, workspace: false });
+    expect(await unset.canStart(itemId)).toEqual({ ok: false, held: "workspace" });
   } finally {
     await close();
   }

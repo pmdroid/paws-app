@@ -21,7 +21,6 @@ import {
 } from "../src/db";
 import { createFakeRepositoryAccess } from "../src/git";
 import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/src/github";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { KEEP_FOREIGN_COMMITS } from "../src/loop/attribution-return";
 import { questionEffects } from "../src/loop/question-effects";
@@ -64,7 +63,6 @@ async function fixture(client?: GitHubClient) {
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: layout.pawsRoot,
-    tracker: createFakeTracker(),
     repositories: [repository],
     githubForRepository: forGitHub(() => ({
       appId: "1",
@@ -252,7 +250,6 @@ async function storedFixture(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: path.join("/tmp", "paws-stored-attribution"),
-    tracker: createFakeTracker(),
     repositories: [repository],
     remoteExecution: {} as NonNullable<
       ConstructorParameters<typeof Orchestrator>[0]["remoteExecution"]

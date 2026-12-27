@@ -59,11 +59,11 @@ Admins change roles, revoke access and restore it on Workspace › Members, as d
 
 ## Repositories
 
-Open **Workspace › Integrations**, select **Connect GitHub**, and choose the repositories Paws can work on. Every invited member can see and start work on every repository you choose; repositories are not split by team. Paws opens and merges pull requests with the App.
+[Install the GitHub plugin](plugins.md#install-our-plugins) and restart Paws. Then open **Workspace › Integrations**, select **Connect GitHub**, and choose the repositories Paws can work on. Every invited member can see and start work on every repository you choose; repositories are not split by team. Paws opens and merges pull requests with the App.
 
 ## Set up issue VMs
 
-Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins-from-files), then add the agent account the work runs on in Settings › Agent accounts. Overview lists these steps until each is done.
+Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then add the agent account the work runs on in Settings › Agent accounts. Overview lists these steps until each is done.
 
 ## Start the first work item
 
@@ -77,7 +77,7 @@ Workspace › Integrations shows the prerequisite checks under Prerequisites. Wh
 
 ## Connect Linear later
 
-First [install the Linear plugin](plugins.md) and restart Paws. Until then Paws offers no Linear sign-in, connection or setting. Then an admin can open **Workspace › Integrations**, save the Linear OAuth app settings and select **Connect** for Linear. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
+First [install the Linear plugin](plugins.md) and restart Paws. Until then Paws offers no Linear sign-in, connection or setting. Then create an OAuth app in Linear, with the callback URL `https://<your Paws address>/api/settings/issue-sources/linear/callback`. An admin can now open **Workspace › Integrations**, save the app's client ID and secret and select **Connect** for Linear. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
 
 If you use webhooks, copy the **Webhook URL** shown for Linear in **Workspace › Integrations** into the Linear app and save the webhook secret in Paws. Without webhooks, Paws polls Linear.
 
@@ -95,6 +95,6 @@ Sign-in with GitHub asks GitHub only who the person is. It does not link their G
 
 An admin first [installs the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-github-issues`. Then opt in each connected repository under **Workspace › Integrations › GitHub Issues**. The GitHub App needs read and write access to Issues and a subscription to Issues events. Check Doctor for missing access. Use the same App for sign-in, installation and webhook delivery. If you configure the App ID through the environment, configure its webhook secret there too.
 
-To change the trigger and status labels, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them under **Workspace › Plugins**. Paws keeps using saved labels when you turn that off again. Restart the web and worker processes after enabling a repository, changing labels or rotating the webhook secret. Reconnects that change the installation require turning the switch off and on again. Turning off a repository stops intake and status updates immediately.
+Change the trigger and status labels under **Workspace › Plugins**. Restart the web and worker processes after enabling a repository, changing labels or rotating the webhook secret. Reconnects that change the installation require turning the switch off and on again. Turning off a repository stops intake and status updates immediately.
 
 An active workspace member with write access can add the `paws:start` label to an open issue. Paws posts one session link, applies `paws:started` and later `paws:in-review`, and closes the issue on merge. Cancellation leaves the issue open. Ask and answer questions in Paws. Linear label presets, blocker labels, project merge lanes, planning sessions and Linear updates do not apply.

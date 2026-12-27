@@ -25,6 +25,7 @@ import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { startFakeS3 } from "./fake-s3";
 import { githubSignIn } from "./github-sign-in";
 import { tempHome } from "./helpers";
+import { installPackagedPlugin } from "./packaged-plugin";
 import { pgliteServer } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
@@ -261,6 +262,7 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     PAWS_TEST_EXTERNAL_URL: external.url,
   };
 
+  await installPackagedPlugin(db, "github");
   const now = Date.now();
   await insertQueuedItem(db, { id: "acme-1", sessionKey: "acme-session", now });
   await seed(db, (q) =>

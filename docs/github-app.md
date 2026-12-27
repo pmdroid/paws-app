@@ -34,7 +34,7 @@ Paws needs no GitHub credential besides the App.
 
 ## Integrations
 
-Start Paws, sign in as a workspace admin, and open **Workspace > Integrations**.
+[Install the GitHub plugin](plugins.md#install-our-plugins), start Paws, sign in as a workspace admin, and open **Workspace > Integrations**.
 
 1. Select **Continue with GitHub** and authorize the App.
 2. If the App needs repository access, choose **Choose repositories on GitHub**, select the repositories on GitHub, then return to Paws and refresh the list.

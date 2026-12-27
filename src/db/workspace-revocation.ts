@@ -1,7 +1,7 @@
 import { and, asc, count, eq, inArray, isNull, max, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
-import { applyLinearCommandSteps } from "./commands";
+import { applyWorkCommandSteps } from "./commands";
 import { commandInstance } from "./command-delivery";
 import { emitJobReady } from "./jobs";
 import type { Q, Steps, Db } from "./db";
@@ -47,7 +47,7 @@ export function* changeWorkspaceRevocationSteps(
       member.linearUserId,
     );
     for (const item of items) {
-      const result = yield* applyLinearCommandSteps(
+      const result = yield* applyWorkCommandSteps(
         q,
         { type: "stop", source: "dashboard", itemId: item.id, requestedAt: input.now },
         input.now,

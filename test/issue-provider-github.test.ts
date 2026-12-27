@@ -257,7 +257,6 @@ test("a replay with a new delivery header starts once, with the bound repository
       },
       async changed() {},
       async closed() {},
-      async connectionChanged() {},
     },
   });
   try {
@@ -583,7 +582,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
   }
 }, 30000);
 
-test("repositories connected by the bundled copy go on with the installed package, each on its own", async () => {
+test("repositories connected before go on with the installed package, each on its own", async () => {
   const { db, close } = await tempStore();
   const ids: Record<string, number> = { [repository]: 55, "demo/api": 56 };
   const names = Object.keys(ids);
@@ -679,7 +678,14 @@ test("repositories connected by the bundled copy go on with the installed packag
     await before.intake.stop();
 
     await installPackagedPlugin(db, "github-issues");
-    const options = { store: db, folder, off: false, integrations: {}, github: true };
+    const options = {
+      store: db,
+      folder,
+      off: false,
+      integrations: {},
+      githubSignIn: true,
+      codeHost: true,
+    };
     const plugins = await startInstalledPlugins(options);
     expect(plugins.issueSources).toEqual([]);
     expect(plugins.repositoryTracker!.create).not.toBe(githubIssuesTracker.create);

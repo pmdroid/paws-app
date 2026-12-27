@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "bun:test";
 import { probeExecutionLifecycle } from "./local/execution-lifecycle";
 
-test("delegation execution finishes terminal work without a queue stall question", async () => {
+test("held work stays quiet, and finished blockers hand their result to the work that waited", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-execution-lifecycle-"));
   const names: string[] = [];
   try {
@@ -13,7 +13,7 @@ test("delegation execution finishes terminal work without a queue stall question
       assert(passed, name);
       names.push(name);
     });
-    assert.equal(names.length, 10);
+    assert.equal(names.length, 6);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

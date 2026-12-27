@@ -7,7 +7,7 @@ import { createFakeGitReader } from "../src/closeout-spec";
 import { doctorChecks, realProbe } from "../src/doctor";
 import { startPaws } from "../src/index";
 import { migratedHome, tempHome, withHomeStore } from "./helpers";
-import { storePlugin } from "./packaged-plugin";
+import { installPackagedPlugin, storePlugin } from "./packaged-plugin";
 import { seed } from "./pglite-fixtures";
 import { saveGitHubAppFields } from "../src/config";
 import { saveSecret } from "../src/credentials";
@@ -80,7 +80,9 @@ test("with GitHub, an installed GitHub Issues gets the repositories it was switc
       ...{ id: "github-issues", kind: "issue-provider", label: "GitHub Issues", apiVersion: 1 },
       ...{ needs: [], entry: "plugin.js", sha256: createHash("sha256").update(code).digest("hex") },
     };
+    // Why: GitHub Issues is stored first, so this also shows that the order doesn't matter.
     await storePlugin(db, manifest, new TextEncoder().encode(code));
+    await installPackagedPlugin(db, "github");
   });
   await (await startPaws(githubEnv(home))).stop();
   expect(globalThis).toHaveProperty("trackedBy", repository);

@@ -1,11 +1,11 @@
-export type LinearCommand = {
+export type WorkCommand = {
   type: "stop" | "cancel";
   itemId: string;
   source: "linear" | "dashboard";
   requestedAt: number;
 };
 
-export type CommandListener = (command: LinearCommand) => void;
+export type CommandListener = (command: WorkCommand) => void;
 
 export class CommandBus {
   private readonly listeners = new Set<CommandListener>();
@@ -17,12 +17,12 @@ export class CommandBus {
     };
   }
 
-  emit(command: LinearCommand): void {
+  emit(command: WorkCommand): void {
     for (const listener of this.listeners) listener(command);
   }
 }
 
-export function parseLinearCommand(payload: unknown): LinearCommand | null {
+export function parseWorkCommand(payload: unknown): WorkCommand | null {
   if (!payload || typeof payload !== "object") return null;
   const record = payload as Record<string, unknown>;
   if (record.type !== "stop" && record.type !== "cancel") return null;

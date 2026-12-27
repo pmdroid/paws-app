@@ -9,7 +9,7 @@ A standalone Paws runs on one Linux computer for one person. It needs no Paws ac
 - A computer with Ubuntu 24.04, `amd64` or `arm64`, root access and a working `/dev/kvm`.
 - By default Paws keeps 4 CPUs and 8 GB of memory for the host and gives each issue VM 2 CPUs and 4 GB. Two VMs at once need 8 CPUs and 16 GB that the system reports as usable, three need 10 CPUs and 20 GB. A computer sold with 16 GB reports a little less, so there keep less for the host. You choose the size of a VM when you add the machine, and what the host keeps later in **Workspace › Issue VMs**.
 - Free disk space for the VMs: 150 GB is enough for three.
-- A browser on that computer. A desktop is easiest. On a server, forward the same port over SSH: `ssh -L 8787:127.0.0.1:8787 <server>`, then open `http://127.0.0.1:8787`.
+- A browser on that computer, or on another device of your tailnet ([Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer)). On a server without Tailscale, forward the same port over SSH: `ssh -L 8787:127.0.0.1:8787 <server>`, then open `http://127.0.0.1:8787`.
 - An account for one coding agent: Claude, Codex or OpenCode.
 
 Install the host tools:
@@ -34,7 +34,7 @@ These downloads, and Bun's own installer, are the only steps that use GitHub. Ev
 
 ## Make a certificate for the issue VMs
 
-The dashboard listens only on `127.0.0.1`. The computer and its issue VMs reach Paws through two other addresses, which need HTTPS. Pick a name for them, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
+The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through two other addresses, which need HTTPS. Pick a name for them, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
 
 ```sh
 echo "192.168.1.20 paws.home.arpa" | sudo tee -a /etc/hosts
@@ -110,13 +110,9 @@ Keep Paws and the runner on releases that belong together. A Paws that is newer 
 
 ## Install one agent and sign it in
 
-A new Paws has no coding agent. Stop Paws and install the plugin of the one you use, here Claude, from the repository folder. For the others, take `packages/plugin-codex` or `packages/plugin-opencode`:
+A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and [restart Paws](#start-paws). Paws [builds the plugin](plugins.md#install-our-plugins) from the repository folder that it runs from.
 
-```sh
-bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-claude
-```
-
-Start Paws again, open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Changing code needs a reviewer too, see [Work on a folder of this computer](#work-on-a-folder-of-this-computer). Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
+Then open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Changing code needs a reviewer too, see [Work on a folder of this computer](#work-on-a-folder-of-this-computer). Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
 
 ## Ask, plan and make files
 
@@ -133,8 +129,10 @@ You can have 2 issue VMs at once, so a third piece of work waits until one is fr
 Paws can work on a Git repository that is on the same computer. It makes its own copy of one branch and works there. It writes to your folder only when you accept a change, and then it adds one new branch.
 
 1. Commit two files to the branch: `.agents/paws.yaml`, with at least the line `version: 1`, and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
-2. Open **New work**. Under **Folders on this computer**, enter the folder's full path. Paws takes the branch that is checked out, unless you name another one. Select **Add folder**.
-3. Choose the folder as the repository of new work.
+2. Open **New work**. Under **Folders on this computer**, select **Choose a folder**. The list starts in the home folder of the user that Paws runs as. Select a name to open that folder, or **Up** to leave it.
+3. Folders marked **Git folder** hold a repository. Select **Use** next to one, and Paws adds it and chooses it as the repository of the new work. If Paws can already see that it can't use a Git folder, the list says why.
+
+Paws takes the branch that is checked out. For another one, enter its name under **Branch** before you select **Use**. Hidden folders aren't in the list, and it shows at most 500 folders at a time. A network or shared disk is marked, and Paws looks inside only when you open it. Links to such a disk aren't in the list. For any other folder, enter its full path and select **Add folder**.
 
 Paws has another agent or model review each change, by default Codex. Install and sign in Codex too, or set another reviewer in `~/paws.env` and restart Paws. With only Claude, use a different model than the one that does the work, such as `PAWS_DEFAULT_REVIEWER_AGENT=claude` and `PAWS_DEFAULT_REVIEWER_MODEL=claude-sonnet-5-6`. With two agents, choose which one does the work under **Workspace › Agents**.
 
@@ -142,7 +140,7 @@ What you can rely on:
 
 - **Only committed work is copied.** Changed, staged and new files stay out until you commit them. Paws reads new commits of the branch each time work starts.
 - **What you have stays as it is.** Paws changes none of your files, branches and settings, and starts none of the programs that the folder's Git settings and hooks name.
-- **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is.
+- **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is. The list to choose from shows folders, never files, and only on the dashboard of a Paws that runs without sign-in. Everyone with an account on this computer can open that dashboard, and so can the devices of your tailnet if you opened Paws to it. There they can see the names of your folders too.
 
 Commits that Paws makes there have the author `Paws <paws@paws.invalid>`.
 
@@ -161,7 +159,7 @@ Paws refuses a folder that it can't copy safely and says why. It checks this aga
 | A folder of another user                                 | Run Paws as the user that owns the folder                                            |
 | A damaged or very large repository                       | Repair it with a new clone. Paws reads at most 2 million files and folders in `.git` |
 
-If Paws runs in a container, it sees only folders that are mounted there. Enter the folder's path inside the container. Paws can work on a folder that is mounted read-only, but to accept a change it must be able to write there, as the user that owns the folder.
+If Paws runs in a container, it sees only folders that are mounted there. Choose the folder where it is inside the container. Paws can work on a folder that is mounted read-only, but to accept a change it must be able to write there, as the user that owns the folder.
 
 ### Review and accept a change
 
@@ -193,8 +191,8 @@ Good to know:
 ## What a standalone Paws can't do yet
 
 - Change a branch that you already have. An accepted change always becomes a new branch, and you merge it yourself.
-- Connect GitHub or Linear while it is open without sign-in.
-- Serve more than one person, or a browser on another computer at another address. There are no invites.
+- Connect GitHub or Linear while it is open without sign-in. That is why **Workspace › Plugins** lists neither them nor GitHub Issues.
+- Serve more than one person, or a browser on another computer outside your tailnet. There are no invites.
 - Receive webhooks, or answer scripts and `curl`: only your own browser gets in.
 - Turn into a Paws with sign-in. To use Linear or GitHub, set up a new Paws with an empty database and [workspace access](workspace-access.md); the work of this one stays behind.
 - Run issue VMs on a computer without KVM, unless you use a [cloud provider](create-vm.md#issue-vms) and it can reach your two HTTPS addresses.

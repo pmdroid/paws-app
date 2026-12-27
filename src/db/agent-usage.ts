@@ -12,7 +12,7 @@ import {
   sql,
   type SQLWrapper,
 } from "drizzle-orm";
-import { ulid } from "../core";
+import { evidenceModel, ulid } from "../core";
 import { providerUsageSteps } from "./account-provider-usage";
 import {
   costConditions,
@@ -39,6 +39,7 @@ type AgentTurnUsage = {
   repository: string | null;
   agent: string;
   model: string | null;
+  identity?: { provider: string; model: string };
   accountId: string | null;
   observedAt: number;
   review?: boolean;
@@ -128,6 +129,7 @@ export function* recordAgentUsageSteps(
             .from(workItem)
             .where(eq(workItem.id, turn.itemId)),
         );
+  const model = evidenceModel(turn.identity, turn.model);
   const usage = turn.usage;
   const sessionId = usage?.sessionId ?? null;
   const cost = usage?.cost;
@@ -161,7 +163,7 @@ export function* recordAgentUsageSteps(
         linearProjectName: item?.linearProjectName ?? null,
         repository: turn.repository,
         agent: turn.agent,
-        model: turn.model,
+        model,
         accountId: turn.accountId,
         billing: yield* billingSteps(q, turn),
         sessionId,
@@ -196,7 +198,7 @@ export function* recordAgentUsageSteps(
   );
   if (!inserted) return;
   const { costMicros: costDelta, ...tokens } = inserted;
-  const labels = { agent: turn.agent, model: turn.model ?? "unknown" };
+  const labels = { agent: turn.agent, model: model ?? "unknown" };
   afterCommit(q, () => {
     for (const [kind, value] of Object.entries(tokens))
       if (value !== null && value > 0) increment("agent.tokens", { ...labels, kind }, value);

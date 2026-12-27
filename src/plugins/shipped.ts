@@ -114,15 +114,3 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     release: null,
   },
 ];
-
-/* Why: What people can recognise as a plugin and that still ships with Paws. The built-in stages always run, so they aren't listed. */
-export const BUNDLED_PLUGINS: readonly {
-  id: string;
-  kind: PluginDefinition["kind"];
-  label: string;
-}[] = [
-  { id: "github", kind: "code-host", label: "GitHub" },
-  { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
-  { id: "boat", kind: "vm-provider", label: "Boat" },
-  { id: "hetzner", kind: "vm-provider", label: "Hetzner" },
-];

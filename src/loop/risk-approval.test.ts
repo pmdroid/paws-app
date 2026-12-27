@@ -2,7 +2,7 @@ import { Orchestrator } from "./orchestrator";
 import { RiskDisplayReader } from "./risk-display";
 import { pullRequestReadyResponse } from "./pull-request-response";
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { eq, like, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,14 +16,12 @@ import {
   setReviewFindingStatus,
   beginImplementRun,
   enqueueJob,
-  enqueueOutboxOnce,
   createMcpGrantSteps,
   getLinkAsk,
   getRiskFixSteps,
   insertMcpWorkOriginSteps,
   upsertMcpClientSteps,
   getWorkItem,
-  insertQueuedItem,
   listJobs,
   listWorkItemEventRows,
   listOutbox,
@@ -35,29 +33,28 @@ import {
   saveCheckpoint,
   type Db,
 } from "../db";
-import { findOpenQuestion, LINK_ASK_REMINDER_MS } from "../questions";
-import { saveSchedulingContextSteps } from "../scheduler";
-import { createFakeTracker } from "../linear";
-import { deliverLinearOutbox } from "./dispatch";
-import { decideLinkAsk, guideLinkAsk } from "./link-ask";
+import { findOpenQuestion, pawsAnswererId } from "../questions";
+import { decideLinkAsk } from "./link-ask";
 import { mergeable } from "../merge";
 import { classifyPathsRisk } from "./candidate-risk";
 import {
   askRiskApproval,
   mcpRiskAskDetail,
   riskApprovalFor,
-  RISK_REPLY_NOTE,
   riskApprovalsSteps,
 } from "./risk-approval";
 
 import { automaticRiskApprovalSteps } from "./automatic-risk-approval";
 import { createDbCloseoutProgress } from "./closeout-progress";
-import { saveChangedPaths, seed } from "../../test/pglite-fixtures";
+import { saveChangedPaths } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { addTestMember, insertSavedWork } from "../../test/saved-work-item";
+import { askedQuestions, TEST_STARTER, TEST_WORKSPACE } from "../../test/start-work";
 
 const NOW = 1_700_000_000_000;
 const PUBLIC_URL = "https://paws.example/";
-const actor = { workspaceId: "ws", userId: "user-lead", name: "Lea" };
+const actor = { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" };
+const ada = pawsAnswererId(TEST_STARTER);
 
 let repo = "";
 const heads = {
@@ -132,10 +129,10 @@ async function held(head = heads.s, base = heads.base) {
   const close = () => (closing ??= store.close());
   open.push(close);
   const { db } = store;
-  const item = await insertQueuedItem(db, {
+  const item = await insertSavedWork(db, {
     id: "ENG-106",
-    sessionKey: "ses_1",
     title: "Token rotation",
+    now: NOW - 20,
   });
   await beginImplementRun(db, item.id, NOW - 10);
   await applyWorkItemEvent(db, item.id, "turn_ended");
@@ -145,43 +142,13 @@ async function held(head = heads.s, base = heads.base) {
     baseSha: base,
     wipCommit: head,
   });
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.workItem)
-        .set({ delegatedBy: "delegator" })
-        .where(eq(q.t.workItem.id, item.id)),
-    ),
-  );
-  await db.run((q) =>
-    saveSchedulingContextSteps(q, { itemId: item.id, projectId: "project", projectLeadId: "lead" }),
-  );
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: NOW }),
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: "user-lead", linearUserId: "lead", name: "Lea", email: "lea@example.com" }),
-  );
   await enqueueJob(db, {
     queue: JOB_KIND.merge,
     payload: { itemId: item.id },
     now: NOW - 5,
   });
-  await enqueueOutboxOnce(db, {
-    target: "linear",
-    op: "activity",
-    orderingKey: "ses_1",
-    idempotencyKey: `pull-request-ready:${item.id}:0`,
-    payload: { id: crypto.randomUUID(), sessionId: "ses_1", kind: "response", body: "Opened #1." },
-    now: NOW - 4,
-  });
   await classify(db, head, base);
-  return { db, close, itemId: item.id };
+  return { db, close, itemId: item.id, sessionId: item.sessionId };
 }
 
 const exec = (db: Db, statement: ReturnType<typeof sql>) => db.orm.execute(statement);
@@ -235,7 +202,7 @@ async function asked(head = heads.s, configError?: (base: string) => Promise<str
     ...(configError ? { configError } : {}),
   });
   expect(outcome).toBe("asked");
-  return { ...fixture, question: (await findOpenQuestion(fixture.db, "ses_1"))! };
+  return { ...fixture, question: (await findOpenQuestion(fixture.db, fixture.sessionId))! };
 }
 
 function approval(db: Db, head: string) {
@@ -276,7 +243,7 @@ async function riskApproved() {
     questionId: fixture.question.id,
     decision: "approve",
     note: null,
-    answeredBy: "delegator",
+    answeredBy: ada,
     actor,
     now: NOW + 100,
   });
@@ -326,7 +293,7 @@ test("the risk ask says when the head's .agents/paws.yaml doesn't parse", async 
   );
 });
 
-test("a high-risk head is asked with a link: Markdown, options, the link on the session", async () => {
+test("a high-risk head is asked with a link, a detail and options", async () => {
   const { db, itemId, question } = await asked();
   expect(await approval(db, heads.s)).toBe("missing");
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
@@ -335,22 +302,14 @@ test("a high-risk head is asked with a link: Markdown, options, the link on the 
     kind: "risk",
     headCommit: heads.s,
     link: "https://paws.example/dashboard/issues/ENG-106#risk",
-    answerers: ["delegator", "lead"],
     detail: "High-risk paths changed: `session.ts`.",
   });
-  const elicitations = (await listOutbox(db)).filter((row) => row.op === "elicitation");
-  expect(elicitations).toHaveLength(1);
-  const payload = elicitations[0]!.payload as { options: unknown[]; body: string };
-  expect(payload.options).toEqual([`Approve ${heads.s.slice(0, 7)}`, "Request changes", "Stop"]);
-  expect(payload.body).toContain(`High-risk changes in ${heads.s.slice(0, 7)} need your approval.`);
-  expect(payload.body).toContain("High-risk paths changed: `session.ts`.");
-  expect(payload.body).toContain(
-    "Decide in Paws: https://paws.example/dashboard/issues/ENG-106#risk",
+  expect(await askedQuestions(db)).toHaveLength(1);
+  expect(question.options).toEqual([`Approve ${heads.s.slice(0, 7)}`, "Request changes", "Stop"]);
+  expect(question.body).toContain(
+    `High-risk changes in ${heads.s.slice(0, 7)} need your approval.`,
   );
-  expect(payload.body).toContain("Choose an option above, or reply to send the agent guidance.");
-  expect((await listJobs(db)).find((job) => job.queue === JOB_KIND.linkAskReminder)?.runAt).toBe(
-    NOW + LINK_ASK_REMINDER_MS,
-  );
+  expect(question.body).toContain("High-risk paths changed: `session.ts`.");
 });
 
 test("a normal-tier head, or a Paws without an https link, needs no approval", async () => {
@@ -393,7 +352,7 @@ test("Approve on the Risk card binds to S and sends the item back to the merge q
     questionId: question.id,
     decision: "approve",
     note: null,
-    answeredBy: "delegator",
+    answeredBy: ada,
     actor,
     now: NOW + 100,
   });
@@ -418,14 +377,9 @@ test("Approve on the Risk card binds to S and sends the item back to the merge q
     {
       key: `risk-approval:decided:${question.id}`,
       kind: "response",
-      body: `Lea approved the high-risk changes in ${heads.s.slice(0, 7)} in Paws. The pull request joins the merge queue.`,
+      body: `Ada approved the high-risk changes in ${heads.s.slice(0, 7)} in Paws. The pull request joins the merge queue.`,
     },
   ]);
-  expect(
-    (await listOutbox(db)).some(
-      (row) => row.idempotencyKey === `link-ask-url-removed:${question.id}`,
-    ),
-  ).toBe(true);
 });
 
 test("Request changes on the Risk card restarts the item with the note", async () => {
@@ -434,7 +388,7 @@ test("Request changes on the Risk card restarts the item with the note", async (
     questionId: question.id,
     decision: "changes",
     note: "Keep the old tokens valid for a day.",
-    answeredBy: "lead",
+    answeredBy: ada,
     actor,
     now: NOW + 100,
   });
@@ -450,39 +404,13 @@ test("Request changes on the Risk card restarts the item with the note", async (
   expect(await approval(db, heads.s)).toBe("missing");
 });
 
-test("a Linear reply requests changes and never approves, even when it says approve", async () => {
-  const { db, itemId, question } = await asked();
-  expect(
-    await guideLinkAsk(db, {
-      questionId: question.id,
-      eventKey: "reply-1",
-      body: "approve",
-      answeredBy: "delegator",
-      now: NOW + 100,
-    }),
-  ).toBe(true);
-  expect(await approval(db, heads.s)).toBe("missing");
-  expect(await db.run((q) => riskApprovalsSteps(q, itemId))).toEqual([]);
-  expect(await getLinkAsk(db, question.id)).toMatchObject({
-    decision: null,
-    closedReason: "guidance",
-  });
-  expect((await getWorkItem(db, itemId))?.state).toBe("queued");
-  expect(await resumes(db)).toEqual([
-    expect.objectContaining({ reason: "review", handoff: expect.stringContaining("approve") }),
-  ]);
-  expect(await activities(db)).toEqual([
-    { key: `risk-approval:reply:${question.id}`, kind: "thought", body: RISK_REPLY_NOTE },
-  ]);
-});
-
 test("Stop stops the item and leaves the pull request open", async () => {
   const { db, itemId, question } = await asked();
   const outcome = await decideLinkAsk(db, {
     questionId: question.id,
     decision: "stop",
     note: null,
-    answeredBy: "lead",
+    answeredBy: ada,
     actor,
     now: NOW + 100,
   });
@@ -490,7 +418,7 @@ test("Stop stops the item and leaves the pull request open", async () => {
   expect((await getWorkItem(db, itemId))?.state).toBe("cancelled");
   expect(await getLinkAsk(db, question.id)).toMatchObject({
     closedReason: "cancelled",
-    decidedBy: "lead",
+    decidedBy: ada,
   });
   expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.closeStoppedPull)).toEqual([]);
   const stopped = (await listOutbox(db)).find((row) =>
@@ -501,16 +429,17 @@ test("Stop stops the item and leaves the pull request open", async () => {
   expect(payload?.body).toContain("The pull request stays open.");
 });
 
-test("someone who is neither the delegator nor the lead cannot answer", async () => {
+test("a member who neither started the work nor is an admin cannot answer", async () => {
   const { db, itemId, question } = await asked();
+  await addTestMember(db, "colleague", NOW);
   for (const decision of ["approve", "changes", "stop"] as const)
     expect(
       await decideLinkAsk(db, {
         questionId: question.id,
         decision,
         note: decision === "changes" ? "Rewrite it." : null,
-        answeredBy: "someone",
-        actor,
+        answeredBy: pawsAnswererId("colleague"),
+        actor: { ...actor, userId: "colleague", name: "colleague" },
         now: NOW + 100,
       }),
     ).toBe("forbidden");
@@ -534,7 +463,7 @@ test("Stop only fits a risk approval", async () => {
       questionId: question.id,
       decision: "stop",
       note: null,
-      answeredBy: "lead",
+      answeredBy: ada,
       actor,
       now: NOW + 100,
     }),
@@ -547,7 +476,7 @@ test("a new head after the approval needs a new approval; a rebase onto main kee
     questionId: question.id,
     decision: "approve",
     note: null,
-    answeredBy: "delegator",
+    answeredBy: ada,
     actor,
     now: NOW + 100,
   });
@@ -555,48 +484,6 @@ test("a new head after the approval needs a new approval; a rebase onto main kee
   expect(await approval(db, heads.rebased)).toBe("approved");
   await classify(db, heads.changed, heads.newMain);
   expect(await approval(db, heads.changed)).toBe("missing");
-});
-
-test("the ask, its link and the decision reach Linear after the pull request response", async () => {
-  const { db, question } = await asked();
-  const tracker = createFakeTracker();
-  const delivered = new Set<number>();
-  const deliver = async () => {
-    for (const row of await listOutbox(db, "ses_1")) {
-      if (delivered.has(row.id)) continue;
-      delivered.add(row.id);
-      await deliverLinearOutbox(row, tracker, async () => {}, undefined, db);
-    }
-  };
-  await deliver();
-  expect(tracker.questions).toHaveLength(1);
-  expect(tracker.sessionUpdates).toContainEqual(
-    expect.objectContaining({
-      addedExternalUrls: [
-        { label: "Review risk", url: "https://paws.example/dashboard/issues/ENG-106#risk" },
-      ],
-    }),
-  );
-  await decideLinkAsk(db, {
-    questionId: question.id,
-    decision: "changes",
-    note: "Split it.",
-    answeredBy: "lead",
-    actor,
-    now: NOW + 100,
-  });
-  await enqueueOutboxOnce(db, {
-    target: "linear",
-    op: "activity",
-    orderingKey: "ses_1",
-    idempotencyKey: "progress:1",
-    payload: { id: crypto.randomUUID(), sessionId: "ses_1", kind: "thought", body: "Reading." },
-    now: NOW + 200,
-  });
-  await deliver();
-  const bodies = tracker.progress.map((update) => update.body);
-  expect(bodies.some((body) => body?.includes("requested changes to"))).toBe(true);
-  expect(bodies).not.toContain("Reading.");
 });
 
 test("a CI fix that only changes a test keeps the approval and merges without a new ask", async () => {
@@ -625,12 +512,12 @@ test("a CI fix that only changes a test keeps the approval and merges without a 
   expect(riskCarryOverReason(heads.s, ["test/x.test.ts"])).toBe(
     `The approval of ${heads.s.slice(0, 7)} carried over: none of the files the fix changed since then is a high-risk path (\`test/x.test.ts\`).`,
   );
-  expect((await listOutbox(db)).filter((row) => row.op === "elicitation")).toHaveLength(1);
+  expect(await askedQuestions(db)).toHaveLength(1);
   expect((await getWorkItem(db, itemId))?.state).toBe("merge_queue");
 });
 
 test("a fix that changes a high-risk path asks again and lists only that change", async () => {
-  const { db, itemId } = await riskApproved();
+  const { db, itemId, sessionId } = await riskApproved();
   await fixAccepted(db, heads.authFix, heads.base);
   expect(await approvalWithFixes(db, heads.authFix)).toBe("missing");
   expect(
@@ -641,7 +528,7 @@ test("a fix that changes a high-risk path asks again and lists only that change"
       now: NOW + 600,
     }),
   ).toBe("asked");
-  const ask = (await findOpenQuestion(db, "ses_1"))!;
+  const ask = (await findOpenQuestion(db, sessionId))!;
   const detail = `High-risk paths the fix changed since the approved ${heads.s.slice(0, 7)}: \`src/auth/session.ts\`.`;
   expect(await getLinkAsk(db, ask.id)).toMatchObject({
     kind: "risk",
@@ -649,9 +536,8 @@ test("a fix that changes a high-risk path asks again and lists only that change"
     detail,
   });
   expect((await getLinkAsk(db, ask.id))?.detail).not.toContain("`session.ts`");
-  const elicitations = (await listOutbox(db)).filter((row) => row.op === "elicitation");
-  expect(elicitations).toHaveLength(2);
-  expect((elicitations[1]!.payload as { body: string }).body).toContain(detail);
+  expect(await askedQuestions(db)).toHaveLength(2);
+  expect(ask.body).toContain(detail);
 });
 
 test("a CI fix on a rebased head counts only the fix's own files, not main's", async () => {
@@ -706,13 +592,12 @@ test("a carried-over approval is checked again against the high-risk paths in fo
 });
 
 test("a rebase that changed the patch asks again, even when the change is only a test", async () => {
-  const { db, itemId } = await asked(heads.both);
-  const question = (await findOpenQuestion(db, "ses_1"))!;
+  const { db, itemId, question } = await asked(heads.both);
   await decideLinkAsk(db, {
     questionId: question.id,
     decision: "approve",
     note: null,
-    answeredBy: "delegator",
+    answeredBy: ada,
     actor,
     now: NOW + 100,
   });
@@ -835,7 +720,7 @@ async function automaticMerge(f: Awaited<ReturnType<typeof cleanRiskFixture>>) {
         now: NOW,
       }),
     ).toBe("asked");
-    expect(await findOpenQuestion(f.db, "ses_1")).not.toBeNull();
+    expect(await findOpenQuestion(f.db, f.sessionId)).not.toBeNull();
   }
   return verdict;
 }
@@ -846,7 +731,7 @@ test("opt-in clean reviews at S pass mergeable without a question, writes or app
   expect(await automaticMerge(f)).toEqual({ ok: true });
   expect(await contents(f.db)).toBe(before);
   expect(await f.db.run((q) => riskApprovalsSteps(q, f.itemId))).toEqual([]);
-  expect(await findOpenQuestion(f.db, "ses_1")).toBeNull();
+  expect(await findOpenQuestion(f.db, f.sessionId)).toBeNull();
   await f.close();
 });
 
@@ -1089,7 +974,7 @@ for (const severity of ["P2", "P3"] as const) {
     const f = await cleanRiskFixture();
     await f.step("security-review", "Original report", [severity]);
     await f.report("security-review", severity, "Same finding");
-    await insertQueuedItem(f.db, { id: "other-item", sessionKey: "other-session", title: "Other" });
+    await insertSavedWork(f.db, { id: "other-item", title: "Other" });
     await recordReviewFindings(f.db, {
       itemId: "other-item",
       repository: "acme/repo",
@@ -1124,7 +1009,7 @@ for (const severity of ["P0", "P1", "P2"] as const) {
       id: finding.id,
       status: "dismissed",
       reason: "Acknowledged",
-      by: "user-lead",
+      by: "starter",
       now: NOW,
     });
     expect(await f.read()).toBe("missing");
@@ -1227,14 +1112,14 @@ test("a new or reopened finding at S revokes automatic eligibility", async () =>
     id: finding.id,
     status: "dismissed",
     reason: "Reviewed",
-    by: "user-lead",
+    by: "starter",
     now: NOW,
   });
   expect(await f.read()).toBe("approved");
   await setReviewFindingStatus(f.db, {
     id: finding.id,
     status: "open",
-    by: "user-lead",
+    by: "starter",
     now: NOW + 1,
   });
   expect(await automaticMerge(f)).toEqual({ ok: false, block: "risk_approval" });
@@ -1258,7 +1143,7 @@ for (const enabled of [undefined, false]) {
 }
 
 for (const scenario of ["clean", "P2", "missing security", "rules change", "off"] as const) {
-  test(`the sole PR response uses the shared risk explanation for ${scenario}`, async () => {
+  test(`the pull request response uses the shared risk explanation for ${scenario}`, async () => {
     const f = await cleanRiskFixture();
     const display = new RiskDisplayReader({
       store: f.db,
@@ -1298,39 +1183,6 @@ for (const scenario of ["clean", "P2", "missing security", "rules change", "off"
         filed: [],
       });
       expect(body).toContain(expected);
-      const payload = {
-        id: crypto.randomUUID(),
-        sessionId: "ses_1",
-        itemId: f.itemId,
-        kind: "response",
-        body,
-      };
-      await f.db.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.outbox)
-            .set({ payload })
-            .where(like(q.t.outbox.idempotencyKey, "pull-request-ready:%")),
-        ),
-      );
-      await enqueueOutboxOnce(f.db, {
-        target: "linear",
-        op: "activity",
-        orderingKey: "ses_1",
-        idempotencyKey: "late-risk-status",
-        payload: {
-          id: crypto.randomUUID(),
-          sessionId: "ses_1",
-          kind: "thought",
-          body: "Later risk update",
-        },
-        now: NOW,
-      });
-      const tracker = createFakeTracker();
-      for (const row of await listOutbox(f.db, "ses_1"))
-        await deliverLinearOutbox(row, tracker, async () => {}, undefined, f.db);
-      expect(tracker.progress).toHaveLength(1);
-      expect(tracker.progress[0]?.body).toBe(body);
       expect(await f.read({ autoApproveHighRisk: scenario !== "off" })).toBe(
         scenario === "clean" ? "approved" : "missing",
       );
@@ -1341,7 +1193,7 @@ for (const scenario of ["clean", "P2", "missing security", "rules change", "off"
   });
 }
 
-test("an unreadable risk row cannot prevent the sole pull-request response", async () => {
+test("an unreadable risk row cannot prevent the pull request response", async () => {
   const f = await cleanRiskFixture();
   const display = new RiskDisplayReader({
     store: f.db,
@@ -1403,46 +1255,25 @@ test("local mirrors-off compares unpublished commits without GitHub", async () =
 });
 
 const MCP_CLIENT = "https://agent.example/metadata.json";
-const starter = { workspaceId: "ws", userId: "user-starter", name: "Sam" };
-const admin = { workspaceId: "ws", userId: "user-admin", name: "Ada" };
-const member = { workspaceId: "ws", userId: "user-other", name: "Ole" };
+const starter = { workspaceId: TEST_WORKSPACE, userId: "user-starter", name: "Sam" };
+const admin = { workspaceId: TEST_WORKSPACE, userId: "user-admin", name: "Ada" };
+const member = { workspaceId: TEST_WORKSPACE, userId: "user-other", name: "Ole" };
 
 async function throughMcp(db: Db, clientName = "Example agent") {
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.workspaceUser).values([
-        { id: "user-agent", linearUserId: "agent-owner", name: "Al", email: "al@example.com" },
-        { id: "user-starter", linearUserId: "starter", name: "Sam", email: "sam@example.com" },
-        { id: "user-admin", linearUserId: "admin", name: "Ada", email: "ada@example.com" },
-        { id: "user-other", linearUserId: "other", name: "Ole", email: "ole@example.com" },
-      ]),
-    (q) =>
-      q.orm.insert(q.t.workspaceMember).values(
-        (["user-agent", "user-starter", "user-admin", "user-other"] as const).map((userId) => ({
-          workspaceId: "ws",
-          userId,
-          role: userId === "user-admin" ? "admin" : "member",
-          source: "linear",
-          active: 1,
-          checkedAt: NOW,
-        })),
-      ),
-    (q) =>
-      q.orm.insert(q.t.workStart).values({
-        itemId: "ENG-106",
-        workspaceId: "ws",
-        idempotencyKey: "mcp-key",
-        mode: "code",
-        proposedBy: "user-agent",
-        proposedAt: NOW - 20,
-        startedBy: "user-starter",
-        startedAt: NOW - 15,
-      }),
+  for (const userId of ["user-agent", "user-starter", "user-other"])
+    await addTestMember(db, userId, NOW);
+  await addTestMember(db, "user-admin", NOW, "admin");
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workStart)
+        .set({ proposedBy: "user-agent", startedBy: "user-starter" })
+        .where(eq(q.t.workStart.itemId, "ENG-106")),
+    ),
   );
   await db.run(function* (q) {
     yield* upsertMcpClientSteps(q, {
-      workspaceId: "ws",
+      workspaceId: TEST_WORKSPACE,
       clientId: MCP_CLIENT,
       kind: "cimd",
       name: clientName,
@@ -1452,7 +1283,7 @@ async function throughMcp(db: Db, clientName = "Example agent") {
     });
     yield* createMcpGrantSteps(q, {
       id: "G1",
-      workspaceId: "ws",
+      workspaceId: TEST_WORKSPACE,
       userId: "user-agent",
       clientId: MCP_CLIENT,
       label: "Connection",
@@ -1463,7 +1294,7 @@ async function throughMcp(db: Db, clientName = "Example agent") {
     });
     yield* insertMcpWorkOriginSteps(q, {
       itemId: "ENG-106",
-      workspaceId: "ws",
+      workspaceId: TEST_WORKSPACE,
       grantId: "G1",
       requestDigest: "digest",
       createdAt: NOW - 20,
@@ -1494,7 +1325,7 @@ async function mcpAsked(publicUrl: string | null = PUBLIC_URL) {
     now: NOW,
   });
   expect(outcome).toBe("asked");
-  return { ...fixture, question: (await findOpenQuestion(fixture.db, "ses_1"))! };
+  return { ...fixture, question: (await findOpenQuestion(fixture.db, fixture.sessionId))! };
 }
 
 function decide(
@@ -1517,7 +1348,7 @@ const mcpAsk = (head: string) =>
   `This work was added by an external agent through “Example agent”. A person has to approve commit ${head.slice(0, 7)} before it merges.`;
 
 test("MCP-added normal-tier work without an approval is missing and asks once with the client name", async () => {
-  const { db, itemId } = await held();
+  const { db, itemId, sessionId } = await held();
   await normalTier(db);
   await throughMcp(db);
   expect(await approval(db, heads.s)).toBe("missing");
@@ -1530,11 +1361,10 @@ test("MCP-added normal-tier work without an approval is missing and asks once wi
     });
   expect(await ask()).toBe("asked");
   expect(await ask()).toBe("unavailable");
-  const question = (await findOpenQuestion(db, "ses_1"))!;
+  const question = (await findOpenQuestion(db, sessionId))!;
   expect((await getLinkAsk(db, question.id))?.detail).toBe(mcpAsk(heads.s));
-  const elicitations = (await listOutbox(db)).filter((row) => row.op === "elicitation");
-  expect(elicitations).toHaveLength(1);
-  const body = (elicitations[0]!.payload as { body: string }).body;
+  expect(await askedQuestions(db)).toHaveLength(1);
+  const { body } = question;
   expect(body).toContain(
     `Commit ${heads.s.slice(0, 7)} needs a person's approval before it merges.`,
   );
@@ -1584,7 +1414,7 @@ test("MCP-added work with clean reviews and automatic approval on is still missi
 });
 
 test("MCP-added work on a Paws with the risk gate off is missing, asks and can be approved", async () => {
-  const { db } = await held();
+  const { db, sessionId } = await held();
   await throughMcp(db);
   for (const publicUrl of [null, "http://127.0.0.1:8787"])
     expect(
@@ -1603,7 +1433,7 @@ test("MCP-added work on a Paws with the risk gate off is missing, asks and can b
       now: NOW,
     }),
   ).toBe("asked");
-  const question = (await findOpenQuestion(db, "ses_1"))!;
+  const question = (await findOpenQuestion(db, sessionId))!;
   expect(await getLinkAsk(db, question.id)).toMatchObject({ kind: "risk", link: "" });
   expect(await decide(db, question.id, admin)).toBe("answered");
   expect(
@@ -1616,21 +1446,20 @@ test("MCP-added work on a Paws with the risk gate off is missing, asks and can b
   ).toBe("approved");
 });
 
-test("only the starter or an admin decides MCP-added work, not other members or the Linear answerers", async () => {
+test("only the starter or an admin decides MCP-added work, not other members or a listed answerer", async () => {
   const { db, itemId, question } = await mcpAsked();
-  for (const who of [member, actor, { ...admin, workspaceId: "other-ws" }])
+  for (const who of [member, { ...admin, workspaceId: "other-ws" }])
     for (const decision of ["approve", "changes", "stop"] as const)
       expect(await decide(db, question.id, who, decision)).toBe("forbidden");
-  expect(
-    await decideLinkAsk(db, {
-      questionId: question.id,
-      decision: "approve",
-      note: null,
-      answeredBy: "delegator",
-      actor,
-      now: NOW + 100,
-    }),
-  ).toBe("forbidden");
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.linkAsk)
+        .set({ answerers: [member.userId] })
+        .where(eq(q.t.linkAsk.questionId, question.id)),
+    ),
+  );
+  expect(await decide(db, question.id, member)).toBe("forbidden");
   expect(await approval(db, heads.s)).toBe("missing");
   expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
   expect(await decide(db, question.id, admin)).toBe("answered");

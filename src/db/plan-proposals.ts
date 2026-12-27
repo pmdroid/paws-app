@@ -104,21 +104,6 @@ export function* recordPlanFiledSteps(
   return proposal;
 }
 
-export async function recordPlanProjectProgress(
-  store: Db,
-  questionId: string,
-  filed: PlanProjectFiled,
-): Promise<void> {
-  await store.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.planProposal)
-        .set({ projectFiled: filed })
-        .where(and(eq(q.t.planProposal.questionId, questionId), isNull(q.t.planProposal.filed))),
-    ),
-  );
-}
-
 export function* completePlanTaskSteps(q: Q, itemId: string, now: number) {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item || item.state !== "awaiting_input" || item.cancelRequested)

@@ -5,17 +5,12 @@ export { elicitationBody, handoffNote } from "./note";
 export {
   LINK_ASK_ACTIONS,
   LINK_ASK_ANCHORS,
-  LINK_ASK_REMINDER_MS,
-  LINK_ASK_REPLY,
   linkAskBody,
-  linkAskChoices,
   linkAskDecidedNote,
   linkAskHandoff,
-  linkAskReminderBody,
   linkAskTitle,
   reviewRoundsDetail,
   openLinkAskSteps,
-  removeLinkAskUrlSteps,
   shortCommit,
 } from "./link-ask";
 export {
@@ -24,9 +19,7 @@ export {
   QUESTION_ANSWER_JOB,
   runQueuedAnswer,
   isPawsAnswerKind,
-  pawsAnswerNote,
   pawsAnswererId,
-  pawsOnlySession,
   QUESTION_ANSWER_PATH,
   type QuestionAnswer,
 } from "./answer-route";
@@ -34,7 +27,6 @@ export {
   handleLinkAskAnswer,
   LINK_ASK_ANSWER_PATH,
   LINK_ASK_ANSWERERS,
-  type LinkAskAnswer,
   type LinkAskAnswerOptions,
 } from "./link-ask-route";
 export {
@@ -78,16 +70,13 @@ export {
   recordVisualReviewAnswerSteps,
   rejectedEvidenceIdsSteps,
   visualReviewAcceptedHandoff,
-  visualReviewBody,
   visualReviewChangesHandoff,
   visualReviewContinueQuestion,
   visualReviewLinkDetail,
   visualReviewRoundsSteps,
   visualReviewStaleHandoff,
   VISUAL_REVIEW_CONTINUE_OPTIONS,
-  VISUAL_REVIEW_DESCRIBE,
   VISUAL_REVIEW_ROUNDS,
-  VISUAL_REVIEW_ANSWERERS,
   VISUAL_REVIEW_OPTIONS,
   VISUAL_REVIEW_QUESTION,
   type StoredVisualReview,

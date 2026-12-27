@@ -58,7 +58,7 @@ PAWS_EVIDENCE_DIR=/absolute/fresh/evidence TMPDIR=/tmp bun --no-env-file test te
 
 Each Paws process it starts runs with `--no-env-file`, an empty home and only `PATH`, `TMPDIR`, `LANG` and `TZ` from your shell, against one PGlite server, a fake S3 bucket and a fake GitHub that every external request is routed to (`test/fixtures/external-fetch.ts`). Web acknowledges a Linear delegation and a GitHub check suite while no worker runs, so the CI history job is still `pending` when web is killed and its home deleted. A live placeholder instance owns the run until the owner worker is up, so no startup recovery resumes it. Two workers and a replacement web then start; after the CI job finishes, the worker owning the run is killed the same way and the survivor must take the run over and run a resume created after the kill. It always uses its own PGlite server, even when `PAWS_TEST_DATABASE_URL` is set. It writes `process-loss.json` with the run's owner, recovery attempts, resume jobs, inbox and delivery rows, the CI history job and its runs, GitHub call counts, file hashes and leftover homes. Failure signals: a `waitFor` timeout naming the takeover, the resume job or the CI history job (their last rows are printed), or an evidence difference such as `runOwner: "other"`, a resume before the kill, a second or unfinished resume, `duplicate: false` on the replayed delegation, a CI read counted twice or a 404 for the Linear artifact. It enrolls no runner and no Linear workspace, so it does not show an agent turn resuming.
 
-For a focused regression, inspect the appropriate `test/local/` driver and its companion tests. Current examples include `current-run-startup.ts`, `linear-session-stop.ts` and `runner-public-activity.ts`. Derive arguments and expected observations from the selected driver's source instead of assuming every probe has the same interface.
+For a focused regression, inspect the appropriate `test/local/` driver and its companion tests. Current examples include `execution-stop-states.ts`, `response-task-recovery.ts` and `runner-public-activity.ts`. Derive arguments and expected observations from the selected driver's source instead of assuming every probe has the same interface.
 
 ## Standalone feature map
 
@@ -89,7 +89,7 @@ Require all six JSON and Markdown pairs, every assertion passing and no GitHub o
 
 Run only when the owner authorizes live inference. Use a clean checkout, a disposable Linux account with Node on PATH, Bubblewrap (`bwrap`), a short-lived trial key and no personal data. The simulated VM runs real commands as the current user. Claude runs under Bubblewrap with a private filesystem and host networking. Codex uses its native read-only sandbox. Paws signs in synthetic accounts. A loopback relay holds the OpenRouter key and allows up to 45 inference requests to `recursive/flint-v1.1:free` through Claude Code and Codex in separate sessions. Check the free model and account privacy settings before running.
 
-Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium executable. From the repository root, build the dashboard and enter the key at the hidden prompt.
+Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium executable. The trial installs Claude Code and Codex from npm into its temporary folder, at the versions in `deploy/linux/agents.json`. From the repository root, build the dashboard and enter the key at the hidden prompt.
 
 ```sh
 bun run build:dashboard

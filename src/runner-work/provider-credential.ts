@@ -1,14 +1,10 @@
 import { z } from "zod";
 import { API_KEY_FILE } from "../credentials";
-import {
-  agentAccountSignInMethodSteps,
-  readAgentAuthSteps,
-  runnerAgentBindingsSteps,
-  type Q,
-} from "../db";
+import { readAgentAuthSteps, runnerAgentBindingsSteps, type Q } from "../db";
 import { agentSignIn } from "../plugins";
 import { PROVIDER_ACCESS_FILE, providerAccess, type RunnerCommand } from "../runner-protocol";
 import { RunnerWorkFencedError } from "./failure";
+import { runnerAccountRouteSteps } from "./admission";
 import type { ProviderPilot } from "./provider";
 
 const keyFile = z.tuple([
@@ -38,14 +34,15 @@ export function* providerCredentialSteps(
   const { program: _program, settingsSnapshotId: _snapshot, ...identity } = provider;
   const { providerId: agent } = identity;
   const installed = pilot.forWorkspace(workspaceId)?.resolve(agent);
-  const auth = (yield* runnerAgentBindingsSteps(q, { workspaceId, runnerId, agent })).find(
-    (row) => row.binding.id === bindingId,
-  )?.auth;
-  if (!installed || !auth) throw new RunnerWorkFencedError();
-  const methodId = yield* agentAccountSignInMethodSteps(q, accountId);
+  const route = yield* runnerAccountRouteSteps(q, accountId);
+  const bound = (yield* runnerAgentBindingsSteps(q, { workspaceId, runnerId, agent })).some(
+    (row) => row.binding.id === bindingId && row.binding.accountId === accountId,
+  );
+  if (!installed || !bound || route?.agent !== agent || !route.auth)
+    throw new RunnerWorkFencedError();
   const raw = yield* readAgentAuthSteps(q, accountId);
   try {
-    const method = agentSignIn(installed, auth, methodId);
+    const method = agentSignIn(installed, route.auth, route.method);
     const files = JSON.parse(stored.blob);
     const policy = { provider: identity, publicFields: {} };
     if (method.kind === "api-key") {

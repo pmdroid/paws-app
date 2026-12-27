@@ -2,7 +2,6 @@ import { COMPLETE_WITHOUT_CHANGE, JOB_KIND, type WorkItemState } from "../core";
 import {
   applyWorkItemEventSteps,
   cancelAdvancingJobsSteps,
-  enqueueIssueStatusSteps,
   enqueueJobOnceSteps,
   enqueueOutboxOnceSteps,
   getItemPullRequestSteps,
@@ -82,7 +81,7 @@ export function* completeWithoutPullSteps(
       now,
     });
   const sessionId = questionSession(item);
-  if (sessionId && from === "awaiting_input")
+  if (from === "awaiting_input")
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",
@@ -100,6 +99,5 @@ export function* completeWithoutPullSteps(
       },
       now,
     });
-  yield* enqueueIssueStatusSteps(q, (yield* getWorkItemSteps(q, itemId))!, "completed", now);
   return true;
 }

@@ -1,6 +1,6 @@
 import type { SubIssueDraft } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
-import { enqueueOutboxOnceSteps, recordSessionActivitySteps } from "../db";
+import { recordSessionActivitySteps } from "../db";
 import type { Q, Steps, WorkItemRecord } from "../db";
 import { saveFollowUpsSteps, type SaveFollowUpsResult } from "../follow-ups";
 import { journal } from "../journal";
@@ -29,21 +29,12 @@ export function keepLeftForLaterSteps(now: () => number) {
     const body = "Left for later\n" + followUpSummary(saved, drafts);
     const sourceKey = `reply:remaining:${item.id}`;
     const payload = {
-      sessionId: item.sessionKey ?? item.sessionId,
+      sessionId: item.sessionId,
       itemId: item.id,
       kind: "response" as const,
       body,
     };
-    if (item.sessionKey)
-      yield* enqueueOutboxOnceSteps(q, {
-        target: "linear",
-        op: "activity",
-        orderingKey: item.sessionKey,
-        idempotencyKey: sourceKey,
-        payload,
-        now: now(),
-      });
-    else yield* recordSessionActivitySteps(q, { ...payload, sourceKey, now: now() });
+    yield* recordSessionActivitySteps(q, { ...payload, sourceKey, now: now() });
     if (saved.ok)
       journal(
         `item ${item.key} kept ${saved.items.length} parts left for later as follow-up work: ${saved.items.map((part) => part.identifier).join(", ")}`,

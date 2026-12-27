@@ -37,6 +37,31 @@ export type FolderCheck =
   | Readonly<{ usable: true; branch: string; head: string }>
   | Readonly<{ usable: false; reason: FolderRefusal; message: string }>;
 
+// Security: One folder in the picker's list. Only the owner's own dashboard gets its `path`.
+export type BrowsedFolder = Readonly<{
+  name: string;
+  path: string;
+  // Invariant: False means that Paws may not look inside.
+  open: boolean;
+  git: boolean;
+  /* Invariant: Why Paws can't use this folder, or why it hasn't looked inside yet. Null for a Git
+   * folder means that nothing speaks against it so far, and adding it checks the rest.
+   */
+  refusal: string | null;
+  added: boolean;
+}>;
+
+export type BrowseResult =
+  | Readonly<{
+      ok: true;
+      folder: BrowsedFolder;
+      parent: string | null;
+      folders: readonly BrowsedFolder[];
+      // Invariant: True when the folder holds more than the list shows.
+      more: boolean;
+    }>
+  | Readonly<{ ok: false; message: string }>;
+
 // Why: What Paws found in the commits that came back, before the owner sees them.
 export type ReturnedChange =
   | Readonly<{ state: "ready"; baseSha: string; headSha: string }>

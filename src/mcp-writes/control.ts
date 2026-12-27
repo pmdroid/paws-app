@@ -198,7 +198,6 @@ export function createMcpWorkControl(options: McpWorkControlOptions): McpWorkCon
           expected: {
             version: row.expectedVersion,
             currentRunId: row.runId,
-            sessionGeneration: row.sessionGeneration ?? -1,
           },
         })
       : "not_found";
@@ -274,7 +273,7 @@ export function createMcpWorkControl(options: McpWorkControlOptions): McpWorkCon
           state: target?.item.state ?? null,
           expectedVersion: call.expectedVersion,
           runId: target?.item.currentRunId ?? null,
-          sessionGeneration: target?.sessionGeneration ?? null,
+          sessionGeneration: null,
           status: refusal === null ? "requested" : "refused",
           reason: refusal,
           createdAt: at,

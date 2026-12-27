@@ -65,7 +65,7 @@ export default {
     ];
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const waiting = await proof.waitFor(
       "the published candidate waits for high-risk approval",
       async () =>
@@ -86,7 +86,7 @@ export default {
       waiting &&
         risk?.tier === "high" &&
         Bun.deepEquals(risk.paths, [BASELINE]) &&
-        proof.linear.questions.some(({ body }) => body.includes("need your approval")) &&
+        (await proof.questions()).some(({ body }) => body.includes("need your approval")) &&
         !proof.github.calls.some(({ path, method }) => method === "PUT" && path.endsWith("/merge")),
       risk,
     );

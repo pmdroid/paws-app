@@ -10,12 +10,15 @@ import {
 } from "../src/credentials";
 import { sealSecret } from "../src/credentials/files";
 import {
+  agentAccountRouteSteps,
   agentCredentialCiphertextSteps,
   centralAgentAccountsSteps,
   createAgentAccountSteps,
+  setAgentAccountModelSteps,
   signOutAgentAccountSteps,
   type Db,
 } from "../src/db";
+import { tempHome, withHomeStore } from "./helpers";
 import {
   describePglite,
   sealedCredentialSecret,
@@ -86,6 +89,59 @@ const candidates = (db: Db) =>
     .then((rows) => rows.map((row) => row.id));
 
 describePglite((connect) => {
+  test("two pins stay independent and only one edit can use each account revision", async () => {
+    const { db, secrets, first, second } = await setup(connect);
+    const route = (id: string) => db.run((q) => agentAccountRouteSteps(q, id));
+    const save = (
+      accountId: string,
+      version: number,
+      modelPin?: string,
+      signInMethod = "openrouter",
+    ) =>
+      db.transaction((q) =>
+        writeAgentCredentialSteps(q, secrets, {
+          accountId,
+          runnerId: null,
+          version,
+          blob: "fixture",
+          now: NOW,
+          auth: "api_key",
+          signInMethod,
+          modelPin,
+        }),
+      );
+    const edit = (model: string, revision: number) =>
+      db.transaction((q) =>
+        setAgentAccountModelSteps(q, { accountId: first, model, revision, now: NOW + 1 }),
+      );
+    expect(await route(first)).toMatchObject({ model: null, revision: 0 });
+    await expect(save(first, 1)).rejects.toThrow("Invalid agent account route");
+    expect(await save(first, 1, "vendor/x:free")).toBe("written");
+    expect(await save(second, 1, "vendor/y:free")).toBe("written");
+    const before = await db.run((q) => agentCredentialCiphertextSteps(q, first));
+    const pins = ["vendor/a:free", "vendor/b:free"];
+    const results = await Promise.all(pins.map((model) => edit(model, 1)));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const model = pins[results.indexOf(true)];
+    expect(await route(first)).toMatchObject({ model, revision: 2 });
+    expect(await db.run((q) => agentCredentialCiphertextSteps(q, first))).toEqual(before);
+    expect(await save(first, 1, "vendor/z:free")).toBe("stale_version");
+    await expect(save(first, 2, "invalid pin")).rejects.toThrow();
+    expect(await db.run((q) => agentCredentialCiphertextSteps(q, first))).toEqual(before);
+    expect(await route(first)).toMatchObject({ model, revision: 2 });
+    expect(await save(first, 2)).toBe("written");
+    expect(await route(first)).toMatchObject({ model, method: "openrouter", revision: 3 });
+    expect(await edit("vendor/z:free", 2)).toBe(false);
+    expect(await save(first, 3, undefined, "api-key")).toBe("written");
+    expect(await route(first)).toMatchObject({ model: null, method: "api-key", revision: 4 });
+    expect(await edit("vendor/z:free", 4)).toBe(false);
+    expect(await route(second)).toMatchObject({ model: "vendor/y:free", revision: 1 });
+    await db.transaction((q) =>
+      signOutAgentAccountSteps(q, { workspaceId: "acme", accountId: second, now: NOW + 2 }),
+    );
+    expect(await route(second)).toMatchObject({ model: null, method: null, revision: 2 });
+  });
+
   test("a sign-in round-trips encrypted and only the next version is written", async () => {
     const { db, secrets, first } = await setup(connect);
     const write = (runnerId: string, version: number, blob: string, now = NOW) =>
@@ -154,5 +210,50 @@ describePglite((connect) => {
     await signIn(db, first, "");
     await signIn(db, second);
     expect(await candidates(db)).toEqual([second]);
+  });
+});
+
+test("the account route and matching credential survive reopening the store", async () => {
+  const home = tempHome();
+  const secrets = join(home, "secrets");
+  const id = "routed";
+  await withHomeStore(home, async (db) => {
+    await withoutForeignKeys(db);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.agentAccount).values({
+        id,
+        workspaceId: "ws",
+        ownerUserId: "owner",
+        agent: "codex",
+        label: "codex",
+        createdAt: NOW,
+        updatedAt: NOW,
+      }),
+    );
+    await db.transaction((q) =>
+      writeAgentCredentialSteps(q, secrets, {
+        accountId: id,
+        runnerId: null,
+        version: 1,
+        blob: "fixture",
+        now: NOW,
+        auth: "api_key",
+        signInMethod: "openrouter",
+        modelPin: "vendor/x:free",
+      }),
+    );
+  });
+  await withHomeStore(home, async (db) => {
+    expect(await db.run((q) => agentAccountRouteSteps(q, id))).toEqual({
+      agent: "codex",
+      auth: "api_key",
+      method: "openrouter",
+      model: "vendor/x:free",
+      revision: 1,
+    });
+    expect(await db.run((q) => readAgentCredentialSteps(q, secrets, id))).toMatchObject({
+      version: 1,
+      blob: "fixture",
+    });
   });
 });

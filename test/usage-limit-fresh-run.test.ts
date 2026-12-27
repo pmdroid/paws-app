@@ -22,7 +22,6 @@ import {
   type WorkItemRecord,
 } from "../src/db";
 import { useMemorySettings } from "../src/config";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { UsageLimitPause } from "../src/runner-backend";
 import { quotaOnlyRefusal } from "../src/runner-placement";
@@ -71,7 +70,6 @@ async function fixture(frozen: object = codex, agent = "codex", labels?: Map<str
     rmSync(root, { recursive: true, force: true });
   });
   const orchestrator = new Orchestrator({
-    tracker: createFakeTracker(),
     store: db,
     pawsRoot: root,
     jobs: new JobLoop(db, clock),

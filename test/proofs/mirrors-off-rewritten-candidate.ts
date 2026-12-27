@@ -20,7 +20,7 @@ export default {
     return steps;
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const settled = await proof.waitFor(
       "the rewritten candidate merges",
       async () =>

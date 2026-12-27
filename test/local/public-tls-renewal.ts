@@ -1,3 +1,5 @@
+import { fixtureLinearToken } from "../fixtures/linear-sign-in";
+import { saveLinearSignIn } from "../helpers";
 import { installPackagedPlugin } from "../packaged-plugin";
 import { pgliteServer, tempStore } from "../pglite";
 import assert from "node:assert/strict";
@@ -131,7 +133,6 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
     LINEAR_MODE: "agent-session",
     LINEAR_CLIENT_ID: "client",
     LINEAR_CLIENT_SECRET: "client-secret-marker",
-    LINEAR_ACCESS_TOKEN: "fixture-access",
     LINEAR_APP_USER_ID: "app",
     PAWS_WEBHOOKS: "false",
     PAWS_PUBLIC_DASHBOARD: "1",
@@ -266,6 +267,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
   stage(old);
   const database = await pgliteServer();
   await installPackagedPlugin(database.store, "linear");
+  await saveLinearSignIn(database.store, join(home, "secrets"), fixtureLinearToken());
   const cliEnv = { ...env, PAWS_DATABASE_URL: database.url };
   function runCli(logName: string) {
     const child = Bun.spawn(

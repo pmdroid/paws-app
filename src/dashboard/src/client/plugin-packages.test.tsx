@@ -23,7 +23,8 @@ const tracker = {
   kind: "issue-provider" as const,
   label: "Acme Tracker",
   needs: ["network"],
-  source: "npm" as const,
+  source: "npm" as "npm" | "clone",
+  rebuildable: false,
   installedAt: 1,
   state: "running" as const,
   problem: null,
@@ -33,6 +34,10 @@ let window: Window;
 let root: HTMLElement;
 let listing: PluginListing;
 let pages: { id: string; label: string }[] | null;
+let switches:
+  | { revision: number; entries: { id: string; label: string; enabled: boolean }[] }
+  | undefined;
+let admin: boolean;
 let calls: { method: string; body: unknown }[];
 let answers: (() => Response | Promise<Response>)[];
 
@@ -45,18 +50,19 @@ beforeEach(() => {
   root = document.body.appendChild(document.createElement("div"));
   listing = {
     canInstall: true,
-    bundled: [{ id: "linear", kind: "issue-provider", label: "Linear" }],
     plugins: [],
     moved: [],
     available: [],
   };
   pages = [];
+  switches = undefined;
+  admin = true;
   calls = [];
   answers = [];
   globalThis.fetch = (async (url: URL, init: RequestInit) => {
-    if (url.pathname === "/api/settings/plugins")
+    if (url.pathname === "/api/settings/plugins" && init.method === "GET")
       return pages
-        ? Response.json({ admin: true, repositories: [], entries: pages })
+        ? Response.json({ admin, repositories: [], entries: pages, switches })
         : Response.json({ error: "Paws is restarting." }, { status: 503 });
     if (init.method === "GET") return Response.json(listing);
     const { body } = init;
@@ -97,7 +103,7 @@ const type = (id: string, value: string) => {
 };
 async function open() {
   mountPluginPackages(root, "https://paws.example.test");
-  await shows("Included with Paws");
+  await shows("Installed");
 }
 async function check(version: string, needs: string[], plugin: object = {}) {
   const { package: name, id, kind, label } = { ...tracker, ...plugin };
@@ -111,16 +117,9 @@ async function check(version: string, needs: string[], plugin: object = {}) {
   await shows("Only install plugins you trust.");
 }
 
-test("a bundled connected app shows its plugin kind", async () => {
-  listing.bundled.push({ id: "hoot", kind: "connected-app", label: "Hoot" });
-  await open();
-  expect(text()).toContain("Connected app");
-});
-
 test("an admin checks a package, reads the warning and installs it once", async () => {
   await open();
   expect(text()).toContain("No plugins installed yet.");
-  expect(text()).toContain("Linear");
   await check("1.0.0", ["network"]);
   expect(text()).toContain("Tracker · @acme/paws-tracker");
   expect(text()).toContain("It needs: network.");
@@ -242,16 +241,16 @@ test("removing asks first and says what still uses the plugin", async () => {
 const orbit = {
   package: "@acme/paws-orbit",
   version: "1.0.0",
+  source: "npm" as "npm" | "clone",
   id: "orbit",
   kind: "issue-provider" as const,
   label: "Orbit",
-  bundled: true,
 };
 
-test("an admin installs a plugin that leaves Paws with one button", async () => {
+test("an admin installs the package of a plugin in use with one button", async () => {
   listing.moved = [orbit];
   await open();
-  expect(text()).toContain("This plugin will no longer ship with Paws.");
+  expect(text()).toContain("This plugin no longer ships with Paws, so its work waits.");
   answers.push(() => {
     listing.moved = [];
     return Response.json({ installed: { package: orbit.package, version: orbit.version } });
@@ -279,7 +278,7 @@ test("one button installs the packages of all agents in use, also after one of t
   answers.push(
     () => Response.json({ error: "npm is down." }, { status: 400 }),
     () => {
-      listing.moved = [{ ...agent("lantern", "Lantern"), bundled: false }, orbit];
+      listing.moved = [agent("lantern", "Lantern"), orbit];
       return Response.json({ installed: {} });
     },
   );
@@ -308,9 +307,8 @@ test("a new Paws offers its known plugins, and all of them need one restart", as
     id: "quill",
     kind: "agent-provider" as const,
     label: "Quill",
-    bundled: false,
   };
-  listing.available = [agent, { ...orbit, bundled: false }];
+  listing.available = [agent, orbit];
   await open();
   for (const label of ["Quill", "Orbit"]) {
     answers.push(() => Response.json({ installed: {} }));
@@ -326,7 +324,7 @@ test("a new Paws offers its known plugins, and all of them need one restart", as
 
 test("a member sees that work waits and that an admin has to act", async () => {
   listing.canInstall = false;
-  listing.moved = [{ ...orbit, bundled: false }];
+  listing.moved = [orbit];
   await open();
   expect(text()).toContain(
     "This plugin no longer ships with Paws, so its work waits. An admin has to install its package.",
@@ -335,13 +333,43 @@ test("a member sees that work waits and that an admin has to act", async () => {
 });
 
 test("a plugin that isn't on npm yet asks for its file", async () => {
-  listing.moved = [{ ...orbit, version: null, bundled: false }];
-  listing.available = [{ ...orbit, version: null, package: "@acme/paws-quill", label: "Quill" }];
+  listing.moved = [{ ...orbit, version: null, source: null }];
+  listing.available = [
+    { ...orbit, version: null, source: null, package: "@acme/paws-quill", label: "Quill" },
+  ];
   await open();
   expect(text()).toContain("Install @acme/paws-orbit from a file, then restart Paws.");
   expect(text()).toContain("@acme/paws-quill · install it from a file");
   expect(button("Install Orbit")).toBeUndefined();
   expect(button("Install Quill")).toBeUndefined();
+});
+
+test("a plugin that Paws builds from its own source installs, and updates, with one button", async () => {
+  const quill = { ...orbit, package: "@acme/paws-quill", id: "quill", label: "Quill" };
+  listing.available = [{ ...quill, source: "clone" }];
+  mountPluginPackages(root, "https://paws.example.test");
+  await shows("@acme/paws-quill · version 1.0.0 · built from this Paws’ source");
+  const answer = (version: string, unchanged: boolean) => () => {
+    listing.available = [];
+    listing.plugins = [
+      { ...tracker, ...quill, version, source: "clone", rebuildable: true, state: "running" },
+    ];
+    return Response.json({ installed: { package: quill.package, version }, unchanged });
+  };
+  answers.push(answer("1.0.0", false));
+  button("Install Quill").click();
+  await shows("Quill 1.0.0 is installed. Restart Paws to start it.");
+  expect(text()).toContain("version 1.0.0 · built from this Paws’ source");
+  answers.push(answer("1.0.0", true));
+  button("Update Quill").click();
+  await shows("Quill 1.0.0 is up to date.");
+  expect(text()).not.toContain("Restart Paws to start it.");
+  answers.push(answer("1.1.0", false));
+  button("Update Quill").click();
+  await shows("Quill 1.1.0 is installed. Restart Paws to start it.");
+  expect(calls).toEqual(
+    Array(3).fill({ method: "POST", body: { package: "@acme/paws-quill", source: "clone" } }),
+  );
 });
 
 test("someone who can't install sees the list without the form", async () => {
@@ -375,7 +403,54 @@ test("each running plugin links to its own settings page", async () => {
 test("the plugin list still opens when the settings can't be read", async () => {
   pages = null;
   await open();
-  expect(text()).toContain("Linear");
+  expect(text()).toContain("No plugins installed yet.");
   expect(text()).toContain("so their links are missing. Reload to try again.");
   expect(root.querySelector('a[aria-label^="Settings of"]')).toBeNull();
+});
+
+test("a switch saves the exact revision and shows refusal without changing the state", async () => {
+  switches = {
+    revision: 3,
+    entries: [{ id: "issue-provider:linear", label: "Linear", enabled: true }],
+  };
+  await open();
+  const control = () =>
+    root.querySelector<HTMLInputElement>(
+      '[role="switch"][aria-label="Use Linear in this workspace"]',
+    )!;
+  expect(control().checked).toBe(true);
+  answers.push(() =>
+    Response.json({ error: "Disconnect Linear before turning it off." }, { status: 409 }),
+  );
+  control().click();
+  await shows("Disconnect Linear before turning it off.");
+  expect(control().checked).toBe(true);
+  expect(calls).toEqual([
+    { method: "PUT", body: { id: "issue-provider:linear", enabled: false, expectedRevision: 3 } },
+  ]);
+  answers.push(() => {
+    switches = {
+      revision: 4,
+      entries: [{ id: "issue-provider:linear", label: "Linear", enabled: false }],
+    };
+    return Response.json({ status: 200 });
+  });
+  await waitFor(() => !control().disabled, { what: "switch is editable" });
+  control().click();
+  await waitFor(() => control().checked === false && !control().disabled, {
+    what: "off state saved",
+  });
+  expect(text()).not.toContain("Disconnect Linear before turning it off.");
+});
+
+test("members see workspace plugin state without a switch", async () => {
+  admin = false;
+  listing.canInstall = false;
+  switches = {
+    revision: 1,
+    entries: [{ id: "issue-provider:linear", label: "Linear", enabled: false }],
+  };
+  await open();
+  expect(text()).toContain("Off for this workspace");
+  expect(root.querySelector('[role="switch"]')).toBeNull();
 });

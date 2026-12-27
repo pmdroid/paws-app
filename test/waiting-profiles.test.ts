@@ -10,7 +10,6 @@ import {
   beginImplementRun,
   pendingRestartHandoff,
   insertQueuedItem,
-  listOutbox,
   getRunProfileSteps,
   getWorkItem,
   saveRunProfileSteps,
@@ -27,6 +26,7 @@ import { Orchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion, answerSteps } from "../src/questions";
 import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { postedTexts } from "./start-work";
 import { workspaceSettings } from "./plugin-values";
 import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs } from "../src/plugins";
 import type { PluginHost } from "../src/loop/plugin-inputs";
@@ -123,7 +123,6 @@ async function fixture() {
   const tracker = createFakeTracker();
   const journal: string[] = [];
   const orchestrator = new Orchestrator({
-    tracker,
     journal: (line) => journal.push(line),
     store: db,
     pawsRoot: root,
@@ -223,12 +222,8 @@ test("agent change announces once at session start, including after a new run", 
   await internal.remoteAgentForItem(waiting.item.id)(input);
   await internal.remoteAgentForItem(waiting.item.id)(input);
   expect(f.calls.map((c) => c.profile)).toEqual([profiles.implementer, profiles.implementer]);
-  const lines = (await listOutbox(f.db)).filter((row) =>
-    (row.payload as { body?: string }).body?.startsWith("Switched to"),
-  );
-  expect(lines.map((row) => (row.payload as { body: string }).body)).toEqual([
-    "Switched to codex new as set in Settings.",
-  ]);
+  const lines = (await postedTexts(f.db)).filter((post) => post.body.startsWith("Switched to"));
+  expect(lines.map((post) => post.body)).toEqual(["Switched to codex new as set in Settings."]);
 });
 
 test("applying Settings refreshes the reviewer while keeping the repository implementer", async () => {

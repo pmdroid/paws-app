@@ -11,15 +11,9 @@ import {
   bindAgentAccount,
   createAgentAccount,
   recordRunnerHostStatus,
-  bindLinearSessionTask,
   bindWorkItemRepository,
-  consumeWorkspaceBootstrap,
-  insertQueuedItem,
   insertRun,
-  putWorkspaceUser,
-  recordLinearInstallation,
   recordRunnerRepositories,
-  syncWorkspaceMember,
   syncSteps,
   setIssueVmRunnerSteps,
   standaloneTeamId,
@@ -38,11 +32,11 @@ import { recordIssueVmSteps } from "../src/issue-vm";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { RunnerCapacityWait, placementWaitMs } from "../src/core";
 import { createRunnerWork } from "../src/runner-work";
-import { saveSchedulingContextSteps } from "../src/scheduler";
-import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { workspaceId } from "../src/workspace";
 import { handleWorkRequest, saveWork, startWork, WORK_API_PATH } from "../src/work-start";
 import { probeRunnerPlacement } from "./local/runner-placement";
 import { tempStore } from "./pglite";
+import { saveSchedulingContext } from "./scheduling-context";
 import { seed } from "./pglite-fixtures";
 
 type Runner = {
@@ -195,60 +189,84 @@ async function networkRequests(run: () => Promise<unknown>) {
   return requests;
 }
 
-async function placeItem(bindTask = true) {
+/* Why: Work a member started in Paws, under a fixed id the tests can name. */
+async function insertStartedItem(
+  db: Db,
+  input: { id: string; workspaceId: string; ownerUserId: string; now: number },
+) {
+  const { id, now } = input;
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.workItem).values({
+        id,
+        delegationId: `epic-${id}`,
+        title: "Work item",
+        branchName: `paws/${id}`,
+        state: "queued",
+        position: 0,
+        createdAt: now,
+        ownerUserId: input.ownerUserId,
+      }),
+    (q) =>
+      q.orm.insert(q.t.workStart).values({
+        itemId: id,
+        workspaceId: input.workspaceId,
+        idempotencyKey: `start:${id}`,
+        mode: "code",
+        proposedBy: input.ownerUserId,
+        proposedAt: now,
+        startedBy: input.ownerUserId,
+        startedAt: now,
+      }),
+  );
+}
+
+async function placeItem() {
   const store = await tempStore();
   const { db } = store;
   const now = Date.now();
   let clock = now;
-  const owner = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "owner",
-    name: "Owner",
-    email: "owner@example.invalid",
-  });
-  const colleague = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "colleague",
-    name: "Colleague",
-    email: "colleague@example.invalid",
-  });
-  const pool = await putWorkspaceUser(db, {
-    id: workspaceId(),
-    linearUserId: "pool",
-    name: "Pool",
-    email: "pool@example.invalid",
-  });
-  const token = await issueWorkspaceBootstrap(db, "org", now);
-  const workspace = await consumeWorkspaceBootstrap(db, {
-    id: workspaceId(),
-    organizationId: "org",
-    name: "Test",
-    userId: owner,
-    tokenHash: workspaceTokenHash(token),
-    now,
-  });
-  for (const userId of [colleague, pool])
-    await syncWorkspaceMember(db, {
-      workspaceId: workspace.id,
-      userId,
-      role: "member",
-      active: true,
-      teamIds: ["team"],
-      now,
-    });
-  const item = await insertQueuedItem(db, { id: "item", now, sessionKey: "session" });
-  await recordLinearInstallation(db, {
-    organizationId: "org",
-    oauthClientId: "app-client",
-    appUserId: "app",
-    sessionId: "session",
-    teamId: "team",
-    observedAtMs: now,
-  });
-  if (bindTask) await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ ownerUserId: owner }).where(eq(q.t.workItem.id, item.id)),
+  const workspace = workspaceId();
+  const people = { owner: workspaceId(), colleague: workspaceId(), pool: workspaceId() };
+  const { owner, colleague, pool } = people;
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: workspace, linearOrganizationId: null, name: "Test", createdAt: now }),
+    (q) =>
+      q.orm.insert(q.t.workspaceUser).values(
+        Object.entries(people).map(([name, id], index) => ({
+          id,
+          linearUserId: null,
+          githubId: index + 1,
+          name,
+          email: `${name}@example.invalid`,
+        })),
+      ),
+    (q) =>
+      q.orm.insert(q.t.workspaceMember).values(
+        Object.values(people).map((userId) => ({
+          workspaceId: workspace,
+          userId,
+          role: userId === owner ? ("admin" as const) : ("member" as const),
+          source: "invite" as const,
+          active: 1,
+          checkedAt: now,
+        })),
+      ),
+    (q) =>
+      q.orm.insert(q.t.workspaceUserTeam).values(
+        Object.values(people).map((userId) => ({
+          workspaceId: workspace,
+          userId,
+          teamId: standaloneTeamId(workspace),
+        })),
+      ),
   );
+  await insertStartedItem(db, { id: "item", workspaceId: workspace, ownerUserId: owner, now });
   for (const [id, userId] of [
     ["own", owner],
     ["second", owner],
@@ -258,7 +276,7 @@ async function placeItem(bindTask = true) {
   ] as const)
     await insertRunner(db, {
       id,
-      workspaceId: workspace.id,
+      workspaceId: workspace,
       ownerUserId: userId,
       isolation: userId === owner ? "issue_vm" : "none",
       createdAt: now,
@@ -271,9 +289,8 @@ async function placeItem(bindTask = true) {
   return {
     db,
     close: store.close,
-    delegationId: item.delegationId,
     placement,
-    workspaceId: workspace.id,
+    workspaceId: workspace,
     owner,
     colleague,
     pool,
@@ -285,7 +302,7 @@ async function placeItem(bindTask = true) {
     async ids(request: Partial<PlacementRequest> = {}) {
       return (
         await placement.candidates({
-          itemId: item.id,
+          itemId: "item",
           profile: { agent: "codex", model: "implementation-model" },
           role: "implementer" as const,
           purpose: "work" as const,
@@ -393,9 +410,11 @@ test("work goes only to runners whose reported repositories include the item's r
       remoteUrl: "https://github.com/Acme/Looky.git",
     });
     await seed(placed.db, (q) =>
-      q.orm
-        .insert(q.t.workspaceRepository)
-        .values({ workspaceId: placed.workspaceId, repository: "acme/looky", teamId: "team" }),
+      q.orm.insert(q.t.workspaceRepository).values({
+        workspaceId: placed.workspaceId,
+        repository: "acme/looky",
+        teamId: standaloneTeamId(placed.workspaceId),
+      }),
     );
     const now = placed.now();
     await recordRunnerRepositories(placed.db, "own", ["acme/paws-app"], now);
@@ -514,25 +533,14 @@ test("work skips a runner whose /tmp is almost full and names the mount", async 
   }
 });
 
-test("runner placement resolves its item through session_key alone", async () => {
-  const placed = await placeItem(false);
-  try {
-    expect(await placed.ids()).toEqual(["own", "second"]);
-  } finally {
-    await placed.close();
-  }
-});
-
 test("an item never runs on its project lead's runner without isolation", async () => {
   const placed = await placeItem();
   try {
-    await placed.db.run((q) =>
-      saveSchedulingContextSteps(q, {
-        itemId: "item",
-        projectId: "project",
-        projectLeadId: "colleague",
-      }),
-    );
+    await saveSchedulingContext(placed.db, {
+      itemId: "item",
+      projectId: "project",
+      projectLeadId: placed.colleague,
+    });
     const rejected: string[] = [];
     expect(
       await placed.ids({
@@ -566,7 +574,12 @@ test("an issue VM's runner takes only its own item, and an item with a VM runs o
     const { db } = placed;
     await setIsolation(db, "pool", "issue_vm");
     await setIsolation(db, "pool-two", "issue_vm");
-    await insertQueuedItem(db, { id: "other", now: Date.now(), sessionKey: "other-session" });
+    await insertStartedItem(db, {
+      id: "other",
+      workspaceId: placed.workspaceId,
+      ownerUserId: placed.pool,
+      now: Date.now(),
+    });
     const vm = (itemId: string, memberUserId: string, runnerId: string) =>
       db.run(function* (q) {
         const id = yield* recordIssueVmSteps(q, {
@@ -614,13 +627,12 @@ for (const otherOwner of ["owner", "pool"] as const)
       await setIsolation(db, "pool", "issue_vm");
       await setIsolation(db, "pool-two", "issue_vm");
       const otherOwnerId = placed[otherOwner];
-      await insertQueuedItem(db, { id: "other", now: Date.now(), sessionKey: "other-session" });
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ ownerUserId: otherOwnerId })
-          .where(eq(q.t.workItem.id, "other")),
-      );
+      await insertStartedItem(db, {
+        id: "other",
+        workspaceId: placed.workspaceId,
+        ownerUserId: otherOwnerId,
+        now: Date.now(),
+      });
       const vm = (itemId: string, memberUserId: string, runnerId: string) =>
         db.run(function* (q) {
           const id = yield* recordIssueVmSteps(q, {
@@ -729,7 +741,7 @@ test("a continuing task does not wait for an offline session runner", async () =
   }
 });
 
-test("a solo task lands only on its owner's runner without calling Linear", async () => {
+test("a solo task lands only on its owner's runner without a network request", async () => {
   const placed = await placeItem();
   try {
     expect(
@@ -740,7 +752,7 @@ test("a solo task lands only on its owner's runner without calling Linear", asyn
   }
 });
 
-test("a task waiting ten minutes for its busy session runner never calls Linear", async () => {
+test("a task waiting ten minutes for its busy session runner never uses the network", async () => {
   const placed = await placeItem();
   try {
     const session = { session: { runnerId: "second" } };
@@ -922,7 +934,7 @@ test("per-runner extra usage is an unknown route", async () => {
       userId: placed.colleague,
       role: "admin" as const,
       authenticatedAt: placed.now(),
-      teamIds: ["team"],
+      teamIds: [standaloneTeamId(placed.workspaceId)],
     };
     expect(
       await browser(
@@ -1187,30 +1199,14 @@ test("two items admitted to the same runner at once both start there", async () 
   const placed = await placeItem();
   try {
     const { db } = placed;
-    const sibling = await insertQueuedItem(db, {
+    await insertStartedItem(db, {
       id: "sibling",
+      workspaceId: placed.workspaceId,
+      ownerUserId: placed.owner,
       now: placed.now(),
-      sessionKey: "sibling-session",
     });
-    await recordLinearInstallation(db, {
-      organizationId: "org",
-      oauthClientId: "app-client",
-      appUserId: "app",
-      sessionId: "sibling-session",
-      teamId: "team",
-      observedAtMs: placed.now(),
-    });
-    await bindLinearSessionTask(db, "sibling-session", sibling.delegationId, {
-      actorId: "owner",
-    });
-    await seed(
-      db,
-      (q) =>
-        q.orm
-          .update(q.t.workItem)
-          .set({ ownerUserId: placed.owner })
-          .where(eq(q.t.workItem.id, sibling.id)),
-      (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "own", capacity: 2 }),
+    await seed(db, (q) =>
+      q.orm.insert(q.t.runnerCapacity).values({ runnerId: "own", capacity: 2 }),
     );
     const profile = { agent: "codex" as const, model: "implementation-model" };
     for (const itemId of ["item", "sibling"])
@@ -1316,26 +1312,16 @@ test("an account at its usage limit takes no other item before its reset", async
   const placed = await placeItem();
   try {
     const now = placed.now();
-    const other = await insertQueuedItem(placed.db, { id: "other", now, sessionKey: "session-2" });
-    await recordLinearInstallation(placed.db, {
-      organizationId: "org",
-      oauthClientId: "app-client",
-      appUserId: "app",
-      sessionId: "session-2",
-      teamId: "team",
-      observedAtMs: now,
+    await insertStartedItem(placed.db, {
+      id: "other",
+      workspaceId: placed.workspaceId,
+      ownerUserId: placed.owner,
+      now,
     });
-    await bindLinearSessionTask(placed.db, "session-2", other.delegationId, { actorId: "owner" });
-    await seed(placed.db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ ownerUserId: placed.owner })
-        .where(eq(q.t.workItem.id, other.id)),
-    );
     const ids = async () =>
       (
         await placed.placement.candidates({
-          itemId: other.id,
+          itemId: "other",
           profile: { agent: "codex", model: "implementation-model" },
           role: "implementer",
           purpose: "work",
@@ -1604,7 +1590,7 @@ test("work started with no issue and no repository is still placed only on the s
   }
 });
 
-test("work started with no issue may use another member's issue VM runner, as Linear work may", async () => {
+test("work started with no issue may use another member's issue VM runner", async () => {
   const started = await placeStartedWork({ via: "api" });
   try {
     await setIsolation(started.db, "colleague-box", "issue_vm");

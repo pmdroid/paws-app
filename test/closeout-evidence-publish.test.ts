@@ -6,8 +6,8 @@ import { ArtifactRejectedError, runAgent } from "../src/acp";
 import type { FakeScript } from "../src/acp/testing/script";
 import { insertQueuedItem, listEvidence, listOutbox } from "../src/db";
 import { createEvidenceStore, EvidenceRejectedError } from "../src/evidence";
-import { createLinearFileTransfer } from "../src/linear";
-import { createEvidenceArtifactPublisher, createLinearArtifactPublisher } from "../src/loop";
+import { createEvidenceArtifactPublisher } from "../src/loop";
+import { createWorkFileArtifactPublisher, listWorkItemFiles } from "../src/work-files";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
@@ -58,32 +58,7 @@ async function setup() {
     encoding: "utf8",
   }).stdout.trim();
   const { db, close } = await tempStore();
-  await insertQueuedItem(db, { id: "item", sessionKey: "session" });
-  const linearUploads: string[] = [];
-  const files = createLinearFileTransfer({
-    client: {
-      async query(_query, variables) {
-        linearUploads.push(String((variables as { filename?: string }).filename));
-        return {
-          fileUpload: {
-            success: true,
-            uploadFile: {
-              uploadUrl: "https://storage.example/upload?signature=private",
-              assetUrl: "https://uploads.linear.app/workspace/result",
-              headers: [],
-            },
-          },
-        };
-      },
-    },
-    auth: {
-      async ensureFresh() {
-        return "host-only-token";
-      },
-    },
-    fetch: async (_url, request) =>
-      new Response(null, { status: request?.method === "PUT" ? 200 : 404 }),
-  });
+  await insertQueuedItem(db, { id: "item" });
   const store = createEvidenceStore({ store: db, root: join(home, "evidence") });
   let sequence = 0;
   return {
@@ -91,7 +66,8 @@ async function setup() {
     close,
     head,
     workspace,
-    linearUploads,
+    published: async () =>
+      (await listWorkItemFiles(db, "item", "output")).map(({ filename }) => filename),
     write(path: string, bytes: Buffer | string) {
       writeFileSync(join(workspace, path), bytes);
     },
@@ -124,13 +100,15 @@ async function setup() {
           publicUrl: "https://paws.example/",
           itemId: "item",
           sessionId: "session",
-          linear: await createLinearArtifactPublisher({
+          linear: createWorkFileArtifactPublisher({
             store: db,
-            files,
-            secretsDir: join(home, "secrets"),
+            storage: {
+              root: join(home, "work-files"),
+              objects: () => null,
+              secrets: async () => false,
+            },
             itemId: "item",
-            issueId: "issue",
-            sessionId: "session",
+            origin: "https://paws.example",
           }),
         }),
       });
@@ -170,7 +148,7 @@ test("a video with a check id lands in the evidence store and the agent gets the
     const link = `https://paws.example/evidence/${evidence!.id}`;
     expect(artifact.text).toBe(`[proof.webm](<${link}>)`);
     expect(await listOutbox(f.db, "session")).toHaveLength(0);
-    expect(f.linearUploads).toHaveLength(0);
+    expect(await f.published()).toEqual([]);
   } finally {
     await f.close();
   }
@@ -189,13 +167,13 @@ test("a screenshot with a check id is evidence for the first attempt", async () 
       mediaType: "image/png",
     });
     expect(artifact.text?.startsWith("[shot.png](<https://paws.example/evidence/")).toBe(true);
-    expect(f.linearUploads).toHaveLength(0);
+    expect(await f.published()).toEqual([]);
   } finally {
     await f.close();
   }
 });
 
-test("artifacts without a check id and other file types still upload to Linear", async () => {
+test("artifacts without a check id and other file types are kept as files of the work", async () => {
   const f = await setup();
   try {
     f.write("shot.png", sized(PNG, 64));
@@ -204,7 +182,7 @@ test("artifacts without a check id and other file types still upload to Linear",
     expect(
       (await f.run([{ type: "publish_artifact", path: "notes.txt", checkId: "browser-proof" }])).ok,
     ).toBe(true);
-    expect(f.linearUploads).toEqual(["shot.png", "notes.txt"]);
+    expect((await f.published()).sort()).toEqual(["notes.txt", "shot.png"]);
     expect(await listEvidence(f.db, "item")).toHaveLength(0);
   } finally {
     await f.close();
@@ -218,7 +196,7 @@ test("the 10 MB cap still applies without a check id", async () => {
     const artifact = await f.run([{ type: "publish_artifact", path: "big.png" }]);
     expect(artifact.ok).toBe(false);
     expect(artifact.error).toContain(`artifact exceeds ${10 * 1024 * 1024} bytes`);
-    expect(f.linearUploads).toHaveLength(0);
+    expect(await f.published()).toEqual([]);
   } finally {
     await f.close();
   }
@@ -234,7 +212,7 @@ test("a screenshot over the evidence cap is refused and the agent gets the error
     expect(artifact.ok).toBe(false);
     expect(artifact.error).toContain(`artifact exceeds ${20 * 1024 * 1024} bytes`);
     expect(await listEvidence(f.db, "item")).toHaveLength(0);
-    expect(f.linearUploads).toHaveLength(0);
+    expect(await f.published()).toEqual([]);
   } finally {
     await f.close();
   }
@@ -256,7 +234,7 @@ test("evidence store refusals and unknown checks reach the agent", async () => {
     expect(unknown.ok).toBe(false);
     expect(unknown.error).toContain("Closeout check no-such-check is not required");
     expect(await listEvidence(f.db, "item")).toHaveLength(0);
-    expect(f.linearUploads).toHaveLength(0);
+    expect(await f.published()).toEqual([]);
   } finally {
     await f.close();
   }

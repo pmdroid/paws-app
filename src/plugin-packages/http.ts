@@ -3,17 +3,19 @@ import type { Db } from "../db";
 import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { BUNDLED_PLUGINS } from "../plugins";
 import { createBodyReader } from "../webhook-body";
 import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
 import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
 import { pluginState, runnersUseOwnCopy, type InstalledPlugins } from "./startup";
 
-const install = z.strictObject({
-  package: z.string().max(214),
-  version: z.string().max(64),
-  preview: z.literal(true).optional(),
-});
+const install = z.union([
+  z.strictObject({ package: z.string().max(214), source: z.literal("clone") }),
+  z.strictObject({
+    package: z.string().max(214),
+    version: z.string().max(64),
+    preview: z.literal(true).optional(),
+  }),
+]);
 const remove = z.strictObject({ package: z.string().max(214) });
 
 const readFile = createBodyReader({ slots: 2 });
@@ -67,14 +69,11 @@ export async function handlePluginPackages(
     const admin = isWorkspaceAdmin(member.role);
     const plugins = await packages.list();
     const moved = await packages.moved();
+    const rebuildable = await packages.rebuildable();
     return json({
-      moved: moved.inUse,
+      moved: moved.inUse.map(({ vms: _vms, ...plugin }) => plugin),
       available: moved.available,
       canInstall: admin && (await packages.mayInstall(actor)),
-      bundled: BUNDLED_PLUGINS.filter(
-        ({ kind, id }) =>
-          !plugins.some(({ manifest }) => manifest.kind === kind && manifest.id === id),
-      ),
       plugins: plugins.map(({ manifest, source, installedAt }) => ({
         package: manifest.package,
         version: manifest.version,
@@ -83,6 +82,7 @@ export async function handlePluginPackages(
         label: manifest.label,
         needs: manifest.needs,
         source,
+        rebuildable: source === "clone" && rebuildable.has(manifest.package),
         installedAt,
         ...pluginState(options.installed, manifest.package, manifest.version, manifest.sha256),
         runnerCopy: runnersUseOwnCopy(options.installed, manifest.package),
@@ -102,6 +102,11 @@ export async function handlePluginPackages(
     if (request.method === "POST") {
       const input = install.safeParse(body);
       if (!input.success) return json({ error: "Enter a package name and an exact version." }, 400);
+      if ("source" in input.data) {
+        const { manifest, unchanged } = await packages.installClone(actor, input.data.package);
+        const { package: name, version } = manifest;
+        return json({ installed: { package: name, version }, unchanged });
+      }
       const { preview, ...wanted } = input.data;
       if (preview) {
         return json({ preview: shown(await packages.preview(actor, wanted)) });

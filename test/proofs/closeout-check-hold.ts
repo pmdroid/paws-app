@@ -11,16 +11,16 @@ const FAILURE = "Rulecheck executable unavailable";
 const issues = [
   ACME,
   ...[8, 9].map((number) => ({
-    issueId: `issue-acme-${number}`,
+    ...ACME,
+    id: `issue-acme-${number}`,
     identifier: `ACME-${number}`,
-    sessionId: `session-acme-${number}`,
   })),
 ];
 
 export default {
   covers: ["src/loop/check-hold.ts", "src/intake/check-hold.ts", "src/db/check-hold.ts"],
   summary:
-    "Three items hit the same rules failure. Paws holds the third in verification and reports why in Linear.",
+    "Three items hit the same rules failure. Paws holds the third in verification and reports why on its session.",
   files: {
     ".agents/probes/rules.ts": `import { existsSync } from "node:fs";
 if (!existsSync(${JSON.stringify(repaired)})) {
@@ -55,27 +55,19 @@ items:
         ]
       : [],
   async run(proof) {
-    for (const issue of issues) {
-      proof.linear.epics.set(issue.issueId, {
-        linearIssueId: issue.issueId,
-        identifier: issue.identifier,
-        title: "Count shelves",
-        description: null,
-        subIssues: [],
-      });
-      if (issue === issues[2]) break;
-      await proof.delegate(issue);
+    for (const issue of issues.slice(0, 2)) {
+      await proof.start(issue);
       await proof.waitFor(`${issue.identifier} uses its normal fix path`, async () =>
         ["awaiting_input", "failed", "manual"].includes((await proof.itemState(issue)) ?? ""),
       );
     }
     const third = issues[2]!;
     const earlierFixes = proof.launches.filter(({ purpose }) => purpose === "fix").length;
-    await proof.delegate(third);
-    const held = await proof.waitFor("Linear reports the shared rules failure", () =>
-      proof.linear.progress.some(
+    const { id: thirdId } = await proof.start(third);
+    const held = await proof.waitFor("the session reports the shared rules failure", async () =>
+      (await proof.posts()).some(
         (progress) =>
-          progress.sessionId === third.sessionId &&
+          progress.itemId === thirdId &&
           progress.body.includes("Paws re-checks it every 10 minutes."),
       ),
     );
@@ -86,7 +78,7 @@ items:
     proof.expect(
       "the third item spends no fix round and asks no approval",
       proof.launches.filter(({ purpose }) => purpose === "fix").length === earlierFixes &&
-        !proof.linear.questions.some(({ sessionId }) => sessionId === third.sessionId),
+        (await proof.questions(third)).length === 0,
     );
     if (!held) return;
     writeFileSync(repaired, "");

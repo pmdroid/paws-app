@@ -7,21 +7,27 @@ import {
   type Db,
   type StoredPluginPackage,
 } from "../db";
+import {
+  isBoatVm,
+  isExeDevVm,
+  isHetznerVm,
+  lacksOwnVmParts,
+  type BoatVm,
+  type ExeDevVm,
+} from "../issue-vm";
 import { journal, journalCaught } from "../journal";
 import {
-  BUNDLED_PLUGINS,
   createAgentProviderRegistry,
-  isBoatVmPlugin,
-  isExeDevVmPlugin,
+  knownVm,
   MOVED_PLUGINS,
   SHIPPED_PLUGIN_IDS,
   type AgentProvider,
-  type BoatVmPlugin,
+  type CodeHostPlugin,
   type ConnectedApp,
-  type ExeDevVmPlugin,
   type Exporter,
   type IssueSource,
   type RepositoryTracker,
+  type SetupVmPlugin,
   type StageNeed,
   type StagePlugin,
   type VmPluginHost,
@@ -35,8 +41,8 @@ import {
 import type { MovedPluginInUse } from "./install";
 import { loadPluginPackage, type LoadedPlugin } from "./load";
 import {
+  isOwnPackage,
   PluginPackageError,
-  replacesBundled,
   requireStageNeeds,
   verifyPluginPackage,
   type PluginManifest,
@@ -60,6 +66,7 @@ export type InstalledPlugins = Readonly<{
   repositoryTracker?: RepositoryTracker;
   /* Why: Linear also signs people in, so it is kept apart instead of joining as one more tracker. */
   linear?: IssueSource;
+  codeHost?: CodeHostPlugin;
   agentProviders: readonly AgentProvider[];
   /* Security: Our own agents' packages whose programs runners install, each with the digest that was checked. */
   agentPackages?: ReadonlyMap<AgentProvider, AgentPackagePin>;
@@ -87,8 +94,12 @@ export async function startInstalledPlugins(options: {
   off: boolean;
   integrations: Readonly<Record<string, unknown>>;
   vmHost?: (provider: string) => VmPluginHost;
-  /* Why: GitHub Issues works through GitHub, so without it the tracker says so and stays off. */
-  github?: boolean;
+  /* Why: GitHub Issues works through GitHub and people's GitHub sign-in, so without one of them the tracker says so and stays off. */
+  githubSignIn?: boolean;
+  /* Why: True when a test brings the code host itself, so GitHub Issues needs no package for it. */
+  codeHost?: boolean;
+  /* Why: Says whether this Paws can deliver code with the installed GitHub package. */
+  runsCodeHost?: (plugin: object) => boolean;
   /* Why: Says whether this Paws can sign people in with the installed Linear package. */
   runsLinear?: (plugin: object) => boolean;
   timeoutMs?: number;
@@ -135,12 +146,11 @@ export async function startInstalledPlugins(options: {
         const provider = plugin as AgentProvider;
         const { name: id } = provider.definition;
         // Security: Only our own package may carry the ID of one of Paws' own agents.
-        const replacement = replacesBundled("agent-provider", id, name);
+        const replacement = isOwnPackage("agent-provider", id, name);
         createAgentProviderRegistry({
           integrations,
           builtins: replacement ? [provider] : [],
-          pluginSystem: true,
-          experimental: () => (replacement ? [] : [provider]),
+          installed: () => (replacement ? [] : [provider]),
           allowed: new Set([id]),
         });
         if (replacement && provider.program) {
@@ -157,8 +167,11 @@ export async function startInstalledPlugins(options: {
     }
   }
 
+  // Invariant: The code host starts first, so GitHub Issues finds it whichever was installed first.
   const rows = (await store.run(pluginPackagesSteps)).toSorted(
-    (a, b) => b.installedAt - a.installedAt,
+    (a, b) =>
+      Number(b.kind === "code-host") - Number(a.kind === "code-host") ||
+      b.installedAt - a.installedAt,
   );
   for (const { package: name, version, pluginId, ...listed } of rows) {
     const tried = starts.get(name) ?? [];
@@ -175,9 +188,13 @@ export async function startInstalledPlugins(options: {
       if (kind === "issue-provider" && plugin.definition.name === "github-issues") {
         if (!("codeHost" in plugin && plugin.codeHost === "github"))
           throw new PluginPackageError("The plugin doesn't work through GitHub's connection.");
-        if (!options.github)
+        if (!options.codeHost && !result.codeHost)
           throw new PluginPackageError(
-            "GitHub Issues needs GitHub. Set up GitHub and sign-in with GitHub, then restart Paws.",
+            "GitHub Issues needs the GitHub plugin, which isn't running. Install or update it, then restart Paws.",
+          );
+        if (!options.githubSignIn)
+          throw new PluginPackageError(
+            "GitHub Issues needs sign-in with GitHub. Set it up, then restart Paws.",
           );
         result.repositoryTracker = plugin;
       } else if (kind === "issue-provider") {
@@ -205,8 +222,13 @@ export async function startInstalledPlugins(options: {
           package: name,
         });
       else if (kind === "agent-provider") agentProviders.push(plugin as AgentProvider);
-      else if (kind === "vm-provider") vmProviders.push(plugin as VmProviderPlugin);
-      else if (kind === "exporter") exporters.push(plugin as Exporter);
+      else if (kind === "vm-provider") {
+        if (lacksOwnVmParts(plugin as VmProviderPlugin))
+          throw new PluginPackageError(
+            "This version lacks parts that Paws needs. Install another version.",
+          );
+        vmProviders.push(plugin as VmProviderPlugin);
+      } else if (kind === "exporter") exporters.push(plugin as Exporter);
       else if (kind === "stage") {
         const stage = plugin as StagePlugin<StageNeed>;
         if (stage.phase !== "verify")
@@ -215,6 +237,10 @@ export async function startInstalledPlugins(options: {
         if (stages.some((other) => other.plugin.definition.name === pluginId))
           throw new PluginPackageError("Another installed plugin has the same ID.");
         stages.push({ plugin: stage, displayName: (row.manifest as PluginManifest).label });
+      } else if (kind === "code-host") {
+        if (!options.runsCodeHost?.(plugin))
+          throw new PluginPackageError("This Paws can't use this version of GitHub.");
+        result.codeHost = plugin as CodeHostPlugin;
       } else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
       tried.push({ version, sha256, problem: null });
       journal(`plugin started: ${name}@${version}`);
@@ -232,28 +258,16 @@ export async function startInstalledPlugins(options: {
   return result;
 }
 
-/* Invariant: An installed Boat or exe.dev takes the bundled copy's place, so it isn't also a provider of its own. */
+/* Why: Paws drives exe.dev, Boat and Hetzner itself, so they aren't among the other providers. */
 export function takeInstalledVms<T extends Pick<InstalledPlugins, "vmProviders">>(
   installed: T,
-): T & { boat: BoatVmPlugin | null; exeDev: ExeDevVmPlugin | null } {
-  function take<P extends VmProviderPlugin>(
-    name: string,
-    label: string,
-    complete: (plugin: VmProviderPlugin) => plugin is P,
-  ): P | null {
-    const found = installed.vmProviders.find(({ definition }) => definition.name === name);
-    if (!found) return null;
-    if (complete(found)) return found;
-    journal(`The installed ${label} plugin is incomplete. Paws uses its own copy.`);
-    return null;
-  }
+): T & { boat: BoatVm | null; exeDev: ExeDevVm | null; setupVms: readonly SetupVmPlugin[] } {
   return {
     ...installed,
-    boat: take("boat", "Boat", isBoatVmPlugin),
-    exeDev: take("exe-dev", "exe.dev", isExeDevVmPlugin),
-    vmProviders: installed.vmProviders.filter(
-      ({ definition }) => definition.name !== "boat" && definition.name !== "exe-dev",
-    ),
+    boat: installed.vmProviders.find(isBoatVm) ?? null,
+    exeDev: installed.vmProviders.find(isExeDevVm) ?? null,
+    setupVms: installed.vmProviders.filter(isHetznerVm),
+    vmProviders: installed.vmProviders.filter(({ definition }) => !knownVm(definition.name)),
   };
 }
 
@@ -353,17 +367,20 @@ export function missingStage(
 
 export type PluginSetup = "ready" | "restart" | "missing";
 
-/* Why: A new Paws needs a coding agent and a place to run work. Says for one kind whether a plugin runs, waits for a restart or is missing. */
+/* Why: A new Paws needs a code host, a coding agent and a place to run work. Says for one kind whether a plugin runs, waits for a restart or is missing. */
 export function pluginSetup(
   installed: InstalledPlugins,
   stored: readonly Readonly<{
     manifest: Pick<PluginManifest, "kind" | "package" | "version" | "sha256">;
   }>[],
-  kind: "agent-provider" | "vm-provider",
-  bundled: readonly Readonly<{ kind: string }>[] = BUNDLED_PLUGINS,
+  kind: "code-host" | "agent-provider" | "vm-provider",
 ): PluginSetup {
-  const running = kind === "agent-provider" ? installed.agentProviders : installed.vmProviders;
-  if (running.length > 0 || bundled.some((plugin) => plugin.kind === kind)) return "ready";
+  const running = {
+    "code-host": installed.codeHost !== undefined,
+    "agent-provider": installed.agentProviders.length > 0,
+    "vm-provider": installed.vmProviders.length > 0,
+  };
+  if (running[kind]) return "ready";
   return stored.some(
     ({ manifest }) =>
       manifest.kind === kind &&
@@ -374,14 +391,26 @@ export function pluginSetup(
     : "missing";
 }
 
-export function movedPluginChecks(moved: readonly MovedPluginInUse[]) {
-  return moved
-    .filter(({ bundled }) => !bundled)
-    .map(({ kind, label, package: name, version }) => ({
-      name: `Plugin ${label}`,
+export function movedPluginChecks({
+  inUse,
+  stopped,
+}: {
+  inUse: readonly MovedPluginInUse[];
+  stopped: readonly Readonly<{ label: string; vms: readonly string[] }>[];
+}) {
+  const missing = inUse.map(({ kind, label, package: name, version, source, vms }) => ({
+    name: `Plugin ${label}`,
+    ok: false,
+    detail: `${label} no longer ships with Paws, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${source === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs, and restart Paws.${vms ? ` These VMs still exist: ${vms.join(", ")}.` : ""}`,
+  }));
+  return [
+    ...missing,
+    ...stopped.map(({ label, vms }) => ({
+      name: `${label} VMs`,
       ok: false,
-      detail: `${label} no longer ships with Paws, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${version === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs, and restart Paws.`,
-    }));
+      detail: `The ${label} plugin is installed but isn't running, so Paws can't wake or delete its VMs. These still exist: ${vms.join(", ")}.`,
+    })),
+  ];
 }
 
 /* Why: Paws doesn't try to start a plugin while they are off, so no other check tells why an installed one does nothing. */

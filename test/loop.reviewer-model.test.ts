@@ -1,13 +1,17 @@
+import { askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { useFixtureSettings } from "./fixture-agent-defaults";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
+import {
+  runAgent,
+  type AgentIdentity,
+  type RunAgentOptions,
+  type RunAgentResult,
+} from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { systemClock } from "../src/core";
 import { claimSettingSteps, JobLoop, listWorkItems, OutboxDispatcher, postgresDb } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import { questionEffects } from "../src/loop/question-effects";
 import { answerSteps } from "../src/questions";
 import * as h from "./e2e-harness";
@@ -17,8 +21,7 @@ import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
-const issue = { linearIssueId: "issue", identifier: "ENG-9", title: "Ok", subIssues: [] };
-const created = { dedupeKey: "c", action: "created", sessionId: "ses_1", issueId: "issue" };
+const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
 const owner = { ownerUserId: "owner", userId: "owner", createdAt: 0, updatedAt: 0, checkedAt: 0 };
 const box = { runnerId: "box", agent: "codex", model: "", startedAt: 1, endedAt: 2 };
 const implemented = { role: "implementer", purpose: "work", outcome: "success" };
@@ -36,8 +39,32 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 }
 
 setDefaultTimeout(120_000);
-type Case = { reviewer?: string; fallback?: string; unsupported?: string; removed?: true };
+type Case = {
+  preparation?: AgentIdentity;
+  reviewer?: string;
+  fallback?: string;
+  unsupported?: string;
+  removed?: true;
+};
 const cases: [string, Case][] = [
+  [
+    "an unverified OpenRouter reviewer cannot satisfy differentModel in preflight",
+    {
+      preparation: {
+        provider: "openrouter",
+        model: "recursive/flint-v1.1:free",
+        session: "reviewer",
+      },
+    },
+  ],
+  [
+    "a fallback cannot waive missing model evidence in preflight",
+    { preparation: { provider: "openrouter", model: "opus", session: "reviewer", fallback: true } },
+  ],
+  [
+    "padded session reuse is rejected in preflight",
+    { preparation: { provider: "openai", model: "gpt-other", session: " author " } },
+  ],
   ["an equal reviewer model asks", { reviewer: "implemented" }],
   [
     "an equal fallback model still places the primary reviewer",
@@ -72,13 +99,29 @@ for (const [name, setup] of cases)
       ? postgresDb(stored.orm, undefined, undefined, undefined, () => installed.map(agent))
       : stored;
     await withoutForeignKeys(db);
-    const tracker = createFakeTracker([{ ...issue, description: null }]);
     const [jobs, outbox] = [new JobLoop(db, systemClock), new OutboxDispatcher(db, systemClock)];
     const repository = { owner: "pmdroid", repo: "paws-demo" };
+    const prepared: string[] = [];
     const reviewed: (string | null | undefined)[] = [];
     const runner = h.cloneRunnerPg(
       repository,
       async (input) => {
+        if (setup.preparation) {
+          prepared.push(input.prepareOnly ? input.role : "work");
+          if (!input.prepareOnly) throw Error("Work reached a blocked setup");
+          return {
+            role: input.role,
+            identity:
+              input.role === "reviewer"
+                ? setup.preparation
+                : { provider: "anthropic", model: "test-claude-model", session: "author" },
+            stopReason: "end_turn",
+            authRequired: false,
+            timedOut: false,
+            cancelled: false,
+            agentExited: true,
+          };
+        }
         if (input.role === "reviewer" && !input.prepareOnly) reviewed.push(input.profile?.model);
         if (input.role === "implementer" && !input.prepareOnly) installed = ["claude"];
         const checks = input.role === "implementer" && input.checkpoint === false;
@@ -86,8 +129,15 @@ for (const [name, setup] of cases)
       },
       db,
     );
-    const orchestrator = attachOrchestrator({
-      ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, tracker, retryBaseMs: 10 },
+    const orchestrator = attachTestWork({
+      ...{
+        store: db,
+        admission: workspaceAdmission(db),
+        jobs,
+        outbox,
+        issues: [issue],
+        retryBaseMs: 10,
+      },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1 },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
@@ -108,7 +158,7 @@ for (const [name, setup] of cases)
       for (let index = 0; index < 20; index++) await outbox.tick().then(() => outbox.idle());
     };
     try {
-      await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
+      await orchestrator.startIssue();
       await db.run(function* (q) {
         const one = (table: typeof q.t.workspace | typeof q.t.workItem) =>
           q.one(q.orm.select({ id: table.id }).from(table));
@@ -125,7 +175,7 @@ for (const [name, setup] of cases)
         const insert = (table: unknown, values: object) =>
           q.exec(q.orm.insert(table as never).values({ ...b, ...values } as never));
         yield* insert(q.t.runner, { id: "box", name: "box", status: "active" });
-        yield* insert(q.t.workspaceMember, { role: "member", source: "linear", active: 1 });
+        yield* insert(q.t.workspaceMember, { role: "member", source: "invite", active: 1 });
         yield* insert(q.t.runnerAgentPolicy, { resolvedModel: "gpt-other" });
         yield* insert(q.t.agentAccount, { id: "acct", label: "a" });
         yield* insert(q.t.agentAccountBinding, { id: "b", accountId: "acct" });
@@ -137,40 +187,60 @@ for (const [name, setup] of cases)
             ...{ state: "unsupported_model", source: "result", sourceId: "s", observedAt: 1 },
           });
       });
+      if (setup.preparation) {
+        await until(
+          async () =>
+            prepared.includes("work") ||
+            ["awaiting_input", "failed"].includes((await state()) ?? ""),
+        );
+        expect(prepared).toEqual(["implementer", "reviewer"]);
+        expect(await state()).toBe("awaiting_input");
+        expect((await askedQuestions(db))[0]?.body).toContain(
+          setup.preparation.session.trim() === "author"
+            ? "different reviewer session"
+            : "different reviewer model",
+        );
+        return;
+      }
       if (setup.removed) {
         await until(async () => ["awaiting_input", "failed"].includes((await state()) ?? ""));
         expect([await state(), reviewed]).toEqual(["awaiting_input", []]);
-        expect(tracker.questions.map(({ body }) => body).join()).toContain(
+        expect((await askedQuestions(db)).map(({ body }) => body).join()).toContain(
           "the reviewer is set to Codex",
         );
         return;
       }
       if (setup.reviewer !== "implemented") {
         await until(async () => reviewed.length > 0 || (await state()) === "failed");
-        expect([reviewed.length, tracker.questions]).toEqual([1, []]);
+        expect([reviewed.length, await askedQuestions(db)]).toEqual([1, []]);
         if (setup.reviewer) expect(reviewed).toEqual([setup.reviewer]);
         return;
       }
       await until(async () => ["awaiting_input", "failed"].includes((await state()) ?? ""));
       expect([await state(), reviewed]).toEqual(["awaiting_input", []]);
-      expect(tracker.questions[0]!.body).toStartWith("ENG-9 was implemented with implemented");
+      expect((await askedQuestions(db))[0]!.body).toStartWith(
+        "ENG-9 was implemented with implemented",
+      );
       const answer = setup.unsupported ? "Retry" : "codex gpt-other";
-      expect(tracker.questions[0]!.options).toEqual([answer, "Stop"]);
+      expect((await askedQuestions(db))[0]!.options).toEqual([answer, "Stop"]);
       const firstRun = (await listWorkItems(db))[0]?.currentRunId;
-      const reply = { sessionId: "ses_1", deliveryId: "r", body: answer.toUpperCase() };
+      const { sessionId } = (await askedQuestions(db))[0]!;
+      const reply = { sessionId, deliveryId: "r", body: answer.toUpperCase() };
       const effects = questionEffects(db, { now: Date.now() });
       await db.transaction((q) =>
         answerSteps(q, { ...reply, answeredBy: "pascal", now: Date.now() }, effects),
       );
       if (setup.unsupported) {
-        await until(async () => tracker.questions.length > 1 || (await state()) === "failed");
-        expect([reviewed, tracker.questions.length]).toEqual([[], 2]);
+        await until(
+          async () => (await askedQuestions(db)).length > 1 || (await state()) === "failed",
+        );
+        expect([reviewed, (await askedQuestions(db)).length]).toEqual([[], 2]);
         expect(await state()).toBe("awaiting_input");
         expect((await listWorkItems(db))[0]?.currentRunId).toBe(firstRun);
         return;
       }
       await until(async () => (await state()) !== "verifying");
-      expect([reviewed, tracker.questions.length]).toEqual([["gpt-other"], 1]);
+      expect([reviewed, (await askedQuestions(db)).length]).toEqual([["gpt-other"], 1]);
       expect(await state()).not.toBeOneOf(["failed", "awaiting_input"]);
     } finally {
       await orchestrator.shutdown().catch(() => undefined);

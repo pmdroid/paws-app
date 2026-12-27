@@ -46,25 +46,6 @@ export function* pendingAnswerHandoffsSteps(
   );
 }
 
-export function* askedQuestionOpenSteps(q: Q, sessionId: string, questionId: string) {
-  const { question, workItemEvent } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(workItemEvent)
-      .innerJoin(question, eq(question.id, workItemEvent.payloadDigest))
-      .where(
-        and(
-          eq(workItemEvent.kind, "ask"),
-          openQuestionFilter(q, sessionId),
-          eq(question.id, questionId),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
 export function openQuestionFilter(q: Q, sessionId?: string | SQLWrapper) {
   const { question } = q.t;
   return and(
@@ -89,10 +70,6 @@ export function sentOpenElicitation(q: Q, sessionId: string | SQLWrapper) {
         eq(outbox.status, "sent"),
       ),
     );
-}
-
-export function* sentOpenElicitationSteps(q: Q, sessionId: string) {
-  return (yield* q.one(sentOpenElicitation(q, sessionId).limit(1))) !== undefined;
 }
 
 export function* itemHasOpenQuestionSteps(q: Q, itemId: string) {

@@ -72,7 +72,6 @@ export async function probeWorkspaceRuntime(root: string, observe: Observe) {
                 LINEAR_MODE: "agent-session",
                 LINEAR_CLIENT_ID: "client",
                 LINEAR_CLIENT_SECRET: "client-secret-marker",
-                LINEAR_ACCESS_TOKEN: "fixture-access",
                 LINEAR_APP_USER_ID: "app",
                 PAWS_WEBHOOKS: "true",
                 LINEAR_WEBHOOK_SECRET: "fixture-webhook",

@@ -1,43 +1,27 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { runAgent } from "../src/acp";
 import { RunnerSlotsBusyError, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getTaskMode, listWorkItems } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
-
-const event: AcceptedLinearEvent = {
-  dedupeKey: "created",
-  deliveryId: null,
-  source: "webhook",
-  action: "created",
-  sessionId: "session",
-  issueId: "issue",
-  activityId: null,
-  body: null,
-  signal: null,
-  updatedAtMs: 1,
-  payload: JSON.stringify({ agentSession: { creatorId: "human" } }),
-};
 
 test("without a key, new work becomes code without sending a command to the runner helper lane", async () => {
   const home = tempHome();
   const root = join(home, "paws");
   mkdirSync(root);
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-1",
       title: "Explain the queue",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const outcome: Error = new RunnerSlotsBusyError(
     "Queued: the runner's helper lane is busy. Paws retries when it frees.",
   );
@@ -49,15 +33,14 @@ test("without a key, new work becomes code without sending a command to the runn
   };
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     home,
     pawsRoot: root,
-    tracker,
-    linearTaskModes: true,
+    issues,
     launch: () => {
       throw new Error("Remote execution must not launch a local agent");
     },
@@ -68,7 +51,7 @@ test("without a key, new work becomes code without sending a command to the runn
     },
   });
   try {
-    await orchestrator.onLinearEvent(event);
+    await orchestrator.startIssue();
     intake = false;
     const itemId = (await listWorkItems(db))[0]!.id;
     await jobs.tick();

@@ -1,6 +1,5 @@
 import { getPolicyOutage } from "../../src/db";
 import { setJournalSink } from "../../src/journal";
-import { findOpenQuestion } from "../../src/questions";
 import { ACME, type Proof } from "./harness";
 
 export default {
@@ -10,7 +9,7 @@ export default {
   agent: () => [],
   async run(proof) {
     const policyPath = ".agents/closeout.yaml";
-    await proof.delegate();
+    await proof.start();
     const outage = () => getPolicyOutage(proof.store, ACME.repository);
     const line =
       "item ACME-7 held: acme/widgets has no usable Closeout policy on main (no .agents/closeout.yaml on main); Paws starts it once main has one";
@@ -22,9 +21,9 @@ export default {
       "the issue remains queued without a turn or question and the hold names the missing policy",
       held &&
         (await proof.itemState()) === "queued" &&
-        (await proof.transitions()).length === 0 &&
+        (await proof.transitions()).map(({ event }) => event).join() === "work_started" &&
         proof.launches.length === 0 &&
-        (await findOpenQuestion(proof.store, ACME.sessionId)) === null &&
+        (await proof.openQuestion()) === null &&
         recorded?.error === "no .agents/closeout.yaml on main",
       recorded,
     );

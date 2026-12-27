@@ -8,6 +8,7 @@ import { setJournalSink } from "../src/journal";
 import { migratedHome } from "./helpers";
 import { localEnv, ownPage } from "./local-paws";
 import { githubDeliveryRows } from "./pglite-fixtures";
+import { gitHub } from "./plugin-sources";
 import { postGitHubWebhook } from "./github-host";
 
 const secret = "synthetic-github-webhook-secret";
@@ -100,7 +101,7 @@ test("GitHub webhook does not acknowledge a verified event until its inbox accep
 test("the running GitHub endpoint persists verified deliveries and deduplicates them across restart", async () => {
   const home = await migratedHome();
   const env = { ...localEnv(home), GITHUB_WEBHOOK_SECRET: secret };
-  let paws = await startPaws(env);
+  let paws = await startPaws(env, { gitHub });
   const payload = JSON.stringify({ action: "opened", pull_request: { number: 1 } });
   const parse = spyOn(JSON, "parse");
   const payloadParses = () => parse.mock.calls.filter(([value]) => value === payload).length;
@@ -118,7 +119,7 @@ test("the running GitHub endpoint persists verified deliveries and deduplicates 
     expect(payloadParses()).toBe(1);
     expect(await githubDeliveryRows(paws.store)).toHaveLength(1);
     await paws.stop();
-    paws = await startPaws(env);
+    paws = await startPaws(env, { gitHub });
     expect((await send()).status).toBe(200);
     expect(payloadParses()).toBe(2);
     expect(await githubDeliveryRows(paws.store)).toMatchObject([

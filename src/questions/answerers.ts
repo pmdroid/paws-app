@@ -11,7 +11,7 @@ export type AnswerableQuestion =
   | { kind: "time-limit" }
   | { kind: "closeout-help" }
   | { kind: "ci-help" }
-  | { kind: "visual-review"; delegatorId: string | null; leadId: string | null }
+  | { kind: "visual-review" }
   | { kind: "github-auth"; actorId: string }
   | { kind: "plan-approval" }
   | { kind: "split" }
@@ -25,11 +25,9 @@ export const answerer = (id: string): Answerer | null =>
 export const canAnswer = (question: AnswerableQuestion, user: Answerer): boolean =>
   canAct(user, {
     kind: "answer",
-    ...(question.kind === "visual-review"
-      ? { allowedIds: [question.delegatorId, question.leadId] }
-      : question.kind === "github-auth"
-        ? { allowedIds: [question.actorId] }
-        : question.kind === "link"
-          ? { allowedIds: [...question.allowedIds] }
-          : {}),
+    ...(question.kind === "github-auth"
+      ? { allowedIds: [question.actorId] }
+      : question.kind === "link"
+        ? { allowedIds: [...question.allowedIds] }
+        : {}),
   }).allowed;

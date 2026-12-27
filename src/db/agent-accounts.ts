@@ -1,3 +1,7 @@
+import {
+  lockWorkspacePluginSwitchesSteps,
+  workspacePluginOffSteps,
+} from "./workspace-plugin-switches";
 import { agentIdProblem, requireAgentId } from "./agent-id";
 import { signOutAgentAccountSteps } from "./agent-account-overview";
 import { runnerPayerSteps } from "./work-payer";
@@ -225,7 +229,14 @@ export function* runnerAgentBindingsSteps(
   const { agentAccountBinding: b, agentAccount: a } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ binding: b, ownerUserId: a.ownerUserId, auth: a.auth })
+      .select({
+        binding: b,
+        ownerUserId: a.ownerUserId,
+        auth: a.auth,
+        signInMethod: a.signInMethod,
+        modelPin: a.modelPin,
+        routeRevision: a.routeRevision,
+      })
       .from(b)
       .innerJoin(a, eq(a.id, b.accountId))
       .where(
@@ -311,6 +322,9 @@ export function* createAgentAccountSteps(
   },
 ) {
   const { agentAccount, workspace } = q.t;
+  yield* lockWorkspacePluginSwitchesSteps(q, input.workspaceId);
+  if (yield* workspacePluginOffSteps(q, input.workspaceId, "agent-provider:" + input.agent))
+    throw new AgentAccountError("invalid", "This agent is off for this workspace.");
   const label = parseLabel(input.label);
   requireAgentId(q, input.agent);
   const found = yield* q.one(
@@ -660,6 +674,9 @@ function signedInAccounts(
       userId: a.ownerUserId,
       agent: a.agent,
       type: a.auth,
+      signInMethod: a.signInMethod,
+      modelPin: a.modelPin,
+      position: a.position,
       concurrency: a.concurrency,
       label: a.label,
       version: c.version,

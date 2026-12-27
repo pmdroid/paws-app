@@ -1,4 +1,8 @@
-import { workAdmissionSteps, currentWorkAdmissionSteps } from "./admission";
+import {
+  workAdmissionSteps,
+  currentWorkAdmissionSteps,
+  runnerAccountRouteSteps,
+} from "./admission";
 import { providerCredentialSteps } from "./provider-credential";
 import {
   agentPackageLaunch,
@@ -20,7 +24,7 @@ import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
   readAgentAuthSteps,
-  agentAccountSignInMethodSteps,
+  liveAccountBindingSteps,
   activeAccountRunnerWorkSteps,
   setAgentCredentialRefreshLeaseSteps,
   extendStalledRunnerWorkSteps,
@@ -151,6 +155,7 @@ import {
   type SignedRunnerCommand,
   withoutJournalTime,
   rotatingRunnerCredential,
+  fixedRunnerSignIn,
   MINIMUM_RUNNER_VERSION,
   runnerReleaseAtLeast,
   RUNNER_CREDENTIAL_REFRESH_MS,
@@ -183,10 +188,12 @@ import {
   type StoredRunnerEvent,
 } from "./events";
 
-function assertCodexFiles(agent: string, files: RunnerAgentCredentialFiles) {
+function assertAgentFiles(agent: string, files: RunnerAgentCredentialFiles) {
   if (
-    agent === "codex" &&
-    (files.length !== 1 || !RUNNER_AGENT_CREDENTIAL_FILES.codex.includes(files[0]!.path))
+    !legacyAgent(agent) ||
+    !files.length ||
+    (agent === "codex" && files.length !== 1) ||
+    files.some(({ path }) => !RUNNER_AGENT_CREDENTIAL_FILES[agent].includes(path))
   )
     throw new RunnerWorkFencedError();
 }
@@ -1067,6 +1074,8 @@ export function createRunnerWork(options: {
           }
           const named = runnerCommandAccount(command);
           if (named && onDisk) continue;
+          const route = named && (yield* runnerAccountRouteSteps(q, named.account.accountId));
+          if (named && route?.agent !== named.agent) continue;
           const stored = named
             ? yield* readAgentCredentialSteps(q, secretsDir, named.account.accountId)
             : null;
@@ -1091,12 +1100,7 @@ export function createRunnerWork(options: {
               files && !(files.length === 1 && agentCredentialAuth(files) === "api_key");
             const blob = needsAccess
               ? JSON.stringify(
-                  runnerAccessFiles(
-                    ownAgents,
-                    stored.agent,
-                    stored.blob,
-                    yield* agentAccountSignInMethodSteps(q, named.account.accountId),
-                  ),
+                  runnerAccessFiles(ownAgents, stored.agent, stored.blob, route?.method),
                 )
               : stored.blob;
             if (
@@ -1126,7 +1130,7 @@ export function createRunnerWork(options: {
     currentCredential(runnerId: string, accountId: string) {
       const { secretsDir } = options;
       if (!secretsDir) throw new Error("Stored agent sign-ins are unavailable");
-      return store.run(function* (q) {
+      return store.transaction(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
         const account = yield* getAgentAccountSteps(q, runner.workspaceId, accountId);
         if (!(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now())))
@@ -1138,21 +1142,17 @@ export function createRunnerWork(options: {
         )
           throw new RunnerWorkFencedError();
         if (yield* runnerSignInsOnDiskSteps(q, runnerId)) throw new RunnerWorkFencedError();
+        const route = yield* runnerAccountRouteSteps(q, accountId);
+        if (route?.agent !== account.agent) throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
-        if (!stored?.blob || stored.refreshLease || !pem) throw new RunnerWorkFencedError();
+        if (!stored?.blob || stored.agent !== route.agent || stored.refreshLease || !pem)
+          throw new RunnerWorkFencedError();
         return {
           version: stored.version,
           sealed: sealForRunner(
             pem,
-            JSON.stringify(
-              runnerAccessFiles(
-                ownAgents,
-                stored.agent,
-                stored.blob,
-                yield* agentAccountSignInMethodSteps(q, accountId),
-              ),
-            ),
+            JSON.stringify(runnerAccessFiles(ownAgents, stored.agent, stored.blob, route.method)),
             agentCredentialContext("current", accountId, stored.version),
           ),
         };
@@ -1173,6 +1173,8 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const { accountId, commandId, afterVersion } = input;
         yield* runnerSteps(q, runnerId);
+        const route = yield* runnerAccountRouteSteps(q, accountId);
+        if (route?.agent !== agent) throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
         const at = now();
         if (
@@ -1182,9 +1184,9 @@ export function createRunnerWork(options: {
           (stored.agent === "codex" && (yield* readAgentAuthSteps(q, accountId)))
         )
           throw new RunnerWorkFencedError();
-        if (!legacyAgent(stored.agent)) throw new RunnerWorkFencedError();
+        if (stored.agent !== agent) throw new RunnerWorkFencedError();
         const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
-        assertCodexFiles(stored.agent, files);
+        assertAgentFiles(stored.agent, files);
         const oauth = rotatingRunnerCredential(files);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, at);
         if (!pem) throw new RunnerWorkFencedError();
@@ -1226,11 +1228,14 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const { accountId, commandId, leaseId, files } = input;
         yield* runnerSteps(q, runnerId);
+        const route = yield* runnerAccountRouteSteps(q, accountId);
+        if (!route || route.auth === "api_key") throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
         const lease = stored?.refreshLease;
         const at = now();
         if (
           !stored?.blob ||
+          stored.agent !== route.agent ||
           lease?.id !== leaseId ||
           lease.runnerId !== runnerId ||
           lease.commandId !== commandId ||
@@ -1242,7 +1247,7 @@ export function createRunnerWork(options: {
         const old = rotatingRunnerCredential(
           RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob)),
         );
-        assertCodexFiles(stored.agent, files);
+        assertAgentFiles(stored.agent, files);
         const fresh = rotatingRunnerCredential(files);
         if (
           !old ||
@@ -1260,9 +1265,7 @@ export function createRunnerWork(options: {
           runnerId,
           version: stored.version + 1,
           blob: JSON.stringify(files),
-          signInMethod:
-            (yield* agentAccountSignInMethodSteps(q, accountId)) ??
-            legacySignInMethod(stored.agent, files),
+          signInMethod: route.method ?? legacySignInMethod(stored.agent, files),
           now: at,
           auth: "subscription",
         });
@@ -1277,18 +1280,27 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
         const account = yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId);
+        const route = yield* runnerAccountRouteSteps(q, input.accountId);
         if (
           !legacyAgent(account.agent) ||
+          route?.agent !== account.agent ||
+          account.ownerUserId !== runner.userId ||
+          !(yield* liveAccountBindingSteps(q, runnerId, input.accountId)) ||
+          route.auth === "api_key" ||
+          fixedRunnerSignIn(input.files) ||
           (account.agent !== "claude" && (yield* readAgentAuthSteps(q, input.accountId)))
         )
           throw new RunnerWorkFencedError();
-        assertCodexFiles(account.agent, input.files);
+        assertAgentFiles(account.agent, input.files);
+        const method = legacySignInMethod(account.agent, input.files);
+        if (route.method !== null && route.method !== method) throw new RunnerWorkFencedError();
         const current = yield* readAgentCredentialSteps(q, secretsDir, input.accountId, true);
-        if (current?.refreshLease) return "stale_version";
-        if (current?.blob && (account.agent === "claude" || account.agent === "codex")) {
-          const saved = rotatingRunnerCredential(
-            RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob)),
-          );
+        if (current?.refreshLease || current?.blob === null) return "stale_version";
+        if (current) {
+          const previous = RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob));
+          if (current.agent !== account.agent || fixedRunnerSignIn(previous))
+            throw new RunnerWorkFencedError();
+          const saved = rotatingRunnerCredential(previous);
           const incoming = rotatingRunnerCredential(input.files);
           if (saved?.deviceAccount && incoming?.deviceAccount !== saved.deviceAccount)
             return "stale_version";
@@ -1308,8 +1320,8 @@ export function createRunnerWork(options: {
           version: input.version,
           blob,
           now: now(),
-          auth: agentCredentialAuth(input.files),
-          signInMethod: legacySignInMethod(account.agent, input.files),
+          auth: "subscription",
+          signInMethod: route.method ?? method,
         });
         if (result !== "stale_version") return result;
         const stored = yield* readAgentCredentialSteps(q, secretsDir, input.accountId);

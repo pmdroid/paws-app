@@ -31,8 +31,6 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
   },
   "db/agent-usage.ts": { count: 1, why: "credit: names in the cost report" },
   "db/infra-costs.ts": { count: 1, why: "credit: names in the cost report" },
-  "db/intake.ts": { count: 1, why: "credit: the requester's name on published work" },
-  "db/item-reconciliation.ts": { count: 1, why: "credit: the requester's identity" },
   "db/item-workspace.ts": { count: 1, why: "credit: the requester's workspace" },
   "db/needs-input.ts": { count: 2, why: "credit: the requester's questions and results" },
   "db/reads.ts": { count: 1, why: "credit: the requester's name in lists" },
@@ -52,6 +50,10 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
     why: "permission: what a removed member leaves behind",
   },
   "runner-control/control.ts": { count: 1, why: "permission: a member manages their own runners" },
+  "runner-work/control.ts": {
+    count: 1,
+    why: "permission: only the account owner's bound runner may write back a sign-in",
+  },
   "vm-hosts/http.ts": { count: 1, why: "permission: who may change a machine" },
 };
 

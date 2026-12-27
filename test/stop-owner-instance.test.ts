@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { JOB_KIND, type Clock } from "../src/core";
 import {
-  applyLinearCommand,
+  applyWorkCommand,
   applyWorkItemEvent,
   beginImplementRun,
   bindInstance,
@@ -172,7 +172,7 @@ test("the owner's delivery row commits with the stop itself, before any bus emit
       itemId: "acme-3",
       requestedAt: Date.now(),
     };
-    expect(await applyLinearCommand(b.db, command)).toEqual({ applied: true });
+    expect(await applyWorkCommand(b.db, command)).toEqual({ applied: true });
     const delivery = (await listJobs(a.db)).filter(
       (job) => job.queue === commandDeliveryQueue(a.id),
     );

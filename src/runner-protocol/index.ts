@@ -255,6 +255,8 @@ export {
   sameProvider,
   type ProviderCapability,
   type ProviderLaunchRef,
+  OpenRouterRouteSchema,
+  type OpenRouterRoute,
   RunnerAccountSchema,
   runnerAccountAgentUnsupported,
   commandAgentPackage,
@@ -329,3 +331,5 @@ export {
   runnerFailureStatus,
   runnerRequestUnavailable,
 } from "./http-errors";
+
+export { RunnerBrowserSchema, type RunnerBrowser } from "./browser";

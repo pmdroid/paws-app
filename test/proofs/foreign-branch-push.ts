@@ -18,7 +18,7 @@ function personPushes(worktree: string): void {
     if (run.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr.toString()}`);
     return run.stdout.toString().trim();
   };
-  const branch = git(worktree, "rev-parse", "--abbrev-ref", "HEAD");
+  const branch = git(worktree, "ls-remote", "--heads", "origin", "paws/*").split("refs/heads/")[1]!;
   const other = mkdtempSync(join(tmpdir(), "paws-person-"));
   git(other, "clone", "-q", "-b", branch, git(worktree, "remote", "get-url", "origin"), ".");
   writeFileSync(join(other, "notes.txt"), "shelf a sits by the door\n");
@@ -49,14 +49,14 @@ export default {
   forbidRepos: true,
   agent,
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const settled = await proof.waitFor(
       "the item settles",
       async () =>
         ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
       120_000,
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     const turns = proof.launches.filter((launch) => ["implement", "fix"].includes(launch.purpose));
     proof.expect(
       "publishing over the moved branch restarts the item with the follow-up body",
@@ -74,7 +74,7 @@ export default {
       new RegExp(`${ARRIVED} \\S+:\\n[0-9a-f]{7} rita Note where shelf a sits\\n`).test(prompt),
       prompt.slice(0, 1_500),
     );
-    const thoughts = proof.linear.progress.filter(
+    const thoughts = (await proof.posts()).filter(
       (entry) => entry.kind === "thought" && /^Continuing from 1 commits on /.test(entry.body),
     );
     proof.expect("the session gets the thought once", thoughts.length === 1, thoughts);

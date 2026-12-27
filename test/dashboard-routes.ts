@@ -19,7 +19,6 @@ import { RUNS_ROUTES } from "./dashboard-routes/runs";
 import { LINEAR_ROUTES } from "./dashboard-routes/linear";
 import { LINK_ASKS_ROUTES } from "./dashboard-routes/link-asks";
 import { EXECUTION_CONTROLS_ROUTES } from "./dashboard-routes/execution-controls";
-import { BLOCKER_CHECKS_ROUTES } from "./dashboard-routes/blocker-checks";
 import { FIX_RECORDS_ROUTES } from "./dashboard-routes/fix-records";
 import { FINDINGS_ROUTES } from "./dashboard-routes/findings";
 import { FINDING_GROUPS_ROUTES } from "./dashboard-routes/finding-groups";
@@ -61,7 +60,6 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...LINEAR_ROUTES,
   ...LINK_ASKS_ROUTES,
   ...EXECUTION_CONTROLS_ROUTES,
-  ...BLOCKER_CHECKS_ROUTES,
   ...FIX_RECORDS_ROUTES,
   ...FINDINGS_ROUTES,
   ...FINDING_GROUPS_ROUTES,

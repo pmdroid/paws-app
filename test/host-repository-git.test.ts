@@ -11,29 +11,10 @@ import {
   runAgent,
 } from "../src/acp";
 import { createGitHubTokenProvider } from "./github-host";
-import {
-  attachOrchestrator,
-  createRepositoryGit,
-  FakeGitHubIntegration,
-  LinearTaskAccess,
-} from "../src/loop";
-import {
-  createFakeLinearAccessReads,
-  createFakeLinearIssueLifecycle,
-  createFakeTracker,
-} from "../src/linear";
-import {
-  bindLinearSessionTask,
-  ensureLinearSession,
-  getWorkItem,
-  insertQueuedItem,
-  JobLoop,
-  OutboxDispatcher,
-  saveTaskMode,
-  recordLinearInstallation,
-} from "../src/db";
+import { createRepositoryGit } from "../src/loop";
+import { getWorkItem, JobLoop, OutboxDispatcher } from "../src/db";
 import { tempHome } from "./helpers";
-import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
+import { attachTestWork, testIssue } from "./start-work";
 import { tempStore } from "./pglite";
 
 const token = "synthetic-host-git-token";
@@ -213,70 +194,19 @@ test("host credentials reach real host clone and fetch without reaching reposito
     expect(JSON.parse(await readFile(leaked, "utf8"))).toEqual({ leaked: false });
     const { db, close } = await tempStore();
     const orchestratedRoot = join(home, "orchestrated-paws");
-    const item = await insertQueuedItem(db, {
-      id: "repository-answer",
-      sessionKey: "host-git-session",
-    });
-    await ensureLinearSession(db, {
-      sessionId: item.sessionKey!,
-      issueId: item.linearIssueId,
-      now: Date.now(),
-    });
-    await bindLinearSessionTask(db, item.sessionKey!, item.delegationId, {
-      actorId: "human",
-    });
-    await saveTaskMode(db, item.id, "answer", 0, true);
-    const installation = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
-    await recordLinearInstallation(db, {
-      ...installation,
-      sessionId: item.sessionKey!,
-      teamId: "team",
-      observedAtMs: Date.now(),
-    });
-    const access = createFakeLinearAccessReads({
-      installation,
-      sessions: [
-        {
-          ...installation,
-          sessionId: item.sessionKey!,
-          issueId: item.linearIssueId!,
-          teamId: "team",
-        },
-      ],
-      teams: ["team"],
-    });
-    const lifecycle = createFakeLinearIssueLifecycle({
-      id: item.linearIssueId!,
-      teamId: "team",
-      stateType: "completed",
-      delegateId: "app",
-      assigneeId: "human",
-    });
-    const tracker = createFakeTracker();
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
     let checkedReads = 0;
     const priorCa = process.env.GIT_SSL_CAINFO;
     process.env.GIT_SSL_CAINFO = cert;
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
-      admission: workspaceAdmission(db),
       jobs,
       outbox,
-      tracker,
       pawsRoot: orchestratedRoot,
       home,
-      linearTaskModes: true,
       repositories: [{ owner: "acme", repo: "private", remoteUrl }],
-      linearAccess: new LinearTaskAccess(db, {
-        access: access.adapter,
-        lifecycle,
-        ...installation,
-        stopSession: () => {
-          throw new Error("Unexpected access removal");
-        },
-      }),
-      githubInstallation: new FakeGitHubIntegration(),
+      issues: [testIssue("PRIVATE-1", { title: "Explain the readme", mode: "answer" })],
       repositoryAccess: async (_repository, _signal, purpose) => {
         expect(purpose).toBe("read");
         checkedReads++;
@@ -313,13 +243,10 @@ test("host credentials reach real host clone and fetch without reaching reposito
           ],
         }),
       );
-      await workspaceDispatchPg(db, { now: Date.now() });
+      const item = await orchestrator.startIssue();
       await jobs.tick();
       expect((await getWorkItem(db, item.id))?.state).toBe("completed");
       expect(checkedReads).toBe(1);
-      expect(lifecycle.started).toEqual([]);
-      expect(lifecycle.issue.assigneeId).toBe("human");
-      expect(tracker.statuses).toEqual([]);
       expect(
         await readFile(
           join(orchestratedRoot, "tasks", item.id, "answer", "repository", "README.md"),

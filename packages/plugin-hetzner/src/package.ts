@@ -1,10 +1,5 @@
 import { readFileSync } from "node:fs";
-import type {
-  PluginHost,
-  SetupVmPlugin,
-  VmPluginSetup,
-  VmProviderPlugin,
-} from "../../../src/plugins/api";
+import type { PluginHost, SetupVmPlugin, VmPluginSetup } from "../../../src/plugins/api";
 import {
   createHetznerVmPlugin,
   hetznerVmTokenDefinition,
@@ -80,7 +75,7 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
   try {
     plugin = config && create(config, config);
   } catch (error) {
-    // Why: Settings saved in the dashboard must never stop Paws from starting. The operator's own must.
+    // Why: Settings saved in the dashboard must never stop the plugin from starting. The operator's own must.
     if (legacy) throw error;
     host.report(error);
     problem = await unreadableProblem(host);
@@ -134,26 +129,4 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
     ...(legacy ? { definition: hetznerVmTokenDefinition } : {}),
     setup,
   };
-}
-
-/* Why: An installed copy without these parts could lose sight of a server that costs money. Paws then keeps its own copy. */
-export function isHetznerVmPlugin(plugin: VmProviderPlugin): plugin is SetupVmPlugin {
-  const { definition, setup, billing, adapter, runnerBootstrap, canPlace } = plugin;
-  return (
-    definition.name === "hetzner" &&
-    [setup?.note, setup?.values, setup?.save, canPlace].every(
-      (part) => typeof part === "function",
-    ) &&
-    (!setup?.ready ||
-      (!!billing?.allocation &&
-        runnerBootstrap?.kind === "first-boot" &&
-        // Why: Settings from the form can change while Paws runs, so a copy must be able to tell.
-        (setup.firstKeyOnly || typeof setup.current === "function") &&
-        [
-          billing.listOwned,
-          billing.deleteOwned,
-          adapter.createFirstBoot,
-          adapter.verifyInbound,
-        ].every((part) => typeof part === "function")))
-  );
 }

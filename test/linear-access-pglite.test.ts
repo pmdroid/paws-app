@@ -1,19 +1,10 @@
 import { expect, test } from "bun:test";
 import {
-  changeLinearTeamAccessSteps,
-  dropLinearSessionDeliveriesSteps,
-  getLinearInstallationPermissionsSteps,
   getLinearSessionAccessSteps,
   getLinearSessionInstallationSteps,
-  getLinearTeamAccessSteps,
-  hasLinearNotificationSteps,
   isLinearAppRevokedSteps,
   listLinearInstallationRevocationsSteps,
-  listLinearInstallationSessionsSteps,
-  recordLinearInstallationSteps,
-  recordLinearNotificationSteps,
   restoreLinearInstallationSteps,
-  revokeLinearInstallationSteps,
   type Db,
   type Q,
 } from "../src/db";
@@ -30,95 +21,94 @@ async function withDb(open: () => Promise<PgliteTestDb>, body: (db: Db) => Promi
   }
 }
 
-function install(db: Db, sessionId: string, extra: { appUserId?: string; teamId?: string } = {}) {
-  return db.transaction((q) =>
-    recordLinearInstallationSteps(q, {
+type SavedSession = {
+  organizationId?: string;
+  oauthClientId?: string;
+  appUserId?: string;
+  teamId?: string | null;
+  installationObservedAt?: number | null;
+};
+
+function session(db: Db, sessionId: string, extra: SavedSession = {}) {
+  return seed(db, (q) =>
+    q.orm.insert(q.t.linearSession).values({
       ...scope,
       sessionId,
       teamId: "team",
-      observedAtMs: 10,
+      installationObservedAt: 10,
+      createdAt: 0,
       ...extra,
     }),
   );
 }
 
-function revoke(db: Db, eventKey: string, createdAtMs: number) {
-  return db.transaction((q) =>
-    revokeLinearInstallationSteps(q, {
-      eventKey,
-      organizationId: "org",
-      oauthClientId: "client",
-      createdAtMs,
-    }),
+function revoke(db: Db, revokedAt: number, generation = 1, oauthClientId = "client") {
+  return seed(db, (q) =>
+    q.orm
+      .insert(q.t.linearAppRevocation)
+      .values({ organizationId: "org", oauthClientId, revokedAt, generation }),
   );
 }
 
-function teams(db: Db, eventKey: string, createdAtMs: number, change: object) {
-  return db.transaction((q) =>
-    changeLinearTeamAccessSteps(q, {
-      ...scope,
-      eventKey,
-      createdAtMs,
-      canAccessAllPublicTeams: true,
-      addedTeamIds: [],
-      removedTeamIds: [],
-      ...change,
-    }),
+function team(db: Db, teamId: string, allowed: 0 | 1) {
+  return seed(db, (q) =>
+    q.orm.insert(q.t.linearTeamAccess).values({ ...scope, teamId, allowed, observedAt: 10 }),
   );
 }
+
+const access = (db: Db, sessionId: string) =>
+  db.run((q) => getLinearSessionAccessSteps(q, sessionId));
 
 describePglite((open) => {
-  test("a notification is recorded once", async () =>
+  test("a session's installation is read only when it is complete", async () =>
     withDb(open, async (db) => {
-      const notification = { ...scope, notificationId: "n", createdAtMs: 5 };
-      expect(await db.run((q) => hasLinearNotificationSteps(q, notification))).toBe(false);
-      expect(await db.run((q) => recordLinearNotificationSteps(q, notification))).toBe(true);
-      expect(await db.run((q) => recordLinearNotificationSteps(q, notification))).toBe(false);
-      expect(await db.run((q) => hasLinearNotificationSteps(q, notification))).toBe(true);
-    }));
-
-  test("an installation observation keeps the latest and refuses a changed client", async () =>
-    withDb(open, async (db) => {
-      await install(db, "session");
-      await expect(install(db, "session", { teamId: "older" })).rejects.toThrow(
-        "team observations conflict",
-      );
-      await db.transaction((q) =>
-        recordLinearInstallationSteps(q, {
-          ...scope,
-          sessionId: "session",
-          teamId: "stale",
-          observedAtMs: 5,
-        }),
-      );
-      expect(await db.run((q) => getLinearSessionInstallationSteps(q, "session"))).toEqual({
+      await session(db, "session");
+      await session(db, "unobserved", { installationObservedAt: null });
+      const installation = (sessionId: string) =>
+        db.run((q) => getLinearSessionInstallationSteps(q, sessionId));
+      expect(await installation("session")).toEqual({
         ...scope,
         teamId: "team",
         observedAtMs: 10,
       });
-      await expect(
-        db.transaction((q) =>
-          recordLinearInstallationSteps(q, {
-            ...scope,
-            oauthClientId: "other",
-            sessionId: "session",
-            teamId: "team",
-            observedAtMs: 20,
-          }),
-        ),
-      ).rejects.toThrow("OAuth client ownership changed");
-      expect(await db.run((q) => getLinearSessionInstallationSteps(q, "missing"))).toBeNull();
-      expect(await db.run((q) => getLinearSessionAccessSteps(q, "missing"))).toBe("unknown");
+      expect(await installation("unobserved")).toBeNull();
+      expect(await installation("missing")).toBeNull();
     }));
 
-  test("revocation counts its generation, keeps the later time and is restored once", async () =>
+  test("incomplete installation provenance fails closed", async () =>
     withDb(open, async (db) => {
-      await install(db, "b");
-      await install(db, "a", { appUserId: "other" });
-      expect(await revoke(db, "r1", 30)).toEqual(["a", "b"]);
-      expect(await revoke(db, "r1", 30)).toEqual([]);
-      expect(await revoke(db, "r2", 20)).toEqual(["a", "b"]);
-      expect(await db.run((q) => listLinearInstallationRevocationsSteps(q))).toEqual([
+      await session(db, "unobserved", { installationObservedAt: null });
+      await session(db, "no-client", { oauthClientId: "" });
+      await session(db, "no-team", { teamId: null });
+      for (const id of ["missing", "unobserved", "no-client", "no-team"])
+        expect(await access(db, id)).toBe("unknown");
+    }));
+
+  test("revocation is installation-wide while team removal has exact app-user and team scope", async () =>
+    withDb(open, async (db) => {
+      await session(db, "session");
+      await session(db, "other-user", { appUserId: "other" });
+      await session(db, "other-team", { teamId: "other" });
+      await session(db, "other-client", { oauthClientId: "other" });
+      await session(db, "other-org", { organizationId: "other" });
+      await team(db, "team", 0);
+      await team(db, "other", 1);
+      expect(await access(db, "session")).toBe("team_removed");
+      for (const id of ["other-user", "other-team", "other-client", "other-org"])
+        expect(await access(db, id)).toBe("allowed");
+      await revoke(db, 30);
+      for (const id of ["session", "other-user", "other-team"])
+        expect(await access(db, id)).toBe("revoked");
+      for (const id of ["other-client", "other-org"]) expect(await access(db, id)).toBe("allowed");
+    }));
+
+  test("a revocation is listed with its app users until a newer grant restores it once", async () =>
+    withDb(open, async (db) => {
+      await session(db, "b");
+      await session(db, "a", { appUserId: "other" });
+      await revoke(db, 30, 2);
+      const revocations = () => db.run((q) => listLinearInstallationRevocationsSteps(q));
+      expect(await revocations()).toEqual([
         {
           organizationId: "org",
           oauthClientId: "client",
@@ -127,28 +117,29 @@ describePglite((open) => {
           appUserIds: ["app", "other"],
         },
       ]);
-      expect(await db.run((q) => getLinearSessionAccessSteps(q, "b"))).toBe("revoked");
-      expect(
-        await db.run((q) =>
-          isLinearAppRevokedSteps(q, { oauthClientId: null, organizationId: "org" }),
-        ),
-      ).toBe(true);
-      expect(
-        await db.run((q) =>
-          isLinearAppRevokedSteps(q, { oauthClientId: "x", organizationId: "org" }),
-        ),
-      ).toBe(false);
+      const revoked = (oauthClientId: string | null) =>
+        db.run((q) => isLinearAppRevokedSteps(q, { oauthClientId, organizationId: "org" }));
+      expect(await revoked(null)).toBe(true);
+      expect(await revoked("x")).toBe(false);
 
-      await seed(db, (q) =>
+      const delivery = (q: Q, key: string, extra: object = {}) =>
         q.orm.insert(q.t.outbox).values({
           target: "linear",
           op: "activity",
           orderingKey: "b",
-          idempotencyKey: "k",
+          idempotencyKey: key,
           deliveryKind: "progress",
           payload: jsonValue(q, {}),
           createdAt: 0,
-        }),
+          ...extra,
+        });
+      await seed(
+        db,
+        (q) => delivery(q, "pending"),
+        (q) => delivery(q, "dead", { status: "dead" }),
+        (q) => delivery(q, "sent", { status: "sent" }),
+        (q) => delivery(q, "github", { target: "github" }),
+        (q) => delivery(q, "elsewhere", { orderingKey: "other-session" }),
       );
       const restore = (generation: number, grantStartedAtMs: number) =>
         db.transaction((q) =>
@@ -163,92 +154,30 @@ describePglite((open) => {
       expect(await restore(2, 30)).toBe(false);
       expect(await restore(2, 40)).toBe(true);
       expect(await restore(2, 50)).toBe(false);
-      const deliveries = await db.run((q) =>
-        q.all(
-          q.orm.select({ status: q.t.outbox.status, error: q.t.outbox.error }).from(q.t.outbox),
-        ),
-      );
-      expect(deliveries).toEqual([
-        { status: "dropped", error: "Linear installation access was revoked." },
-      ]);
-      expect(await db.run((q) => listLinearInstallationRevocationsSteps(q))).toEqual([]);
-      expect(await db.run((q) => getLinearSessionAccessSteps(q, "b"))).toBe("allowed");
-      expect(await revoke(db, "r3", 35)).toEqual([]);
-      expect(await revoke(db, "r4", 40)).toEqual(["a", "b"]);
-    }));
-
-  test("team access changes report the sessions they remove", async () =>
-    withDb(open, async (db) => {
-      await install(db, "session");
-      await install(db, "elsewhere", { teamId: "other-team" });
-      expect(await teams(db, "t1", 10, { addedTeamIds: ["team"] })).toEqual([]);
-      expect(await db.run((q) => getLinearSessionAccessSteps(q, "session"))).toBe("allowed");
-      expect(await teams(db, "t2", 9, { removedTeamIds: ["team"] })).toEqual([]);
-      expect(await teams(db, "t3", 10, { removedTeamIds: ["team"] })).toEqual(["session"]);
-      expect(await db.run((q) => getLinearTeamAccessSteps(q, { ...scope, teamId: "team" }))).toBe(
-        "removed",
-      );
-      expect(await db.run((q) => getLinearTeamAccessSteps(q, { ...scope, teamId: "nope" }))).toBe(
-        "unknown",
-      );
-      expect(await db.run((q) => getLinearSessionAccessSteps(q, "session"))).toBe("team_removed");
-      expect(await teams(db, "t4", 11, { canAccessAllPublicTeams: false })).toEqual([
-        "elsewhere",
-        "session",
-      ]);
-      expect(await teams(db, "t5", 12, { canAccessAllPublicTeams: false })).toEqual([]);
-      expect(await db.run((q) => getLinearInstallationPermissionsSteps(q, scope))).toEqual({
-        canAccessAllPublicTeams: false,
-        observedAtMs: 12,
+      const { outbox } = await db.run(function* (q) {
+        return {
+          outbox: yield* q.all(
+            q.orm
+              .select({
+                key: q.t.outbox.idempotencyKey,
+                status: q.t.outbox.status,
+                error: q.t.outbox.error,
+              })
+              .from(q.t.outbox)
+              .orderBy(q.t.outbox.idempotencyKey),
+          ),
+        };
       });
-      expect(
-        await db.run((q) =>
-          listLinearInstallationSessionsSteps(q, {
-            organizationId: "org",
-            oauthClientId: "client",
-          }),
-        ),
-      ).toEqual(["elsewhere", "session"]);
-      expect(
-        await db.run((q) =>
-          listLinearInstallationSessionsSteps(q, { ...scope, appUserId: "nobody" }),
-        ),
-      ).toEqual([]);
-    }));
-
-  test("dropping a session's deliveries leaves other targets and sent rows", async () =>
-    withDb(open, async (db) => {
-      const row = (q: Q, key: string, extra: object) =>
-        q.orm.insert(q.t.outbox).values({
-          target: "linear",
-          op: "activity",
-          orderingKey: "session",
-          idempotencyKey: key,
-          payload: jsonValue(q, {}),
-          createdAt: 0,
-          ...extra,
-        });
-      await seed(
-        db,
-        (q) => row(q, "pending", {}),
-        (q) => row(q, "dead", { status: "dead" }),
-        (q) => row(q, "sent", { status: "sent" }),
-        (q) => row(q, "github", { target: "github" }),
-      );
-      await db.run((q) => dropLinearSessionDeliveriesSteps(q, "session"));
-      const rows = await db.run((q) =>
-        q.all(
-          q.orm
-            .select({ key: q.t.outbox.idempotencyKey, status: q.t.outbox.status })
-            .from(q.t.outbox)
-            .orderBy(q.t.outbox.idempotencyKey),
-        ),
-      );
-      expect(rows).toEqual([
-        { key: "dead", status: "dropped" },
-        { key: "github", status: "pending" },
-        { key: "pending", status: "dropped" },
-        { key: "sent", status: "sent" },
+      const dropped = { status: "dropped", error: "Linear installation access was revoked." };
+      expect(outbox).toEqual([
+        { key: "dead", ...dropped },
+        { key: "elsewhere", status: "pending", error: null },
+        { key: "github", status: "pending", error: null },
+        { key: "pending", ...dropped },
+        { key: "sent", status: "sent", error: null },
       ]);
+      expect(await revocations()).toEqual([]);
+      expect(await revoked(null)).toBe(false);
+      expect(await access(db, "b")).toBe("allowed");
     }));
 });

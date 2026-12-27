@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { JOB_KIND, type Delivery, type WorkItemState } from "../src/core";
 import {
   applyDecisionSteps,
-  applyLinearCommand,
+  applyWorkCommand,
   bindWorkItemRepository,
   endedCheckpointRefItemsSteps,
   getWorkItem,
@@ -193,7 +193,7 @@ test.each(["merge", "local_branch"] as const)(
     const db = await openStore();
     await itemIn(db, "running", delivery);
     const cancel = { type: "cancel", itemId: "item", source: "dashboard", requestedAt: 5 } as const;
-    await applyLinearCommand(db, cancel, 5, undefined, {
+    await applyWorkCommand(db, cancel, 5, undefined, {
       closePullRequest: { comment: "Stopped." },
     });
     expect((await getWorkItem(db, "item"))?.state).toBe("cancelled");

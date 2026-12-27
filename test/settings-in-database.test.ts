@@ -71,7 +71,7 @@ test("a config.toml with a [merge] section in PAWS_HOME changes nothing", async 
   expect(await savedSettingsText(a.db)).toBe("");
   expect(readConfigText(a.configPath)).toBe("");
   expect(loadSettings(a.configPath)).toEqual(emptyConfigFile());
-  expect(loadRuntime({ PAWS_HOME: a.configPath }).linearTeam).toBeNull();
+  expect(loadRuntime({ PAWS_HOME: a.configPath }).linearViewerId).toBeNull();
 });
 
 test("a setting saved through a Settings route is read back from the database after a restart", async () => {

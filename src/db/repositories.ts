@@ -123,17 +123,6 @@ export function* saveWorkItemRepositoryQuestionSteps(
   );
 }
 
-export async function getWorkItemRepositoryAnswer(
-  store: Db,
-  itemId: string,
-): Promise<{
-  questionId: string;
-  answer: string;
-  candidates: readonly RepositoryBinding[];
-} | null> {
-  return store.run((q) => getWorkItemRepositoryAnswerSteps(q, itemId));
-}
-
 export function* getWorkItemRepositoryAnswerSteps(
   q: Q,
   itemId: string,
@@ -214,19 +203,4 @@ function sameRepository(left: RepositoryBinding, right: RepositoryBinding): bool
   return (
     left.owner === right.owner && left.repo === right.repo && left.remoteUrl === right.remoteUrl
   );
-}
-
-export function* isWorkItemRepositoryQuestionSteps(
-  q: Q,
-  itemId: string,
-  questionId: string,
-): Steps<boolean> {
-  const asked = q.t.workItemRepositoryQuestion;
-  const row = yield* q.one(
-    q.orm
-      .select({ id: asked.questionId })
-      .from(asked)
-      .where(and(eq(asked.itemId, itemId), eq(asked.questionId, questionId))),
-  );
-  return row !== undefined;
 }

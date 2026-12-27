@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { git } from "../src/acp";
 import { ulid } from "../src/core";
 import { openExecutionJournal } from "../src/runner-journal";
-import { RunnerCommandSchema, type RunnerArtifact } from "../src/runner-protocol";
+import { RunnerCommandSchema, type RunnerArtifact, type RunnerTool } from "../src/runner-protocol";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { tempHome } from "./helpers";
 import { waitFor } from "./wait-for";
@@ -17,7 +17,7 @@ afterEach(() => {
   delete process.env[secret];
 });
 
-async function scene(script: string) {
+async function scene(script: string, dedicatedIssueVm = false) {
   const root = tempHome();
   const source = join(root, "source");
   const home = join(root, "home");
@@ -44,6 +44,7 @@ async function scene(script: string) {
   };
   const requests: { url: string; host: string | null; server: unknown }[] = [];
   const transport = {
+    dedicatedIssueVm: () => dedicatedIssueVm,
     resolve: async (_host: string) => PUBLIC,
     fetch: async (url: URL, init: RequestInit): Promise<Response> => {
       requests.push({
@@ -56,7 +57,7 @@ async function scene(script: string) {
     limits: { toolBytes: 10_000, outputBytes: 1_000 },
   };
   let runs = 0;
-  const run = (change: Partial<typeof tool> = {}, signal?: AbortSignal) => {
+  const run = (change: Partial<RunnerTool> = {}, signal?: AbortSignal) => {
     const outputDirectory = join(root, `output-${++runs}`);
     mkdirSync(outputDirectory);
     const issuedAt = Date.now();
@@ -262,4 +263,59 @@ test("a tool command refuses an unsafe address, name or argument", async () => {
     expect(
       RunnerCommandSchema.safeParse({ ...command, tool: { ...command.tool, ...change } }).success,
     ).toBe(false);
+});
+
+test("isolated scanner drops stderr and refuses unprojected stdout before any artifact is written", async () => {
+  const marker = "synthetic-scanner-secret";
+  const sceneWith = async (script: string) => {
+    const env = await scene(script, true);
+    const { url, sha256 } = env.tool;
+    const stage = {
+      downloads: { x64: { url, sha256 }, arm64: { url, sha256 } },
+      on: "head" as const,
+      discardStderr: true,
+      outputJsonFields: [{ name: "File", type: "string" as const }],
+      trustedFiles: [{ path: "config", content: "fixture-config" }],
+    };
+    const { result, outputDirectory } = env.run({ stage, args: ["${toolDir}/config"] });
+    return { env, run: (await result).run, outputDirectory };
+  };
+  const clean = await sceneWith(
+    `#!/bin/sh\n[ "$(cat "$1")" = fixture-config ] || exit 7\n[ "$(cat file.txt)" = 'from the commit' ] || exit 8\ntouch file.txt 2>/dev/null && exit 9\nprintf '%s' '${marker}' >&2\nprintf '%s' '[{"File":"src/file.ts"}]'\n`,
+  );
+  const persisted = (directory: string) =>
+    readdirSync(directory)
+      .filter((path) => path === "events.jsonl" || path.endsWith(".bytes"))
+      .map((path) => readFileSync(join(directory, path), "utf8"))
+      .join("\n");
+  expect(persisted(clean.outputDirectory)).not.toContain(marker);
+  expect(JSON.stringify(clean.run)).not.toContain(marker);
+  if (!clean.run.toolReport) {
+    // Security: A runner without effective user/network namespaces must fail closed.
+    expect(clean.run.stopReason).toBe("error");
+    expect(clean.run.errorMessage).toContain("isolated environment");
+    return;
+  }
+  expect(clean.run.toolReport).toMatchObject({ exitCode: 0, stderrTail: "" });
+  expect(output(clean.outputDirectory, clean.run.toolReport.output)).toBe(
+    '[{"File":"src/file.ts"}]',
+  );
+  const unsafe = await sceneWith(
+    `#!/bin/sh\nprintf '%s' '[{"File":"src/file.ts","Secret":"${marker}"}]'\nprintf '%s' '${marker}' >&2\n`,
+  );
+  expect(unsafe.run.toolReport).toBeUndefined();
+  expect(unsafe.run.errorMessage).toContain("declared safe JSON rows");
+  expect(persisted(unsafe.outputDirectory)).not.toContain(marker);
+  expect(JSON.stringify(unsafe.run)).not.toContain(marker);
+});
+
+test("a stage tool cannot start on a shared runner", async () => {
+  const env = await scene("#!/bin/sh\necho forbidden\n");
+  const { url, sha256 } = env.tool;
+  const { run } = await env.run({
+    stage: { downloads: { x64: { url, sha256 }, arm64: { url, sha256 } }, on: "head" },
+  }).result;
+  expect(run.toolReport).toBeUndefined();
+  expect(run.errorMessage).toContain("dedicated issue VM");
+  expect(env.requests).toEqual([]);
 });

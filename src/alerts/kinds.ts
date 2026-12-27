@@ -12,7 +12,6 @@ export const ALERT_KINDS = [
   { id: "fix_rounds_spent", label: "Repeated Closeout fix rounds" },
   { id: "github_budget_low", label: "GitHub API budget is low" },
   { id: "idle_capacity", label: "Runner slots are idle" },
-  { id: "intake_backlog", label: "Linear intake is backed up" },
   { id: "issue_vm_oversize", label: "A repository requests an issue VM larger than available" },
   { id: "issue_vm_provider_refused", label: "A VM provider refused to create issue VMs" },
   { id: "issue_vm_setup_failing", label: "Issue VM setup is failing or stalled" },

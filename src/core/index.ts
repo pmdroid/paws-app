@@ -1,4 +1,16 @@
 export const SUPPORTED_AGENTS = ["claude", "codex", "opencode"] as const;
+export function isRoutedAccount(agent: string, method: string | null, modelPin: string | null) {
+  return (
+    modelPin !== null || ((agent === "claude" || agent === "codex") && method === "openrouter")
+  );
+}
+export function evidenceModel(
+  identity: { provider: string; model: string } | undefined,
+  requested?: string | null,
+) {
+  if (identity?.provider.trim().toLowerCase() === "openrouter") return null;
+  return identity?.model ?? requested ?? null;
+}
 export type { IssueBrief, WorkBrief } from "./brief";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
@@ -12,7 +24,6 @@ export {
   WORK_KEY_FORMAT,
 } from "./paws-key";
 export {
-  connectionChangeResetsAccess,
   type ConnectionChangedEvent,
   type IssueClosedEvent,
   type IssueClosedOutcome,
@@ -57,7 +68,6 @@ export type {
 export type {
   DependencyEdge,
   EpicSnapshot,
-  IntakeDecision,
   LinearSchedulingMetadata,
   LinearSubIssue,
 } from "./issue-snapshot";
@@ -121,7 +131,7 @@ export {
   type StageLimits,
   type TimeStage,
 } from "./caps";
-export { CommandBus, parseLinearCommand, type LinearCommand } from "./commands";
+export { CommandBus, parseWorkCommand, type WorkCommand } from "./commands";
 export { WAKE_GAP_MS } from "./limits";
 export { JOB_KIND, MERGE_WORK, OUTBOX_ACTIVITY, isMergeWork } from "./kinds";
 export {
@@ -176,12 +186,7 @@ export {
   type StoredGitCommitPolicy,
 } from "./commit-policy";
 
-export {
-  delegationHasOpenWork,
-  delegationIssueIdSql,
-  parentIssueIdSql,
-  parentTaskKeySql,
-} from "./delegation";
+export { delegationHasOpenWork, delegationIssueIdSql, parentTaskKeySql } from "./delegation";
 
 export {
   PawsShutdown,
@@ -243,6 +248,7 @@ export {
 } from "./hooks";
 
 export { journal, journalCaught, journalItemId, journalRejection, setJournalSink } from "./journal";
+export { sharedInstance, sharedWithPlugins } from "./shared";
 export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {
@@ -265,13 +271,10 @@ export { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "./revi
 
 export {
   BRIEF_PLACEHOLDERS,
-  BRIEF_RUN_SAMPLES,
   briefValues,
   briefSectionSizes,
   briefTemplateProblem,
   defaultBriefTemplate,
-  previewBriefValues,
-  renderBriefTemplate,
   renderWorkContext,
   type WorkContextInput,
 } from "./brief-template";
@@ -316,4 +319,3 @@ export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } fro
 export { branchForIssue, squashCommitMessage } from "./branch-names";
 export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
 export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";
-export { LinearIntakeRefusedError } from "./intake-refused-error";

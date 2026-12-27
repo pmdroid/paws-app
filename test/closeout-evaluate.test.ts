@@ -902,6 +902,47 @@ describe("closeout evaluate", () => {
     });
   });
 
+  test.each([
+    ["openrouter", "openai", false],
+    ["anthropic", "openrouter", false],
+    ["OpenRouter", "openrouter", true],
+    ["openrouter", "openai", true],
+    ["anthropic", "openrouter", true],
+  ] as const)(
+    "reported aliases from %s and %s cannot prove differentModel (fallback %j)",
+    (provider, reviewer, fallback) => {
+      const candidate = { session: "implementer", model: "opus", provider };
+      const record = reviewRecord("review", [], {
+        provider: reviewer,
+        model: "recursive/flint-v1.1:free",
+      });
+      if (fallback) record.producer.fallback = true;
+      const decide = (model: boolean) =>
+        run(repo({ items: [review("review", "P1", { model })] }), [record], { candidate });
+      expect(decide(true).items[0]).toMatchObject({
+        state: "independence",
+        message: "reviewer does not satisfy differentModel",
+      });
+      expect(decide(false).decision).toBe("accepted");
+      record.producer.session = candidate.session;
+      expect(decide(false).items[0]?.message).toBe("reviewer does not satisfy differentSession");
+    },
+  );
+
+  test.each([
+    [{ session: " author " }, "differentSession"],
+    [{ model: " opus " }, "differentModel"],
+    [{ provider: " " }, "differentModel"],
+  ] as const)("a reviewer with %j cannot satisfy %s", (identity, rule) => {
+    const candidate = { session: "author", model: "opus", provider: "anthropic" };
+    const decision = run(
+      repo({ items: [review("review")] }),
+      [reviewRecord("review", [], identity)],
+      { candidate },
+    );
+    expect(decision.items[0]?.message).toBe(`reviewer does not satisfy ${rule}`);
+  });
+
   test("path patterns match by prefix and glob", () => {
     const cases: Array<{ pattern: string; changed: string; skipped: boolean }> = [
       { pattern: "apps/engine/**", changed: "apps/engine/src/main.ts", skipped: false },

@@ -39,7 +39,7 @@ export default {
         ]
       : [],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const queued = await proof.waitFor(
       "Closeout accepts and the item waits in the merge queue on CI",
       async () =>
@@ -61,7 +61,7 @@ export default {
         ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
       120_000,
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     const merges = proof.github.calls.filter(
       (call) => call.method === "PUT" && call.path.endsWith("/merge"),
     );

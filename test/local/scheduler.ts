@@ -1,38 +1,33 @@
 import assert from "node:assert/strict";
+import { TEST_VMS } from "../vm-providers";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { count as rows, eq, like, sql, type SQL } from "drizzle-orm";
+import { count as rows, eq, sql, type SQL } from "drizzle-orm";
 import {
   applyWorkItemEvent,
-  activateLinearItem,
-  bindLinearSessionTask,
   bindWorkItemRepository,
   insertRun,
   claimNextJob,
   completeJob,
   enqueueJob,
   getJob,
-  insertQueuedItem,
   JobLoop,
   openPawsStore,
   openPostgres,
   postgresDb,
-  recordLinearInstallation,
   syncSteps,
   type Db,
   type Q,
 } from "../../src/db";
 import { JOB_KIND, type WorkItemState } from "../../src/core";
-import { intakeDelegatedIssue, readyItemsSteps, syncItemDependencies } from "../../src/intake";
-import { createFakeLinearIssueLifecycle, createFakeTracker } from "../../src/linear";
 import {
   createAdmission,
   dispatch,
   registerScheduler,
-  saveSchedulingContextSteps,
+  type ItemAdmission,
 } from "../../src/scheduler";
-import { joinFakeWorkspacePg, workspaceAdmission, workspaceDispatchPg } from "../fake-workspace";
 import { pgliteServer, tempStore } from "../pglite";
+import { saveSchedulingContext } from "../scheduling-context";
 
 const repository = { owner: "owner", repo: "repo", remoteUrl: "https://example.invalid/repo.git" };
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -43,7 +38,7 @@ if (process.argv[2] === "--contender") {
   try {
     const url = readFileSync(join(root, "database-url"), "utf8");
     const pg = openPostgres(url);
-    const db = postgresDb(pg);
+    const db = postgresDb(pg, undefined, TEST_VMS);
     await db.orm.execute(sql`select 1`);
     writeFileSync(join(root, `ready-${contender}`), "");
     const deadline = Date.now() + 15_000;
@@ -93,8 +88,10 @@ export async function contenderExited(child: ReturnType<typeof spawnContender>):
 
 type Observe = (name: string, passed: boolean, observed: unknown) => void;
 const observer = (observe: Observe) => (name: string, value: unknown) => observe(name, true, value);
+const dispatchReady = (db: Db, now: number, admission: ItemAdmission = createAdmission({ db })) =>
+  dispatch(db, { now, admission });
 const onlyStarts = (db: Db, only: string) => {
-  const admission = workspaceAdmission(db);
+  const admission = createAdmission({ db });
   const decide = (itemId: string) =>
     itemId === only ? ({ ok: true } as const) : ({ ok: false, held: "blocked" } as const);
   return {
@@ -112,13 +109,13 @@ const fill = async (
   count: number,
   paths: (index: number) => string[] = (index) => [`src/task-${index}`],
 ) => {
+  // Why: It loads the whole orchestrator, which would slow the start of twenty contenders.
+  const { insertSavedWork } = await import("../saved-work-item");
   const ids = Array.from({ length: count }, (_, index) => `${name}-${index}`);
   for (const [index, id] of ids.entries()) {
-    await insertQueuedItem(db, { id, now: index });
+    await insertSavedWork(db, { id, issueKey: id, now: index });
     await bindWorkItemRepository(db, id, repository);
-    await db.run((q) =>
-      saveSchedulingContextSteps(q, { itemId: id, projectId: "project", paths: paths(index) }),
-    );
+    await saveSchedulingContext(db, { itemId: id, projectId: "project", paths: paths(index) });
   }
   return ids;
 };
@@ -137,14 +134,14 @@ const jobStatus = (db: Db) =>
   });
 const setState = (db: Db, id: string, state: WorkItemState) =>
   db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id))));
-const insertWorkspace = (db: Db) =>
+const blockItem = (db: Db, blocker: string, blocked: string) =>
   db.run((q) =>
     q.exec(
-      q.orm.insert(q.t.workspace).values({
-        id: "workspace",
-        linearOrganizationId: "org",
-        name: "Workspace",
-        createdAt: 1000,
+      q.orm.insert(q.t.workDependency).values({
+        blockerKind: "item",
+        blockerRef: blocker,
+        blockedKind: "item",
+        blockedRef: blocked,
       }),
     ),
   );
@@ -155,8 +152,7 @@ const failedWith = (pattern: RegExp) => (error: unknown) => {
 };
 const competingServer = async () => {
   const server = await pgliteServer(process.env, { maxConnections: 32 });
-  const ids = await fill(server.store, "competing", 20);
-  for (const id of ids) await joinFakeWorkspacePg(server.store, `epic-${id}`);
+  await fill(server.store, "competing", 20);
   return server;
 };
 
@@ -233,7 +229,7 @@ export async function probeSchedulerReservations(observe: Observe) {
       url: server.url,
       pgliteDir: "",
     });
-    assert.deepEqual(await workspaceDispatchPg(reopened, { now: 1001 }), []);
+    assert.deepEqual(await dispatchReady(reopened, 1001), []);
     assert.equal(await count(reopened, "schedulerAdmission"), 20);
     observed("Restart retains queued or active reservations", {
       admissions: await count(reopened, "schedulerAdmission"),
@@ -252,14 +248,14 @@ export async function probeSchedulerFootprints(observe: Observe) {
     ["unknown", () => []],
   ] as const) {
     const { db, ids, close } = await setup(name, 2, paths);
-    assert.equal((await workspaceDispatchPg(db, { now: 1000 })).length, 2);
+    assert.equal((await dispatchReady(db, 1000)).length, 2);
     const first = (await claimNextJob(db, { now: 1000, queues: [JOB_KIND.start] }))!;
     const second = (await claimNextJob(db, { now: 1000, queues: [JOB_KIND.start] }))!;
     assert.notEqual(first.id, second.id);
     const id = (first.payload as { itemId: string }).itemId;
     await setState(db, id, "merged");
     assert(await completeJob(db, first, 1001));
-    assert.equal((await workspaceDispatchPg(db, { now: 1001 })).length, 0);
+    assert.equal((await dispatchReady(db, 1001)).length, 0);
     observed(`${name} footprints execute independently in separate task workspaces`, { ids });
     await close();
   }
@@ -268,7 +264,7 @@ export async function probeSchedulerFootprints(observe: Observe) {
       const { db, close } = await setup(`root-glob-${glob.replaceAll("*", "")}`, 2, (index) => [
         index ? glob.replace("*", "concrete") : glob,
       ]);
-      assert.equal((await workspaceDispatchPg(db, { now: 1000 })).length, 2);
+      assert.equal((await dispatchReady(db, 1000)).length, 2);
       await close();
     }
     observed("Root-segment globs do not serialize private task workspaces", {
@@ -281,15 +277,12 @@ export async function probeSchedulerLocks(observe: Observe) {
   const observed = observer(observe);
   {
     const { db, ids, close } = await setup("claimed-retraction", 2, () => ["src/shared"]);
-    assert.deepEqual(await workspaceDispatchPg(db, { now: 1000 }), ids);
+    assert.deepEqual(await dispatchReady(db, 1000), ids);
     const claimed = (await claimNextJob(db, { now: 1000, queues: [JOB_KIND.start] }))!;
     const first = (claimed.payload as { itemId: string }).itemId;
-    const canDispatchDelegation = (delegationId: string) => delegationId !== `epic-${first}`;
+    const canDispatchDelegation = (delegationId: string) => delegationId !== `work-${first}`;
     assert.deepEqual(
-      await dispatch(db, {
-        now: 1001,
-        admission: workspaceAdmission(db, { authority: canDispatchDelegation }),
-      }),
+      await dispatchReady(db, 1001, createAdmission({ db, authority: canDispatchDelegation })),
       [],
     );
     assert.equal((await getJob(db, claimed.id))!.status, "running");
@@ -297,10 +290,7 @@ export async function probeSchedulerLocks(observe: Observe) {
     assert.equal(await count(db, "schedulerAdmission"), 2);
     assert(await completeJob(db, claimed, 1002));
     assert.deepEqual(
-      await dispatch(db, {
-        now: 1002,
-        admission: workspaceAdmission(db, { authority: canDispatchDelegation }),
-      }),
+      await dispatchReady(db, 1002, createAdmission({ db, authority: canDispatchDelegation })),
       [],
     );
     assert.equal(await count(db, "schedulerAdmission"), 1);
@@ -312,11 +302,11 @@ export async function probeSchedulerLocks(observe: Observe) {
   {
     for (const running of [false, true]) {
       const { db, ids, close } = await setup(`stale-start-${running}`, 1);
-      await workspaceDispatchPg(db, { now: 1000 });
+      await dispatchReady(db, 1000);
       if (running)
         assert(await claimNextJob(db, { now: 1000, leaseMs: 10, queues: [JOB_KIND.start] }));
       await setState(db, ids[0]!, "failed");
-      await workspaceDispatchPg(db, { now: 1011 });
+      await dispatchReady(db, 1011);
       assert.equal(await count(db, "schedulerAdmission"), 0);
       await setState(db, ids[0]!, "queued");
       assert.equal(await claimNextJob(db, { now: 1011, queues: [JOB_KIND.start] }), null);
@@ -334,25 +324,6 @@ export async function probeSchedulerMerges(observe: Observe) {
   const observed = observer(observe);
   {
     const { db, ids, close } = await setup("idle-merge", 2, () => ["src/shared"]);
-    await db.run((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ delegationId: `epic-${ids[0]!}` })
-          .where(eq(q.t.workItem.id, ids[1]!)),
-      ),
-    );
-    await recordLinearInstallation(db, {
-      organizationId: "merge-org",
-      oauthClientId: "merge-client",
-      appUserId: "app",
-      sessionId: "merge-session",
-      teamId: "team",
-      observedAtMs: 1000,
-    });
-    await bindLinearSessionTask(db, "merge-session", `epic-${ids[0]!}`, {
-      actorId: "owner",
-    });
     const firstOnly = { now: 1000, admission: onlyStarts(db, ids[0]!) };
     assert.deepEqual(await dispatch(db, firstOnly), [ids[0]!]);
     const start = (await claimNextJob(db, { now: 1000, queues: [JOB_KIND.start] }))!;
@@ -369,13 +340,13 @@ export async function probeSchedulerMerges(observe: Observe) {
       queues: [`${JOB_KIND.merge}.deferred`],
     }))!;
     assert.equal(merge.id, mergeId);
-    assert.deepEqual(await workspaceDispatchPg(db, { now: 1002 }), [ids[1]!]);
+    assert.deepEqual(await dispatchReady(db, 1002), [ids[1]!]);
     assert.equal(await count(db, "schedulerAdmission"), 2);
     assert(await completeJob(db, merge, 1003));
-    assert.deepEqual(await workspaceDispatchPg(db, { now: 1003 }), []);
+    assert.deepEqual(await dispatchReady(db, 1003), []);
     const blocker = (await claimNextJob(db, { now: 1003, queues: [JOB_KIND.start] }))!;
     assert.equal((blocker.payload as { itemId: string }).itemId, ids[1]!);
-    observed("A live merge admits a same-session sibling with an overlapping footprint", {
+    observed("A live merge admits another item with an overlapping footprint", {
       originalStart: start.id,
       joinedMerge: merge.id,
       blockerStart: blocker.id,
@@ -392,11 +363,11 @@ export async function probeSchedulerMerges(observe: Observe) {
       assert(await completeJob(db, start, 1001));
       await setState(db, ids[0]!, "merge_queue");
       const run = await insertRun(db, { itemId: ids[0]!, now: 1001, status });
-      assert.deepEqual(await workspaceDispatchPg(db, { now: 1002 }), [ids[1]!]);
+      assert.deepEqual(await dispatchReady(db, 1002), [ids[1]!]);
       await db.run((q) =>
         q.exec(q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, run.id))),
       );
-      assert.deepEqual(await workspaceDispatchPg(db, { now: 1003 }), []);
+      assert.deepEqual(await dispatchReady(db, 1003), []);
       await close();
     }
     observed("Active or provisioning runs do not block another ready item", {
@@ -410,13 +381,13 @@ export async function probeSchedulerMerges(observe: Observe) {
         q.exec(
           q.orm
             .update(q.t.workItem)
-            .set({ linearIssueId: `lin-item-${ids[0]!}` })
+            .set({ issueExternalId: `issue-${ids[0]!}` })
             .where(eq(q.t.workItem.id, ids[1]!)),
         ),
       ),
       failedWith(/duplicate key value violates unique constraint/),
     );
-    observed("Separate sessions cannot execute the same Linear issue concurrently", { ids });
+    observed("Two open work items cannot hold the same source issue", { ids });
     await close();
   }
 }
@@ -426,7 +397,7 @@ export async function probeSchedulerRest(observe: Observe) {
   {
     const { db, ids, close } = await setup("waiting-independent", 3, () => []);
     await setState(db, ids[0]!, "awaiting_input");
-    assert.deepEqual(await workspaceDispatchPg(db, { now: 1000 }), ids.slice(1));
+    assert.deepEqual(await dispatchReady(db, 1000), ids.slice(1));
     observed("A waiting task without live work releases capacity for two independent tasks", {
       ids,
     });
@@ -442,7 +413,7 @@ export async function probeSchedulerRest(observe: Observe) {
       db,
       sql`CREATE TRIGGER fail_admission BEFORE INSERT ON scheduler_admission FOR EACH ROW EXECUTE FUNCTION fail_admission()`,
     );
-    await assert.rejects(workspaceDispatchPg(db, { now: 1000 }), failedWith(/injected crash/));
+    await assert.rejects(dispatchReady(db, 1000), failedWith(/injected crash/));
     assert.equal(await count(db, "job"), 0);
     assert.equal(await count(db, "schedulerAdmission"), 0);
     observed("Failure after job insertion rolls back the whole dispatch", {
@@ -453,187 +424,38 @@ export async function probeSchedulerRest(observe: Observe) {
   }
   {
     const { db, ids, close } = await setup("priority", 4);
-    const issue = (id: string) => `lin-item-${id}`;
-    const epic = (id: string) => `epic-${id}`;
-    await db.run(function* (q) {
-      yield* q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({ delegationId: epic(ids[0]!) })
-          .where(like(q.t.workItem.id, "priority-%")),
-      );
-      yield* q.exec(
-        q.orm.insert(q.t.workDependency).values({
-          blockerKind: "linear",
-          blockerRef: issue(ids[2]!),
-          blockedKind: "linear",
-          blockedRef: issue(ids[3]!),
-        }),
-      );
-    });
-    const admitted = await workspaceDispatchPg(db, { now: 1000 });
+    await blockItem(db, ids[2]!, ids[3]!);
+    const admitted = await dispatchReady(db, 1000);
     assert.deepEqual(admitted, [ids[2], ids[0], ids[1]]);
     observed("Critical path wins before age with deterministic ties", { admitted });
     await close();
   }
   {
-    const { db, close } = await setup("authoritative", 0);
-    const tracker = createFakeTracker([
-      {
-        linearIssueId: "parent",
-        identifier: "SCH-1",
-        title: "Parent",
-        description: null,
-        subIssues: ["a", "b"].map((id) => ({ linearIssueId: id, identifier: id, title: id })),
-      },
-    ]);
-    tracker.deps.set("parent", [{ blockerLinearIssueId: "a", blockedLinearIssueId: "b" }]);
-    const intake = await intakeDelegatedIssue(db, tracker, {
-      linearIssueId: "parent",
-      now: 1000,
-    });
-    assert(intake.ok);
-    await insertWorkspace(db);
-    await recordLinearInstallation(db, {
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      sessionId: "session",
-      teamId: "team",
-      observedAtMs: 1000,
-    });
-    await bindLinearSessionTask(db, "session", intake.delegation.id, {
-      actorId: "owner",
-    });
-    const ids = intake.items.map((item) => item.id);
-    assert.deepEqual(await dispatch(db, { now: 1000 }), []);
-    const lifecycle = createFakeLinearIssueLifecycle({
-      id: "a",
-      teamId: "team",
-      stateType: "started",
-      assigneeId: null,
-      delegateId: null,
-    });
-    for (const item of intake.items)
-      await syncItemDependencies(db, {
-        itemId: item.id,
-        workspaceId: "workspace",
-        expectedGeneration: (
-          await db.run((q) => readyItemsSteps(q, { itemId: item.id, workspaceId: "workspace" }))
-        ).generation,
-        tracker,
-        lifecycle,
-      });
-    assert.deepEqual(await dispatch(db, { now: 1001 }), [intake.items[0]!.id]);
-    await db.run((q) => q.exec(q.orm.update(q.t.itemDependencySnapshot).set({ scope: [] })));
-    assert.deepEqual(await dispatch(db, { now: 1002 }), []);
-    assert.equal(await count(db, "schedulerAdmission"), 0);
-    assert.equal(await jobStatus(db), "cancelled");
-    observed(
-      "Workspace dispatch requires an authoritative snapshot and retracts stale queued jobs",
-      { ids },
+    const { db, ids, close } = await setup("late-blocker", 2);
+    assert.deepEqual(await dispatchReady(db, 1000, onlyStarts(db, ids[1]!)), [ids[1]!]);
+    await blockItem(db, ids[0]!, ids[1]!);
+    assert.deepEqual(await dispatchReady(db, 1001), [ids[0]!]);
+    const jobs = await db.run((q) =>
+      q.all(q.orm.select({ payload: q.t.job.payload, status: q.t.job.status }).from(q.t.job)),
     );
-    await close();
-  }
-  {
-    const { db, close } = await setup("sessions", 0);
-    await insertWorkspace(db);
-    const tracker = createFakeTracker(
-      ["one", "two"].map((parent) => ({
-        linearIssueId: parent,
-        identifier: parent,
-        title: parent,
-        description: null,
-        subIssues: ["a", "b"].map((child) => ({
-          linearIssueId: `${parent}-${child}`,
-          identifier: `${parent}-${child}`,
-          title: child,
-        })),
-      })),
+    const statuses = Object.fromEntries(
+      jobs.map(({ payload, status }) => [(payload as { itemId: string }).itemId, status]),
     );
-    const lifecycle = createFakeLinearIssueLifecycle({
-      id: "unused",
-      teamId: "team",
-      stateType: "started",
-      assigneeId: null,
-      delegateId: null,
-    });
-    const sessions = new Map<string, string[]>();
-    for (const parent of ["one", "two"]) {
-      const intake = await intakeDelegatedIssue(db, tracker, {
-        linearIssueId: parent,
-        now: 1000,
-      });
-      assert(intake.ok);
-      const sessionId = `session-${parent}`;
-      await recordLinearInstallation(db, {
-        organizationId: "org",
-        oauthClientId: "client",
-        appUserId: "app",
-        sessionId,
-        teamId: "team",
-        observedAtMs: 1000,
-      });
-      await bindLinearSessionTask(db, sessionId, intake.delegation.id, {
-        actorId: "owner",
-      });
-      sessions.set(
-        sessionId,
-        intake.items.map((item) => item.id),
-      );
-      for (const item of intake.items)
-        await db.run((q) =>
-          saveSchedulingContextSteps(q, {
-            itemId: item.id,
-            projectId: "same-project",
-            paths: [`src/${item.linearIssueId}`],
-          }),
-        );
-      for (const item of intake.items)
-        await syncItemDependencies(db, {
-          itemId: item.id,
-          workspaceId: "workspace",
-          expectedGeneration: (
-            await db.run((q) => readyItemsSteps(q, { itemId: item.id, workspaceId: "workspace" }))
-          ).generation,
-          tracker,
-          lifecycle,
-        });
-    }
-    const admitted = await dispatch(db, { now: 1000, defaultRepository: repository });
-    assert.equal(admitted.length, 4);
-    for (const [sessionId, ids] of sessions) {
-      const selected = ids.filter((id) => admitted.includes(id));
-      assert.equal(selected.length, ids.length);
-      await activateLinearItem(db, sessionId, selected[0]!);
-      await applyWorkItemEvent(db, selected[0]!, "dispatched");
-      await assert.rejects(
-        activateLinearItem(db, sessionId, selected[1]!),
-        /Previous Linear task is still active/,
-      );
-    }
-    observed("Two canonical sessions admit every ready item and each activates one", {
-      admitted,
-      sessions: [...sessions],
-    });
+    assert.deepEqual(statuses, { [ids[0]!]: "pending", [ids[1]!]: "cancelled" });
+    assert.equal(await count(db, "schedulerAdmission"), 1);
+    observed("A blocker added later retracts the queued start of the work it holds", { statuses });
     await close();
   }
   {
     const { db, close } = await setup("effects", 2);
     assert.deepEqual(
-      await dispatch(db, {
-        now: 1000,
-        admission: workspaceAdmission(db, { authority: () => false }),
-      }),
+      await dispatchReady(db, 1000, createAdmission({ db, authority: () => false })),
       [],
     );
     assert.equal(await count(db, "job"), 0);
-    assert.equal((await workspaceDispatchPg(db, { now: 1001 })).length, 2);
+    assert.equal((await dispatchReady(db, 1001)).length, 2);
     assert.deepEqual(
-      await dispatch(db, {
-        now: 1002,
-        admission: workspaceAdmission(db, { authority: () => false }),
-      }),
+      await dispatchReady(db, 1002, createAdmission({ db, authority: () => false })),
       [],
     );
     assert.equal(await count(db, "schedulerAdmission"), 0);
@@ -644,14 +466,13 @@ export async function probeSchedulerRest(observe: Observe) {
   }
   {
     const { db, ids, close } = await setup("unknown-project", 3);
-    for (const id of ids)
-      await db.run((q) => saveSchedulingContextSteps(q, { itemId: id, paths: ["src/a"] }));
+    for (const id of ids) await saveSchedulingContext(db, { itemId: id, paths: ["src/a"] });
     await db.run((q) =>
       q.exec(
         q.orm.update(q.t.workItemRepository).set({ repo: sql`${q.t.workItemRepository.itemId}` }),
       ),
     );
-    assert.equal((await workspaceDispatchPg(db, { now: 1000 })).length, 3);
+    assert.equal((await dispatchReady(db, 1000)).length, 3);
     observed("Unknown project identity does not cap ready items across repositories", {
       admissions: await count(db, "schedulerAdmission"),
     });
@@ -659,7 +480,7 @@ export async function probeSchedulerRest(observe: Observe) {
   }
   {
     const { db, ids, close } = await setup("draining", 2);
-    await workspaceDispatchPg(db, { now: 1000 });
+    await dispatchReady(db, 1000);
     await insertRun(db, { itemId: ids[0]!, now: 1000, status: "active" });
     const claimed = await claimNextJob(db, { now: 1000, queues: [JOB_KIND.start] });
     assert(claimed);
@@ -677,7 +498,7 @@ export async function probeSchedulerRest(observe: Observe) {
     await registerScheduler(
       loop,
       async () => {
-        await workspaceDispatchPg(db, { now });
+        await dispatchReady(db, now);
       },
       now,
     );
@@ -698,7 +519,7 @@ export async function probeSchedulerRest(observe: Observe) {
   }
   {
     const { db, close } = await setup("workers", 2);
-    await workspaceDispatchPg(db, { now: 1000 });
+    await dispatchReady(db, 1000);
     const controller = new AbortController();
     const entered: string[] = [];
     let release!: () => void;

@@ -81,7 +81,7 @@ function fixture(
           answerable: false,
           askedAt: NOW,
           claimedBy: null,
-          links: [{ label: "Answer in Linear", href: LINK }],
+          links: [{ label: "Answer on the issue", href: LINK }],
         },
       ]
     : [];
@@ -179,7 +179,7 @@ const partlyCarried = () =>
   );
 
 describe("visual review on the run page", () => {
-  test("desktop, waiting: a Visual review step with its round, the status glyph and an Answer in Linear link", () => {
+  test("desktop, waiting: a Visual review step with its round, the status glyph and an Answer on the issue link", () => {
     const { snapshot, runId } = waiting();
     const html = runPage(snapshot, runId);
     expect(steps(html)).toEqual([
@@ -193,9 +193,9 @@ describe("visual review on the run page", () => {
     expect(html).toContain("Awaiting input");
     expect(html).not.toContain(">awaiting_input<");
     expect(html.match(/class="issue-blocking"/g)).toHaveLength(1);
-    expect(html).toContain("Waiting for Ada Reviewer or the project lead · round 1");
+    expect(html).toContain("Waiting for Ada Reviewer or a workspace admin · round 1");
     expect(html).toContain(`href="${LINK}"`);
-    expect(html).toContain("Answer in Linear");
+    expect(html).toContain("Answer on the issue");
     expect(html).toContain("shot-1.png · Sent to Linear");
     expect(html.match(/Visual review: accept, or describe/g)).toBeNull();
   });
@@ -288,7 +288,7 @@ describe("visual review on the run page", () => {
   test("partly carried over: only the changed screen waits, the unchanged one says why", () => {
     const { snapshot, runId } = partlyCarried();
     const html = runPage(snapshot, runId);
-    expect(html).toContain("Waiting for Ada Reviewer or the project lead · round 2");
+    expect(html).toContain("Waiting for Ada Reviewer or a workspace admin · round 2");
     expect(html).toContain("shot-1.png · Unchanged since Ada Reviewer&#39;s approval");
     expect(html).toContain("shot-2.png · Sent to Linear");
   });
@@ -356,9 +356,8 @@ describe("visual review asked with a link", () => {
     expect(html).toContain('value="approve">Approve 4b317d5</button>');
     expect(html).toContain('value="changes">Request changes</button>');
     expect(html).toContain('data-visual-review-stop="');
-    expect(html).toContain("A reply in Linear never approves; it requests changes.");
     expect(html).toContain("any other new commit asks again");
-    expect(html).not.toContain("Answer in Linear");
+    expect(html).not.toContain("Answer on the issue");
   });
 
   test("the overview lists it under Needs you with Review screenshots", () => {

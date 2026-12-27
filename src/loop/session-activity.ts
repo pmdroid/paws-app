@@ -1,14 +1,11 @@
 import { COAUTHOR_REJECTION, IDENTITY_REJECTION, type TaskMode } from "../core";
 import {
-  activeCloseoutChecksSteps,
   attachSessionUpdatesSteps,
   dropUnsentSessionActivitySteps,
   getItemCandidateSteps,
-  getItemPullRequestSteps,
   getOutboxSteps,
   getWorkItemSteps,
-  lastOutboxSequenceSteps,
-  recordLinearTurnSteps,
+  lastPostSequenceSteps,
   type Db,
   type Job,
   type Q,
@@ -17,24 +14,19 @@ import {
 } from "../db";
 import { startupProbeStartedSteps } from "../intake";
 import { journalCaught } from "../journal";
-import { FIRST_ACTIVITY_BODY, type AcceptedLinearEvent, type TrackerAdapter } from "../linear";
-import type { MergeWait } from "../merge";
+import { FIRST_ACTIVITY_BODY } from "../linear";
 import type { ActivityOrigin } from "./activity";
 import { fixRoundFinishedSteps, fixRoundNoticeSteps } from "./fix-round-notice";
-import { activitySession, questionSession } from "./item-reads";
-import { recordLinearSessionEventSteps } from "./linear-routing";
+import { questionSession } from "./item-reads";
 import { capacityWaitIn, readString } from "./runner-waits";
 import { createLinearSessionProgress, linearSessionProgressSteps } from "./session-progress";
-import type { StatusLines } from "./status-lines";
 
 export type Deferred<T> = T | ((q: Q) => Steps<T>);
 
 export type SessionActivityState = {
   readonly store: Db;
   readonly options: { readonly journal?: (line: string) => void };
-  readonly tracker: () => TrackerAdapter | null;
   readonly activitySeqs: Map<string, Map<string, number>>;
-  readonly statusLines: StatusLines;
   readonly now: () => number;
 };
 
@@ -42,28 +34,6 @@ function itemEntries<V>(byItem: Map<string, Map<string, V>>, itemId: string): Ma
   const entries = byItem.get(itemId) ?? new Map<string, V>();
   byItem.set(itemId, entries);
   return entries;
-}
-
-export async function recordTurn(state: SessionActivityState, event: AcceptedLinearEvent) {
-  if (!event.sessionId || event.body === null) return null;
-  const sessionId = event.sessionId;
-  const body = event.body;
-  await state.store.transaction((q) => recordLinearSessionEventSteps(q, event, state.now()));
-  return await state.store.transaction((q) =>
-    recordLinearTurnSteps(q, {
-      eventKey: event.dedupeKey,
-      activityId: event.activityId,
-      sessionId,
-      actorId: "actorId" in event && typeof event.actorId === "string" ? event.actorId : null,
-      body,
-      payload: event.payload,
-      createdAtMs:
-        "activityCreatedAtMs" in event && typeof event.activityCreatedAtMs === "number"
-          ? event.activityCreatedAtMs
-          : event.updatedAtMs,
-      now: state.now(),
-    }),
-  );
 }
 
 export async function startPost(state: SessionActivityState, id: number): Promise<void> {
@@ -137,30 +107,31 @@ export async function sessionProgress(
   mode: TaskMode = "code",
 ) {
   const sessionId = questionSession(item);
-  if (activitySession(item) !== null && !state.tracker()?.updateSession) return null;
-  return sessionId === null
-    ? null
-    : await createLinearSessionProgress(
-        state.store,
-        sessionId,
-        item.key,
-        () => state.now(),
-        mode,
-        item.id,
-      );
+  return await createLinearSessionProgress(
+    state.store,
+    sessionId,
+    item.key,
+    () => state.now(),
+    mode,
+    item.id,
+  );
 }
 
 export function* sessionProgressSteps(
-  state: Pick<SessionActivityState, "tracker" | "now">,
+  state: Pick<SessionActivityState, "now">,
   q: Q,
   item: WorkItemRecord,
   mode: TaskMode = "code",
 ) {
   const sessionId = questionSession(item);
-  if (activitySession(item) !== null && !state.tracker()?.updateSession) return null;
-  return sessionId === null
-    ? null
-    : yield* linearSessionProgressSteps(q, sessionId, item.key, () => state.now(), mode, item.id);
+  return yield* linearSessionProgressSteps(
+    q,
+    sessionId,
+    item.key,
+    () => state.now(),
+    mode,
+    item.id,
+  );
 }
 
 export function activityKey(
@@ -181,44 +152,8 @@ export function* activitySequenceSteps(
   prefix: string,
 ): Steps<string> {
   const sequences = itemEntries(state.activitySeqs, itemId);
-  const next = (sequences.get(prefix) ?? (yield* lastOutboxSequenceSteps(q, `${prefix}:`))) + 1;
+  const next =
+    (sequences.get(prefix) ?? (yield* lastPostSequenceSteps(q, itemId, `${prefix}:`))) + 1;
   sequences.set(prefix, next);
   return `${prefix}:${next}`;
-}
-
-export async function noteCloseoutWait(
-  state: SessionActivityState,
-  itemId: string,
-  head: string,
-  open: () => boolean,
-): Promise<void> {
-  try {
-    if (!open()) return;
-    const checks = await state.store.run((q) => activeCloseoutChecksSteps(q, itemId));
-    const steps = checks.filter((check) => check.state === "running").map((check) => check.id);
-    if (open()) state.statusLines.note(itemId, { phase: "closeout", head, steps });
-  } catch (error) {
-    journalCaught(error, "orchestrator.noteCloseoutWait", itemId, undefined, state.options.journal);
-  }
-}
-
-export async function noteMergeWait(
-  state: SessionActivityState,
-  itemId: string,
-  wait: MergeWait | undefined,
-): Promise<void> {
-  try {
-    const pull =
-      wait?.reason === "ci" && wait.head
-        ? await state.store.run((q) => getItemPullRequestSteps(q, itemId))
-        : null;
-    state.statusLines.note(
-      itemId,
-      pull && wait?.head
-        ? { phase: "merge", head: wait.head, pullNumber: pull.pullNumber, message: wait.message }
-        : null,
-    );
-  } catch (error) {
-    journalCaught(error, "orchestrator.noteMergeWait", itemId, undefined, state.options.journal);
-  }
 }

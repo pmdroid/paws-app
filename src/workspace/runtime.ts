@@ -5,8 +5,8 @@ import { createWorkspaceAccess, type WorkspaceAccessOptions, type WorkspaceClien
 
 export async function createWorkspaceAccessFromLinear(options: {
   store: Db;
-  pluginsEnabled?: () => boolean;
   linearMissing?: boolean;
+  codeHostMissing?: boolean;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
   /* Invariant: Absent when people sign in with GitHub and Paws runs without Linear. */

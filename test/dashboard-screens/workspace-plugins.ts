@@ -14,6 +14,7 @@ const tracker = {
   label: "Acme Tracker",
   needs: ["Network access to acme.example"],
   source: "npm",
+  rebuildable: false,
   installedAt: 1,
   state: "running",
   problem: null,
@@ -26,31 +27,27 @@ const packages = {
       package: "@acme/paws-orbit",
       version: "1.0.0",
       id: "orbit",
+      source: "npm",
       kind: "issue-provider",
       label: "Orbit",
-      bundled: true,
     },
     ...["Fern", "Meadow"].map((label) => ({
       package: `@acme/paws-${label.toLowerCase()}`,
       version: "1.1.0",
       id: label.toLowerCase(),
+      source: "npm",
       kind: "agent-provider",
       label,
-      bundled: false,
     })),
-  ],
-  bundled: [
-    { id: "linear", kind: "issue-provider", label: "Linear" },
-    { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
   ],
   available: [
     {
       package: "@acme/paws-lantern",
       version: "1.1.0",
       id: "lantern",
+      source: "clone",
       kind: "agent-provider",
       label: "Lantern",
-      bundled: false,
     },
   ],
   plugins: [
@@ -83,6 +80,8 @@ const packages = {
       kind: "agent-provider",
       label: "Claude",
       runnerCopy: true,
+      source: "clone",
+      rebuildable: true,
     },
     {
       ...tracker,
@@ -127,6 +126,14 @@ const api = {
   [PACKAGES]: packages,
   "/api/settings/plugins": {
     admin: true,
+    switches: {
+      revision: 4,
+      entries: [
+        { id: "issue-provider:acme-tracker", label: "Acme Tracker", enabled: false },
+        { id: "issue-provider:linear", label: "Linear", enabled: true },
+        { id: "agent-provider:claude", label: "Claude", enabled: true },
+      ],
+    },
     entries: [
       pluginEntry(sample, {
         workspace: { count: 3 },
@@ -164,12 +171,43 @@ async function checkFile(page: Page) {
   await page.locator("[data-plugin-preview]").scrollIntoViewIfNeeded();
 }
 
+const own = [
+  ["boat", "Boat", "vm-provider"],
+  ["jira", "Jira", "issue-provider"],
+  ["claude", "Claude", "agent-provider"],
+  ["codex", "Codex", "agent-provider"],
+] as const;
+const local = {
+  ...api,
+  "/api/settings/plugins": { admin: true, entries: [] },
+  [PACKAGES]: {
+    canInstall: true,
+    moved: [],
+    plugins: [],
+    available: own.map(([id, label, kind]) => ({
+      package: `@pmdroid/paws-plugin-${id}`,
+      version: "1.0.0",
+      source: "clone",
+      id,
+      kind,
+      label,
+    })),
+  },
+};
+
 export default [
   {
     name: "workspace-plugin-packages",
     path,
     widths: [1440, 1024, 390],
     api,
+    ready: "#plugin-package-name",
+  },
+  {
+    name: "workspace-plugin-packages-local",
+    path,
+    widths: [1440, 390],
+    api: local,
     ready: "#plugin-package-name",
   },
   {

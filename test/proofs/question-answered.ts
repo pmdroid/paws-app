@@ -37,7 +37,7 @@ export default {
     "packages/plugin-linear/src/linear/**",
   ],
   summary:
-    "The implement turn asks a blocking question; the item waits for input with its slot freed, the answer in Linear resumes the run with the answer in its prompt, and the item merges.",
+    "The implement turn asks a blocking question; the item waits for input with its slot freed, the answer resumes the run with the answer in its prompt, and the item merges.",
   agent: (input) =>
     input.purpose !== "implement"
       ? []
@@ -170,16 +170,16 @@ export default {
         QUESTION.includes('rust = "stable"'),
       QUESTION,
     );
-    await proof.delegate();
+    await proof.start();
     const asked = await proof.waitFor(
       "the question is asked and the item waits for input",
       async () =>
         (await proof.itemState()) === "awaiting_input" && (await proof.heldWork()).activeRuns === 0,
     );
     proof.expect(
-      "the implement turn asks the question in Linear",
-      proof.linear.questions.some((question) => question.body.includes(QUESTION)),
-      proof.linear.questions,
+      "the implement turn asks the question",
+      (await proof.questions()).some((question) => question.body.includes(QUESTION)),
+      await proof.questions(),
     );
     const held = await proof.heldWork();
     proof.expect(
@@ -227,14 +227,14 @@ export default {
         readFileSync(join(root, "work/acme-run/mise.toml"), "utf8") === config,
     );
     rmSync(root, { recursive: true, force: true });
-    await proof.answerInLinear(ANSWER);
+    await proof.answer(ANSWER);
     const merged = await proof.waitFor(
       "the item is merged",
       async () =>
         ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
       120_000,
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     const turns = proof.launches.filter((launch) => launch.purpose === "implement");
     const resumed = turns.filter(answered);
     proof.expect(

@@ -1,3 +1,4 @@
+import { postedTexts, askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { writeAgentSettings } from "./fixture-agent-defaults";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -32,8 +33,6 @@ import {
   type StartupPause,
 } from "../src/db";
 import { startupPauseLine } from "../src/intake";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import { RemotePreparationTimeout } from "../src/runner-backend";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
@@ -445,15 +444,14 @@ async function runPreflight(fault: {
   const db = installed
     ? postgresDb(stored.orm, undefined, undefined, undefined, () => installed)
     : stored;
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "issue",
+      id: "issue",
       identifier: "ENG-7",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const clock = mirror ? new FakeClock(Date.now()) : systemClock;
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -462,13 +460,13 @@ async function runPreflight(fault: {
   let implemented = false;
   let onStarted = () => {};
   const started = new Promise<void>((resolve) => (onStarted = resolve));
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     clock,
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
-    tracker,
+    issues,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     repositories: [{ owner: "acme", repo: "widgets", remoteUrl: mirror?.remoteUrl ?? layout.bare }],
@@ -569,7 +567,7 @@ async function runPreflight(fault: {
   let ticking: Promise<unknown> | undefined;
   try {
     await fault.pause?.(db);
-    await orchestrator.onLinearEvent(createdEvent());
+    await orchestrator.startIssue();
     const deadline = Date.now() + 60_000;
     while (
       Date.now() < deadline &&
@@ -604,7 +602,7 @@ async function runPreflight(fault: {
       await Bun.sleep(10);
     }
     const items = await listWorkItems(db);
-    const runId = items.find((item) => item.linearIdentifier === "ENG-7")?.currentRunId;
+    const runId = items.find((item) => item.key === "ENG-7")?.currentRunId;
     return {
       ...(runId
         ? {
@@ -628,18 +626,18 @@ async function runPreflight(fault: {
       failures: (await listOutbox(db))
         .map((row) => /^fail:[^:]+:\d+:(.+)$/.exec(row.idempotencyKey)?.[1])
         .filter((reason): reason is string => reason !== undefined),
-      questions: tracker.questions.map((question) => question.body),
+      questions: (await askedQuestions(db)).map((question) => question.body),
       pauses: await db.run((q) => listStartupPausesSteps(q)),
       holds: await listItemHolds(db),
       detail: JSON.stringify({
         items: items.map((item) => ({
-          linear_identifier: item.linearIdentifier,
+          key: item.key,
           state: item.state,
         })),
         jobs: (await listJobs(db)).map(
           (job) => `${job.queue}:${job.status}:${job.lastError ?? ""}`,
         ),
-        progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+        progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
       }),
     };
   } finally {
@@ -709,22 +707,5 @@ async function serveMirror(
       else process.env.GIT_SSL_CAINFO = priorCa;
       server.kill();
     },
-  };
-}
-
-function createdEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:issue",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "issue",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
   };
 }

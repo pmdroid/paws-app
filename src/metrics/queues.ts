@@ -1,6 +1,5 @@
 import {
   accountQuotaMetricsSteps,
-  inboxBacklogSteps,
   jobQueueDepthsSteps,
   outboxQueueDepthsSteps,
   runnerSlotMetricsSteps,
@@ -34,9 +33,6 @@ export async function recordQueueDepths(
   };
   gauges("job", "queue", jobs);
   gauges("outbox", "kind", outbox);
-  const inbox = await db.run((q) => inboxBacklogSteps(q, now));
-  recorder.setGauge("intake.depth", {}, inbox.depth);
-  recorder.setGauge("intake.oldest_age_ms", {}, now - inbox.oldestAt);
   const runners = await db
     .run(function* sampleRunners(q) {
       return yield* runnerSlotMetricsSteps(q, now);

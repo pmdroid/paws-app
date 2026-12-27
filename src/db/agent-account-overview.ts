@@ -1,6 +1,6 @@
 import { providerUsageSteps } from "./account-provider-usage";
-import { agentAuthFailureSteps, setAgentAccountSignInMethodSteps } from "./agent-auth";
-import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
+import { agentAuthFailureSteps } from "./agent-auth";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
 import {
   agentCredentialSecretJoin,
@@ -158,7 +158,8 @@ function* liveCentralAccountSteps(q: Q, workspaceId: string, accountId: string) 
     q.orm
       .select({ id: a.id, agent: a.agent, ownerUserId: a.ownerUserId })
       .from(a)
-      .where(and(eq(a.id, accountId), eq(a.workspaceId, workspaceId), isNull(a.removedAt))),
+      .where(and(eq(a.id, accountId), eq(a.workspaceId, workspaceId), isNull(a.removedAt)))
+      .for("update"),
   );
   if (!row) throw new AgentAccountError("not_found", "Agent account is unavailable");
   return row;
@@ -243,7 +244,7 @@ export function* signOutAgentAccountSteps(
   input: { workspaceId: string; accountId: string; now: number },
 ): Steps<void> {
   const row = yield* liveCentralAccountSteps(q, input.workspaceId, input.accountId);
-  const { agentAccountCredential: c } = q.t;
+  const { agentAccountCredential: c, agentAccount: a } = q.t;
   const stored = yield* q.one(
     q.orm.select({ version: c.version }).from(c).where(eq(c.accountId, row.id)),
   );
@@ -261,5 +262,10 @@ export function* signOutAgentAccountSteps(
       .onConflictDoUpdate({ target: c.accountId, set: signedOut }),
   );
   yield* putAgentCredentialSecretSteps(q, row.id, null, input.now);
-  yield* setAgentAccountSignInMethodSteps(q, row.id, null);
+  yield* q.exec(
+    q.orm
+      .update(a)
+      .set({ signInMethod: null, modelPin: null, routeRevision: sql`${a.routeRevision} + 1` })
+      .where(eq(a.id, row.id)),
+  );
 }

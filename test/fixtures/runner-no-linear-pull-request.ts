@@ -33,7 +33,7 @@ import type { RunnerCommand } from "../../src/runner-protocol";
 import { createRunnerResults } from "../../src/runner-results";
 import { openRunnerRuntime } from "../../src/runner-runtime";
 import { createRunnerWork } from "../../src/runner-work";
-import { createAdmission, workspaceAdmitsStarts } from "../../src/scheduler";
+import { createAdmission } from "../../src/scheduler";
 import { saveAndStartWork } from "../../src/work-start";
 import { workspaceId } from "../../src/workspace";
 import { githubClient } from "../e2e-harness";
@@ -118,11 +118,9 @@ let services!: {
   health: ReturnType<typeof createRunnerHealth>;
 };
 let orchestrator!: ReturnType<typeof loop.attachOrchestrator>;
-let trackerAtStartup: unknown = "unset";
 const attach = loop.attachOrchestrator;
 spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   const { store, jobs, outbox } = options;
-  trackerAtStartup = options.tracker ?? null;
   const work = createRunnerWork({
     store,
     keyId: "fixture",
@@ -158,12 +156,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     outbox,
     pawsRoot: home,
     home,
-    tracker: options.tracker ?? null,
-    ...(options.publicationReady ? { publicationReady: options.publicationReady } : {}),
-    admission: createAdmission({
-      db: store,
-      workspace: workspaceAdmitsStarts({ workspace: true, githubSignIn: true, linear: null }),
-    }),
+    admission: createAdmission({ db: store, workspace: true }),
     outboxWaitMs: 50,
     repositories: [{ owner: "acme", repo: "widgets", remoteUrl }],
     repositoryToken: async () => "fixture",
@@ -201,7 +194,6 @@ const paws = await startPaws(
   { refreshAgentCatalog: false, refreshRepositories: false, ownAgents: ownAgents() },
 );
 await paws.ready;
-assert.equal(trackerAtStartup, null, "Paws started with no Linear tracker");
 
 const now = Date.now();
 const workspace = workspaceId();

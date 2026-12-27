@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { getLinearSessionInstallation, recordLinearInstallation } from "./linear-access";
+import { getLinearSessionInstallationSteps, recordLinearInstallation } from "./linear-access";
 import { tempStore } from "../../test/pglite";
 
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
@@ -19,14 +19,14 @@ test("a session read naming the team fills a teamless webhook observed in the sa
       teamId: "team",
       observedAtMs: 5,
     });
-    expect((await getLinearSessionInstallation(db, "s"))?.teamId).toBe("team");
+    expect((await db.run((q) => getLinearSessionInstallationSteps(q, "s")))?.teamId).toBe("team");
     await recordLinearInstallation(db, {
       ...scope,
       sessionId: "s",
       teamId: null,
       observedAtMs: 5,
     });
-    expect((await getLinearSessionInstallation(db, "s"))?.teamId).toBe("team");
+    expect((await db.run((q) => getLinearSessionInstallationSteps(q, "s")))?.teamId).toBe("team");
   } finally {
     await close();
   }

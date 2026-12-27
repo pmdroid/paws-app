@@ -17,7 +17,6 @@ export default {
   covers: ["src/loop/orchestrator.ts", "src/repository-config/read.ts"],
   summary: "Admission respects repository config rate limits and expires abandoned waits.",
   clock,
-  secondIssue: true,
   readRepositoryConfig: (repo) => readConfig(repo),
   itemRunners: (_q, _id, profile) =>
     syncSteps(() => ({
@@ -55,16 +54,16 @@ export default {
             job.queue === JOB_KIND.start && job.status === "pending" && job.runAt > clock.now(),
         ),
       );
-    await proof.delegate();
+    await proof.start();
     if (!(await waitForRetry())) throw new Error("The first config retry was never queued");
-    await proof.cancelInLinear();
+    await proof.cancelIssue();
     await proof.waitFor(
       "the first issue is cancelled",
       async () => (await proof.itemState()) === "cancelled",
     );
     const before = reads;
     clock.advance(1_000);
-    await proof.delegate(ACME_B);
+    await proof.start(ACME_B);
     proof.expect(
       "admission for a new issue makes no read during Retry-After",
       (await waitForRetry()) && reads === before,

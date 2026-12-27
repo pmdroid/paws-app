@@ -1,3 +1,4 @@
+import { attachTestWork, postedTexts, type TestIssue } from "./start-work";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import {
   listWorkItemEventRows,
   listWorkItems,
   type Db,
+  type SessionActivityKind,
 } from "../src/db";
 import {
   createFakeGitHub,
@@ -21,8 +23,6 @@ import {
   fakePull,
   type GitHubClient,
 } from "../packages/plugin-github/src/github";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import {
   emptyReview,
   githubClient,
@@ -48,7 +48,7 @@ type GitHubRequest = Parameters<GitHubClient["request"]>[0];
 type OpenPull = { number: number; title: string; body: string; head: string };
 
 test("a new item given the key of an older open pull request stops and leaves that pull request alone", async () => {
-  const run = await delegate({ older: true });
+  const run = await runWork({ older: true });
   try {
     await run.until(async () => (await stateOfPg(run.db, "ENG-11")) === "failed");
     expect(run.pulls).toEqual([
@@ -62,14 +62,14 @@ test("a new item given the key of an older open pull request stops and leaves th
     );
     expect(failed.map((row) => row.reason)).toEqual(["foreign_pull"]);
     const reason = `Branch ${run.branch} already has open pull request #7 (https://github.com/pmdroid/paws-demo/pull/7), which belongs to other work. Paws did not push to the branch or change the pull request.`;
-    expect(run.progress("error").join("\n"), await run.detail()).toContain(reason);
+    expect((await run.progress("error")).join("\n"), await run.detail()).toContain(reason);
   } finally {
     await run.cleanup();
   }
 }, 150_000);
 
 test("an item adopts its own pull request again when the merge job runs again", async () => {
-  const run = await delegate({ ciPending: true });
+  const run = await runWork({ ciPending: true });
   try {
     await run.until(
       async () => run.pulls.length === 1 && (await stateOfPg(run.db, "ENG-11")) === "merge_queue",
@@ -130,20 +130,19 @@ const tip = (bare: string, branch: string) =>
     stdout.trim(),
   );
 
-async function delegate(options: { older?: boolean; ciPending?: boolean }) {
+async function runWork(options: { older?: boolean; ciPending?: boolean }) {
   const layout = await repoLayout("paws-key-reuse-");
   const pulls: OpenPull[] = [];
   let branch: string | null = null;
   let olderHead: string | null = null;
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "reused",
+      id: "reused",
       identifier: "ENG-11",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock, { backoffBaseMs: 10 });
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -216,14 +215,14 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
     },
   };
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
+    issues,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     retryBaseMs: 10,
     ciReadDebounceMs: 0,
@@ -250,14 +249,14 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
       return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
     },
   });
-  await orchestrator.onLinearEvent(linearEvent());
+  await orchestrator.startIssue();
   const detail = async () =>
     JSON.stringify({
       state: await stateOfPg(db, "ENG-11"),
       jobs: (await listJobs(db)).map(
         (job) => `${job.queue}:${job.status}:${job.attempts}:${job.lastError ?? ""}`,
       ),
-      progress: tracker.progress.map((update) => `${update.kind}: ${update.body}`),
+      progress: (await postedTexts(db)).map((update) => `${update.kind}: ${update.body}`),
       requests: requests
         .map((req) => `${req.method} ${req.path}`)
         .filter((line) => !line.includes("/access_tokens")),
@@ -286,8 +285,8 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
           (req) =>
             `${req.method} /pulls${req.method === "PATCH" ? `/${req.path.split("/").at(-1)}` : ""}`,
         ),
-    progress: (kind: string) =>
-      tracker.progress.filter((update) => update.kind === kind).map((update) => update.body),
+    progress: async (kind: SessionActivityKind) =>
+      (await postedTexts(db, kind)).map((update) => update.body),
     detail,
     async until(done: () => Promise<boolean>) {
       await waitFor(
@@ -304,22 +303,5 @@ async function delegate(options: { older?: boolean; ciPending?: boolean }) {
       await close();
       await layout.cleanup();
     },
-  };
-}
-
-function linearEvent(): AcceptedLinearEvent {
-  return {
-    dedupeKey: "created:reused",
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: "ses_1",
-    issueId: "reused",
-    activityId: null,
-    actorId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
   };
 }

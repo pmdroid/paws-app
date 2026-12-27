@@ -1,3 +1,4 @@
+import { listOutbox } from "../../src/db";
 import { acceptGitHubDelivery } from "../../src/loop";
 import { reviewer } from "../linked-reviewers";
 import { type Proof } from "./harness";
@@ -9,10 +10,10 @@ export default {
   ...mainMoved,
   covers: ["src/loop/untrusted-feedback.ts", "src/db/untrusted-feedback.ts"],
   summary:
-    "An unlinked author requests changes: Paws posts one Linear issue comment quoting it and starts no agent turn.",
+    "An unlinked author requests changes: Paws records one notice quoting it and starts no agent turn.",
   mergeQueue: true,
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const queued = await proof.waitFor(
       "the pull request waits on CI",
       async () => (await proof.itemState()) === "merge_queue" && proof.github.opened.length === 1,
@@ -43,15 +44,18 @@ export default {
     await review(31);
     await review(31);
     await review(32);
-    await proof.waitFor("the issue comment is posted", () => proof.linear.issueComments.size > 0);
-    await proof.flushLinear();
-    const comments = [...proof.linear.issueComments.values()].map(({ body }) => body);
+    const notices = async () =>
+      (await listOutbox(proof.store))
+        .filter((row) => row.idempotencyKey.startsWith("untrusted-feedback:"))
+        .map((row) => (row.payload as { body: string }).body);
+    await proof.waitFor("the notice is recorded", async () => (await notices()).length > 0);
+    const comments = await notices();
     proof.expect(
-      "One issue comment names the author, quotes the request and links Settings › Account",
+      "One notice names the author, quotes the request and points to Settings › Account",
       comments.length === 1 &&
         comments[0]!.includes("**outsider** reviewed acme/widgets#1") &&
         comments[0]!.includes(`> ${asked}`) &&
-        comments[0]!.includes("/dashboard/settings/account)"),
+        comments[0]!.includes("Settings › Account"),
       comments,
     );
     proof.expect(

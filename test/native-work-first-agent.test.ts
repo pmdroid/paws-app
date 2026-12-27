@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
-  "work saved in a Paws without an agent is merged by the first agent that its admin installs",
+  "an empty Paws gets GitHub and its first agent as plugins and merges the work that waited",
   async () => {
     const throwaway = throwawayEnvironment();
     root = throwaway.root;
@@ -21,7 +21,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     Object.assign(process.env, env);
     const result = await runProof("standalone-first-agent", firstAgent, root);
     expect(result.assertions.filter((entry) => !entry.passed)).toEqual([]);
-    expect(result.assertions.length).toBe(11);
+    expect(result.assertions.length).toBe(12);
   },
   240_000,
 );

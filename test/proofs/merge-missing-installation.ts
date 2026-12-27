@@ -56,7 +56,7 @@ export default {
     };
 
     try {
-      await proof.delegate();
+      await proof.start();
       const heldStart = async () =>
         (await listJobs(proof.store)).find(
           (job) =>
@@ -73,7 +73,7 @@ export default {
           start.attempts === 0 &&
           (await proof.itemState()) === "queued" &&
           proof.launches.length === 0 &&
-          proof.linear.questions.length === 0,
+          (await proof.questions()).length === 0,
         start,
       );
       if (!start) return;
@@ -127,7 +127,11 @@ export default {
         "the item starts and merges after token requests return 201",
         recovered && merged,
       );
-      proof.expect("nobody was asked", proof.linear.questions.length === 0, proof.linear.questions);
+      proof.expect(
+        "nobody was asked",
+        (await proof.questions()).length === 0,
+        await proof.questions(),
+      );
       const holds = lines.filter((line) =>
         line.includes("orchestrator.holdForMissingInstallation"),
       );

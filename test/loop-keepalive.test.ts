@@ -4,31 +4,15 @@ import path from "node:path";
 import type { FakeScript } from "../src/acp/testing/script";
 import { FakeClock } from "../src/core";
 import { JobLoop, listOutbox, OutboxDispatcher } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, KEEPALIVE_MS, LINEAR_STALE_MS } from "../src/loop";
+import { KEEPALIVE_MS, LINEAR_STALE_MS } from "../src/loop";
+import { createLinearSessionProgress } from "../src/loop/session-progress";
+import { attachTestWork, postedTexts, testIssue } from "./start-work";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { waitFor as waitUntil } from "./wait-for";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
-
-function event(action: "created" | "prompted", signal: string | null): AcceptedLinearEvent {
-  return {
-    dedupeKey: `${action}:${signal ?? "keepalive"}`,
-    deliveryId: null,
-    source: "webhook",
-    action,
-    sessionId: "ses_1",
-    issueId: action === "created" ? "iss-keep" : null,
-    activityId: action === "prompted" ? "act-1" : null,
-    actorId: action === "prompted" ? "human-1" : null,
-    body: null,
-    signal,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  };
-}
 
 function waitFor(file: string): FakeScript["steps"][number] {
   return {
@@ -41,24 +25,15 @@ function waitFor(file: string): FakeScript["steps"][number] {
   };
 }
 
-test("keepalive stays under Linear's stale window at 25 minutes", () => {
+test("keepalive runs every 25 minutes, under the 30 minute stale window", () => {
   expect(KEEPALIVE_MS).toBe(25 * 60 * 1000);
   expect(KEEPALIVE_MS).toBeLessThan(LINEAR_STALE_MS);
 });
 
-test("the running keepalive names the agent's current plan step, never a bare Working on", async () => {
+test("the running keepalive names the agent's current plan step and leaves no line on the session page", async () => {
   const layout = await repoLayout("paws-keepalive-");
   const { db, close } = await tempStore();
   const clock = new FakeClock(Date.now());
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "iss-keep",
-      identifier: "ENG-25",
-      title: "Rank runners",
-      description: null,
-      subIssues: [],
-    },
-  ]);
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
   let planned = "";
@@ -72,7 +47,8 @@ test("the running keepalive names the agent's current plan step, never a bare Wo
     if (delay === KEEPALIVE_MS) ticks.push(handler);
     return interval(handler, delay);
   }) as typeof setInterval);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
+    issues: [testIssue("ENG-25", { title: "Rank runners" })],
     store: db,
     admission: workspaceAdmission(db),
     jobs,
@@ -80,7 +56,6 @@ test("the running keepalive names the agent's current plan step, never a bare Wo
     clock,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     launch(input) {
       const scriptPath = path.join(layout.root, `keep-${input.purpose}-${input.role}.json`);
@@ -118,61 +93,50 @@ test("the running keepalive names the agent's current plan step, never a bare Wo
       return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
     },
   });
-  const thoughts = () =>
-    tracker.progress.filter((update) => update.kind === "thought").map((update) => update.body);
+  const thoughts = async () => (await postedTexts(db, "thought")).map(({ body }) => body);
   const hasPlan = async () =>
     (await listOutbox(db)).some(
       (row) =>
         row.op === "linear.session.plan" &&
         JSON.stringify(row.payload).includes("rank runners by load share"),
     );
-  const delivered = (line: string) =>
-    waitUntil(
-      async () => {
-        await orchestrator.flushPosts();
-        while ((await outbox.tick()).length > 0) await outbox.idle();
-        return thoughts().includes(line);
-      },
-      { what: `the keepalive "${line}"` },
-    );
   let running: Promise<unknown> | undefined;
   try {
-    await orchestrator.onLinearEvent(event("created", null));
+    const item = await orchestrator.startIssue();
+    const line = async () =>
+      (
+        await createLinearSessionProgress(
+          db,
+          item.sessionId!,
+          item.key,
+          () => clock.now(),
+          "code",
+          item.id,
+        )
+      ).keepalive(null);
     running = tickWithRestartsPg(jobs, orchestrator, db);
-    for (let i = 0; i < 1_000 && ticks.length === 0; i++) await Bun.sleep(10);
+    await waitUntil(() => ticks.length > 0, { timeoutMs: 10_000, what: "the keepalive timer" });
     expect(ticks).toHaveLength(1);
-
-    /* Why: Before the agent has a plan, the keepalive would repeat its last post_update line,
-     * which the session already shows, so it names the phase instead.
-     */
-    await waitUntil(() => thoughts().includes("Found the cause in the scheduler."), {
+    await waitUntil(async () => (await thoughts()).includes("Found the cause in the scheduler."), {
       timeoutMs: 10_000,
       what: "the agent's first update",
     });
+    const shown = await postedTexts(db);
+    expect(await line()).toBe("Implementing ENG-25.");
     clock.advance(KEEPALIVE_MS);
     ticks[0]!();
-    await delivered("Implementing ENG-25.");
-    expect(thoughts().slice(-2)).toEqual([
-      "Found the cause in the scheduler.",
-      "Implementing ENG-25.",
-    ]);
+    await orchestrator.flushPosts();
 
     writeFileSync(planned, "go");
     await waitUntil(hasPlan, { timeoutMs: 10_000, what: "the agent's plan" });
+    expect(await line()).toBe("Step 3 of 5: rank runners by load share.");
     clock.advance(KEEPALIVE_MS);
     ticks[0]!();
-    await delivered("Step 3 of 5: rank runners by load share.");
-    expect(thoughts().at(-1)).toBe("Step 3 of 5: rank runners by load share.");
-    expect(thoughts()).not.toContain("Working on ENG-25.");
-    const keepalives = (await listOutbox(db)).filter(
-      (row) => row.op === "activity" && row.idempotencyKey.includes(":keep:"),
-    );
-    expect(keepalives.map((row) => (row.payload as { ephemeral?: boolean }).ephemeral)).toEqual([
-      true,
-      true,
-    ]);
+    await orchestrator.flushPosts();
+    /* Why: A keepalive only says that work goes on, so the session page keeps no line for it. */
+    expect(await postedTexts(db)).toEqual(shown);
 
-    await orchestrator.onLinearEvent(event("prompted", "stop"));
+    expect(await orchestrator.pauseItem(item.id)).toBe(true);
     writeFileSync(release, "go");
     await running;
     expect(await stateOfPg(db, "ENG-25")).toBe("paused");

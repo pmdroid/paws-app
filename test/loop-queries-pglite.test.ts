@@ -1,48 +1,34 @@
 import { beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
-  askedQuestionOpenSteps,
   branchHeldByOtherItemSteps,
   branchRunnerWorkSteps,
   cancelAcceptedWorkJobsSteps,
   clearCheckpointRefCleanupSteps,
-  commentOpenedAgentSessionSteps,
-  delegationParentTaskKeySteps,
   endedCheckpointRefItemsSteps,
   enqueueJobSteps,
   enqueueOutboxSteps,
   getJobSteps,
   githubDeliveryRecordedSteps,
   issueItemsCreatedBySteps,
-  itemsForLinearIssueSteps,
   latestMergeJobSummarySteps,
   latestRunUpdateSteps,
   linearSessionGenerationSteps,
-  linearStoppedAfterSteps,
   openItemIdForPullSteps,
   openItemIdsForRepositorySteps,
   openMergeJobsSteps,
   outboxKeyExistsSteps,
-  parentIssueSessionSteps,
   pendingAnswerHandoffsSteps,
   recordGitHubDeliverySteps,
   releasePushOutageJobsSteps,
   runningJobIdSteps,
-  sessionHasFinalResponseSteps,
-  sessionIssueTeamNameSteps,
   setQuestionHandoffVersionSteps,
   setRetryAnswerSteps,
-  teamRepositoryAllowedSteps,
   type Db,
   type Q,
 } from "../src/db";
 import { JOB_KIND } from "../src/core";
-import {
-  describeSharedPglite,
-  insertLinearSession,
-  insertWorkItem,
-  jsonValue,
-} from "./pglite-fixtures";
+import { describeSharedPglite, insertLinearSession, insertWorkItem } from "./pglite-fixtures";
 
 let db: Db;
 
@@ -62,27 +48,6 @@ function question(store: Db, id: string, set: Partial<Q["t"]["question"]["$infer
         body: id,
         status: "open",
         createdAt: 1,
-        ...set,
-      }),
-    );
-  });
-}
-
-function inbox(
-  store: Db,
-  key: string,
-  set: { issueId?: string; sessionId?: string },
-  payload: object,
-) {
-  return store.run(function* (q) {
-    yield* q.exec(
-      q.orm.insert(q.t.inboxEvent).values({
-        dedupeKey: key,
-        source: "webhook",
-        action: "created",
-        updatedAtMs: 1,
-        receivedAt: Number(key),
-        payload: jsonValue(q, payload),
         ...set,
       }),
     );
@@ -215,8 +180,8 @@ describeSharedPglite((store) => {
     expect((await db.run((q) => getJobSteps(q, ids.elsewhere)))?.runAt).toBe(500);
   });
 
-  test("a session's generation, final response and keyed rows", async () => {
-    const final = await db.run(function* (q) {
+  test("a session's generation and keyed rows", async () => {
+    await db.run(function* (q) {
       yield* q.exec(
         q.orm.insert(q.t.outboxSessionFence).values({
           target: "linear",
@@ -225,7 +190,7 @@ describeSharedPglite((store) => {
           updatedAt: 1,
         }),
       );
-      return yield* enqueueOutboxSteps(q, {
+      yield* enqueueOutboxSteps(q, {
         target: "linear",
         op: "activity",
         orderingKey: "session",
@@ -237,12 +202,6 @@ describeSharedPglite((store) => {
     });
     expect(await db.run((q) => linearSessionGenerationSteps(q, "session"))).toBe(3);
     expect(await db.run((q) => linearSessionGenerationSteps(q, "none"))).toBe(0);
-    const closed = (generation: number, rowId?: number) =>
-      db.run((q) => sessionHasFinalResponseSteps(q, "session", generation, rowId));
-    expect(await closed(3)).toBe(true);
-    expect(await closed(2)).toBe(false);
-    expect(await closed(3, final)).toBe(false);
-    expect(await closed(3, final + 1)).toBe(true);
     expect(await db.run((q) => outboxKeyExistsSteps(q, "merged:item"))).toBe(true);
     expect(await db.run((q) => outboxKeyExistsSteps(q, "merged:none"))).toBe(false);
   });
@@ -275,29 +234,20 @@ describeSharedPglite((store) => {
     expect(await db.run((q) => openItemIdForPullSteps(q, "acme", "app", 8))).toBeNull();
   });
 
-  test("work item lookups by delegation, branch and issue", async () => {
+  test("work item lookups by branch and issue", async () => {
     await insertWorkItem(db, "first", 1);
     await insertWorkItem(db, "second", 2);
     await item(db, "first", {
-      delegationId: "d",
       linearIssueId: "issue",
-      taskKey: "task:item:issue",
       branchName: "shared",
     });
     await item(db, "second", {
-      delegationId: "d",
       linearIssueId: "issue",
       branchName: "shared",
       state: "merged",
     });
-    expect(await db.run((q) => delegationParentTaskKeySteps(q, "d"))).toBe("task");
-    expect(await db.run((q) => delegationParentTaskKeySteps(q, "none"))).toBeNull();
     expect(await db.run((q) => branchHeldByOtherItemSteps(q, "shared", "second"))).toBe(true);
     expect(await db.run((q) => branchHeldByOtherItemSteps(q, "shared", "first"))).toBe(false);
-    expect(await db.run((q) => itemsForLinearIssueSteps(q, "issue"))).toEqual([
-      { id: "second", state: "merged", createdAt: 2 },
-      { id: "first", state: "queued", createdAt: 1 },
-    ]);
     await insertLinearSession(db, "session", "issue");
     await db.run(function* (q) {
       yield* q.exec(
@@ -373,79 +323,6 @@ describeSharedPglite((store) => {
     expect(await db.run((q) => latestRunUpdateSteps(q, []))).toBeNull();
   });
 
-  test("a later Stop and a parent session with open sub-issue work", async () => {
-    await insertLinearSession(db, "parent", "epic");
-    await db.run(function* (q) {
-      yield* q.exec(
-        q.orm.insert(q.t.linearStopReceipt).values({
-          sessionId: "parent",
-          eventKey: "stop",
-          generation: 2,
-          createdAt: 1,
-        }),
-      );
-    });
-    expect(await db.run((q) => linearStoppedAfterSteps(q, "parent", 1))).toBe(true);
-    expect(await db.run((q) => linearStoppedAfterSteps(q, "parent", 2))).toBe(false);
-    expect(await db.run((q) => parentIssueSessionSteps(q, "epic"))).toBeNull();
-    await insertWorkItem(db, "child");
-    await item(db, "child", {
-      linearIssueId: "sub",
-      brief: jsonBrief(db, { epic: { issueId: "epic" } }),
-    });
-    expect(await db.run((q) => parentIssueSessionSteps(q, "epic"))).toBe("parent");
-    await item(db, "child", { state: "merged" });
-    expect(await db.run((q) => parentIssueSessionSteps(q, "epic"))).toBeNull();
-  });
-
-  test("webhook payloads name the comment's session and the issue's team", async () => {
-    await inbox(db, "1", { issueId: "issue" }, { agentSession: { comment: { id: "c1" } } });
-    await inbox(db, "2", { issueId: "issue" }, { agentActivity: { sourceCommentId: "c2" } });
-    await inbox(db, "3", { issueId: "other" }, { sourceCommentId: "c3" });
-    const carried = (issue: string, comment: string) =>
-      db.run((q) => commentOpenedAgentSessionSteps(q, issue, comment));
-    expect(await carried("issue", "c1")).toBe(true);
-    expect(await carried("issue", "c2")).toBe(true);
-    expect(await carried("issue", "c3")).toBe(false);
-
-    const team = (name: unknown) => ({
-      agentSession: { issue: { team: { name } } },
-    });
-    await inbox(db, "10", { sessionId: "s" }, team("Old"));
-    await inbox(db, "20", { sessionId: "s" }, team("Platform"));
-    await inbox(db, "30", { sessionId: "s" }, team(" "));
-    expect(await db.run((q) => sessionIssueTeamNameSteps(q, "s"))).toBe("Platform");
-    expect(await db.run((q) => sessionIssueTeamNameSteps(q, "none"))).toBeNull();
-  });
-
-  test("a team uses its mapped repositories, or the catalog when it maps none", async () => {
-    await db.run(function* (q) {
-      yield* q.exec(
-        q.orm.insert(q.t.workspaceRepository).values({
-          workspaceId: "acme",
-          teamId: "mapped",
-          repository: "Acme/App",
-        }),
-      );
-      yield* q.exec(
-        q.orm.insert(q.t.repositoryCatalog).values({
-          repository: "acme/lib",
-          owner: "acme",
-          repo: "lib",
-          remoteUrl: "url",
-          defaultBranch: "main",
-          refreshedAt: 1,
-        }),
-      );
-    });
-    const allowed = (team: string, repo: string) =>
-      db.run((q) => teamRepositoryAllowedSteps(q, "acme", team, repo));
-    expect(await allowed("mapped", "acme/app")).toBe(true);
-    expect(await allowed("mapped", "acme/lib")).toBe(false);
-    expect(await allowed("unmapped", "acme/lib")).toBe(true);
-    expect(await allowed("unmapped", "acme/app")).toBe(false);
-  });
-
   test("checkpoint refs wait for cleanup in the order their items ended", async () => {
     await db.run(function* (q) {
       yield* q.exec(
@@ -487,35 +364,8 @@ describeSharedPglite((store) => {
     );
     expect(row).toMatchObject({ answer: "retry", handoffVersion: 0 });
   });
-
-  test("an asked question stays open until answered", async () => {
-    await question(db, "open");
-    await question(db, "answered", { status: "answered" });
-    await db.run(function* (q) {
-      yield* q.exec(
-        q.orm.insert(q.t.workItemEvent).values({
-          itemId: "item",
-          version: 1,
-          at: 1,
-          fromState: "running",
-          toState: "awaiting_input",
-          event: "ask",
-          kind: "ask",
-          reason: "agent",
-          payloadDigest: "open",
-        }),
-      );
-    });
-    expect(await db.run((q) => askedQuestionOpenSteps(q, "session", "open"))).toBe(true);
-    expect(await db.run((q) => askedQuestionOpenSteps(q, "other", "open"))).toBe(false);
-    expect(await db.run((q) => askedQuestionOpenSteps(q, "session", "answered"))).toBe(false);
-  });
 });
 
 function jsonOptions(store: Db, options: unknown): never {
   return options as never;
-}
-
-function jsonBrief(store: Db, brief: unknown): never {
-  return brief as never;
 }

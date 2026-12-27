@@ -772,33 +772,6 @@ export function* runnerSignInWaitingSteps(q: Q, runnerId: string, now: number) {
   return signIn !== undefined;
 }
 
-export function* runnerConversationLaneSteps(
-  q: Q,
-  runnerId: string,
-  now: number,
-): Steps<"closed" | "full" | "free"> {
-  if ((yield* conversationLimitSteps(q, runnerId)) <= 0) return "closed";
-  return (yield* runnerHelperAvailabilitySteps(q, runnerId, now, true, true)).available
-    ? "free"
-    : "full";
-}
-
-export function* unfinishedConversationHelpersSteps(q: Q) {
-  const { runnerHelper } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({
-        id: runnerHelper.id,
-        sessionId: runnerHelper.sessionId,
-        envelope: jsonText(runnerHelper.envelope),
-        result: jsonText(runnerHelper.result) as SQL<string | null>,
-        expiresAt: runnerHelper.expiresAt,
-      })
-      .from(runnerHelper)
-      .where(and(eq(runnerHelper.purpose, "conversation"), isNull(runnerHelper.endedAt))),
-  );
-}
-
 export function* conversationsInUseSteps(
   q: Q,
   runnerIds: readonly string[],

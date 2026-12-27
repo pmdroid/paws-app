@@ -1,10 +1,10 @@
 import { accountLimitClearedSteps } from "../runner-placement";
 import type { RunnerAccountLimit } from "../core";
 import { journal, journalCaught } from "../journal";
-import { createHash } from "node:crypto";
 import {
   JOB_KIND,
   holdsExecution,
+  isLocalRepository,
   isTerminalWorkItemState,
   queueLine,
   type RepositoryBinding,
@@ -16,13 +16,12 @@ import {
   emitJobReady,
   enqueueJobOnce,
   enqueueJobSteps,
-  enqueueOutboxOnceSteps,
   pluginAgentLabel,
   cancelAdmittedJobSteps,
   cancelPendingItemJobsSteps,
   dropSchedulerAdmissionSteps,
   hotFilesSteps,
-  itemLinearIdentifierSteps,
+  itemKeySteps,
   hasLiveIssueVm,
   issueVmRunnersSteps,
   drainingRunnerIdsSteps,
@@ -30,7 +29,6 @@ import {
   modelsNotProbedReason,
   latestItemIssueVmSteps,
   latestItemJobIdSteps,
-  listBlocksOfSteps,
   listSchedulerAdmissionsSteps,
   lockSchedulerAdmissionSteps,
   listTaskBlocksSteps,
@@ -43,7 +41,6 @@ import {
   runnerFleetOccupancySteps,
   unassignedRunnerReservationsSteps,
   schedulerRunnerSlotsSteps,
-  saveItemSchedulingSteps,
   saveSchedulerAdmissionSteps,
   schedulerItemsSteps,
   schedulingProjectLead,
@@ -74,7 +71,6 @@ import {
   type RunnerVerdictsMissing,
   type ItemRunnerVerdictsOutcome,
   type QueueWaitingFor,
-  type ReadinessInputs,
   type RunnerHostRefusal,
   type PrioritySlot,
   type JobLoop,
@@ -83,13 +79,13 @@ import {
   repositoryKey,
   syncSteps,
 } from "../db";
-import { blockingIssuesSteps, readyItemsSteps, startupProbeLive } from "../intake";
+import { blockingIssuesSteps, startupProbeLive } from "../intake";
 import { createAdmission, type Admission as StartAdmission, type ItemAdmission } from "./admission";
 import {
   itemWaitsSteps,
+  keepQueuedWaitsSteps,
   overlapLine,
   postConflictHoldsSteps,
-  postWaitKeepalivesSteps,
   type ItemWait,
 } from "./waits";
 
@@ -107,7 +103,6 @@ type Item = SchedulerItem;
 type Admission = {
   itemId: string;
   repositoryKey: string;
-  sessionId: string | null;
 };
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 export type SchedulerOptions = {
@@ -122,7 +117,6 @@ export type SchedulerOptions = {
   defaultRepository?: RepositoryBinding | null;
   admissionRepository?: (itemId: string, version: number) => RepositoryBinding | undefined;
   handoffForItem?: (q: Q, itemId: string) => Steps<string | undefined>;
-  sessionFor?: (q: Q, itemId: string) => Steps<string | null>;
   onWaiting?: (itemIds: readonly string[]) => unknown;
   ownerHasRunner?: (q: Q, itemId: string) => Steps<boolean | "no-agent-account" | null>;
   onRunnerSetup?: (itemIds: readonly string[]) => void | Promise<void>;
@@ -137,6 +131,7 @@ export type SchedulerOptions = {
   ownerCap?: number | null;
   parallelFiles?: (repository: string) => readonly string[];
   overlapHold?: boolean;
+  codeHostMissing?: boolean;
   conflictProne?: ConflictProneRule;
   log?: (line: string) => void;
 };
@@ -146,8 +141,6 @@ const loggedPolicyHolds = new WeakMap<Db, Map<string, string>>();
 const HOLD_LINES: Record<ItemHold["reason"], string> = {
   blocked: "blocked by another issue",
   project: "its project has not released it yet",
-  reconciling: "issue changes are still syncing",
-  snapshot: "reading its dependencies",
   cap: "its owner already runs the most tasks at once",
   slot: "no free slot on any runner",
   workspace: "its workspace is not ready",
@@ -175,6 +168,7 @@ type Overlap = { blocker: Item; files: string[]; start?: true };
 function* overlapGate(
   q: Q,
   now: number,
+  items: readonly Item[],
   waiters: readonly Item[],
   admissions: ReadonlySet<string>,
   conflictProne: ConflictProneRule,
@@ -214,15 +208,23 @@ function* overlapGate(
     const theirs = places.get(other.id);
     return theirs !== undefined && (theirs < mine || (theirs === mine && other.id < item.id));
   };
-  const dependents = (issueId: string): Set<string> => {
+  // Why: A stored dependency names an end by its work item or by its tracker issue, so both refs of an item stand for it.
+  const sameWork = new Map<string, string[]>();
+  for (const { id, issueId } of hot.size ? items : [])
+    if (issueId !== null) {
+      sameWork.set(id, [issueId]);
+      sameWork.set(issueId, [...(sameWork.get(issueId) ?? []), id]);
+    }
+  const dependents = (item: Item): Set<string> => {
     const found = new Set<string>();
-    const next = [issueId];
+    const next = [item.id, ...(item.issueId === null ? [] : [item.issueId])];
     while (next.length)
-      for (const blocked of blocks.get(next.pop()!) ?? [])
-        if (!found.has(blocked)) {
-          found.add(blocked);
-          next.push(blocked);
-        }
+      for (const end of blocks.get(next.pop()!) ?? [])
+        for (const ref of [end, ...(sameWork.get(end) ?? [])])
+          if (!found.has(ref)) {
+            found.add(ref);
+            next.push(ref);
+          }
     return found;
   };
   return function* (item: Item, occupants: readonly Item[]): Steps<Overlap | null> {
@@ -231,10 +233,10 @@ function* overlapGate(
     const hotPaths = hot.get(key);
     const mine = hotPaths ? (paths.get(item.id) ?? []).filter((path) => hotPaths.has(path)) : [];
     if (!mine.length) return null;
-    const waiting = dependents(item.issueId ?? item.id);
+    const waiting = dependents(item);
     const sharedWith = (other: Item): string[] => {
       if (compare(other, item) >= 0 || other.owner === null || other.repo === null) return [];
-      if (waiting.has(other.issueId ?? other.id) || !mergesFirst(other, item)) return [];
+      if (waiting.has(other.id) || !mergesFirst(other, item)) return [];
       if (repositoryKey(other.owner, other.repo) !== key) return [];
       const theirs = new Set(paths.get(other.id) ?? []);
       return mine.filter((path) => theirs.has(path));
@@ -286,33 +288,6 @@ export function schedulerPaths(paths: readonly string[]): string[] {
       }),
     ),
   ].sort();
-}
-
-type SchedulingContext = {
-  itemId: string;
-  projectId?: string | null;
-  projectLeadId?: string | null;
-  priority?: number;
-  paths?: readonly string[] | null;
-};
-
-export function* saveSchedulingContextSteps(q: Q, input: SchedulingContext): Steps<void> {
-  if (input.projectId != null && !input.projectId.trim()) throw new Error("Invalid Linear project");
-  if (input.projectLeadId != null && !input.projectLeadId.trim())
-    throw new Error("Invalid Linear project lead");
-  const priority = input.priority ?? 0;
-  if (!Number.isInteger(priority) || priority < 0 || priority > 4)
-    throw new Error("Invalid Linear priority");
-  const paths = input.paths == null ? null : schedulerPaths(input.paths);
-  yield* saveItemSchedulingSteps(q, {
-    itemId: input.itemId,
-    projectId: input.projectId ?? null,
-    projectKnown: Number(input.projectId !== undefined),
-    priority,
-    paths: paths === null ? null : JSON.stringify(paths),
-    projectLeadId: input.projectId === null ? null : (input.projectLeadId ?? null),
-    replaceLead: Number(input.projectLeadId !== undefined || input.projectId === null),
-  });
 }
 
 export async function projectLeadId(store: Db, itemId: string): Promise<string | null> {
@@ -460,7 +435,6 @@ function footprint(item: Item, options: SchedulerOptions): Admission {
   return {
     itemId: item.id,
     repositoryKey: repository.toLowerCase(),
-    sessionId: item.sessionId,
   };
 }
 
@@ -528,13 +502,12 @@ function* yieldIdleMergeSessions(
   ready: ReadonlySet<string>,
   admission: ItemAdmission,
   now: number,
-  inputs?: ReadinessInputs,
 ): Steps<void> {
   for (const item of items) {
     if (
       item.state !== "merge_queue" ||
       item.absent ||
-      !(yield* admission.steps.canDispatchDelegation(q, item.delegationId, inputs)) ||
+      !admission.canDispatchDelegation(item.delegationId) ||
       !items.some(
         (other) =>
           other.id !== item.id && other.delegationId === item.delegationId && ready.has(other.id),
@@ -542,67 +515,6 @@ function* yieldIdleMergeSessions(
     )
       continue;
     yield* releaseIdleSessionItemSteps(q, item.id, now);
-  }
-}
-
-function* reportDependencyCycles(
-  q: Q,
-  items: readonly Item[],
-  admission: ItemAdmission,
-  sessionFor: (q: Q, itemId: string) => Steps<string | null>,
-  now: number,
-  inputs?: ReadinessInputs,
-): Steps<void> {
-  const delegations = new Map<string, Item[]>();
-  for (const item of items)
-    if (!item.absent)
-      delegations.set(item.delegationId, [...(delegations.get(item.delegationId) ?? []), item]);
-  for (const [delegationId, members] of delegations) {
-    const issueIds = members.flatMap((member) => (member.issueId === null ? [] : [member.issueId]));
-    const blocks = inputs?.blocks;
-    if (
-      !(blocks && issueIds.every((id) => blocks.has(id))
-        ? issueIds.some((id) => blocks.get(id)!.length)
-        : (yield* listBlocksOfSteps(q, issueIds)).length)
-    )
-      continue;
-    const workspaceId = members.find((member) => member.workspaceId)?.workspaceId;
-    if (!workspaceId || !(yield* admission.steps.canDispatchDelegation(q, delegationId, inputs)))
-      continue;
-    const held: Item[] = [];
-    try {
-      for (const member of members.sort((left, right) => left.position - right.position))
-        if (
-          (yield* readyItemsSteps(q, { itemId: member.id, workspaceId, inputs })).cycleHeldItemIds
-            .length
-        )
-          held.push(member);
-    } catch (caughtError2) {
-      journalCaught(caughtError2, "scheduler.reportDependencyCycles.filter", null);
-      continue;
-    }
-    if (!held.length) continue;
-    let session: string | null = null;
-    for (const member of held) {
-      session = yield* sessionFor(q, member.id);
-      if (session !== null) break;
-    }
-    if (!session) continue;
-    const digest = createHash("sha256")
-      .update(JSON.stringify(held.map((member) => member.id).sort()))
-      .digest("hex");
-    yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "activity",
-      orderingKey: session,
-      idempotencyKey: `dependency-cycle:${delegationId}:${digest}`,
-      payload: {
-        sessionId: session,
-        kind: "thought",
-        body: `Linear dependencies contain a cycle. Update the dependencies in Linear to release this work: ${held.map((member) => member.identifier).join(", ")}. Unaffected work can continue.`,
-      },
-      now,
-    });
   }
 }
 
@@ -671,12 +583,6 @@ async function admit(
       if (!item || item.cancelRequested || item.absent) races?.delete(itemId);
       else if (race.count === 3 && !item.placing) skipped.add(itemId);
     }
-    const inputs = admission.steps.readiness
-      ? yield* admission.steps.readiness(
-          q,
-          items.filter((item) => !item.absent).map((item) => item.id),
-        )
-      : undefined;
     const starts: { item: Item; start: StartAdmission; pause?: string }[] = [];
     const policyHolds = new Map<string, string>();
     const outages = new Map(
@@ -690,8 +596,14 @@ async function admit(
       if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld) {
         const provisional =
           item.owner === null ? options.admissionRepository?.(item.id, item.version) : undefined;
-        const outage = outages.get(repositoryName(item, provisional));
-        if (outage) {
+        const repository = repositoryName(item, provisional);
+        const outage = outages.get(repository);
+        if (options.codeHostMissing && repository && !isLocalRepository(repository))
+          policyHolds.set(
+            item.id,
+            `item ${item.identifier ?? item.id} held: ${repository} needs the GitHub plugin, which isn't running`,
+          );
+        else if (outage) {
           const label =
             outage.path === ".agents/closeout.yaml" ? "Closeout policy" : `\`${outage.path}\``;
           policyHolds.set(
@@ -700,7 +612,7 @@ async function admit(
               ? `item ${item.identifier ?? item.id} held: ${outage.repository}'s ${label} read is waiting for GitHub (${outage.error}).`
               : `item ${item.identifier ?? item.id} held: ${outage.repository} has no usable ${label} on main (${outage.error}); Paws starts it once main has one`,
           );
-        } else starts.push({ item, start: yield* admission.steps.canStart(q, item.id, inputs) });
+        } else starts.push({ item, start: yield* admission.steps.canStart(q, item.id) });
       }
     const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));
     for (const entry of starts) {
@@ -717,9 +629,7 @@ async function admit(
     );
     const ready = new Set(starts.filter(({ start }) => start.ok).map(({ item }) => item.id));
     for (const id of ready) if ((policyRetries.get(id)?.runAt ?? now) > now) ready.delete(id);
-    yield* yieldIdleMergeSessions(q, items, ready, admission, now, inputs);
-    if (options.sessionFor)
-      yield* reportDependencyCycles(q, items, admission, options.sessionFor, now, inputs);
+    yield* yieldIdleMergeSessions(q, items, ready, admission, now);
     const saved = yield* listSchedulerAdmissionsSteps(q);
     const held: Admission[] = [];
     const releasable: typeof saved = [];
@@ -765,7 +675,6 @@ async function admit(
             itemId: item.id,
             jobId,
             repositoryKey: entry.repositoryKey,
-            sessionId: entry.sessionId,
             now,
           });
         held.push(entry);
@@ -1025,6 +934,7 @@ async function admit(
         : yield* overlapGate(
             q,
             now,
+            items,
             waiters,
             new Set(held.map((entry) => entry.itemId)),
             options.conflictProne,
@@ -1180,7 +1090,6 @@ async function admit(
         itemId: item.id,
         jobId,
         repositoryKey: next.repositoryKey,
-        sessionId: next.sessionId,
         now,
         ...(choices.has(item.id) ? { runnerId: choices.get(item.id)! } : {}),
       });
@@ -1298,7 +1207,7 @@ async function admit(
           reason: start.held,
           blockers:
             start.held === "blocked"
-              ? yield* blockingIssuesSteps(q, item.id, inputs)
+              ? yield* blockingIssuesSteps(q, item.id)
               : pause
                 ? [pause]
                 : [],
@@ -1365,7 +1274,7 @@ async function admit(
     for (const change of yield* saveItemHoldsSteps(q, holds, now)) {
       const name =
         byId.get(change.itemId)?.identifier ??
-        (yield* itemLinearIdentifierSteps(q, change.itemId)) ??
+        (yield* itemKeySteps(q, change.itemId)) ??
         change.itemId;
       if (change.held?.reason === "blocked" && !change.held.blockers.length)
         journal(`scheduler inconsistency: item ${name} is held as blocked but has no open blocker`);
@@ -1394,7 +1303,7 @@ async function admit(
     );
     for (const wait of waits)
       if (wait.kind === "runner") wait.reminderKey = runnerReminders.get(wait.itemId);
-    yield* postWaitKeepalivesSteps(q, waits, now);
+    yield* keepQueuedWaitsSteps(q, waits, now);
     yield* postConflictHoldsSteps(q, waits, now);
     return {
       armed,
