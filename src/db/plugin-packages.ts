@@ -23,6 +23,7 @@ export function* pluginPackagesSteps(q: Q) {
         version: p.version,
         kind: p.kind,
         pluginId: p.pluginId,
+        source: p.source,
         manifest: p.manifest,
         integrity: p.integrity,
         sha256: p.sha256,
@@ -64,8 +65,13 @@ export function* pluginProvidedByOtherSteps(
   return row?.package ?? null;
 }
 
-export function* insertPluginPackageSteps(q: Q, row: StoredPluginPackage) {
+export function* insertPluginPackageSteps(q: Q, row: typeof pluginPackage.$inferInsert) {
   yield* q.exec(q.orm.insert(q.t.pluginPackage).values(row));
+}
+
+export function* deletePluginVersionSteps(q: Q, name: string, version: string) {
+  const p = q.t.pluginPackage;
+  yield* q.exec(q.orm.delete(p).where(and(eq(p.package, name), eq(p.version, version))));
 }
 
 export function* deletePluginPackageSteps(q: Q, name: string) {

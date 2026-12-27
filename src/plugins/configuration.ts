@@ -158,6 +158,20 @@ export function validatePluginInput(registry: Registry, input: PluginInputs) {
   return plugin;
 }
 
+/* Why: An installed file can change a plugin's settings without a new version, so the version alone doesn't tell. Changed inputs aren't outdated and stay refused. */
+export function pluginInputOutdated(registry: Registry, input: PluginInputs): boolean {
+  const { digest: saved, ...data } = input;
+  const entry = registry.list().find(({ kind, name }) => kind + ":" + name === input.pluginId);
+  const plugin = entry && registry.resolveInstalled(entry.kind, entry.name);
+  if (!plugin) return false;
+  if (plugin.implementationVersion !== input.implementationVersion) return true;
+  return (
+    saved === digest(data) &&
+    (runSettingsOf(plugin)?.schemaVersion !== input.schemaVersion ||
+      !registry.validateConfig(input.pluginId, input.values))
+  );
+}
+
 export async function checkPluginInputs(
   registry: Registry,
   inputs: PluginInputs[],
