@@ -16,7 +16,10 @@ import {
   insertQueuedItem,
   JobLoop,
   listJobs,
+  listOpenQuestions,
   listPolicyOutagesSteps,
+  prepareShutdown,
+  recoverOnStartup,
   saveSchedulerAdmissionSteps,
   OutboxDispatcher,
   type WorkItemRecord,
@@ -104,6 +107,25 @@ test("work on a repository waits without using its tries while no code host runs
   for (const job of await mine())
     expect(job).toMatchObject({ status: "pending", attempts: 0, lastError: null });
   expect(await states()).toEqual(before);
+});
+
+test("work that waited for the plugin goes on at the next restart without a question", async () => {
+  const { db, jobs, item } = await pawsWithoutCodeHost();
+  await item("item");
+  await beginImplementRun(db, "item", 1);
+  await prepareShutdown(db);
+  await recoverOnStartup(db);
+  const resume = async () => (await listJobs(db)).filter(({ status }) => status === "pending");
+  const from = Date.now();
+  await waitFor(async () => {
+    await jobs.tick();
+    return (await resume()).some(({ runAt }) => runAt > from);
+  });
+
+  await prepareShutdown(db);
+
+  expect(await recoverOnStartup(db)).toMatchObject([{ type: "resume" }]);
+  expect(await listOpenQuestions(db)).toEqual([]);
 });
 
 test("a message for GitHub waits without using its tries while no code host runs", async () => {

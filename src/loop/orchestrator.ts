@@ -105,7 +105,13 @@ import {
 } from "../db";
 import { recoverStalledCloseout } from "./closeout-stall";
 import { getItemPullRequestSteps, recordItemCandidateSteps } from "../db";
-import { nudgeJobRunAtSteps, OutboxWait, parkLeasedJobSteps, retryLeasedJobSteps } from "../db";
+import {
+  forgetRecoveryAttemptSteps,
+  nudgeJobRunAtSteps,
+  OutboxWait,
+  parkLeasedJobSteps,
+  retryLeasedJobSteps,
+} from "../db";
 import { leaveMergeQueueSteps, recordConfirmedRemoteMergeSteps } from "../db";
 import {
   saveCheckpointSteps,
@@ -1154,6 +1160,7 @@ const CODE_HOST_WORK: ReadonlySet<string> = new Set([
   JOB_KIND.resume,
   JOB_KIND.reverify,
   JOB_KIND.merge,
+  JOB_KIND.queueConflicts,
   JOB_KIND.closeStoppedPull,
   JOB_KIND.pullReview,
   JOB_KIND.pullComments,
@@ -2030,6 +2037,9 @@ export class Orchestrator {
       if (!item || (item.cancelRequested && item.state !== "cancelled")) return false;
       if (!(await this.needsMissingCodeHost(item))) return false;
       await settleItemAwake(this.runnerWaitState(), itemId);
+      // Why: Waiting isn't a lost run, so the restart with the plugin must not ask about one.
+      if (item.recoveryAttempts > 0)
+        await this.store.run((q) => forgetRecoveryAttemptSteps(q, itemId));
     }
     if (await context.isCurrent())
       await waitForMergeTurn(this.store, job, this.now(), GITHUB_WORKSPACE_RETRY_MS);

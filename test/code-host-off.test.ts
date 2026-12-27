@@ -73,7 +73,7 @@ test("without a code host Paws starts, answers a question and says what is missi
   expect(checks.filter(({ ok }) => !ok)).toMatchObject([
     {
       name: "Plugin @pmdroid/paws-plugin-github-issues",
-      detail: expect.stringContaining("GitHub Issues needs GitHub."),
+      detail: expect.stringContaining("GitHub Issues needs the GitHub plugin"),
     },
   ]);
 
