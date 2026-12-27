@@ -32,15 +32,12 @@
     "verify:ui": "bun run build:dashboard && bun --no-env-file scripts/verify-dashboard-ui.ts"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.118.1",
-    "@agentclientprotocol/codex-acp": "2.16.1",
     "@agentclientprotocol/sdk": "1.8.0",
     "@ai-sdk/anthropic": "4.0.128",
     "@ai-sdk/openai": "4.0.144",
     "@electric-sql/pglite": "0.5.15",
     "@grpc/grpc-js": "1.14.7",
     "@modelcontextprotocol/server": "2.6.0",
-    "@opencode/cli": "2.6.4",
     "@openrouter/ai-sdk-provider": "3.1.0",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/core": "3.1.1",

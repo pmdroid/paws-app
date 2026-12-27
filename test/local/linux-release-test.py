@@ -34,10 +34,6 @@ DEVELOPMENT = ("typescript", "oxlint", "@types/bun")
 AGENT_MANIFEST = pathlib.Path(sys.argv[1]).with_name("agents.json")
 
 
-def agent_pins(content):
-    return {entry["package"]: entry["version"] for entry in json.loads(content)["agents"].values()}
-
-
 def synthetic_source(source, agents=None):
     for name in release.REQUIRED:
         path = source / name.removeprefix("app/")
@@ -49,7 +45,7 @@ def synthetic_source(source, agents=None):
     for name in ("adapter", "media"):
         (source / "node_modules" / name).mkdir(parents=True, exist_ok=True)
         (source / "node_modules" / name / "package.json").write_text(json.dumps({"name": name, "version": "1.0.0"}))
-    manifest = {"dependencies": {"adapter": "1.0.0", "media": "1.0.0", **agent_pins(agents)}, "devDependencies": {name: "1.0.0" for name in DEVELOPMENT}}
+    manifest = {"dependencies": {"adapter": "1.0.0", "media": "1.0.0"}, "devDependencies": {name: "1.0.0" for name in DEVELOPMENT}}
     (source / "package.json").write_text(json.dumps(manifest))
 
 
@@ -277,22 +273,6 @@ class ReleaseVerification(unittest.TestCase):
         with first, second, third, fourth, fifth:
             with self.assertRaisesRegex(ValueError, "needs a development dependency: typescript"):
                 packager.pack(argparse.Namespace(**{**vars(arguments), "output": self.root / "package-production-hard"}))
-
-    def test_packaging_refuses_agent_pins_that_differ_from_package_json(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
-        source = self.root / "source-agent-pins"
-        synthetic_source(source)
-        manifest = json.loads((source / "package.json").read_text())
-        manifest["dependencies"]["@agentclientprotocol/codex-acp"] = "9.9.9"
-        (source / "package.json").write_text(json.dumps(manifest))
-        runtime = self.root / "bun-agent-pins"
-        runtime.write_bytes(b"synthetic Bun runtime")
-        arguments = argparse.Namespace(source=source, bun=runtime, version="1.2.3", platform={"x86_64":"linux-x64","aarch64":"linux-arm64"}[platform.machine()], output=self.root / "package-agent-pins", mise=None, gh=None)
-        with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\n")), mock.patch.object(packager, "install_production", return_value=source / "node_modules"):
-            with self.assertRaisesRegex(ValueError, "agent-manifest.py"):
-                packager.pack(arguments)
 
     def test_archive_that_ships_a_coding_agent_is_rejected(self):
         for extra in ("app/node_modules/@openai/codex/bin/codex.js", "app/node_modules/@opencode/cli/package.json", "app/node_modules/.bin/claude-agent-acp"):
@@ -601,18 +581,21 @@ class AgentPinMaintenance(unittest.TestCase):
         self.assertEqual(release.newest_stable_version(metadata, self.cutoff), "1.10.0")
         self.assertEqual(release.newest_stable_version(self.metadata({"1.0.0": datetime.timedelta(hours=48)}), self.cutoff), "1.0.0")
 
+    def checkout(self, directory):
+        manifest = pathlib.Path(directory) / "deploy/linux/agents.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_bytes(AGENT_MANIFEST.read_bytes())
+        return pathlib.Path(directory), manifest
+
     def test_current_pins_leave_the_checkout_untouched(self):
         script = load("agent-pins")
-        packages = list(release.AGENT_PACKAGES.values())
-        metadata = self.metadata({"1.0.0": datetime.timedelta(days=3)})
+        metadata = self.metadata({"0.0.1": datetime.timedelta(days=3)})
         with tempfile.TemporaryDirectory() as directory:
-            source = pathlib.Path(directory)
-            content = json.dumps({"dependencies": dict.fromkeys(packages, "1.0.0")})
-            (source / "package.json").write_text(content)
+            source, manifest = self.checkout(directory)
             fetch = mock.Mock(return_value=metadata)
             self.assertEqual(script.refresh(source, "/missing-bun", {}, self.cutoff, fetch), "")
-            self.assertEqual({path.name: path.read_text() for path in source.iterdir()}, {"package.json": content})
-            self.assertEqual(fetch.call_args_list, [mock.call(package) for package in packages])
+            self.assertEqual(manifest.read_bytes(), AGENT_MANIFEST.read_bytes())
+            self.assertEqual(fetch.call_args_list, [mock.call(package) for package in release.AGENT_PACKAGES.values()])
 
     def test_stale_warning_compares_publication_dates(self):
         for days, expected in ((13, False), (14, False), (15, True)):
@@ -625,19 +608,17 @@ class AgentPinMaintenance(unittest.TestCase):
 
     def test_refresh_records_a_hold_while_bumping_other_pins(self):
         script = load("agent-pins")
-        packages = release.AGENT_PACKAGES
-        metadata = self.metadata({"1.1.0": datetime.timedelta(days=3)})
+        metadata = self.metadata({"999.0.0": datetime.timedelta(days=3)})
+        pinned = json.loads(AGENT_MANIFEST.read_bytes())["agents"]["codex"]["version"]
         with tempfile.TemporaryDirectory() as directory:
-            source = pathlib.Path(directory)
-            path = source / "package.json"
-            path.write_text(json.dumps({"dependencies": dict.fromkeys(packages.values(), "1.0.0")}))
+            source, manifest = self.checkout(directory)
             with mock.patch.object(script.subprocess, "run") as run:
                 body = script.refresh(source, "/bun", {"codex": "Adapter check failed"}, self.cutoff, lambda _: metadata)
-            self.assertEqual(json.loads(path.read_text())["dependencies"], {
-                name: "1.0.0" if agent == "codex" else "1.1.0" for agent, name in packages.items()
-            })
-            self.assertIn("Held at 1.0.0: Adapter check failed", body)
-            self.assertEqual(run.call_args_list[0], mock.call(["/bun", "install"], cwd=source, check=True))
+            self.assertIn(f"Held at {pinned}: Adapter check failed", body)
+            commands = [call.args[0] for call in run.call_args_list]
+            command = commands[0]
+            self.assertEqual(command[command.index("--manifest"):], ["--manifest", str(manifest), "--set", "claude=999.0.0", "--set", "opencode=999.0.0"])
+            self.assertEqual(commands[1:], [["/bun", "install", "--frozen-lockfile"], ["/bun", "x", "--no-install", "oxfmt", "deploy/linux/agents.json"]])
 
 
 @unittest.skipIf(BUN is None, "the pinned Bun is required to install agents")
@@ -707,6 +688,20 @@ class AgentInstallation(unittest.TestCase):
     def finish(self, process):
         process.stdin.close()
         self.assertEqual(process.wait(timeout=10), 0, process.stderr.read().decode())
+
+    def test_a_new_version_changes_only_the_named_agent(self):
+        generator = load("agent-manifest")
+        path = self.work / "agents.json"
+        path.write_text(self.manifests["1.0.0"])
+        arguments = argparse.Namespace(bun=BUN, manifest=path, registry=self.registry.url, set=["codex=2.0.0"])
+        self.assertEqual(generator.build(arguments), {"claude": "1.0.0", "codex": "2.0.0", "opencode": "1.0.0"})
+        before, after = (json.loads(self.manifests[version])["agents"] for version in ("1.0.0", "2.0.0"))
+        self.assertEqual(json.loads(path.read_text())["agents"], {**before, "codex": after["codex"]})
+        written = path.read_bytes()
+        for change in ("codex", "codex=^2.0.0", "grok=1.0.0"):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Name an agent and an exact version"):
+                generator.build(argparse.Namespace(**{**vars(arguments), "set": [change]}))
+        self.assertEqual(path.read_bytes(), written)
 
     def test_package_install_then_agents_install_and_each_launcher_runs_a_fake_task(self):
         packager = load("package")

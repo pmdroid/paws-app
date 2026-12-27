@@ -1,9 +1,9 @@
-"""Write deploy/linux/agents.json: the coding agent pins the runner installer installs from npm.
+"""Change coding agent versions in deploy/linux/agents.json, the pins the runner installer installs from npm.
 
-Each agent's lockfile is resolved from the repository bun.lock, so every package keeps the version
-and sha512 integrity already reviewed there. Run after changing an agent version in package.json:
+An agent's new lockfile is resolved from its current one, so every package that still fits keeps the
+version and sha512 integrity already reviewed there. Agents that aren't named stay as they are:
 
-    python3 -I -B deploy/linux/agent-manifest.py --bun "$(command -v bun)"
+    python3 -I -B deploy/linux/agent-manifest.py --bun "$(command -v bun)" --set codex=1.2.3
 """
 
 import argparse
@@ -25,26 +25,27 @@ def agent_entry(bun, agent, version, workspace, seed=None, registry=None):
 
 
 def build(arguments):
-    source = pathlib.Path(arguments.source).resolve(strict=True)
-    pins = json.loads((source / "package.json").read_text())["dependencies"]
-    agents = {}
-    for agent, package in sorted(release.AGENT_PACKAGES.items()):
-        version = pins[package]
-        if not release.EXACT_VERSION.fullmatch(version):
-            raise ValueError(f"package.json must pin {package} to an exact version")
+    path = pathlib.Path(arguments.manifest)
+    agents = release.parse_agent_manifest(path.read_bytes())["agents"]
+    for change in arguments.set:
+        agent, _, version = change.partition("=")
+        if agent not in agents or not release.EXACT_VERSION.fullmatch(version):
+            raise ValueError(f"Name an agent and an exact version, such as codex=1.2.3, not {change}")
+        seed = json.dumps(agents[agent]["lockfile"]).encode()
         with tempfile.TemporaryDirectory(prefix=f"paws-agent-{agent}-") as workspace:
-            agents[agent] = agent_entry(pathlib.Path(arguments.bun), agent, version, pathlib.Path(workspace), (source / "bun.lock").read_bytes())
+            agents[agent] = agent_entry(pathlib.Path(arguments.bun), agent, version, pathlib.Path(workspace), seed, arguments.registry)
     content = json.dumps({"format": 1, "agents": agents}, indent=2, sort_keys=True) + "\n"
     release.parse_agent_manifest(content)
-    pathlib.Path(arguments.output).write_text(content)
+    path.write_text(content)
     return {agent: entry["version"] for agent, entry in agents.items()}
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bun", required=True)
-    parser.add_argument("--source", default=str(ROOT.parent.parent))
-    parser.add_argument("--output", default=str(ROOT / "agents.json"))
+    parser.add_argument("--set", action="append", required=True, metavar="AGENT=VERSION")
+    parser.add_argument("--manifest", default=str(ROOT / "agents.json"))
+    parser.add_argument("--registry", help="replaces npm (tests)")
     print(json.dumps(build(parser.parse_args())))
 
 
