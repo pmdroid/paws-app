@@ -688,7 +688,7 @@ export interface IssueSource {
 export type * from "./agent-api";
 export type * from "./code-host-api";
 export type * from "./connected-app";
-export { defineApiKeySignIn } from "./key-check";
+export { defineApiKeySignIn, openRouterSignIn } from "./key-check";
 export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
 export type * from "./vm-api";
 

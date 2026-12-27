@@ -1,6 +1,7 @@
 import {
   PLUGIN_API_VERSION,
   defineApiKeySignIn,
+  openRouterSignIn,
   type AgentProvider,
 } from "../../../src/plugins/api";
 import { claudeUsage, tokenHealth } from "./usage";
@@ -82,6 +83,7 @@ export function createClaudeProvider(
         (key) => ({ "x-api-key": key, "anthropic-version": "2023-06-01" }),
         request,
       ),
+      openRouterSignIn(request),
     ],
     defaultSignIn: { subscription: "setup-token", api_key: "api-key" },
   };
