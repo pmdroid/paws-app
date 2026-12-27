@@ -124,6 +124,14 @@ const api = {
   [PACKAGES]: packages,
   "/api/settings/plugins": {
     admin: true,
+    switches: {
+      revision: 4,
+      entries: [
+        { id: "issue-provider:acme-tracker", label: "Acme Tracker", enabled: false },
+        { id: "issue-provider:linear", label: "Linear", enabled: true },
+        { id: "agent-provider:claude", label: "Claude", enabled: true },
+      ],
+    },
     entries: [
       pluginEntry(sample, {
         workspace: { count: 3 },

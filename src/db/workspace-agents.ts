@@ -10,6 +10,7 @@ import {
 import { getRunProfileSteps, saveRunProfileSteps } from "./run-profiles";
 import type { Q } from "./db";
 import { claimSettingSteps, readSettingSteps, updateSettingSteps } from "./settings";
+import { workspacePluginSwitchesSteps } from "./workspace-plugin-switches";
 import { auditWorkspaceAccessSteps, workspaceMemberUsable } from "./workspace";
 
 export function workspaceAgent(q: Q, workspaceId: string, agent: string) {
@@ -129,7 +130,10 @@ export function* preserveAgentChoicesSteps(q: Q, current: AgentChoice, now: numb
 }
 
 export function* workspaceAgentChoiceSteps(q: Q, workspaceId: string) {
-  const registered = q.workspaceAgents?.(workspaceId) ?? [];
+  const off = (yield* workspacePluginSwitchesSteps(q, workspaceId)).off;
+  const registered = (q.workspaceAgents?.(workspaceId) ?? []).filter(
+    (agent) => !off.includes("agent-provider:" + agent.id),
+  );
   const agents = registered
     .filter((a) => a.program !== null)
     .map(({ packageTarget: _, ...agent }) => agent);
