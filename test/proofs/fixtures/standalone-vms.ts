@@ -29,6 +29,7 @@ export type PawsAddresses = { controlPlaneUrl: string; runnerApiUrl: string; ser
 export type AgentSteps = (command: RunnerCommand) => FakeStep[];
 export type AgentPrograms = (
   command: RunnerCommand,
+  home: string,
 ) => Pick<RunnerWorkerOptions, "launch" | "providerCli">;
 
 /* Why: A runner saves unfinished work every 20 minutes. A proof can't wait that long. */
@@ -118,7 +119,7 @@ async function startVm(input: {
       input.ran(command);
       // Why: On a VM the root supervisor makes this folder before the agent's user starts.
       if (command.type === "task") privateFolder(join(workRoot, executionId), 0o770);
-      const programs = input.programs?.(command);
+      const programs = input.programs?.(command, home);
       const model = "profile" in command ? (command.profile.model ?? "test-model") : "test-model";
       const script = join(scripts, `${executionId}.json`);
       writeFileSync(
