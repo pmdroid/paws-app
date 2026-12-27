@@ -51,6 +51,8 @@ type Access = {
   agent: string[];
   checks: string[];
   preview: string[];
+  implementer: { tools: string[]; notes: string[] };
+  reviewer: { tools: string[]; notes: string[] };
 };
 function RepositoryAccess({ repositories, engine }: { repositories: string[]; engine: string }) {
   const [repository, setRepository] = useState("");
@@ -107,7 +109,18 @@ function RepositoryAccess({ repositories, engine }: { repositories: string[]; en
           </SettingsRow>
           <SettingsRow label="Check secrets">{view.checks.join(", ") || "None"}</SettingsRow>
           <SettingsRow label="Preview secrets">{view.preview.join(", ") || "None"}</SettingsRow>
-          <p className="ds-hint">Based on {view.commit.slice(0, 8)}.</p>
+          {(["implementer", "reviewer"] as const).map((role) => (
+            <SettingsRow
+              key={role}
+              label={role === "implementer" ? "Implementer tools" : "Reviewer tools"}
+              hint={view[role].notes.join(" ")}
+            >
+              {view[role].tools.join(", ") || "None"}
+            </SettingsRow>
+          ))}
+          <p className="ds-hint">
+            Based on {view.commit.slice(0, 8)}. Built-in tools also count toward the run limit.
+          </p>
         </>
       )}
     </>
@@ -400,7 +413,7 @@ function PluginPage({
       )}
       {data && plugin && (
         <div data-plugin-settings="">
-          {kind === "secrets-provider" && (
+          {(kind === "agent-tool" || kind === "secrets-provider") && (
             <RepositoryAccess
               key={plugin.revision}
               engine={engine}
@@ -539,7 +552,7 @@ function PluginPage({
                       type="button"
                       onClick={() => void bind(slot.id, slot.version)}
                     >
-                      Remove
+                      {kind === "agent-tool" ? "Remove key" : "Remove"}
                     </button>
                   )}
                 </form>
@@ -559,7 +572,7 @@ function PluginPage({
                   disabled={busy || dirty}
                   onClick={() => void run(async () => setHealth(await request("POST", { id })))}
                 >
-                  Check now
+                  {id === "agent-tool:mcp" ? "Test and refresh tools" : "Check now"}
                 </button>
               )}
             </SettingsRow>

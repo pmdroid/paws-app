@@ -596,7 +596,12 @@ export function commandTools(
   answer: Parameters<typeof remoteTools>[2] | undefined,
   signal: AbortSignal | undefined,
 ): Pick<RunAgentOptions, "hostTools"> {
-  if ((command.type !== "run" && command.type !== "task") || !command.tools || !answer) return {};
+  if (
+    (command.type !== "run" && command.type !== "review" && command.type !== "task") ||
+    !command.tools ||
+    !answer
+  )
+    return {};
   return {
     hostTools: remoteTools(
       command.tools,

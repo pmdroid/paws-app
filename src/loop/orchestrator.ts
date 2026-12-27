@@ -12741,6 +12741,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       | "hostTools"
       | "livePreview"
       | "runSecrets"
+      | "extensionNotes"
       | "addRepositories"
       | "suggestedFindings"
       | "reviewFindings"
@@ -12756,7 +12757,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const extensionInputs = async (
       file: RepositoryConfig | undefined,
       existing?: RunAgentOptions["hostTools"],
-    ): Promise<Pick<RunAgentOptions, "hostTools" | "runSecrets">> => {
+    ): Promise<Pick<RunAgentOptions, "hostTools" | "runSecrets" | "extensionNotes">> => {
       if (!this.options.extensions) return { hostTools: existing };
       const workspaceId = await this.store.run(function* (q) {
         return (
@@ -12780,6 +12781,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         })),
       };
     };
+    if (input.role === "reviewer" && this.options.extensions)
+      return {
+        ...runtimes,
+        ...(await extensionInputs(await this.readRepositoryFile(item.id, repository))),
+      };
     if (input.role !== "implementer") return runtimes;
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
@@ -12810,7 +12816,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
     );
-    const { hostTools, runSecrets } = await extensionInputs(
+    const { hostTools, runSecrets, extensionNotes } = await extensionInputs(
       working || input.checksCommand ? file : undefined,
       baseTools,
     );
@@ -12829,6 +12835,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ...(working && file?.closeout?.check_results === "notify"
         ? { closeoutCheckResults: "notify" }
         : {}),
+      ...(extensionNotes?.length ? { extensionNotes } : {}),
       ...(hostTools ? { hostTools } : {}),
       ...(livePreview ? { livePreview } : {}),
       ...(runSecrets ? { runSecrets } : {}),

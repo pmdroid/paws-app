@@ -8,6 +8,7 @@ import {
 } from "../src/repository-config";
 import { createPluginRegistry, type JsonValue, type ExtensionContext } from "../src/plugins";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
+import mcp, { allowed } from "../packages/plugin-mcp/src/plugin";
 
 function context(settings: JsonValue, key = "example"): ExtensionContext {
   return {
@@ -84,6 +85,62 @@ test("1Password reads only authorized vaults and distinguishes missing and unava
   expect((await provider.resolve(context(config, "expired"), request)).missing[0]?.reason).toBe(
     "unavailable",
   );
-  const registry = createPluginRegistry([provider]);
-  expect(registry.list()).toHaveLength(1);
+  const registry = createPluginRegistry([provider, mcp()]);
+  expect(registry.list()).toHaveLength(2);
+});
+test("the MCP catalog refuses write and destructive annotations even when confirmed", () => {
+  expect(allowed({ readOnlyHint: false }, true)).toBe(false);
+  expect(allowed({ readOnlyHint: true, destructiveHint: true }, true)).toBe(false);
+  expect(allowed({}, true)).toBe(false);
+  expect(allowed(undefined, true)).toBe(true);
+  expect(allowed(undefined, false)).toBe(false);
+});
+test("Streamable HTTP initializes and refreshes once, then calls without listing again", async () => {
+  const plugin = mcp();
+  const ctx = context({ id: "docs", url: "https://docs.example.test/mcp", tools: ["search"] });
+  const methods: string[] = [];
+  const original = globalThis.fetch;
+  const serve = async (_url: unknown, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Authorization")).toBe("Bearer example");
+    if (init?.method !== "POST") return new Response(null, { status: 405 });
+    const { method, id } = JSON.parse(String(init.body));
+    methods.push(method);
+    if (method === "notifications/initialized") return new Response(null, { status: 202 });
+    const result =
+      method === "initialize"
+        ? {
+            protocolVersion: "2025-11-25",
+            capabilities: { tools: {} },
+            serverInfo: { name: "Test", version: "1" },
+          }
+        : method === "tools/list"
+          ? {
+              tools: [
+                {
+                  name: "search",
+                  inputSchema: { type: "object" },
+                  annotations: { readOnlyHint: true },
+                },
+              ],
+            }
+          : { content: [{ type: "text", text: "result" }] };
+    return Response.json({ jsonrpc: "2.0", id, result });
+  };
+  globalThis.fetch = Object.assign(serve, { preconnect: original.preconnect }) as typeof fetch;
+  try {
+    expect(await plugin.catalog!(ctx)).toMatchObject([{ name: "search", access: "read" }]);
+    expect(
+      await plugin.call(ctx, {
+        itemId: "item",
+        repository: "acme/web",
+        role: "implementer",
+        tool: "search",
+        args: {},
+      }),
+    ).toMatchObject({ text: "result" });
+    expect(methods.filter((m) => m === "tools/list")).toHaveLength(1);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

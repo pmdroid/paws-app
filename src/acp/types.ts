@@ -176,6 +176,7 @@ export interface RunAgentOptions {
   remember?: (operations: unknown) => Promise<string>;
   recall?: (request: unknown) => Promise<string>;
   hostTools?: HostTools;
+  extensionNotes?: string[];
   livePreview?: import("../runner-protocol").RunnerLivePreview;
   agentSecretEnv?: Record<string, string>;
   runSecrets?: {

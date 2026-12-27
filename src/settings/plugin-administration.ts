@@ -139,10 +139,22 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   ]);
   const settingsOf = (id: string) => definitions.get(id)?.settings ?? null;
   // Why: A VM provider's key is saved with the other VM keys or by the provider itself.
+  const mcpServers = definitions.has("agent-tool:mcp")
+    ? ((await plugins.forWorkspace(workspaceId).current())["agent-tool:mcp"]?.values.servers as
+        | { id: string; url: string }[]
+        | undefined)
+    : undefined;
   const slotsOf = (id: string) =>
-    (forms.get(id)?.secrets.length ? [] : (settingsOf(id)?.secrets ?? [])).filter(
-      (slot) => !forms.has(id) || slot.id !== VM_KEY_SLOT,
-    );
+    id === "agent-tool:mcp"
+      ? (mcpServers ?? []).map(({ id: serverId }) => ({
+          id: "server-" + serverId,
+          credentialKind: "mcp-api-key",
+          label: serverId + " API key",
+          help: "Paste a key or an op:// reference.",
+        }))
+      : (forms.get(id)?.secrets.length ? [] : (settingsOf(id)?.secrets ?? [])).filter(
+          (slot) => !forms.has(id) || slot.id !== VM_KEY_SLOT,
+        );
   const settings = plugins.forWorkspace(workspaceId);
   const audit = (subject: string) =>
     auditWorkspaceAccess(store, {
@@ -301,12 +313,37 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const parsed = save.safeParse(body);
       if (!parsed.success) return invalid();
       const { id, expectedRevision, values, secrets = {} } = parsed.data;
+      if (
+        id === "agent-tool:mcp" &&
+        Array.isArray(values.servers) &&
+        new Set(values.servers.map((s) => s?.id)).size !== values.servers.length
+      )
+        return invalid();
+      if (id === "agent-tool:mcp") {
+        const next = Array.isArray(values.servers) ? values.servers : [];
+        for (const server of mcpServers ?? []) {
+          if (next.some((s) => s?.id === server.id && s?.url === server.url)) continue;
+          const name = bindingName(workspaceId, id, "server-" + server.id, "mcp-api-key");
+          if ((await store.run((q) => readSecretSteps(q, name)))?.value)
+            return json(
+              {
+                error:
+                  "Remove the key for " +
+                  server.id +
+                  " before removing the server or changing its address.",
+              },
+              409,
+            );
+        }
+      }
       const form = forms.get(id);
       const slots = form?.secrets.map((slot) => slot.id) ?? [];
       if (!Object.keys(secrets).every((slot) => slots.includes(slot))) return invalid();
       const { revision } = form
         ? await form.save({ workspaceId, expectedRevision, values, secrets })
         : await settings.update(member.role, id, expectedRevision, values);
+      if (id === "agent-tool:mcp")
+        await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
       await audit("Updated settings of " + id);
       return json({ saved: true, revision });
     }
@@ -337,7 +374,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         }
       }
       const state = z.enum(["working", "limited", "rejected", "unreachable"]).parse(result.state);
-      await audit("Checked " + id);
+      if (id === "agent-tool:mcp")
+        for (const { id: server } of mcpServers ?? [])
+          await audit("Tested and refreshed MCP tools for " + server);
+      else await audit("Checked " + id);
       return json({ state, facts });
     }
     const parsed = bind.safeParse(body);
@@ -349,7 +389,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const value = secret ? sealSecret(dir, name, secret) : null;
     if ((await store.run((q) => replaceSecretSteps(q, name, value, version))) === null)
       return stale();
-    await audit((secret ? "Saved" : "Removed") + " credential for " + id);
+    if (id === "agent-tool:mcp")
+      await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
+    await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
     return json({ saved: true });
   } catch (error) {
     if (error instanceof PluginConfigError)
