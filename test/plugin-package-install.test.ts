@@ -559,8 +559,9 @@ test("only Jira's own package provides Jira, and it stays while connected", asyn
   expect(kept.map(({ state }) => state)).toEqual(["connected"]);
 });
 
-test("only our own package installs as Claude, and it stays while it has accounts", async () => {
-  const { db, actor, packages, publish } = await fixture();
+test("only our own package installs as Claude, and a running one stays while it has accounts", async () => {
+  let running = true;
+  const { db, actor, packages, publish } = await fixture({ running: () => running });
   const claude = "@pmdroid/paws-plugin-claude";
   const manifest = { kind: "agent-provider", id: "claude" };
   publish(packageFiles({ manifest }));
@@ -575,6 +576,8 @@ test("only our own package installs as Claude, and it stays while it has account
     now: NOW,
   });
   await expect(packages.remove(actor, claude)).rejects.toThrow("still has accounts");
+  running = false;
+  expect(await packages.remove(actor, claude)).toBe(true);
   const accounts = await db.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
   expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);
 });

@@ -19,6 +19,6 @@ export function* assertReviewerInstalledSteps(
   if (agents.some((agent) => workspaceAgent(q, workspaceId, agent))) return;
   const names = agents.map(runnerAgentName).join(" or ");
   throw new ReviewerNotInstalled(
-    `the reviewer is set to ${names}, which this workspace can't start. Add it under Plugins, or choose another reviewer in Settings › Agents.`,
+    `the reviewer is set to ${names}, which this workspace can't start. Add it under Plugins, or choose another reviewer in Workspace › Agents.`,
   );
 }

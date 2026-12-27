@@ -49,6 +49,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../
 import { githubClient } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { runtimeProcess } from "./runner-runtime-process";
+import { ownAgents } from "../plugin-sources";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
 
@@ -204,7 +205,7 @@ const start = () =>
       PAWS_DEFAULT_REVIEWER_AGENT: "codex",
       PAWS_DEFAULT_REVIEWER_MODEL: "review-model",
     },
-    { refreshAgentCatalog: false, refreshRepositories: false },
+    { refreshAgentCatalog: false, refreshRepositories: false, ownAgents: ownAgents() },
   );
 let paws = await start();
 await paws.ready;

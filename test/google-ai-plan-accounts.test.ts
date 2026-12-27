@@ -144,4 +144,7 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
   });
   expect(revoked).toEqual(["refresh-secret"]);
   expect((await db.run((q) => agentCredentialCiphertextSteps(q, String(id))))!.ciphertext).toBe("");
+  await write(googleFile(sealed({ access: "a", refresh: "kept", metadata: {} })));
+  const missing = createAgentAuth({ store: db, secretsDir, providers: [], now: () => NOW });
+  expect(await missing.signOut("acme", String(id))).toBeInstanceOf(Error);
 });

@@ -249,8 +249,8 @@ export function createAgentAuth(options: {
       let provider: AgentProvider;
       try {
         provider = registry.resolve(current.agent);
-      } catch {
-        return null;
+      } catch (error) {
+        return error;
       }
       try {
         const method = provider.signIns.find((m) => m.id === methodId);

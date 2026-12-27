@@ -44,6 +44,11 @@ test("pending work waits for a choice and never switches agents after removal", 
     expect(await missing()).toContain("admin");
     ids.pop();
     expect(await read()).toMatchObject({ profile: { agent: "sample", model: null } });
+    ids.push("codex");
+    expect(
+      (await store.run((q) => records.workspaceAgentChoiceSteps(q, workspace.id))).selected,
+    ).toEqual({ agent: "sample", model: null });
+    ids.pop();
     invalid = true;
     expect(await missing()).toContain("cannot launch sample");
     expect(

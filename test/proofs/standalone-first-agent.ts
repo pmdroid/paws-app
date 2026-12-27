@@ -290,6 +290,11 @@ export default {
       const again = await open(env);
       closers.push(again.stop);
       await again.signIn("/auth/github");
+      // Why: With two agents installed, the admin says which one does the work.
+      const settings = "/api/settings/agents";
+      const { revision } = (await again.send(settings)).workspaceChoice;
+      const workspaceChoice = { agent: "sample-agent", revision };
+      await again.send(settings, { workspaceChoice }, "PUT");
       const after = { setup: await setupOf(again), waits: await waits(again) };
       proof.expect(
         "after the restart the same work has its agent",

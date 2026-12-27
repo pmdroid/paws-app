@@ -116,7 +116,7 @@ A new Paws has no coding agent. Stop Paws and install the plugin of the one you 
 bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-claude
 ```
 
-Start Paws again, open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
+Start Paws again, open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Changing code needs a reviewer too, see [Work on a folder of this computer](#work-on-a-folder-of-this-computer). Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
 
 ## Ask, plan and make files
 
@@ -135,6 +135,8 @@ Paws can work on a Git repository that is on the same computer. It makes its own
 1. Commit two files to the branch: `.agents/paws.yaml`, with at least the line `version: 1`, and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
 2. Open **New work**. Under **Folders on this computer**, enter the folder's full path. Paws takes the branch that is checked out, unless you name another one. Select **Add folder**.
 3. Choose the folder as the repository of new work.
+
+Paws has another agent or model review each change, by default Codex. Install and sign in Codex too, or choose the reviewer under **Workspace › Agents**. With one agent, choose the same agent there with a different model. With two, choose there which one does the work.
 
 What you can rely on:
 

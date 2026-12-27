@@ -116,9 +116,10 @@ const profile = z.strictObject({
   model: z.string().nullable(),
   effort: z.string().optional(),
 });
+type AgentChoice = z.infer<typeof profile>;
 const choice = z.strictObject({ version: z.number().int().positive(), profile });
 
-export function* preserveAgentChoicesSteps(q: Q, current: z.infer<typeof profile>, now: number) {
+export function* preserveAgentChoicesSteps(q: Q, current: AgentChoice, now: number) {
   // Invariant: Only workspaces present at the upgrade inherit the previous deployment default.
   if (!(yield* claimSettingSteps(q, "agent-choices-migrated", "1", now))) return;
   const saved = JSON.stringify(choice.parse({ version: 1, profile: current }));
@@ -151,6 +152,12 @@ export function* workspaceAgentChoiceSteps(q: Q, workspaceId: string) {
     agents.map(({ id, version, program }) => [id, version, program?.id]),
   ]);
   return { agents, selected, reason, revision, version: stored?.version ?? 0 };
+}
+
+// Why: A second installed agent would otherwise leave a workspace that worked with its only one without a choice.
+export function* keepOnlyAgentSteps(q: Q, workspaceId: string, only: AgentChoice, now: number) {
+  const saved = JSON.stringify(choice.parse({ version: 1, profile: only }));
+  yield* claimSettingSteps(q, key(workspaceId), saved, now);
 }
 
 export const ChooseAgent = z.strictObject({ agent: z.string(), revision: z.string() });
