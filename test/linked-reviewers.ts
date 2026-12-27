@@ -3,11 +3,10 @@ import { and, eq, isNull } from "drizzle-orm";
 import {
   beginGitHubAttribution,
   consumeGitHubAttributionRequest,
-  getWorkItem,
+  ownerWorkspaceSteps,
   linkedIdentityMemberSteps,
   linkIdentitySteps,
   putWorkspaceUser,
-  recordLinearInstallation,
   saveGitHubAttribution,
   syncWorkspaceMember,
   type Db,
@@ -120,25 +119,13 @@ export async function linkReviewers(
   itemId: string,
   logins: readonly string[],
 ): Promise<void> {
-  const item = await getWorkItem(db, itemId);
-  const sessionKey = item?.sessionKey ?? `session-${itemId}`;
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "workspace", linearOrganizationId: "org", name: "Workspace", createdAt: 0 })
-        .onConflictDoNothing(),
-    (q) => q.orm.update(q.t.workItem).set({ sessionKey }).where(eq(q.t.workItem.id, itemId)),
+  const workspaceId = (await db.run((q) => ownerWorkspaceSteps(q, itemId))) ?? "workspace";
+  await seed(db, (q) =>
+    q.orm
+      .insert(q.t.workspace)
+      .values({ id: workspaceId, name: "Workspace", createdAt: 0 })
+      .onConflictDoNothing(),
   );
-  await recordLinearInstallation(db, {
-    organizationId: "org",
-    oauthClientId: "client",
-    appUserId: "app",
-    sessionId: sessionKey,
-    teamId: "team",
-    observedAtMs: 0,
-  });
   for (const login of logins) {
     const userId = `user-${login}`;
     await putWorkspaceUser(db, {
@@ -148,15 +135,15 @@ export async function linkReviewers(
       email: `${login}@example.invalid`,
     });
     await syncWorkspaceMember(db, {
-      workspaceId: "workspace",
+      workspaceId,
       userId,
       role: "member",
       active: true,
       teamIds: ["team"],
       now: 0,
     });
-    const session = await issueWorkspaceSession(db, { workspaceId: "workspace", userId, now: 0 });
-    const binding = { workspaceId: "workspace", userId, sessionHash: session.session.tokenHash };
+    const session = await issueWorkspaceSession(db, { workspaceId, userId, now: 0 });
+    const binding = { workspaceId, userId, sessionHash: session.session.tokenHash };
     await beginGitHubAttribution(db, binding, { stateHash: login, browserHash: login, now: 0 });
     const { revision } = await consumeGitHubAttributionRequest(db, binding, {
       stateHash: login,

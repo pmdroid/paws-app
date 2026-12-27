@@ -1448,6 +1448,9 @@ describe("MCP endpoint over direct requests", () => {
         }),
       });
       try {
+        const signIn = await fetch(`${origin}/oauth/authorize?client_id=test`);
+        expect(signIn.status).toBe(401);
+        expect(await signIn.text()).toContain('href="/auth/github?mcp=');
         const response = await fetch(`${origin}/api/mcp-connections/start-requests/decide`, {
           method: "POST",
           headers: {
