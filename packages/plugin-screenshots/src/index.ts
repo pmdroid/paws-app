@@ -3,6 +3,7 @@ import {
   PLUGIN_API_VERSION,
   type StagePlugin,
   type EvidenceRef,
+  type PageObservation,
 } from "../../../src/plugins/api";
 
 const definition = definePlugin({
@@ -60,18 +61,22 @@ export default function plugin(): StagePlugin<Need> {
         const handle = await context.launchTrustedCandidate(on);
         const captures = [];
         for (const [name, viewport] of VIEWPORTS) {
-          captures.push({
-            name,
-            pages: await context.visitPages({
-              handle,
-              paths: config.pages,
-              script: "() => null",
-              viewport,
-              fixedTime: FIXED_TIME,
-              disableAnimations: true,
-              ignoreSelectors: config.ignoreSelectors ?? [],
-            }),
-          });
+          const pages: PageObservation[] = [];
+          // Why: Three 2 MiB screenshots encoded as base64 fit the runner's 10 MiB result limit.
+          for (let at = 0; at < config.pages.length; at += 3) {
+            pages.push(
+              ...(await context.visitPages({
+                handle,
+                paths: config.pages.slice(at, at + 3),
+                script: "null",
+                viewport,
+                fixedTime: FIXED_TIME,
+                disableAnimations: true,
+                ignoreSelectors: config.ignoreSelectors ?? [],
+              })),
+            );
+          }
+          captures.push({ name, pages });
         }
         return captures;
       };
