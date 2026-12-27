@@ -192,7 +192,7 @@ async function drive(
     await page
       .locator("#new-work-brief")
       .fill(
-        "Fix the addition operator in add.py only. Implementer: use Read and Edit with file_path ./add.py, then list_checks and run_check with id 'arithmetic' once. Finish with one sentence. Paws commits and requests review. Reviewer: inspect the Git diff and read add.py and check.py in one read-only command, then report findings.",
+        "Implementer: First Read add.py in the current working directory. Next use Edit on that same file to change the subtraction operator to addition. Only edit add.py. Then list_checks and run_check with id 'arithmetic' once. Finish with one sentence. Paws commits and requests review. Reviewer: inspect the Git diff and read add.py and check.py in one read-only command, then report findings.",
       );
     await page.locator("#new-work-acceptanceCriteria").fill("Both assertions pass.");
     await page.locator("#new-work-mode").selectOption("code");
@@ -243,6 +243,11 @@ async function drive(
     await wait(true);
     const result = await wait(false);
     assert(result);
+    if (boat && result.state !== "completed") {
+      await page.reload();
+      await page.getByText("Fix integer addition", { exact: true }).first().waitFor();
+      await page.screenshot({ path: join(evidence, "stopped.png"), fullPage: true });
+    }
     assert.equal(result.state, "completed");
     const response = await request("/api/work/local-change?item=" + itemId);
     assert.equal(response.status, 200);
