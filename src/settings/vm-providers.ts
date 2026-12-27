@@ -3,7 +3,6 @@ import {
   MEMBER_VM_PROVIDERS,
   writeMemberVmProviderOff,
   savedVmProviderKeys,
-  vmProviderInfo,
   vmProviderTokenStatus,
 } from "../config";
 import {
@@ -14,11 +13,13 @@ import {
   type VmProviderKeyName,
 } from "../db";
 import { journalCaught } from "../journal";
+import { knownVm } from "../plugins";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 import {
   KEYS,
   keyName,
+  mayClearKey,
   VM_PROVIDER_CHECK_BOUND_MS,
   type VmProviderCheckService,
 } from "./runner-vm-keys";
@@ -142,13 +143,15 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
   const absent = [...new Set([...saved, ...off, ...issues])].filter(
     (id) => catalogue && id !== "host" && id !== "tailscale" && !catalogue.some((p) => p.id === id),
   );
+  const clearable = new Set<string>();
+  for (const id of saved) if (await mayClearKey(options, id)) clearable.add(id);
   const missing: VmPluginEntry[] = absent.map((id) => ({
     id,
-    label: vmProviderInfo(id)?.label ?? id,
+    label: knownVm(id)?.label ?? id,
     installed: false,
     canPlace: false,
-    ...(saved.includes(id)
-      ? { credential: { key: keyName(id), label: id + " key", help: "" } }
+    ...(clearable.has(id)
+      ? { credential: { key: keyName(id), label: knownVm(id)?.keyLabel ?? id + " key", help: "" } }
       : {}),
   }));
   const plugins = [...(catalogue ?? []), ...missing];
