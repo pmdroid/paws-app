@@ -80,7 +80,7 @@ PAWS_RUNNER_CA_PATH=/home/you/paws-tls/ca.crt
 bun --env-file="$HOME/paws.env" run paws
 ```
 
-Open `http://127.0.0.1:8787`. An empty Paws opens on **New work** without asking for an account. To restart Paws, stop it with Ctrl+C and run the same command. Everything it stores is in `~/.paws`, so back that folder up while Paws is stopped.
+Open `http://127.0.0.1:8787`. An empty Paws opens on **New work** without asking for an account. To restart Paws, select **Restart Paws** under **Workspace › Plugins**, or stop it with Ctrl+C and run the same command. After you change `~/paws.env`, use Ctrl+C. Everything it stores is in `~/.paws`, so back that folder up while Paws is stopped.
 
 ## Build the base disk
 
@@ -110,7 +110,7 @@ Keep Paws and the runner on releases that belong together. A Paws that is newer 
 
 ## Install one agent and sign it in
 
-A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and [restart Paws](#start-paws). Paws [builds the plugin](plugins.md#install-our-plugins) from the repository folder that it runs from.
+A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and select **Restart Paws**. Paws [builds the plugin](plugins.md#install-our-plugins) from the repository folder that it runs from.
 
 Then open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Changing code needs a reviewer too, see [Work on a folder of this computer](#work-on-a-folder-of-this-computer). Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
 

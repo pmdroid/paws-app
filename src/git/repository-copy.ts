@@ -43,9 +43,10 @@ type Stored = {
 
 const copies = new Map<string, Promise<Stored>>();
 const directories = new Set<string>();
-process.once("exit", () => {
+export function removeRepositoryCopies(): void {
   for (const dir of directories) rmSync(dir, { recursive: true, force: true });
-});
+}
+process.once("exit", removeRepositoryCopies);
 
 /* Security: The host answers for this caller's sign-in every time, also when the copy is there. */
 export async function readRepositoryCopy<T>(

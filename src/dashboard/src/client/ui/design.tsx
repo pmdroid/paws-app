@@ -219,7 +219,7 @@ export function SettingsRow({
 }: {
   label: string;
   controlId?: string;
-  hint?: string;
+  hint?: ReactNode;
   children: ReactNode;
 }) {
   return (

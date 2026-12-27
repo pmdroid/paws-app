@@ -50,6 +50,8 @@ beforeEach(() => {
   root = document.body.appendChild(document.createElement("div"));
   listing = {
     canInstall: true,
+    needsRestart: false,
+    pluginsOff: false,
     plugins: [],
     moved: [],
     available: [],
@@ -64,6 +66,8 @@ beforeEach(() => {
       return pages
         ? Response.json({ admin, repositories: [], entries: pages, switches })
         : Response.json({ error: "Paws is restarting." }, { status: 503 });
+    if (url.pathname === "/api/settings/restart")
+      return Response.json({ refusal: null, instance: "one", live: ["one"], working: 0 });
     if (init.method === "GET") return Response.json(listing);
     const { body } = init;
     calls.push({

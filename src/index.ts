@@ -27,6 +27,13 @@ import {
   registerFindingGrouping,
   workspaceGroupingSources,
 } from "./finding-groups";
+import {
+  canStartAgain,
+  createShutdown,
+  handleRestart,
+  startAgain,
+  watchForRestart,
+} from "./restart";
 import { shutdownPaws, stopPawsComponents } from "./shutdown";
 import { journalCaught } from "./journal";
 import { workScheduleJobHandler } from "./work-start";
@@ -274,6 +281,7 @@ import {
 import {
   createRepositoryReader,
   readyValue,
+  removeRepositoryCopies,
   useGitTempDirectory,
   usePublicationRepositories,
 } from "./git";
@@ -579,6 +587,8 @@ export type StartOptions = {
   refreshAgentCatalog?: boolean;
   issueVmDrivers?: IssueVmDrivers;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
+  /* Why: Stops this Paws and starts it again. Without it the dashboard says how to restart by hand. */
+  restart?: () => void;
 };
 
 const LOOPBACK = "127.0.0.1";
@@ -789,6 +799,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     vmId: async (provider, name) =>
       snapshotJobs.get(provider)?.vmId(name) ?? (await pluginVmId(database.store, provider, name)),
   });
+  // Invariant: Read before the plugins load, so a restart asked for from here on is never missed.
+  const restartWhenAsked =
+    options?.restart &&
+    (await watchForRestart(database.store, options.restart).catch(async (error: unknown) => {
+      await database.close().catch(() => undefined);
+      throw error;
+    }));
   const startedPlugins = await startInstalledPlugins({
     store: database.store,
     folder: paths.tmpDir,
@@ -2497,6 +2514,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             packages: pluginPackages,
             installed: installedPlugins,
           }),
+        restart: (request, context) =>
+          handleRestart(request, {
+            ...context,
+            store,
+            instanceId: instance.id,
+            mayRestart: pluginPackages.mayInstall,
+            restart: options?.restart,
+          }),
         plugins: {
           availableSources: issueSources.available,
           installations: vmPlugins.installations,
@@ -3146,6 +3171,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const instanceTimer = setInterval(() => {
     const now = Date.now();
+    void restartWhenAsked?.().catch((error: unknown) =>
+      journalCaught(error, "index.startPaws.restartWhenAsked", null),
+    );
     void store
       .run((q) => heartbeatInstanceSteps(q, instance.id, now))
       .catch((error: unknown) => journalCaught(error, "index.startPaws.heartbeatInstance", null));
@@ -3597,16 +3625,20 @@ if (import.meta.main || compiled()) {
     refreshRepositories: true,
     refreshAgentCatalog: true,
     linearPlugin: true,
+    restart: canStartAgain() ? () => shutdown(0, true) : undefined,
   });
-  let exiting = false;
-  const shutdown = (exitCode = 0) => {
-    if (exiting) return;
-    exiting = true;
-    void starting.then(
-      (started) => shutdownPaws(started, exitCode),
-      () => undefined,
-    );
-  };
+  const { shutdown, stopping } = createShutdown({
+    stop: (exitCode, done) =>
+      starting.then(
+        (started) => shutdownPaws(started, exitCode, done),
+        () => undefined,
+      ),
+    exit: (code) => process.exit(code),
+    startAgain: () => {
+      removeRepositoryCopies();
+      startAgain();
+    },
+  });
   process.on("SIGINT", () => shutdown());
   process.on("SIGTERM", () => shutdown());
   let paws: PawsProcess | undefined;
@@ -3614,7 +3646,7 @@ if (import.meta.main || compiled()) {
   const reloadTls = (pairs: TlsRenewal) => {
     const operation = tlsReloads.then(async () => {
       const started = paws ?? (await starting);
-      if (exiting) return;
+      if (stopping()) return;
       if (!(await started.reloadTls(pairs))) return;
       const tls = pairs.publicTls ?? pairs.runnerTls;
       if (tls !== undefined)
@@ -3625,7 +3657,7 @@ if (import.meta.main || compiled()) {
   };
   if (process.env.PAWS_PUBLIC_DASHBOARD === "1" || process.env.PAWS_RUNNER_ENROLLMENT_HOST)
     process.on("SIGHUP", () => {
-      if (exiting) return;
+      if (stopping()) return;
       void reloadPublicTls(process.env, {
         reload: reloadTls,
         rejected: (error) => journalCaught(error, "public TLS certificate renewal rejected", null),
@@ -3640,11 +3672,9 @@ if (import.meta.main || compiled()) {
   try {
     await paws.ready;
   } catch (caughtError5) {
-    if (exiting) await new Promise<never>(() => {});
-    exiting = true;
-    journalCaught(caughtError5, "Paws startup failed.", null);
-    await shutdownPaws(paws, 1);
-    process.exit(1);
+    if (!stopping()) journalCaught(caughtError5, "Paws startup failed.", null);
+    shutdown(1);
+    await new Promise<never>(() => {});
   }
   const origin = `${paws.server.protocol}://${paws.server.hostname}:${paws.server.port}`;
   /* Why: One write so a piped reader cannot observe the ready line before the dashboard line
