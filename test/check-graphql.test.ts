@@ -70,7 +70,8 @@ test("an interpolated value that is not a constant is reported, not skipped", ()
 
 test("only GitHub and Linear modules are checked", () => {
   expect(apiForFile("packages/plugin-github/src/github/readiness.ts")).toBe("github");
-  expect(apiForFile("src/linear/sessions.ts")).toBe("linear");
+  expect(apiForFile("packages/plugin-linear/src/linear/sessions.ts")).toBe("linear");
+  expect(apiForFile("src/linear/acknowledge.ts")).toBe("linear");
   expect(apiForFile("src/doctor/probe.ts")).toBe("linear");
   expect(apiForFile("src/merge/advance.ts")).toBeNull();
 });

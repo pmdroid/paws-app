@@ -1,5 +1,5 @@
-import { LINEAR_PROVIDER } from "../core";
-import { journalCaught } from "../journal";
+import { LINEAR_PROVIDER } from "../../../../src/plugins/bundled-host";
+import { journalCaught } from "../../../../src/plugins/bundled-host";
 import type {
   IssueDependency,
   IssueProvider,
@@ -9,7 +9,7 @@ import type {
   IssueWebhookResult,
   ResolvedIssueActor,
   SessionMirrorInboundEvent,
-} from "../plugins";
+} from "../../../../src/plugins/api";
 import type { TrackerAdapter } from "./adapter";
 import {
   parseLinearAdministration,

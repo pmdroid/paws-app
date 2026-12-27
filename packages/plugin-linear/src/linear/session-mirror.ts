@@ -1,12 +1,12 @@
-import { journal, journalCaught } from "../journal";
+import { journal, journalCaught } from "../../../../src/plugins/bundled-host";
 import type {
   IssueRequestOptions,
   JsonValue,
   SessionMirror,
   SessionMirrorEvent,
   SessionMirrorInboundEvent,
-} from "../plugins";
-import { acknowledgementBody } from "./acknowledge";
+} from "../../../../src/plugins/api";
+import { acknowledgementBody } from "./first-reply";
 import type { IntakeSighting, PolledActivity } from "./catchup";
 import { linearCommentOf, linearSourceCommentId, polledCommentEvent } from "./comments";
 import { isPawsStop } from "./event-dispatch";
@@ -14,7 +14,7 @@ import type { AcceptedLinearEvent } from "./events";
 import { activityKey } from "./events";
 import type { LinearSessionAdapter } from "./sessions";
 import { stableUuid } from "./legacy-ids";
-import type { SelectOption, SessionUrl } from "../core";
+import type { SelectOption, SessionUrl } from "../../../../src/plugins/bundled-host";
 
 export const LINEAR_MIRROR_DETAILS = ["quiet", "standard", "detailed"] as const;
 export type LinearMirrorDetail = (typeof LINEAR_MIRROR_DETAILS)[number];

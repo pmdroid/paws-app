@@ -12,7 +12,7 @@ import type {
   LinearSubIssue,
   ProgressUpdate,
   SessionUpdate,
-} from "../core";
+} from "../../../../src/plugins/bundled-host";
 import { projectOverviewText } from "./project-scope";
 import type { LinearProject, ProjectOverview, ProjectOverviewRead } from "./project-scope";
 import type { LinearSessionAdapter } from "./sessions";

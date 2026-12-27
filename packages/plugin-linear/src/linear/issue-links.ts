@@ -1,4 +1,4 @@
-import { PAWS_KEY_MAX, WORK_KEY_FORMAT } from "../core";
+import { PAWS_KEY_MAX, WORK_KEY_FORMAT } from "../../../../src/plugins/bundled-host";
 
 export function isHootIssueIdentifier(value: string) {
   const match = WORK_KEY_FORMAT.exec(value);

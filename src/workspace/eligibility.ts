@@ -10,6 +10,10 @@ export const isWorkspaceAdmin = (role: string): boolean => role === "admin";
 
 export const LINEAR_GUEST_REFUSAL = "Linear guests can't use Paws.";
 
+/* Why: By name, because the runner loads this module and its archive holds no plugin package. */
+export const isLinearEntityNotFound = (error: unknown): boolean =>
+  error instanceof Error && error.name === "LinearEntityNotFoundError";
+
 export type ActionActor = {
   id: string;
   identity?: LinearMemberIdentity;

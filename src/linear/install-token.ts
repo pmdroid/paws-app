@@ -8,8 +8,12 @@ import {
   type Steps,
 } from "../db";
 import { closeCredentialRefreshSteps, openSecret, sealSecret } from "../credentials";
-import { readStoredTokenSteps, type StoredLinearToken } from "./oauth";
-import { LINEAR_INSTALL_STATE, type Installation } from "./source";
+import {
+  type StoredLinearToken,
+  LINEAR_INSTALL_STATE,
+  type Installation,
+} from "../../packages/plugin-linear/src/linear";
+import { readStoredTokenSteps } from "./token";
 
 type Sealer = {
   seal(name: string, value: string): string;

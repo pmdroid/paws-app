@@ -316,7 +316,7 @@ describe("plugin import boundary", () => {
 
 const GITHUB = join(PACKAGES, "plugin-github");
 
-/* Why: These reach more of Paws than a plugin may, so each has its own checks. PAS-4608 adds the ones for Linear. */
+/* Why: These reach more of Paws than a plugin may, so each has its own checks. */
 const HOSTED_PACKAGES = ["plugin-github", "plugin-linear"];
 
 function pluginPackages(): string[] {
@@ -459,6 +459,31 @@ describe("GitHub package", () => {
       expect(
         pluginImportViolations(GITHUB, file, `import "../../../src/${target}";`, interfaces),
       ).toHaveLength(1);
+  });
+});
+
+describe("Linear package", () => {
+  const LINEAR = join(PACKAGES, "plugin-linear");
+
+  test("only src/linear imports it", () => {
+    const importers = walk(SRC)
+      .filter((file) => file.endsWith(".ts") && moduleOf(file) !== "linear")
+      .filter((file) => packageReferences(LINEAR, file, readFileSync(file, "utf8")) > 0)
+      .map((file) => relative(SRC, file));
+    expect(importers).toEqual([]);
+    const loaded = 'await import("../../packages/plugin-linear/src/index.ts");';
+    expect(packageReferences(LINEAR, join(SRC, "merge", "example.ts"), loaded)).toBe(1);
+  });
+
+  test("it imports only the plugin interface and its own files", () => {
+    const interfaces = [join(PLUGINS, "api"), join(PLUGINS, "bundled-host")];
+    const own = walk(join(LINEAR, "src")).filter((file) => !file.endsWith(".test.ts"));
+    expect(own.length).toBeGreaterThan(0);
+    expect(
+      own.flatMap((file) =>
+        pluginImportViolations(LINEAR, file, readFileSync(file, "utf8"), interfaces),
+      ),
+    ).toEqual([]);
   });
 });
 

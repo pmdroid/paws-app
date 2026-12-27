@@ -4,7 +4,10 @@ import {
   listWorkItemsSteps,
   type Db,
 } from "../db";
-import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
+import type {
+  TrackerAdapter,
+  TrackerRequestOptions,
+} from "../../packages/plugin-linear/src/linear";
 
 export async function followUpSessionOwner(
   store: Db,

@@ -1,4 +1,4 @@
-import { canAct } from "./eligibility";
+import { canAct, isLinearEntityNotFound } from "./eligibility";
 import {
   auditWorkspaceAccessSteps,
   getLinearSessionAccessSteps,
@@ -10,11 +10,7 @@ import {
   type Steps,
   type Db,
 } from "../db";
-import {
-  LinearEntityNotFoundError,
-  type AcceptedLinearEvent,
-  type LinearMembershipReads,
-} from "../linear";
+import type { AcceptedLinearEvent, LinearMembershipReads } from "../linear";
 
 export function createWorkspaceLinearActions(options: {
   store: Db;
@@ -170,7 +166,7 @@ export function createWorkspaceLinearActions(options: {
         AbortSignal.timeout(10_000),
       );
     } catch (error) {
-      if (error instanceof LinearEntityNotFoundError) return deniedActor(workspace.id, actor.id);
+      if (isLinearEntityNotFound(error)) return deniedActor(workspace.id, actor.id);
       throw error;
     }
     const latest = await memberOf(workspace.id, actor.id);

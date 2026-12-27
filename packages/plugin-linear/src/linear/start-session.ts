@@ -1,8 +1,7 @@
-import { journalCaught } from "../journal";
+import { journalCaught } from "../../../../src/plugins/bundled-host";
 import type { LinearClient } from "./graphql";
 import type { AcceptedLinearEvent } from "./events";
 import { sessionCreatedKey } from "./events";
-import type { InboxStore } from "./inbox";
 import { isRecord, readString } from "./read";
 
 export type LinearSessionTarget = { kind: "issue" | "comment"; id: string };
@@ -26,7 +25,11 @@ export function createSessionStarter(
     appUserId: string | null;
   } & (
     | {
-        store: InboxStore;
+        store: {
+          commit(event: AcceptedLinearEvent): Promise<{ handled: boolean }>;
+          get(dedupeKey: string): Promise<AcceptedLinearEvent | null>;
+          markHandled(dedupeKey: string): Promise<void>;
+        };
         onEvent?: (event: AcceptedLinearEvent) => Promise<void | boolean>;
       }
     | {

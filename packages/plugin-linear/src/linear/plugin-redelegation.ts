@@ -1,4 +1,4 @@
-import type { IssueProviderEvent, IssueSourceContext } from "../plugins";
+import type { IssueProviderEvent, IssueSourceContext } from "../../../../src/plugins/api";
 import type { LinearAdministration } from "./administration";
 import type { IntakePollSource } from "./catchup";
 import { isRecord, readNumber, readString } from "./read";

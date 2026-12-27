@@ -1,4 +1,4 @@
-import type { LinearSchedulingMetadata } from "../core";
+import type { LinearSchedulingMetadata } from "../../../../src/plugins/bundled-host";
 import { isRecord, readString } from "./read";
 
 export function schedulingMetadata(issue: Record<string, unknown>): LinearSchedulingMetadata {

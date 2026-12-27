@@ -1,4 +1,4 @@
-import { journalCaught } from "../journal";
+import { journalCaught } from "../../../../src/plugins/bundled-host";
 import type { PolledComment } from "./catchup";
 import type { AcceptedLinearEvent } from "./events";
 import { isRecord, readString } from "./read";

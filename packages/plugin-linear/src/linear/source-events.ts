@@ -3,7 +3,7 @@ import {
   type ConnectionChangedEvent,
   type IssueClosedEvent,
   type SourceIssue,
-} from "../core";
+} from "../../../../src/plugins/bundled-host";
 import type { LinearAdministration, LinearIssueClosed } from "./administration";
 
 const LINEAR_NAME = "Linear";

@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { LINEAR_PROVIDER } from "../core";
-import { journalCaught } from "../journal";
+import { LINEAR_PROVIDER } from "../../../../src/plugins/bundled-host";
+import { journalCaught } from "../../../../src/plugins/bundled-host";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
@@ -15,7 +15,7 @@ import {
   type IssueSourceSignIn,
   type IssueSourceState,
   type JsonValue,
-} from "../plugins";
+} from "../../../../src/plugins/api";
 import { createLinearAccessReads } from "./access";
 import { parseLinearAdministration } from "./administration";
 import { createIntakePollSource } from "./catchup";

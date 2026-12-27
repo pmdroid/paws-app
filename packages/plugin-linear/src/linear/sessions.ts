@@ -4,7 +4,11 @@ import type { LinearSessionSnapshot, LinearActivitySnapshot } from "./history";
 import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
-import type { ProgressUpdate, SessionUpdate, SessionUrl } from "../core";
+import type {
+  ProgressUpdate,
+  SessionUpdate,
+  SessionUrl,
+} from "../../../../src/plugins/bundled-host";
 import type {
   ActivityReceipt,
   SessionElicitation,

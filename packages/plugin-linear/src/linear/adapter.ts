@@ -1,4 +1,9 @@
-import type { DependencyEdge, EpicSnapshot, ProgressUpdate, SessionUpdate } from "../core";
+import type {
+  DependencyEdge,
+  EpicSnapshot,
+  ProgressUpdate,
+  SessionUpdate,
+} from "../../../../src/plugins/bundled-host";
 import type { LinearIssueContext } from "./issue-context";
 import type { LinearSessionSnapshot, LinearActivitySnapshot } from "./history";
 import type {
