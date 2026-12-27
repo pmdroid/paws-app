@@ -1,5 +1,10 @@
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
-import { itemAgentSteps, itemAgentWaitSteps, unsupportedProviderCommand } from "./workspace-agent";
+import {
+  itemAgentSteps,
+  itemAgentWaitSteps,
+  itemPluginProfilesWaitSteps,
+  unsupportedProviderCommand,
+} from "./workspace-agent";
 import { vmRetryQuestionSteps } from "./vm-retry";
 import {
   activitySession,
@@ -7996,6 +8001,10 @@ export class Orchestrator {
 
   private async checkReviewerModel(item: WorkItemRecord, runId: string): Promise<void> {
     const profiles = await this.profileSnapshot(runId);
+    const blocked = await this.store.run((q) =>
+      itemPluginProfilesWaitSteps(q, item.id, profiles, true, true),
+    );
+    if (blocked) throw new ReviewerNotInstalled(blocked);
     await this.store.run((q) => assertReviewerInstalledSteps(q, item.id, profiles));
     const { reviewer } = profiles;
     const found = await this.store.run(function* (q) {
@@ -12336,11 +12345,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private tickProfilesSteps(): IssueVmPlacementState["admissionProfilesSteps"] {
     const read = new Map<string, AgentProfiles>();
     const admissionProfilesSteps = this.admissionProfilesSteps.bind(this);
-    return function* (q, item, config) {
+    return function* (q, item, config, onBlocked) {
       const key = `${item.id}:${item.version}`;
       const known = read.get(key);
       if (known) return known;
-      const profiles = yield* admissionProfilesSteps(q, item, config);
+      const profiles = yield* admissionProfilesSteps(q, item, config, onBlocked);
       if (profiles) read.set(key, profiles);
       return profiles;
     };
@@ -12350,6 +12359,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     q: Q,
     item: WorkItemRecord,
     config: ReturnType<typeof loadSettings>,
+    onBlocked?: (reason: string) => void,
   ): Steps<AgentProfiles | undefined> {
     if (yield* itemAgentWaitSteps(q, item.id)) return undefined;
     const { recoveryAgent } = yield* pendingRestartHandoffSteps(q, item.id);
@@ -12383,7 +12393,13 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       profiles.implementer = { agent: recoveryAgent, model: null };
     if (profiles.reviewer.agent === "grok")
       profiles.reviewer = resolveAgentProfiles(config).reviewer;
-    return yield* applyModelAnswersSteps(q, item.id, profiles);
+    const resolved = yield* applyModelAnswersSteps(q, item.id, profiles);
+    const blocked = yield* itemPluginProfilesWaitSteps(q, item.id, resolved);
+    if (blocked) {
+      onBlocked?.(blocked);
+      return undefined;
+    }
+    return resolved;
   }
 
   private async noteRunnerSetup(
@@ -12556,6 +12572,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       };
       if (selection.route) selection.route = { none: "a person chose the implementer" };
     }
+    const blocked = await this.store.run((q) =>
+      itemPluginProfilesWaitSteps(q, item.id, selection.profiles, false, true),
+    );
+    if (blocked) throw new ReviewerNotInstalled(blocked);
     const pluginInputs =
       retry && previous
         ? previous.pluginInputs
@@ -12968,6 +12988,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private async checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean> {
     const saved = await this.readProfileSnapshot(runId);
     if (!saved) return true;
+    const blocked = await this.store.run((q) =>
+      itemPluginProfilesWaitSteps(q, item.id, saved.profiles, false, true),
+    );
+    if (blocked) throw new ReviewerNotInstalled(blocked);
     try {
       const working =
         (await this.store.run((q) =>
@@ -17192,7 +17216,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       options: this.options,
       repositoryAdmissions: this.repositoryAdmissions,
       now: () => this.now(),
-      admissionProfilesSteps: (q, item, config) => this.admissionProfilesSteps(q, item, config),
+      admissionProfilesSteps: (q, item, config, onBlocked) =>
+        this.admissionProfilesSteps(q, item, config, onBlocked),
       readRepositoryAdmission: (item) => this.readRepositoryAdmission(item),
       noteRunnerSetup: (itemIds, config, missing, handoff) =>
         this.noteRunnerSetup(itemIds, config, missing, handoff),

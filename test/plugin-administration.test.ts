@@ -23,6 +23,7 @@ test("with the experimental switch off, only the GitHub Issues choice and the VM
       admin: false,
       pluginSystem: false,
       entries: [],
+      switches: { entries: [], revision: 0 },
     });
     expect((await request("POST", change, true)).status).toBe(403);
     expect((await request("POST", change)).status).toBe(200);
@@ -32,6 +33,7 @@ test("with the experimental switch off, only the GitHub Issues choice and the VM
       repositories: ["acme/web"],
       entries: [],
       githubIssues: ["acme/web"],
+      switches: { entries: [], revision: 0 },
     });
     expect((await request("PUT", { id, expectedRevision: 0, values: {} })).status).toBe(404);
     const binding = { id, slot: "access", version: 0, secret: "private-marker" };
