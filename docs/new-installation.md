@@ -61,7 +61,7 @@ GITHUB_WEBHOOK_SECRET=<webhook secret>
 ```
 
 - Run `chmod 600` on this file and on both keys. Paws doesn't start when other users can read the TLS key, and the GitHub check fails when they can read the App's key.
-- Paws keeps its data in `~/.paws`. If an earlier Paws used that folder, set `PAWS_HOME` to a new one. For a database of your own, set `PAWS_DATABASE_URL` as in [Postgres](postgres.md).
+- Paws keeps its data in `~/.paws`. If an earlier Paws used that folder, set `PAWS_HOME` to the full path of a new one, such as `/home/you/.paws-new`. For a database of your own, set `PAWS_DATABASE_URL` as in [Postgres](postgres.md).
 - Behind a proxy that ends HTTPS, see [Behind a proxy](workspace-access.md#behind-a-proxy).
 - If only your tailnet reaches Paws, see [Paws reachable only on Tailscale](create-vm.md#paws-reachable-only-on-tailscale).
 
@@ -110,7 +110,7 @@ Work runs in VMs. Set up one of these:
 
 - **Boat:** [install its plugin](#install-plugins), `packages/plugin-boat`. Boat's trial plan doesn't work with Paws, and zero data retention must be off in the Boat account. Then save a [key](create-vm.md#boat) on the Boat page under **Workspace › Plugins**.
 
-  You don't need to make a snapshot. The first VM installs the runner itself, which takes a few minutes. Paws then [makes its own snapshot](create-vm.md#boat), with the runner and your agents in it. For that it starts two small VMs, one after the other, and deletes both. Boat bills their time, at $0.018 an hour for each VM when Paws last checked its prices on December 6, 2026.
+  You don't need to make a snapshot. The first VM installs the runner itself, which takes a few minutes. Paws then [makes its own snapshot](create-vm.md#issue-vms), with the runner and your agents in it. For that it starts two small VMs, one after the other, and deletes both. Boat bills their time, at $0.018 an hour for each VM when Paws last checked its prices on December 6, 2026.
 
 - **exe.dev:** [install its plugin](#install-plugins), `packages/plugin-exe-dev`. Then save a [token that may also run `share show`](create-vm.md#give-paws-an-exedev-token) on the exe.dev page under **Workspace › Plugins**.
 - **Hetzner Cloud:** [install its plugin](#install-plugins), `packages/plugin-hetzner`. Then follow [its steps](create-vm.md#hetzner-cloud-issue-vms) with a project of its own.
@@ -121,7 +121,7 @@ Work runs in VMs. Set up one of these:
   4. Set up [the disks](../deploy/issue-vm/README.md#disks) and [the VMs](../deploy/issue-vm/README.md#vms) on it as root.
   5. Run `sudo systemctl restart paws-runner.service`, then select **Refresh runners** and **Turn on** in **Runners**.
 
-With a cloud provider, Paws starts no new VMs once they have cost $50 in a month. To change that, open **Workspace › Issue VMs** and set **Monthly limit**.
+Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The two VMs for the Boat snapshot don't count. To change the limit, open **Workspace › Issue VMs** and set **Monthly limit**.
 
 ## Check that it works
 
@@ -133,6 +133,7 @@ With a cloud provider, Paws starts no new VMs once they have cost $50 in a month
 ## Add Linear later
 
 1. Stop Paws, install the plugin like the others with `packages/plugin-linear`, and start Paws again.
-2. [Connect Linear](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
+2. Create an OAuth app in Linear and [connect it](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
+3. In **Settings › Your account › Tracker accounts**, link your own Linear account. Paws starts issues only for people who did.
 
 Everyone still signs in with GitHub, and the work that Paws already has stays as it is.
