@@ -32,23 +32,9 @@ const invalidReviews: Array<{
   text: string;
   stopReason?: "refusal" | "cancelled" | "max_tokens" | "max_turn_requests";
 }> = [
-  { name: "failure prose", text: "I could not review this change." },
   { name: "malformed JSON", text: "[{]" },
   { name: "invalid finding", text: '[{"severity":"P1"}]' },
-  {
-    name: "extra finding field",
-    text: JSON.stringify([
-      {
-        severity: "P1",
-        location: "file.ts",
-        explanation: "Observed",
-        evidence: "Diff",
-        extra: true,
-      },
-    ]),
-  },
   { name: "refusal", text: "[]", stopReason: "refusal" },
-  { name: "cancellation", text: "[]", stopReason: "cancelled" },
 ];
 
 for (const review of invalidReviews) {

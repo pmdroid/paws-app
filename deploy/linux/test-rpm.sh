@@ -26,22 +26,36 @@ printf 'PAWS_PUBLIC_URL=https://paws.test\n' >> /etc/paws/control-plane.env
 saved=$(sha256sum /etc/paws/control-plane.env)
 install -d -o paws -g paws -m 0700 /var/lib/paws/pglite
 echo database > /var/lib/paws/pglite/data
-dnf upgrade -y ./paws-control-plane-1.0.1-1.*.rpm
+dnf upgrade -y --disablerepo='*' ./paws-control-plane-1.0.1-1.*.rpm
 test "$(rpm -q --qf '%{VERSION}' paws-control-plane)" = 1.0.1
 test "$(sha256sum /etc/paws/control-plane.env)" = "$saved"
 test ! -e /etc/paws/control-plane.env.rpmnew
 test "$(cat /var/lib/paws/backups/pglite-1.0.0-*/data)" = database
 test -L /etc/systemd/system/multi-user.target.wants/paws.service
-dnf remove -y paws-control-plane
+dnf remove -y --disablerepo='*' paws-control-plane
 test ! -e /usr/lib/systemd/system/paws.service
 test ! -e /etc/systemd/system/multi-user.target.wants/paws.service
 grep -qx 'PAWS_PUBLIC_URL=https://paws.test' /etc/paws/control-plane.env.rpmsave
 CHECK
+check_pids=()
+check_images=()
+i=0
 for image in "$@"; do
-  echo "::group::$image"
-  docker run --rm -v "$here/test-rpm-command.sh:/rpm-command.sh:ro" -v "$work/rpms:/rpms:ro" -v "$work/check.sh:/check.sh:ro" "$image" bash /check.sh
-  echo "::endgroup::"
+  i=$((i + 1))
+  check_images+=("$image")
+  docker run --rm -v "$here/test-rpm-command.sh:/rpm-command.sh:ro" -v "$work/rpms:/rpms:ro" -v "$work/check.sh:/check.sh:ro" "$image" bash /check.sh > "$work/check-$i.log" 2>&1 &
+  check_pids+=("$!")
 done
+check_failed=0
+for idx in "${!check_pids[@]}"; do
+  status=0
+  wait "${check_pids[$idx]}" || status=$?
+  echo "::group::${check_images[$idx]}"
+  cat "$work/check-$((idx + 1)).log"
+  echo "::endgroup::"
+  if [[ "$status" -ne 0 ]]; then check_failed=$status; fi
+done
+if [[ "$check_failed" -ne 0 ]]; then exit "$check_failed"; fi
 
 # The release key as published: an offline primary key with a signing subkey, and only the secret subkey exported.
 mkdir -m 700 "$GNUPGHOME"
@@ -154,19 +168,6 @@ GNUPGHOME="$work/foreign" gpg --batch --pinentry-mode loopback --passphrase '' -
 GNUPGHOME="$work/foreign" gpg --batch --yes --armor --detach-sign --output "$work/foreign-index/rpm/repodata/repomd.xml.asc" "$work/foreign-index/rpm/repodata/repomd.xml"
 GNUPGHOME="$work/foreign" gpgconf --kill gpg-agent
 
-mkdir "$work/serve"
-serve() { ln -sfn "$work/$1/rpm" "$work/serve/rpm"; }
-serve published-first
-python3 -I -c '
-import functools, http.server, sys
-handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-open(sys.argv[2], "w").write(str(server.server_port))
-server.serve_forever()
-' "$work/serve" "$work/port" 2>/dev/null &
-server=$!
-for _ in $(seq 50); do [[ -s "$work/port" ]] && break; sleep 0.1; done
-base="http://127.0.0.1:$(cat "$work/port")"
 cat > "$work/dnf-check.sh" <<'CHECK'
 set -euxo pipefail
 export PAWS_RUNNER_ALLOW_HTTP_BASE=1
@@ -189,34 +190,63 @@ case $1 in
   refuse)
     # Fedora's dnf skips a repository whose metadata fails its signature check and still exits 0, so make the Paws
     # repository required here: a refused index or package must then fail the command.
-    if dnf upgrade -y --refresh --setopt=paws.skip_if_unavailable=False paws-control-plane > /tmp/refuse.out 2>&1; then cat /tmp/refuse.out; exit 1; fi
+    if dnf upgrade -y --disablerepo='*' --enablerepo=paws --refresh --setopt=paws.skip_if_unavailable=False paws-control-plane > /tmp/refuse.out 2>&1; then cat /tmp/refuse.out; exit 1; fi
     cat /tmp/refuse.out
     grep -Eiq 'signature|not signed|gpg|openpgp' /tmp/refuse.out
     test "$(rpm -q --qf '%{VERSION}' paws-control-plane)" = 1.0.0
     ;;
   upgrade)
-    bash /rpm-command.sh /etc/yum.repos.d/fedora-updates.repo dnf upgrade -y --refresh paws-control-plane
+    dnf upgrade -y --disablerepo='*' --enablerepo=paws --refresh paws-control-plane
     test "$(rpm -q --qf '%{VERSION}' paws-control-plane)" = 1.0.1
     sha256sum -c /root/environment.sha256
     test ! -e /etc/paws/control-plane.env.rpmnew
     test -L /etc/systemd/system/multi-user.target.wants/paws.service
-    dnf list --showduplicates paws-control-plane | grep -q '1\.0\.0-1'
+    dnf list --disablerepo='*' --enablerepo=paws --showduplicates paws-control-plane | grep -q '1\.0\.0-1'
     ;;
 esac
 CHECK
+run_dnf_image() {
+  local idx=$1 image=$2
+  local serve_dir="$work/serve-$idx" port_file="$work/port-$idx" server_pid="" container_id=""
+  mkdir "$serve_dir"
+  trap 'kill "${server_pid:-}" 2>/dev/null || true; [[ -n "${container_id:-}" ]] && docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
+  ln -sfn "$work/published-first/rpm" "$serve_dir/rpm"
+  python3 -I -c '
+import functools, http.server, sys
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+open(sys.argv[2], "w").write(str(server.server_port))
+server.serve_forever()
+' "$serve_dir" "$port_file" 2>/dev/null &
+  server_pid=$!
+  for _ in $(seq 50); do [[ -s "$port_file" ]] && break; sleep 0.1; done
+  local base="http://127.0.0.1:$(cat "$port_file")"
+  container_id=$(docker run -d --network host -v "$here/test-rpm-command.sh:/rpm-command.sh:ro" -e PAWS_RUNNER_DOWNLOAD_BASE="$base" -v "$here/install.sh:/install.sh:ro" -v "$work/dnf-check.sh:/dnf-check.sh:ro" "$image" sleep infinity)
+  docker exec "$container_id" bash /dnf-check.sh install
+  ln -sfn "$work/unsigned-package/rpm" "$serve_dir/rpm"
+  docker exec "$container_id" bash /dnf-check.sh refuse
+  ln -sfn "$work/foreign-index/rpm" "$serve_dir/rpm"
+  docker exec "$container_id" bash /dnf-check.sh refuse
+  ln -sfn "$work/published-second/rpm" "$serve_dir/rpm"
+  docker exec "$container_id" bash /dnf-check.sh upgrade
+}
+dnf_pids=()
+dnf_images=()
+i=0
 for image in "$@"; do
-  echo "::group::$image (dnf repository)"
-  serve published-first
-  id=$(docker run -d --network host -v "$here/test-rpm-command.sh:/rpm-command.sh:ro" -e PAWS_RUNNER_DOWNLOAD_BASE="$base" -v "$here/install.sh:/install.sh:ro" -v "$work/dnf-check.sh:/dnf-check.sh:ro" "$image" sleep infinity)
-  containers+=("$id")
-  docker exec "$id" bash /dnf-check.sh install
-  serve unsigned-package
-  docker exec "$id" bash /dnf-check.sh refuse
-  serve foreign-index
-  docker exec "$id" bash /dnf-check.sh refuse
-  serve published-second
-  docker exec "$id" bash /dnf-check.sh upgrade
-  docker rm -f "$id" >/dev/null
-  echo "::endgroup::"
+  i=$((i + 1))
+  dnf_images+=("$image")
+  run_dnf_image "$i" "$image" > "$work/dnf-$i.log" 2>&1 &
+  dnf_pids+=("$!")
 done
+dnf_failed=0
+for idx in "${!dnf_pids[@]}"; do
+  status=0
+  wait "${dnf_pids[$idx]}" || status=$?
+  echo "::group::${dnf_images[$idx]} (dnf repository)"
+  cat "$work/dnf-$((idx + 1)).log"
+  echo "::endgroup::"
+  if [[ "$status" -ne 0 ]]; then dnf_failed=$status; fi
+done
+if [[ "$dnf_failed" -ne 0 ]]; then exit "$dnf_failed"; fi
 echo 'RPM repository checks passed'

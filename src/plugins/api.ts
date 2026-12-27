@@ -2,6 +2,7 @@ export const PLUGIN_API_VERSION = 1;
 export const PLUGIN_KINDS = [
   "stage",
   "vm-provider",
+  "network",
   "issue-provider",
   "agent-provider",
   "code-host",
@@ -247,6 +248,7 @@ export type VmPluginHost = Readonly<{
 export type PluginHost = Readonly<{
   apiVersion: typeof PLUGIN_API_VERSION;
   vm?: VmPluginHost;
+  network?: import("./network-api").NetworkPluginHost;
 }>;
 
 export type VmRemoteInstallStatus = "started" | "running" | "succeeded" | "failed";
@@ -676,3 +678,4 @@ export type * from "./exporter-api";
 export type * from "./repository-tracker";
 
 export type * from "./extensions";
+export type * from "./network-api";

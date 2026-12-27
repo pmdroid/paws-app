@@ -347,6 +347,7 @@ test("fixes left follow the latest failed review, not the evidence path order", 
   try {
     const older: string[] = [];
     for (let round = 0; round < 2; round += 1) {
+      while (across.input().head < "4") across.next();
       expect((await across.review([finding("src/a.ts")])).ok).toBe(true);
       older.push(across.input().head);
       across.next();
@@ -376,6 +377,7 @@ test("fixes left follow the latest failed review, not the evidence path order", 
   try {
     const older: string[] = [];
     for (let round = 0; round < 2; round += 1) {
+      while (unreviewed.input().head >= "c") unreviewed.next();
       expect((await unreviewed.review([finding("src/a.ts")])).ok).toBe(true);
       older.push(unreviewed.input().head);
       unreviewed.next();

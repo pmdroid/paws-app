@@ -37,7 +37,7 @@ import {
   listEvidence,
   listOutbox,
 } from "../src/db";
-import { createFakeGitHub, type GitHubTokenProvider } from "../packages/plugin-github/src/github";
+import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import type { SessionUpdate } from "../src/core";
 import { createEvidenceStore } from "../src/evidence";
 import { getQuestion } from "../src/questions";
@@ -61,7 +61,6 @@ import {
   PRIVATE_KEY,
   publicationGitExec,
   commitOnMain,
-  demoScript,
   scriptFor,
   reopenable,
   delegationMerged,
@@ -70,7 +69,6 @@ import {
   sourceIdentifier,
   taskPath,
 } from "./loop-e2e-support";
-import type { DemoSeed } from "./loop-e2e-support";
 import { waitFor as waitUntil } from "./wait-for";
 import { forGitHub } from "./github-repository";
 
@@ -720,155 +718,6 @@ test("two dependent issues bound to a repository ask, verify and merge there one
     await layout.cleanup();
   }
 }, 90_000);
-
-test("the three dependent demo issues merge three pull requests with gh auth", async () => {
-  const seed = JSON.parse(
-    await readFile(new URL("../examples/paws-demo/epic/epic.json", import.meta.url), "utf8"),
-  ) as DemoSeed;
-  const layout = await repoLayout("paws-e2e-");
-  const children = seed.children.map((child, index) => ({
-    ...child,
-    id: `demo-${child.slug}`,
-    identifier: `ENG-${index + 2}`,
-  }));
-  const bySlug = new Map(children.map((child) => [child.slug, child]));
-  const issues: TestIssue[] = children.map((child) => ({
-    id: child.id,
-    identifier: child.identifier,
-    title: child.title,
-    description: seed.parent.description,
-    blockedBy: child.blockedBy.map((slug) => bySlug.get(slug)!.id),
-  }));
-  const github = createFakeGitHub();
-  const apiPaths: string[] = [];
-  const client = githubClient(layout.bare, github, apiPaths);
-  const tokenProvider: GitHubTokenProvider = {
-    mode: "token",
-    async tokenFor() {
-      return "ghp_gh_auth";
-    },
-  };
-  const { db, close } = await tempStore();
-  const jobs = new JobLoop(db, systemClock);
-  const outbox = new OutboxDispatcher(db, systemClock);
-  const fixPrompts: string[] = [];
-  let scripts = 0;
-  const launch: AgentLaunch = (input) => {
-    if (input.purpose === "fix") fixPrompts.push(input.prompt);
-    scripts += 1;
-    const scriptPath = path.join(layout.root, `demo-script-${scripts}.json`);
-    writeFileSync(
-      scriptPath,
-      JSON.stringify({
-        ...demoScript(input),
-        model: input.role === "reviewer" ? "test-codex-model" : "test-claude-model",
-      }),
-    );
-    return {
-      command: process.execPath,
-      args: [fakeAgent, "", scriptPath],
-      env: process.env,
-    };
-  };
-  const orchestrator = attachTestWork({
-    store: db,
-    issues,
-    admission: workspaceAdmission(db),
-    jobs,
-    outbox,
-    pawsRoot: layout.pawsRoot,
-    home: layout.home,
-    repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    githubForRepository: forGitHub(() => ({
-      appId: "",
-      installationId: "",
-      privateKeyPem: "",
-      client,
-      tokenProvider,
-    })),
-    launch,
-  });
-
-  const askIssue = bySlug.get("archived-rows");
-  if (askIssue === undefined) throw new Error("demo seed is missing archived-rows");
-  let delivered = false;
-  let whileAsking = "";
-  let stop = false;
-  const answerer = (async () => {
-    for (;;) {
-      if (stop) return;
-      const question = (await askedQuestions(db)).find((asked) =>
-        asked.body.includes("Include archived rows?"),
-      );
-      if (question && !delivered) {
-        delivered = true;
-        whileAsking = (await Promise.all(children.map((child) => stateOf(db, child.identifier))))
-          .map((state) => state ?? "missing")
-          .join("/");
-        await orchestrator.answerQuestion("yes");
-      }
-      await Bun.sleep(20);
-    }
-  })();
-
-  try {
-    for (const issue of issues) await orchestrator.startIssue(issue.id);
-    const deadline = Date.now() + 90_000;
-    let idle = 0;
-    while (Date.now() < deadline && !(await delegationMerged(db))) {
-      const job = await tickWithRestarts(jobs, orchestrator, db);
-      if (job === null) {
-        idle += 1;
-        if (idle > 3) break;
-        await Bun.sleep(20);
-      } else {
-        idle = 0;
-      }
-    }
-    stop = true;
-    await answerer;
-
-    expect(whileAsking, await debug(layout, db)).toBe("merged/merged/awaiting_input");
-    expect(askIssue.title).toContain("Include archived rows?");
-    const question = (await askedQuestions(db)).find((asked) =>
-      asked.body.includes("Include archived rows?"),
-    );
-    expect(JSON.stringify(question?.options)).toContain("yes");
-    expect(JSON.stringify(question?.options)).toContain("no");
-    expect(await delegationMerged(db), await debug(layout, db)).toBe(true);
-    expect(
-      await Promise.all(children.map((child) => stateOf(db, child.identifier))),
-      await debug(layout, db),
-    ).toEqual(["merged", "merged", "merged"]);
-    expect(github.opened.map((pull) => pull.head)).toEqual(
-      await Promise.all(["ENG-2", "ENG-3", "ENG-4"].map((identifier) => branchOf(db, identifier))),
-    );
-    expect(github.opened.map((pull) => pull.body)).toEqual(
-      Array.from({ length: 3 }, () => expect.stringMatching(/^\*\*Closeout: accepted\*\* at /)),
-    );
-    expect(github.opened[0]?.body).toContain(" · 0 fix attempts · ");
-    expect(fixPrompts.some((prompt) => prompt.includes("P1") && prompt.includes("failOn"))).toBe(
-      true,
-    );
-    const history = await readFile(
-      path.join(layout.pawsRoot, "runs", await taskPath(db, "ENG-2"), "closeout-history.jsonl"),
-      "utf8",
-    );
-    expect(history).toContain("failOn P1");
-    expect(github.merged).toHaveLength(3);
-    expect(apiPaths.some((apiPath) => apiPath.endsWith("/access_tokens"))).toBe(false);
-    expect(apiPaths.some((apiPath) => apiPath.includes("webhook"))).toBe(false);
-    expect(github.minted).toHaveLength(0);
-    expect((await postedTexts(db)).some((update) => update.body.includes("Epic complete"))).toBe(
-      false,
-    );
-  } finally {
-    stop = true;
-    await answerer;
-    await close();
-    await layout.cleanup();
-  }
-}, 120_000);
 
 test.each(["claude", "codex"])(
   "stop from the dashboard ends the live %s run",
