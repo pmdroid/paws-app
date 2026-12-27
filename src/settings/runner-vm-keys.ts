@@ -10,6 +10,7 @@ import {
   deleteVmProviderCheckSteps,
   openVmAllocationsSteps,
   pluginInUseSteps,
+  pluginPackagesSteps,
   releaseTailnetIssueVmHoldsSteps,
   type Db,
   type VmProviderCheckRow,
@@ -62,7 +63,7 @@ export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
     check: "tailscale",
   },
 };
-/* Why: Only Hetzner's token deletes a server that still costs money, so it stays while its plugin runs or a server may exist. */
+/* Why: Only Hetzner's token deletes a server that still costs money, so it stays while its plugin is there or a server may exist. */
 export async function mayClearKey(
   { store, pluginCatalogue }: Pick<RunnerVmKeysSettingsOptions, "store" | "pluginCatalogue">,
   id: string,
@@ -71,7 +72,12 @@ export async function mayClearKey(
   const running = pluginCatalogue?.();
   if (!store || !running || running.some((plugin) => plugin.id === id)) return false;
   return store.run(function* (q) {
+    // Why: Another Paws on this database can start a server as long as the package is installed.
+    const installed = (yield* pluginPackagesSteps(q)).some(
+      (row) => row.kind === "vm-provider" && row.pluginId === id,
+    );
     return (
+      !installed &&
       !(yield* pluginInUseSteps(q, "vm-provider", id)) &&
       (yield* openVmAllocationsSteps(q, id)).length === 0
     );

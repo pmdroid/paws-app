@@ -19,6 +19,7 @@ import { createVmProviderChecks, vmPluginKeyChecks } from "../src/vm-provider-ch
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { insertHetznerPackageSteps } from "./hetzner-setup";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 import { recordIssueVmSteps } from "../src/issue-vm";
 import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
@@ -255,12 +256,12 @@ test("a declared credential can be saved, replaced and cleared after uninstall",
   expect(await view(() => [])).toMatchObject({ plugins: [] });
 });
 
-test("the Hetzner token stays while its plugin runs or a server may exist", async () => {
+test("the Hetzner token stays while its plugin is there or a server may exist", async () => {
   const { db, keys, providers, configPath } = await instance();
   await saveVmProviderToken(configPath, "hetzner", "hetzner-token-1");
   const { queue, workspace, userId } = await workspaceWithRunners(db);
   await queue("PAS-1");
-  await db.transaction((q) =>
+  const vmId = await db.transaction((q) =>
     recordIssueVmSteps(q, {
       ...{ workspaceId: workspace.id, memberUserId: userId, itemId: "PAS-1" },
       ...{ provider: "hetzner", now: NOW },
@@ -278,6 +279,18 @@ test("the Hetzner token stays while its plugin runs or a server may exist", asyn
   expect((await clear(() => [])).status).toBe(400);
   expect(await offered()).toEqual([undefined]);
   await seed(db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted", deletedAt: NOW }));
+  await seed(db, (q) =>
+    q.orm.insert(q.t.hetznerAllocation).values({
+      ...{ vmId, generation: 1, installationId: "paws-1", serverType: "cpx22" },
+      ...{ location: "hel1", hourlyUsdMicros: 42_000, startedAt: NOW },
+    }),
+  );
+  expect((await clear(() => [])).status).toBe(400);
+  await seed(db, (q) => q.orm.delete(q.t.hetznerAllocation));
+  await db.transaction(insertHetznerPackageSteps);
+  expect((await clear(() => [])).status).toBe(400);
+  expect(await offered()).toEqual([undefined]);
+  await seed(db, (q) => q.orm.delete(q.t.pluginPackage));
   expect((await clear(running)).status).toBe(400);
   expect(readVmProviderToken(configPath, "hetzner")).toBe("hetzner-token-1");
   expect(await offered()).toEqual(["hetzner"]);
