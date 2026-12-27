@@ -7,6 +7,7 @@ import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
 import { HostToolDefinitionsSchema } from "./host-tools";
 import { RunnerLivePreviewSchema } from "./preview";
+import { RunnerBrowserSchema } from "./browser";
 import { RunnerProbePathSchema } from "./probes";
 import { RunnerStorageCleanupFields } from "./storage";
 
@@ -346,6 +347,7 @@ export const RunnerCommandSchema = z
       ...work,
       // Why: With a tool, the command runs only that tool on the commit and no Closeout.
       tool: RunnerToolSchema.optional(),
+      browser: RunnerBrowserSchema.optional(),
       ...closeoutFields,
       closeoutRulesFirst: z.literal(true),
       rulecheckMode: z.enum(["shadow", "enforce"]),
@@ -527,6 +529,7 @@ export const RunnerCommandSchema = z
         command.profile.model !== null &&
         command.reviewCommand.base !== command.repository.baseSha),
   )
+  .refine((command) => command.type !== "checks" || !command.browser || (!command.tool && command.browser.head === (command.browser.on === "base" ? command.repository.mainSha : command.repository.baseSha)))
   .refine((command) => command.expiresAt > command.issuedAt)
   .refine(
     (command) =>
