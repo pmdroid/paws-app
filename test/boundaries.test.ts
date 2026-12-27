@@ -36,7 +36,8 @@ describe("module boundaries", () => {
       .flatMap((module) => walk(join(SRC, module)))
       .filter((file) => !relative(SRC, file).startsWith(join("dashboard", "dist")))
       .filter((file) => /boat|exe-?_?\.?dev/i.test(`${file}\n${readFileSync(file, "utf8")}`))
-      .map((file) => relative(SRC, file));
+      .map((file) => relative(SRC, file))
+      .sort();
     expect(named).toEqual([
       join("config", "vm-options-migration.ts"),
       join("issue-vm", "index.ts"),
