@@ -224,8 +224,7 @@ test("a VM form refuses a value outside the plugin's choices, also when the plug
   expect((await save("fake", { values: { zone: "south" } })).status).toBe(200);
   expect(await entry("fake")).toMatchObject({
     workspace: { zone: "south" },
-    effective: { zone: "south" },
-    sources: { zone: "workspace" },
+    defaults: { zone: "north" },
   });
 });
 

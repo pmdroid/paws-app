@@ -52,8 +52,6 @@ const harbor = {
   revision: 4,
   workspace: { snapshot: "nightly", network: false } as Record<string, unknown>,
   defaults: { profile: "low" } as Record<string, unknown>,
-  effective: { snapshot: "nightly", network: false, profile: "low" } as Record<string, unknown>,
-  sources: { snapshot: "workspace", network: "workspace", profile: "default" },
   bindings: [] as object[],
   canCheck: false,
   problem: undefined as string | undefined,
@@ -92,7 +90,7 @@ beforeEach(() => {
         workspace: body.values,
       }));
     }
-    return Response.json({ admin, repositories: ["acme/web"], entries });
+    return Response.json({ admin, entries });
   }) as typeof fetch;
 });
 
@@ -145,7 +143,7 @@ test("a plugin's page shows its settings with the plugin's own labels, order, he
   );
   expect(shown).toEqual(["Issue VM snapshot", "Approved profile", "Use the managed network"]);
   expect(control("Issue VM snapshot").value).toBe("nightly");
-  expect(text()).toContain("Leave empty for the usual image. Workspace setting");
+  expect(text()).toContain("Leave empty for the usual image. Workspace setting.");
   expect(text()).toContain("Applies to every workspace of this Paws.");
   const profile = control<HTMLSelectElement>("Approved profile") as unknown as HTMLSelectElement;
   expect([...profile.options].map((option) => option.textContent)).toEqual([
@@ -154,8 +152,19 @@ test("a plugin's page shows its settings with the plugin's own labels, order, he
     "Ubuntu · High capacity",
   ]);
   expect(profile.value).toBe("0");
-  expect(document.querySelector("#plugin-repository")).toBeNull();
   expect(button("Save settings")).toBeUndefined();
+});
+
+test("a setting a repository can change says so and shows no repository or its value", async () => {
+  entries = [{ ...harbor, repositoryKeys: ["profile"] }];
+  await open();
+  const note = "A repository can set its own value in .agents/paws.yaml.";
+  expect(text().split(note)).toHaveLength(2);
+  expect(text()).toContain(`Plugin default. ${note}`);
+  expect(document.querySelector("#plugin-repository")).toBeNull();
+  expect(document.querySelectorAll("#plugin-page select")).toHaveLength(1);
+  expect(calls.map(({ path }) => path)).toContain("/api/settings/plugins");
+  expect(calls.some(({ path }) => path.includes("repository="))).toBe(false);
 });
 
 test("a save sends the revision the page read, the changed values and only a typed secret", async () => {

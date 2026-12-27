@@ -13,11 +13,11 @@ export async function mountGitHubIssues(root: HTMLElement, csrfToken: string, pl
     if (!response.ok) return;
     const data = (await response.json()) as {
       admin: boolean;
-      repositories: string[];
+      repositories?: string[];
       githubIssues?: string[];
     };
     const enabled = data.githubIssues;
-    if (!data.admin || !enabled || !data.repositories.length) return;
+    if (!data.admin || !enabled || !data.repositories?.length) return;
     const group = document.createElement("div");
     renderMarkup(
       group,
