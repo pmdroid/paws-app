@@ -28,7 +28,7 @@ test("an unset PAWS_SIGN_IN defaults to GitHub even when Linear credentials are 
   try {
     await paws.ready;
     const send = (path: string) =>
-      paws.server.fetch(new Request(new URL(path, publicDashboard.PAWS_PUBLIC_URL)));
+      paws.server.fetch(new Request(new URL(path, publicDashboard.PAWS_PUBLIC_URL).href));
     const session = await send("/api/auth/session");
     expect(session.status).toBe(401);
     expect(await session.json()).toMatchObject({ signIn: "github" });
