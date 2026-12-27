@@ -11,6 +11,7 @@ import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../src/cred
 import {
   agentCredentialCiphertextSteps,
   agentAccountSignInMethodSteps,
+  agentAccountRouteSteps,
   bindAgentAccountSteps,
   centralAgentAccountsSteps,
   createAgentAccountSteps,
@@ -401,6 +402,85 @@ describePglite((connect) => {
       await close();
     }
   });
+
+  test.each(["claude", "codex"] as const)(
+    "%s keys follow the stored vendor and revision",
+    async (agent) => {
+      const { db, close } = await connect();
+      const secretsDir = mkdtempSync(join(tmpdir(), "account-route-"));
+      try {
+        await withoutForeignKeys(db);
+        await seed(db, (q) =>
+          q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
+        );
+        const { id } = await db.transaction((q) =>
+          createAgentAccountSteps(q, {
+            workspaceId: "acme",
+            ownerUserId: "ada",
+            agent,
+            label: "One",
+            now: NOW,
+          }),
+        );
+        const x = "example/one:free";
+        const y = "example/two:free";
+        const checks = fakeApiKeyProvider(["first", "second", "native"]);
+        const options = {
+          store: db,
+          secretsDir,
+          providers: ownAgents(undefined, undefined, checks.request),
+        };
+        const route = () => db.run((q) => agentAccountRouteSteps(q, id));
+        const credential = () => db.run((q) => agentCredentialCiphertextSteps(q, id));
+        const put = async (body: unknown, enabled = true) => {
+          const api = createAccountManagement({
+            ...options,
+            openRouterModelAllowed: enabled
+              ? (client, model) => client === agent && [x, y].includes(model)
+              : undefined,
+          });
+          const result = await api(
+            new Request("http://localhost/api/runners/agent-accounts/" + id + "/api-key", {
+              method: "PUT",
+              body: JSON.stringify(body),
+            }),
+            principal,
+          );
+          return result!.status;
+        };
+        const first = { key: "first", method: "openrouter", model: x, revision: 0 };
+        expect(await put(first, false)).toBe(503);
+        expect(await put({ ...first, baseUrl: "https://example.invalid" })).toBe(400);
+        expect(await put({ ...first, model: "example/paid" })).toBe(400);
+        expect(checks.calls).toHaveLength(0);
+        expect(await credential()).toBeNull();
+        expect(await put(first)).toBe(200);
+        expect(await route()).toMatchObject({ method: "openrouter", model: x, revision: 1 });
+        const original = await credential();
+        expect(await put({ key: "second" }, false)).toBe(503);
+        expect(await put({ key: "second", revision: 0 })).toBe(409);
+        expect(checks.calls).toHaveLength(1);
+        expect(await put({ key: "invalid", revision: 1 })).toBe(400);
+        expect(await put({ model: y, revision: 1 })).toBe(200);
+        expect(await credential()).toEqual(original);
+        expect(await route()).toMatchObject({ method: "openrouter", model: y, revision: 2 });
+        expect(await put({ key: "second", revision: 2 })).toBe(200);
+        expect(await route()).toMatchObject({ method: "openrouter", model: y, revision: 3 });
+        expect((await credential())?.version).toBe(2);
+        expect(checks.calls.map((call) => call.url)).toEqual(
+          Array(3).fill("https://openrouter.ai/api/v1/key"),
+        );
+        expect(await put({ key: "native", method: "api-key", revision: 3 })).toBe(200);
+        expect(await route()).toMatchObject({ method: "api-key", model: null, revision: 4 });
+        expect(new URL(checks.calls[3]!.url).hostname).toBe(
+          agent === "claude" ? "api.anthropic.com" : "api.openai.com",
+        );
+      } finally {
+        rmSync(secretsDir, { recursive: true, force: true });
+        await close();
+      }
+    },
+  );
 
   test("a pasted Claude setup token is checked, stored centrally and bound to the owner's runners", async () => {
     const handle = await connect();
