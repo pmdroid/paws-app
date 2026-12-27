@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import type { EnvSource, PawsPaths } from "../config";
-import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
+import type { IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
   commitDashboardStartSteps,
@@ -69,7 +69,6 @@ export type SourceWiringOptions = {
   runsJobs: boolean;
   acts: SessionMirrorActs;
   closeIssue: (closed: IssueClosedEvent) => Promise<void>;
-  connectionChanged: (changed: ConnectionChangedEvent) => Promise<void>;
   linearMembersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
@@ -209,12 +208,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           releaseClosedIssueBlockerSteps(q, blocker, install?.workspaceId ?? null, completed),
         );
       },
-      connectionChanged: ({ source, change }) =>
-        options.connectionChanged({
-          kind: "connection_changed",
-          source,
-          change: change.change,
-        }),
       ...options.handlers,
     },
     now,

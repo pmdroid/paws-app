@@ -3,7 +3,7 @@ import {
   COST_FILTERS,
   COST_GROUPS,
   COST_KINDS,
-  itemIdsWithLinearIdentifierSteps,
+  itemIdsWithKeySteps,
   type Db,
 } from "../db";
 import { RunnerAgentIdSchema } from "../runner-protocol";
@@ -67,7 +67,7 @@ export function createCostsHandler(db: Db, now = Date.now) {
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     let itemIds: string[] | undefined;
     if (item !== undefined) {
-      const matches = await db.run((q) => itemIdsWithLinearIdentifierSteps(q, item));
+      const matches = await db.run((q) => itemIdsWithKeySteps(q, item));
       itemIds = matches.length > 0 ? matches : [item];
     }
     const result = await readCosts(db, { ...query, itemIds }, admin ? undefined : principal.userId);

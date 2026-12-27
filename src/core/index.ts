@@ -12,7 +12,6 @@ export {
   WORK_KEY_FORMAT,
 } from "./paws-key";
 export {
-  connectionChangeResetsAccess,
   type ConnectionChangedEvent,
   type IssueClosedEvent,
   type IssueClosedOutcome,
@@ -258,13 +257,10 @@ export { findingPlace, reviewFindingKey, type ReviewFindingStatus } from "./revi
 
 export {
   BRIEF_PLACEHOLDERS,
-  BRIEF_RUN_SAMPLES,
   briefValues,
   briefSectionSizes,
   briefTemplateProblem,
   defaultBriefTemplate,
-  previewBriefValues,
-  renderBriefTemplate,
   renderWorkContext,
   type WorkContextInput,
 } from "./brief-template";

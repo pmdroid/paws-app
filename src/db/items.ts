@@ -2055,13 +2055,13 @@ export function* itemLinearIdentifierSteps(q: Q, itemId: string) {
   return row?.name ?? null;
 }
 
-export function* itemIdsWithLinearIdentifierSteps(q: Q, identifier: string) {
+export function* itemIdsWithKeySteps(q: Q, key: string) {
   const { workItem } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({ id: workItem.id })
       .from(workItem)
-      .where(eq(workItem.linearIdentifier, identifier))
+      .where(eq(itemKeySql(workItem), key))
       .orderBy(desc(workItem.createdAt), desc(workItem.id)),
   );
   return rows.map((row) => row.id);

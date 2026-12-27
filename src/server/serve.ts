@@ -375,11 +375,10 @@ export type ServerOptions = {
   hootIntegration?: (request: Request) => Promise<Response>;
   hootInstalled?: boolean;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
-    readIssue?: BriefSettingsOptions["readIssue"];
     readRunValues?: (
       identifier: string,
       workspaceId?: string,
-    ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
+    ) => ReturnType<BriefSettingsOptions["readRunValues"]>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     riskGate?: { on: boolean; reason?: string };
     plugins?: PluginAdministration;
@@ -1662,9 +1661,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       })) ??
       (await handleBriefSettingsRequest(request, {
         ...shared,
-        readRunValues: shared.readRunValues
-          ? (identifier) => shared.readRunValues!(identifier, principal?.workspaceId)
-          : undefined,
+        readRunValues: async (identifier) =>
+          (await shared.readRunValues?.(identifier, principal?.workspaceId)) ?? null,
         ...(path === BRIEF_SETTINGS_PATH && secrets.store
           ? {
               repos: [...(shared.repos ?? []), ...(await repositoryNames(secrets.store))],

@@ -15,7 +15,7 @@ import {
   getWorkspaceSteps,
   isNativeWorkItem,
   itemHasOpenDecisionsSteps,
-  itemIdsWithLinearIdentifierSteps,
+  itemIdsWithKeySteps,
   linearSessionClientIdSteps,
   parseDeadDeliveryRef,
   pawsWorkInWorkspaceSteps,
@@ -157,7 +157,7 @@ export function createExecutionControls(input: {
   ): Steps<WorkItemRecord | null> {
     const direct = yield* getWorkItemSteps(q, itemId);
     if (direct) return yield* permittedSteps(q, direct, principal, sessionIds, options);
-    for (const id of yield* itemIdsWithLinearIdentifierSteps(q, itemId)) {
+    for (const id of yield* itemIdsWithKeySteps(q, itemId)) {
       const item = yield* getWorkItemSteps(q, id);
       if (item && (yield* permittedSteps(q, item, principal, sessionIds, options))) return item;
     }

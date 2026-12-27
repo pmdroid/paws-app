@@ -1,4 +1,4 @@
-import type { IssueBrief, WorkBrief } from "./brief";
+import type { WorkBrief } from "./brief";
 import { acceptanceCriteriaSection, renderParentBrief, renderWorkBrief } from "./render-brief";
 
 export const BRIEF_PLACEHOLDERS = [
@@ -28,13 +28,6 @@ export const BRIEF_RUN_PLACEHOLDERS = [
 ] as const;
 
 export const BRIEF_TEMPLATE_MAX = 64_000;
-
-export const BRIEF_RUN_SAMPLES: Record<(typeof BRIEF_RUN_PLACEHOLDERS)[number], string> = {
-  user_updates: "[Sample] User update:\nThis stands in for messages the person sends during a run.",
-  task_context: "[Sample] Task context filled when a turn runs.",
-  session_context: "[Sample] Session context filled when a turn runs.",
-  conversation: "[Sample] Immutable conversation history:\n[]",
-};
 
 export type WorkContextInput = {
   brief: WorkBrief | null;
@@ -153,24 +146,6 @@ export function briefSectionSizes(
     sections.push({ name, characters: (values[name as BriefPlaceholder] ?? "").length });
   }
   return sections;
-}
-
-export function previewBriefValues(input: {
-  issue: IssueBrief;
-  parent: IssueBrief | null;
-  projectOverview: string;
-}): BriefValues {
-  return {
-    ...briefValues({
-      brief: { issue: input.issue, epic: input.parent },
-      projectOverview: input.projectOverview,
-      userUpdates: [],
-      taskContext: "",
-      sessionContext: "",
-      activities: [],
-    }),
-    ...BRIEF_RUN_SAMPLES,
-  };
 }
 
 const RENDERED_ONCE = new Set<string>(["project_overview"]);

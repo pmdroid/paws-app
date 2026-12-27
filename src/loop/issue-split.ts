@@ -42,7 +42,7 @@ import { followUpActorSteps, saveAndStartSplitChildrenSteps } from "../follow-up
 import type { TrackerAdapter } from "../linear";
 import { pawsOnlySession, type StoredQuestion } from "../questions";
 import { questionSession } from "./item-reads";
-import { delegatorSteps, type HostTools } from "./linear-tools";
+import { workStarterSteps, type HostTools } from "./host-tools";
 import { askSteps, restartSteps } from "./operations";
 
 export const SPLIT_TOOL = "propose_split";
