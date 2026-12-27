@@ -3,20 +3,15 @@ import { createHmac } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openPawsStore, type Db } from "../src/db";
-import { startPaws, type PawsProcess } from "../src/index";
+import type { Db } from "../src/db";
 import { useLinearEngine } from "../src/linear";
-import { runPluginCli } from "../src/plugin-packages";
 import { migratedHome } from "./helpers";
 import { linearFromSource } from "./linear-engine";
 import { ownersFolder } from "./local-folder";
-import { localEnv, openLocalPaws } from "./local-paws";
-import { packagedPlugin } from "./packaged-plugin";
+import { installPackage, PUBLIC, startLocalPaws } from "./local-paws-process";
 import { sqlRows } from "./pglite";
 import { waitFor } from "./wait-for";
 
-const PACKAGE = join(import.meta.dir, "../packages/plugin-linear");
-const PUBLIC = "https://agentbox.example.test";
 const SECRET = "fake-webhook-secret";
 const SOURCES = "/api/settings/issue-sources";
 const realFetch = globalThis.fetch;
@@ -129,66 +124,22 @@ function outside() {
 }
 
 async function start(home: string, env: Record<string, string> = {}) {
-  const paws: PawsProcess = await startPaws(
-    { ...localEnv(home), PAWS_WEBHOOK_PORT: "0", PAWS_WEBHOOK_URL: PUBLIC, ...env },
-    { linearPlugin: true },
-  );
-  let running = true;
-  const stop = async () => {
-    if (running) await paws.stop();
-    running = false;
-  };
-  cleanup.push(stop);
-  await paws.ready;
-  const owner = await openLocalPaws(paws.server);
-  const act = async (path: string, body: unknown = {}, method = "POST") => {
-    const response = await owner.request(path, {
-      method,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    return { status: response.status, body: (await response.json()) as { redirect: string } };
-  };
+  const paws = await startLocalPaws(home, env);
+  cleanup.push(paws.stop);
   return {
-    ...owner,
-    act,
-    stop,
-    store: paws.store,
-    webhooks: `http://127.0.0.1:${paws.webhookServer?.port}`,
-    webhookServer: paws.webhookServer,
+    ...paws,
     async linear() {
-      const { sources } = (await (await owner.request(SOURCES)).json()) as { sources: Source[] };
+      const { sources } = (await (await paws.request(SOURCES)).json()) as { sources: Source[] };
       return sources.find(({ source }) => source === "linear")!;
     },
     /* Why: Linear sends the browser back from its own site, so the owner's cookie doesn't come along. */
-    async comeBack(redirect: string) {
-      const { searchParams } = new URL(redirect);
-      const callback = new URL(searchParams.get("redirect_uri")!);
-      expect(callback.origin).toBe(owner.origin);
-      callback.search = `?state=${searchParams.get("state")}&code=fixture`;
-      const done = await fetch(callback, {
-        redirect: "manual",
-        headers: {
-          "sec-fetch-site": "cross-site",
-          "sec-fetch-mode": "navigate",
-          "sec-fetch-dest": "document",
-        },
-      });
+    async comeBack(redirect: unknown) {
+      const done = await paws.sentBack(String(redirect));
       return done.headers.get("location");
     },
   };
 }
 type Paws = Awaited<ReturnType<typeof start>>;
-
-async function installLinear(home: string) {
-  await packagedPlugin("linear");
-  const said: string[] = [];
-  const say = (text: string) => void said.push(text);
-  const code = await runPluginCli(["install", PACKAGE], say, say, () =>
-    openPawsStore({ url: null, pgliteDir: join(home, "pglite") }),
-  );
-  expect({ code, said: said.join("\n") }).toMatchObject({ code: 0 });
-}
 
 async function connectLinear(paws: Paws) {
   const saved = await paws.act(
@@ -250,7 +201,7 @@ test("a local Paws connects Linear, and only its linked owner starts work throug
   expect(plugins).toContain("@pmdroid/paws-plugin-linear");
   await paws.stop();
 
-  await installLinear(home);
+  await installPackage(home, "linear");
   paws = await start(home);
   expect(await paws.linear()).toMatchObject({ state: "disconnected" });
   await connectLinear(paws);
@@ -357,7 +308,7 @@ test("the webhook port has the signed webhooks and nothing else, and the dashboa
 test("without a webhook address a local Paws has no webhook port and shows no webhook address", async () => {
   outside();
   const home = await migratedHome();
-  await installLinear(home);
+  await installPackage(home, "linear");
   const paws = await start(home, { PAWS_WEBHOOK_PORT: "", PAWS_WEBHOOK_URL: "" });
   expect(paws.webhookServer).toBeNull();
   await connectLinear(paws);

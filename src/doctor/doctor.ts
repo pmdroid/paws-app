@@ -63,7 +63,8 @@ const FIX = {
     "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
 } as const;
 
-const NOT_CONNECTED = "not connected; a local Paws can't connect it yet";
+const LOCAL_WITHOUT_WEBHOOK =
+  "no signed GitHub webhook has arrived; without webhooks no work starts from GitHub issues, and comments on pull requests don't reach the agent (docs/standalone.md)";
 const SOURCE_NOT_CONNECTED = "not connected; connect it in Settings › Integrations if you use it";
 
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
@@ -133,16 +134,19 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     facts.githubDelivery
   ) {
     const delivery = facts.githubDelivery ?? null;
-    checks.push(
-      check(
-        "github-webhook",
-        delivery !== null,
-        delivery === null
-          ? "no signed GitHub webhook delivery has arrived"
-          : `last ${delivery.event} delivery at ${new Date(delivery.receivedAt).toISOString()}`,
-        FIX.githubWebhook,
-      ),
-    );
+    if (facts.local && delivery === null)
+      checks.push(note("github-webhook", LOCAL_WITHOUT_WEBHOOK));
+    else
+      checks.push(
+        check(
+          "github-webhook",
+          delivery !== null,
+          delivery === null
+            ? "no signed GitHub webhook delivery has arrived"
+            : `last ${delivery.event} delivery at ${new Date(delivery.receivedAt).toISOString()}`,
+          FIX.githubWebhook,
+        ),
+      );
   }
   return checks;
 }
@@ -228,7 +232,7 @@ const NO_GITHUB_PLUGIN =
 function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorCheck[] {
   const { appId, privateKeyPath } = facts.githubDoctor;
   if (facts.local && appId === null && privateKeyPath === null)
-    return [note("github", NOT_CONNECTED)];
+    return [note("github", SOURCE_NOT_CONNECTED)];
   if (facts.codeHost === null) return [note("github", NO_GITHUB_PLUGIN)];
   const credentials = githubAppCheck(probe, facts.githubDoctor);
   return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];

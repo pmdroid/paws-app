@@ -696,4 +696,13 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   expect(names(connected)).toEqual([]);
   expect(names({ ...connected, workspace: undefined })).toEqual(["workspace"]);
   expect(names({ repos: ["acme/web"] })).toEqual(["paws-config"]);
+  const github = {
+    repos: ["acme/web"],
+    githubDoctor: redFacts({}).githubDoctor,
+    githubWebhookSecret: true,
+    githubDelivery: null,
+  };
+  const withGitHub = names(github);
+  expect(withGitHub).not.toContain("github-webhook");
+  expect(names({ ...github, local: false })).toContain("github-webhook");
 });

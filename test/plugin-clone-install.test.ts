@@ -243,10 +243,12 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "Sentry",
     "Cost export",
     "OpenTelemetry",
+    "GitHub",
     "Hoot",
     "Boat",
     "exe.dev",
     "Hetzner",
+    "GitHub Issues",
     "Jira",
     "Linear",
     "Claude",
@@ -261,7 +263,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ package: wanted, source: "clone" }),
     });
-  expect((await install("@pmdroid/paws-plugin-github-issues")).status).toBe(400);
+  expect((await install("@pmdroid/paws-plugin-unknown")).status).toBe(400);
   expect(await install(name)).toMatchObject({
     status: 200,
     body: { installed: { package: name }, unchanged: false },

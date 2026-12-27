@@ -90,8 +90,8 @@ export async function startInstalledPlugins(options: {
   off: boolean;
   vmHost?: (provider: string) => VmPluginHost;
   networkHost?: (id: string) => NetworkPluginHost;
-  /* Why: GitHub Issues works through GitHub and people's GitHub sign-in, so without one of them the tracker says so and stays off. */
-  githubSignIn?: boolean;
+  /* Why: GitHub Issues finds people by their GitHub sign-in, or by the account that the owner of a local Paws linked. Any other sign-in keeps it off and says so. */
+  githubPeople?: boolean;
   /* Why: True when a test brings the code host itself, so GitHub Issues needs no package for it. */
   codeHost?: boolean;
   /* Why: Says whether this Paws can deliver code with the installed GitHub package. */
@@ -187,9 +187,9 @@ export async function startInstalledPlugins(options: {
           throw new PluginPackageError(
             "GitHub Issues needs the GitHub plugin, which isn't running. Install or update it, then restart Paws.",
           );
-        if (!options.githubSignIn)
+        if (!options.githubPeople)
           throw new PluginPackageError(
-            "GitHub Issues needs sign-in with GitHub. Set it up, then restart Paws.",
+            "GitHub Issues needs sign-in with GitHub or a local Paws. Set it up, then restart Paws.",
           );
         result.repositoryTracker = plugin;
       } else if (kind === "issue-provider") {

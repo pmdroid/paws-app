@@ -317,7 +317,7 @@ test("Doctor passes on an empty local Paws and names Linear and GitHub as not co
   expect(failing).toEqual([]);
   for (const [name, detail] of [
     ["linear", "not connected; connect it in Settings › Integrations if you use it"],
-    ["github", "not connected; a local Paws can't connect it yet"],
+    ["github", "not connected; connect it in Settings › Integrations if you use it"],
   ])
     expect(checks.find((check) => check.name === name)).toEqual({
       name: name!,

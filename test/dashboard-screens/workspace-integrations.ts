@@ -133,7 +133,7 @@ const local = {
         name: "github",
         ok: true,
         note: true,
-        detail: "not connected; a local Paws can't connect it yet",
+        detail: "not connected; connect it in Settings › Integrations if you use it",
       },
     ],
   },
@@ -170,7 +170,41 @@ export default [
   {
     name: "workspace-integrations-local",
     path: "/workspace/integrations",
-    api: { ...statusApi(), ...local },
+    api: {
+      ...api,
+      ...local,
+      "/api/workspaces/github-app": {
+        configured: false,
+        canManage: true,
+        webhookUrl: "https://agentbox.example.test/webhooks/github",
+        permissions: {
+          contents: "write",
+          pull_requests: "write",
+          checks: "write",
+          issues: "write",
+        },
+        events: ["check_run", "check_suite", "status", "pull_request", "merge_group", "issues"],
+      },
+    },
+  },
+  {
+    name: "workspace-github-issues-local",
+    path: "/workspace/integrations",
+    ready: "[data-issue-repository]",
+    api: {
+      ...connected,
+      ...local,
+      "/api/settings/doctor": connected["/api/settings/doctor"],
+      "/api/settings/issue-sources": { sources: [] },
+      "/api/settings/plugins": {
+        admin: true,
+        repositories: ["acme/platform", "acme/web"],
+        githubIssues: ["acme/web"],
+      },
+    },
+    async act(page) {
+      await page.locator("[data-issue-repository]").last().scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "settings-account-local",
@@ -181,6 +215,7 @@ export default [
       "/api/settings/issue-sources/identities": {
         sources: [{ source: "linear", label: "Linear", linked: false }],
       },
+      "/api/workspaces/github-attribution": { configured: true, identity: null, version: 0 },
     },
   },
   {
