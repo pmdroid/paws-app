@@ -57,9 +57,13 @@ export type TailscaleRelease = {
 
 export type RunnerBootstrapTailnet = {
   /* Why: Reads the `tailscale-authkey` key at join time. Null skips the `tailnet` step, so a Paws
-   * on a public URL provisions as before.
+   * on a public URL provisions as before. With an OAuth client saved it mints a key for this VM.
    */
-  authKey: () => string | null | Promise<string | null>;
+  authKey: (vm: string) => string | null | Promise<string | null>;
+  /* Why: With it, `authKey` is called only when the VM has to join, so a VM already on the tailnet
+   * never costs a minted key. Without it, the key is read first, as before.
+   */
+  configured?: () => boolean;
   release: TailscaleRelease;
 };
 
@@ -279,14 +283,18 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
       throw new BootstrapError(step, "The enrollment token is not a minted token.");
   }
 
-  async function readAuthKey(tailnet: RunnerBootstrapTailnet): Promise<string | null> {
+  async function readAuthKey(tailnet: RunnerBootstrapTailnet, vm: string): Promise<string | null> {
     let key: unknown;
     try {
-      key = await tailnet.authKey();
-    } catch {
+      key = await tailnet.authKey(vm);
+    } catch (error) {
+      const refusal = keyRefusal(error);
       throw new BootstrapError(
         "tailnet",
-        "tailnet: could not read the Tailscale auth key saved on Workspace › Runner VMs.",
+        refusal
+          ? `tailnet: ${(error as Error).message}`
+          : "tailnet: could not read the Tailscale auth key saved on Workspace › Runner VMs.",
+        refusal ? { join: refusal } : undefined,
       );
     }
     if (key === null) return null;
@@ -370,8 +378,20 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
       checkVm("tailnet", vm);
       const tailnet = options.tailnet;
       if (tailnet === undefined || pinned.tailscale === null) return "skipped";
-      const authKey = await readAuthKey(tailnet);
-      if (authKey === null) return "skipped";
+      let authKey: string | null = null;
+      if (tailnet.configured === undefined) {
+        authKey = await readAuthKey(tailnet, vm);
+        if (authKey === null) return "skipped";
+      } else if (!tailnet.configured()) return "skipped";
+      const joinKey = async () => {
+        authKey ??= await readAuthKey(tailnet, vm);
+        if (authKey === null)
+          throw new BootstrapError(
+            "tailnet",
+            "tailnet: the Tailscale key on Workspace › Runner VMs was removed during the join.",
+          );
+        return authKey;
+      };
       const probed = await exec("tailnet", vm, TAILNET_PROBE_COMMAND);
       if (probed.exitCode !== 0)
         throw failure("tailnet", vm, "tailnet: could not read the Tailscale state", probed);
@@ -397,12 +417,18 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
           vm,
           TAILSCALED_START_COMMAND,
           TAILSCALED_START_TIMEOUT_MS,
-          authKey,
+          authKey ?? undefined,
         );
         if (started.exitCode !== 0)
-          throw failure("tailnet", vm, "tailnet: tailscaled did not start", started, authKey);
+          throw failure(
+            "tailnet",
+            vm,
+            "tailnet: tailscaled did not start",
+            started,
+            authKey ?? undefined,
+          );
         if (parseTailscaleStatus(started.stdout) !== "Running") {
-          await join(vm, authKey);
+          await join(vm, await joinKey());
           result = "joined";
         }
       }
@@ -641,10 +667,20 @@ function checkVm(step: BootstrapStep, vm: unknown): asserts vm is string {
 
 const JOIN_FAILURE = {
   rejected:
-    "tailnet: the Tailscale auth key saved on Workspace › Runner VMs is expired or revoked. Create a new one (reusable, pre-approved, tagged tag:paws-runner) and save it there, then retry.",
+    "tailnet: Tailscale refused the key from Workspace › Runner VMs: it is expired or revoked. Save an OAuth client (or a new reusable, pre-approved key tagged tag:paws-runner) there, then retry.",
   unapproved:
     "tailnet: the VM is waiting for approval in the Tailscale admin console. Approve it there, or save a pre-approved key on Workspace › Runner VMs, then retry.",
 } as const;
+
+/* Security: Only a refusal built by Paws' own key source names a join outcome; its message holds no key. */
+function keyRefusal(error: unknown): TailnetJoinFailure | null {
+  const join = (error as { name?: unknown; join?: unknown } | null)?.join;
+  return error instanceof Error &&
+    error.name === "TailnetKeyError" &&
+    (join === "rejected" || join === "failed")
+    ? join
+    : null;
+}
 
 function classifyJoinFailure(output: string): keyof typeof JOIN_FAILURE | null {
   if (/invalid key|does not exist|expired/i.test(output)) return "rejected";

@@ -24,7 +24,7 @@ afterEach(async () => {
 
 const REFUSED = "tailnet: the Tailscale auth key is expired or revoked.";
 
-async function world() {
+async function world(forgetTailnetDevice?: (vmId: string) => Promise<unknown>) {
   const { db, close } = await tempStore();
   closers.push(close);
   await withoutForeignKeys(db);
@@ -60,6 +60,7 @@ async function world() {
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,
     clock: { now: Date.now, sleep: async () => undefined },
+    ...(forgetTailnetDevice ? { forgetTailnetDevice } : {}),
   });
   const sweep = createIssueVmSweep(db, { drivers: { boat: driver! } });
   const place = (itemId: string) =>
@@ -81,7 +82,7 @@ async function world() {
   const check = async () => (await db.run((q) => vmProviderCheckSteps(q, "tailscale")))?.state;
   const refuse = (join: TailnetJoinFailure = "rejected") =>
     bootstrap.fail("joinTailnet", REFUSED, 1, join);
-  return { db, boat, sweep, place, vms, holds, check, refuse };
+  return { db, boat, driver: driver!, sweep, place, vms, holds, check, refuse };
 }
 
 test("a refused tailnet join holds the provider, so another item waits without a new VM", async () => {
@@ -170,4 +171,27 @@ test("three start attempts while the key is refused create one issue VM", async 
   }
   expect(await w.vms()).toHaveLength(1);
   expect(w.boat.calls.filter(({ operation }) => operation === "createVm")).toHaveLength(1);
+});
+
+test("deleting an issue VM removes its tailnet device, and a tailnet error does not undo the delete", async () => {
+  const forgotten: string[] = [];
+  let fail = false;
+  const w = await world(async (vmId) => {
+    forgotten.push(vmId);
+    if (fail) throw new Error("tailnet unreachable");
+  });
+  await w.place("PAS-1");
+  await w.sweep();
+  const [vm] = await w.vms();
+  expect(vm).toMatchObject({ state: "awake" });
+  const call = { generation: vm!.generation, signal: new AbortController().signal };
+  await w.driver.delete(vm!.id, call);
+  expect(forgotten).toEqual([vm!.id]);
+  expect(w.boat.sandboxes.size).toBe(0);
+  fail = true;
+  await w.place("PAS-2");
+  await w.sweep();
+  const second = (await w.vms()).find((row) => row.itemId === "PAS-2")!;
+  await w.driver.delete(second.id, { generation: second.generation, signal: call.signal });
+  expect(forgotten).toEqual([vm!.id, second.id]);
 });

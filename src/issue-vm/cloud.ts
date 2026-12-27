@@ -16,7 +16,7 @@ import {
   type RunnerBootstrap,
   type ProviderVm,
 } from "../provisioning";
-import { journal } from "../journal";
+import { journal, journalCaught } from "../journal";
 import { recordTailnetJoin } from "../vm-provider-checks";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import type { PreparedVmAdapter } from "./own-vms";
@@ -54,6 +54,10 @@ export type CloudIssueVmDriverOptions = {
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
   clock?: BootstrapClock;
+  /* Why: A VM joins the tailnet as a lasting device. Removing it when the VM is gone keeps the
+   * tailnet from filling with dead machines.
+   */
+  forgetTailnetDevice?: (vmId: string) => Promise<unknown>;
 };
 
 export async function issueVmProviderVmId(store: Db, name: string): Promise<string | null> {
@@ -289,5 +293,21 @@ export function createCloudIssueVmDrivers(
       journal(`Could not initialize the issue VM driver for ${id}.`);
     }
   }
-  return drivers;
+  const forget = given.forgetTailnetDevice;
+  if (forget === undefined) return drivers;
+  return Object.fromEntries(
+    Object.entries(drivers).map(([provider, driver]) => [
+      provider,
+      {
+        ...driver,
+        async delete(id, call) {
+          await driver.delete(id, call);
+          // Why: The VM is already gone. A tailnet that can't be reached must not keep the delete open.
+          await forget(id).catch((error: unknown) =>
+            journalCaught(error, "cloud.forgetTailnetDevice", null),
+          );
+        },
+      } satisfies IssueVmDriver,
+    ]),
+  );
 }
