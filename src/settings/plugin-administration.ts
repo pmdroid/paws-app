@@ -16,7 +16,6 @@ import {
   createPluginRegistry,
   PluginConfigError,
   resolvePluginInputs,
-  pluginSettingsOf,
   runSettingsOf,
   settingNames,
   VM_KEY_SLOT,
@@ -136,10 +135,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       isVmProvider(definition) ? [] : [[pluginIdOf(definition), definition] as const],
     ),
   ]);
-  const settingsOf = (id: string) => {
-    const definition = definitions.get(id);
-    return definition ? pluginSettingsOf(definition) : null;
-  };
+  const settingsOf = (id: string) => definitions.get(id)?.settings ?? null;
   // Why: A VM provider's key is saved with the other VM keys or by the provider itself.
   const slotsOf = (id: string) =>
     (forms.get(id)?.secrets.length ? [] : (settingsOf(id)?.secrets ?? [])).filter(

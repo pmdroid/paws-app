@@ -1,5 +1,5 @@
 import { readVmProviderToken, vmProviderInfo } from "../config";
-import { vmPluginKey, type VmProviderPlugin } from "../plugins";
+import { vmKeyOf, type VmProviderPlugin } from "../plugins";
 import { isProvisioningError } from "../provisioning";
 import type { VmProviderCheckResult, VmProviderKeyCheck } from "./checks";
 
@@ -30,7 +30,7 @@ export function bundledKeyCheck(plugin: Bundled): VmProviderKeyCheck {
 export function vmPluginKeyChecks(
   home: string,
   bundled: readonly Bundled[],
-  installed: readonly Pick<VmProviderPlugin, "definition" | "secret" | "checkKey">[],
+  installed: readonly Pick<VmProviderPlugin, "definition" | "checkKey">[],
 ) {
   const checks = Object.fromEntries(
     bundled.map((plugin) => [plugin.definition.name, bundledKeyCheck(plugin)]),
@@ -39,8 +39,7 @@ export function vmPluginKeyChecks(
     const id = plugin.definition.name;
     if (
       typeof plugin.checkKey !== "function" ||
-      !vmPluginKey(plugin) ||
-      [plugin.secret, plugin.definition.vm?.secret].some((key) => key && key.name !== id) ||
+      !vmKeyOf(plugin.definition) ||
       vmProviderInfo(id) ||
       ["host", "tailscale", "constructor"].includes(id)
     )

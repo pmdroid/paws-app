@@ -6,7 +6,7 @@ import {
 } from "../packages/plugin-exe-dev/src/plugin";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { beforeAll, describe, expect, test } from "bun:test";
-import { createPluginRegistry, vmPluginKey } from "../src/plugins";
+import { createPluginRegistry, vmKeyOf } from "../src/plugins";
 import { isProvisioningError } from "../src/provisioning";
 import { createExeDev } from "../packages/plugin-exe-dev/src/client";
 import { createFakeExeDevApi, refusal } from "./fake-exe-dev-api";
@@ -245,7 +245,7 @@ test("the adapter uses the existing exe.dev HTTP client without making a network
 
 test("exe.dev settings accept booleans, not inline API tokens", () => {
   const { plugin } = fixture();
-  expect(vmPluginKey(plugin)?.label).toBe("exe.dev API token");
+  expect(vmKeyOf(plugin.definition)?.label).toBe("exe.dev API token");
   expect(() =>
     createPluginRegistry([
       {

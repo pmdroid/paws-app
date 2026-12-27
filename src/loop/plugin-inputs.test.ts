@@ -19,21 +19,22 @@ const definition = definePlugin({
   apiVersion: 1,
   implementationVersion: "1",
   needs: [],
-  configuration: {
+  settings: {
     schemaVersion: 1,
+    scope: "workspace",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        count: { type: "integer", minimum: 1 },
+        options: { type: "object" },
+        tags: { type: "array" },
+        limit: { type: "integer" },
+      },
+    },
     defaults: { count: 1, options: { a: 1, b: 2 }, tags: ["original"], limit: 5 },
     repoOverrideKeys: ["options", "tags", "count"],
-    secretSlots: [{ id: "login", credentialKind: "service" }],
-  },
-  configSchema: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      count: { type: "integer", minimum: 1 },
-      options: { type: "object" },
-      tags: { type: "array" },
-      limit: { type: "integer" },
-    },
+    secrets: [{ id: "login", credentialKind: "service", label: "Login" }],
   },
 });
 const installations = [{ definition }];
@@ -71,7 +72,7 @@ test("plugin inputs bind exact main and replace nested structures, leaving other
   );
   for (const updated of [
     { implementationVersion: "2" },
-    { configuration: { ...definition.configuration, schemaVersion: 2 } },
+    { settings: { ...definition.settings, schemaVersion: 2 } },
   ]) {
     await expect(
       checkPluginInputs(
@@ -199,11 +200,15 @@ const agent = definePlugin({
   apiVersion: 1,
   implementationVersion: "1.0.0",
   needs: [],
-  configuration: { schemaVersion: 1, repoOverrideKeys: ["mode"] },
-  configSchema: {
-    type: "object",
-    properties: { mode: { type: "string" }, restricted: { type: "string" } },
-    required: ["mode"],
+  settings: {
+    schemaVersion: 1,
+    scope: "workspace",
+    schema: {
+      type: "object",
+      properties: { mode: { type: "string" }, restricted: { type: "string" } },
+      required: ["mode"],
+    },
+    repoOverrideKeys: ["mode"],
   },
 });
 const agentId = "agent-provider:sample";
@@ -222,11 +227,13 @@ test("a run goes on after the package of a tracker with settings is gone or upda
   const tracker = (implementationVersion: string) => ({
     definition: definePlugin({
       ...{ kind: "issue-provider", name: "tracker", apiVersion: 1, implementationVersion },
-      ...{
-        needs: [],
-        configuration: { schemaVersion: 1, defaults: { label: "paws" }, repoOverrideKeys: [] },
+      needs: [],
+      settings: {
+        schemaVersion: 1,
+        scope: "workspace",
+        schema: { type: "object", properties: { label: { type: "string" } } },
+        defaults: { label: "paws" },
       },
-      configSchema: { type: "object", properties: { label: { type: "string" } } },
     }),
   });
   const settings = (trackers: { definition: PluginDefinition }[]) =>
@@ -389,8 +396,13 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
       expect(await changed.launch("task", stored, "claude")).toBe(stored);
     await expect(updated.launch("task", stored)).rejects.toThrow("new attempt");
     for (const change of [
-      { configSchema: { ...agent.configSchema, required: ["mode", "region"] } },
-      { configuration: undefined },
+      {
+        settings: {
+          ...agent.settings,
+          schema: { ...agent.settings.schema, required: ["mode", "region"] },
+        },
+      },
+      { settings: undefined },
     ])
       // Why: A plugin from a file can change its settings without a new version.
       for (const version of ["3.0.0", "1.0.0"]) {
@@ -400,14 +412,14 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
         );
         expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
       }
+    const { schema } = agent.settings;
     const roomier = {
-      ...agent.configSchema,
-      properties: { ...agent.configSchema.properties, area: { type: "string" } },
+      ...schema,
+      properties: { ...schema.properties, area: { type: "string" } },
       required: ["area"],
     };
     const rebuilt = settings(true, "1.0.0", {
-      configSchema: roomier,
-      configuration: { ...agent.configuration!, defaults: { area: "eu" } },
+      settings: { ...agent.settings, schema: roomier, defaults: { area: "eu" } },
     });
     expect(await rebuilt.launch("task", stored, "sample", true)).toBe(stored);
     expect((await rebuilt.launch("task", stored, "sample"))?.[1]).toMatchObject({
@@ -426,7 +438,7 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
   }
 });
 
-test("what a plugin declares only for its VMs stays out of runs and survives a save of the rest", async () => {
+test("a value a VM provider no longer declares stays out of runs and survives a save", async () => {
   const { db, close } = await tempStore();
   const home = "/fake/settings-vm-values";
   const snapshot = await useSettingsStore(home, {
@@ -441,16 +453,13 @@ test("what a plugin declares only for its VMs stays out of runs and survives a s
     ...agent,
     kind: "vm-provider",
     name: "cloud",
-    configuration: { schemaVersion: 1, repoOverrideKeys: [] },
-    configSchema: { type: "object", properties: { mode: { type: "string" } } },
-    vm: {
-      label: "Cloud",
-      secret: { name: "cloud", label: "Key" },
-      settings: {
-        scope: "workspace",
-        restartRequired: false,
-        fields: [{ id: "zone", type: "text", label: "Zone" }],
-      },
+    vm: { label: "Cloud" },
+    settings: {
+      schemaVersion: 1,
+      scope: "workspace",
+      schema: { type: "object", properties: { mode: { type: "string" } } },
+      repoOverrideKeys: ["mode"],
+      secrets: [{ id: "token", credentialKind: "api-token", label: "Key" }],
     },
   });
   const own = "vm-provider:cloud";
@@ -458,17 +467,16 @@ test("what a plugin declares only for its VMs stays out of runs and survives a s
     installations: [{ definition: cloud }],
   });
   try {
-    // Why: `retired` is a VM setting that an update of the plugin dropped.
-    await savePluginValues(db, cloud, "team", { zone: "north", retired: "x" });
+    await savePluginValues(db, cloud, "team", { retired: "x" });
     const { revision, values } = (await host.read("admin"))[own]!;
     expect(values).toEqual({});
     expect((await host.prepare())?.[0]?.values).toEqual({});
-    await expect(host.update("admin", own, revision, { zone: "south" })).rejects.toThrow(
+    await expect(host.update("admin", own, revision, { retired: "y" })).rejects.toThrow(
       "unknown setting",
     );
     await host.update("admin", own, revision, { mode: "fast" });
     expect((await host.prepare())?.[0]?.values).toEqual({ mode: "fast" });
-    expect(await host.stored(own)).toEqual({ zone: "north", retired: "x", mode: "fast" });
+    expect(await host.stored(own)).toEqual({ retired: "x", mode: "fast" });
   } finally {
     snapshot.release();
     await close();

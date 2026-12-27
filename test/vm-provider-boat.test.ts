@@ -2,7 +2,7 @@ import { vmContract } from "./vm-provider-contract";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { packagedPlugin } from "./packaged-plugin";
-import { createPluginRegistry, vmCapabilityProblem, vmPluginKey } from "../src/plugins";
+import { createPluginRegistry, vmCapabilityProblem, vmKeyOf } from "../src/plugins";
 import {
   createBoatPackage,
   createBoatVmPlugin,
@@ -119,7 +119,7 @@ describe.each(["bundled", "package"] as const)("Boat, %s", (kind) => {
       closeInbound: true,
       inbound: "provider-only",
     });
-    expect(vmPluginKey(plugin)?.label).toBe("Boat API token");
+    expect(vmKeyOf(plugin.definition)?.label).toBe("Boat API token");
     expect(await vm.status(name)).toBe("missing");
     expect(await vm.create(name, { snapshot: "bsh_fixture" }, "stable-create")).toEqual({
       name,

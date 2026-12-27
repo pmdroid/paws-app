@@ -46,7 +46,7 @@ async function storeExporter(
   const code = new TextEncoder().encode(
     part === undefined
       ? 'throw new Error("broken");'
-      : `export default () => ({ definition: { kind: "exporter", name: "${id}", apiVersion: 1, implementationVersion: "${version}", needs: [], configSchema: false }, ${part} });`,
+      : `export default () => ({ definition: { kind: "exporter", name: "${id}", apiVersion: 1, implementationVersion: "${version}", needs: [] }, ${part} });`,
   );
   const sha256 = createHash("sha256").update(code).digest("hex");
   const manifest = {

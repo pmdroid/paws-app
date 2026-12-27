@@ -140,7 +140,7 @@ const SAMPLE_AGENT = `
   const agent = createFakeAgentProvider();
   export default () => ({
     ...agent,
-    definition: { ...agent.definition, configuration: { schemaVersion: 1, repoOverrideKeys: [] } },
+    definition: { ...agent.definition, settings: { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: {} } } },
   });`;
 
 async function installSampleAgent(store: Db, change: object = {}, code = SAMPLE_AGENT) {

@@ -260,7 +260,7 @@ import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
 import {
   builtInVms,
   runSettingsOf,
-  vmPluginKey,
+  vmKeyOf,
   type AgentProvider,
   type CodeHostPlugin,
   type ExeDev,
@@ -275,7 +275,6 @@ import {
   createPluginPackages,
   handlePluginPackages,
   installedPluginChecks,
-  journalOldPluginSettings,
   keepBundledAgents,
   missingStage,
   movedPluginChecks,
@@ -882,10 +881,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     vmHost,
     github: githubSignIn && options?.codeHosts?.length !== 0,
   })
-    .then((started) => {
-      journalOldPluginSettings(started);
-      return startSetupVms(started, vmHost);
-    })
+    .then((started) => startSetupVms(started, vmHost))
     .catch(async (error: unknown) => {
       await database.close().catch(() => undefined);
       throw error;
@@ -2510,7 +2506,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const definition = builtin ?? extra?.resolveInstalled(kind, id);
           const vm = definition?.vm;
           const plugin = installedVms.find((p) => p.definition.name === id);
-          const key = definition && vmPluginKey({ definition, secret: plugin?.secret });
+          const key = definition && vmKeyOf(definition);
           if (!key) continue;
           const label = vm?.label ?? id;
           const own = setupVms.find((entry) => entry.definition.name === id);

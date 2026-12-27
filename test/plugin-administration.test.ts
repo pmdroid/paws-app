@@ -190,11 +190,10 @@ test("unconfigured agent forms remain editable and removed settings survive unre
       apiVersion: 1,
       implementationVersion: "1",
       needs: [],
-      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
-      configSchema: {
-        type: "object",
-        properties: { mode: { type: "string" } },
-        required: ["mode"],
+      settings: {
+        schemaVersion: 1,
+        scope: "workspace",
+        schema: { type: "object", properties: { mode: { type: "string" } }, required: ["mode"] },
       },
     }),
   };
@@ -215,7 +214,7 @@ test("unconfigured agent forms remain editable and removed settings survive unre
     expect(first.status).toBe(200);
     expect(await first.json()).toMatchObject({
       entries: expect.arrayContaining([
-        expect.objectContaining({ id: agent, schema: entry.definition.configSchema }),
+        expect.objectContaining({ id: agent, schema: entry.definition.settings!.schema }),
       ]),
     });
     const save = (plugin: string, expectedRevision: number, values: unknown) =>

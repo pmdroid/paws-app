@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { insertPluginPackageSteps, pluginPackagesSteps, type Db } from "../src/db";
 import { startPaws } from "../src/index";
-import { setJournalSink } from "../src/journal";
 import { builtinAgentProviders } from "../src/plugins";
 import {
   installedPluginChecks,
@@ -44,6 +43,9 @@ function folder(path: string) {
 }
 
 const NAME = "@acme/paws-tracker";
+const connectedApp = (code: string) =>
+  code.replace("issue-provider", "connected-app").replace(/configSchema: .*,/, "");
+
 const tracker = (version: string, before = "", id = "acme-tracker") => `
   ${before}
   export default () => ({
@@ -167,11 +169,15 @@ test("each broken plugin is left out with its reason, and the others start", asy
   await add(
     "agent",
     `export default () => ({
-      label: "Agent", signIns: [], defaultSignIn: "x", settings: {},
+      label: "Agent", signIns: [], defaultSignIn: "x",
       definition: { kind: "agent-provider", name: "agent", apiVersion: 1,
-        implementationVersion: "1.0.0", needs: [], configSchema: { type: "object" } },
+        implementationVersion: "1.0.0", needs: [] },
     });`,
     { kind: "agent-provider" },
+  );
+  await add(
+    "older",
+    tracker("1.0.0", "", "older").replace("needs: [],", "needs: [], configuration: {},"),
   );
   const installed = await start({ timeoutMs: 1_000 });
   expect(installed.issueSources.map(({ definition }) => definition.name)).toEqual(["good"]);
@@ -182,6 +188,9 @@ test("each broken plugin is left out with its reason, and the others start", asy
   expect(problem("other-id")).toContain("differ in: ID");
   expect(problem("slow")).toContain("took too long");
   expect(problem("agent")).toBe("The plugin failed to start.");
+  expect(problem("older")).toBe(
+    'Plugin "older" declares its settings in "configuration", which this Paws doesn\'t read. Declare them in "settings" and build the plugin again.',
+  );
   expect(globalThis).not.toHaveProperty("ranChanged");
 });
 
@@ -380,8 +389,9 @@ test("an upgrade lacking a promised VM operation leaves the working version in p
   const { db, start, versions } = await fixture();
   for (const [offset, version] of ["1.0.0", "2.0.0"].entries()) {
     const code = `export default () => ({
-      definition:{kind:"vm-provider",name:"acme-cloud",apiVersion:1,implementationVersion:"${version}",needs:[],configSchema:{type:"object"}},
-      secret:{name:"acme",label:"Acme"}, capabilities:{sleep:true,exec:false,snapshot:false},
+      definition:{kind:"vm-provider",name:"acme-cloud",apiVersion:1,implementationVersion:"${version}",needs:[],
+        settings:{schemaVersion:1,scope:"workspace",schema:{type:"object"},secrets:[{id:"token",credentialKind:"api-token",label:"Acme"}]}},
+      capabilities:{sleep:true,exec:false,snapshot:false},
       adapter:{create(){},status(){},delete(){},sleep(){},${offset === 0 ? "wake(){}" : ""}},
       runnerBootstrap:null,catalogue:{pricesCheckedOn:null,billedWhile:"awake",sizes:()=>[],smallest:()=>null,price:()=>null}
     });`;
@@ -398,61 +408,42 @@ test("an upgrade lacking a promised VM operation leaves the working version in p
 
 test("a connected app starts under its installed identity and requires a handler", async () => {
   const { db, start } = await fixture();
-  const code = tracker("1.0.0")
-    .replace("issue-provider", "connected-app")
-    .replace("provider()", "handle()");
+  const code = connectedApp(tracker("1.0.0")).replace("provider()", "handle()");
   await store(db, code, { kind: "connected-app" });
   const started = await start();
   expect(started.connectedApps?.[0]?.id).toBe("acme-tracker");
   expect(await started.connectedApps?.[0]?.current()).toBe(true);
   expect((await start({ off: true })).connectedApps).toEqual([]);
-  const bad = tracker("1.0.0", "", "other").replace("issue-provider", "connected-app");
+  const bad = connectedApp(tracker("1.0.0", "", "other"));
   await store(db, bad, { package: "other", kind: "connected-app", id: "other" });
   const checked = await start();
   expect(checked.connectedApps).toHaveLength(1);
   expect(stateOf(checked, "other", "1.0.0").problem).toContain("handle");
 });
 
-test("installed VM cards explain unsupported billing and missing inbound checks, and the journal names plugins with old settings", async () => {
+test("installed VM cards explain unsupported billing and missing inbound checks", async () => {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, async (db) => {
     await seedSettings(db, "[experimental]\nplugin_system = true\n");
-    for (const id of ["safe", "unverified", "metered", "current"]) {
+    for (const id of ["safe", "unverified", "metered"]) {
       const code = `
         import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
         import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
         export default () => {
           const { plugin } = fakeVmProvider();
           return { ...plugin, catalogue: { ...boatCatalogue, billedWhile: "${id === "metered" ? "exists" : "awake"}" },
-            ${
-              id === "current"
-                ? `secret: undefined,
-            definition: { ...plugin.definition, name: "current", vm: { label: "Current" }, settings: {
-              schemaVersion: 1, scope: "workspace", schema: { type: "object" },
-              secrets: [{ id: "token", credentialKind: "api-token", label: "Current key", help: "From its site." }],
-            } },`
-                : `definition: { ...plugin.definition, name: "${id}", vm: {
-              ...plugin.definition.vm, secret: { name: "${id}", label: "Key" },
-            } },
-            secret: { name: "${id}", label: "Key" },`
-            }
+            definition: { ...plugin.definition, name: "${id}",
+              settings: { ...plugin.definition.settings,
+                secrets: [{ id: "token", credentialKind: "api-token", label: "${id} key", help: "From its site." }] } },
             adapter: { ...plugin.adapter, ${id !== "unverified" ? "async verifyInbound() {}" : ""} },
           };
         };`;
       await store(db, code, { package: "@acme/paws-" + id, kind: "vm-provider", id });
     }
   });
-  const lines: string[] = [];
-  cleanups.push(setJournalSink((line) => lines.push(line)));
   const paws = await startPaws(localEnv(home));
   try {
-    const named = lines.flatMap((line) => /plugin_old_settings plugin=(\S+)/.exec(line)?.[1] ?? []);
-    expect(named.sort()).toEqual([
-      "vm-provider:metered",
-      "vm-provider:safe",
-      "vm-provider:unverified",
-    ]);
     const { request } = await openLocalPaws(paws.server);
     const response = await request("/api/settings/vm-providers");
     expect(await response.json()).toMatchObject({
@@ -460,12 +451,7 @@ test("installed VM cards explain unsupported billing and missing inbound checks,
         expect.objectContaining({
           id: "safe",
           canPlace: true,
-          credential: expect.objectContaining({ label: "Key" }),
-        }),
-        expect.objectContaining({
-          id: "current",
-          canPlace: true,
-          credential: { key: "current", label: "Current key", help: "From its site." },
+          credential: { key: "safe", label: "safe key", help: "From its site." },
         }),
         expect.objectContaining({
           id: "metered",

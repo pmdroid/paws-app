@@ -24,6 +24,7 @@ import type { RunnerInstalledAgent } from "../src/runner-protocol";
 import { createRunnerWork, providerProgramPin } from "../src/runner-work";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { workspaceSettings } from "./plugin-values";
 
 const AGENT = "sample-agent";
 
@@ -41,8 +42,7 @@ async function world(packaged = false) {
   const provider = createFakeAgentProvider(AGENT, "plugin");
   provider.definition = {
     ...provider.definition,
-    configSchema: { type: "object", properties: {} },
-    configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    settings: workspaceSettings(),
   };
   const pin = {
     name: "sample-program",

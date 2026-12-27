@@ -42,11 +42,9 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
 const rows = (db: Db) => db.run((q) => vmProviderChecksSteps(q));
 
 describePglite((connect) => {
-  test("disabled plugins and plugins claiming another credential cannot check a saved key", async () => {
+  test("a disabled plugin cannot check a saved key", async () => {
     const { db, home } = await setup(connect);
     const { plugin, check } = fakeVmProvider("limited");
-    const other = { ...plugin, secret: { ...plugin.secret, name: "boat" }, checkKey: check };
-    expect(vmPluginKeyChecks(home, [], [other])).toEqual({});
     let enabled = false;
     const checks = createVmProviderChecks({
       db,

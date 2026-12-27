@@ -8,20 +8,24 @@ export async function pluginFixture(enabled = true) {
   const fake = fakeVmProvider();
   const definition = definePlugin({
     ...fake.plugin.definition,
-    configuration: {
+    settings: {
       schemaVersion: 1,
+      scope: "workspace",
+      schema: {
+        type: "object",
+        properties: {
+          allow: { type: "boolean", title: "Make new VMs here" },
+          count: { type: "integer", minimum: 1 },
+          region: { type: "string", enum: ["eu", "us"] },
+        },
+        additionalProperties: false,
+      },
       defaults: { allow: true, count: 2, region: "eu" },
       repoOverrideKeys: ["count"],
-      secretSlots: [{ id: "access", credentialKind: "api-key" }],
-    },
-    configSchema: {
-      type: "object",
-      properties: {
-        allow: { type: "boolean", title: "Make new VMs here" },
-        count: { type: "integer", minimum: 1 },
-        region: { type: "string", enum: ["eu", "us"] },
-      },
-      additionalProperties: false,
+      secrets: [
+        ...fake.plugin.definition.settings.secrets,
+        { id: "access", credentialKind: "api-key", label: "Access key" },
+      ],
     },
   });
   const installations: PluginInstallation[] = [{ definition }];

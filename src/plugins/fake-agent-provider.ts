@@ -12,12 +12,10 @@ export function createFakeAgentProvider(
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "0.2.0",
       needs: [],
-      configSchema: false,
     },
     label: "Sample agent",
     runnerIntegrationId,
     restoresSessions: true,
-    settings: { scope: "workspace", restartRequired: false, fields: [] },
     models: () => [{ id: "sample", label: "Sample", efforts: ["low", "high"], fast: false }],
     defaultSignIn: { subscription: "plan", api_key: "key" },
     signIns: [
