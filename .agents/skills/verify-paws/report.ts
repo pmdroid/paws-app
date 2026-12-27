@@ -37,12 +37,35 @@ function summarize(checks: Status[]): Status {
         : "Pass";
 }
 
+function verifiedGuest(file: string) {
+  try {
+    const { accepted, review, kvm, clients } = JSON.parse(readFileSync(file, "utf8"));
+    return (
+      clients === "scripted" &&
+      review?.sawFix === true &&
+      !!accepted &&
+      review.head === accepted &&
+      !!kvm?.boot &&
+      kvm.stopped === true &&
+      kvm.diskRemoved === true &&
+      kvm.runnerRevoked === true &&
+      kvm.commands?.[1]?.type === "checks" &&
+      kvm.commands[1].repository?.baseSha === accepted &&
+      kvm.commands?.[2]?.type === "review" &&
+      kvm.commands[2].repository?.baseSha === accepted
+    );
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof TypeError) return false;
+    throw error;
+  }
+}
+
 export function report(
   directory: string,
   groups: { id: string; tests: string[]; proofs: string[] }[],
   revision: string,
   browser: Status = "Not run",
-  guest: Status = "Not run",
+  guest: Status | "Workflow" = "Not run",
 ) {
   if (
     browser === "Pass" &&
@@ -52,6 +75,11 @@ export function report(
   )
     browser = "Fail";
   if (guest === "Pass" && !existsSync(join(directory, "guest.json"))) guest = "Fail";
+  if (
+    guest === "Workflow" &&
+    (browser !== "Pass" || !verifiedGuest(join(directory, "browser/accepted.json")))
+  )
+    guest = "Fail";
   const tests = testFiles(join(directory, "tests.xml"));
   const date = new Date().toISOString();
   const lines = [
@@ -89,7 +117,12 @@ export function report(
     const scripted = scripts.length ? summarize(scripts.map((check) => check.status)) : "Unlinked";
     const screenshots = id === "F66" ? browser : "Not run";
     const kvm = id === "F57" ? guest : "Not run";
-    const guestCheck = kvm === "Pass" ? "[Checkout only](guest.json)" : kvm;
+    const guestCheck =
+      kvm === "Workflow"
+        ? "[Workflow](browser/accepted.json)"
+        : kvm === "Pass"
+          ? "[Checkout only](guest.json)"
+          : kvm;
     const tracker =
       (
         {
@@ -99,6 +132,7 @@ export function report(
           F52: "PAS-4729",
           F53: "PAS-4726",
           F54: "PAS-4735",
+          F57: "PAS-4733",
         } as Record<string, string>
       )[id] ?? "PAS-4765";
     const evidence =
@@ -129,7 +163,7 @@ export function report(
     for (const script of row.scripts)
       if (script.status !== "Pass") failures.add(script.status + " " + script.name);
   }
-  if (guest === "Fail") failures.add("Failed KVM checkout");
+  if (guest === "Fail") failures.add("Failed KVM verification");
   if (browser === "Fail") failures.add("Failed browser journey");
   if (failures.size)
     lines.push("", "## Check details", "", ...Array.from(failures, (f) => "- " + f));
