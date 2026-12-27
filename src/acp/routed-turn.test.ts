@@ -10,7 +10,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function turn(agent: "claude" | "codex", steps: FakeStep[] = []) {
+function turn(agent: "claude" | "codex", steps: FakeStep[] = [], titleError?: string) {
   const home = mkdtempSync(join(tmpdir(), "paws-route-"));
   roots.push(home);
   const worktreePath = join(home, "repo");
@@ -39,6 +39,7 @@ function turn(agent: "claude" | "codex", steps: FakeStep[] = []) {
       model: "opus",
       models: ["opus"],
       sessionId: "routed",
+      titleError,
       modelError: "cannot set alias",
       steps: [...steps, { type: "end" }],
     }),
@@ -106,6 +107,15 @@ for (const agent of ["claude", "codex"] as const) {
       });
     else expect(trace.route?.provider).toBe("openrouter");
     expect(trace.modelSelection).toBeUndefined();
+    if (agent === "claude") expect(trace.sessionTitle).toBeUndefined();
+    else {
+      expect(trace.sessionTitle).toEqual({ sessionId: "routed", title: "Paws" });
+      expect(trace.methods.slice(1, 4)).toEqual([
+        "session/new",
+        "session/set_title",
+        "session/prompt",
+      ]);
+    }
     expect(trace.terminals[0]).toMatchObject({ ok: true, exitCode: 0 });
     if (agent === "claude") {
       const options = "claudeCode.options";
@@ -138,6 +148,15 @@ for (const agent of ["claude", "codex"] as const) {
     },
   );
 }
+
+test("routed Codex stops before prompting if the adapter cannot suppress automatic titles", async () => {
+  const { run, result } = turn("codex", [], "Cannot set title");
+  const outcome = await run();
+  expect(outcome.stopReason).toBe("error");
+  expect(outcome.errorMessage).toContain("Cannot set title");
+  const trace = JSON.parse(readFileSync(result, "utf8")) as FakeResult;
+  expect(trace.methods).not.toContain("session/prompt");
+});
 
 test("a change of reported ACP model invalidates routed evidence", async () => {
   const { run } = turn("claude", [
