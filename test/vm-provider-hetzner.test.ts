@@ -1,6 +1,6 @@
 import { vmContract } from "./vm-provider-contract";
-import { hetznerVmSettings } from "../packages/plugin-hetzner/src/plugin";
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { hetznerVmSettings } from "../packages/plugin-hetzner/src/plugin";
 import {
   mkdirSync,
   mkdtempSync,

@@ -83,7 +83,7 @@ export function definePlugin<const T extends PluginDefinition>(definition: T): T
 }
 
 export type VmCreateSpec = Readonly<{
-  options?: Readonly<Record<string, string | boolean>>;
+  options?: Readonly<Record<string, JsonValue>>;
   cpu?: number;
   memoryGb?: number;
   diskGb?: number;

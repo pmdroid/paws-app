@@ -1,5 +1,4 @@
 import {
-  verifyVmWorkspaceAdmin,
   VmConfigurationRefused,
   vmConfigurationPatch,
   vmConfigurationView,
@@ -16,8 +15,6 @@ import {
 import {
   vmProviderCheckSteps,
   workspaceIssueVmProvidersSteps,
-  issueVmSpendSettingsSteps,
-  clearIssueVmSnapshotSteps,
   type Db,
   type VmProviderCheckRow,
   type VmProviderKeyName,
@@ -67,14 +64,7 @@ export type VmProvidersSettingsOptions = {
 const checked = Object.values(KEYS).map((k) => k.check);
 const isProviderKey = (name: unknown): name is string =>
   typeof name === "string" && checked.includes(name);
-async function snapshots(options: VmProvidersSettingsOptions) {
-  const actor = settingsActor(options);
-  if (!actor || !(await verifyVmWorkspaceAdmin(options.store)(actor))) return {};
-  return (
-    (await options.store.run((q) => issueVmSpendSettingsSteps(q, actor.workspaceId)))?.snapshots ??
-    {}
-  );
-}
+
 export async function handleVmProvidersSettingsRequest(
   request: Request,
   options: VmProvidersSettingsOptions,
@@ -113,29 +103,7 @@ export async function handleVmProvidersSettingsRequest(
       (settings && !(await settings.canEdit(actor)))
     )
       return json({ error: "You cannot edit this provider's configuration." }, 403);
-    if (!settings) {
-      const raw = body.configuration;
-      if (
-        options.pluginCatalogue?.()?.some((p) => p.id === provider) ||
-        !raw ||
-        typeof raw !== "object" ||
-        Object.keys(raw).length !== 1 ||
-        !("snapshot" in raw) ||
-        raw.snapshot !== null ||
-        !Object.hasOwn(await snapshots(options), provider)
-      )
-        return json({ error: "This provider has no editable settings." }, 404);
-      await options.store.run((q) =>
-        clearIssueVmSnapshotSteps(q, {
-          workspaceId: actor.workspaceId,
-          updatedBy: actor.userId,
-          now: now(),
-          provider,
-        }),
-      );
-      await options.audit("settings.vm_providers", `Removed snapshot for ${provider}`);
-      return status(options);
-    }
+    if (!settings) return json({ error: "This provider has no editable settings." }, 404);
     const patch = vmConfigurationPatch(settings.description, body.configuration);
     if (!patch)
       return json({ error: "Check the provider's configuration fields and try again." }, 400);
@@ -213,14 +181,11 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
   }
   const catalogue = options.pluginCatalogue?.() ?? null;
   const saved = catalogue ? savedVmProviderKeys(options.home) : [];
-  const snapshot: Record<string, string | null> = catalogue ? await snapshots(options) : {};
   const issues =
     catalogue && options.workspaceId
       ? await options.store.run((q) => workspaceIssueVmProvidersSteps(q, options.workspaceId!))
       : [];
-  const absent = [
-    ...new Set([...saved, ...off, ...Object.keys(snapshot).filter((k) => snapshot[k]), ...issues]),
-  ].filter(
+  const absent = [...new Set([...saved, ...off, ...issues])].filter(
     (id) => catalogue && id !== "host" && id !== "tailscale" && !catalogue.some((p) => p.id === id),
   );
   const missing: VmPluginEntry[] = absent.map((id) => ({
@@ -260,17 +225,7 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
       plugins.map(async ({ operatorStatus, configuration, ...plugin }) => ({
         ...(configuration
           ? { configuration: await vmConfigurationView(configuration, settingsActor(options)) }
-          : plugin.installed === false && snapshot[plugin.id]
-            ? {
-                configuration: {
-                  scope: "workspace",
-                  restartRequired: false,
-                  canEdit: true,
-                  fields: [],
-                  values: { snapshot: snapshot[plugin.id] },
-                },
-              }
-            : {}),
+          : {}),
         ...plugin,
         ...(plugin.installed !== false && options.checks.canCheck?.(plugin.id)
           ? { canCheck: true }

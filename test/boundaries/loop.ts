@@ -1,5 +1,6 @@
 export default [
   "code-host",
+  "plugin-settings",
   "plugins",
   "helper-models",
   "issue-vm",

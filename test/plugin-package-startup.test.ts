@@ -358,11 +358,13 @@ test("installed VM cards explain unsupported billing and missing inbound checks,
             ${
               id === "current"
                 ? `secret: undefined,
-            definition: { ...plugin.definition, name: "current", settings: {
+            definition: { ...plugin.definition, name: "current", vm: { label: "Current" }, settings: {
               schemaVersion: 1, scope: "workspace", schema: { type: "object" },
               secrets: [{ id: "token", credentialKind: "api-token", label: "Current key", help: "From its site." }],
             } },`
-                : `definition: { ...plugin.definition, name: "${id}" },
+                : `definition: { ...plugin.definition, name: "${id}", vm: {
+              ...plugin.definition.vm, secret: { name: "${id}", label: "Key" },
+            } },
             secret: { name: "${id}", label: "Key" },`
             }
             adapter: { ...plugin.adapter, ${id !== "unverified" ? "async verifyInbound() {}" : ""} },

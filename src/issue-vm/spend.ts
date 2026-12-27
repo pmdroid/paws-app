@@ -17,7 +17,6 @@ const MICRO = 1_000_000;
 
 export type IssueVmSpendLimit = {
   monthlyLimitUsd: number;
-  snapshots: Record<string, string | null>;
 };
 
 export type IssueVmSpendCheck =
@@ -41,7 +40,6 @@ export function* issueVmSpendLimitSteps(q: Q, workspaceId: string) {
   const row = yield* issueVmSpendSettingsSteps(q, workspaceId);
   return {
     monthlyLimitUsd: row?.monthlyLimitUsd ?? DEFAULT_MONTHLY_LIMIT_USD,
-    snapshots: row?.snapshots ?? {},
   } satisfies IssueVmSpendLimit;
 }
 

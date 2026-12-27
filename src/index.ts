@@ -115,7 +115,6 @@ import {
   resolveAgentProfiles,
   loadEnv,
   loadSettings,
-  issueVmSettings,
   linearSessionDetail,
   readSettingSections,
   ignoredAgentDefaults,
@@ -268,6 +267,7 @@ import {
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
+import { movePluginSettingsSteps, startupPluginSettingsSteps } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -430,7 +430,6 @@ import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-cont
 import { sessionPageActs } from "./session-mirror";
 import {
   createIssueVmDrivers,
-  DEFAULT_MONTHLY_LIMIT_USD,
   enabledIssueVmProviders,
   issueVmProviderVmId,
   pluginVmId,
@@ -1083,15 +1082,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   bindInstance(store, instance.id);
   let ignoredDefaults: string | undefined;
   try {
-    await store.transaction((q) =>
-      convertConfigSettingsSteps(q, {
+    await store.transaction(function* (q) {
+      yield* convertConfigSettingsSteps(q, {
         ...SETTINGS_CONVERSION,
         upgrade: (sections) => {
           ignoredDefaults = ignoredAgentDefaults(sections["agents"]);
           return SETTINGS_CONVERSION.upgrade(sections);
         },
-      }),
-    );
+      });
+      yield* movePluginSettingsSteps(q);
+    });
   } catch (error) {
     await database.close();
     throw error;
@@ -1913,11 +1913,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     enabled: (id) => !!vmProviderInfo(id) || experimentalSettings(paths.home).pluginSystem,
   });
   const installedVms = vmPlugins.experimental ? installedPlugins.vmProviders : [];
-  const startupVmOptions = readSettingSections(paths.home).vm_options;
+  const startupPlugins = await store.run(startupPluginSettingsSteps);
   for (const plugin of [boatVm, ...installedVms]) {
     const id = plugin.definition.name;
     const job = createVmSnapshots({
-      startupVmOptions,
+      startupSettings: startupPlugins,
       store,
       plugin,
       bootstrap: () => issueVmBootstrap(id),
@@ -1926,9 +1926,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         return agentRequestFile(agentPrograms(), [...names, ...packageTargets.keys()]);
       },
       readToken: () => readVmProviderToken(paths.home, id),
-      enabled: () =>
-        issueVmProviders().includes(id) &&
-        (id !== "boat" || issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot),
+      enabled: () => issueVmProviders().includes(id),
       controlPlaneUrl: runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? null,
     });
     if (job && !snapshotJobs.has(id)) snapshotJobs.set(id, job);
@@ -1940,7 +1938,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     bootstrap: (provider) => issueVmBootstrap(provider),
     installed: {
       providers: installedVms,
-      startupVmOptions,
+      startupSettings: startupPlugins,
       bootstrap: (plugin) => issueVmBootstrap(plugin.definition.name),
       runnerVersion: installedRunnerVersion() ?? undefined,
     },
@@ -2331,9 +2329,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           issueTracker,
         )
       : undefined;
-  await githubIssues?.start(
-    async (id) => (await forWorkspace(id).current()).values["issue-provider:github-issues"],
-  );
+  await githubIssues?.start((id) => forWorkspace(id).stored("issue-provider:github-issues"));
   linearSourcePlugin = linearSource;
   if (components.web) await retireHootSignIns(store, paths.secretsDir);
   let server: TlsServer;
@@ -2530,9 +2526,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               label: key.label,
               help: key.help ?? "Connect this VM provider.",
             },
-            configuration: vm?.settings
-              ? vmProviderSettings(store, paths.home, id, vm.settings, DEFAULT_MONTHLY_LIMIT_USD)
-              : undefined,
+            configuration: vmProviderSettings(store, definition),
           });
         }
         return entries;

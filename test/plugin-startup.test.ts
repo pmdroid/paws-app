@@ -257,12 +257,15 @@ test("provider configuration, retired off switches and existing secret survive r
       try {
         const config = loadSettings(env.PAWS_HOME);
         expect(config.vmSizes).toEqual({ offProviders: ["exe-dev"] });
-        expect(config.issueVm).toMatchObject({ exeDevImage: true });
         expect(await doctor(paws.server)).toBeUndefined();
         const catalogue = await vmCatalogue(paws.server);
         expect(catalogue).toMatchObject({
           plugins: [
-            { id: "exe-dev", status: { off: true } },
+            {
+              id: "exe-dev",
+              status: { off: true },
+              configuration: { values: { exeDevImage: true } },
+            },
             { id: "boat", status: { off: false } },
             { id: "hetzner", canPlace: false },
           ],
