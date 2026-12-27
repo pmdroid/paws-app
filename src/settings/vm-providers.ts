@@ -3,7 +3,6 @@ import {
   MEMBER_VM_PROVIDERS,
   writeMemberVmProviderOff,
   savedVmProviderKeys,
-  vmProviderInfo,
   vmProviderTokenStatus,
 } from "../config";
 import {
@@ -14,6 +13,7 @@ import {
   type VmProviderKeyName,
 } from "../db";
 import { journalCaught } from "../journal";
+import { knownVm } from "../plugins";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 import {
@@ -144,11 +144,11 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
   );
   const missing: VmPluginEntry[] = absent.map((id) => ({
     id,
-    label: vmProviderInfo(id)?.label ?? id,
+    label: knownVm(id)?.label ?? id,
     installed: false,
     canPlace: false,
     ...(saved.includes(id)
-      ? { credential: { key: keyName(id), label: id + " key", help: "" } }
+      ? { credential: { key: keyName(id), label: knownVm(id)?.keyLabel ?? id + " key", help: "" } }
       : {}),
   }));
   const plugins = [...(catalogue ?? []), ...missing];

@@ -68,11 +68,6 @@ async function pluginEntry(server: LocalServer, name: string) {
 
 const vmProviders = [
   {
-    id: "exe-dev",
-    canPlace: true,
-    status: { set: false },
-  },
-  {
     id: "boat",
     canPlace: true,
     status: { set: false },
@@ -85,7 +80,7 @@ const vmProviders = [
 ];
 
 test.each([undefined, false])(
-  "flag %s skips experimental plugins and keeps all built-in VM providers",
+  "flag %s skips experimental plugins and keeps the VM providers that ship with Paws",
   async (flag) => {
     await withPluginHome(flag, async (env) => {
       const paws = await startPaws(env, { pluginInstallations: [invalid] });
@@ -94,10 +89,7 @@ test.each([undefined, false])(
         expect(await vmCatalogue(paws.server)).toMatchObject({
           plugins: vmProviders,
         });
-        expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
-          scope: "installation",
-          canEdit: true,
-        });
+        expect(await pluginEntry(paws.server, "exe-dev")).toBeUndefined();
         expect(await pluginEntry(paws.server, "boat")).toMatchObject({ scope: "workspace" });
         expect(await pluginEntry(paws.server, "hetzner")).toMatchObject({
           scope: "installation",
@@ -192,7 +184,6 @@ test.each([4, undefined])(
         expect(await vmCatalogue(server)).toMatchObject({
           plugins: [
             vmProviders[0],
-            vmProviders[1],
             {
               id: "hetzner",
               canPlace: false,
@@ -286,16 +277,10 @@ test("provider configuration, retired off switches and existing secret survive r
         const catalogue = await vmCatalogue(paws.server);
         expect(catalogue).toMatchObject({
           plugins: [
-            {
-              id: "exe-dev",
-              status: { off: true },
-            },
             { id: "boat", status: { off: false } },
             { id: "hetzner", canPlace: false },
+            { id: "exe-dev", canPlace: false, installed: false, status: { off: true } },
           ],
-        });
-        expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
-          workspace: { exeDevImage: true },
         });
         expect(readSecretFile(token, false)).toBe("fixture-only-key");
         expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
@@ -355,10 +340,6 @@ test("a VM plugin with a declared key appears without enabling placement", async
       expect((await save("boat", { snapshot: "bsh_123", prepareSnapshot: false })).status).toBe(
         200,
       );
-      expect((await save("exe-dev", { exeDevStandalone: true })).status).toBe(200);
-      expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
-        workspace: { exeDevStandalone: true },
-      });
       expect(await pluginEntry(paws.server, "boat")).toMatchObject({
         workspace: { snapshot: "bsh_123", prepareSnapshot: false },
       });

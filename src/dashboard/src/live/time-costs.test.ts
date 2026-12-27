@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { vmProviders } from "../../../config";
+import { TEST_VMS } from "../../../../test/vm-providers";
 import type { ItemAgentUsageRow, ItemInfraCostRow, ItemIssueVmRuntime } from "../../../db";
 import { issueVmRate } from "./time-cost-reads";
 import { TIME_COST_INTERVAL_LIMIT, timeCostFor, type TimeCostSubject } from "./time-costs";
@@ -230,7 +230,7 @@ describe("issue VM runtime", () => {
   });
 
   test("an installed provider's awake VM has a price, and one the ledger covers has none of its own", () => {
-    const [shipped]: NonNullable<Parameters<typeof issueVmRate>[2]> = vmProviders();
+    const [shipped]: NonNullable<Parameters<typeof issueVmRate>[2]> = TEST_VMS;
     const price = { hourlyUsd: 0.4, stoppedHourlyUsd: 0 };
     const acme = {
       ...shipped!,

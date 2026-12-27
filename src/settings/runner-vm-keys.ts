@@ -1,7 +1,5 @@
 import { removeSecret, saveSecret } from "../credentials";
 import {
-  vmProviders,
-  vmProviderInfo,
   vmProviderTokenPath,
   savedVmProviderKeys,
   vmProviderTokenStatus,
@@ -15,7 +13,7 @@ import {
   type VmProviderCheckRow,
   type VmProviderKeyName,
 } from "../db";
-import { vmProviderExceptions } from "../plugins";
+import { KNOWN_VMS, knownVm } from "../plugins";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
@@ -48,13 +46,11 @@ function providerKey(id: string, label: string) {
     check: id,
   };
 }
-export const keyName = (id: string) => vmProviderExceptions(id).keyName ?? id;
+export const keyName = (id: string) => knownVm(id)?.keyName ?? id;
 export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
   ...Object.fromEntries(
-    vmProviders().flatMap((p) =>
-      "member" in p && p.member
-        ? [[keyName(p.id), providerKey(p.id, p.key?.label ?? p.label)]]
-        : [],
+    KNOWN_VMS.flatMap((p) =>
+      "member" in p ? [[keyName(p.id), providerKey(p.id, p.keyLabel)]] : [],
     ),
   ),
   tailscale: {
@@ -75,7 +71,7 @@ export async function handleRunnerVmKeysSettingsRequest(
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
     return json({ error: "Only workspace admins can manage runner VM keys." }, 403);
   const extra = (options.pluginCatalogue?.() ?? []).flatMap(({ id, credential }) =>
-    !vmProviderInfo(id) && credential?.key === id && id !== "tailscale"
+    !knownVm(id) && credential?.key === id && id !== "tailscale"
       ? [[id, providerKey(id, credential.label)] as const]
       : [],
   );
