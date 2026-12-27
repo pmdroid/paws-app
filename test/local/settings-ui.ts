@@ -2,18 +2,23 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INSTALLATION_PERMISSIONS } from "../../packages/plugin-github/src/github";
 import { useMemorySettings } from "../../src/config";
+import { replaceWorkspaceRepositories, standaloneTeamId } from "../../src/db";
 import { startServer } from "../../src/server";
-import {
-  createWorkspaceAccess,
-  issueWorkspaceBootstrap,
-  type WorkspaceAccess,
-} from "../../src/workspace";
+import { createWorkspaceAccess, type WorkspaceAccess } from "../../src/workspace";
+import { mockGitHubSignInFetch, seedGitHubWorkspace } from "../fixtures/github-sign-in";
 import { tempStore } from "../pglite";
 
 const root = process.env.PAWS_VERIFY_ROOT;
 if (root === undefined) throw new Error("Use scripts/verify-local.ts workspace-serve.");
 useMemorySettings(root);
 const { db, close } = await tempStore();
+const { workspace, userId } = await seedGitHubWorkspace(db);
+await replaceWorkspaceRepositories(db, {
+  workspaceId: workspace.id,
+  actorId: userId,
+  repositories: [{ repository: "acme/widgets", teamId: standaloneTeamId(workspace.id) }],
+  now: Date.now(),
+});
 const home = join(root, "home");
 mkdirSync(home, { recursive: true, mode: 0o700 });
 const key = join(home, "fixture.key");
@@ -179,51 +184,8 @@ ready.resolve(
     },
     publicUrl: origin,
     clientId: "fixture-client",
-    installedOrganization: { id: "fixture-org", name: "Paws verification" },
-    memberships: {
-      async installation() {
-        return { id: "fixture-org", name: "Paws verification" };
-      },
-      async member(organizationId, userId) {
-        return {
-          organizationId,
-          userId,
-          active: true,
-          guest: false,
-          admin: false,
-          teamIds: ["fixture-team"],
-        };
-      },
-    },
-    verifyTeam: async (id) => ["fixture-team", "fixture-quality"].includes(id),
-    readTeams: async () => [
-      { id: "fixture-team", name: "Engineering", key: "ENG" },
-      { id: "fixture-quality", name: "Quality", key: "QA" },
-    ],
-    fetch: (async (input, init) => {
-      if (["https://github.com", "https://api.github.com"].includes(new URL(String(input)).origin))
-        return globalThis.fetch(input, init);
-      if (String(input) === "https://api.linear.app/oauth/token")
-        return Response.json({
-          access_token: `fixture-${new URLSearchParams(String(init?.body)).get("code")}`,
-        });
-      if (String(input) !== "https://api.linear.app/graphql")
-        throw new Error("Unexpected hosted request");
-      const user = new Headers(init?.headers).get("authorization")?.endsWith("owner")
-        ? "owner"
-        : "member";
-      return Response.json({
-        data: {
-          viewer: {
-            id: user,
-            name: user === "owner" ? "Fixture owner" : "Fixture member",
-            email: `${user}@example.invalid`,
-            app: false,
-            organization: { id: "fixture-org", name: "Paws verification" },
-          },
-        },
-      });
-    }) as typeof fetch,
+    installedOrganization: null,
+    fetch: mockGitHubSignInFetch,
   }),
 );
 writeFileSync(
@@ -231,7 +193,6 @@ writeFileSync(
   JSON.stringify({
     origin,
     control: `http://127.0.0.1:${provider.port}/__fixture`,
-    bootstrap: await issueWorkspaceBootstrap(db, "fixture-org"),
   }),
 );
 console.log(`Workspace browser fixture: ${origin}/dashboard/`);

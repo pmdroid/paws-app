@@ -322,8 +322,6 @@ describe("a local Paws", () => {
         body: JSON.stringify({ clientId: "client", clientSecret: "fixture" }),
       });
     for (const path of [
-      "/api/settings/linear-client",
-      "/api/settings/linear-client/webhook-secret",
       "/api/settings/issue-sources/linear/connect",
       "/api/settings/issue-sources/github/connect",
       "/api/workspaces/github-app",

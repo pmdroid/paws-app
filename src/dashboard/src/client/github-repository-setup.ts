@@ -30,18 +30,10 @@ type Catalog = {
   refreshedAt?: number;
 };
 
-export function initializeGitHubRepositorySetup(
-  root: HTMLElement,
-  csrfToken: string,
-  linear = true,
-) {
-  // Why: Without Linear the workspace has one team holding every member, so a repository is either available to every member or not chosen.
-  const connectionHint = linear
-    ? "Paws picks the repository from Linear's suggestion among those the app can access."
-    : "Paws opens pull requests with its GitHub App.";
-  const accessHint = linear
-    ? "Select the Linear teams that can use each repository. A team with repositories is limited to them."
-    : "Select the repositories Paws can work on. Every member can start work on every repository you choose.";
+export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: string) {
+  const connectionHint = "Paws opens pull requests with its GitHub App.";
+  const accessHint =
+    "Select the repositories Paws can work on. Every member can start work on every repository you choose.";
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
   section.dataset.settingsPage = "integrations";
@@ -112,7 +104,7 @@ export function initializeGitHubRepositorySetup(
     }
     fill(
       actions,
-      `${requiresSignIn ? `<a class="btn primary" href="${linear ? "/auth/linear" : "/auth/github"}" data-signin>Sign in again</a>` : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
+      `${requiresSignIn ? `<a class="btn primary" href="/auth/github" data-signin>Sign in again</a>` : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
     );
     for (const button of actions.querySelectorAll<HTMLButtonElement>("button"))
       button.disabled = pending;
@@ -222,7 +214,7 @@ export function initializeGitHubRepositorySetup(
         .map((team) =>
           settingsCheckbox(
             `name="mapping" data-repository="${esc(repository)}" value="${esc(team.id)}" aria-label="Match ${esc(repository)} to ${esc(team.name)}"`,
-            linear ? `${team.name} (${team.key})` : "Every member",
+            "Every member",
             selection.some((entry) => entry.repository === repository && entry.teamId === team.id),
           ),
         )
@@ -231,16 +223,12 @@ export function initializeGitHubRepositorySetup(
       rows,
       settingsTable({
         label: "Repository choices",
-        columns: [
-          { label: "Repository" },
-          { label: "Visibility" },
-          { label: linear ? "Linear teams" : "Available to" },
-        ],
+        columns: [{ label: "Repository" }, { label: "Visibility" }, { label: "Available to" }],
         rows: repositories.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((repo) => ({
           cells: [
             esc(repo.repository),
             repo.private ? "Private" : "Public",
-            `<div class="settings-buttons" role="group" aria-label="${linear ? "Linear teams" : "Members"} for ${esc(repo.repository)}">${teams(repo.repository)}</div>`,
+            `<div class="settings-buttons" role="group" aria-label="Members for ${esc(repo.repository)}">${teams(repo.repository)}</div>`,
           ],
         })),
         empty: "No matching repositories.",
@@ -285,7 +273,7 @@ export function initializeGitHubRepositorySetup(
     const choices =
       repositories.length && teams.length
         ? `<input class="settings-narrow" type="search" name="repositorySearch" aria-label="Find a repository" placeholder="Search repositories"><div data-repository-rows class="settings-fill"></div><div class="settings-buttons" data-paging hidden><button class="btn" type="button" data-previous>Previous</button><span class="settings-unit" data-page></span><button class="btn" type="button" data-next>Next</button></div>`
-        : `<span>${!catalog.installations?.length ? "Give the Paws App access to your GitHub repositories, then refresh this list." : !repositories.length ? "Choose repositories the App can access on GitHub, then refresh this list." : "Ask your Linear administrator to give Paws access to a team, then refresh this list."}</span>`;
+        : `<span>${!catalog.installations?.length ? "Give the Paws App access to your GitHub repositories, then refresh this list." : !repositories.length ? "Choose repositories the App can access on GitHub, then refresh this list." : "Workspace access is unavailable. Refresh this list to try again."}</span>`;
     renderMarkup(
       editor,
       plainMarkup(
@@ -379,9 +367,7 @@ export function initializeGitHubRepositorySetup(
         } else if (catalog.signedIn)
           showStatus(
             "attention",
-            linear
-              ? "Choose repositories and match them to Linear teams"
-              : "Choose the repositories Paws can work on",
+            "Choose the repositories Paws can work on",
             catalog.cached ? "" : `Signed in as @${catalog.login ?? ""}.`,
           );
         else showStatus("off", "Not connected", "Sign in with GitHub to choose your repositories.");

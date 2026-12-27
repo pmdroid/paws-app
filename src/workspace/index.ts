@@ -28,7 +28,6 @@ export {
   startLocalWorkspaceAccess,
 } from "./local-access";
 export type { LocalRequestFacts } from "./local-access";
-export { defaultSignIn } from "./sign-in-choice";
 export { decideWorkspaceMode } from "./mode";
 export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 
@@ -37,8 +36,6 @@ export { GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
 export { delegatorCommitCredit, delegatorPullRequestToken } from "./commit-attribution";
 
 export { readWorkspaceJson } from "./administration";
-
-export { beginWorkspaceOAuth, completeWorkspaceOAuth } from "./oauth";
 
 export { canAct, canStartWork, isWorkspaceAdmin } from "./eligibility";
 export type { ActionActor } from "./eligibility";

@@ -15,7 +15,6 @@ export type WorkspaceOAuthRequest = {
   bootstrapHash: string | null;
   assignmentHash?: string | null;
   expiresAt: number;
-  provider?: "linear" | "github";
 };
 
 export function* saveWorkspaceOAuthRequestSteps(
@@ -34,7 +33,7 @@ export function* saveWorkspaceOAuthRequestSteps(
       bootstrapHash: input.bootstrapHash,
       expiresAt: input.expiresAt,
       assignmentHash: input.assignmentHash ?? null,
-      provider: input.provider ?? "linear",
+      provider: "github",
     }),
   );
   return true;
@@ -45,7 +44,6 @@ export function* consumeWorkspaceOAuthRequestSteps(
   stateHash: string,
   browserHash: string,
   now: number,
-  provider: "linear" | "github" = "linear",
 ): Steps<WorkspaceOAuthRequest | null> {
   const { workspaceOauthRequest: request } = q.t;
   const row = yield* q.one(
@@ -55,7 +53,7 @@ export function* consumeWorkspaceOAuthRequestSteps(
         and(
           eq(request.stateHash, stateHash),
           eq(request.browserHash, browserHash),
-          eq(request.provider, provider),
+          eq(request.provider, "github"),
           gt(request.expiresAt, now),
         ),
       )

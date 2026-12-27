@@ -1,6 +1,5 @@
 import { ownAgents } from "./plugin-sources";
 import "./linear-engine";
-import { createLinearBrowserSignIn } from "../src/linear";
 import { TEST_VMS } from "./vm-providers";
 import { createCostsHandler } from "../src/costs";
 import { useMemorySettings } from "../src/config";
@@ -166,7 +165,7 @@ export async function startDashboardFixture(
     store: db,
     publicUrl: origin,
     clientId: "fixture",
-    signIn: createLinearBrowserSignIn({ clientId: async () => "fixture" }),
+    githubAttributionClient: { clientId: "fixture", clientSecret: "synthetic" },
     installedOrganization: { id: "org", name: "Workspace" },
     memberships: {
       installation: async () => ({ id: "org", name: "Workspace" }),

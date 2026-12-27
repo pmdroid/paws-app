@@ -62,22 +62,21 @@ test("a local Paws opens for its owner and offers no sign-in or connections", as
   );
 });
 
-test("without a Linear plugin the dashboard says so and offers no Linear settings", async () => {
-  const signedOut = { error: "No Linear plugin.", linearMissing: true };
+test("GitHub sign-in works without a Linear plugin and leaves its settings hidden", async () => {
   window.document.body.innerHTML = '<div id="page-content"></div>' + window.document.body.innerHTML;
-  answerSession(() => Response.json(signedOut, { status: 401 }));
+  answerSession(() => Response.json({ configured: true, linearMissing: true }, { status: 401 }));
   expect(await initializeWorkspaceAccess(() => "integrations")).toBe(false);
-  expect(window.document.body.textContent).toContain("paws plugin install <file>");
-  expect(window.document.querySelector('a[href="/auth/linear"]')).toBeNull();
+  expect(window.document.querySelector('a[href="/auth/github"]')?.textContent).toBe(
+    "Sign in with GitHub",
+  );
 
   const session = { role: "admin", workspaceId: "w", workspaces: [], csrfToken: "c" };
   const asked: string[] = [];
   globalThis.fetch = (async (input: string) => {
     asked.push(input);
-    return Response.json({ ...session, signIn: "linear", linearMissing: true });
+    return Response.json({ ...session, linearMissing: true });
   }) as unknown as typeof fetch;
   expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
-  expect(window.document.body.textContent).toContain("The Linear plugin isn't running");
   expect(window.document.body.textContent).not.toContain("New client secret");
   expect(
     renderPerformance({ range: "24h", data: null, loading: false, error: "Down" }),

@@ -184,10 +184,10 @@ test("a revoked invite cannot be used", async () => {
   expect((await f.signIn("/auth/github", { id: 4, login: "maybe" })).status).toBe(403);
 });
 
-test("Linear sign-in is not offered without a Linear installation", async () => {
+test("GitHub is the only sign-in route", async () => {
   const f = await fixture();
-  const linear = await f.access.handle(new Request(`${ORIGIN}/auth/linear`));
-  expect(linear?.status).toBe(404);
+  for (const path of ["/auth/linear", "/auth/linear/callback"])
+    expect(await f.access.handle(new Request(ORIGIN + path))).toBeNull();
   const anonymous = await f.access.handle(new Request(`${ORIGIN}/api/auth/session`));
   expect(anonymous?.status).toBe(401);
   expect(await anonymous!.json()).toMatchObject({ signIn: "github", configured: true });

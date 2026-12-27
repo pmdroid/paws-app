@@ -58,8 +58,6 @@ export type IssueSourcesOptions = {
   /* Security: Without it a plugin can't keep a secret, and says so when it tries. */
   secrets?: IssueSourceSecrets;
   publicUrl?: string | null;
-  /* Security: The source people sign in with. Disconnecting it would lock everyone out. */
-  signIn?: { source: string; reconnectUrl: string };
   now?: () => number;
 };
 
@@ -258,10 +256,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
           ? connection
           : {
               connected: false,
-              reason:
-                options.signIn?.source === install.source
-                  ? `${source.label} removed Paws. A ${source.label} admin reconnects it at ${options.signIn.reconnectUrl}.`
-                  : `${source.label} removed Paws. Disconnect and connect ${source.label} again.`,
+              reason: `${source.label} removed Paws. Disconnect and connect ${source.label} again.`,
             };
       },
     };
@@ -672,11 +667,6 @@ export function createIssueSources(options: IssueSourcesOptions) {
       if (source === undefined) return failure("unknown_source", `Paws has no source "${name}".`);
       const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
       if (install === null || install.state === "disconnected") return { ok: true };
-      if (options.signIn?.source === name && install.state === "connected")
-        return failure(
-          "in_use",
-          `People sign in to Paws with ${source.label}, so it can't be disconnected here. If it stopped working, a ${source.label} admin reconnects it at ${options.signIn.reconnectUrl}.`,
-        );
       deactivate(install.instance);
       // Security: A legacy site mismatch must not send a webhook deletion to the replacement site.
       const originalSite =

@@ -47,7 +47,6 @@ export type { PawsPaths } from "./paths";
 export {
   CONFIG_FILE_RETIRED,
   databaseUrlOf,
-  LINEAR_WORKSPACE_REQUIRED,
   loadRuntime,
   maxAwakeMsFrom,
   roleOf,

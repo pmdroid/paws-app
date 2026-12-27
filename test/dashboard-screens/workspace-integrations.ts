@@ -6,8 +6,6 @@ const PASSING = [
   { name: "git", ok: true, detail: "/usr/bin/git" },
   { name: "bun", ok: true, detail: "1.4.4" },
   { name: "home", ok: true, detail: "/home/paws/.paws" },
-  { name: "linear-client", ok: true, detail: "OAuth client from settings" },
-  { name: "linear-webhook", ok: true, detail: "secret configured (settings)" },
   { name: "github-app", ok: true, detail: "app 123456" },
   { name: "repository", ok: true, detail: "acme/platform, acme/web" },
   { name: "public-url", ok: true, detail: "https://paws.example.com" },
@@ -98,14 +96,10 @@ const connected = {
       { repository: "acme/docs", private: false },
       { repository: "acme/mobile", private: true },
     ],
-    teams: [
-      { id: "platform", name: "Platform", key: "PLT" },
-      { id: "product", name: "Product", key: "PRD" },
-    ],
+    teams: [{ id: "workspace", name: "Acme", key: "" }],
     mappings: [
-      { repository: "acme/platform", teamId: "platform" },
-      { repository: "acme/web", teamId: "platform" },
-      { repository: "acme/web", teamId: "product" },
+      { repository: "acme/platform", teamId: "workspace" },
+      { repository: "acme/web", teamId: "workspace" },
     ],
     refreshedAt: now - 120_000,
   },
@@ -170,9 +164,9 @@ export default [
     api,
     async act(page) {
       await page.locator("#doctor-checks summary").click();
-      await page.locator('[data-rotation="linear-client"] [data-rotate]').click();
+      await page.locator('[data-rotation="github-webhook"] [data-rotate]').click();
       await page
-        .locator('[data-rotation="linear-client"] [data-rotation-cancel]')
+        .locator('[data-rotation="github-webhook"] [data-rotation-cancel]')
         .scrollIntoViewIfNeeded();
     },
   },

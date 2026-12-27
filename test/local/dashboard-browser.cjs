@@ -1,3 +1,4 @@
+const signInRoute = require("./github-sign-in.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -127,23 +128,12 @@ async function inspect(page, name) {
       await workspace.route("**/*", async (route) => {
         const url = new URL(route.request().url());
         if (url.origin !== fixture.origin) return route.abort();
-        if (url.pathname !== "/auth/linear") return route.continue();
-        const response = await route.fetch({ maxRedirects: 0 });
-        const provider = new URL(response.headers().location);
-        const callback = new URL(provider.searchParams.get("redirect_uri"));
-        callback.searchParams.set("state", provider.searchParams.get("state"));
-        callback.searchParams.set("code", identity);
-        return route.fulfill({
-          response,
-          headers: { ...response.headers(), location: callback.href },
-        });
+        return url.pathname === "/auth/github" ? signInRoute(route, identity) : route.continue();
       });
       await account.goto(`${fixture.origin}/dashboard/`);
       await account.getByRole("heading", { name: "Sign in to Paws" }).waitFor();
-      await account.locator("summary").filter({ hasText: "Set up your first workspace" }).click();
-      await account.locator("input[name=bootstrap]").fill(fixture.bootstrap);
-      await account.getByRole("button", { name: "Connect workspace" }).click();
-      await account.getByRole("button", { name: "Sign out" }).waitFor();
+      await account.getByRole("link", { name: "Sign in with GitHub" }).click();
+      await account.getByRole("navigation", { name: "Main navigation" }).waitFor();
       assert.equal(await account.locator("#workspace-members").isVisible(), false);
       await account.goto(`${fixture.origin}/dashboard/workspace/members`);
       await account.waitForURL(`${fixture.origin}/dashboard/workspace/members`);
@@ -159,8 +149,8 @@ async function inspect(page, name) {
       await account.getByRole("button", { name: "Sign out" }).click();
       await account.getByRole("heading", { name: "Sign in to Paws" }).waitFor();
       identity = "member";
-      await account.getByRole("link", { name: "Sign in with Linear" }).click();
-      await account.getByRole("button", { name: "Sign out" }).waitFor();
+      await account.getByRole("link", { name: "Sign in with GitHub" }).click();
+      await account.getByRole("navigation", { name: "Main navigation" }).waitFor();
       await account.goto(`${fixture.origin}/dashboard/workspace/members`);
       await account.getByRole("navigation", { name: "Main navigation" }).waitFor();
       assert.equal(await account.locator("#workspace-members").count(), 0);

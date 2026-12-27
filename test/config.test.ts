@@ -10,6 +10,7 @@ import {
   loadRuntime,
   parseConfigToml,
   pawsPaths,
+  signInModeOf,
   startupSettings,
   useMemorySettings,
 } from "../src/config";
@@ -45,16 +46,15 @@ describe("config", () => {
     );
   });
 
-  test("loads the operator's Linear organization binding from the environment", () => {
-    const home = tempHome();
-    expect(loadRuntime({ PAWS_HOME: home }).linearOrganizationId).toBeNull();
-    expect(
-      loadRuntime({ PAWS_HOME: home, LINEAR_ORGANIZATION_ID: "  org-operator  " })
-        .linearOrganizationId,
-    ).toBe("org-operator");
-    expect(
-      loadRuntime({ PAWS_HOME: home, LINEAR_ORGANIZATION_ID: "  " }).linearOrganizationId,
-    ).toBeNull();
+  test("only GitHub and local mode can be selected", () => {
+    expect(signInModeOf({})).toBeNull();
+    expect(signInModeOf({ PAWS_SIGN_IN: "github" })).toBe("github");
+    expect(signInModeOf({ PAWS_SIGN_IN: "local" })).toBe("local");
+    for (const value of ["linear", "unknown"]) {
+      expect(() => signInModeOf({ PAWS_SIGN_IN: value })).toThrow(
+        'PAWS_SIGN_IN must be "github" or "local".',
+      );
+    }
   });
 
   test("reads overrides and rejects a bad port", () => {
@@ -107,7 +107,6 @@ describe("config", () => {
     const runtime = loadRuntime({ PAWS_HOME: home });
     expect(runtime.configError).toBeNull();
     expect(runtime.databaseUrl).toBeNull();
-    expect(runtime.linearViewerId).toBeNull();
     expect(runtime.repos).toEqual([]);
     expect(runtime.publicUrl).toBeNull();
     expect(runtime.webhooks).toBe(false);
@@ -116,14 +115,12 @@ describe("config", () => {
     const set = loadRuntime({
       PAWS_HOME: home,
       PAWS_DATABASE_URL: "postgres://env@localhost/paws",
-      LINEAR_APP_USER_ID: "viewer_2",
       PAWS_WEBHOOKS: "1",
       PAWS_GITHUB_REPOS: "acme/env",
       PAWS_PUBLIC_URL: "https://env.example",
     });
     expect(set).toMatchObject({
       databaseUrl: "postgres://env@localhost/paws",
-      linearViewerId: "viewer_2",
       webhooks: true,
       repos: ["acme/env"],
       publicUrl: "https://env.example",

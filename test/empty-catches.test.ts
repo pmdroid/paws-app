@@ -152,7 +152,6 @@ const SLEEPING_TESTS = new Set([
   "startup-resume-stagger.test.ts",
   "storage-usage.test.ts",
   "verify-merge-faults.test.ts",
-  "workspace-access-startup.test.ts",
   "workspace-required.test.ts",
   "workspace-revocation.test.ts",
 ]);

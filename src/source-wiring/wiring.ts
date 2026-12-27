@@ -37,7 +37,6 @@ import {
   isLinearSource,
   isLinearSourceInstance,
   type LinearActivityDetail,
-  type LinearClientRead,
   type AcceptedLinearEvent,
 } from "../linear";
 import { dashboardUrl } from "../dashboard-links";
@@ -48,7 +47,6 @@ import type {
   RepositoryTracker,
 } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
-import { linearWebhookSecret } from "../settings";
 import { createBlockerHolds } from "./blocker-holds";
 import { issueUpdateDeliverer } from "./issue-updates";
 import { projectOverviewReader } from "./project-overview";
@@ -79,9 +77,7 @@ export type SourceWiringOptions = {
   linearMissing?: boolean;
   linearPlugin?: boolean;
   linearSignIn?: IssueSourceSignIn;
-  linearReconnectUrl?: string | null;
   linearWebhooks: boolean;
-  linearClient: LinearClientRead;
   linearFetch?: typeof fetch;
   activityDetail: LinearActivityDetail;
   releases?: RunnerReleases;
@@ -122,11 +118,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           },
           issueHistory: (instance, issueId) =>
             store.run((q) => sourceIssueHistorySteps(q, instance, issueId)),
-          sharedClient: async () => {
-            const { clientId, clientSecret } = await options.linearClient();
-            return { clientId, clientSecret };
-          },
-          sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
           webhookConfigs: (workspaceId) =>
             store.run(function* (q) {
               const installs = yield* issueSourceInstallsSteps(q, workspaceId ?? null, "linear");
@@ -220,9 +211,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     mirror: sessionMirror,
     secrets: installSecrets,
     publicUrl: options.publicUrl,
-    ...(options.linearReconnectUrl
-      ? { signIn: { source: "linear", reconnectUrl: options.linearReconnectUrl } }
-      : {}),
     now,
   });
   const linearInstanceFor = async (workspaceId: string | null): Promise<string | null> => {
@@ -301,10 +289,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             ...(options.linearMembersChanged
               ? { membersChanged: options.linearMembersChanged }
               : {}),
-            webhookSecrets: async () => [
-              await linearWebhookSecret(store, paths.home, env),
-              ...((await linearSource?.webhookSecrets()) ?? []),
-            ],
+            webhookSecrets: async () => (await linearSource?.webhookSecrets()) ?? [],
             workspaceFor: async (organizationId) =>
               organizationId === null
                 ? null

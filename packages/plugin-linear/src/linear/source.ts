@@ -215,10 +215,6 @@ export type LinearSourceOptions = {
   env?: EnvSource;
   fetch?: FetchLike;
   wait?: (ms: number) => Promise<void>;
-  /* Security: The OAuth client the setup link or Settings saved, for an install with none of its own. */
-  sharedClient?: () => Promise<{ clientId: string | null; clientSecret: string | null }>;
-  /* Security: The webhook secret the setup link or Settings saved, for an install with none of its own. */
-  sharedWebhookSecret?: () => Promise<string | null>;
   webhookConfigs?: (workspaceId?: string) => Promise<ReadonlyMap<string, unknown>>;
   mirror?: Pick<LinearSessionMirrorOptions, "activityDetail" | "mirrorQuestions" | "sessionUrl">;
 };
@@ -236,18 +232,11 @@ export type LinearSource = IssueSource & {
   ): Promise<boolean>;
 };
 
-/* Security: An install's OAuth client: the environment, then its own settings, then the client the setup link or Settings saved. */
 export async function linearClientSettings(
   config: unknown,
   env: EnvSource,
-  shared?: () => Promise<{ clientId: string | null; clientSecret: string | null }>,
 ): Promise<LinearSourceSettings> {
-  const settings = linearSourceSettings(config, env);
-  if (settings.client !== "unset" || settings.clientError !== null) return settings;
-  const saved = await shared?.();
-  if (!saved?.clientId || !saved.clientSecret) return settings;
-  const { clientId, clientSecret } = saved;
-  return { ...settings, clientId, clientSecret, client: "settings" };
+  return linearSourceSettings(config, env);
 }
 
 export function isLinearSource(source: IssueSource): source is LinearSource {
@@ -508,12 +497,11 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   const installs = new Map<string, LinearSourceInstall & { context: IssueSourceContext }>();
   const settingsOf = (context: IssueSourceContext) => linearSourceSettings(context.config, env);
   const clientSettingsOf = (context: IssueSourceContext) =>
-    linearClientSettings(context.config, env, options.sharedClient);
+    linearClientSettings(context.config, env);
 
   async function webhookSecretOf(
     context: IssueSourceContext,
     batch?: ReadonlyMap<string, unknown>,
-    fallback = options.sharedWebhookSecret,
   ): Promise<string | null> {
     // Security: A different web process can rotate the secret or disconnect this installation.
     const current = batch ?? (await options.webhookConfigs?.(context.install.workspaceId));
@@ -521,7 +509,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     const settings = current
       ? linearSourceSettings(current.get(context.install.id), env)
       : settingsOf(context);
-    return settings.webhookSecret ?? (await fallback?.()) ?? null;
+    return settings.webhookSecret;
   }
 
   function authOf(context: IssueSourceContext): LinearAuth {
@@ -1074,10 +1062,8 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     async webhookSecrets() {
       if (!installs.size) return [];
       const current = await options.webhookConfigs?.();
-      let shared: Promise<string | null> | undefined;
-      const fallback = () => (shared ??= options.sharedWebhookSecret?.() ?? Promise.resolve(null));
       const secrets = await Promise.all(
-        [...installs.values()].map(({ context }) => webhookSecretOf(context, current, fallback)),
+        [...installs.values()].map(({ context }) => webhookSecretOf(context, current)),
       );
       return [...new Set(secrets.filter((secret) => secret !== null))];
     },

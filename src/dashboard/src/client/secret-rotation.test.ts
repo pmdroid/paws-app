@@ -50,7 +50,7 @@ function mount(fields: { name: string; label: string; optional?: boolean }[], pe
   return { container, handle, submit: () => fire(container.querySelector("form"), "submit") };
 }
 
-test("an admin sees Rotate for the Linear client and both webhook secrets, a member doesn't", async () => {
+test("only an admin sees Rotate for the GitHub webhook secret", async () => {
   serve("member");
   await initializeWorkspaceAccess(() => "integrations");
   await settleReactWork();
@@ -59,11 +59,7 @@ test("an admin sees Rotate for the Linear client and both webhook secrets, a mem
   await initializeWorkspaceAccess(() => "integrations");
   await settleReactWork();
   const rows = [...window.document.querySelectorAll("[data-rotation]")];
-  expect(rows.map((row) => row.getAttribute("data-rotation"))).toEqual([
-    "linear-client",
-    "linear-webhook",
-    "github-webhook",
-  ]);
+  expect(rows.map((row) => row.getAttribute("data-rotation"))).toEqual(["github-webhook"]);
   expect(rows.every((row) => row.querySelector("[data-rotate]"))).toBe(true);
 });
 

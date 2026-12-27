@@ -8,7 +8,6 @@ import {
   linearSignInInstallSteps,
   type FetchLike,
   type LinearAuth,
-  type LinearClientRead,
 } from "../linear";
 
 /* Security: Every Linear call Paws makes outside the plugin uses the token and the refresh lock of the install that holds the sign-in, so no two stores spend a refresh token Linear rotates. */
@@ -16,7 +15,6 @@ export function createLinearSignInAuth(input: {
   db: Db;
   secrets: IssueSourceSecrets;
   env: EnvSource;
-  client?: LinearClientRead;
   fetch?: FetchLike;
   now: () => number;
   isAuthorized?: () => Promise<boolean>;
@@ -33,7 +31,7 @@ export function createLinearSignInAuth(input: {
     const auth = createLinearInstallAuth({
       state: installState(input.db, install.id, { secrets: input.secrets, now: input.now }),
       now: input.now,
-      client: () => linearClientSettings(owner!.config, input.env, input.client),
+      client: () => linearClientSettings(owner!.config, input.env),
       ...(input.fetch ? { fetch: input.fetch } : {}),
     });
     owner = { installId: install.id, config: install.config, auth };

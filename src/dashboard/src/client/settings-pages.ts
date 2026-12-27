@@ -12,7 +12,7 @@ export const USER_SETTINGS_PAGES = [
 
     sections: [
       "Issue detail view",
-      "Linear account",
+      "Signed in with GitHub",
       "Tracker accounts",
       "Sign out",
       "Linear updates",

@@ -28,7 +28,7 @@ import {
 } from "../src/plugins";
 import { startServer } from "../src/server";
 import { createWorkspaceAccess, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
-import { saveLinearSignIn, tempHome } from "./helpers";
+import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 import { wireSourceHost } from "./wire-sources";
@@ -423,30 +423,16 @@ describe("Linear source connect flow", () => {
     );
   });
 
-  test("an install with no client of its own uses the one Paws saved, read each time", async () => {
+  test("an install needs its own OAuth client or the environment pair", async () => {
     const linear = fakeLinear();
-    let saved: { clientId: string | null; clientSecret: string | null } = {
-      clientId: "saved-1",
-      clientSecret: "saved-secret",
-    };
-    const sharedClient = async () => saved;
-    const source = sourceWith(linear, { sharedClient });
     const context = contextOf({});
     const request = { state: "state", callbackUrl: CALLBACK };
-    const clientOf = async (from: IssueSourceContext, by = source) =>
-      new URL((await by.identify!.start(from, request)).url).searchParams.get("client_id");
-    const clientRow = async () =>
-      (await source.provider(context).health!()).find(({ id }) => id === "linear-client");
-    expect(await clientOf(context)).toBe("saved-1");
-    expect(await clientRow()).toMatchObject({ ok: true });
-    saved = { clientId: "saved-2", clientSecret: "saved-secret-2" };
-    expect(await clientOf(context)).toBe("saved-2");
-    expect(await clientOf(contextOf())).toBe("client-1");
-    const half = sourceWith(linear, { sharedClient, env: { LINEAR_CLIENT_ID: "env-client" } });
-    await expect(clientOf(context, half)).rejects.toThrow("OAuth client is not set");
-    saved = { clientId: null, clientSecret: null };
-    await expect(clientOf(context)).rejects.toThrow("OAuth client is not set");
-    expect(await clientRow()).toMatchObject({ ok: false });
+    for (const env of [{}, { LINEAR_CLIENT_ID: "env-client" }]) {
+      const source = sourceWith(linear, { env });
+      await expect(source.identify!.start(context, request)).rejects.toThrow(
+        "OAuth client is not set",
+      );
+    }
   });
 
   test("connecting installs the app with PKCE and keeps the token in the install", async () => {
@@ -1820,49 +1806,24 @@ describe("Linear source in the source host", () => {
     }
   });
 
-  test("a workspace uses what the setup link connected", async () => {
+  test("an old setup secret cannot authorize a delivery to the installed plugin", async () => {
     const store = await tempStore();
     const home = tempHome();
     const secretsDir = join(home, "secrets");
-    const token = {
-      accessToken: "setup-access",
-      refreshToken: "setup-refresh",
-      expiresAtMs: Date.now() + 86_400_000,
-      scope: null,
-      actor: "app" as const,
-    };
-    const options = { env: {}, paths: { home, secretsDir }, linearFetch: fakeLinear().fetch };
-    const start = () =>
-      wireSourceHost(store.db, { ...options, linearPlugin: true, linearWebhooks: true });
+    const wired = await wireLinear(store.db, fakeLinear(), undefined, {
+      githubSignIn: true,
+      env: {},
+      paths: { home, secretsDir },
+    });
     try {
       const sealed = sealSecret(secretsDir, "linear-webhook", WEBHOOK_SECRET);
       await store.db.run((q) => writeSecretSteps(q, "linear-webhook", sealed, null));
-      await seed(store.db, (q) =>
-        q.orm
-          .insert(q.t.workspace)
-          .values({ id: "workspace", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
-      );
-      await saveLinearSignIn(store.db, secretsDir, token);
-      const first = await start();
-      await first.host.start();
-      const [listing] = await first.host.list("workspace");
-      expect(listing).toMatchObject({ source: "linear", state: "connected", problem: null });
-      expect(await first.linearSource!.webhookSecrets()).toEqual([WEBHOOK_SECRET]);
-      await waitFor(async () =>
-        (await first.host.health("workspace")).some(
-          (row) => row.label === "linear-workspace" && row.detail === "Org",
-        ),
-      );
-      await first.host.disconnect("workspace", "linear");
-      await first.host.stop();
-      await first.intake.stop();
-
-      const second = await start();
-      await second.host.start();
-      expect(await second.host.list("workspace")).toMatchObject([{ state: "disconnected" }]);
-      await second.host.stop();
-      await second.intake.stop();
+      await wired.signInToLinear();
+      expect(await wired.linearSource!.webhookSecrets()).toEqual([]);
+      expect(await wired.deliver(1)).toBe(401);
     } finally {
+      await wired.host.stop();
+      await wired.intake.stop();
       await store.close();
       rmSync(home, { recursive: true, force: true });
     }

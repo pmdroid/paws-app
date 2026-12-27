@@ -1,21 +1,12 @@
-import "../linear-engine";
-import { eq, sql } from "drizzle-orm";
-import { createHmac } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { get, request } from "node:https";
+import { get } from "node:https";
 import { join } from "node:path";
-import { type WorkspaceMember, workspaceMember } from "../../src/db";
+import { setupLink } from "../../src/onboarding";
 import type { HealthReport } from "../../src/server";
 import { startPaws } from "../../src/index";
-import {
-  issueWorkspaceSession,
-  workspaceId,
-  workspaceTokenHash,
-  WORKSPACE_COOKIE,
-} from "../../src/workspace";
-import { runtimeLinear, runtimeNativeFetch } from "./workspace-runtime-linear";
-import { withHomeStore } from "../helpers";
-import { addLinearAdministrator, signedInLinearHome } from "./linear-sign-in";
+import { mockGitHubSignInFetch } from "./github-sign-in";
 
 const mode = process.argv[2]!;
 const failures: unknown[] = [];
@@ -56,9 +47,20 @@ if (mode === "public") {
   source.PAWS_PUBLIC_URL = `https://127.0.0.1:${reservation.port}`;
   await reservation.stop(true);
 }
-const readiness = Promise.withResolvers<void>();
-if (mode === "pending" || mode === "pending-stop") runtimeLinear.installation = readiness.promise;
-await signedInLinearHome(source.PAWS_HOME!);
+const runtimeNativeFetch = fetch;
+globalThis.fetch = mockGitHubSignInFetch;
+if (mode === "public") {
+  source.GITHUB_APP_ID = "1";
+  source.PAWS_GITHUB_CLIENT_ID = "test-client";
+  source.PAWS_GITHUB_CLIENT_SECRET = "fixture-secret";
+  source.GITHUB_APP_PRIVATE_KEY_PATH = join(source.PAWS_HOME!, "fixture.pem");
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  await Bun.write(source.GITHUB_APP_PRIVATE_KEY_PATH, privateKey, { mode: 0o600 });
+}
 const paws = await startPaws(source, {
   healthStatfs: () => ({ bavail: 100 * 1024 ** 3, blocks: 200 * 1024 ** 3, bsize: 1 }),
 });
@@ -68,7 +70,7 @@ const observations: { name: string; passed: boolean; observed: unknown }[] = [];
 const observe = (name: string, passed: boolean, observed: unknown) =>
   observations.push({ name, passed, observed });
 
-async function read(path: string, body?: string, signature?: string, cookie?: string) {
+async function read(path: string, cookie?: string) {
   if (!tls) {
     const response = await runtimeNativeFetch(`${origin}${path}`);
     return { status: response.status, body: await response.text(), cookie: null, location: null };
@@ -106,127 +108,15 @@ async function read(path: string, body?: string, signature?: string, cookie?: st
       );
       response.on("error", reject);
     };
-    const req =
-      body === undefined
-        ? get(options, receive)
-        : request(
-            {
-              ...options,
-              method: "POST",
-              headers: {
-                "linear-delivery": workspaceId(),
-                "linear-signature": signature!,
-              },
-            },
-            receive,
-          );
+    const req = get(options, receive);
     req.setTimeout(5000, () => req.destroy(new Error("Local HTTPS timed out")));
     req.on("error", reject);
-    if (body !== undefined) req.end(body);
   });
-}
-
-function permissionPayload() {
-  return JSON.stringify({
-    type: "PermissionChange",
-    action: "teamAccessChanged",
-    organizationId: "org",
-    oauthClientId: "client",
-    appUserId: "app",
-    createdAt: new Date().toISOString(),
-    webhookTimestamp: Date.now(),
-    canAccessAllPublicTeams: true,
-    addedTeamIds: [],
-    removedTeamIds: [],
-  });
-}
-
-async function createOwner() {
-  const now = Date.now();
-  const { userId, workspace } = await addLinearAdministrator(paws.store, now);
-  const issued = await issueWorkspaceSession(paws.store, {
-    userId,
-    workspaceId: workspace.id,
-    now,
-  });
-  return { userId, workspace, issued };
 }
 
 try {
   const health = await read("/health");
   const healthReport = JSON.parse(health.body) as HealthReport;
-  if (mode === "pending-stop") {
-    const { userId, workspace } = await createOwner();
-    runtimeLinear.active = false;
-    const payload = permissionPayload();
-    const accepted = await read(
-      "/webhooks/linear",
-      payload,
-      createHmac("sha256", "fixture-webhook").update(payload).digest("hex"),
-    );
-    let stopped = false;
-    const stopping = paws.stop().then(() => {
-      stopped = true;
-    });
-    await Bun.sleep(10);
-    const waited = !stopped;
-    readiness.resolve();
-    await stopping;
-    const { member, sessions } = await withHomeStore(paws.paths.home, async (db) => ({
-      member: await workspaceMember(db, workspace.id, userId),
-      sessions: (await db.run((q) => q.all(q.orm.select().from(q.t.workspaceSession)))).length,
-    }));
-    observe(
-      "shutdown joins a permission change awaiting installation before closing workspace access",
-      accepted.status === 503 &&
-        waited &&
-        runtimeLinear.reads === 1 &&
-        member?.active === false &&
-        sessions === 0 &&
-        failures.length === 0,
-      {
-        status: accepted.status,
-        waited,
-        reads: runtimeLinear.reads,
-        memberActive: member?.active,
-        sessions,
-        unhandled: failures,
-      },
-    );
-    console.log(JSON.stringify(observations));
-    process.exit(0);
-  }
-  if (mode === "pending") {
-    const body = permissionPayload();
-    const signature = createHmac("sha256", source.LINEAR_WEBHOOK_SECRET!)
-      .update(body)
-      .digest("hex");
-    let signedStatus: number | null = null;
-    let unsignedStatus: number | null = null;
-    let protectedStatus: number | null = null;
-    const requests = Promise.all([
-      read("/webhooks/linear", body, signature).then((response) => {
-        signedStatus = response.status;
-      }),
-      read("/webhooks/linear", body, "invalid").then((response) => {
-        unsignedStatus = response.status;
-      }),
-      read("/api/issues").then((response) => {
-        protectedStatus = response.status;
-      }),
-    ]);
-    await Promise.race([requests, Bun.sleep(1000)]);
-    const beforeReady = { signedStatus, unsignedStatus, protectedStatus };
-    readiness.resolve();
-    await requests;
-    observe(
-      "pending installation asks Linear to resend signed webhooks and keeps protected APIs closed",
-      beforeReady.signedStatus === 503 &&
-        beforeReady.unsignedStatus === 401 &&
-        beforeReady.protectedStatus === 503,
-      { beforeReady },
-    );
-  }
   const status = await read("/api/issues");
   observe(
     mode === "legacy"
@@ -245,34 +135,26 @@ try {
     },
   );
   if (mode === "public") {
-    const { userId, workspace, issued } = await createOwner();
-    const begin = await read("/auth/linear");
+    const begin = await read(setupLink(paws.paths.secretsDir, null));
     const redirect = new URL(begin.location!);
     const callback = await read(
-      `/auth/linear/callback?state=${encodeURIComponent(redirect.searchParams.get("state")!)}&code=owner`,
-      undefined,
-      undefined,
+      `/auth/github/callback?state=${encodeURIComponent(redirect.searchParams.get("state")!)}&code=owner`,
       begin.cookie!.split(";")[0],
     );
-    const signedIn = await read(
-      "/api/auth/session",
-      undefined,
-      undefined,
-      callback.cookie!.split(";")[0],
-    );
+    const signedIn = await read("/api/auth/session", callback.cookie!.split(";")[0]);
     const identity = JSON.parse(signedIn.body) as {
       userId?: string;
       workspaceId?: string;
       role?: string;
     };
     observe(
-      "production HTTPS composition completes Linear sign-in and serves the verified workspace identity",
+      "production HTTPS composition completes GitHub sign-in and serves the verified workspace identity",
       begin.status === 303 &&
         callback.status === 303 &&
         signedIn.status === 200 &&
-        identity.userId === userId &&
-        identity.workspaceId === workspace.id &&
-        identity.role === "admin",
+        identity.role === "admin" &&
+        !!identity.workspaceId &&
+        !!identity.userId,
       {
         begin: begin.status,
         callback: callback.status,
@@ -288,16 +170,11 @@ try {
     const alter = (statement: string) => paws.store.orm.execute(sql.raw(statement));
     await alter("ALTER TABLE work_item RENAME TO runtime_fault_item");
     try {
-      failedRoute = await read("/api/issues", undefined, undefined, callback.cookie!.split(";")[0]);
+      failedRoute = await read("/api/issues", callback.cookie!.split(";")[0]);
     } finally {
       await alter("ALTER TABLE runtime_fault_item RENAME TO work_item");
     }
-    const recovered = await read(
-      "/api/issues",
-      undefined,
-      undefined,
-      callback.cookie!.split(";")[0],
-    );
+    const recovered = await read("/api/issues", callback.cookie!.split(";")[0]);
     const detailsVisible =
       failedRoute.body.includes("no such table") || failedRoute.body.includes("workspace-scope.ts");
     observe(
@@ -305,59 +182,13 @@ try {
       failedRoute.status === 500 && !detailsVisible && recovered.status === 200,
       { failed: failedRoute.status, detailsVisible, recovered: recovered.status },
     );
-    runtimeLinear.active = false;
-    const payload = permissionPayload();
-    const priorReads = runtimeLinear.reads;
-    const bad = await read("/webhooks/linear", payload, "bad");
-    const before = runtimeLinear.reads;
-    const good = await read(
-      "/webhooks/linear",
-      payload,
-      createHmac("sha256", "fixture-webhook").update(payload).digest("hex"),
-    );
-    let member: WorkspaceMember | null = null;
-    for (let attempt = 0; attempt < 100; attempt++) {
-      member = await workspaceMember(paws.store, workspace.id, userId);
-      if (member?.active === false) break;
-      await Bun.sleep(5);
-    }
-    const remaining = (
-      await paws.store.run((q) =>
-        q.all(
-          q.orm
-            .select()
-            .from(q.t.workspaceSession)
-            .where(eq(q.t.workspaceSession.tokenHash, workspaceTokenHash(issued.token))),
-        ),
-      )
-    ).length;
-    observe(
-      "only verified permission delivery refreshes membership and revokes durable sessions",
-      bad.status === 401 &&
-        before === priorReads &&
-        runtimeLinear.reads === priorReads + 1 &&
-        good.status === 503 &&
-        member?.active === false &&
-        remaining === 0,
-      {
-        bad: bad.status,
-        good: good.status,
-        before,
-        reads: runtimeLinear.reads,
-        member,
-        remaining,
-        cookieName: WORKSPACE_COOKIE,
-      },
-    );
   }
-  await Bun.sleep(10);
   observe(
-    "installation failure is handled without an unhandled rejection",
+    "startup and GitHub sign-in have no unhandled rejections",
     failures.length === 0,
     failures,
   );
 } finally {
-  readiness.resolve();
   await paws.stop();
 }
 console.log(JSON.stringify(observations));

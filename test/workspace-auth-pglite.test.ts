@@ -85,6 +85,18 @@ describePglite((open) => {
     const db = await connect(open);
     const request = { stateHash: "s", browserHash: "b", bootstrapHash: null, expiresAt: 1_000_000 };
     expect(await db.transaction((q) => saveWorkspaceOAuthRequestSteps(q, request))).toBe(true);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.workspaceOauthRequest).values({
+        ...request,
+        stateHash: "old-provider",
+        verifier: "",
+        provider: "linear",
+        expiresAt: 100,
+      }),
+    );
+    expect(
+      await db.run((q) => consumeWorkspaceOAuthRequestSteps(q, "old-provider", "b", 0)),
+    ).toBeNull();
     expect(await db.run((q) => consumeWorkspaceOAuthRequestSteps(q, "s", "other", 0))).toBeNull();
     expect(
       await db.run((q) => consumeWorkspaceOAuthRequestSteps(q, "s", "b", 2_000_000)),
@@ -99,6 +111,7 @@ describePglite((open) => {
       q.orm.insert(q.t.workspaceOauthRequest).values(
         Array.from({ length: 1_009 }, (_, n) => ({
           stateHash: `full-${n}`,
+          provider: "github",
           browserHash: "b",
           verifier: "",
           expiresAt: n < 10 ? 100 : 2_000_000,

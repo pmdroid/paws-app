@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import type { GitReader } from "../closeout-spec";
 import { checkSecrets, isOwnedSecretName, secretFilesOnDisk, storedSecrets } from "../credentials";
 import {
-  LINEAR_WORKSPACE_REQUIRED,
   loadEnv,
   pawsPaths,
   type EnvSource,
@@ -14,7 +13,6 @@ import {
 } from "../config";
 import type { Db } from "../db";
 import {
-  linearConnected,
   realProbeFacts,
   type CodeHostHealth,
   type GitHubDoctorFacts,
@@ -47,11 +45,8 @@ const FIX = {
   git: "Install git and put it on PATH.",
   bun: "Install Bun 1.4 or newer and run this process with bun.",
   home: "Create ~/.paws and make sure this user can write it.",
-  linearClient:
-    "Set LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET together in the service environment, or remove both and enter the client through the setup link.",
   config: "Fix the setting the detail names, then restart Paws.",
-  workspace: LINEAR_WORKSPACE_REQUIRED,
-  standaloneWorkspace:
+  workspace:
     'Run "paws setup-link", open the link and sign in with GitHub to become the first admin.',
   localWorkspace:
     "Restart Paws with PAWS_SIGN_IN=local, then read its log if the owner is still missing.",
@@ -90,20 +85,10 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       FIX.home,
     ),
   ];
-  if (linearConnected(facts)) {
-    if (facts.linearClient) checks.push(linearClientCheck(facts.linearClient));
-    checks.push(workspaceCheck(probe.env, facts));
-    if (facts.configError !== null)
-      checks.push(check("config", false, facts.configError, FIX.config));
-  } else {
-    // Invariant: A half-set OAuth client blocks sign-in, so it shows even before Linear is connected.
-    if (facts.linearClient && facts.linearClient.error !== null)
-      checks.push(linearClientCheck(facts.linearClient));
-    if (facts.configError !== null)
-      checks.push(check("config", false, facts.configError, FIX.config));
-    if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", NOT_CONNECTED));
-    else if (facts.linearConnected === false) checks.push(standaloneWorkspaceCheck(facts));
-  }
+  if (facts.configError !== null)
+    checks.push(check("config", false, facts.configError, FIX.config));
+  if (facts.local) checks.push(localWorkspaceCheck(facts), note("linear", NOT_CONNECTED));
+  else checks.push(workspaceCheck(facts));
   checks.push(...codeHostRows(probe, facts));
   checks.push(
     closeoutCheck(facts),
@@ -157,7 +142,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   return checks;
 }
 
-// Why: The Linear plugin reports its own client and workspace rows. A core row with the same name stays only when it finds a problem the plugin's rows pass.
+// Why: Keep a core problem visible even when a plugin reports success under the same name.
 export function withSourceChecks(
   core: readonly DoctorCheck[],
   source: readonly DoctorCheck[],
@@ -244,30 +229,10 @@ function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorChe
   return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];
 }
 
-function linearClientCheck(client: NonNullable<ProbeFacts["linearClient"]>): DoctorCheck {
-  if (client.error !== null) return check("linear-client", false, client.error, FIX.linearClient);
-  if (client.client === "unset")
-    return check("linear-client", false, "no Linear OAuth client", FIX.linearClient);
-  return check("linear-client", true, `OAuth client from ${client.client}`);
-}
-
-function workspaceCheck(env: EnvSource, facts: ProbeFacts): DoctorCheck {
-  if (env.PAWS_PUBLIC_DASHBOARD !== "1")
-    return check("linear-workspace", false, "PAWS_PUBLIC_DASHBOARD is not 1", FIX.workspace);
-  if (!facts.workspace)
-    return check(
-      "linear-workspace",
-      false,
-      "no Linear workspace admin has signed in",
-      FIX.workspace,
-    );
-  return check("linear-workspace", true, facts.workspace);
-}
-
-function standaloneWorkspaceCheck(facts: ProbeFacts): DoctorCheck {
+function workspaceCheck(facts: ProbeFacts): DoctorCheck {
   return facts.workspace
     ? check("workspace", true, facts.workspace)
-    : check("workspace", false, "no admin has signed in with GitHub yet", FIX.standaloneWorkspace);
+    : check("workspace", false, "no admin has signed in with GitHub yet", FIX.workspace);
 }
 
 function localWorkspaceCheck(facts: ProbeFacts): DoctorCheck {

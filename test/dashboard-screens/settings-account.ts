@@ -68,7 +68,6 @@ export default [
     path: "/settings/account",
     api: linked,
     async act(page) {
-      await page.getByRole("radio", { name: "Detailed" }).check({ force: true });
       await page.locator("#mcp-connections").scrollIntoViewIfNeeded();
     },
   },

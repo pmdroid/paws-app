@@ -90,7 +90,6 @@ async function wire(issueSources?: readonly IssueSource[]) {
     now: () => Date.now() + skew,
     linearWebhooks: false,
     activityDetail,
-    linearClient: async () => ({ clientId: null, clientSecret: null }),
   });
   return wiring;
 }

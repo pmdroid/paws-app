@@ -12,7 +12,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { themedMarkup } from "./theme";
 import { statePill } from "./format";
 import { render } from "./render";
-import { linearConnectionMarkup } from "./workspace";
 import { runnerDetailMarkup, type Runner } from "./runners";
 
 function markup(html: string) {
@@ -124,13 +123,6 @@ test("run checks, transcripts, and stop controls keep their columns aligned", ()
   const details = action.match(/<details class="([^"]*)"/)?.[1] ?? "";
   expect(details).not.toContain("my-2");
   expect(details).toContain("self-start");
-});
-
-test("the Linear connection is a settings row", () => {
-  const connected = markup(linearConnectionMarkup("Acme & Co"));
-  expect(classNames(connected, "ds-setting")).toHaveLength(1);
-  expect(classNames(connected, "settings-ok")).toHaveLength(1);
-  expect(connected).toContain("Connected · Acme &amp; Co");
 });
 
 test("light appearance does not let the system color scheme paint controls", () => {

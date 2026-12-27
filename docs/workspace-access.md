@@ -1,25 +1,18 @@
 # Workspace access
 
-A new Paws signs people in with GitHub ([Set up Paws with no issue source](setup-without-an-issue-source.md)). To sign in with Linear instead, install the Linear plugin first, then set `PAWS_SIGN_IN=linear`. A Paws where people already sign in with Linear keeps that without the setting: Paws finds its Linear workspace or saved Linear setup at the start and remembers it.
+People sign in to Paws with GitHub. The first person to use the setup link becomes the first admin. After that, an admin invites each person by GitHub login and chooses their role in Paws. Connecting a tracker grants nobody access.
 
-Linear doesn't ship with Paws, so a new Paws with `PAWS_SIGN_IN=linear` creates its database, says that the Linear plugin is missing and stops. Then install the plugin from [a file or the source](plugins.md#install-a-plugin-from-a-file) and start Paws again:
+To use Paws on your own without a GitHub account, [open Paws on your own computer](#open-paws-on-your-own-computer).
 
-```sh
-paws plugin install pmdroid-paws-plugin-linear-<version>.tgz
-```
+## Set up GitHub sign-in
 
-Configure a Linear OAuth app with these callback URLs for your Paws HTTPS origin:
-
-- `/auth/linear/callback` for personal sign-in.
-- `/auth/linear/install/callback` for the workspace app authorization.
-
-Set `LINEAR_CLIENT_ID` and `LINEAR_CLIENT_SECRET` on the server. Until a workspace exists, `paws setup-link` prints a setup link, and the Linear admin who signs in through it claims the instance for their organization. Optionally set `LINEAR_ORGANIZATION_ID` to the ID of the Linear workspace this Paws instance will serve; Paws then refuses installation for any other organization. Set the GitHub App credentials described in [GitHub App](github-app.md) so workspace admins can connect repositories in Integrations.
+[Create a GitHub App](github-app.md#create-the-app) and [set its credentials on the server](github-app.md#configure-paws). Register `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in. This works before you install the GitHub plugin for repository access.
 
 Give Paws a valid TLS certificate and its matching private key. The key must be readable by the Paws process and have mode `0400` or `0600`.
 
 ```sh
 PAWS_PUBLIC_DASHBOARD=1 \
-PAWS_SIGN_IN=linear \
+PAWS_SIGN_IN=github \
 PAWS_PUBLIC_URL=https://paws.example.com:8787 \
 PAWS_HOST=0.0.0.0 \
 PAWS_PORT=8787 \
@@ -28,54 +21,43 @@ PAWS_TLS_CERT_PATH=/etc/paws/tls.crt \
 bun run paws
 ```
 
-Until a workspace exists, Paws starts in setup mode and prints `Setup is open: run "paws setup-link" to get the link`, never the link itself. Run `paws setup-link` on the server to print the setup link, `<PAWS_PUBLIC_URL>/setup?token=…`. Without `LINEAR_CLIENT_ID`, open it to enter the Linear app values in the browser; with the client set on the server, it goes straight to **Sign in with Linear**. The link stays the same across restarts until Linear setup finishes; once it does, `paws setup-link` prints `Setup is complete.` Other pages say that setup is needed and point to `paws setup-link`.
+GitHub is the default for the public dashboard, so you can omit `PAWS_SIGN_IN=github`. Paws accepts only `github` and `local` for this setting.
+
+When Paws says it is ready for the first admin, run `paws setup-link` on the server. Keep the link private. Open it and select **Sign in with GitHub**. Once Paws creates the workspace, the link stops working.
 
 ### Behind a proxy
 
 When a proxy in front of Paws terminates HTTPS, such as a Render web service, set `PAWS_PUBLIC_TLS=proxy` and leave out `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. `PAWS_PUBLIC_URL` stays the `https:` origin the browser sees. Paws loads no certificate and serves plain HTTP on `PAWS_HOST`:`PAWS_PORT`. It treats each request as arriving on that HTTPS origin and keys the sign-in limits on the last `X-Forwarded-For` entry, which the proxy appends, falling back to the socket peer when the header is missing. Proxy mode trusts that the proxy is the only route to `PAWS_PORT` and that the last `X-Forwarded-For` entry is the client; anything that reaches the port directly can choose its own address. Runner control (`PAWS_RUNNER_HOST`) needs its own certificate and is not available in proxy mode yet.
 
-Open the setup link, or the dashboard once a workspace exists, and select **Sign in with Linear**. A Linear workspace admin completes the personal sign-in and approves installing Paws into that same workspace. Paws rechecks their admin membership through the new app authorization, stores encrypted credentials, creates the workspace with that person as its first Paws admin, and starts the connected service automatically. The admin continues to **Integrations** to connect GitHub and map repositories to Linear teams. Once the GitHub App is installed, a Paws admin connects GitHub and adds any repository the installation covers and their GitHub account can read; after that, a Paws admin changes repositories without signing in to GitHub ([GitHub App](github-app.md#integrations)). Installing the App on an organization is done on GitHub by an organization owner.
+## Invite people and manage access
 
-If Linear revokes the app authorization, the dashboard offers **Reconnect Linear**. A workspace admin signs in and authorizes the same installation again. Paws preserves the workspace and its roles. The stored workspace binds reconnection to its organization. If `LINEAR_ORGANIZATION_ID` is set, it must match that stored organization.
+An admin [invites a GitHub login](setup-without-an-issue-source.md#invites) as `member` or `admin`. The invited person opens the dashboard and selects **Sign in with GitHub**. Their first sign-in uses the invitation. Paws recognizes their account even if they change their GitHub login.
 
-### When Linear doesn't work
+In **Workspace › Members**, an admin can filter active or revoked members, change roles, revoke access or restore it. Before revoking access, review the runners and work that will stop. Restoring access doesn't restore runners. You can't revoke your own access or remove the last active admin. **Workspace › Audit history** records changes.
 
-A Paws that already has its workspace and Linear app settings starts and opens without Linear. What still works depends on what is wrong:
-
-| Linear                    | Who gets in                                                       | What to do                                                     |
-| ------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------- |
-| doesn't answer            | people who are signed in                                          | nothing, Paws asks again by itself                             |
-| refuses the saved sign-in | people who are signed in; everyone else sees **Reconnect Linear** | a Linear workspace admin opens `<PAWS_PUBLIC_URL>/auth/linear` |
-| removed the app           | admins who are signed in; everyone else sees **Reconnect Linear** | the same                                                       |
-| has no plugin             | people who are signed in                                          | [install the Linear plugin](plugins.md) and restart Paws       |
-
-Nobody new can sign in with Linear until it works again, and work from Linear waits. All but the first also show as an alert, and a refused sign-in or a removed app shows in Doctor too. A session still ends at its next membership check, at most 6 hours after the last one. [An admin link](#when-nobody-can-sign-in) works in every case. While people sign in with Linear, **Integrations** can't disconnect it, because that would lock everyone out.
-
-Subsequent members use **Sign in with Linear** to open the workspace. A connected instance verifies each user's current membership against its installed Linear workspace.
-
-Paws has two workspace roles: `admin` and `member`. Admins assign roles on Workspace > Members lists workspace members and lets administrators filter active or revoked access, change roles, revoke access and restore it. Before revoking someone, review the confirmation naming the runners and work it will stop. Changes appear in Workspace > Audit history.
-
-You cannot revoke yourself or remove the last active administrator. Restoring a member does not restore their runners. Their new work runs in issue VMs. Ask an administrator to change members or roles.
+Paws keeps your GitHub no-reply address and uses it for work you start unless you choose another account or revoke consent in [GitHub credit](github-app.md#credit-link). Paws never needs your private email address.
 
 ### When nobody can sign in
 
-An admin gets in without Linear or GitHub from the server Paws runs on:
+Run `paws admin-link` on the server as the user Paws runs as, with the same `PAWS_HOME`, `PAWS_DATABASE_URL` and `PAWS_PUBLIC_URL`. On the built-in database, stop Paws first, run the command, then start Paws and open the link.
+
+If there are several admins, use the GitHub no-reply address the command lists for the admin who needs access.
 
 ```sh
-paws admin-link ada@example.com
+paws admin-link 12345+ada@users.noreply.github.com
 ```
 
-It prints a link that signs that person in once, within 15 minutes. Run it as the user Paws runs as, with the same `PAWS_HOME`, `PAWS_DATABASE_URL` and `PAWS_PUBLIC_URL`. Leave out the email when there is one admin. On the built-in database, stop Paws first, run the command, then start Paws and open the link. The link works only for someone who is already an active admin, and Workspace > Audit history records it.
+The link signs in an active admin once, within 15 minutes. **Workspace › Audit history** records its use.
 
-Paws still asks Linear first, so someone removed there stays out. Only when Linear doesn't answer does the link stand in for that membership check. Without Linear, a sign-in lasts until the next check, at most 6 hours after the last one. After that, make another link.
+## Link your Linear account
 
-## Sign in with GitHub, without Linear
+You can [start work from the dashboard](setup-without-an-issue-source.md#start-the-first-work-item) without a tracker. To delegate issues in Linear, first ask a Paws admin to [connect Linear](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
 
-Paws can also run with no Linear installation. Without `PAWS_SIGN_IN`, or with `PAWS_SIGN_IN=github`, people sign in with GitHub and only the people an admin invited get in. [Set up Paws with no issue source](setup-without-an-issue-source.md) covers the App callback, the first sign-in, invites and starting work from the dashboard. Linear is optional: a workspace that never connects Linear starts and runs, and Doctor shows no Linear rows for it. A workspace that does connect Linear later keeps the same webhook address and sign-in when its Linear deliveries move to the Linear plugin ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
+1. Sign in to Paws with GitHub and open **Settings › Your account › Tracker accounts**.
+2. Select **Link** for Linear and authorize your own account. Paws keeps your Linear account ID and discards the sign-in token.
+3. Delegate an issue in Linear. Paws uses the link to find your Paws membership and agent accounts. If you delegated before linking, the session shows a link to **Your account** and no work starts. After linking, delegate again.
 
-Work started in Paws runs, pushes, opens its pull request and merges with no Linear connected. Paws holds every start when neither Linear nor GitHub sign-in is set up. With Linear connected too, work started in Paws does not wait for Linear changes to sync; work from Linear still does.
-
-Sign-in with GitHub asks GitHub only who the person is. Paws keeps that account's GitHub no-reply address, never a private one. Paws uses it for work you start unless you choose another account or revoke consent in [GitHub credit](github-app.md#credit-link). To delegate work from Linear, link your Linear account once in **Settings > Your account > Tracker accounts**.
+Select **Unlink** under **Tracker accounts** to remove your link. An admin can disconnect or reconnect the workspace's Linear integration under **Integrations**. These changes leave GitHub sign-in and Paws roles alone.
 
 ## Open Paws on your own computer
 
@@ -103,31 +85,9 @@ Earlier versions also opened on `127.0.0.1` with neither setting. After the upda
 - If it never had a workspace or a Linear or GitHub credential, start it once with `PAWS_SIGN_IN=local`.
 - Otherwise set up the public dashboard with sign-in. `PAWS_PUBLIC_URL` can be an HTTPS address that only your network reaches.
 
-## Admission
+## Repository access
 
-There is one admission mode: automatic. No admin approves a new member. When a person signs in with Linear, Paws reads their current Linear membership and creates their Paws membership as `member`; a Linear workspace admin becomes `admin`. A role an admin set by hand survives later syncs.
-
-Who may delegate an issue to Paws is decided when the delegation arrives, with the person's live Linear membership. Each refusal ends the session with an error that starts "Paws did not start this work.":
-
-| Delegator                      | Reason in the error                                                      |
-| ------------------------------ | ------------------------------------------------------------------------ |
-| Inactive Linear account        | Your Linear account is not active.                                       |
-| Linear guest                   | Linear guests can't use Paws.                                            |
-| Not in the issue's Linear team | You are not a member of this issue's Linear team.                        |
-| Inactive Paws membership       | Your Paws workspace membership is not active.                            |
-| Never signed in to Paws        | Paws could not start work. Link your tracker in Settings › Your account. |
-
-## A first delegation
-
-A Linear member signs in to Paws once before delegating an issue. If they haven't, Paws doesn't start and the Linear session shows a link to **Settings › Your account**. After signing in, delegate the issue again.
-
-### Repository access
-
-Repository access comes from the Linear team to repository mapping in Integrations. A team with mappings uses only those repositories; a team without any may use any repository in the catalog. A delegation Paws cannot place ends with one response that says why, instead of "Cancelled from Linear.":
-
-- "<team> has no repository in Paws yet. Ask <admins> to map one in Integrations, then delegate again."
-- "<owner/repo> isn't mapped to <team> in Paws."
-- "You're not a member of <team> in Paws."
+An admin [chooses repositories in Integrations](github-app.md#integrations). For work from Linear, map the repositories to the teams that can use them. If a delegation says the repository isn't available to your team, ask an admin to check the mapping, then delegate again.
 
 ## MCP connections
 

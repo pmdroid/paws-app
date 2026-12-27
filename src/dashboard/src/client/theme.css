@@ -1827,13 +1827,6 @@ a.visual-review-frame:focus-visible {
 .login-panel > h1 + .setup-lede {
   margin-top: calc(-1 * var(--s-3));
 }
-.login-note {
-  padding-top: var(--s-4);
-  border-top: 1px solid var(--g3);
-  color: var(--g7);
-  font-size: var(--t-meta);
-  line-height: 18px;
-}
 .page-error {
   display: flex;
   align-items: center;

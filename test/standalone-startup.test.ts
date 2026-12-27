@@ -33,7 +33,6 @@ test("a workspace with no Linear connection starts and Doctor fails no Linear ro
     });
     expect(response.status).toBe(200);
     const probe = await realProbe(env, paws.store, createFakeGitReader());
-    expect(probe.facts.linearInstalled).toBe(false);
     const checks = doctorChecks(probe);
     expect(checks.filter((check) => check.name.startsWith("linear"))).toEqual([]);
     expect(checks.find((check) => check.name === "workspace")).toMatchObject({
@@ -99,3 +98,21 @@ test("GitHub setup and an invitation admit two members without Linear", async ()
     await close();
   }
 });
+
+test("an existing workspace without GitHub sign-in cannot be claimed as an empty Paws", async () => {
+  const home = await migratedHome();
+  await withHomeStore(home, (db) =>
+    seed(db, (q) =>
+      q.orm
+        .insert(q.t.workspace)
+        .values({ id: "old", name: "Existing", linearOrganizationId: "org", createdAt: 1 }),
+    ),
+  );
+  const launch = async () => {
+    const paws = await startPaws(githubEnv(home));
+    await paws.stop();
+  };
+  await expect(launch()).rejects.toThrow(
+    "This database already has a workspace without GitHub sign-in.",
+  );
+}, 60_000);

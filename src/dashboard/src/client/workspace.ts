@@ -8,10 +8,8 @@ import { renderMarkup } from "./theme";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
-import { renderSetupScreen, TWO_ROLE_REQUIREMENT } from "./setup-screen";
+import { renderSetupScreen } from "./setup-screen";
 import { errorBanner } from "./page-states";
-import { latestDoctorChecks } from "./doctor-checks";
-import { mountSecretRotations } from "./secret-rotation";
 import { routeHref } from "./route";
 import { settingsButtons } from "./settings-forms";
 import { settingsStatus } from "./settings-markup";
@@ -29,8 +27,6 @@ type BrowserSession = {
   setup?: { complete: boolean };
   /* Invariant: A local Paws has one owner and no sign-in. The server stores it, so nothing here guesses it from a missing route. */
   mode?: "local" | "connected";
-  /* Invariant: How people sign in: with Linear, or with GitHub when Paws runs without Linear. Null on a local Paws. */
-  signIn?: "linear" | "github" | null;
 };
 
 const SIGN_IN_RETURN = "paws.signInReturn";
@@ -86,14 +82,6 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   let response: Response;
   try {
     response = await fetch("/api/auth/session", { cache: "no-store" });
-    for (
-      let attempt = 0;
-      response.status === 503 && location.search.includes("connecting=1") && attempt < 40;
-      attempt++
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      response = await fetch("/api/auth/session", { cache: "no-store" });
-    }
   } catch (caughtError3) {
     journalCaught(caughtError3, "workspace.initializeWorkspaceAccess.fetch", null);
     if (root !== null) {
@@ -108,66 +96,18 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       journalCaught(caughtError4, "workspace.initializeWorkspaceAccess.json", null);
       return null;
     })) as {
-      onboarding?: boolean;
       configured?: boolean;
-      reconnect?: boolean;
-      signIn?: "linear" | "github";
-      linearMissing?: boolean;
     } | null;
-    const onboarding = state?.onboarding === true;
-    const reconnect = state?.reconnect === true;
     const configured = state?.configured !== false;
-    const reason = new URLSearchParams(location.search).get("onboarding");
-    const messages: Record<string, string> = {
-      "admin-required":
-        "A Linear workspace admin needs to authorize Paws. Sign in with an admin account to continue.",
-      "workspace-mismatch":
-        "Choose the same Linear workspace for sign-in and app authorization. Try again.",
-      "already-connected": "This server is already connected. Sign in to open your workspace.",
-      failed: "Linear authorization was not completed. Try again.",
-    };
-    const error = reason ? messages[reason] : undefined;
     document.body.classList.add("paws-login");
     setLoginLayout(true);
     const content = document.querySelector("#page-content");
     rememberSignInReturn();
     const evidence = /^(?:\/dashboard)?\/evidence\/[^/]+\/?$/.test(location.pathname);
-    if (state?.signIn === "github") {
-      if (content !== null)
-        renderMarkup(
-          content,
-          `<section class="login-panel"><h1>${evidence ? "Sign in to view this evidence" : "Sign in to Paws"}</h1><p class="setup-lede">Use the GitHub account a workspace admin invited.</p>${configured ? '<a class="btn primary" href="/auth/github">Sign in with GitHub</a>' : '<p role="status">The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.</p>'}</section>`,
-        );
-      if (root !== null) root.hidden = true;
-      return false;
-    }
-    if (state?.linearMissing === true) {
-      if (content !== null)
-        renderMarkup(
-          content,
-          `<section class="login-panel"><h1>Sign-in needs the Linear plugin</h1><p class="setup-lede">People sign in to this Paws with Linear, but its Linear plugin isn't running.</p><p role="status">On the Paws server, run <code>paws plugin install &lt;file&gt;</code> and restart Paws. To get in before that, an admin runs <code>paws admin-link</code> there.</p></section>`,
-        );
-      if (root !== null) root.hidden = true;
-      return false;
-    }
-    const heading = reconnect
-      ? "Reconnect Linear"
-      : onboarding
-        ? "Connect your workspace"
-        : evidence
-          ? "Sign in to view this evidence"
-          : "Sign in to Paws";
-    const lead = reconnect
-      ? "Linear access was revoked. Sign in as a workspace admin and authorize Paws again to reconnect."
-      : onboarding
-        ? "Sign in with Linear, authorize Paws for your workspace, then connect GitHub and a runner. A Linear workspace admin needs to complete this first step."
-        : evidence
-          ? "Use your Linear account to see this Closeout video or screenshot. Paws opens this link again after you sign in."
-          : "Use your Linear account to open your workspace.";
     if (content !== null)
       renderMarkup(
         content,
-        `<section class="login-panel"><h1>${heading}</h1><p class="setup-lede">${lead}</p>${error ? errorBanner(error) : ""}${configured ? '<a class="btn primary" href="/auth/linear">Sign in with Linear</a>' : '<p role="status">The Paws server needs its Linear app credentials. Ask the server operator to configure them, then reload this page.</p>'}${evidence || reconnect ? "" : `<p class="login-note">${TWO_ROLE_REQUIREMENT}</p>`}</section>`,
+        `<section class="login-panel"><h1>${evidence ? "Sign in to view this evidence" : "Sign in to Paws"}</h1><p class="setup-lede">Use the GitHub account a workspace admin invited.</p>${configured ? '<a class="btn primary" href="/auth/github">Sign in with GitHub</a>' : '<p role="status">The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.</p>'}</section>`,
       );
     if (root !== null) root.hidden = true;
     return false;
@@ -193,10 +133,9 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   }
   const session = (await response.json()) as BrowserSession;
   const local = session.mode === "local";
-  const linear = !local && session.signIn !== "github";
   setWorkspaceReader(
     JSON.stringify([session.userId ?? null, session.workspaceId, session.role]),
-    !linear,
+    true,
   );
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
@@ -213,8 +152,6 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       renderSetupScreen(content, {
         admin: session.role === "admin",
         csrfToken: session.csrfToken,
-        linear,
-        workspace: named,
         signOut: () => signOut(session.csrfToken),
       });
     return false;
@@ -238,17 +175,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   }
   renderMarkup(
     root,
-    `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(named, linearRuns) : ""}${session.codeHostMissing ? GITHUB_MISSING : ""}`,
+    `<div id="account-settings" data-settings-page="account"></div>${session.codeHostMissing ? GITHUB_MISSING : ""}`,
   );
   initializeAccountSettings(
     root.querySelector<HTMLElement>("#account-settings")!,
-    { ...session, workspace: named, linear },
+    { ...session, workspace: named },
     () => signOut(session.csrfToken),
   );
-  if (session.role === "admin") {
-    if (linear && linearRuns) initializeLinearRotations(root, session.csrfToken);
-    if (!session.codeHostMissing) initializeWorkspaceGitHub(root, session.csrfToken, linear);
-  }
+  if (session.role === "admin" && !session.codeHostMissing)
+    initializeWorkspaceGitHub(root, session.csrfToken);
   showWorkspaceSettingsPage(page());
   return true;
 }
@@ -264,52 +199,6 @@ export function showWorkspaceSettingsPage(page: SettingsPage | null): void {
     .querySelector("#account-settings")
     ?.classList.toggle("profile-only", page === "agent-accounts");
   settingsPageShown(page);
-}
-
-const LINEAR_ENVIRONMENT = [
-  ["linear-client", ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"]],
-  ["linear-webhook", ["LINEAR_WEBHOOK_SECRET"]],
-] as const;
-
-function initializeLinearRotations(root: HTMLElement, csrfToken: string) {
-  const section = root.querySelector("#workspace-linear-integration");
-  const rotations = mountSecretRotations(section, csrfToken, [
-    {
-      id: "linear-client",
-      label: "OAuth client",
-      path: "/api/settings/linear-client",
-      fields: [
-        { name: "clientSecret", label: "New client secret" },
-        { name: "clientId", label: "New client ID, if it changed", optional: true, plain: true },
-      ],
-    },
-    {
-      id: "linear-webhook",
-      label: "Webhook secret",
-      path: "/api/settings/linear-client/webhook-secret",
-      fields: [{ name: "webhookSecret", label: "New webhook secret" }],
-    },
-  ]);
-  const sync = () => {
-    if (!rotations.container.isConnected)
-      return document.removeEventListener("paws:doctor-checks", sync);
-    for (const [name, variables] of LINEAR_ENVIRONMENT) {
-      const check = latestDoctorChecks().find((entry) => entry.name === name);
-      if (check?.ok && /\benvironment\b/.test(check.detail))
-        rotations.setVariables(name, [...variables]);
-    }
-  };
-  document.addEventListener("paws:doctor-checks", sync);
-  sync();
-}
-
-export function linearConnectionMarkup(name: string, runs = true): string {
-  return `<section data-settings-page="integrations" id="workspace-linear-integration">${settingsSection("Linear")}${settingsRow(
-    { label: "Connection", hint: "Work, planning and questions stay in Linear." },
-    runs
-      ? settingsStatus("ok", `Connected · ${name}`)
-      : settingsStatus("attention", "The Linear plugin isn't running"),
-  )}</section>`;
 }
 
 const GITHUB_MISSING = `<section data-settings-page="integrations" id="workspace-github-integration">${settingsSection("GitHub")}${settingsRow(

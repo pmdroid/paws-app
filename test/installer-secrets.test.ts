@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { ensureLayout, pawsPaths, readVmProviderToken } from "../src/config";
 import { saveSecret } from "../src/credentials";
 import {
-  BROWSER_SETUP_LINE,
   defaultEnvFile,
   GITHUB_SIGN_IN_BROWSER_SETUP_LINE,
   runSecretsStep,
@@ -22,43 +21,24 @@ beforeEach(() => {
 
 afterEach(() => rmSync(join(home, ".."), { recursive: true, force: true }));
 
-function run(
-  publicUrl: string | null = "https://paws.example.ts.net/",
-  signIn: "linear" | "github" = "linear",
-): {
+function run(publicUrl: string | null = "https://paws.example.ts.net/"): {
   stdout: string;
 } {
   let stdout = "";
   runSecretsStep({
     home,
+    local: false,
     prompter: { say: (text) => (stdout += `${text}\n`) },
     publicUrl,
-    signIn,
   });
   return { stdout };
 }
-
-test("no credential is asked and the setup link and browser line are printed", async () => {
-  const secrets = pawsPaths(home).secretsDir;
-  await saveSecret(join(secrets, "setup-token"), "token-4711");
-  const { stdout } = run();
-  expect(stdout).toBe(
-    [
-      "Public URL: https://paws.example.ts.net",
-      "https://paws.example.ts.net/setup?token=token-4711",
-      BROWSER_SETUP_LINE,
-      "",
-    ].join("\n"),
-  );
-  expect(stdout).toContain(setupLink(secrets, "https://paws.example.ts.net"));
-  expect(stdout).not.toContain("[not set]");
-});
 
 test("with GitHub sign-in it names no Linear step and prints the GitHub sign-in callback", async () => {
   const secrets = pawsPaths(home).secretsDir;
   await saveSecret(join(secrets, "setup-token"), "token-4711");
   const before = readdirSync(secrets).sort();
-  const { stdout } = run("https://paws.example.ts.net/", "github");
+  const { stdout } = run();
   expect(stdout).toBe(
     [
       "Public URL: https://paws.example.ts.net",
@@ -68,12 +48,13 @@ test("with GitHub sign-in it names no Linear step and prints the GitHub sign-in 
       "",
     ].join("\n"),
   );
+  expect(stdout).toContain(setupLink(secrets, "https://paws.example.ts.net"));
   expect(stdout.toLowerCase()).not.toContain("linear");
   expect(readdirSync(secrets).sort()).toEqual(before);
 });
 
 test("with GitHub sign-in and no public URL the callback names the variable to prefix", () => {
-  const { stdout } = run(null, "github");
+  const { stdout } = run(null);
   expect(stdout).toContain("GitHub sign-in callback URL: <PAWS_PUBLIC_URL>/auth/github/callback");
   expect(stdout.toLowerCase()).not.toContain("linear");
 });
@@ -117,11 +98,11 @@ async function cli(envFile: string): Promise<string> {
 
 test("install secrets with stdin closed reads --env-file and leaves its bytes unchanged", async () => {
   const envFile = join(home, "..", "https.env");
-  const text = `PAWS_HOME=${home}\nPAWS_SIGN_IN=linear\nPAWS_PUBLIC_URL="https://paws.example.ts.net/"\n# kept`;
+  const text = `PAWS_HOME=${home}\nPAWS_SIGN_IN=github\nPAWS_PUBLIC_URL="https://paws.example.ts.net/"\n# kept`;
   writeFileSync(envFile, text);
   const missing = await cli(envFile);
   expect(missing).toBe(
-    `Public URL: https://paws.example.ts.net\n${SETUP_LINK_HINT}\n${BROWSER_SETUP_LINE}\n`,
+    `Public URL: https://paws.example.ts.net\n${SETUP_LINK_HINT}\n${GITHUB_SIGN_IN_BROWSER_SETUP_LINE}\nGitHub sign-in callback URL: https://paws.example.ts.net/auth/github/callback\n`,
   );
   await saveSecret(join(pawsPaths(home).secretsDir, "setup-token"), "token-4711");
   const link = "https://paws.example.ts.net/setup?token=token-4711";
@@ -129,7 +110,7 @@ test("install secrets with stdin closed reads --env-file and leaves its bytes un
   expect(readFileSync(envFile, "utf8")).toBe(text);
 });
 
-test("install secrets covers both sign-ins when --env-file names none", async () => {
+test("install secrets prints the GitHub callback when --env-file names no sign-in", async () => {
   const envFile = join(home, "..", "https.env");
   writeFileSync(envFile, `PAWS_HOME=${home}\nPAWS_PUBLIC_URL=https://paws.example.ts.net\n`);
   await saveSecret(join(pawsPaths(home).secretsDir, "setup-token"), "token-4711");
@@ -137,9 +118,15 @@ test("install secrets covers both sign-ins when --env-file names none", async ()
     [
       "Public URL: https://paws.example.ts.net",
       "https://paws.example.ts.net/setup?token=token-4711",
-      BROWSER_SETUP_LINE,
+      GITHUB_SIGN_IN_BROWSER_SETUP_LINE,
       "GitHub sign-in callback URL: https://paws.example.ts.net/auth/github/callback",
       "",
     ].join("\n"),
   );
+});
+
+test("a local install has no sign-in callback", async () => {
+  const envFile = join(home, "..", "https.env");
+  writeFileSync(envFile, `PAWS_HOME=${home}\nPAWS_SIGN_IN=local\n`);
+  expect(await cli(envFile)).not.toContain("sign-in callback");
 });

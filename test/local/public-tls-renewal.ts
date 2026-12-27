@@ -1,6 +1,3 @@
-import { fixtureLinearToken } from "../fixtures/linear-sign-in";
-import { saveLinearSignIn } from "../helpers";
-import { installPackagedPlugin } from "../packaged-plugin";
 import { pgliteServer, tempStore } from "../pglite";
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
@@ -136,7 +133,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
     LINEAR_APP_USER_ID: "app",
     PAWS_WEBHOOKS: "false",
     PAWS_PUBLIC_DASHBOARD: "1",
-    PAWS_SIGN_IN: "linear",
+    PAWS_SIGN_IN: "github",
     PAWS_PUBLIC_URL: "https://localhost",
     PAWS_TLS_KEY_PATH: keyPath,
     PAWS_TLS_CERT_PATH: certPath,
@@ -266,20 +263,14 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
   const itemId = "TLS-1";
   stage(old);
   const database = await pgliteServer();
-  await installPackagedPlugin(database.store, "linear");
-  await saveLinearSignIn(database.store, join(home, "secrets"), fixtureLinearToken());
   const cliEnv = { ...env, PAWS_DATABASE_URL: database.url };
   function runCli(logName: string) {
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        "--preload",
-        "./test/fixtures/workspace-runtime-linear.ts",
-        "src/index.ts",
-      ],
-      { cwd, env: cliEnv, stdout: "pipe", stderr: "pipe" },
-    );
+    const child = Bun.spawn([process.execPath, "--no-env-file", "src/index.ts"], {
+      cwd,
+      env: cliEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     let output = "",
       error = "";
     const stdout = (async () => {

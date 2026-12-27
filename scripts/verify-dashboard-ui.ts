@@ -172,7 +172,7 @@ async function prepareDashboard() {
       [
         ["setup-admin", f.adminCookie, "Choose repositories"],
         ["setup-member", f.cookie, "An admin is still setting up Paws."],
-        ["sign-in", "", "After setup, other people only need to sign in with Linear."],
+        ["sign-in", "", "Use the GitHub account a workspace admin invited."],
       ] as const
     ).flatMap((screen) => [1440, 390].map((size) => [...screen, size] as const))) {
       current = `${name}@${width}`;
@@ -205,10 +205,16 @@ async function prepareDashboard() {
           name === "setup-admin" ? 1 : 0,
         );
       }
+      if (name === "sign-in") {
+        await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toHaveAttribute(
+          "href",
+          "/auth/github",
+        );
+      }
       if (name === "setup-admin") {
         await page.getByLabel("Match acme/app to Team").check();
         await page.getByRole("button", { name: "Save repository access" }).click();
-        await expect(page.locator("[data-setup-github] [data-feedback]")).toHaveText(REFUSAL);
+        await expect(page.locator("[data-setup-github] [data-save-result]")).toHaveText(REFUSAL);
       }
       await page.evaluate(() => scrollTo(0, 0));
       await page.screenshot({ path: join(out, `${name}-${width}.png`), fullPage: true });
@@ -408,6 +414,17 @@ try {
       now: Date.now(),
     });
     await verifyAlerts();
+  } else if (args.includes("--workspace-access")) {
+    await prepareDashboard();
+    for (const width of [1440, 390]) {
+      const admin = await open(width, f.adminCookie);
+      await verifyIntegrations(admin, width);
+      await admin.context().close();
+    }
+    expect(errors).toEqual([]);
+    console.log(
+      `Verified workspace sign-in, setup and Integrations at 1440px and 390px. Screenshots in ${out}`,
+    );
   } else if (args.includes("--costs")) await verifyCosts();
   else if (args.includes("--costs-settings")) await verifyCostsSettings();
   else if (issueCiOnly) {
@@ -1344,6 +1361,51 @@ async function captureDesignScreens() {
   }
   expect(errors).toEqual([]);
   console.log(`Captured dashboard screenshots in ${out}`);
+}
+
+async function verifyIntegrations(admin: Page, width: number) {
+  await admin.route("**/api/workspaces/github-connect", (route) =>
+    route.fulfill({
+      json: {
+        status: "connected",
+        canManage: true,
+        requiresSignIn: false,
+        repositoryCount: 1,
+        lastDelivery: { event: "check_suite", receivedAt: Date.now() },
+      },
+    }),
+  );
+  await admin.route("**/api/workspaces/github-setup*", (route) =>
+    route.fulfill({
+      json: {
+        signedIn: true,
+        cached: true,
+        installationId: "1",
+        repositories: [
+          { repository: "acme/app", private: true },
+          { repository: "acme/site", private: false },
+        ],
+        teams: [{ id: "team", name: "Team", key: "TEAM" }],
+        mappings: [{ repository: "acme/app", teamId: "team" }],
+        refreshedAt: Date.now() - 120_000,
+      },
+    }),
+  );
+  await visit(
+    admin,
+    width,
+    "integrations-admin",
+    "/dashboard/workspace/integrations",
+    "Integrations",
+  );
+  const github = admin.locator("#workspace-github-integration");
+  await expect(github.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
+  await expect(github.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
+  await expect(github.getByLabel("Match acme/app to Team")).toBeChecked();
+  await expect(github.getByLabel("Match acme/site to Team")).not.toBeChecked();
+  await expect(github.getByRole("button", { name: "Save repository access" })).toBeVisible();
+  await admin.unroute("**/api/workspaces/github-connect");
+  await admin.unroute("**/api/workspaces/github-setup*");
 }
 
 async function verifyDashboard() {
@@ -2510,48 +2572,7 @@ async function verifyDashboard() {
     await visit(page, width, "issue-vms-member", "/dashboard/workspace/issue-vms", "Issue VMs");
     await expect(page.locator("#settings-head-actions")).toHaveText("View only");
     await expect(page.locator("#issue-vm-settings :is(input, select, button)")).toHaveCount(0);
-    await admin.route("**/api/workspaces/github-connect", (route) =>
-      route.fulfill({
-        json: {
-          status: "connected",
-          canManage: true,
-          requiresSignIn: false,
-          repositoryCount: 1,
-          lastDelivery: { event: "check_suite", receivedAt: Date.now() },
-        },
-      }),
-    );
-    await admin.route("**/api/workspaces/github-setup*", (route) =>
-      route.fulfill({
-        json: {
-          signedIn: true,
-          cached: true,
-          installationId: "1",
-          repositories: [
-            { repository: "acme/app", private: true },
-            { repository: "acme/site", private: false },
-          ],
-          teams: [{ id: "team", name: "Team", key: "TEAM" }],
-          mappings: [{ repository: "acme/app", teamId: "team" }],
-          refreshedAt: Date.now() - 120_000,
-        },
-      }),
-    );
-    await visit(
-      admin,
-      width,
-      "integrations-admin",
-      "/dashboard/workspace/integrations",
-      "Integrations",
-    );
-    const github = admin.locator("#workspace-github-integration");
-    await expect(github.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
-    await expect(github.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
-    await expect(github.getByLabel("Match acme/app to Team")).toBeChecked();
-    await expect(github.getByLabel("Match acme/site to Team")).not.toBeChecked();
-    await expect(github.getByRole("button", { name: "Save repository access" })).toBeVisible();
-    await admin.unroute("**/api/workspaces/github-connect");
-    await admin.unroute("**/api/workspaces/github-setup*");
+    await verifyIntegrations(admin, width);
     for (const [reader, name, canManage] of [
       [admin, "settings-agent-accounts", true],
       [page, "settings-agent-accounts-member", false],

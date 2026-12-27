@@ -46,5 +46,5 @@ export type RateLimiter = ReturnType<typeof createRateLimiter>;
 
 export const ONBOARDING_RATE_LIMITS = {
   startsPerIp: { name: "onboarding.start.ip", limit: 10, windowMs: 60_000 },
-  failedCallbacksPerIp: { name: "linear.callback.failed.ip", limit: 5, windowMs: 10 * 60_000 },
+  failedCallbacksPerIp: { name: "github.callback.failed.ip", limit: 5, windowMs: 10 * 60_000 },
 } as const satisfies Record<string, RateLimitRule>;

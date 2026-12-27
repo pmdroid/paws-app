@@ -150,7 +150,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db; member
     const browser = await requestWorkspaceSession(store, request);
     if (!browser)
       return page(
-        `<p><a href="${scope ? "/auth/linear" : "/dashboard"}" target="_blank" rel="noopener noreferrer">Sign in to Paws</a>, then return here and reload.</p>`,
+        `<p><a href="/auth/github" target="_blank" rel="noopener noreferrer">Sign in to Paws</a>, then return here and reload.</p>`,
         401,
       );
     const actor = await member(browser.principal, signal);

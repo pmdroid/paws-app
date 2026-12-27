@@ -514,8 +514,6 @@ const LINEAR_IMPORTERS = [
   "index.ts",
   "loop/orchestrator.ts",
   "loop/session-activity.ts",
-  "onboarding/reconnect.ts",
-  "onboarding/route.ts",
   "server/hoot-integration.ts",
   "server/hoot-links.ts",
   "server/issue-vm-debug.ts",

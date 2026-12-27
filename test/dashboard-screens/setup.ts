@@ -18,7 +18,7 @@ const setup: SetupResponse = {
   delegated: false,
 };
 
-function session(role: "admin" | "member", signIn: "linear" | "github" = "linear") {
+function session(role: "admin" | "member") {
   return {
     userId: "aisha",
     role,
@@ -26,7 +26,7 @@ function session(role: "admin" | "member", signIn: "linear" | "github" = "linear
     workspaceId: "workspace",
     csrfToken: "fixture",
     workspaces: [{ id: "workspace", name: "Acme", role }],
-    signIn,
+    signIn: "github",
     setup: { complete: false },
   };
 }
@@ -60,14 +60,8 @@ const catalog = {
     { repository: "acme/docs", private: false },
     { repository: "acme/infra", private: true },
   ],
-  teams: [
-    { id: "eng", name: "Engineering", key: "ENG" },
-    { id: "web", name: "Web", key: "WEB" },
-  ],
-  mappings: [
-    { repository: "acme/platform", teamId: "eng" },
-    { repository: "acme/web", teamId: "web" },
-  ],
+  teams: [{ id: "workspace", name: "Acme", key: "" }],
+  mappings: [{ repository: "acme/platform", teamId: "workspace" }],
 };
 
 const signedOut = { "/api/auth/session": 401 };
@@ -139,31 +133,10 @@ export default [
     ready: "[data-repository-rows] table",
   },
   {
-    name: "setup-github-repositories-no-linear",
-    path: "/",
-    api: {
-      "/api/auth/session": session("admin", "github"),
-      ...repositories,
-      "/api/workspaces/github-setup": {
-        ...catalog,
-        teams: [{ id: "workspace", name: "Acme", key: "" }],
-        mappings: [{ repository: "acme/platform", teamId: "workspace" }],
-      },
-    },
-    ready: "[data-repository-rows] table",
-  },
-  {
     name: "setup-member",
     path: "/",
     api: { "/api/auth/session": session("member") },
     ready: "[data-setup-screen=member]",
-  },
-  {
-    name: "sign-in-linear",
-    path: "/",
-    api: { "/api/auth/session": { error: "Sign in to Paws.", configured: true } },
-    status: signedOut,
-    ready: ".login-panel",
   },
   {
     name: "sign-in-github",
@@ -175,9 +148,11 @@ export default [
     ready: ".login-panel",
   },
   {
-    name: "sign-in-failed",
-    path: "/?onboarding=admin-required",
-    api: { "/api/auth/session": { error: "Sign in to Paws.", configured: true } },
+    name: "sign-in-unconfigured",
+    path: "/",
+    api: {
+      "/api/auth/session": { error: "Sign in to Paws.", configured: false, signIn: "github" },
+    },
     status: signedOut,
     ready: ".login-panel",
   },

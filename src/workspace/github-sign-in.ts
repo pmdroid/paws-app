@@ -12,7 +12,6 @@ export const GITHUB_SIGN_IN_CALLBACK = "/auth/github/callback";
 
 export type GitHubSignInUser = { id: number; login: string; name: string; email: string };
 
-/* Invariant: Starts a GitHub App user authorization for signing in to a workspace without Linear. */
 export async function beginGitHubSignIn(
   store: Db,
   options: {
@@ -30,7 +29,6 @@ export async function beginGitHubSignIn(
     browserHash,
     bootstrapHash: options.bootstrap === null ? null : workspaceTokenHash(options.bootstrap),
     expiresAt: options.now + 10 * 60_000,
-    provider: "github" as const,
   };
   if (!(await store.transaction((q) => saveWorkspaceOAuthRequestSteps(q, row))))
     return Response.json(
@@ -69,7 +67,7 @@ export async function completeGitHubSignIn(
   const { browser, browserHash, mcp } = attempt;
   const stateHash = workspaceTokenHash(state);
   const pending = await store.run((q) =>
-    consumeWorkspaceOAuthRequestSteps(q, stateHash, browserHash, options.now, "github"),
+    consumeWorkspaceOAuthRequestSteps(q, stateHash, browserHash, options.now),
   );
   if (pending === null) throw new Error("The GitHub sign-in request is invalid or expired.");
   const code = url.searchParams.get("code");

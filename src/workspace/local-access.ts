@@ -18,7 +18,6 @@ const CONNECT_PATHS = [
   "/api/workspaces/github-integration",
   "/api/workspaces/github-attribution",
   "/api/workspaces/invites",
-  "/api/settings/linear-client",
   ...SIGN_IN_SOURCES.map((source) => `${SOURCES_PATH}/${source}`),
 ];
 const SIGN_IN_PATH = /^\/(setup|auth|onboard)(\/|$)/;
@@ -217,7 +216,6 @@ export function startLocalWorkspaceAccess(options: {
   };
   return {
     access: Promise.resolve(access),
-    refresh: async () => {},
     async stop() {
       closed = true;
       await Promise.allSettled([...operations]);

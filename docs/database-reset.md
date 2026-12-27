@@ -8,7 +8,7 @@ Paws ignores any old SQLite database files. Remove them manually when no longer 
 
 Nothing in the old database is copied. Work items, questions, evidence, settings saved in the dashboard and connections all start empty. After the upgrade:
 
-1. Sign in to the dashboard as a Linear workspace admin. Paws makes the workspace again with that person as its first admin, as on a new install ([Workspace access](workspace-access.md)). Connect Linear again in **Settings** if Paws asks. Members join again by signing in.
+1. Use the [setup link](workspace-access.md) to sign in with GitHub as the first admin, then invite members by GitHub login. To use Linear, [connect the plugin](setup-without-an-issue-source.md#connect-linear-later) and have each member link their account.
 2. Connect GitHub again in **Settings**: the GitHub App in **Integrations**, then choose the repositories and their Linear teams ([GitHub App](github-app.md)).
 3. Enroll each VM host again. A host keeps its old identity and the new database does not know it, so on each host stop the daemon and move its identity aside, then run a new command from **Add a machine** ([Enroll a remote Linux runner](runner-enrollment.md#add-the-host)):
 

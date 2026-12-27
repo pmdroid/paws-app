@@ -9,7 +9,6 @@ import {
   signInModeOf,
   tailscaleAuthKeyStatus,
   vmProviderTokenStatus,
-  pawsPaths,
   type EnvSource,
   type VmProviderTokenStatus,
   type RuntimeConfig,
@@ -18,16 +17,13 @@ import {
 import { KNOWN_VMS } from "../plugins";
 import {
   distinctWorkspaceRepositoriesSteps,
-  issueSourceInstallsSteps,
   latestGitHubDeliverySteps,
   oldestWorkspaceNameSteps,
-  storedSignInSteps,
   storedWorkspaceModeSteps,
   vmProviderCheckSteps,
   type Db,
   type VmProviderCheckState,
 } from "../db";
-import { resolveLinearClient, type LinearClientResolution } from "../onboarding";
 import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { tailscaleCredentialKind } from "../tailnet";
 import type { DoctorCheck } from "./doctor";
@@ -69,19 +65,9 @@ export type ProbeFacts = {
   };
   pawsConfig: { ok: boolean; detail: string };
   githubWebhookSecret?: boolean;
-  linearClient?: Pick<LinearClientResolution, "client" | "webhook" | "error"> | null;
-  /* Security: Linear is connected or meant to be. False only when people sign in with GitHub and no Linear OAuth client is set, so Doctor leaves out its Linear rows. Missing means connected. */
-  linearConnected?: boolean;
-  /* Invariant: A workspace has a connected Linear install. Its plugin reports the connection itself. */
-  linearInstalled?: boolean;
   /* Invariant: The stored mode is local. A mode that can't be read leaves this unset, so every row stays required. */
   local?: boolean;
 };
-
-/* Why: The Linear plugin's own health rows report the connection, the viewer, the team and the webhook, so Doctor only decides whether its Linear setup rows apply. */
-export function linearConnected(facts: ProbeFacts): boolean {
-  return facts.linearInstalled === true;
-}
 
 /* Invariant: Gets the repositories that this Paws works on. */
 export type CodeHostHealth = (
@@ -94,39 +80,15 @@ export async function realProbeFacts(
   git?: GitReader,
   codeHost: CodeHostHealth = async () => null,
 ): Promise<ProbeFacts> {
+  signInModeOf(env);
   const runtime = loadRuntime(env);
   const repos = await chosenRepositories(runtime, store);
   const [codeHostRows, pawsConfig] = await Promise.all([
     codeHost(repos),
     pawsConfigFact(runtime.env.home, repos, git),
   ]);
-  const linearInstalled =
-    (await readPawsDb(store, (db) =>
-      db.run(function* (q) {
-        const installs = yield* issueSourceInstallsSteps(q, null, "linear");
-        return installs.some((row) => row.state === "connected" && row.revokedAt === null);
-      }),
-    )) ?? false;
-  const linearClient = await readPawsDb(store, async (db) => {
-    const { client, webhook, error } = await resolveLinearClient(
-      db,
-      pawsPaths(runtime.env.home).secretsDir,
-      env,
-    );
-    return { client, webhook, error };
-  });
-  // Invariant: Without the public dashboard nobody signs in, so nothing says yet that this Paws runs without Linear.
-  const signIn =
-    signInModeOf(env) ??
-    (await readPawsDb(store, (db) => db.run(storedSignInSteps))) ??
-    (env.PAWS_PUBLIC_DASHBOARD === "1" ? "github" : null);
   return {
     configError: runtime.configError,
-    linearConnected:
-      signIn !== "github" ||
-      linearInstalled ||
-      runtime.linearClientId !== null ||
-      (linearClient?.client ?? "unset") !== "unset",
     githubDoctor: {
       appId: runtime.env.githubAppId,
       privateKeyPath: runtime.env.githubAppPrivateKeyPath,
@@ -141,8 +103,6 @@ export async function realProbeFacts(
     repos,
     closeout: CLOSEOUT_POLICY_FACT,
     pawsConfig,
-    linearClient,
-    linearInstalled,
     local: (await readPawsDb(store, (db) => db.run(storedWorkspaceModeSteps))) === "local",
     ...vmProviderKeyFacts(runtime.env.home),
     tailscaleAuthKey: tailscaleAuthKeyStatus(runtime.env.home),

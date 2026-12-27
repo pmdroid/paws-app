@@ -109,5 +109,5 @@ test("an admin loads the GitHub section only on Workspace › Integrations", asy
         '#workspace-access [data-settings-page="integrations"] h2',
       ),
     ].map((heading) => heading.textContent),
-  ).toEqual(["Linear", "GitHub"]);
+  ).toEqual(["GitHub"]);
 });

@@ -36,7 +36,6 @@ function open(account: Partial<SignedInAccount> = {}, signOut = async () => {}):
       role: "admin",
       workspace: "Acme",
       csrfToken: "csrf",
-      linear: true,
       ...account,
     },
     signOut,
@@ -51,10 +50,9 @@ test("appearance and identity precede GitHub credit and personal settings", () =
   const root = open();
   expect(headings(root)).toEqual([
     "Appearance",
-    "Signed in with Linear",
+    "Signed in with GitHub",
     "Agents",
     "GitHub credit",
-    "Linear updates",
     "Display",
     "MCP connections",
   ]);
@@ -64,7 +62,7 @@ test("appearance and identity precede GitHub credit and personal settings", () =
 });
 
 test("signing in with GitHub leaves out Linear, and an unknown person shows their role", () => {
-  const root = open({ linear: false, user: null, role: "member" });
+  const root = open({ user: null, role: "member" });
   expect(headings(root)).toEqual([
     "Appearance",
     "Signed in with GitHub",
@@ -102,9 +100,10 @@ test.each(["admin", "member"])("%s manages tracker links", async (role) => {
       ? Response.json({})
       : Response.json({ error: "Already linked" }, { status: 409 });
   }) as unknown as typeof fetch;
-  const root = open({ role, linear: false });
+  const root = open({ role });
   const button = () => root.querySelector<HTMLButtonElement>("[data-tracker]")!;
   await settleReactWork(1);
+  expect(headings(root)).toContain("Linear updates");
   expect(button().textContent).toBe("Unlink Linear");
   button().click();
   await settleReactWork(1);

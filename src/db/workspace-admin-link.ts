@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import type { Q } from "./db";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 
@@ -6,17 +6,19 @@ export type AdminLinkMember = { workspaceId: string; userId: string; name: strin
 
 /* Invariant: The admins who can sign in now. The owner of a local Paws is not one: nobody signs in there. */
 export function* signedInAdminsSteps(q: Q) {
-  const { workspaceMember: m, workspaceUser: u } = q.t;
+  const { workspaceMember: m, workspaceUser: u, workspace: w } = q.t;
   return yield* q.all(
     q.orm
       .select({ workspaceId: m.workspaceId, userId: m.userId, name: u.name, email: u.email })
       .from(m)
       .innerJoin(u, eq(u.id, m.userId))
+      .innerJoin(w, eq(w.id, m.workspaceId))
       .where(
         and(
           workspaceMemberUsableWhere(m),
           eq(m.role, "admin"),
-          inArray(m.source, ["linear", "manual", "invite"]),
+          isNull(w.linearOrganizationId),
+          isNotNull(u.githubId),
         ),
       )
       .orderBy(asc(u.name), asc(u.id)),
