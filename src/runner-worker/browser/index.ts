@@ -1,9 +1,10 @@
 import { createRequire } from "node:module";
 import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type RunnerBrowser } from "../../runner-protocol/browser";
+import type { RunnerBrowser } from "../../runner-protocol";
 
 const byteLimit = 10 * 1024 * 1024;
 const runtime = createRequire(import.meta.url);
@@ -87,10 +88,20 @@ export async function runBrowser(request: RunnerBrowser, cwd: string, signal: Ab
   if (!bwrap) throw new Error("Browser checks need bubblewrap on the runner.");
   const scratch = mkdtempSync(join(tmpdir(), "paws-browser-"));
   try {
-    writeFileSync(join(scratch, "request.json"), JSON.stringify(request), {
-      mode: 0o600,
-      flag: "wx",
-    });
+    writeFileSync(
+      join(scratch, "request.json"),
+      JSON.stringify({
+        ...request,
+        scriptGzip: undefined,
+        script: gunzipSync(Buffer.from(request.scriptGzip, "base64"), {
+          maxOutputLength: 1024 * 1024,
+        }).toString("utf8"),
+      }),
+      {
+        mode: 0o600,
+        flag: "wx",
+      },
+    );
     const bun = realpathSync(process.execPath);
     const playwright = dirname(runtime.resolve("playwright-core/package.json"));
     const running = Bun.spawn(
