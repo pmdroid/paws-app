@@ -21,7 +21,7 @@ import {
   pendingAgentModelProbesSteps,
   recentAgentModelsSteps,
   runnerHealthCommandOutstandingSteps,
-  runnerAgentCurrentVersionSteps,
+  runnerAgentCurrentSinceSteps,
   runnerOccupancySteps,
   runnerStandingSteps,
   setSyncCursorSteps,
@@ -272,10 +272,19 @@ export function createRunnerModels(
     const rows = yield* cachedAgentModelsSteps(q, source);
     const header = rows.find((row) => row.model === "");
     const catalog = header ? RunnerHealthResultSchema.parse(JSON.parse(header.resultJson)) : null;
-    const version = yield* runnerAgentCurrentVersionSteps(q, source.runnerId, source.agent);
+    const { version, since } = yield* runnerAgentCurrentSinceSteps(
+      q,
+      source.runnerId,
+      source.agent,
+    );
     const fresh = (row: NonNullable<typeof header>, interval: number) =>
       row.updatedAt > now() - interval &&
       (row.agentVersion === null || version === null || row.agentVersion === version);
+    // Why: A probe of an earlier version says nothing about this one, so it doesn't delay the next.
+    const retryable = function* (model: string) {
+      const last = yield* lastAgentModelProbeAtSteps(q, source, model);
+      return last < since || last <= now() - retryMs;
+    };
     const ids = (catalog?.models ?? []).map(({ id }) => id).filter(concrete);
     const eligible = new Set<string>();
     for (const { agent, model } of yield* modelsInUse()) {
@@ -285,17 +294,13 @@ export function createRunnerModels(
         );
     }
     const lacking = [...eligible].some((model) => !ids.includes(model));
-    if (!header || !fresh(header, refreshMs) || lacking) {
-      const last = yield* lastAgentModelProbeAtSteps(q, source, "");
-      if (!last || last <= now() - retryMs) return "";
-    }
+    if ((!header || !fresh(header, refreshMs) || lacking) && (yield* retryable(""))) return "";
     if (!ids.length) return undefined;
     for (const model of ids) {
       if (!eligible.has(model)) continue;
       const row = rows.find((entry) => entry.model === model);
       if (row && fresh(row, modelRefreshMs)) continue;
-      const last = yield* lastAgentModelProbeAtSteps(q, source, model);
-      if (!last || last <= now() - retryMs) return model;
+      if (yield* retryable(model)) return model;
     }
     return undefined;
   }
