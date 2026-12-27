@@ -196,6 +196,9 @@ async function addMachine({ send }: Opened, root: string, memberUserId: string, 
 
 export default {
   covers: [
+    "packages/plugin-claude/src/**",
+    "packages/plugin-codex/src/**",
+    "packages/plugin-opencode/src/**",
     "src/plugin-packages/**",
     "src/plugins/**",
     "src/loop/workspace-agent.ts",

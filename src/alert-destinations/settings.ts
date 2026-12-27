@@ -35,8 +35,15 @@ const emailInput = z.strictObject({
 });
 const testInput = z.strictObject({ test: z.enum(["chat", "email"]) });
 
-const INVALID =
-  "Give a chat service with its public HTTPS webhook address, or a mail server with a sender and recipients.";
+const INVALID = "Give a chat service with its public HTTPS webhook address, or a mail server.";
+const EMAIL_FIELDS: Record<string, string> = {
+  host: "Give the name of the mail server without a port.",
+  port: "Give a port from 1 to 65535.",
+  user: "Give a user name of at most 256 characters.",
+  password: "Give a password of at most 512 characters.",
+  sender: "Give the sender as an email address, like paws@example.com.",
+  recipients: "Give 1 to 20 email addresses to send to, without names.",
+};
 
 type Options = AlertDestinationOptions & {
   principal: WorkspacePrincipal | undefined;
@@ -121,7 +128,8 @@ export async function handleAlertDestinationsRequest(request: Request, options: 
     return view(options, workspaceId);
   }
   const email = emailInput.safeParse(body);
-  if (!email.success) return error(INVALID, 400);
+  if (!email.success)
+    return error(EMAIL_FIELDS[String(email.error.issues[0]?.path[1])] ?? INVALID, 400);
   if (!email.data.email) await saveBoth(options, workspaceId, "email", null, false);
   else {
     const { enabled, password: typed, ...server } = email.data.email;

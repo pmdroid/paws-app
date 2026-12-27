@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { createHetznerVmPlugin } from "../src/plugins/builtins/hetzner";
+import { createHetznerVmPlugin } from "../packages/plugin-hetzner/src/plugin";
 
 const ORIGIN = "https://api.hetzner.cloud/v1";
 const SIZE = "cx23";

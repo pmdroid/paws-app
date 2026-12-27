@@ -1,0 +1,7 @@
+{
+  "name": "@pmdroid/paws-plugin-exe-dev",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Run Paws work in exe.dev VMs",
+  "type": "module"
+}

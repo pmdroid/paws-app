@@ -437,7 +437,7 @@ class ReleaseVerification(unittest.TestCase):
             self.verify()
 
     def test_traversal_symlink_hardlink_hidden_and_unexpected_members_fail(self):
-        for name, kind in (("../escape", tarfile.REGTYPE), ("/absolute", tarfile.REGTYPE), ("app/src/../escape", tarfile.REGTYPE), ("app/src/link", tarfile.SYMTYPE), ("app/src/hard", tarfile.LNKTYPE), ("app/src/.env", tarfile.REGTYPE), ("etc/cron.d/paws", tarfile.REGTYPE)):
+        for name, kind in (("../escape", tarfile.REGTYPE), ("/absolute", tarfile.REGTYPE), ("app/src/../escape", tarfile.REGTYPE), ("app/src/link", tarfile.SYMTYPE), ("app/src/hard", tarfile.LNKTYPE), ("app/src/.env", tarfile.REGTYPE), ("etc/cron.d/paws", tarfile.REGTYPE), ("app/packages/plugin-boat/dist/plugin.js", tarfile.REGTYPE)):
             with self.subTest(name=name):
                 member = tarfile.TarInfo(name)
                 member.type = kind

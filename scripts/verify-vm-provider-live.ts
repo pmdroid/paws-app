@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
-import { createExeDevVmPlugin } from "../src/plugins/builtins/exe-dev";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
 import { createExeDev } from "../src/provisioning/client";
 import { isExeDevPoolName } from "../src/provisioning/names";
 import { ProvisioningError } from "../src/provisioning/types";

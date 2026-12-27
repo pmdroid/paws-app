@@ -160,6 +160,15 @@ const api = {
         at: TODAY,
       },
     },
+    email: {
+      host: "smtp.example.com",
+      port: 587,
+      user: "paws@example.com",
+      sender: "paws@example.com",
+      recipients: ["ana@example.com", "ben@example.com"],
+      enabled: true,
+      last: { status: "sent", error: null, at: TODAY },
+    },
   },
 };
 
