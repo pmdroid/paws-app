@@ -293,7 +293,7 @@ export function* postNoteSteps(
       id: randomUUID(),
       sessionId,
       itemId: item.id,
-      issueId: item.linearIssueId,
+      issueId: null,
       kind: "thought",
       body,
     },
@@ -383,8 +383,7 @@ export function* visualReviewBindingValidSteps(
     evidenceIds.some((id) => !bound.includes(id))
   )
     return false;
-  if (pawsOnlySession(item) && !(yield* pawsWorkInWorkspaceSteps(q, item.id, binding.workspaceId)))
-    return false;
+  if (!(yield* pawsWorkInWorkspaceSteps(q, item.id, binding.workspaceId))) return false;
   for (const mark of input.marks ?? []) {
     if (mark.questionId !== input.questionId || !bound.includes(mark.evidenceId)) return false;
     const evidence = yield* getEvidenceSteps(q, mark.evidenceId);

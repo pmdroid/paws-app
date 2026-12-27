@@ -181,7 +181,7 @@ async function finishOpenedSession(
       payload: {
         sessionId: session.sessionId,
         itemId: item.id,
-        issueId: item.linearIssueId,
+        issueId: null,
         kind: "response",
         body,
         ...(session.readRunIds ? { readRunIds: session.readRunIds } : {}),

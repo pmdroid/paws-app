@@ -262,7 +262,7 @@ export async function enqueueEvidenceCard(
       payload: {
         id: randomUUID(),
         itemId: input.item.id,
-        issueId: input.item.linearIssueId,
+        issueId: null,
         title: "Closeout evidence",
         subtitle: `${evidenceCount(rows)} at ${input.head.slice(0, 7)}`,
         url: input.link,

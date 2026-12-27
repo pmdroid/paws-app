@@ -27,7 +27,7 @@ export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<voi
       id: randomUUID(),
       sessionId,
       itemId,
-      issueId: item.linearIssueId,
+      issueId: null,
       kind: "thought",
       body: line,
     };
@@ -72,7 +72,7 @@ export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<voi
       id: randomUUID(),
       sessionId,
       itemId,
-      issueId: item.linearIssueId,
+      issueId: null,
       kind: "thought",
       body: `Received review feedback on the pull request (${n} comment${n === 1 ? "" : "s"} from ${from}); Paws will address it when the current step finishes.`,
     },

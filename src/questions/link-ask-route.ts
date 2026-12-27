@@ -72,7 +72,7 @@ export async function handleLinkAskAnswer(
   const questionId = body.questionId;
   const ask = await store.run((q) => getLinkAskSteps(q, questionId));
   const item = ask ? await store.run((q) => getWorkItemSteps(q, ask.itemId)) : null;
-  const pawsOnly = item !== null && pawsOnlySession(item);
+  const pawsOnly = item !== null;
   if (
     !ask ||
     ask.closedAt !== null ||
@@ -104,7 +104,7 @@ export async function handleLinkAskAnswer(
   const member = await store.run((q) =>
     workspaceMemberSteps(q, principal.workspaceId, principal.userId),
   );
-  const subject = `${item.linearIdentifier ?? item.key ?? item.id} ${ask.headCommit.slice(0, 7)} ${ask.kind}`;
+  const subject = `${item.key ?? item.id} ${ask.headCommit.slice(0, 7)} ${ask.kind}`;
   const refuse = async () => {
     await store.run((q) =>
       auditWorkspaceAccessSteps(q, {

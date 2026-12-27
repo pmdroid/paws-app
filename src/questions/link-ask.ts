@@ -443,7 +443,7 @@ export function* removeLinkAskUrlSteps(q: Q, questionId: string, now: number): S
 
 function* noLinearSessionSteps(q: Q, itemId: string): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, itemId);
-  return item !== null && pawsOnlySession(item);
+  return item !== null;
 }
 
 function linkAskShown(question: StoredQuestion): { label: string; url: string } | null {

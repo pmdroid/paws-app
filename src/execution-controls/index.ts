@@ -72,8 +72,7 @@ type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;
 
 export const EXECUTION_CONTROL_JOB = "execution.control";
 
-const pawsOnly = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey">): boolean =>
-  item.linearIssueId === null && item.sessionKey === null;
+const pawsOnly = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey">): boolean => true;
 
 const TIMELINE_LINES: Record<string, (name: string) => string> = {
   stop: (name) => `${name} stopped the work.`,
@@ -85,9 +84,7 @@ const TIMELINE_LINES: Record<string, (name: string) => string> = {
 };
 
 function* sessionGenerationSteps(q: Q, item: WorkItemRecord): Steps<number> {
-  return item.sessionKey
-    ? ((yield* getLinearSessionSteps(q, item.sessionKey))?.generation ?? 0)
-    : 0;
+  return 0;
 }
 
 export type ControlTarget = {
@@ -182,18 +179,18 @@ export function createExecutionControls(input: {
         (yield* followUpAccessibleSteps(q, item.id, { ...principal, sessionIds }))
         ? item
         : null;
-    const session = item.sessionKey ? yield* getLinearSessionSteps(q, item.sessionKey) : null;
+    const session = null;
     const workspace = yield* getWorkspaceSteps(q, principal.workspaceId);
-    const clientId = session ? yield* linearSessionClientIdSteps(q, session.sessionId) : null;
+    const clientId = null;
     return workspaceMemberUsable(member) &&
-      session &&
+      null &&
       workspace &&
-      clientId &&
+      null &&
       (session.stoppedAt === null || options.stoppedSession === true || item.state === "paused") &&
       session.delegationId === item.delegationId &&
       session.organizationId === workspace.organizationId &&
       (sessionIds === null || sessionIds.includes(session.sessionId)) &&
-      (yield* workspaceSessionIdsSteps(q, workspace.id, member.userId, clientId)).includes(
+      (yield* workspaceSessionIdsSteps(q, workspace.id, member.userId, null)).includes(
         session.sessionId,
       )
       ? item
@@ -349,9 +346,7 @@ export function createExecutionControls(input: {
     const principal = { workspaceId: control.workspaceId, userId: control.userId };
     const checked = await store.run(function* (q) {
       const current = yield* getWorkItemSteps(q, control.workItemId);
-      const clientId = current?.sessionKey
-        ? yield* linearSessionClientIdSteps(q, current.sessionKey)
-        : yield* followUpClientIdSteps(q, control.workItemId);
+      const clientId = yield* followUpClientIdSteps(q, control.workItemId);
       const sessionIds = yield* workspaceSessionIdsSteps(
         q,
         principal.workspaceId,

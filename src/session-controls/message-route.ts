@@ -95,7 +95,7 @@ const freshStartKey = (itemId: string, requestId: string) =>
   `${freshStartPrefix(itemId)}${requestId}`;
 
 const isNativeWork = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey" | "issue">) =>
-  pawsOnlySession(item) && item.issue === null;
+  item.issue === null;
 
 export type SendSessionMessage = (input: {
   itemId: string;
@@ -150,7 +150,7 @@ export async function sessionMessagePermission(
 ): Promise<SessionMessagePermission> {
   const item = await getWorkItem(store, input.itemId);
   if (item === null) return { status: "missing" };
-  const pawsOnly = pawsOnlySession(item);
+  const pawsOnly = true;
   const native = isNativeWork(item);
   const viewer = { workspaceId: principal.workspaceId, sessionIds };
   if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
@@ -164,12 +164,12 @@ export async function sessionMessagePermission(
     );
     if (refusal) return { status: "refused", subject };
   }
-  const actorId = pawsOnly ? pawsAnswererId(principal.userId) : member.linearUserId?.trim() || "";
+  const actorId = pawsAnswererId(principal.userId);
   const action = input.startFresh ? "delegate" : "prompt";
   if (!actorId || !canAct({ id: actorId, member }, action).allowed)
     return { status: "refused", subject };
   if (input.startFresh) {
-    if (pawsOnly && !native) return { status: "conflict", error: START_FRESH_NEEDS_SESSION };
+    if (!native) return { status: "conflict", error: START_FRESH_NEEDS_SESSION };
     if (!(TERMINAL_WORK_ITEM_STATES as readonly string[]).includes(item.state))
       return { status: "conflict", error: START_FRESH_NOT_FINISHED };
     if (native) {
@@ -442,9 +442,7 @@ export async function drainPendingSessionMessages(
       continue;
     }
     const sessionRefusal =
-      item.sessionId !== next.sessionId || !pawsOnlySession(item)
-        ? MESSAGE_SESSION_REPLACED
-        : messageTargetRefusal(item);
+      item.sessionId !== next.sessionId ? MESSAGE_SESSION_REPLACED : messageTargetRefusal(item);
     if (sessionRefusal !== null) {
       const changed = await finishSessionMessage(store, next.id, "refused", sessionRefusal, at, at);
       if (changed) await recordRefusedMessage(store, next, item, name, sessionRefusal, at);
@@ -618,7 +616,7 @@ async function applyQueuedMessage(
     return permission.status === "refused" ? "refused" : "rejected";
   }
   const trimmed = { ...message, message: body };
-  if (!pawsOnlySession(permission.item) || message.startFresh) {
+  if (message.startFresh) {
     const delivered = await deliver(store, trimmed, permission, send);
     if (delivered.outcome === "sent") return "sent";
     if (delivered.outcome === "not_running") return "not_running";
@@ -693,9 +691,7 @@ export async function memberSessionIds(
 ): Promise<string[]> {
   if (!item) return [];
   return await store.run(function* (q) {
-    const clientId = item.sessionKey
-      ? yield* linearSessionClientIdSteps(q, item.sessionKey)
-      : yield* followUpClientIdSteps(q, item.id);
+    const clientId = yield* followUpClientIdSteps(q, item.id);
     return yield* workspaceSessionIdsSteps(q, member.workspaceId, member.userId, clientId ?? "");
   });
 }
@@ -766,7 +762,7 @@ export async function handleSessionMessage(
     userId: principal.userId,
     requestedAt: now,
   };
-  if (!pawsOnlySession(permission.item) || startFresh) {
+  if (startFresh) {
     if (options.queue) {
       await enqueueCommandJob(store, {
         queue: SESSION_MESSAGE_JOB,

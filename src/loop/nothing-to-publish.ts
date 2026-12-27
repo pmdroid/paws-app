@@ -83,7 +83,7 @@ export function* completeWithoutPullSteps(
       now,
     });
   const sessionId = questionSession(item);
-  if (sessionId && from === "awaiting_input")
+  if (from === "awaiting_input")
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",

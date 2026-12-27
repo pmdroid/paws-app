@@ -112,7 +112,7 @@ function* enterHandMergedSteps(
   if (!locked || !["awaiting_input", "paused"].includes(locked.state) || locked.cancelRequested)
     return false;
   if (yield* mergeStopRequestedSteps(q, itemId)) return false;
-  const sessionId = item.sessionKey ?? itemId;
+  const sessionId = itemId;
   if (((yield* getLinearSessionSteps(q, sessionId))?.stoppedAt ?? null) !== null)
     yield* advanceLinearSessionGenerationSteps(q, sessionId, { now });
   const questions = [];

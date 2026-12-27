@@ -104,8 +104,7 @@ type Held = Hold & { now: number };
 export function* holdAtSpendSteps(q: Q, input: Held): Steps<boolean> {
   const { itemId, version, ...ask } = input;
   const item = yield* getWorkItemSteps(q, itemId);
-  if (!item || questionSession(item) === null || item.version !== version || item.cancelRequested)
-    return false;
+  if (!item || item.version !== version || item.cancelRequested) return false;
   if (!["queued", "running", "recovering"].includes(item.state)) return false;
   const where = { item, runId: item.currentRunId, head: "", detail: "" };
   const { question } = yield* askWithLinkSteps(q, { ...where, ...ask, kind: "spend" });

@@ -383,7 +383,7 @@ function pullFeedbackRow(sessionId: string, input: PullFeedback): NewOutbox {
       id: randomUUID(),
       sessionId,
       itemId: input.item.id,
-      issueId: input.item.linearIssueId,
+      issueId: null,
       kind: "thought",
       body: input.body,
     },

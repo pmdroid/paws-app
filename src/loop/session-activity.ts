@@ -137,17 +137,14 @@ export async function sessionProgress(
   mode: TaskMode = "code",
 ) {
   const sessionId = questionSession(item);
-  if (activitySession(item) !== null && !state.tracker()?.updateSession) return null;
-  return sessionId === null
-    ? null
-    : await createLinearSessionProgress(
-        state.store,
-        sessionId,
-        item.key,
-        () => state.now(),
-        mode,
-        item.id,
-      );
+  return await createLinearSessionProgress(
+    state.store,
+    sessionId,
+    item.key,
+    () => state.now(),
+    mode,
+    item.id,
+  );
 }
 
 export function* sessionProgressSteps(
@@ -157,10 +154,14 @@ export function* sessionProgressSteps(
   mode: TaskMode = "code",
 ) {
   const sessionId = questionSession(item);
-  if (activitySession(item) !== null && !state.tracker()?.updateSession) return null;
-  return sessionId === null
-    ? null
-    : yield* linearSessionProgressSteps(q, sessionId, item.key, () => state.now(), mode, item.id);
+  return yield* linearSessionProgressSteps(
+    q,
+    sessionId,
+    item.key,
+    () => state.now(),
+    mode,
+    item.id,
+  );
 }
 
 export function activityKey(

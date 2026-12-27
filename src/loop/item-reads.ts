@@ -23,19 +23,8 @@ export type MissingAgentAccount = Extract<
   { reason: "no-agent-account" | "sign-in-expired" }
 >;
 
-export function activitySession(item: WorkItemRecord): string | null {
-  const session = item.sessionKey;
-  if (session === null || session.length === 0) return null;
-  return session;
-}
-
-export function questionSession(item: WorkItemRecord): string | null {
-  return activitySession(item) ?? (item.linearIssueId === null ? item.sessionId : null);
-}
-
-export function* itemSessionSteps(q: Q, itemId: string): Steps<string | null> {
-  const item = yield* getWorkItemSteps(q, itemId);
-  return item ? activitySession(item) : null;
+export function questionSession(item: WorkItemRecord): string {
+  return item.sessionId;
 }
 
 export function* missingAgentAccountSteps(
@@ -95,7 +84,7 @@ export function* assignSessionSteps(q: Q, delegationId: string, sessionId: strin
 }
 
 export function* itemsForSessionSteps(q: Q, sessionId: string): Steps<WorkItemRecord[]> {
-  return (yield* allItemsSteps(q)).filter((item) => item.sessionKey === sessionId);
+  return (yield* allItemsSteps(q)).filter((item) => null === sessionId);
 }
 
 export function* allItemsSteps(q: Q, includeArchived = false): Steps<WorkItemRecord[]> {

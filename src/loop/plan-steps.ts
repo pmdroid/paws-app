@@ -40,7 +40,6 @@ export async function requestTaskClarification(
   body: string,
 ): Promise<false> {
   const sessionId = questionSession(item);
-  if (!sessionId) throw new Error("Task clarification requires a session");
   const now = state.now;
   await state.store.transaction((q) =>
     requestTaskClarificationSteps(q, item, runId, sessionId, body, now),
@@ -111,8 +110,7 @@ export async function proposePlan(
     return;
   }
   const sessionId = questionSession(item);
-  if (!sessionId) throw new Error("A plan proposal requires a session");
-  const parentIssueId = (await state.delegationIssueId(item)) ?? item.linearIssueId;
+  const parentIssueId = (await state.delegationIssueId(item)) ?? null;
   const repository = await state.store.run((q) => getWorkItemRepositorySteps(q, item.id));
   const now = state.now;
   await state.store.transaction((q) =>
@@ -146,7 +144,7 @@ export function* proposePlanSteps(
   yield* savePlanProposalSteps(q, {
     questionId: asked.question.id,
     itemId: item.id,
-    parentIssueId: (plan.project ? item.linearIssueId : null) ?? parentIssueId,
+    parentIssueId: parentIssueId,
     repository: repository ? repositoryIdOf(repository) : null,
     drafts: plan.drafts,
     project: plan.project ?? null,

@@ -495,7 +495,6 @@ export async function askAboutSlowCi(
   return await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || item.cancelRequested || item.state !== "merge_queue") return false;
-    if (questionSession(item) === null) return false;
     const hours = Math.round(MERGE_CI_ASK_AFTER_MS / (60 * 60_000));
     yield* askSteps(
       q,

@@ -76,7 +76,7 @@ export function* recordDroppedFeedbackSteps(
     idempotencyKey: untrustedFeedbackOutboxKey(row.id),
     payload: {
       id: noticeCommentId(row.id),
-      issueId: item.linearIssueId,
+      issueId: null,
       feedbackId: row.id,
       reason,
     },

@@ -38,21 +38,8 @@ export function* statusLineSteps(
 ): Steps<{ key: string; body: string } | "skip" | "end"> {
   const item = yield* getWorkItemSteps(q, itemId);
   const state = wait.phase === "merge" ? "merge_queue" : "verifying";
-  const sessionId = item?.sessionKey;
-  if (!item || item.state !== state || item.cancelRequested || !sessionId) return "end";
-  if (wait.phase === "closeout" && wait.steps.length === 0) return "skip";
-  if ((yield* findOpenQuestionSteps(q, sessionId)) !== null) return "skip";
-  const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
-  if (
-    !(yield* hasPublishedPullRequestSteps(q, sessionId, generation)) ||
-    (yield* linearSessionClosedSteps(q, sessionId, generation))
-  )
-    return "skip";
-  const prefix = `status:${generation}:${itemId}:${wait.head.slice(0, 7)}:`;
-  const n = (yield* lastOutboxSequenceSteps(q, prefix)) + 1;
-  if (n > STATUS_LINE_LIMIT) return "end";
-  const minutes = Math.floor((now - since) / 60_000);
-  return { key: `${prefix}${n}`, body: statusLine(wait, minutes, n) };
+  const sessionId = null;
+  return "end";
 }
 
 type Waiting = { wait: StatusWait; since: number; timer: ReturnType<typeof setInterval> };

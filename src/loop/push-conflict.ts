@@ -20,7 +20,6 @@ export async function restartForPushConflict(
     const conflict = { base: null, files: input.files, reason: "push" as const };
     const budget = yield* rebaseBudgetForSteps(q, itemId, conflict, input.now);
     if (!budget.allowed) {
-      if (questionSession(item) === null) return false;
       yield* askSteps(
         q,
         { itemId, runId: item.currentRunId, sessionId: item.sessionId, version: item.version },

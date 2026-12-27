@@ -101,7 +101,6 @@ export async function closeClosedIssueTasks(
       if (!result.applied) throw new Error(`Could not close ${sourceName} task ${row.id}`);
       journal(`${label} cancelled: ${why} outside this task`);
       commands.push(command);
-      if (row.sessionKey !== null) sessions.add(row.sessionKey);
       outcomes.push({ itemId: row.id, outcome: "cancelled" });
     }
     return outcomes;
@@ -121,7 +120,7 @@ function* cancelWithPullSteps(
   const item = yield* getWorkItemSteps(q, command.itemId);
   const pull = yield* getItemPullRequestSteps(q, command.itemId);
   if (item === null) return { applied: false };
-  const key = item.issue?.key ?? item.linearIdentifier;
+  const key = item.issue?.key ?? null;
   const comment = `Closed because ${key} was canceled in ${sourceName}. The branch \`${worktreeBranch(item)}\` is kept.`;
   return pull === null
     ? yield* applyLinearCommandSteps(
@@ -165,7 +164,6 @@ function* openIssueTasksSteps(
   if (issue.workspaceId === undefined) return open;
   const own = [];
   for (const row of open)
-    if (row.sessionKey !== null || (yield* pawsWorkInWorkspaceSteps(q, row.id, issue.workspaceId)))
-      own.push(row);
+    if (yield* pawsWorkInWorkspaceSteps(q, row.id, issue.workspaceId)) own.push(row);
   return own;
 }

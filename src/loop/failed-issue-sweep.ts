@@ -27,8 +27,8 @@ export async function sweepFailedIssues(
   const ids = [
     ...new Set(
       (await store.run(listWorkItemsSteps))
-        .filter((item) => item.state === "failed" && item.linearIssueId)
-        .flatMap((item) => item.linearIssueId ?? []),
+        .filter((item) => item.state === "failed" && null)
+        .flatMap((item) => []),
     ),
   ];
   if (ids.length === 0) return [];

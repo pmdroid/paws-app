@@ -123,7 +123,6 @@ export function* askWithLinkSteps(
   if (!linkAskAvailable(input.publicUrl) && input.kind !== "spend" && !input.linkOptional)
     throw new Error(LINK_ASK_NEEDS_PUBLIC_URL);
   const { item } = input;
-  if (questionSession(item) === null) throw new Error("Question owner is stale");
   const answerers = [
     yield* delegatedLinearUserIdSteps(q, item.id),
     yield* schedulingProjectLeadSteps(q, item.id),
@@ -179,24 +178,7 @@ export async function remindLinkAsk(store: Db, questionId: string, now: number):
     if (question?.status !== "open" || linkAsk === null || linkAsk.closedAt !== null) return false;
     const item = yield* getWorkItemSteps(q, question.itemId);
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return false;
-    if (pawsOnlySession(item)) return false;
-    if (yield* outboxKeyExistsSteps(q, `link-ask-reminder:${questionId}`)) return false;
-    yield* enqueueOutboxOnceSteps(q, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: question.sessionId,
-      delivery: "ordered",
-      idempotencyKey: `link-ask-reminder:${questionId}`,
-      payload: {
-        id: crypto.randomUUID(),
-        sessionId: question.sessionId,
-        questionId,
-        body: linkAskReminderBody(linkAsk),
-        options: question.options,
-      },
-      now,
-    });
-    return true;
+    return false;
   });
 }
 
@@ -254,8 +236,7 @@ export async function decideLinkAsk(
       linkAsk.kind === "risk" && input.eventKey === undefined
         ? yield* mcpWorkOriginSteps(q, item.id)
         : null;
-    const boundNativeReview =
-      input.binding !== undefined && pawsOnlySession(item) && item.issue === null;
+    const boundNativeReview = input.binding !== undefined && item.issue === null;
     const allowed = origin
       ? yield* mayDecideMcpRiskSteps(q, origin, input.actor)
       : boundNativeReview
@@ -265,7 +246,7 @@ export async function decideLinkAsk(
             userId: input.actor.userId,
           })
         : linkAskAnswerAllowed(linkAsk, input.answeredBy) ||
-          (input.workspaceAdmin === true && pawsOnlySession(item)) ||
+          input.workspaceAdmin === true ||
           (item.issue === null &&
             input.eventKey === undefined &&
             (yield* sourcelessItemDeciderSteps(q, {

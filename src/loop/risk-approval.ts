@@ -233,8 +233,7 @@ export async function askRiskApproval(
   const item = await store.run((q) => getWorkItemSteps(q, input.item.id));
   if (item === null || item.cancelRequested || item.state !== "merge_queue") return "unavailable";
   const origin = await store.run((q) => mcpWorkOriginSteps(q, item.id));
-  if ((origin === null && !riskGateOn(input.publicUrl)) || questionSession(item) === null)
-    return "unavailable";
+  if (origin === null && !riskGateOn(input.publicUrl)) return "unavailable";
   await closeLinkAsksOnHead(store, item.id, input.head, input.now);
   if ((await openRiskAsk(store, item.id)) !== null) return "asked";
   const risk = await store.run((q) => getCandidateRiskSteps(q, item.id, input.head));
@@ -354,7 +353,7 @@ export function* postRiskActivitySteps(q: Q, input: RiskActivity): Steps<void> {
       id: randomUUID(),
       sessionId: input.sessionId,
       itemId: input.item.id,
-      issueId: input.item.linearIssueId,
+      issueId: null,
       kind: input.kind,
       body: input.body,
     },

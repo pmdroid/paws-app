@@ -43,49 +43,8 @@ export async function takeLinkedPull(input: LinkedPullInput): Promise<boolean> {
     return true;
   }
   if (saved) return true;
-  if (
-    item.linearIssueId === null ||
-    !(await input.enabled()) ||
-    !input.tracker?.listIssuePullRequests ||
-    !input.changes
-  ) {
-    await save();
-    return true;
-  }
-  const { eligible, reasons } = await linkedPulls(input, input.changes);
-  const skipped = reasons.length === 1 ? "it" : "them";
-  const outcome = eligible.length === 0 ? "starts a new branch" : `doesn't continue ${skipped}`;
-  if (reasons.length > 0) await input.post(`${reasons.join("; ")}, so Paws ${outcome}.`);
-  if (eligible.length <= 1) {
-    await save(eligible[0]);
-    return true;
-  }
-  return store.transaction(function* (q) {
-    const current = yield* getWorkItemSteps(q, item.id);
-    if (!current || current.version !== item.version || current.cancelRequested) return false;
-    if (!current.sessionKey) {
-      yield* saveLinkedPullSteps(q, item.id, {});
-      return true;
-    }
-    if (current.state !== "queued" && current.state !== "running") return false;
-    const running =
-      current.state === "queued"
-        ? yield* applyWorkItemEventSteps(q, item.id, "dispatched")
-        : current;
-    const { question } = yield* askSteps(
-      q,
-      { itemId: item.id, runId: null, sessionId: current.sessionId, version: running.version },
-      "clarification",
-      "Several open pull requests are linked to this issue. Which one should Paws continue?",
-      {
-        reason: "linked_pull_request",
-        options: [...eligible.map(option), NEW_BRANCH_OPTION],
-        now: input.now,
-      },
-    );
-    yield* saveLinkedPullSteps(q, item.id, { question: { id: question.id, candidates: eligible } });
-    return false;
-  });
+  await save();
+  return true;
 }
 
 async function linkedPulls(input: LinkedPullInput, changes: Changes) {

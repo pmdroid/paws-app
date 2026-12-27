@@ -284,8 +284,7 @@ export function* postSteps(
   if (!(yield* state.jobCurrentSteps(q, item.id))) return;
   const current = yield* getWorkItemSteps(q, item.id);
   if (current === null || current.state === "cancelled") return;
-  const linearSession = activitySession(current);
-  const sessionId = linearSession ?? (current.linearIssueId === null ? current.sessionId : null);
+  const sessionId = current.sessionId;
   if (sessionId === null || body.trim() === "") return;
   const closeout =
     kind === "thought" && details.ephemeral === true && key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
@@ -307,28 +306,16 @@ export function* postSteps(
   )
     return;
   const { deduplicateThought, ...activity } = details;
-  if (linearSession === null) {
-    if (details.ephemeral !== true)
-      yield* recordSessionActivitySteps(q, {
-        sessionId,
-        itemId: item.id,
-        kind,
-        body,
-        sourceKey: `post:${key}`,
-        now: state.now(),
-      });
-    return;
-  }
-  return yield* enqueueOutboxOnceSteps(q, {
-    target: "linear",
-    op: "activity",
-    orderingKey: sessionId,
-    idempotencyKey: key,
-    delivery,
-    deduplicateThought,
-    payload: { ...activity, sessionId, itemId: item.id, issueId: item.linearIssueId, kind, body },
-    now: state.now(),
-  });
+  if (details.ephemeral !== true)
+    yield* recordSessionActivitySteps(q, {
+      sessionId,
+      itemId: item.id,
+      kind,
+      body,
+      sourceKey: `post:${key}`,
+      now: state.now(),
+    });
+  return;
 }
 
 export function* canReportProgressSteps(
@@ -346,7 +333,7 @@ export function* canReportProgressSteps(
     !(whileQueued && item.state === "queued")
   )
     return false;
-  const sessionId = activitySession(item) ?? (item.linearIssueId === null ? item.sessionId : null);
+  const sessionId = item.sessionId;
   return (
     sessionId === null ||
     ((yield* findOpenQuestionSteps(q, sessionId)) === null &&

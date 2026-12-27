@@ -178,7 +178,7 @@ function* askAboutPolicySteps(
   now: number,
 ): Steps<void> {
   const current = yield* getWorkItemSteps(q, item.id);
-  if (!current || current.cancelRequested || questionSession(current) === null) return;
+  if (!current || current.cancelRequested) return;
   if (outage.path === REPOSITORY_CONFIG_PATH && current.state !== "queued") return;
   const asked = yield* askSteps(
     q,

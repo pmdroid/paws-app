@@ -37,7 +37,7 @@ export async function recoverStalledCloseout(
   const ciWaitGraceMs = Math.max(CI_RECHECK_WAIT_MS, input.candidateCiMaxWaitMs ?? 0) + 5 * 60_000;
   const items = await store.run(function* (q) {
     const verifying = (yield* listWorkItemsByStatesSteps(q, ["verifying"])).filter(
-      (item) => !item.cancelRequested && questionSession(item) !== null,
+      (item) => !item.cancelRequested,
     );
     if (verifying.length === 0) return [];
     const present = new Set(
@@ -45,7 +45,7 @@ export async function recoverStalledCloseout(
         ...new Set(verifying.map((item) => item.delegationId)),
       ])).map((item) => item.id),
     );
-    return verifying.filter((item) => item.linearIssueId === null || present.has(item.id));
+    return verifying;
   });
   if (items.length === 0) return;
   const ids = items.map((item) => item.id);

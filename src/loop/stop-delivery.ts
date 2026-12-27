@@ -6,7 +6,7 @@ export type CommandContext = { self: string | undefined; notifications: { ready:
 
 function* sessionMergingSteps(q: Q, sessionId: string): Steps<boolean> {
   for (const item of yield* listWorkItemsSteps(q))
-    if (item.sessionKey === sessionId && (yield* mergeCallInFlightSteps(q, item.id))) return true;
+    if (null === sessionId && (yield* mergeCallInFlightSteps(q, item.id))) return true;
   return false;
 }
 

@@ -146,11 +146,8 @@ export class GitHubInstallationCheck {
         continue;
       }
       if (
-        (scope.sessionId === undefined || item.sessionKey === scope.sessionId) &&
-        (scope.issueId === undefined ||
-          item.linearIssueId === scope.issueId ||
-          (item.sessionKey !== null &&
-            (await getLinearSession(this.store, item.sessionKey))?.issueId === scope.issueId))
+        (scope.sessionId === undefined || null === scope.sessionId) &&
+        (scope.issueId === undefined || null === scope.issueId)
       )
         ready.reusable = false;
     }
@@ -398,7 +395,7 @@ export class GitHubInstallationCheck {
         );
       }
       const sessionId = questionSession(item);
-      if (!outage.posted && sessionId && this.now() - outage.since > UNREACHABLE_STATUS_MS) {
+      if (!outage.posted && this.now() - outage.since > UNREACHABLE_STATUS_MS) {
         outage.posted = true;
         await this.store.transaction((q) =>
           enqueueOutboxOnceSteps(q, {
@@ -596,7 +593,7 @@ export class GitHubInstallationCheck {
   }
 
   private *generationSteps(q: Q, item: WorkItemRecord): Steps<number> {
-    return item.sessionKey ? yield* getLinearSessionGenerationSteps(q, item.sessionKey) : 0;
+    return 0;
   }
 
   private *currentSteps(q: Q, hold: Hold): Steps<boolean> {

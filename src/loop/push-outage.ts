@@ -134,7 +134,7 @@ export async function askAboutPushOutage(
         ? (probe.payload as { itemId: string }).itemId
         : null;
     const item = itemId ? yield* getWorkItemSteps(q, itemId) : null;
-    if (!item || item.cancelRequested || questionSession(item) === null) return "no_session";
+    if (!item || item.cancelRequested) return "no_session";
     const asked = yield* askSteps(
       q,
       {

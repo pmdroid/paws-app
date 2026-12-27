@@ -108,9 +108,9 @@ export async function handleVisualReviewChanges(
       { error: "This review is no longer waiting. Refresh the run." },
       { status: 409 },
     );
-  const pawsOnly = pawsOnlySession(item);
+  const pawsOnly = true;
   const linearUserId = member.linearUserId?.trim() || null;
-  const answeredBy = linearUserId ?? (pawsOnly ? pawsAnswererId(principal.userId) : null);
+  const answeredBy = linearUserId ?? pawsAnswererId(principal.userId);
   const now = (options.now ?? Date.now)();
   const refuse = async (error: string) => {
     await store.run((q) =>
@@ -118,7 +118,7 @@ export async function handleVisualReviewChanges(
         workspaceId: principal.workspaceId,
         userId: principal.userId,
         action: "decision.refused",
-        subject: `${item.linearIdentifier ?? item.key ?? item.id} ${headCommit.slice(0, 7)} screenshots`,
+        subject: `${item.key ?? item.id} ${headCommit.slice(0, 7)} screenshots`,
         now,
       }),
     );
@@ -127,7 +127,6 @@ export async function handleVisualReviewChanges(
   if (!answeredBy)
     return Response.json({ error: "Your membership can't answer reviews." }, { status: 403 });
   if (
-    pawsOnly &&
     item.issue === null &&
     !(await store.run((q) =>
       sourcelessItemDeciderSteps(q, {

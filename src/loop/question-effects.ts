@@ -105,8 +105,6 @@ import {
 function* consumeTurnSteps(q: Q, question: StoredQuestion): Steps<void> {
   if (question.answerEventKey === null) return;
   const item = yield* getWorkItemSteps(q, question.itemId);
-  if (item?.sessionId === question.sessionId && !pawsOnlySession(item))
-    yield* applyLinearTurnsSteps(q, question.sessionId, [question.answerEventKey], question.itemId);
 }
 
 type VerifyInput = { now: number; key?: string };
