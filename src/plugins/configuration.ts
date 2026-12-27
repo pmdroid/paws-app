@@ -82,17 +82,12 @@ export function resolvePluginInputs(
   if (repository && (repository.source !== "trusted-main" || !repository.commit))
     throw new PluginConfigError("Plugin overrides require trusted main");
   const known = new Set<string>();
-  const own = new Set<string>();
   const settings: PluginInputs[] = [];
   for (const { kind, name } of registry.list()) {
     const definition = registry.resolveInstalled(kind, name)!;
     const spec = runSettingsOf(definition);
     const pluginId = kind + ":" + name;
-    if (!spec) {
-      // Why: Values saved before a VM plugin moved to its own settings page must not stop work.
-      if (kind === "vm-provider" && definition.settings) own.add(pluginId);
-      continue;
-    }
+    if (!spec) continue;
     known.add(pluginId);
     if (!Number.isSafeInteger(spec.schemaVersion) || spec.schemaVersion < 1)
       throw new PluginConfigError(pluginId + " invalid schema version");
@@ -142,10 +137,7 @@ export function resolvePluginInputs(
     };
     settings.push(freeze({ ...inputs, digest: digest(inputs) }));
   }
-  for (const id of [
-    ...Object.keys(workspace).filter((key) => !own.has(key)),
-    ...Object.keys(repository?.values ?? {}),
-  ])
+  for (const id of [...Object.keys(workspace), ...Object.keys(repository?.values ?? {})])
     if (!known.has(id)) throw new PluginConfigError("Unknown plugin namespace");
   return settings;
 }
@@ -164,6 +156,20 @@ export function validatePluginInput(registry: Registry, input: PluginInputs) {
   )
     throw new PluginConfigError("Plugin inputs changed. Start a new attempt.");
   return plugin;
+}
+
+/* Why: An installed file can change a plugin's settings without a new version, so the version alone doesn't tell. Changed inputs aren't outdated and stay refused. */
+export function pluginInputOutdated(registry: Registry, input: PluginInputs): boolean {
+  const { digest: saved, ...data } = input;
+  const entry = registry.list().find(({ kind, name }) => kind + ":" + name === input.pluginId);
+  const plugin = entry && registry.resolveInstalled(entry.kind, entry.name);
+  if (!plugin) return false;
+  if (plugin.implementationVersion !== input.implementationVersion) return true;
+  return (
+    saved === digest(data) &&
+    (runSettingsOf(plugin)?.schemaVersion !== input.schemaVersion ||
+      !registry.validateConfig(input.pluginId, input.values))
+  );
 }
 
 export async function checkPluginInputs(

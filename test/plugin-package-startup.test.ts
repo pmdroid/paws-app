@@ -17,12 +17,22 @@ import {
   runPluginCli,
   startInstalledPlugins,
 } from "../src/plugin-packages";
+
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
 const NOW = Date.UTC(2026, 11, 25);
+const stateOf = (
+  installed: Awaited<ReturnType<typeof startInstalledPlugins>>,
+  name: string,
+  version: string,
+) => {
+  const started = installed.starts.get(name)?.find((entry) => entry.version === version);
+  return pluginState(installed, name, version, started?.sha256 ?? "");
+};
+
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
@@ -118,8 +128,8 @@ test("the newest version runs, and the older one goes once it has started", asyn
     "1.1.0",
   ]);
   expect(await versions()).toEqual([`${NAME}@1.1.0`]);
-  expect(pluginState(installed, NAME, "1.1.0").state).toBe("running");
-  expect(pluginState(installed, NAME, "2.0.0").state).toBe("waiting_for_restart");
+  expect(stateOf(installed, NAME, "1.1.0").state).toBe("running");
+  expect(stateOf(installed, NAME, "2.0.0").state).toBe("waiting_for_restart");
   expect(readdirSync(scratch)).toEqual([]);
 });
 
@@ -135,7 +145,7 @@ test("when a new version fails, the version before it runs and stays stored", as
   const installed = await start();
   expect(installed.issueSources[0]!.definition.implementationVersion).toBe("1.0.0");
   expect(await versions()).toHaveLength(2);
-  expect(pluginState(installed, NAME, "1.1.0")).toEqual({
+  expect(stateOf(installed, NAME, "1.1.0")).toEqual({
     state: "failed",
     problem: "The plugin failed to start.",
   });
@@ -166,7 +176,7 @@ test("each broken plugin is left out with its reason, and the others start", asy
   const installed = await start({ timeoutMs: 1_000 });
   expect(installed.issueSources.map(({ definition }) => definition.name)).toEqual(["good"]);
   expect(installed.agentProviders).toEqual([]);
-  const problem = (name: string) => pluginState(installed, name, "1.0.0").problem;
+  const problem = (name: string) => stateOf(installed, name, "1.0.0").problem;
   expect(problem("changed")).toContain("doesn't match the checksum");
   expect(problem("newer-api")).toContain("needs plugin API version 2");
   expect(problem("other-id")).toContain("differ in: ID");
@@ -196,7 +206,7 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and wor
   await add("@acme/paws-sample", "sample-agent");
 
   const started = await start({ integrations: { codex: {} } });
-  const problem = (name: string) => pluginState(started, name, "3.0.0").problem;
+  const problem = (name: string) => stateOf(started, name, "3.0.0").problem;
   expect(problem(ours("claude"))).toBeNull();
   expect(problem(ours("codex"))).toBe("The plugin failed to start.");
   expect(problem(ours("opencode"))).toContain("doesn't match the checksum");
@@ -228,7 +238,7 @@ test("only GitHub Issues works through GitHub's connection, and only that way", 
   const installed = await start({ github: true });
   expect(installed.repositoryTracker).toBeUndefined();
   expect(installed.issueSources).toEqual([]);
-  const problem = (plugin: string) => pluginState(installed, plugin, "1.0.0").problem;
+  const problem = (plugin: string) => stateOf(installed, plugin, "1.0.0").problem;
   expect(problem(name)).toBe("The plugin doesn't work through GitHub's connection.");
   expect(problem("other")).toBe("Only GitHub Issues can work through GitHub's connection.");
 });
@@ -279,7 +289,7 @@ test("with plugins off, nothing is loaded", async () => {
   await store(db, tracker("1.0.0", "globalThis.ranWhileOff = true;"));
   const installed = await start({ off: true });
   expect(installed.issueSources).toEqual([]);
-  expect(pluginState(installed, NAME, "1.0.0").state).toBe("off");
+  expect(stateOf(installed, NAME, "1.0.0").state).toBe("off");
   expect(globalThis).not.toHaveProperty("ranWhileOff");
 });
 
@@ -345,13 +355,15 @@ test("Paws starts with an installed agent package, and work keeps the copy in Pa
 test("a Paws without bundled agents asks for one, then for a restart, and then it's ready", async () => {
   const { start } = await fixture();
   const empty = await start();
-  const row = { manifest: { kind: "agent-provider", package: NAME, version: "1.0.0" } };
+  const row = {
+    manifest: { kind: "agent-provider" as const, package: NAME, version: "1.0.0", sha256: "a" },
+  };
   const setup = (installed: typeof empty, stored: (typeof row)[]) =>
     pluginSetup(installed, stored, "agent-provider", []);
   expect(setup(empty, [])).toBe("missing");
   expect(setup(empty, [row])).toBe("restart");
   expect(pluginSetup(empty, [row], "vm-provider", [])).toBe("missing");
-  const failed = new Map([[NAME, [{ version: "1.0.0", problem: "broken" }]]]);
+  const failed = new Map([[NAME, [{ version: "1.0.0", sha256: "a", problem: "broken" }]]]);
   expect(setup({ ...empty, starts: failed }, [row])).toBe("missing");
   const running = { ...empty, agentProviders: [{} as (typeof empty.agentProviders)[number]] };
   expect(setup(running, [row])).toBe("ready");
@@ -370,7 +382,7 @@ test("an upgrade lacking a promised VM operation leaves the working version in p
     await store(db, code, { kind: "vm-provider", id: "acme-cloud", version }, NOW + offset);
   }
   const installed = await start();
-  expect(pluginState(installed, NAME, "2.0.0")).toMatchObject({
+  expect(stateOf(installed, NAME, "2.0.0")).toMatchObject({
     state: "failed",
     problem: expect.stringContaining("lacks wake()"),
   });
@@ -392,7 +404,7 @@ test("a connected app starts under its installed identity and requires a handler
   await store(db, bad, { package: "other", kind: "connected-app", id: "other" });
   const checked = await start();
   expect(checked.connectedApps).toHaveLength(1);
-  expect(pluginState(checked, "other", "1.0.0").problem).toContain("handle");
+  expect(stateOf(checked, "other", "1.0.0").problem).toContain("handle");
 });
 
 test("installed VM cards explain unsupported billing and missing inbound checks, and the journal names plugins with old settings", async () => {
@@ -410,11 +422,13 @@ test("installed VM cards explain unsupported billing and missing inbound checks,
             ${
               id === "current"
                 ? `secret: undefined,
-            definition: { ...plugin.definition, name: "current", settings: {
+            definition: { ...plugin.definition, name: "current", vm: { label: "Current" }, settings: {
               schemaVersion: 1, scope: "workspace", schema: { type: "object" },
               secrets: [{ id: "token", credentialKind: "api-token", label: "Current key", help: "From its site." }],
             } },`
-                : `definition: { ...plugin.definition, name: "${id}" },
+                : `definition: { ...plugin.definition, name: "${id}", vm: {
+              ...plugin.definition.vm, secret: { name: "${id}", label: "Key" },
+            } },
             secret: { name: "${id}", label: "Key" },`
             }
             adapter: { ...plugin.adapter, ${id !== "unverified" ? "async verifyInbound() {}" : ""} },

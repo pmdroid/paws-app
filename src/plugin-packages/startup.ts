@@ -5,6 +5,7 @@ import {
   pluginPackagesSteps,
   pluginPackageSteps,
   type Db,
+  type StoredPluginPackage,
 } from "../db";
 import { journal, journalCaught } from "../journal";
 import {
@@ -43,7 +44,8 @@ import {
 
 const LOAD_TIMEOUT_MS = 10_000;
 
-export type PluginStart = Readonly<{ version: string; problem: string | null }>;
+/* Why: A file can be rebuilt with the same version, so the checksum says which build was started. */
+export type PluginStart = Readonly<{ version: string; sha256: string; problem: string | null }>;
 type AgentPackagePin = NonNullable<RunnerPluginAgentTarget["implementation"]>;
 type InstalledStage = Readonly<{ plugin: StagePlugin<StageNeed>; displayName: string }>;
 export type InstalledPlugins = Readonly<{
@@ -114,9 +116,8 @@ export async function startInstalledPlugins(options: {
     return result;
   }
 
-  async function start(name: string, version: string): Promise<LoadedPlugin> {
-    const row = await store.run((q) => pluginPackageSteps(q, name, version));
-    if (!row) throw new PluginPackageError("The plugin was removed.");
+  async function start(row: StoredPluginPackage): Promise<LoadedPlugin> {
+    const { package: name, version, sha256 } = row;
     // Security: The stored manifest and code are checked again, also against this Paws version's rules.
     const checked = verifyPluginPackage(
       new TextEncoder().encode(JSON.stringify(row.manifest)),
@@ -141,7 +142,6 @@ export async function startInstalledPlugins(options: {
           allowed: new Set([id]),
         });
         if (replacement && provider.program) {
-          const { sha256 } = checked.manifest;
           const implementation = { kind: "package" as const, package: name, version, sha256 };
           const target = { ...provider.program, implementation };
           if (!RunnerPluginAgentTargetSchema.safeParse(target).success)
@@ -158,12 +158,17 @@ export async function startInstalledPlugins(options: {
   const rows = (await store.run(pluginPackagesSteps)).toSorted(
     (a, b) => b.installedAt - a.installedAt,
   );
-  for (const { package: name, version, installedAt, pluginId, sha256, manifest } of rows) {
+  for (const { package: name, version, pluginId, ...listed } of rows) {
     const tried = starts.get(name) ?? [];
     if (tried.some(({ problem }) => problem === null)) continue;
     starts.set(name, tried);
+    let { sha256 } = listed;
     try {
-      const plugin = await start(name, version);
+      const row = await store.run((q) => pluginPackageSteps(q, name, version));
+      if (!row) throw new PluginPackageError("The plugin was removed.");
+      // Why: Another process may have stored a new build of this version since the list was read.
+      sha256 = row.sha256;
+      const plugin = await start(row);
       const { kind } = plugin.definition;
       if (kind === "issue-provider" && plugin.definition.name === "github-issues") {
         if (!("codeHost" in plugin && plugin.codeHost === "github"))
@@ -187,7 +192,6 @@ export async function startInstalledPlugins(options: {
               (p) =>
                 p.package === name &&
                 p.version === version &&
-                p.sha256 === sha256 &&
                 p.pluginId === pluginId &&
                 p.kind === "connected-app",
             );
@@ -204,15 +208,16 @@ export async function startInstalledPlugins(options: {
         requireStageNeeds(stage.definition.needs);
         if (stages.some((other) => other.plugin.definition.name === pluginId))
           throw new PluginPackageError("Another installed plugin has the same ID.");
-        stages.push({ plugin: stage, displayName: (manifest as PluginManifest).label });
+        stages.push({ plugin: stage, displayName: (row.manifest as PluginManifest).label });
       } else throw new PluginPackageError("Paws can't run plugins of this kind yet.");
-      tried.push({ version, problem: null });
+      tried.push({ version, sha256, problem: null });
       journal(`plugin started: ${name}@${version}`);
-      await store.run((q) => deleteOlderPluginPackagesSteps(q, name, installedAt));
+      await store.run((q) => deleteOlderPluginPackagesSteps(q, name, row.installedAt));
     } catch (error) {
       journalCaught(error, "pluginPackages.start", null);
       tried.push({
         version,
+        sha256,
         problem:
           error instanceof PluginPackageError ? error.message : "The plugin failed to start.",
       });
@@ -299,9 +304,12 @@ export function pluginState(
   installed: InstalledPlugins,
   name: string,
   version: string,
+  sha256: string,
 ): { state: PluginState; problem: string | null } {
   if (installed.off) return { state: "off", problem: null };
-  const start = installed.starts.get(name)?.find((entry) => entry.version === version);
+  const start = installed.starts
+    .get(name)
+    ?.find((entry) => entry.version === version && entry.sha256 === sha256);
   if (!start) return { state: "waiting_for_restart", problem: null };
   return { state: start.problem === null ? "running" : "failed", problem: start.problem };
 }
@@ -314,6 +322,7 @@ export function missingStage(
     pluginId: string;
     package: string;
     version: string;
+    sha256: string;
     installedAt: number;
   }>[],
   stageId: string,
@@ -323,7 +332,7 @@ export function missingStage(
     .toSorted((a, b) => b.installedAt - a.installedAt);
   if (!newest)
     return "which isn't installed. An admin can install it under Workspace › Plugins and restart Paws.";
-  const { state, problem } = pluginState(installed, newest.package, newest.version);
+  const { state, problem } = pluginState(installed, newest.package, newest.version, newest.sha256);
   if (state === "off")
     return "which is turned off, because Paws was started with PAWS_PLUGINS=off.";
   if (state === "failed") return `which didn't start: ${problem}`;
@@ -335,7 +344,9 @@ export type PluginSetup = "ready" | "restart" | "missing";
 /* Why: A new Paws needs a coding agent and a place to run work. Says for one kind whether a plugin runs, waits for a restart or is missing. */
 export function pluginSetup(
   installed: InstalledPlugins,
-  stored: readonly Readonly<{ manifest: { kind: string; package: string; version: string } }>[],
+  stored: readonly Readonly<{
+    manifest: Pick<PluginManifest, "kind" | "package" | "version" | "sha256">;
+  }>[],
   kind: "agent-provider" | "vm-provider",
   bundled: readonly Readonly<{ kind: string }>[] = BUNDLED_PLUGINS,
 ): PluginSetup {
@@ -344,7 +355,8 @@ export function pluginSetup(
   return stored.some(
     ({ manifest }) =>
       manifest.kind === kind &&
-      pluginState(installed, manifest.package, manifest.version).state === "waiting_for_restart",
+      pluginState(installed, manifest.package, manifest.version, manifest.sha256).state ===
+        "waiting_for_restart",
   )
     ? "restart"
     : "missing";

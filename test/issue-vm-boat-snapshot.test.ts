@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { clearSyncCursorSteps, saveIssueVmSpendSettingsSteps, type Db } from "../src/db";
+import { clearSyncCursorSteps, type Db } from "../src/db";
 import {
   createBoatIssueVms,
   createVmSnapshots,
@@ -12,7 +12,9 @@ import {
   ProvisioningError,
   type FakeBoatOptions,
 } from "../src/provisioning";
+import { startupPluginSettingsSteps } from "../src/plugin-settings";
 import { fakeBoatPlugin } from "./fake-boat-plugin";
+import { savePluginValues } from "./plugin-values";
 import { tempStore } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -21,7 +23,6 @@ const SIZE = { cpu: 4, memoryGb: 8 };
 
 let db: Db;
 let workspaceId: string;
-let adminId: string;
 let close: () => Promise<void>;
 beforeEach(async () => {
   const opened = await tempStore();
@@ -29,7 +30,6 @@ beforeEach(async () => {
   close = opened.close;
   const { queue, workspace, userId } = await workspaceWithRunners(db);
   workspaceId = workspace.id;
-  adminId = userId;
   await queue("item");
   await db.transaction((q) =>
     recordIssueVmSteps(q, {
@@ -241,15 +241,7 @@ test("a workspace's own snapshot wins, and Paws builds none when every workspace
   expect(w.boat.sandboxes.get("pas-1-vm")?.from).toBe("mine");
   expect(w.stops("pas-1-vm")).toBe(1);
 
-  await db.transaction((q) =>
-    saveIssueVmSpendSettingsSteps(q, {
-      workspaceId,
-      changes: { snapshots: { boat: "mine" } },
-      defaultLimitUsd: 1,
-      updatedBy: adminId,
-      now: NOW,
-    }),
-  );
+  await savePluginValues(db, w.plugin.definition, workspaceId, { snapshot: "mine" });
   w.state.version = "1.2.4";
   const before = w.creates().length;
   await w.run();
@@ -421,41 +413,43 @@ test("turning off preparation during a restart still removes the recorded build 
 test("a provider builds and checks with the selected options and never crosses zones", async () => {
   const w = setup();
   const settings = {
+    schemaVersion: 1,
     scope: "installation",
     restartRequired: true,
-    fields: [{ id: "zone", type: "text", label: "Zone", required: true }],
+    schema: { type: "object", properties: { zone: { type: "string" } }, required: ["zone"] },
+    secrets: [{ id: "token", credentialKind: "api-token", label: "Key" }],
   } as const;
-  const plugin = {
-    ...w.plugin,
-    definition: { ...w.plugin.definition, vm: { ...w.plugin.definition.vm!, settings } },
-  };
+  const plugin = { ...w.plugin, definition: { ...w.plugin.definition, settings } };
   const seen: unknown[] = [];
   const create = plugin.adapter.create;
   plugin.adapter.create = async (name, spec, key, reporter) => {
     seen.push(spec.options);
     return create(name, spec, key, reporter);
   };
-  const job = (options: Record<string, string>) =>
-    createVmSnapshots({
+  const job = async (options: Record<string, string>) => {
+    await savePluginValues(db, plugin.definition, null, options);
+    const startupSettings = await db.run(startupPluginSettingsSteps);
+    return createVmSnapshots({
       store: db,
       plugin,
       bootstrap: w.current,
       clock: w.clock,
-      startupVmOptions: { installation: { boat: options } },
+      startupSettings,
       enabled: () => true,
       readToken: () => "fake",
       controlPlaneUrl: "https://one.example",
     })!;
+  };
   const signal = new AbortController().signal;
-  await job({}).run(signal);
+  await (await job({})).run(signal);
   expect(seen).toEqual([]);
-  const first = job({ zone: "east", undeclared: "ignored" });
+  const first = await job({ zone: "east" });
   await first.run(signal);
   expect(seen).toEqual([{ zone: "east" }, { zone: "east" }]);
   const east = await first.prepared.find({ zone: "east" });
   expect(east).not.toBeNull();
   expect(await first.prepared.find({ zone: "west" })).toBeNull();
-  const second = job({ zone: "west" });
+  const second = await job({ zone: "west" });
   await second.run(signal);
   const west = await second.prepared.find({ zone: "west" });
   expect(west).not.toBeNull();

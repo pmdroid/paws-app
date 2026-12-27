@@ -4,6 +4,7 @@ import {
   deleteIssueSourceValueSteps,
   setIssueSourceValueSteps,
   type Db,
+  type IssueSourceInstallRecord,
   type Q,
   type Steps,
 } from "../db";
@@ -58,14 +59,28 @@ export function* linearSignInTokenSteps(
   return JSON.parse(secrets.open(tokenName(installId), row.value)) as StoredLinearToken;
 }
 
-/* Invariant: The connected install that holds the Paws Linear sign-in, found by its mark. */
+/* Invariant: The connected install that holds the Paws Linear sign-in, found by its mark. An install whose app Linear removed still holds it until someone reconnects, and comes after one that works. */
 export function* linearSignInInstallSteps(q: Q) {
+  let removed: IssueSourceInstallRecord | null = null;
   for (const install of yield* issueSourceInstallsSteps(q, null, "linear")) {
-    if (install.state !== "connected" || install.revokedAt !== null) continue;
+    if (install.state !== "connected") continue;
     const mark = yield* issueSourceValueSteps(q, install.id, "value", LINEAR_INSTALL_STATE.adopted);
-    if (mark !== undefined) return install;
+    if (mark === undefined) continue;
+    if (install.revokedAt === null) return install;
+    removed ??= install;
   }
-  return null;
+  return removed;
+}
+
+export function* linearSignInRemovedSteps(q: Q): Steps<boolean> {
+  return ((yield* linearSignInInstallSteps(q))?.revokedAt ?? null) !== null;
+}
+
+export function* linearSignInSavedAtSteps(q: Q): Steps<number | null> {
+  const install = yield* linearSignInInstallSteps(q);
+  if (install === null) return null;
+  const token = LINEAR_INSTALL_STATE.token;
+  return (yield* issueSourceValueSteps(q, install.id, "secret", token))?.updatedAt ?? null;
 }
 
 export const linearSignInSecrets = (secretsDir: string): Sealer => ({

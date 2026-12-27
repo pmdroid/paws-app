@@ -23,7 +23,16 @@ import { createJiraIssueSource } from "../../packages/plugin-jira/src/plugin";
 import { VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
-export { pluginSettingsOf, runSettingsOf, usesOldSettings, vmPluginKey, vmKeyOf } from "./settings";
+export {
+  pluginSettingsOf,
+  runSettingsOf,
+  settingNames,
+  settingScope,
+  usesOldSettings,
+  vmPluginKey,
+  vmKeyOf,
+} from "./settings";
+export { vmSettingsOf, vmSettingValues } from "./vm-settings";
 
 export { loadHootIntegration, type HootConfig } from "../../packages/plugin-hoot/src/settings";
 export { createHootApp } from "../../packages/plugin-hoot/src/plugin";
@@ -217,8 +226,8 @@ export {
 export { reviewStage } from "./builtins/review";
 export {
   createExeDevVmPlugin,
+  exeDevSettings,
   exeDevVmDefinition,
-  exeDevVmSettings,
 } from "../../packages/plugin-exe-dev/src/plugin";
 export {
   BOAT_ENDPOINT,
@@ -230,7 +239,7 @@ export {
   type BoatTransport,
   type BoatVmPlugin,
   boatVmDefinition,
-  boatVmSettings,
+  boatSettings,
   type BoatVmBootstrap,
 } from "../../packages/plugin-boat/src/plugin";
 
@@ -393,6 +402,7 @@ export { missingStageNeeds } from "./stage-needs";
 export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";
 export {
   checkPluginInputs,
+  pluginInputOutdated,
   validatePluginInput,
   resolvePluginInputs,
   safeStageConfig,

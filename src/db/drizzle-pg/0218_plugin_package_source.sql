@@ -1,0 +1,1 @@
+ALTER TABLE "plugin_package" ADD COLUMN "source" text DEFAULT 'npm' NOT NULL;
