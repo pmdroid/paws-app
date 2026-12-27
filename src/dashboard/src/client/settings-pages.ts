@@ -185,7 +185,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "integrations",
     name: "Integrations",
-    description: "Linear and GitHub connections, and the checks that tell you when one breaks.",
+    description:
+      "Connections to trackers and GitHub, and the checks that tell you when one breaks.",
 
     sections: ["Prerequisites", "Linear", "GitHub", "GitHub App"],
   },
@@ -199,7 +200,7 @@ export const WORKSPACE_PAGES = [
     id: "performance",
     name: "Performance",
     description:
-      "Why Paws is slow: event-loop lag, queues, calls to Linear and GitHub, and where an issue's time goes.",
+      "Why Paws is slow: event-loop lag, queues, calls to trackers and GitHub, and where an issue's time goes.",
 
     sections: [
       "Linear request budget",

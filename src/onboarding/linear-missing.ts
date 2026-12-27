@@ -1,8 +1,9 @@
 import { handleStatusRequest } from "../dashboard";
 import { isDashboardPage } from "../dashboard-links";
 
-const LINEAR_MISSING = "People sign in to this Paws with Linear, but it has no Linear plugin.";
-export const LINEAR_MISSING_START = `${LINEAR_MISSING} Install it with "paws plugin install <file>", or set PAWS_SIGN_IN=github, then start Paws again.`;
+const LINEAR_MISSING =
+  "People sign in to this Paws with Linear, but it has no working Linear plugin.";
+export const LINEAR_MISSING_START = `${LINEAR_MISSING} Install it with "paws plugin install <file>", or set PAWS_SIGN_IN=github, then start Paws again. If it is already installed, the lines above say why it isn't running.`;
 
 /* Security: What people who aren't signed in get while this Paws has no Linear plugin. It opens nothing. */
 export async function linearMissingPage(request: Request): Promise<Response> {

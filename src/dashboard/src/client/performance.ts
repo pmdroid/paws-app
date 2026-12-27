@@ -682,7 +682,7 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
   const peak = Math.max(0, ...callers.flatMap((entry) => entry.points.map((point) => point.v)));
   const per = stepMs === 60_000 ? "minute" : "hour";
   if (api.p95 === null) missing.push("dashboard API");
-  if (!linear.length) missing.push("Linear calls");
+  if (!linear.length && hasLinearPlugin()) missing.push("Linear calls");
   if (!github.length) missing.push("GitHub calls");
   if (!http.length) missing.push("dashboard routes");
   return [
