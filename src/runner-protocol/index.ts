@@ -255,6 +255,8 @@ export {
   sameProvider,
   type ProviderCapability,
   type ProviderLaunchRef,
+  OpenRouterRouteSchema,
+  type OpenRouterRoute,
   RunnerAccountSchema,
   runnerAccountAgentUnsupported,
   commandAgentPackage,

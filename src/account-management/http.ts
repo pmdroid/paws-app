@@ -31,7 +31,12 @@ import {
   readAgentCredentialSteps,
   writeAgentCredentialSteps,
 } from "../credentials";
-import { legacyAgent, RunnerAgentIdSchema, type RunnerAgentSignIn } from "../runner-protocol";
+import {
+  OpenRouterRouteSchema,
+  legacyAgent,
+  RunnerAgentIdSchema,
+  type RunnerAgentSignIn,
+} from "../runner-protocol";
 import { agentSignIn, type AgentProvider } from "../plugins";
 import {
   googlePlan,
@@ -65,10 +70,7 @@ const Order = z.strictObject({ agent: Agent, ids: z.array(z.string().min(1).max(
 const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
 const Enabled = z.strictObject({ enabled: z.boolean() });
 
-const ModelPin = z
-  .string()
-  .max(256)
-  .regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.:+-]+$/);
+const ModelPin = OpenRouterRouteSchema.shape.model;
 const Revision = z.int().nonnegative();
 const OwnerKey = z.union([
   PastedKey.extend({

@@ -17,7 +17,22 @@ export const RUNNER_OPENCODE_MEMORY_PROTOCOL = 3;
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
 
-export const RunnerAccountSchema = z.strictObject({ accountId: id, bindingId: id });
+export const OpenRouterRouteSchema = z.strictObject({
+  accountId: id,
+  agent: z.enum(["claude", "codex"]),
+  method: z.literal("openrouter"),
+  revision: z.int().positive(),
+  model: z
+    .string()
+    .max(256)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.+-]*:free$/)
+    .refine((model) => !model.includes("..") && !/\/(?:auto|free):free$/i.test(model)),
+});
+export type OpenRouterRoute = z.infer<typeof OpenRouterRouteSchema>;
+
+export const RunnerAccountSchema = z
+  .strictObject({ accountId: id, bindingId: id, route: OpenRouterRouteSchema.optional() })
+  .refine(({ accountId, route }) => !route || route.accountId === accountId);
 
 const capability = z.strictObject({
   providerId: RunnerAgentIdSchema,
@@ -122,6 +137,7 @@ export function runnerAccountEchoed(
   if (!command.account || !result.account) return !command.account && !result.account;
   return (
     command.account.accountId === result.account.accountId &&
-    command.account.bindingId === result.account.bindingId
+    command.account.bindingId === result.account.bindingId &&
+    Bun.deepEquals(command.account.route, result.account.route)
   );
 }
