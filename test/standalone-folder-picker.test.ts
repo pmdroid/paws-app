@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { openLocalWorkspace, type Db } from "../src/db";
 import { createLocalRepositories } from "../src/local-repositories";
+import { createFolderBrowser } from "../src/local-repositories/browse";
 import { folderState, gitIn, ownersFolder } from "./local-folder";
 import { tempStore } from "./pglite";
 
@@ -53,7 +54,8 @@ const refusal = async (path: string) => {
 
 test("the list starts at home and holds only folders, in the order people expect", async () => {
   const home = fresh();
-  for (const name of ["shop-10", "shop-9", "Archive", ".hidden"]) mkdirSync(join(home, name));
+  for (const name of ["shop-10", "shop-9", "Archive", ".hidden", "two\nlines"])
+    mkdirSync(join(home, name));
   writeFileSync(join(home, "secret-plan.txt"), "x");
   const answer = await list(null, { home });
   expect(answer.folder.path).toBe(home);
@@ -101,6 +103,71 @@ test("a link stands for the folder it leads to, which can then be added", async 
   expect(added.ok).toBe(true);
   expect((await list(home)).folders[0]).toMatchObject({ added: true });
   expect((await list(join(home, "work"))).folder).toMatchObject({ path, added: true });
+});
+
+test("a folder whose name ends in a space is not taken for its neighbor", async () => {
+  const home = fresh();
+  await ownersFolder(join(home, "shop"));
+  const { path } = await ownersFolder(join(home, "shop "));
+  const { folders: found } = await list(home);
+  expect(found.map(({ name }) => name).sort()).toEqual(["shop", "shop "]);
+  expect((await list(path)).folder.path).toBe(path);
+  const added = await folders().register({ actor, path, branch: null, name: null });
+  expect(added).toMatchObject({ ok: true, repository: { path } });
+});
+
+test("the list doesn't touch network disks, not even through a link", async () => {
+  const home = fresh();
+  for (const name of ["code", "away disk", "closer"]) mkdirSync(join(home, name));
+  await ownersFolder(join(home, "away disk", "shop"));
+  symlinkSync(join(home, "away disk", "shop"), join(home, "link"));
+  symlinkSync("link", join(home, "link-to-link"));
+  const mount = (path: string, kind: string) =>
+    `36 35 0:42 / ${path.replaceAll(" ", "\\040")} rw,noatime shared:1 - ${kind} server:/disk rw`;
+  const browse = createFolderBrowser({
+    store,
+    mounts: async () =>
+      [
+        mount("/", "fuse.overlay"),
+        mount(join(home, "away disk"), "nfs4"),
+        mount(join(home, "code"), "ext4"),
+      ].join("\n"),
+  });
+  const reasons = async (path: string) => {
+    const answer = await browse(actor.workspaceId, path);
+    return answer.ok && answer.folders.map(({ name, git, refusal: why }) => [name, git, why]);
+  };
+  const elsewhere = "This is on a network or shared disk. Open it to see if it is a Git folder.";
+  expect(await reasons(home)).toEqual([
+    ["away disk", false, elsewhere],
+    ["closer", false, null],
+    ["code", false, null],
+    ["link", false, elsewhere],
+    ["link-to-link", false, elsewhere],
+  ]);
+  expect(await reasons(join(home, "away disk"))).toEqual([["shop", true, null]]);
+});
+
+test("a folder that doesn't answer gets a reason and is asked only once at a time", async () => {
+  const home = fresh();
+  let asked = 0;
+  const away = Promise.withResolvers<string>();
+  const browse = createFolderBrowser({
+    store,
+    patienceMs: 1,
+    mounts: () => {
+      asked++;
+      return away.promise;
+    },
+  });
+  const silent = {
+    ok: false,
+    message: "This folder doesn't answer. It may be on a network disk that is away.",
+  } as const;
+  expect(await browse(actor.workspaceId, home)).toEqual(silent);
+  expect(await browse(actor.workspaceId, home)).toEqual(silent);
+  expect(asked).toBe(1);
+  away.resolve("");
 });
 
 test("a list of very many folders says that there are more", async () => {

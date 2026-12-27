@@ -187,7 +187,9 @@ export default [
         folder: pickerFolder("projects", { path: "/home/ada/projects" }),
         parent: "/home/ada",
         folders: [
-          pickerFolder("archive"),
+          pickerFolder("archive", {
+            refusal: "This is on a network or shared disk. Open it to see if it is a Git folder.",
+          }),
           pickerFolder("bird-counter", { git: true, added: true }),
           pickerFolder("garden-planner", { git: true }),
           pickerFolder("photos"),

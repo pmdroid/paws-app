@@ -44,8 +44,8 @@ export type BrowsedFolder = Readonly<{
   // Invariant: False means that Paws may not look inside.
   open: boolean;
   git: boolean;
-  /* Invariant: Why Paws can't use this folder. Null for a Git folder means that nothing speaks
-   * against it so far, and adding it checks the rest.
+  /* Invariant: Why Paws can't use this folder, or why it hasn't looked inside yet. Null for a Git
+   * folder means that nothing speaks against it so far, and adding it checks the rest.
    */
   refusal: string | null;
   added: boolean;

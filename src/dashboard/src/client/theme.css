@@ -3648,11 +3648,12 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   gap: var(--s-2);
 }
 .folder-picker-head {
+  flex-wrap: wrap;
   padding: var(--s-2);
   border-bottom: 1px solid var(--g3);
 }
 .folder-picker-head .mono {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -3661,7 +3662,7 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   overflow-y: auto;
 }
 .folder-picker li {
-  padding-inline: var(--s-2);
+  padding: 0 var(--s-2);
 }
 .folder-picker li + li {
   border-top: 1px solid var(--g3);
@@ -3673,9 +3674,12 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   display: flex;
   flex: 1;
   align-items: center;
+  justify-content: flex-start;
   gap: var(--s-2);
   align-self: stretch;
   min-width: 0;
+  border: 0;
+  background: none;
   color: var(--g9);
   text-align: start;
 }

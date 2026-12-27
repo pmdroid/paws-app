@@ -493,6 +493,7 @@ describe("New work panel", () => {
       expect(here(root)).toBeUndefined();
       press(root, '[data-folder-action="browse"]');
       await until(() => here(root) === "/home/ada/code");
+      expect(document.activeElement).toBe(root.querySelector("[data-folder-here]"));
       expect(listed).toEqual([null, "/home/ada/code", "/home/ada/code"]);
       press(root, "[data-new-work-discard]");
     });
@@ -505,6 +506,8 @@ describe("New work panel", () => {
       const error = root.querySelector<HTMLElement>('[role="alert"]')!;
       press(root, openAt("/home/ada/<i>notes"));
       await until(() => error.textContent?.includes("Paws found no folder there.") === true);
+      expect(document.activeElement).toBe(root.querySelector(openAt("/home/ada/<i>notes")));
+      expect(statusOf(root)).toBe("");
       expect(rows(root)).toEqual(["code", "<i>notes"]);
       press(root, openAt("/home/ada/code"));
       await until(() => here(root) === "/home/ada/code");

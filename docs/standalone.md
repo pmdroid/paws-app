@@ -136,7 +136,7 @@ Paws can work on a Git repository that is on the same computer. It makes its own
 2. Open **New work**. Under **Folders on this computer**, select **Choose a folder**. The list starts in the home folder of the user that Paws runs as. Select a name to open that folder, or **Up** to leave it.
 3. Folders marked **Git folder** hold a repository. Select **Use** next to one, and Paws adds it and chooses it as the repository of the new work. If Paws can already see that it can't use a Git folder, the list says why.
 
-Paws takes the branch that is checked out. For another one, enter its name under **Branch** before you select **Use**. Hidden folders aren't in the list, and it shows at most 500 folders at a time. For any other folder, enter its full path and select **Add folder**.
+Paws takes the branch that is checked out. For another one, enter its name under **Branch** before you select **Use**. Hidden folders aren't in the list, and it shows at most 500 folders at a time. Folders on a network or shared disk are marked, and Paws looks inside only when you open them. For any other folder, enter its full path and select **Add folder**.
 
 Paws has another agent or model review each change, by default Codex. Install and sign in Codex too, or set another reviewer in `~/paws.env` and restart Paws. With only Claude, use a different model than the one that does the work, such as `PAWS_DEFAULT_REVIEWER_AGENT=claude` and `PAWS_DEFAULT_REVIEWER_MODEL=claude-sonnet-5-6`. With two agents, choose which one does the work under **Workspace › Agents**.
 
@@ -144,7 +144,7 @@ What you can rely on:
 
 - **Only committed work is copied.** Changed, staged and new files stay out until you commit them. Paws reads new commits of the branch each time work starts.
 - **What you have stays as it is.** Paws changes none of your files, branches and settings, and starts none of the programs that the folder's Git settings and hooks name.
-- **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is. The list to choose from shows only names of folders, and only on the dashboard of a Paws that runs without sign-in.
+- **The path stays in Paws.** Runners, agents, transcripts and logs see the folder's name, never where it is. The list to choose from shows folders, never files, and only on the dashboard of a Paws that runs without sign-in. Everyone with an account on this computer can open that dashboard, and there they can see the names of your folders too.
 
 Commits that Paws makes there have the author `Paws <paws@paws.invalid>`.
 

@@ -58,9 +58,9 @@ export function createLocalRepositories(options: {
     // Security: Only a Paws on the owner's own computer may read folders there.
     if ((await store.run(storedWorkspaceModeSteps)) !== "local")
       return invalid("Only a Paws that runs without sign-in can use a folder on its computer.");
-    const asked = input.path.trim();
-    if (!asked.startsWith("/")) return invalid("Give the folder's full path, starting with /.");
-    const path = resolve(asked);
+    if (!input.path.startsWith("/"))
+      return invalid("Give the folder's full path, starting with /.");
+    const path = resolve(input.path);
     if (Buffer.byteLength(path) > MAX_PATH_BYTES) return invalid("The folder's path is too long.");
     const name = visibleName(input.name, path);
     if (!name) return invalid("Give the folder a name.");
@@ -89,7 +89,7 @@ export function createLocalRepositories(options: {
           message:
             taken === "path"
               ? "This folder is already in Paws. Remove it first to choose another branch."
-              : `Another folder is already called ${name}. Give this one a different name.`,
+              : `Another folder in Paws is already called ${name}. Remove that one first, or rename this folder.`,
         };
       kept = true;
       return { ok: true, repository: { ...repository, removedAt: null } };

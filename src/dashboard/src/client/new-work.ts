@@ -916,7 +916,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     const folderAction = button.dataset["folderAction"];
     if (folderAction) {
       const path = button.dataset["folderAt"];
-      if (folderAction === "browse" || folderAction === "open") void browseFolders(path);
+      if (folderAction === "browse" || folderAction === "open") void browseFolders(button, path);
       else if (folderAction === "close") closePicker();
       else if (folderAction === "pick") void pickFolder(button, path ?? "");
       else
@@ -1248,25 +1248,24 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
   }
 
   /* Why: Without a path the list starts where the owner last was, or in their home folder. */
-  async function browseFolders(path = folderAt): Promise<void> {
+  async function browseFolders(button: HTMLButtonElement, path = folderAt): Promise<void> {
     const picker = folderPicker();
     if (busy || !picker) return;
     showError(null);
-    showStatus("");
+    showStatus("Reading the folders…");
     setBusy(true);
-    try {
-      const answer = await listFolders(path ?? null);
-      if (folderPicker() !== picker) return;
-      if (!answer.ok) {
-        folderAt = undefined;
-        return showError(answer.error);
-      }
+    const answer = await listFolders(path ?? null).finally(() => setBusy(false));
+    if (folderPicker() !== picker) return;
+    showStatus("");
+    if (answer.ok) {
       folderAt = answer.list.folder.path;
       renderMarkup(picker, renderFolderPicker(answer.list));
-    } finally {
-      setBusy(false);
+      picker.querySelector<HTMLElement>("[data-folder-here]")?.focus();
+    } else {
+      folderAt = undefined;
+      showError(answer.error);
+      button.focus();
     }
-    picker.querySelector<HTMLElement>("[data-folder-here]")?.focus();
   }
 
   async function pickFolder(button: HTMLButtonElement, path: string): Promise<void> {

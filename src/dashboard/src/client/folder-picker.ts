@@ -83,7 +83,7 @@ export function renderFolderPicker({ folder, parent, folders, more }: FolderList
   const up =
     parent === null
       ? ""
-      : `<button class="btn sm" ${action("open", { path: parent })} aria-label="Open the folder above">Up</button>`;
+      : `<button class="btn sm" ${action("open", { path: parent })} aria-label="Up to the folder above">Up</button>`;
   const rows = folders.length
     ? `<ul role="list">${folders.map(row).join("")}</ul>`
     : '<p class="folder-picker-note">No folders to show here.</p>';
