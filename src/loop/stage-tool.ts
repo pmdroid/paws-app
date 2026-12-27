@@ -51,7 +51,8 @@ export async function stageToolResult(name: string, result: RunAgentResult): Pro
   const failure = result.errorMessage ?? "";
   if (result.timedOut || /ran longer than/i.test(failure))
     throw new StageToolBlocked("The isolated check tool timed out.");
-  if (/checksum/i.test(failure)) throw new StageToolBlocked("The check tool checksum did not match.");
+  if (/checksum/i.test(failure))
+    throw new StageToolBlocked("The check tool checksum did not match.");
   if (/downloading|download|public internet/i.test(failure))
     throw new StageToolBlocked("The runner could not download a trusted check tool.");
   if (/larger than|wrote more|output limit/i.test(failure))
