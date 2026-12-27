@@ -23,15 +23,29 @@ Run `bun run verify:issue-contract --list` for the adapters, `bun run verify:iss
 
 ## Workflow matrix
 
-Use the [workflow matrix](matrix.md) to choose a scenario by its stable ID. Keep IDs when revising a row. Append a new ID for new behavior. Link the focused tests and scripted proofs that exercise the row, then run the matrix test and the affected IDs.
+Choose a [workflow](matrix.md) by stable ID. Keep IDs when revising rows. Append a new ID for new behavior. Link each runnable proof under `test/proofs` to at least one row. The catalog tests check those links, all state and event pairs, dashboard labels and startup decisions.
 
 ```sh
-bun --no-env-file test test/workflow-matrix.test.ts src/dashboard/src/live/issues.test.ts
-evidence=$(mktemp -d /tmp/paws-matrix.XXXXXXXX)
-PAWS_EVIDENCE_DIR="$evidence" PAWS_PROOF_CONCURRENCY=1 bun --no-env-file .agents/skills/verify-paws/matrix.ts F07 F09
+bun --no-env-file test ./.agents/skills/verify-paws/report.test.ts test/workflow-matrix.test.ts src/dashboard/src/live/issues.test.ts
+export PAWS_EVIDENCE_DIR=$(mktemp -d /tmp/paws-matrix.XXXXXXXX)
+export PAWS_PROOF_CONCURRENCY=1
+bun --no-env-file .agents/skills/verify-paws/matrix.ts F07 F09
+bun --no-env-file .agents/skills/verify-paws/matrix.ts --all
 ```
 
-The tests check the catalog, all state and event pairs, dashboard labels and startup decisions. F51–F54 separate routing acceptance criteria from the linked baseline checks. The ID command runs each selected test file and proof once, including checks shared between rows. Read the proof reports and test output. Identify the exact variants exercised when reporting results. Follow the browser and live trial sections separately for those observations.
+Each invocation runs shared checks once and prints its fresh `matrix-*` evidence directory. Read `matrix-results.md` by family and `matrix-results.json` by check. Compare the run date and Git revision with the changes under review. A pass covers the linked assertions. Check the exercise and expected result for the exact variants to observe. Skipped means at least one focused case was skipped. Unlinked means a column has no linked check. Missing means an expected result is absent. For the concurrency cases in F48 and F55, set `PAWS_TEST_DATABASE_URL` to a disposable PostgreSQL server. Inspect `tests.xml` and the individual proof reports for details. Use the live trial below to gather separate evidence from real agents.
+
+For F66, `--browser` builds the dashboard and drives Chromium with scripted Claude and Codex clients. Check `browser/diff.png`, `browser/accepted.png` and `browser/accepted.json` for the reviewed commit, accepted branch and reload. Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to the local executable.
+
+```sh
+bun --no-env-file .agents/skills/verify-paws/matrix.ts F55 F56 F57 F58 F59 F63 F66 --browser
+```
+
+To check that same delivery inside a guest, include F57 and F66 and use `--guest`. On x86-64 Linux, check access to KVM and install QEMU, `genisoimage`, `timeout` and OVMF with `/usr/share/OVMF/OVMF_CODE_4M.fd`. Supply a checksum-verified blank Linux cloud image in raw format with cloud-init, Git and Python 3. The command runs the browser journey, boots a temporary disk snapshot without a network interface and transfers the accepted Git bundle on a seed disk. Compare the commit in `guest.json` with the browser receipt. “Checkout only” records the guest's checkout and arithmetic check. Verify provisioning, agent execution and cleanup separately for the full F57 journey.
+
+```sh
+PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/matrix.ts F57 F66 --guest
+```
 
 ## Behavioral proofs
 
