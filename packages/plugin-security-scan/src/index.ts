@@ -1,4 +1,11 @@
-import { definePlugin, PLUGIN_API_VERSION, type StagePlugin, type VerifyContext, type VerifyInput, type VerifyVerdict } from "../../../src/plugins/sdk";
+import {
+  definePlugin,
+  PLUGIN_API_VERSION,
+  type StagePlugin,
+  type VerifyContext,
+  type VerifyInput,
+  type VerifyVerdict,
+} from "../../../src/plugins/sdk";
 import { newFindings, packageFindings, secretFindings, type SecurityFinding } from "./reports";
 import { tools } from "./tools";
 
@@ -13,9 +20,21 @@ const definition = definePlugin({
     type: "object",
     additionalProperties: false,
     properties: {
-      osv: { type: "boolean", default: false, description: "Send dependency names and versions to osv.dev for vulnerability scanning." },
-      minimumSeverity: { type: "string", enum: ["critical", "high", "medium", "low"], default: "high" },
-      acceptedFindings: { type: "array", items: { type: "string", pattern: "^[a-f0-9]{64}$" }, default: [] },
+      osv: {
+        type: "boolean",
+        default: false,
+        description: "Send dependency names and versions to osv.dev for vulnerability scanning.",
+      },
+      minimumSeverity: {
+        type: "string",
+        enum: ["critical", "high", "medium", "low"],
+        default: "high",
+      },
+      acceptedFindings: {
+        type: "array",
+        items: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        default: [],
+      },
     },
   },
 });
@@ -24,26 +43,60 @@ const levels = ["critical", "high", "medium", "low"] as const;
 const sha = /^[a-f0-9]{40,64}$/;
 const toolDir = "${toolDir}";
 const secretArgs = (commit: string) => [
-  "git", "--no-banner", "--no-color", "--redact=100", "--ignore-gitleaks-allow",
-  "--config", toolDir + "/scan.toml", "--gitleaks-ignore-path", toolDir + "/ignore",
-  "--report-format", "template", "--report-template", toolDir + "/report.tmpl",
-  "--report-path", "/dev/stdout", "--exit-code", "1", "--log-opts", commit, ".",
+  "git",
+  "--no-banner",
+  "--no-color",
+  "--redact=100",
+  "--ignore-gitleaks-allow",
+  "--config",
+  toolDir + "/scan.toml",
+  "--gitleaks-ignore-path",
+  toolDir + "/ignore",
+  "--report-format",
+  "template",
+  "--report-template",
+  toolDir + "/report.tmpl",
+  "--report-path",
+  "/dev/stdout",
+  "--exit-code",
+  "1",
+  "--log-opts",
+  commit,
+  ".",
 ];
 const packageArgs = [
-  "scan", "source", "--recursive", "--no-ignore", "--config", toolDir + "/osv.toml",
-  "--format", "cyclonedx-1", "--all-packages", ".",
+  "scan",
+  "source",
+  "--recursive",
+  "--no-ignore",
+  "--config",
+  toolDir + "/osv.toml",
+  "--format",
+  "cyclonedx-1",
+  "--all-packages",
+  ".",
 ];
 function config(input: VerifyInput) {
   const raw = input.config;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid security config");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw new Error("Invalid security config");
   const data = raw as Record<string, unknown>;
   const minimumSeverity = data.minimumSeverity ?? "high";
-  if (!levels.some((level) => level === minimumSeverity)) throw new Error("Invalid security severity");
-  if (data.osv !== undefined && typeof data.osv !== "boolean") throw new Error("Invalid OSV setting");
+  if (!levels.some((level) => level === minimumSeverity))
+    throw new Error("Invalid security severity");
+  if (data.osv !== undefined && typeof data.osv !== "boolean")
+    throw new Error("Invalid OSV setting");
   const accepted = data.acceptedFindings ?? [];
-  if (!Array.isArray(accepted) || !accepted.every((value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value)))
+  if (
+    !Array.isArray(accepted) ||
+    !accepted.every((value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value))
+  )
     throw new Error("Invalid accepted findings");
-  return {minimum: levels.findIndex((level) => level === minimumSeverity), osv: data.osv === true, accepted: accepted as string[]};
+  return {
+    minimum: levels.findIndex((level) => level === minimumSeverity),
+    osv: data.osv === true,
+    accepted: accepted as string[],
+  };
 }
 async function scan(
   context: Pick<VerifyContext, Need>,
@@ -52,12 +105,12 @@ async function scan(
   osv: boolean,
 ): Promise<SecurityFinding[]> {
   const commit = input[on];
-  const secrets = await context.runTool({tool:"gitleaks", args:secretArgs(commit), on});
+  const secrets = await context.runTool({ tool: "gitleaks", args: secretArgs(commit), on });
   if (![0, 1].includes(secrets.exitCode)) throw new Error("Secret scan blocked");
   const findings = secretFindings(secrets.stdout);
   if (secrets.exitCode === 1 && !findings.length) throw new Error("Missing secret findings");
   if (!osv) return findings;
-  const deps = await context.runTool({tool:"osv-scanner", args:packageArgs, on});
+  const deps = await context.runTool({ tool: "osv-scanner", args: packageArgs, on });
   // Exit 128 is documented by OSV as no packages found.
   if (deps.exitCode === 128) return findings;
   if (![0, 1].includes(deps.exitCode)) throw new Error("Dependency scan blocked");
@@ -70,22 +123,45 @@ const plugin = {
   phase: "verify",
   async run(input: VerifyInput, context: Pick<VerifyContext, Need>): Promise<VerifyVerdict> {
     if (!sha.test(input.base) || !sha.test(input.head))
-      return { kind:"blocked", reason:"Security scan requires exact commit IDs." };
+      return { kind: "blocked", reason: "Security scan requires exact commit IDs." };
     try {
       const settings = config(input);
-      await context.reportProgress("Scanning the base and candidate for secrets and enabled dependency checks.");
-      const base = await scan(context,input,"base",settings.osv);
-      const head = await scan(context,input,"head",settings.osv);
-      const found = newFindings(head,base,settings.accepted);
-      const evidence = found.length ? [await context.storeEvidence({
-        displayName: "New security findings.json",
-        source: new Blob([JSON.stringify(found)], {type:"application/json"}),
-      })] : [];
-      const blocking = found.filter(({severity}) => Number(severity.slice(1)) <= settings.minimum);
-      return blocking.length ? {kind:"send_back", findings:blocking.map(({severity,location,explanation,key})=>({severity,location,explanation,evidence:key})), evidence} : {kind:"pass",evidence};
+      await context.reportProgress(
+        "Scanning the base and candidate for secrets and enabled dependency checks.",
+      );
+      const base = await scan(context, input, "base", settings.osv);
+      const head = await scan(context, input, "head", settings.osv);
+      const found = newFindings(head, base, settings.accepted);
+      const evidence = found.length
+        ? [
+            await context.storeEvidence({
+              displayName: "New security findings.json",
+              source: new Blob([JSON.stringify(found)], { type: "application/json" }),
+            }),
+          ]
+        : [];
+      const blocking = found.filter(
+        ({ severity }) => Number(severity.slice(1)) <= settings.minimum,
+      );
+      return blocking.length
+        ? {
+            kind: "send_back",
+            findings: blocking.map(({ severity, location, explanation, key }) => ({
+              severity,
+              location,
+              explanation,
+              evidence: key,
+            })),
+            evidence,
+          }
+        : { kind: "pass", evidence };
     } catch {
       // Security: Never echo a scanner error; it might contain sensitive input.
-      return {kind:"blocked",reason:"Security scan could not complete. Verify the pinned tools, trusted scanner settings, report format and (when enabled) OSV network access."};
+      return {
+        kind: "blocked",
+        reason:
+          "Security scan could not complete. Verify the pinned tools, trusted scanner settings, report format and (when enabled) OSV network access.",
+      };
     }
   },
 } satisfies StagePlugin<Need>;
