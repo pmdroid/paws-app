@@ -8,7 +8,7 @@ Changes that need action on upgrade come first in each entry. Settings are in th
 
 - **Install the Hetzner plugin to use Hetzner servers.** The same steps as for exe.dev below apply, with `@pmdroid/paws-plugin-hetzner`. That also holds if you set `PAWS_HETZNER_ISSUE_VM`. The cost record of a server that still exists stays open and counts toward the month.
 - **Install the Boat plugin to use Boat VMs.** The same steps as for exe.dev below apply, with `@pmdroid/paws-plugin-boat`. Paws makes no new Boat snapshot until then either.
-- **Install the exe.dev plugin to use exe.dev VMs.** If you use them, finish or stop running work before you update, then install `@pmdroid/paws-plugin-exe-dev` [from a file](docs/plugins.md#install-our-plugins-from-files) and restart Paws. The saved token must also be allowed to run [`share show`](docs/create-vm.md#give-paws-an-exedev-token). Until then Doctor and the log name each exe.dev VM that still exists. Paws doesn't make, wake or delete any, and keeps its record of them. A VM that is on keeps costing money.
+- **Install the exe.dev plugin to use exe.dev VMs.** If you use them, finish or stop running work before you update, then install `@pmdroid/paws-plugin-exe-dev` [from a file](docs/plugins.md#build-our-plugins-as-files) and restart Paws. The saved token must also be allowed to run [`share show`](docs/create-vm.md#give-paws-an-exedev-token). Until then Doctor and the log name each exe.dev VM that still exists. Paws doesn't make, wake or delete any, and keeps its record of them. A VM that is on keeps costing money.
 
 ## 2026-12-27: Plugin pages no longer show repository values
 

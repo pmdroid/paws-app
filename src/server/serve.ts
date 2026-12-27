@@ -534,7 +534,11 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         : undefined;
       const ip = forwarded || peer;
       const request = options.proxy ? publicRequest(received) : received;
-      if (request.method === "POST" && new URL(request.url).pathname === COST_EXPORT_RUN_PATH)
+      // Why: Building or downloading a plugin can take longer than the server waits for an answer.
+      if (
+        request.method === "POST" &&
+        [COST_EXPORT_RUN_PATH, PLUGIN_PACKAGES_PATH].includes(new URL(request.url).pathname)
+      )
         current?.timeout(received, 0);
       const operation = (async () =>
         (workspaceAccess?.mode === "local"

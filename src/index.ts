@@ -450,6 +450,7 @@ import {
   canAct,
   createAdminLink,
   startWorkspaceAccess,
+  localRefusesPlugin,
   startLocalWorkspaceAccess,
   decideWorkspaceMode,
   delegatorCommitCredit,
@@ -1304,6 +1305,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     registry: createNpmRegistry(),
     savedVmKeys: () => savedVmProviderKeys(paths.home),
+    ...(local ? { refused: localRefusesPlugin } : {}),
     running: (name) =>
       installedPlugins.starts.get(name)?.some(({ problem }) => problem === null) ?? false,
     usedExporters: async () => {

@@ -63,7 +63,7 @@ Open **Workspace › Integrations**, select **Connect GitHub**, and choose the r
 
 ## Set up issue VMs
 
-Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins-from-files), then add the agent account the work runs on in Settings › Agent accounts. Overview lists these steps until each is done.
+Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then add the agent account the work runs on in Settings › Agent accounts. Overview lists these steps until each is done.
 
 ## Start the first work item
 
