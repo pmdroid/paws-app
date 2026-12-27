@@ -17,6 +17,7 @@ import { parseFindings } from "../src/loop";
 import { runnerAgentCredentials, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
+import { serverIdentity } from "./local/runner-daemon";
 import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
@@ -109,7 +110,13 @@ async function fixture(agent: "claude" | "codex" | "opencode" = "claude") {
       JSON.stringify({ model: "fixture-model", ...script }),
     );
     const result = await executeRunnerCommand({
-      job: { executionId, command },
+      job: {
+        executionId,
+        command,
+        ...(command.type === "run" && command.account?.route
+          ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
+          : {}),
+      },
       ...("repository" in command && command.repository ? { repositoryBundle } : {}),
       outputDirectory: join(root, "output", executionId),
       workRoot,
@@ -304,3 +311,60 @@ test("a symlinked leftover run checkout is refused before checkout", async () =>
   expect(readFileSync(join(elsewhere, "keep.txt"), "utf8")).toBe("keep");
   expect(existsSync(join(root, `${FIRST}-trace.json`))).toBe(false);
 });
+
+for (const agent of ["claude", "codex"] as const)
+  test(
+    "a managed " + agent + " implementation keeps its OpenRouter pin through checkout and ACP",
+    async () => {
+      const runner = await fixture(agent);
+      const route = {
+        method: "openrouter",
+        accountId: RUNNER_ACCOUNT.accountId,
+        revision: 2,
+        model: "example/one:free",
+        agent,
+      } as const;
+      const account = { ...RUNNER_ACCOUNT, route };
+      const key = "synthetic-routed-account-key";
+      runnerAgentCredentials(runner.home).write(account, agent, [
+        {
+          path: ".paws/api-key.json",
+          data: Buffer.from(JSON.stringify({ kind: "api_key", agent, key, route })).toString(
+            "base64",
+          ),
+        },
+      ]);
+      runner.output(FIRST);
+      const { result, trace } = await runner.execute(
+        FIRST,
+        runner.run({ account, profile: { agent, model: route.model } }),
+        {
+          model: "native-alias",
+          models: ["native-alias"],
+          inspectRoute: true,
+          steps: [
+            {
+              type: "update",
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "prefix " + key },
+              },
+            },
+            { type: "end" },
+          ],
+        },
+      );
+      expect(result.run.stopReason, result.run.errorMessage).toBe("end_turn");
+      expect(result.run.identity).toMatchObject({ provider: "openrouter", model: route.model });
+      expect(trace.route).toMatchObject({
+        claude: agent === "claude",
+        codex: agent === "codex",
+        oauth: false,
+      });
+      expect(trace.modelSelection).toBeUndefined();
+      const events = readFileSync(join(runner.output(FIRST), "events.jsonl"), "utf8");
+      expect(events).toContain("prefix ");
+      expect(JSON.stringify({ result, trace, events })).not.toContain(key);
+    },
+    20_000,
+  );

@@ -4,6 +4,7 @@ import {
   type NewSessionResponse,
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
+import type { OpenRouterRoute } from "../runner-protocol";
 import type { AgentProfile, ImplementerName } from "../config";
 
 export type SessionModelChoice = { id: string; name: string; description?: string };
@@ -82,6 +83,7 @@ export async function selectSessionProfile(
   ctx: ClientContext,
   session: NewSessionResponse,
   profile: AgentProfile,
+  route?: OpenRouterRoute,
 ): Promise<
   ModelSelection & {
     effort: string | null;
@@ -90,6 +92,14 @@ export async function selectSessionProfile(
     standardWindow?: { requested: string; name: string };
   }
 > {
+  if (route)
+    return {
+      model: route.model,
+      models: [{ id: route.model, name: route.model }],
+      effort: null,
+      efforts: [],
+      fast: false,
+    };
   let configuration = session;
   const modelConfig = modelOption(configuration.configOptions);
   let selectedModel = profile.model;

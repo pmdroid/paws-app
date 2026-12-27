@@ -1,3 +1,4 @@
+import { checkRoutedWorkspace, routedBaseEnv } from "./routed-turn";
 import { AccountRedaction, accountChunks } from "./account-redaction";
 import { journal, journalCaught } from "../journal";
 import { appendFile, lstat, mkdir } from "node:fs/promises";
@@ -37,7 +38,7 @@ import { installCloseoutStopHook, installCodexRunHome } from "./closeout-hook";
 import { watchHookFailures } from "./workspace-hooks";
 import { AUTH_REQUIRED_MESSAGE, isAuthRequired, summarizeAuth } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
-import { accountAgentEnv, minimalAgentEnv, openCodeModelEnv } from "./env";
+import { accountSecretValues, accountAgentEnv, minimalAgentEnv, openCodeModelEnv } from "./env";
 import { TerminalRegistry, readGuarded, writeGuarded } from "./host-tools";
 import { decidePermission, decideReadOnlyPermission, type GuardContext } from "./permissions";
 import { captureStderr, killTree, spawnAgent, stopChild, waitForExit } from "./process";
@@ -117,7 +118,24 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   }
   const agents = config.agents;
   const profile = options.profile ?? resolveAgentProfiles(config)[options.role];
+  const { route } = options;
   const sourceEnv = options.env ?? process.env;
+  if (route) {
+    if (
+      profile.effort ||
+      !sourceEnv.HOME ||
+      route.agent !== profile.agent ||
+      route.model !== profile.model ||
+      options.resume ||
+      options.requireProviderSession ||
+      options.workspaceHooks?.length ||
+      options.role === "reviewer" ||
+      options.fallbackProfile ||
+      options.reviewFallback
+    )
+      throw new Error("Incompatible OpenRouter turn.");
+    checkRoutedWorkspace(route.agent, options.worktreePath);
+  }
   const commitPolicy = !options.readOnly && !options.prepareOnly ? options.commitPolicy : undefined;
   const commitBase = commitPolicy
     ? (
@@ -137,7 +155,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     ? { command: options.command, args: options.args ?? [] }
     : resolveAdapter(
         options.role,
-        options.requireProviderSession ? {} : sourceEnv,
+        route || options.requireProviderSession ? {} : sourceEnv,
         undefined,
         undefined,
         agents,
@@ -164,6 +182,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           socketPath,
           sourceEnv,
           codexNetworkAccess,
+          openRouterModel: route?.model,
           closeoutStopLimits: options.closeoutStopLimits,
           ...(options.workspaceHooks ? { workspaceHooks: options.workspaceHooks } : {}),
           ...(options.agentSkills && (profile.agent === "claude" || profile.agent === "codex")
@@ -180,17 +199,23 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           sourceEnv,
           codexSkills: options.agentSkills?.codex,
           codexNetworkAccess,
+          openRouterModel: route?.model,
         })
       : undefined;
   const sessionMeta =
     profile.agent === "claude"
-      ? claudeSessionMeta(stopHook?.sessionMeta, options.agentSkills?.claude)
+      ? claudeSessionMeta(stopHook?.sessionMeta, options.agentSkills?.claude, !!route)
       : stopHook?.sessionMeta;
-  const accountEnv = sourceEnv.HOME ? accountAgentEnv(profile.agent, sourceEnv.HOME) : {};
+  const baseEnv = route ? routedBaseEnv(sourceEnv) : minimalAgentEnv(sourceEnv);
+  if (route?.agent === "claude") {
+    baseEnv.CLAUDE_CONFIG_DIR = join(directory, "claude-home");
+    await mkdir(baseEnv.CLAUDE_CONFIG_DIR, { mode: 0o700 });
+  }
+  const accountEnv = sourceEnv.HOME ? accountAgentEnv(profile.agent, sourceEnv.HOME, route) : {};
   const redaction = options.accountRedaction ?? new AccountRedaction();
-  redaction.remember(Object.values(accountEnv));
+  redaction.remember(accountSecretValues(accountEnv));
   const agentEnv = {
-    ...minimalAgentEnv(sourceEnv),
+    ...baseEnv,
     ...accountEnv,
     ...openCodeModelEnv(profile.agent, profile.model),
     ...(options.openCodeHome && profile.agent === "opencode"
@@ -325,7 +350,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       if (update.sessionUpdate === "config_option_update") {
         const model = sessionModel({ configOptions: update.configOptions }).model;
         if (
-          observedModel &&
+          (observedModel || route) &&
           update.configOptions.some(
             (option) => option.category === "model" || option.id === "model",
           ) &&
@@ -550,12 +575,12 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           activeSessionId = sessionId;
           assertRunning();
           model = await withTimeout(
-            selectSessionProfile(ctx, opened, profile),
+            selectSessionProfile(ctx, opened, profile, route),
             30_000,
             "the session model",
             phaseSignal,
           );
-          observedModel = model.model;
+          observedModel = route ? sessionModel(opened).model : model.model;
         } catch (error) {
           if (isAuthRequired(error)) {
             await emit({ type: "error", message: AUTH_REQUIRED_MESSAGE });
@@ -571,7 +596,11 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           throw error;
         }
         const identity = model.model
-          ? { session: sessionId, model: model.model, provider: providerFor(profile.agent) }
+          ? {
+              session: sessionId,
+              model: model.model,
+              provider: route?.method ?? providerFor(profile.agent),
+            }
           : undefined;
         await emit({
           type: "session_started",
@@ -1081,6 +1110,7 @@ function leftoverMessage(reason: "error" | "prompt_complete"): string {
 function claudeSessionMeta(
   meta: Record<string, unknown> | undefined,
   directory: string | undefined,
+  routed: boolean,
 ): Record<string, unknown> {
   const claudeCode = (meta?.claudeCode ?? {}) as { options?: Record<string, unknown> };
   const settings = (claudeCode.options?.settings ?? {}) as Record<string, unknown>;
@@ -1090,6 +1120,7 @@ function claudeSessionMeta(
       ...claudeCode,
       options: {
         ...claudeCode.options,
+        ...(routed ? { settingSources: [] } : {}),
         settings: { ...settings, attribution: { commit: "", pr: "" } },
         ...(directory ? { additionalDirectories: [directory] } : {}),
       },
