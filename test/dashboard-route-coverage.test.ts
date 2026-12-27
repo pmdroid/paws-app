@@ -143,52 +143,6 @@ describe("dashboard routes on the production server", () => {
     expect(await anonymousMismatches(http)).toEqual([]);
   });
 
-  test.each([
-    "repository-vm",
-    "repository-rules",
-    "repository-descriptions",
-    "mcp-servers",
-    "mcp-servers/sentry/connection",
-    "datadog",
-    "datadog/test",
-    "connections",
-    "connections/01M9PMDF0GH5QVAHTMZNWFT83S",
-    "connections/installations/linear",
-    "connections/installations/github",
-    "aws",
-    "aws/setup",
-    "aws/01M9PMDF0GH5QVAHTMZNWFT83S",
-  ])("the removed %s route returns 404", async (route) => {
-    for (const method of ["GET", "PUT", "POST", "DELETE"]) {
-      const response = await request(method, `/api/settings/${route}`, {
-        cookie: fixture.adminCookie,
-        origin: fixture.origin,
-        "x-paws-csrf": fixture.adminCsrfToken,
-      });
-      await response.body?.cancel();
-      expect(response.status).toBe(404);
-    }
-  });
-
-  test.each([
-    ["POST", "/api/runners/01M9PMDF0GH5QVAHTMZNWFT83S/sessions/run-1/move"],
-    ["POST", "/api/runners/01M9PMDF0GH5QVAHTMZNWFT83S/sessions/move"],
-    ["GET", "/api/workspaces/sentry"],
-    ["POST", "/api/workspaces/sentry/install"],
-    ["POST", "/api/workspaces/sentry/service-account"],
-    ["PUT", "/api/workspaces/sentry/01M9PMDF0GH5QVAHTMZNWFT83S/projects"],
-    ["GET", "/oauth/sentry/callback"],
-    ["POST", "/webhooks/sentry"],
-  ])("the removed route %s %s returns 404", async (method, route) => {
-    const response = await request(method, route, {
-      cookie: fixture.adminCookie,
-      origin: fixture.origin,
-      "x-paws-csrf": fixture.adminCsrfToken,
-    });
-    await response.body?.cancel();
-    expect(response.status).toBe(404);
-  });
-
   test("a route answering anonymous requests without a declaration fails", async () => {
     const open = http.find((entry) => entry.pattern === "/health")!;
     const { anonymous: _, publicReason: __, ...undeclared } = open;

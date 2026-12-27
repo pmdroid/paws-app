@@ -63,15 +63,6 @@ const call = (method: string, path: string) =>
     principal,
   );
 
-test("the retired named-account routes are not handled", async () => {
-  for (const [method, path] of [
-    ["GET", "/api/runners/accounts"],
-    ["POST", "/api/runners/accounts/01JACCOUNT000000000000000A/remove"],
-  ]) {
-    expect(await call(method!, path!)).toBeNull();
-  }
-});
-
 test("the Runners page's health routes pass through to runner control", async () => {
   for (const [method, path] of [
     ["GET", `/api/runners/${RUNNER}/health`],

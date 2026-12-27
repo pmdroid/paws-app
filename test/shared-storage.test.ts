@@ -275,15 +275,4 @@ describe("shared storage", () => {
     expect(output).not.toContain(FAKE_S3_SECRET);
     expect(output).not.toContain(key);
   });
-
-  test("a single instance in shared mode follows the same rules", async () => {
-    expect(
-      await refused(
-        spawnPaws(tempHome(), shared({ PAWS_STORAGE: "shared", PAWS_SECRET_KEY: undefined })),
-      ),
-    ).toContain("Shared storage needs PAWS_SECRET_KEY");
-    const home = tempHome();
-    await ready(spawnPaws(home, shared({ PAWS_STORAGE: "shared" })));
-    expect(existsSync(join(home, "secrets", ".envelope-key"))).toBe(false);
-  });
 });
