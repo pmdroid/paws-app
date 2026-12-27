@@ -35,7 +35,10 @@ export const exactVersion = z
   .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
 
 const toolName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
-const toolPath = z.string().regex(/^[a-zA-Z0-9._-]{1,100}$/).refine((name) => name !== "." && name !== "..");
+const toolPath = z
+  .string()
+  .regex(/^[a-zA-Z0-9._-]{1,100}$/)
+  .refine((name) => name !== "." && name !== "..");
 const download = z.strictObject({
   url: z.url({ protocol: /^https$/ }).max(2048),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -47,7 +50,10 @@ const StageTools = z
       name: toolName,
       version: exactVersion,
       downloads: z.strictObject({ x64: download, arm64: download }),
-      trustedFiles: z.array(z.strictObject({ path: toolPath, content: z.string().max(65536) })).max(8).optional(),
+      trustedFiles: z
+        .array(z.strictObject({ path: toolPath, content: z.string().max(65536) }))
+        .max(8)
+        .optional(),
       discardStderr: z.boolean().optional(),
       refuseCandidateFiles: z.array(toolPath).max(16).optional(),
     }),
