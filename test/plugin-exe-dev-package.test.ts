@@ -113,7 +113,7 @@ test("a VM that Paws' earlier copy made sleeps, and the installed copy wakes and
   expect([...api.keys]).toEqual(["Bearer exe-dev-key"]);
 });
 
-test("a token that may not check a VM leaves it asleep, so its work isn't lost", async () => {
+test("a VM that can't be checked stays asleep, so its work isn't lost", async () => {
   const { db, id, call } = await world();
   const api = exeDevApi();
   const name = issueVmName(id, "exe-dev");
@@ -124,6 +124,18 @@ test("a token that may not check a VM leaves it asleep, so its work isn't lost",
   expect(refused).not.toBeInstanceOf(WakeCheckError);
   expect(String(refused)).toContain('allowed to run "share show"');
   expect(await driver.reconcile(id, call)).toBe("asleep");
+  for (const answer of [
+    () => refusal("too many requests", 429),
+    () => new Response("", { status: 504 }),
+    () => Response.error(),
+    () => Response.json({ vm_name: name }),
+  ]) {
+    api.answer("share", answer);
+    const failed = await driver.wake(id, call).catch((error: unknown) => error);
+    expect(failed).toBeInstanceOf(Error);
+    expect(failed).not.toBeInstanceOf(WakeCheckError);
+    expect(await driver.reconcile(id, call)).toBe("asleep");
+  }
   await driver.wake(id, call);
   expect([...api.vms]).toEqual([[name, "running"]]);
 });

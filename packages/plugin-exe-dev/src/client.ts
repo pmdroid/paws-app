@@ -176,7 +176,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
     }
   }
 
-  /* Why: Paws deletes a VM that it can't check after creating or waking it, so a token that may not check one never creates or wakes it. Any other answer is fine here, since the VM is checked again when it runs. */
+  /* Why: Paws deletes a VM that it can't check after creating or waking it, so a token that may not check one never creates or wakes it. A sleeping VM holds work, so it's woken only when exe.dev said who can open it. Before a create any other answer is fine, since the VM is checked again when it runs. */
   async function checkSharingAllowed(
     name: string,
     operation: "createVm" | "resumeVm" = "createVm",
@@ -184,7 +184,9 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
     try {
       await verifyInbound(name, operation);
     } catch (error) {
-      if (error instanceof VmProviderError && error.operation === operation) throw error;
+      if (!(error instanceof VmProviderError) || error.operation === operation) throw error;
+      const shared = error.code === "unknown" && error.status === 200 && error.detail === null;
+      if (operation === "resumeVm" && !shared) throw error;
       caught(error, "client.checkSharingAllowed");
     }
   }
