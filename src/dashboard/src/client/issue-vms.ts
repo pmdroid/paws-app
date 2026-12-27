@@ -3,13 +3,6 @@ import { durationLabel, esc } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { routeHref } from "./route";
 
-const PROVIDERS: Readonly<Record<string, string>> = {
-  "exe-dev": "exe.dev",
-  boat: "boat",
-  hetzner: "Hetzner Cloud",
-  host: "VM host",
-};
-
 const STATES = {
   creating: ["running", "Creating"],
   awake: ["running", "Running"],
@@ -46,13 +39,13 @@ export function issueVmPhaseLabel(phase: string): string {
   return Object.hasOwn(known, phase) ? (known[phase]?.[1] ?? "Status unknown") : "Status unknown";
 }
 
-export function issueVmProviderLabel(provider: string): string {
-  return Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider]! : provider;
+export function issueVmProviderLabel(vm: { provider: string; providerLabel?: string }): string {
+  return vm.providerLabel ?? (vm.provider === "host" ? "VM host" : vm.provider);
 }
 
 export function issueVmProperty(vm: StatusIssueVm, generatedAt: string): string {
   const [tone, label] = issueVmStatus(vm);
-  const provider = vm.phase === "waiting" ? "" : ` (${issueVmProviderLabel(vm.provider)})`;
+  const provider = vm.phase === "waiting" ? "" : ` (${issueVmProviderLabel(vm)})`;
   const name = `Issue VM${provider} · ${label}`;
   if (vm.phase === undefined) return esc(name);
   const elapsed = vm.since
@@ -105,7 +98,7 @@ export function issueVmsMarkup(
           ? `${state} · ${durationLabel(now - vm.stateSince)}`
           : state;
       const issue = routeHref({ view: "issues", id: vm.identifier });
-      const provider = vm.providerLabel ?? issueVmProviderLabel(vm.provider);
+      const provider = issueVmProviderLabel(vm);
       const details = [
         vm.memberName ?? "Unknown member",
         vm.hostRunnerName ? `${provider} · ${vm.hostRunnerName}` : provider,

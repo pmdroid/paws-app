@@ -3,7 +3,14 @@ import { paintSettingsActions, settingsStatus } from "./settings-markup";
 import { renderMarkup } from "./theme";
 import { settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
-type DoctorCheck = { name: string; ok: boolean; detail: string; fix?: string; note?: boolean };
+type DoctorCheck = {
+  name: string;
+  label?: string;
+  ok: boolean;
+  detail: string;
+  fix?: string;
+  note?: boolean;
+};
 
 let latest: readonly DoctorCheck[] = [];
 
@@ -12,7 +19,6 @@ export function latestDoctorChecks(): readonly DoctorCheck[] {
 }
 
 const NAMES: Record<string, string> = {
-  "exe-dev": "exe.dev",
   home: "Paws home folder",
   "linear-client": "Linear OAuth client",
   "tailscale-authkey": "Tailscale auth key",
@@ -39,7 +45,7 @@ function checkRow(check: DoctorCheck): string {
       : (["bad", "Missing"] as const);
   const hint = check.ok ? undefined : check.fix;
   return `<div data-doctor-check="${esc(check.name)}">${settingsRow(
-    { label: checkName(check.name), ...(hint ? { hint } : {}) },
+    { label: check.label ?? checkName(check.name), ...(hint ? { hint } : {}) },
     settingsStatus(state, `${word} · ${check.detail}`),
   )}</div>`;
 }

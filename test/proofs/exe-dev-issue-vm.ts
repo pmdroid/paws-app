@@ -1,7 +1,7 @@
 import { fakeBoatAdapter } from "../fake-boat-plugin";
-import { createExeDevVmPlugin } from "../../src/plugins";
+import { createExeDevVmPlugin, builtInVms } from "../../src/plugins";
 import { eq } from "drizzle-orm";
-import { boatTokenPath, exeDevTokenPath } from "../../src/config";
+import { vmProviderTokenPath } from "../../src/config";
 import { FakeClock } from "../../src/core";
 import { writeSecretFile } from "../../src/credentials";
 import {
@@ -57,7 +57,7 @@ export default {
       '[issue_vm]\nper_member = 5\n[vm_sizes.exe-dev]\ncpu = 8\nmemory_gb = 16\ndisk_gb = 256\npool = "schnell"\n',
     );
     const home = process.env.PAWS_HOME!;
-    writeSecretFile(exeDevTokenPath(home), "fake-token");
+    writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-token");
     const exeDev = createFakeExeDev();
     const runnerVersion = "1.2.3";
     const bootstrap = createFakeBootstrap({
@@ -79,10 +79,12 @@ export default {
       yield* reportIssueVmPhaseSteps(q, itemId, at);
     };
     const drivers = createIssueVmDrivers(db, undefined, {
-      exeDevVmAdapter: createExeDevVmPlugin(exeDev, () => false).adapter,
+      ...builtInVms({
+        exeDev: createExeDevVmPlugin(exeDev, () => false).adapter,
+        boat: fakeBoatAdapter(createFakeBoat()),
+      }),
       now: () => now,
       onPhase,
-      boatVmAdapter: fakeBoatAdapter(createFakeBoat()),
 
       bootstrap: async () => ({
         ...bootstrap,
@@ -222,7 +224,7 @@ export default {
     );
     const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
     proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
-    writeSecretFile(boatTokenPath(home), "fake-boat-token");
+    writeSecretFile(vmProviderTokenPath(home, "boat"), "fake-boat-token");
     await seedSettings(
       db,
       "[issue_vm]\nper_member = 5\nexe_dev_image = true\nexe_dev_standalone = true\n",

@@ -257,8 +257,8 @@ const driverOptions = (
   now = () => NOW,
 ): Parameters<typeof createCloudIssueVmDrivers>[0] => ({
   store,
-  exeDevVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["exeDevVmAdapter"],
-  boatVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["boatVmAdapter"],
+  remoteVms: [],
+  preparedVms: [],
   readToken: () => null,
   bootstrap: unused,
   now,

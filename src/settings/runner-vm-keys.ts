@@ -15,6 +15,7 @@ import {
   type VmProviderCheckRow,
   type VmProviderKeyName,
 } from "../db";
+import { vmProviderExceptions } from "../plugins";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
@@ -47,7 +48,7 @@ function providerKey(id: string, label: string) {
     check: id,
   };
 }
-export const keyName = (id: string) => (id === "exe-dev" ? "exeDev" : id);
+export const keyName = (id: string) => vmProviderExceptions(id).keyName ?? id;
 export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
   ...Object.fromEntries(
     vmProviders().flatMap((p) =>

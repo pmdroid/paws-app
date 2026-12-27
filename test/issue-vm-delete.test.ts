@@ -1,3 +1,4 @@
+import { vmProviderInfo } from "../src/config";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -12,14 +13,14 @@ import {
   type Q,
 } from "../src/db";
 import {
-  createBoatIssueVmDriver,
+  createProviderIssueVmDriver,
   createHostIssueVmDriver,
   createFakeIssueVmDriver,
   createIssueVmSweep,
   issueVmPlacementSteps,
   itemIssueVmStatusSteps,
   ISSUE_VM_DELETE_RETRY_MS,
-  type BoatIssueVms,
+  type PreparedIssueVms,
   type FakeIssueVmDriver,
 } from "../src/issue-vm";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
@@ -395,7 +396,7 @@ test("a failed delete stays deleting with its failure, shows as failing and retr
 
 test("a provider 404 for the VM id Paws holds counts as deleted", async () => {
   const removed: string[] = [];
-  const boat: Pick<BoatIssueVms, "create" | "sleep" | "wake" | "remove"> = {
+  const boat: Pick<PreparedIssueVms, "create" | "sleep" | "wake" | "remove"> = {
     create: () => Promise.reject(new Error("not used")),
     sleep: () => Promise.resolve(),
     wake: () => Promise.resolve(),
@@ -423,7 +424,7 @@ test("a provider 404 for the VM id Paws holds counts as deleted", async () => {
     }),
   );
   await setState(db, "merged");
-  const driver = createBoatIssueVmDriver(boat, {
+  const driver = createProviderIssueVmDriver(vmProviderInfo("boat")!, boat, {
     store: db,
     getVm: () => Promise.reject(new Error("not used")),
     snapshot: () => "paws-base",

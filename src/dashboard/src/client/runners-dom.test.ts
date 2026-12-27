@@ -423,7 +423,7 @@ function serveSections(role: string, options: SectionOptions) {
     if (path === "/api/runners/issue-vms") return Response.json({ vms: options.vms ?? [] });
     if (path === "/api/settings/vm-providers")
       return Response.json({
-        plugins: [{ id: "exe-dev", canPlace: true, status: { set: options.providerSet ?? false } }],
+        plugins: [{ id: "acme-vm", canPlace: true, status: { set: options.providerSet ?? false } }],
       });
     if (path === "/api/vm-hosts")
       return Response.json({
@@ -751,7 +751,7 @@ test("an issue VM's runner is listed once, under Issue VMs, with a link to its p
     identifier: "PAS-7",
     title: "Sort the list",
     memberName: "Dana",
-    provider: "boat",
+    provider: "harbor",
     hostRunnerName: null,
     spec: null,
     failure: null,

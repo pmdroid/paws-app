@@ -863,6 +863,7 @@ const ISSUE_VM_PHASES = [
 
 export type StatusIssueVm = {
   provider: string;
+  providerLabel?: string;
   state: (typeof ISSUE_VM_STATES)[number];
   phase?: (typeof ISSUE_VM_PHASES)[number];
   since?: string;
@@ -874,6 +875,7 @@ const ISSUE_VM_ATTEMPT_STATES = [...ISSUE_VM_STATES, "deleted"] as const;
 export type StatusIssueVmAttempt = {
   attempt: number;
   provider: string;
+  providerLabel?: string;
   state: (typeof ISSUE_VM_ATTEMPT_STATES)[number];
   runner: string | null;
   host: string | null;
@@ -888,11 +890,15 @@ export type StatusIssueVmAttempt = {
   failure: string | null;
 };
 
+const readProviderLabel = (vm: Record<string, unknown>, path: string) =>
+  vm.providerLabel === undefined ? {} : { providerLabel: string(vm, "providerLabel", path) };
+
 function readIssueVmAttempt(input: unknown, path: string): StatusIssueVmAttempt {
   const body = object(input, path);
   return {
     attempt: count(body, "attempt", path),
     provider: string(body, "provider", path),
+    ...readProviderLabel(body, path),
     state: oneOf(string(body, "state", path), ISSUE_VM_ATTEMPT_STATES, `${path}.state`),
     runner: nullableText(body, "runner", path),
     host: nullableText(body, "host", path),
@@ -1195,6 +1201,7 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
           : {
               issueVm: {
                 provider: string(vm, "provider", "issue.issueVm"),
+                ...readProviderLabel(vm, "issue.issueVm"),
                 state: oneOf(
                   string(vm, "state", "issue.issueVm"),
                   ISSUE_VM_STATES,

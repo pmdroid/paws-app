@@ -3,7 +3,7 @@ import { BOAT_PREPARE_COMMAND } from "../packages/plugin-boat/src/plugin";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import {
   IssueVmLifecycleError,
-  createBoatIssueVms,
+  createPreparedIssueVms,
   createStartQueue,
   ISSUE_VM_SLEEP_CHECK,
 } from "../src/issue-vm";
@@ -43,7 +43,8 @@ function setup(
     clock,
     ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
   });
-  const vms = createBoatIssueVms({
+  const vms = createPreparedIssueVms({
+    provider: "boat",
     adapter: fakeBoatAdapter(boat, verifyInbound),
     bootstrap,
     queue,

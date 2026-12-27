@@ -337,13 +337,15 @@ describe("issue page", () => {
     ["removing", "Removing", "verifying"],
   ] as const)("the Runner property shows the %s phase, tone and age", (phase, label, tone) => {
     const runner = runnerProperty({
-      provider: phase === "waiting" ? "unknown" : "exe-dev",
+      ...(phase === "waiting"
+        ? { provider: "unknown" }
+        : { provider: "acme-vm", providerLabel: "Acme VMs" }),
       state: "creating",
       phase,
       since: "2026-12-07T00:58:40Z",
       detail: null,
     });
-    const name = phase === "waiting" ? "Issue VM" : "Issue VM (exe.dev)";
+    const name = phase === "waiting" ? "Issue VM" : "Issue VM (Acme VMs)";
     expect(runner.textContent?.trim()).toBe(`${name} · ${label} · 1m 20s`);
     expect(runner.querySelector(`.ds-glyph-${tone}`)).not.toBeNull();
     expect(runner.querySelector("p")).toBeNull();
@@ -366,9 +368,9 @@ describe("issue page", () => {
     expect(runner.querySelector("script")).toBeNull();
   });
 
-  test("the Runner property keeps the state-only display for an older response", () => {
-    const runner = runnerProperty({ provider: "exe-dev", state: "awake" });
-    expect(runner.innerHTML).toBe("Issue VM (exe.dev) · Running");
+  test("the Runner property shows the state without a phase, and the ID of a provider that is gone", () => {
+    const runner = runnerProperty({ provider: "acme-vm", state: "awake" });
+    expect(runner.innerHTML).toBe("Issue VM (acme-vm) · Running");
   });
 
   test("History lists the events that matter and folds every event behind one disclosure", () => {

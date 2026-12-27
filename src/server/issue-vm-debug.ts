@@ -6,6 +6,7 @@ import {
   pluginIssueItemSteps,
   workItemForSessionSteps,
   type Db,
+  type Q,
 } from "../db";
 import {
   linearIssueLink,
@@ -15,7 +16,7 @@ import {
 } from "../linear";
 import { json, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { itemIssueVmStatusSteps } from "../issue-vm";
+import { issueVmProviderLabel, itemIssueVmStatusSteps } from "../issue-vm";
 
 export const ISSUE_VM_DEBUG_PATH = "/api/settings/issue-vm/debug";
 
@@ -55,6 +56,10 @@ type DebugInstall = Pick<
   LinearSourceInstall,
   "workspaceId" | "instance" | "member" | "connection" | "projectIssues"
 >;
+function* labelledPhaseSteps(q: Q, itemId: string) {
+  const { phase } = yield* itemIssueVmStatusSteps(q, itemId, Date.now());
+  return phase && { ...phase, ...issueVmProviderLabel(phase.provider, q.vmProviders) };
+}
 type MemberCheck = (
   scope: DebugScope,
   principal: WorkspacePrincipal,
@@ -158,12 +163,12 @@ export function createIssueVmDebug(options: {
         if (!session) {
           const item = yield* pluginIssueItemSteps(q, { ...options.scope, id: issue.id });
           if (!item || !sessionIds.includes(nativeItemVisibilityKey(item.id))) return null;
-          const { phase } = yield* itemIssueVmStatusSteps(q, item.id, Date.now());
+          const phase = yield* labelledPhaseSteps(q, item.id);
           return { phase, startedAt: item.createdAt };
         }
         const item = yield* workItemForSessionSteps(q, session.sessionId);
         if (!item) return { phase: null, startedAt: session.startedAt };
-        const { phase } = yield* itemIssueVmStatusSteps(q, item.id, Date.now());
+        const phase = yield* labelledPhaseSteps(q, item.id);
         return { phase, startedAt: session.startedAt };
       });
       if (!(await unchanged())) return unavailable();

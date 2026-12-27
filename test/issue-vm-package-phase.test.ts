@@ -1,7 +1,7 @@
 import { createExeDevVmPlugin } from "../src/plugins";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { expect, test } from "bun:test";
-import { createBoatIssueVms, createRemoteIssueVms, createStartQueue } from "../src/issue-vm";
+import { createPreparedIssueVms, createRemoteIssueVms, createStartQueue } from "../src/issue-vm";
 import { createFakeBoat, createFakeBootstrap, isProvisioningError } from "../src/provisioning";
 import { createFakeExeDev } from "./fake-exe-dev";
 
@@ -42,7 +42,7 @@ const adapters: Record<string, () => Adapter> = {
         (error) => isProvisioningError(error) && error.code === "missing",
       ).adapter,
       loadBootstrap: async () => createFakeBootstrap(),
-      loadSettings: async () => ({ exeDevImage: false, exeDevStandalone: false }),
+      loadSettings: async () => ({ runnerImage: false, standalone: false }),
       remember: () => {},
       clock: clock(),
     });
@@ -56,7 +56,8 @@ const adapters: Record<string, () => Adapter> = {
     const time = clock();
     const ids = new Map<string, string>();
     const boat = createFakeBoat({ now: time.now, lookup: (name) => ids.get(name) ?? null });
-    const vms = createBoatIssueVms({
+    const vms = createPreparedIssueVms({
+      provider: "boat",
       adapter: fakeBoatAdapter(boat),
       bootstrap: createFakeBootstrap(),
       queue: createStartQueue({ startsPerMinute: 10, clock: time }),
@@ -129,7 +130,7 @@ test("the exe.dev image fallback stays inside the installed plugin", async () =>
   const vms = createRemoteIssueVms({
     adapter,
     loadBootstrap: async () => createFakeBootstrap({ runnerVersion: "1.2.3" }),
-    loadSettings: async () => ({ exeDevImage: true, exeDevStandalone: false }),
+    loadSettings: async () => ({ runnerImage: true, standalone: false }),
     remember: (_name, _id, imageFallback) => void observations.push(imageFallback),
     clock: clock(),
   });
@@ -163,7 +164,7 @@ test("exe.dev checks for memory-only swap again after resume and tolerates missi
       },
     },
     loadBootstrap: async () => createFakeBootstrap(),
-    loadSettings: async () => ({ exeDevImage: false, exeDevStandalone: false }),
+    loadSettings: async () => ({ runnerImage: false, standalone: false }),
     remember: () => {},
   });
   await vms.wake("vm");

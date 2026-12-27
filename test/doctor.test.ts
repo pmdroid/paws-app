@@ -147,6 +147,7 @@ test("doctor reports whether the exe.dev token is present and readable", () => {
   expect(exeDev(undefined)).toBeUndefined();
   expect(exeDev("readable")).toEqual({
     name: "exe-dev",
+    label: "exe.dev",
     ok: true,
     detail: "token present and readable",
   });
