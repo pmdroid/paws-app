@@ -289,7 +289,7 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("question"),
-    // Only a run with preview checks from the host can ask for commit approval.
+    // Why: Released hosts accept questions but reject unknown event types. Only a host that assigns preview checks requests this metadata.
     previewReview: RunnerPreviewReviewSchema.optional(),
     text: z.string().min(1).max(16384),
     context: z.string().min(1).max(16384).optional(),
