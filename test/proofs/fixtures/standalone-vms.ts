@@ -19,7 +19,11 @@ import {
   runnerAgentCredentials,
   type RunnerBrokerClient,
 } from "../../../src/runner-execution";
-import { readRunnerAnswer } from "../../../src/runner-answers";
+import {
+  readRunnerAnswer,
+  runnerCheckpointPublishedId,
+  runnerCheckpointRequestId,
+} from "../../../src/runner-answers";
 import { openRunnerHealthRuntime } from "../../../src/runner-health-runtime";
 import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../../src/runner-protocol";
 import { openRunnerRuntime, type RunnerAgents } from "../../../src/runner-runtime";
@@ -134,6 +138,14 @@ async function startVm(input: {
       const abort = new AbortController();
       const hasBundle = ["run", "review", "checks"].includes(command.type);
       const blobs = hasBundle ? runnerRepositoryBlobsPath(spool, executionId) : undefined;
+      async function waitForAnswer(requestId: string, signal: AbortSignal) {
+        for (;;) {
+          signal.throwIfAborted();
+          const found = readRunnerAnswer(spool, executionId, requestId);
+          if (found) return { answer: found.answer };
+          await Bun.sleep(TICK_MS);
+        }
+      }
       const work = executeRunnerCommand({
         ...(hasBundle ? { repositoryBundle: runnerRepositoryBundlePath(spool, executionId) } : {}),
         ...(blobs ? { repositoryBlobs: blobs } : {}),
@@ -146,14 +158,16 @@ async function startVm(input: {
         owners,
         checkpointIntervalMs: CHECKPOINT_EVERY_MS,
         signal: abort.signal,
-        async answer(requestId, signal) {
-          for (;;) {
-            signal.throwIfAborted();
-            const found = readRunnerAnswer(spool, executionId, requestId);
-            if (found) return { answer: found.answer };
-            await Bun.sleep(TICK_MS);
-          }
+        checkpointPublished(sequence) {
+          return (
+            readRunnerAnswer(spool, executionId, runnerCheckpointPublishedId(sequence))?.answer ??
+            null
+          );
         },
+        async checkpoint(sequence, signal) {
+          await waitForAnswer(runnerCheckpointRequestId(sequence), signal);
+        },
+        answer: waitForAnswer,
         launch: programs?.launch ?? {
           command: process.execPath,
           args: ["--no-env-file", fakeAgent, `${script}.log`, script],
