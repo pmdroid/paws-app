@@ -87,38 +87,47 @@ export default function plugin(): StagePlugin<Need> {
           if (!base || !head) return { kind: "blocked", reason: "Missing screenshot for " + label };
           const missing = (status: number) => status === 404 || status === 410;
           const valid = (status: number) => status >= 200 && status < 300;
-          if ((!valid(base.status) && !missing(base.status)) || (!valid(head.status) && !missing(head.status))) {
-            return { kind: "blocked", reason: "Couldn't open " + label + ": HTTP " + base.status + " / " + head.status };
+          if (
+            (!valid(base.status) && !missing(base.status)) ||
+            (!valid(head.status) && !missing(head.status))
+          ) {
+            return {
+              kind: "blocked",
+              reason: "Couldn't open " + label + ": HTTP " + base.status + " / " + head.status,
+            };
           }
           if (missing(base.status) && missing(head.status))
             return { kind: "blocked", reason: "Page does not exist on either commit: " + label };
           const save = async (side: string, source: Blob) =>
-            evidence.push(await context.storeEvidence({ displayName: label + " — " + side, source }));
+            evidence.push(
+              await context.storeEvidence({ displayName: label + " — " + side, source }),
+            );
           if (missing(base.status) || missing(head.status)) {
             changes.push(label + (missing(base.status) ? ": new page" : ": deleted page"));
-            await save(missing(base.status) ? "after" : "before", missing(base.status) ? head.screenshot : base.screenshot);
+            await save(
+              missing(base.status) ? "after" : "before",
+              missing(base.status) ? head.screenshot : base.screenshot,
+            );
             continue;
           }
           const compared = await context.compareScreenshots(base.screenshot, head.screenshot);
           if (!compared) return { kind: "blocked", reason: "Could not compare " + label };
           if (compared.same) continue;
-          changes.push(label + ": " + ((100 * compared.changed) / compared.total).toFixed(2) + "% changed");
-          if (!compared.difference) return { kind: "blocked", reason: "Could not mark differences for " + label };
+          changes.push(
+            label + ": " + ((100 * compared.changed) / compared.total).toFixed(2) + "% changed",
+          );
+          if (!compared.difference)
+            return { kind: "blocked", reason: "Could not mark differences for " + label };
           await save("before", base.screenshot);
           await save("after", head.screenshot);
           await save("difference", compared.difference);
         }
       }
-      await context.reportProgress(changes.length ? changes.join("\n") : "No listed pages look different.");
+      await context.reportProgress(
+        changes.length ? changes.join("\n") : "No listed pages look different.",
+      );
       if (changes.length && config.approval === "human") {
-        return {
-          kind: "needs_input",
-          question: {
-            body: "These pages look different. Is that right?",
-            context: changes.join("\n"),
-            options: ["Approve", "Request changes"],
-          },
-        };
+        return { kind: "visual_review", evidence };
       }
       return { kind: "pass", evidence };
     },

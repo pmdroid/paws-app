@@ -68,7 +68,9 @@ test("captures both viewports; identical and tiny differences do not request app
     expect(f.launches).toEqual(["base", "head"]);
     expect(f.visits.map((v) => v.viewport.width)).toEqual([1440, 390, 1440, 390]);
     expect(
-      f.visits.every((v) => v.disableAnimations && v.fixedTime && v.ignoreSelectors?.includes(".clock")),
+      f.visits.every(
+        (v) => v.disableAnimations && v.fixedTime && v.ignoreSelectors?.includes(".clock"),
+      ),
     ).toBe(true);
     expect(f.saved).toEqual([]);
   }
@@ -97,14 +99,17 @@ test("changed page stores before, after and marked difference using scoped evide
 test("human mode requests a decision and never silently passes a changed screen", async () => {
   const f = fixture(changed, [200, 200], true);
   expect(await f.run()).toMatchObject({
-    kind: "needs_input",
-    question: { body: "These pages look different. Is that right?" },
+    kind: "visual_review",
+    evidence: expect.arrayContaining([{ id: "6", sha256: "f".repeat(64) }]),
   });
   expect(f.saved).toHaveLength(6);
 });
 
 test("new and deleted pages are reported; errors or missing observations block", async () => {
-  for (const statuses of [[404, 200], [200, 410]]) {
+  for (const statuses of [
+    [404, 200],
+    [200, 410],
+  ]) {
     const f = fixture(changed, statuses);
     expect(await f.run()).toMatchObject({ kind: "pass" });
     expect(f.saved).toHaveLength(2);

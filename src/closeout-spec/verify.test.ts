@@ -127,3 +127,61 @@ test("a check that can't run blocks with its reason, also when its plugin goes a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a visual stage receipt stays pending across verification until its exact evidence is approved", async () => {
+  const root = await mkdtemp(join(tmpdir(), "verify-visual-"));
+  try {
+    let runs = 0;
+    let approved = false;
+    const ref = { id: "shot", sha256: "a".repeat(64) };
+    const registry: VerifyStages = {
+      async resolve() {
+        return {
+          displayName: "Flow",
+          implementationVersion: "1",
+          inputDigests: { scenario: "approved" },
+          async run() {
+            runs++;
+            return { kind: "visual_review", evidence: [ref] };
+          },
+          async reviewed(head, evidence) {
+            return approved && head === "head" && evidence[0]?.sha256 === ref.sha256;
+          },
+        };
+      },
+    };
+    const policy = {
+      source: "repo" as const,
+      entryPath: "policy",
+      digest: "same",
+      files: [],
+      setup: [],
+      items: [
+        { id: "visual", stageId: "flow", kind: "verify", gate: "beforePR", config: {} },
+      ] satisfies ResolvedVerify[],
+    };
+    const check = async (head: string, execute = true) => {
+      const decision = evaluate(policy, [], {
+        base: "base",
+        head,
+        task: "task",
+        gate: "beforePR",
+        candidate: { session: "s", model: "m", provider: "p" },
+      });
+      await verifyItems(decision, policy, registry, root, execute);
+      return decision.items[0]!;
+    };
+    expect(await check("head")).toMatchObject({
+      state: "missing",
+      stage: { visualReview: true, evidence: [ref] },
+    });
+    expect(await check("head", false)).toMatchObject({ state: "missing" });
+    expect(runs).toBe(1);
+    approved = true;
+    expect(await check("head", false)).toMatchObject({ state: "passed" });
+    expect(await check("new")).toMatchObject({ state: "missing" });
+    expect(runs).toBe(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

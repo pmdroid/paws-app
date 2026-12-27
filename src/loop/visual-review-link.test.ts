@@ -20,6 +20,7 @@ import { findOpenQuestion, getQuestion, getVisualReview, LINK_ASK_REMINDER_MS } 
 import { saveSchedulingContextSteps } from "../scheduler";
 import { closeLinkAsksOnHead, decideLinkAsk, guideLinkAsk } from "./link-ask";
 import { awaitQuestionSteps } from "./operations";
+import { openStageReview, stageReviewApprovedSteps } from "./stage-review";
 import {
   askForVisualReviewSteps,
   dueVisualReviewSteps,
@@ -50,6 +51,8 @@ const REQUIREMENT: ResolvedEvidence = {
 };
 const actor = { workspaceId: "ws", userId: "user-lead", name: "Lea" };
 
+const refs = () => ["ev-1", "ev-2"].map((id) => ({ id, sha256: id.padEnd(64, "0") }));
+
 async function evidence(db: Db, itemId: string, runId: string) {
   for (const [id, name] of [
     ["ev-1", "Settings · Audit · 1440px"],
@@ -70,7 +73,7 @@ async function evidence(db: Db, itemId: string, runId: string) {
     });
 }
 
-async function reviewing() {
+async function reviewing(stage = false) {
   const { db, close } = await tempStore();
   open.push(close);
   const item = await insertQueuedItem(db, {
@@ -101,19 +104,43 @@ async function reviewing() {
   );
   await evidence(db, item.id, run.id);
   const current = (await getWorkItem(db, item.id))!;
-  const asked = await db.transaction((q) =>
-    askForVisualReviewSteps(q, {
-      item: current,
-      runId: run.id,
-      sessionId: "ses_1",
-      checkId: "visual-proof",
-      evidenceIds: ["ev-1", "ev-2"],
-      base: "base",
-      head: HEAD,
-      publicUrl: "https://paws.example/",
-      now: NOW,
-    }),
-  );
+  const asked = stage
+    ? await openStageReview(db, {
+        item: current,
+        checks: [
+          {
+            id: "visual-proof",
+            kind: "verify",
+            state: "missing",
+            message: "Screens differ",
+            stage: {
+              displayName: "Screenshots",
+              stageId: "screenshots",
+              visualReview: true,
+              findings: [],
+              evidence: refs(),
+            },
+          },
+        ],
+        sessionId: "ses_1",
+        base: "base",
+        head: HEAD,
+        publicUrl: "https://paws.example/",
+        now: NOW,
+      })
+    : await db.transaction((q) =>
+        askForVisualReviewSteps(q, {
+          item: current,
+          runId: run.id,
+          sessionId: "ses_1",
+          checkId: "visual-proof",
+          evidenceIds: ["ev-1", "ev-2"],
+          base: "base",
+          head: HEAD,
+          publicUrl: "https://paws.example/",
+          now: NOW,
+        }),
+      );
   expect(asked).toBe(true);
   return { db, itemId: item.id, question: (await findOpenQuestion(db, "ses_1"))! };
 }
@@ -387,4 +414,34 @@ test("a later commit with a different patch asks again", async () => {
   expect(
     (await db.run((q) => dueVisualReviewSteps(q, itemId, [REQUIREMENT], kept)))?.evidenceIds,
   ).toEqual(["ev-1", "ev-2"]);
+});
+
+test("a stage review uses the existing human link and requires exact current evidence", async () => {
+  const { db, itemId, question } = await reviewing(true);
+  const approved = (head = HEAD, evidence = refs()) =>
+    db.run((q) => stageReviewApprovedSteps(q, itemId, "visual-proof", head, evidence));
+  expect(await approved()).toBe(false);
+  expect(await getVisualReview(db, question.id)).toMatchObject({
+    evidenceIds: ["ev-1", "ev-2"],
+    headCommit: HEAD,
+  });
+  expect(
+    await decideLinkAsk(db, {
+      questionId: question.id,
+      decision: "approve",
+      note: null,
+      answeredBy: "lead",
+      actor,
+      now: NOW + 100,
+    }),
+  ).toBe("answered");
+  expect(await approved()).toBe(true);
+  expect(await approved("different")).toBe(false);
+  expect(await approved(HEAD, refs().slice(0, 1))).toBe(false);
+  expect(
+    await approved(
+      HEAD,
+      refs().map((ref) => ({ ...ref, sha256: "f".repeat(64) })),
+    ),
+  ).toBe(false);
 });

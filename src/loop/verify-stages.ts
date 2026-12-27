@@ -19,6 +19,7 @@ import {
 import type { EvidenceSink } from "./artifacts";
 import { worktreeBranch } from "./sources";
 import { installStage, type StageHost } from "./stage-context";
+import { stageReviewApprovedSteps } from "./stage-review";
 
 type Attempt = Omit<VerifyInput, "config">;
 
@@ -26,7 +27,10 @@ export type VerifyRegistration = {
   plugin: StagePlugin<StageNeed>;
   displayName?: string;
   approvedScenarioDigest?(itemId: string): Promise<string>;
-  capabilities?(input: Attempt, checkId: string): Pick<StageHost, "candidate" | "isolatedVerifier">;
+  capabilities?(
+    input: Attempt,
+    checkId: string,
+  ): Pick<StageHost, "candidate" | "isolatedVerifier" | "tools" | "pages">;
 };
 
 export const BUILTIN_VERIFY_STAGES: readonly VerifyRegistration[] = [
@@ -50,6 +54,7 @@ export function verifyRegistrations(
 
 type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
   pluginsOn: boolean;
+  tools?: StageHost["tools"];
   /* Why: The reason that a stage isn't registered, as the end of a sentence about its plugin. */
   missing?(stageId: string): Promise<string>;
   signal?: AbortSignal;
@@ -83,7 +88,9 @@ export function closeoutStages(
           "which is turned off. An admin can turn on Plugin system under Workspace › Experimental.",
         );
       const { needs } = entry.plugin.definition;
-      const lacking = entry.capabilities ? [] : missingStageNeeds(needs);
+      const lacking = entry.capabilities
+        ? []
+        : missingStageNeeds(needs).filter((need) => !(need === "runTool" && host.tools));
       if (lacking.length)
         return hold(`which needs ${lacking.join(" and ")}. Paws can't give a check that yet.`);
       if (needs.includes("storeEvidence") && !host.evidence)
@@ -136,6 +143,13 @@ export function closeoutStages(
           ]),
           target: digest([item.id, repository, branch]),
         },
+        async reviewed(head, evidence) {
+          await host.assertCurrent();
+          if (head !== host.head) return false;
+          return host.store.run((q) =>
+            stageReviewApprovedSteps(q, item.id, checkId, head, evidence),
+          );
+        },
         async run(candidate) {
           if (candidate.base !== host.base || candidate.head !== host.head)
             throw new Error("Obsolete verifier candidate");
@@ -169,6 +183,7 @@ export function closeoutStages(
                 return saved;
               },
             },
+            ...(host.tools ? { tools: host.tools } : {}),
             ...entry.capabilities?.(input, candidate.itemId),
             signal,
             assertCurrent: host.assertCurrent,
