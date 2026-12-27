@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { CODE_NEEDS_REPOSITORY } from "../../src/core";
 import { emptyOverview } from "../../src/dashboard/src/live/overview";
-import type { PickerFolder } from "../../src/dashboard/src/client/folder-picker";
+import type { FolderList, PickerFolder } from "../../src/dashboard/src/client/folder-picker";
 import { WORK_FILE_TYPES_TEXT } from "../../src/work-files";
 import { issuesApi } from "./issues";
 import { SCREEN_NOW, type Screen } from "./screen";
@@ -18,6 +18,26 @@ const pickerFolder = (name: string, more: Partial<PickerFolder> = {}): PickerFol
   added: false,
   ...more,
 });
+
+const pickerFolders: FolderList = {
+  folder: pickerFolder("projects", { path: "/home/ada/projects" }),
+  parent: "/home/ada",
+  folders: [
+    pickerFolder("archive", {
+      refusal: "This is on a network or shared disk. Open it to see if it is a Git folder.",
+    }),
+    pickerFolder("bird-counter", { git: true, added: true }),
+    pickerFolder("garden-planner", { git: true }),
+    pickerFolder("photos"),
+    pickerFolder("recipes", { git: true }),
+    pickerFolder("recipes-next", {
+      git: true,
+      refusal:
+        "The Git data of this folder is in another folder. Choose the main folder of the repository.",
+    }),
+  ],
+  more: false,
+};
 
 async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
   await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
@@ -183,27 +203,13 @@ export default [
           ],
         },
       },
-      "/api/local-repositories/browse": {
-        folder: pickerFolder("projects", { path: "/home/ada/projects" }),
-        parent: "/home/ada",
-        folders: [
-          pickerFolder("archive", {
-            refusal: "This is on a network or shared disk. Open it to see if it is a Git folder.",
-          }),
-          pickerFolder("bird-counter", { git: true, added: true }),
-          pickerFolder("garden-planner", { git: true }),
-          pickerFolder("photos"),
-          pickerFolder("recipes", { git: true }),
-          pickerFolder("recipes-next", {
-            git: true,
-            refusal:
-              "The Git data of this folder is in another folder. Choose the main folder of the repository.",
-          }),
-        ],
-        more: false,
-      },
     },
     act: async (page) => {
+      // Why: The list of folders is a POST, and the made-up answers of a screen only cover GET.
+      await page.route(
+        "**/api/local-repositories/browse",
+        async (route) => await route.fulfill({ json: pickerFolders }),
+      );
       await page.locator('[data-folder-action="browse"]').click();
       await expect(page.locator("[data-folder-row]")).toHaveCount(6);
       await page.locator('[data-folder-action="add"]').scrollIntoViewIfNeeded();
