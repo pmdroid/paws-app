@@ -26,7 +26,16 @@ const packages = {
       label: "Orbit",
       bundled: true,
     },
+    ...["Fern", "Meadow"].map((label) => ({
+      package: `@acme/paws-${label.toLowerCase()}`,
+      version: "1.1.0",
+      id: label.toLowerCase(),
+      kind: "agent-provider",
+      label,
+      bundled: true,
+    })),
   ],
+  outdatedRunners: ["attic"],
   bundled: [
     { id: "linear", kind: "issue-provider", label: "Linear" },
     { id: "jira", kind: "issue-provider", label: "Jira" },

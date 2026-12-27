@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Db } from "../db";
-import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
+import { workingRunnerVersionsSteps, workspaceMemberSteps, workspaceMemberUsable } from "../db";
+import { runnerInstallsAgentPackages } from "../runner-protocol";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { BUNDLED_PLUGINS } from "../plugins";
@@ -38,8 +39,14 @@ export async function handlePluginPackages(
     const admin = isWorkspaceAdmin(member.role);
     const plugins = await packages.list();
     const moved = await packages.moved();
+    const runners = moved.inUse.some(({ kind }) => kind === "agent-provider")
+      ? await options.store.run((q) => workingRunnerVersionsSteps(q, actor.workspaceId))
+      : [];
     return json({
       moved: moved.inUse,
+      outdatedRunners: runners
+        .filter(({ version }) => version !== null && !runnerInstallsAgentPackages(version))
+        .map(({ name }) => name),
       available: moved.available,
       canInstall: admin && (await packages.mayInstall(actor)),
       bundled: BUNDLED_PLUGINS.filter(

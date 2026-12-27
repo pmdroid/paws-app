@@ -8,6 +8,7 @@ import {
   agentCopies,
   beginImplementRun,
   confirmRunnerWorkTeardownSteps,
+  deletePluginPackageSteps,
   endRunnerWorkSteps,
   getRunProfileSteps,
   listRunnerAgents,
@@ -376,6 +377,77 @@ test.each(["silent", "installing", "without an installer"] as const)(
     expect((await codex())?.pending).toBeNull();
     expect(await paws.turn(run, "codex")).toBeNull();
     expect(await paws.turn(await newRun(paws, "later", "codex"), "codex")).toBe(ours("codex"));
+  },
+);
+
+test.each([0, 1, 2, 3, 4, 5])(
+  "a restart after step %i of the move ends in the same state, and so does the way back",
+  async (stop) => {
+    const { store, restart, newRun, runnerId, workspaceId } = await fixture();
+    /* Why: Accounts, sign-ins, choices, prices and settings stay as they are. */
+    const kept = () =>
+      store.run(function* (q) {
+        const tables = [
+          q.t.agentAccount,
+          q.t.agentAccountBinding,
+          q.t.agentAccountCredential,
+          q.t.runnerAgentPolicy,
+          q.t.modelPrice,
+          q.t.setting,
+        ];
+        const rows: unknown[] = [];
+        for (const table of tables) rows.push(yield* q.all(q.orm.select().from(table)));
+        return rows;
+      });
+    const price = { inputMicros: 5, cachedReadMicros: 1, outputMicros: 25 };
+    await seed(
+      store,
+      (q) =>
+        q.orm.insert(q.t.modelPrice).values({ workspaceId, agent: "codex", model: "m", ...price }),
+      (q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ enabled: 0 })
+          .where(eq(q.t.agentAccount.agent, "opencode")),
+      (q) => q.orm.insert(q.t.setting).values({ key: "choice", value: "codex", updatedAt: NOW }),
+    );
+    let paws = await restart(true);
+    await paws.beat();
+    const earlier = await newRun(paws, "earlier", "codex");
+    expect(await paws.turn(earlier, "codex")).toBeNull();
+    const before = await kept();
+
+    const steps = [
+      ...AGENTS.map((agent) => () => installPackagedPlugin(store, agent)),
+      async () => void (paws = await restart(true)),
+      () => paws.beat("installing"),
+      () => paws.beat(),
+    ];
+    for (const [step, run] of steps.entries()) {
+      await run();
+      if (step === stop) paws = await restart(true);
+    }
+    await paws.beat();
+    const moved = await newRun(paws, "moved", "claude");
+    expect(await paws.turn(moved, "claude")).toBe(ours("claude"));
+    expect(await paws.turn(moved, "codex", "review")).toBe(ours("codex"));
+    expect(await paws.turn(earlier, "codex")).toBeNull();
+    expect(await kept()).toEqual(before);
+
+    for (const [step, agent] of AGENTS.entries()) {
+      await store.transaction((q) => deletePluginPackageSteps(q, ours(agent)));
+      if (step === stop % 3) paws = await restart(true);
+    }
+    paws = await restart(true);
+    expect(await paws.beat()).toEqual([]);
+    expect(await paws.turn(moved, "claude")).toBeNull();
+    expect(await paws.turn(await newRun(paws, "back", "codex"), "codex")).toBeNull();
+    expect(await kept()).toEqual(before);
+    expect((await listRunnerAgents(paws.db, runnerId)).map(({ pending }) => pending)).toEqual([
+      null,
+      null,
+      null,
+    ]);
   },
 );
 

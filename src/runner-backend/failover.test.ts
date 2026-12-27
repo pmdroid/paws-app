@@ -297,7 +297,7 @@ describe("usage limits pause the task instead of failing it", () => {
 describe("a review whose agent is limited everywhere moves to the fallback profile", () => {
   const claude = { agent: "claude" as const, model: "opus" };
   const codex = { agent: "codex" as const, model: "gpt-6-sol" };
-  function review(fallbackProfile?: typeof codex): RunAgentOptions {
+  function review(fallbackProfile?: RunAgentOptions["fallbackProfile"]): RunAgentOptions {
     return {
       ...input(),
       role: "reviewer",
@@ -348,6 +348,19 @@ describe("a review whose agent is limited everywhere moves to the fallback profi
     expect(runners.pauses).toEqual([]);
     expect(runners.progress).toEqual([
       "claude reached its usage limit on every runner. Reviewing with codex gpt-6-sol instead.",
+    ]);
+  });
+
+  test("the note about the fallback names a plugin agent by its label", async () => {
+    const runners = reviewers();
+    await runWithFailover(
+      { ...review({ agent: "acme-quill" as "codex", model: null }), onEvent: runners.onEvent },
+      runners.attempt,
+      async () => undefined,
+      { ...runners.wait, label: async (id) => (id === "acme-quill" ? "Quill" : id) },
+    );
+    expect(runners.progress).toEqual([
+      "claude reached its usage limit on every runner. Reviewing with Quill instead.",
     ]);
   });
 
