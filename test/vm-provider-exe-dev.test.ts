@@ -130,9 +130,7 @@ describe("the check that a VM is private", () => {
       vm: { name, id: name },
       image: "no",
     });
-    expect(api.commands).toEqual([`new --name=${name}`, show]);
-    api.share = { status: "private", links: undefined };
-    await vm.verifyInbound!(name);
+    expect(api.commands).toEqual([show, `new --name=${name}`, show]);
   });
 
   test.each([
@@ -141,6 +139,7 @@ describe("the check that a VM is private", () => {
     ["another VM's answer", { status: "private", vm_name: "other" }, "expected shape"],
     ["an unknown status", { status: "Private" }, "expected shape"],
     ["no status", {}, "expected shape"],
+    ["no list of links", { status: "private", links: undefined }, "expected shape"],
     ["links in another form", { status: "private", links: {} }, "expected shape"],
     ["an error beside the answer", { status: "private", error: "partial" }, "was refused"],
   ])("%s stops a new VM", async (_what, share, message) => {
@@ -177,6 +176,18 @@ describe("the check that a VM is private", () => {
     const error = await vm.verifyInbound!(name).catch((e: unknown) => e);
     expect(error).toMatchObject({ code: "unauthorized", status: 403 });
     expect(String(error)).toContain('must also be allowed to run "share show"');
+  });
+
+  test("a token that may not check a VM creates none, and Paws pauses exe.dev", async () => {
+    const { api, vm } = fixture("package");
+    api.answer("share", () => refusal("command not allowed", 403));
+    // Invariant: Paws holds a provider that refuses createVm with this status.
+    await expect(vm.createIssueVm(name, {}, "key", image)).rejects.toMatchObject({
+      operation: "createVm",
+      status: 403,
+      detail: null,
+    });
+    expect(api.commands).toEqual([show]);
   });
 });
 

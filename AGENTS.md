@@ -151,7 +151,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 
 Import another module only through its `index.ts`. `test/boundaries.test.ts` fails the build otherwise. A new npm dependency is fine; a deep import is not.
 
-Each plugin's source lives in its own folder in `packages/`. Paws ships it through the imports in `src/plugins/index.ts`, the only file in `src` that may import these packages. `plugin.ts` holds the plugin; `index.ts` is the entry of the npm package, built with `bun src/index.ts plugin build packages/<name>`. exe.dev has no npm entry yet. `MOVED_PLUGINS` in `src/plugins/shipped.ts` names the only package that may replace a shipped copy. The runner uses this code too, so `deploy/linux/package.py` puts each package's `src` in the runner's archive.
+Each plugin's source lives in its own folder in `packages/`. Paws ships it through the imports in `src/plugins/index.ts`, the only file in `src` that may import these packages. `plugin.ts` holds the plugin; `index.ts` is the entry of the npm package, built with `bun src/index.ts plugin build packages/<name>`. `MOVED_PLUGINS` in `src/plugins/shipped.ts` names the only package that may replace a shipped copy. The runner uses this code too, so `deploy/linux/package.py` puts each package's `src` in the runner's archive.
 
 The stages of Paws itself (`implement`, `checks` and `review`) stay under named directories inside the plugins module's `builtins/` folder.
 
@@ -161,7 +161,7 @@ GitHub lives only in `packages/plugin-github` and is bundled with Paws. `src/cod
 
 Linear's code lives in `packages/plugin-linear` under the same import rule. Only `src/linear` imports it. `src/linear` keeps the parts that use the Paws database and passes the rest on.
 
-Run the exe.dev plugin adapter by itself with `bun test test/vm-provider-exe-dev.test.ts`. It uses the existing fake provider and fake HTTP responses; no Paws server, database, enrolled runner, account credentials, or cloud VM is needed. Run `bun test test/issue-vm-dispatch.test.ts test/plugin-startup.test.ts` separately for host wiring and restart parity with a disposable database. The disabled startup path keeps the legacy driver. Changes to the plugin switch take effect for VM routing at restart.
+Run the exe.dev plugin adapter by itself with `bun test test/vm-provider-exe-dev.test.ts`. It builds the package and answers exe.dev's commands with `test/fake-exe-dev-api.ts`; no Paws server, database, enrolled runner, account credentials, or cloud VM is needed. Run `bun test test/issue-vm-dispatch.test.ts test/plugin-startup.test.ts` separately for host wiring and restart parity with a disposable database. The disabled startup path keeps the legacy driver. Changes to the plugin switch take effect for VM routing at restart.
 
 VM plugins own provider lifecycle calls and the runner setup strategy. A remote-exec bootstrap starts and polls the host-bound shared installer; a first-boot bootstrap renders the provider payload from trusted inputs. Paws owns the create claim, deadlines, enrollment, and worker eligibility. A return from installation isn't proof of a registered runner. A create-only payload is immutable for that provider resource during recovery: track the original non-secret issuance reference and expiry, not the bearer or payload, and never boot a recovered VM as if a new token had been installed.
 

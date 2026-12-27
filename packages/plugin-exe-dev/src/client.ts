@@ -150,8 +150,11 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
     }
   }
 
-  async function verifyInbound(name: string): Promise<void> {
-    const vm = assertVmName("closeInbound", name);
+  async function verifyInbound(
+    name: string,
+    operation: "closeInbound" | "createVm" = "closeInbound",
+  ): Promise<void> {
+    const vm = assertVmName(operation, name);
     try {
       const { status, text } = await call(
         "closeInbound",
@@ -164,12 +167,21 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
     } catch (error) {
       if (!(error instanceof VmProviderError) || error.code !== "unauthorized") throw error;
       throw new VmProviderError(
-        "closeInbound",
+        operation,
         "unauthorized",
         `exe.dev didn't let Paws check who can open ${vm}. Its API token must also be allowed to run "share show". Save one that is on Workspace › Runner VMs.`,
         error.status,
-        error.detail,
       );
+    }
+  }
+
+  /* Why: Paws deletes a new VM that it can't check, so a token that may not check one never creates it. Any other answer is fine here, since the VM doesn't exist yet. */
+  async function checkSharingAllowed(vm: string): Promise<void> {
+    try {
+      await verifyInbound(vm, "createVm");
+    } catch (error) {
+      if (error instanceof VmProviderError && error.code === "unauthorized") throw error;
+      caught(error, "client.checkSharingAllowed");
     }
   }
 
@@ -209,6 +221,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
     async createVm(name, size, request) {
       const vm = assertVmName("createVm", name);
       const command = newVmCommand(vm, size, request?.image);
+      if (options.checkSharing) await checkSharingAllowed(vm);
       try {
         const { status, text } = await call(
           "createVm",
@@ -307,7 +320,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       }
     },
 
-    ...(options.checkSharing ? { verifyInbound } : {}),
+    ...(options.checkSharing ? { verifyInbound: (name: string) => verifyInbound(name) } : {}),
     pauseVm: (name) => setPaused("pauseVm", name),
     resumeVm: (name) => setPaused("resumeVm", name),
 
@@ -489,12 +502,12 @@ function checkCommandSuccess(
   commandFailure(operation, vm, status, body);
 }
 
-/* Security: The shape is ShareShowResponse in exe.dev's own SDK, @exedev/sdk. Only an answer that says "private" for this VM passes. A share link lets in anyone who has an exe.dev account, so it counts as public. */
+/* Security: The shape is ShareShowResponse in exe.dev's own SDK, @exedev/sdk. Only an answer that says "private" for this VM passes. A share link lets in anyone who has an exe.dev account, so it counts as public. Users, teams and single sign-on are people the account's owner chose. */
 function checkPrivate(vm: string, status: number, text: string): void {
   const body = parseJson(text);
   commandFailure("closeInbound", vm, status, body);
   if (!isRecord(body) || body["vm_name"] !== vm) throw invalid("closeInbound", vm, status);
-  const links = body["links"] ?? [];
+  const links = body["links"];
   if (!Array.isArray(links) || (body["status"] !== "private" && body["status"] !== "public"))
     throw invalid("closeInbound", vm, status);
   if (body["status"] === "private" && links.length === 0) return;
