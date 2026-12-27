@@ -84,7 +84,10 @@ export default {
       const item = await store.run((q) => getWorkItemSteps(q, itemId));
       proof.expect(
         "the work waits, and the owner reads which file is broken",
-        asked && turns() === 0 && question?.body.includes(SETTINGS) === true,
+        asked &&
+          turns() === 0 &&
+          item?.state === "queued" &&
+          question?.body.includes(SETTINGS) === true,
         { state: item?.state, turns: turns(), found },
       );
 
