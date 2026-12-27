@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CommandRecord } from "../src/closeout-spec";
 import { createEvidenceStore } from "../src/closeout-spec/evidence";
@@ -100,12 +100,15 @@ describe.each(backends)("closeout evidence records in the %s object store", (_na
   });
 });
 
-test("a stored record that still carries the retired reviewer fallback mark loads without it", async () => {
+test("a review stored by the retired reviewer fallback counts as missing and keeps its attempt", async () => {
   const { root, store } = await setup(() => createFakeRunFileObjects());
   const file = writeLocal(root, 1);
   const marked = { ...record(1), producer: { ...record(1).producer, fallback: true } };
   writeFileSync(file, JSON.stringify(marked));
-  expect((await store.load()).records).toEqual([record(1)]);
+  expect(await store.load()).toEqual({ records: [] });
+  const { policyDigest, head, itemId } = record(1);
+  expect(await store.nextAttempt({ policyDigest, head, itemId })).toBe(2);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(marked);
 });
 
 test("a root outside the Closeout evidence directory stays on disk", async () => {

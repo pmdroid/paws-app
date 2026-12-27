@@ -330,10 +330,7 @@ export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): 
   });
 }
 
-type AgentRoles = {
-  implementer?: { agent: string };
-  reviewer: { agent: string };
-};
+type AgentRoles = { implementer?: { agent: string } };
 
 export function agentQuotaExhausted(facts: QuotaExhaustionFacts, now: number): Alert[] {
   return facts.accounts.map((account) => {

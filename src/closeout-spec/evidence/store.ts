@@ -88,7 +88,7 @@ export function createEvidenceStore(options: EvidenceStoreOptions): PawsEvidence
         invalid ??= { path: read.path, message: read.message };
         continue;
       }
-      records.push(read.record);
+      if (read.record) records.push(read.record);
     }
     return invalid ? { records, invalid } : { records };
   }
@@ -214,7 +214,7 @@ async function filenameAttempts(
 }
 
 type ReadRecord =
-  | { ok: true; record: EvidenceRecord }
+  | { ok: true; record: EvidenceRecord | null }
   | { ok: false; path: string; message: string };
 
 async function readStored(
@@ -232,14 +232,12 @@ async function readStored(
   return parseRecord(path, text);
 }
 
-// Why: Reviews stored before the reviewer fallback was removed can carry its mark. Without it, their
-// model must differ from the implementer's like any other review's.
-function currentEvidence(value: unknown): unknown {
-  if (typeof value !== "object" || value === null || !("producer" in value)) return value;
-  if (typeof value.producer !== "object" || value.producer === null) return value;
-  const producer: Record<string, unknown> = { ...value.producer };
-  delete producer.fallback;
-  return { ...value, producer };
+/* Why: Reviews stored before the reviewer fallback was removed carry its mark, and their model may
+ * be the implementer's own. Counting them as missing makes the reviewer review that head. */
+function fromFallbackReviewer(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || !("producer" in value)) return false;
+  const { producer } = value;
+  return typeof producer === "object" && producer !== null && "fallback" in producer;
 }
 
 function parseRecord(path: string, text: string | null): ReadRecord {
@@ -251,7 +249,8 @@ function parseRecord(path: string, text: string | null): ReadRecord {
     journalCaught(caughtError3, "store.readRecord.parse", null);
     return { ok: false, path, message: `evidence file ${path} is invalid` };
   }
-  const checked = checkEvidence(currentEvidence(parsed));
+  if (fromFallbackReviewer(parsed)) return { ok: true, record: null };
+  const checked = checkEvidence(parsed);
   if (!checked.ok)
     return { ok: false, path, message: `evidence file ${path} is invalid: ${checked.message}` };
   return { ok: true, record: checked.record };

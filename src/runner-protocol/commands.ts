@@ -641,8 +641,8 @@ export const RunnerCommandSchema = z
     { path: ["repositories"], message: "only consult carries repositories" },
   );
 
-// Why: Paws and runners keep commands from before runners read code through Paws, and reviews
-// from before the reviewer fallback was removed.
+/* Why: Paws and runners keep commands from before runners read code through Paws, and reviews
+ * from before the reviewer fallback was removed. */
 export const StoredRunnerCommandSchema = z.preprocess(currentCommand, RunnerCommandSchema);
 
 const StoredRepositorySchema = z.object({ owner, repo, remoteUrl: z.string() }).loose();
