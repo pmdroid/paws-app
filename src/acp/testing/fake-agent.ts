@@ -321,6 +321,15 @@ async function handle(message: {
     return;
   }
 
+  if (message.method === "session/set_title") {
+    state.sessionTitle = message.params;
+    persist();
+    if (script.titleError)
+      send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: script.titleError } });
+    else send({ jsonrpc: "2.0", id: message.id, result: {} });
+    return;
+  }
+
   if (message.method === "session/set_config_option") {
     if (message.params?.configId === (script.fastId ?? "fast")) {
       state.fastSelection = message.params;

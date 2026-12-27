@@ -92,7 +92,9 @@ export async function selectSessionProfile(
     standardWindow?: { requested: string; name: string };
   }
 > {
-  if (route)
+  if (route) {
+    if (route.agent === "codex")
+      await ctx.request("session/set_title", { sessionId: session.sessionId, title: "Paws" });
     return {
       model: route.model,
       models: [{ id: route.model, name: route.model }],
@@ -100,6 +102,7 @@ export async function selectSessionProfile(
       efforts: [],
       fast: false,
     };
+  }
   let configuration = session;
   const modelConfig = modelOption(configuration.configOptions);
   let selectedModel = profile.model;
