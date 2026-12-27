@@ -1,3 +1,4 @@
+import { sameName } from "./same-name";
 import type { TrackerRequestOptions } from "./adapter";
 import type { LinearInstallation } from "./administration";
 import type { LinearClient } from "./graphql";
@@ -17,6 +18,9 @@ export interface LinearAccessReads {
 }
 
 export class LinearForeignInstallationError extends Error {
+  static override [Symbol.hasInstance] = sameName<LinearForeignInstallationError>(
+    "LinearForeignInstallationError",
+  );
   readonly sessionId: string;
   constructor(sessionId: string) {
     super("The Linear agent session belongs to another installation.");

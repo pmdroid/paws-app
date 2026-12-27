@@ -339,6 +339,8 @@ import {
   linearItem,
   openLinear,
   openLinearConnection,
+  linearEngineOf,
+  useLinearEngine,
   createLinearLedger,
   importLinearTokenFile,
   createLinearAuth,
@@ -878,6 +880,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     integrations: AGENT_PACKAGES,
     vmHost,
     github: githubSignIn && options?.codeHosts?.length !== 0,
+    runsLinear: (plugin) => linearEngineOf(plugin) !== null,
   })
     .then((started) => {
       journalOldPluginSettings(started);
@@ -887,6 +890,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close().catch(() => undefined);
       throw error;
     });
+  useLinearEngine(startedPlugins.linear ?? null);
   const { createBoat } = await import("./plugins");
   const bundledAgents =
     options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();

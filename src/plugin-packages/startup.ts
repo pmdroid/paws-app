@@ -47,6 +47,8 @@ export type InstalledPlugins = Readonly<{
   }[];
   issueSources: readonly IssueSource[];
   repositoryTracker?: RepositoryTracker;
+  /* Why: Linear also signs people in, so it takes the bundled copy's place instead of joining as one more tracker. */
+  linear?: IssueSource;
   agentProviders: readonly AgentProvider[];
   /* Why: The version of each agent that Paws brings itself. */
   bundledAgents?: ReadonlyMap<string, string>;
@@ -77,6 +79,8 @@ export async function startInstalledPlugins(options: {
   vmHost?: (provider: string) => VmPluginHost;
   /* Why: GitHub Issues works through GitHub, so without it the tracker says so and stays off. */
   github?: boolean;
+  /* Why: Says whether this Paws can sign people in with an installed copy of Linear. */
+  runsLinear?: (plugin: object) => boolean;
   timeoutMs?: number;
 }): Promise<InstalledPlugins> {
   const { store, folder, off, integrations, timeoutMs = LOAD_TIMEOUT_MS } = options;
@@ -164,7 +168,11 @@ export async function startInstalledPlugins(options: {
       } else if (kind === "issue-provider") {
         if ("codeHost" in plugin)
           throw new PluginPackageError("Only GitHub Issues can work through GitHub's connection.");
-        issueSources.push(plugin as IssueSource);
+        if (plugin.definition.name === "linear") {
+          if (!options.runsLinear?.(plugin))
+            throw new PluginPackageError("This Paws can't use this version of Linear.");
+          result.linear = plugin as IssueSource;
+        } else issueSources.push(plugin as IssueSource);
       } else if (kind === "connected-app")
         connectedApps.push({
           app: plugin as ConnectedApp,

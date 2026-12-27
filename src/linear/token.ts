@@ -3,12 +3,12 @@ import {
   LINEAR_APP_SCOPES,
   LinearHttpError,
   LinearReconnectError,
-  refreshLinearToken,
   type EnvSource,
   type FetchLike,
   type LinearAuth,
   type StoredLinearToken,
 } from "../../packages/plugin-linear/src/linear";
+import { refreshLinearToken } from "./engine";
 import {
   clearCredentialRefreshSteps,
   CredentialUnusableError,

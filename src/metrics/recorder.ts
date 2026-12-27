@@ -172,7 +172,10 @@ export function createMetricsRecorder(options: { now?: () => number } = {}): Met
   };
 }
 
-export const defaultRecorder = createMetricsRecorder();
+// Why: An installed plugin can bring its own copy of this file, and its calls belong in the same numbers.
+const RECORDER = Symbol.for("paws.metrics");
+const shared = globalThis as { [RECORDER]?: MetricsRecorder };
+export const defaultRecorder = (shared[RECORDER] ??= createMetricsRecorder());
 
 export function recordDuration(name: string, labels: MetricLabels, ms: number): void {
   defaultRecorder.recordDuration(name, labels, ms);

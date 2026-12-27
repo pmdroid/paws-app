@@ -17,6 +17,8 @@ A tracker then appears under **Workspace › Integrations**, where you connect i
 
 Claude, Codex and OpenCode ship with Paws. Only our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`, may take their place. For now, work stays on the copy that ships with Paws even when one of them is installed, and the Plugins page shows which version is in use. When a new Paws names agents under **Needs its own package**, first update the runners that it lists; a VM made for an issue can't be updated, and Paws deletes it some time after its work ends. Then one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
+Linear ships with Paws too, and only our own package `@pmdroid/paws-plugin-linear` may take its place. After the restart, sign-in, the connection and running work go on with the installed version. If that version can't start, Paws uses the one that it ships, so people can still sign in, and the Plugins page shows the reason.
+
 ## Update a plugin
 
 Paws never updates a plugin by itself. Select **Update** next to the plugin, enter the new version and restart Paws. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. An agent that is working finishes its turn on the old version, and its next turn uses the new one. If the new version can't use the saved settings, the work stops and says so.

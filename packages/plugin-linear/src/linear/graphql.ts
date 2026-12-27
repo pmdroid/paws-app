@@ -1,3 +1,4 @@
+import { sameName } from "./same-name";
 import { journal, journalCaught } from "../../../../src/plugins/bundled-host";
 import {
   defaultRecorder,
@@ -224,6 +225,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export class LinearEntityNotFoundError extends Error {
+  static override [Symbol.hasInstance] = sameName<LinearEntityNotFoundError>(
+    "LinearEntityNotFoundError",
+  );
   readonly entity: string;
   constructor(message: string) {
     super(`Linear GraphQL: ${message}`);
@@ -233,6 +237,7 @@ export class LinearEntityNotFoundError extends Error {
 }
 
 export class LinearHttpError extends Error {
+  static override [Symbol.hasInstance] = sameName<LinearHttpError>("LinearHttpError");
   readonly status: number;
   readonly retryAfterMs: number | undefined;
   constructor(
@@ -250,6 +255,7 @@ export class LinearHttpError extends Error {
 }
 
 export class LinearGraphQLError extends Error {
+  static override [Symbol.hasInstance] = sameName<LinearGraphQLError>("LinearGraphQLError");
   readonly codes: string[];
   readonly errorsCount: number;
   constructor(message: string, errors: readonly unknown[]) {
