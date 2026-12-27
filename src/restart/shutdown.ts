@@ -1,4 +1,4 @@
-import { journal } from "../journal";
+import { journal, journalCaught } from "../journal";
 
 const RESTART_LIMIT_MS = 45_000;
 
@@ -32,7 +32,10 @@ export function createShutdown(options: {
             end(1);
           }, options.limitMs ?? RESTART_LIMIT_MS)
         : undefined;
-      void options.stop(exitCode, end);
+      options.stop(exitCode, end).catch((error) => {
+        journalCaught(error, "Paws did not stop cleanly.", null);
+        end(1);
+      });
     },
   };
 }

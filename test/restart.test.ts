@@ -350,3 +350,12 @@ test("a stop that hangs doesn't keep Paws from starting again", async () => {
   await waitFor(() => ends.length > 0);
   expect(ends).toEqual(["start"]);
 });
+
+test("a stop that fails still ends Paws", async () => {
+  const { ends, shutdown } = stops(async () => {
+    throw new Error("the database is gone");
+  });
+  shutdown();
+  await waitFor(() => ends.length > 0);
+  expect(ends).toEqual(["exit 1"]);
+});
