@@ -99,7 +99,7 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
   );
   if (!first.ok) return first;
   const firstParsed = parseFindings(first.reply.text);
-  if (firstParsed.ok) return { ok: true, ...first.receipt, findings: firstParsed.findings };
+  if (firstParsed.ok) return verdict(first, firstParsed.findings);
   if (!first.reply.session) {
     return {
       ok: false,
@@ -123,7 +123,20 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
   if (!second.ok) return second;
   const secondParsed = parseFindings(second.reply.text);
   if (!secondParsed.ok) return { ok: false, ...second.receipt, reason: secondParsed.reason };
-  return { ok: true, ...second.receipt, findings: secondParsed.findings };
+  return verdict(second, secondParsed.findings);
+}
+
+function verdict(
+  result: Extract<Invocation, { ok: true }>,
+  findings: Finding[],
+): ReviewCommandOutcome {
+  if (result.reply.inspectionFailed && findings.length === 0)
+    return {
+      ok: false,
+      ...result.receipt,
+      reason: "Codex inspection failed. No successful retry or patch was recorded.",
+    };
+  return { ok: true, ...result.receipt, findings };
 }
 
 type ReviewReceipt = { producer: ReviewProducer; usage?: ReviewCommandUsage };
@@ -144,6 +157,7 @@ async function invoke(
   if (parsed.error) parsed.error = clean(parsed.error);
   const reply: ReviewCommandReply = {
     ...parsed,
+    ...(earlier?.inspectionFailed ? { inspectionFailed: true } : {}),
     session: parsed.session || earlier?.session || "",
     ...(parsed.model ? {} : earlier?.model ? { model: earlier.model } : {}),
     ...(parsed.provider ? {} : earlier?.provider ? { provider: earlier.provider } : {}),
