@@ -1,4 +1,37 @@
-import { workspaceMemberUsable, CLEANUP_BLOCKED_NOTICE, auditWorkspaceAccessSteps, commandInstance, deadDeliveryIsFinalStopSteps, deadDeliveryItemIdSteps, emitJobReady, cancelUnhandledJobSteps, enqueueCommandJob, forwardCommandSteps, getConversationSteps, getWorkItemSteps, isNativeWorkItem, itemHasOpenDecisionsSteps, itemIdsWithKeySteps, parseDeadDeliveryRef, pawsWorkInWorkspaceSteps, followUpAccessibleSteps, followUpClientIdSteps, recordSessionActivitySteps, resumeUsagePauseNowSteps, retryDeadDeliverySteps, type Db, type Job, submitCommandSteps, usagePauseSteps, workStartSteps, workspaceMemberSteps, workspaceSessionIdsSteps, type Q, type Steps, type WorkItemRecord } from "../db";
+import {
+  workspaceMemberUsable,
+  CLEANUP_BLOCKED_NOTICE,
+  auditWorkspaceAccessSteps,
+  commandInstance,
+  deadDeliveryIsFinalStopSteps,
+  deadDeliveryItemIdSteps,
+  emitJobReady,
+  cancelUnhandledJobSteps,
+  enqueueCommandJob,
+  forwardCommandSteps,
+  getConversationSteps,
+  getWorkItemSteps,
+  isNativeWorkItem,
+  itemHasOpenDecisionsSteps,
+  itemIdsWithKeySteps,
+  parseDeadDeliveryRef,
+  pawsWorkInWorkspaceSteps,
+  followUpAccessibleSteps,
+  followUpClientIdSteps,
+  recordSessionActivitySteps,
+  resumeUsagePauseNowSteps,
+  retryDeadDeliverySteps,
+  type Db,
+  type Job,
+  submitCommandSteps,
+  usagePauseSteps,
+  workStartSteps,
+  workspaceMemberSteps,
+  workspaceSessionIdsSteps,
+  type Q,
+  type Steps,
+  type WorkItemRecord,
+} from "../db";
 import { journalCaught } from "../journal";
 import { CommandBus, TERMINAL_WORK_ITEM_STATES, type LinearCommand } from "../core";
 import { actorRefusalSteps } from "../work-start";
@@ -136,10 +169,10 @@ export function createExecutionControls(input: {
   ): Steps<WorkItemRecord | null> {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
     return workspaceMemberUsable(member) &&
-        (yield* pawsWorkInWorkspaceSteps(q, item.id, principal.workspaceId)) &&
-        (yield* followUpAccessibleSteps(q, item.id, { ...principal, sessionIds }))
-        ? item
-        : null;
+      (yield* pawsWorkInWorkspaceSteps(q, item.id, principal.workspaceId)) &&
+      (yield* followUpAccessibleSteps(q, item.id, { ...principal, sessionIds }))
+      ? item
+      : null;
   }
   const audit = (entry: Parameters<typeof auditWorkspaceAccessSteps>[1]) =>
     store.run((q) => auditWorkspaceAccessSteps(q, entry));

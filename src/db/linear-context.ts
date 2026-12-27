@@ -2,12 +2,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { getLinearIssueContextSteps } from "./linear-issue-context";
 
-function* saveLinearSessionContextSteps(
-  q: Q,
-  sessionId: string,
-  context: string,
-  richness = 1,
-) {
+function* saveLinearSessionContextSteps(q: Q, sessionId: string, context: string, richness = 1) {
   if (!context) return;
   const { linearSessionContext } = q.t;
   yield* q.exec(

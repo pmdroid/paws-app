@@ -1,5 +1,14 @@
 import { itemOwnerScopeSteps } from "../runner-placement";
-import { getLinearSessionGenerationSteps, getTaskModeSteps, ownerAgentSignInSteps, ownerHasSignedInAgentAccountSteps, type Q, type Steps, type WorkItemRecord, workAccountPolicySteps } from "../db";
+import {
+  getLinearSessionGenerationSteps,
+  getTaskModeSteps,
+  ownerAgentSignInSteps,
+  ownerHasSignedInAgentAccountSteps,
+  type Q,
+  type Steps,
+  type WorkItemRecord,
+  workAccountPolicySteps,
+} from "../db";
 import type { AgentProfiles } from "../config";
 import { isResponseTaskMode, type RunnerSetupNeed } from "../core";
 import { hasPublishedPullRequestSteps as hasPublishedPullRequestPolicySteps } from "./activity-policy";

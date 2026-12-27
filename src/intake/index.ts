@@ -1,7 +1,12 @@
 export { checkBlockerHolds } from "./item-order";
 export { orderByBlocks } from "./order";
 export type { OrderResult } from "./order";
-export { hasPendingDelegationChanges, itemDependenciesCurrentSteps, recordItemDependenciesSteps, readyItemsSteps } from "./dependencies";
+export {
+  hasPendingDelegationChanges,
+  itemDependenciesCurrentSteps,
+  recordItemDependenciesSteps,
+  readyItemsSteps,
+} from "./dependencies";
 export type {
   DependencyReadiness,
   DependencyReads,

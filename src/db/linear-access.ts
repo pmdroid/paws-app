@@ -118,10 +118,7 @@ type LinearInstallationObservation = LinearInstallationScope & {
   observedAtMs: number;
 };
 
-function* recordLinearInstallationSteps(
-  q: Q,
-  input: LinearInstallationObservation,
-): Steps<void> {
+function* recordLinearInstallationSteps(q: Q, input: LinearInstallationObservation): Steps<void> {
   validate(input.organizationId, input.oauthClientId, input.appUserId, input.sessionId);
   validateTime(input.observedAtMs);
   if (input.teamId !== null) validate(input.teamId);
@@ -173,10 +170,7 @@ type LinearRevocationEvent = {
   createdAtMs: number;
 };
 
-function* revokeLinearInstallationSteps(
-  q: Q,
-  input: LinearRevocationEvent,
-): Steps<string[]> {
+function* revokeLinearInstallationSteps(q: Q, input: LinearRevocationEvent): Steps<string[]> {
   validate(input.eventKey, input.organizationId, input.oauthClientId);
   validateTime(input.createdAtMs);
   const { linearAppRevocation, linearSession } = q.t;

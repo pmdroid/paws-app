@@ -1,4 +1,11 @@
-import { workspaceMemberUsable, listWorkspaceMembersSteps, type Db, type Q, type Steps, type WorkItemRecord } from "../db";
+import {
+  workspaceMemberUsable,
+  listWorkspaceMembersSteps,
+  type Db,
+  type Q,
+  type Steps,
+  type WorkItemRecord,
+} from "../db";
 import { isWorkspaceAdmin } from "../workspace";
 
 export type TeamScope = { workspaceId: string; teamId: string };

@@ -53,7 +53,12 @@ export type {
   RepositoryHints,
   RepositorySuggestion,
 } from "./repository";
-export type { DependencyEdge, EpicSnapshot, LinearSchedulingMetadata, LinearSubIssue } from "./issue-snapshot";
+export type {
+  DependencyEdge,
+  EpicSnapshot,
+  LinearSchedulingMetadata,
+  LinearSubIssue,
+} from "./issue-snapshot";
 export type {
   ActionDetails,
   ActivityKind,

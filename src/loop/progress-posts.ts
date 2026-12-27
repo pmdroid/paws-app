@@ -1,4 +1,12 @@
-import { getOutboxSteps, recordSessionActivitySteps, getWorkItemSteps, type Db, type Q, type Steps, type WorkItemRecord } from "../db";
+import {
+  getOutboxSteps,
+  recordSessionActivitySteps,
+  getWorkItemSteps,
+  type Db,
+  type Q,
+  type Steps,
+  type WorkItemRecord,
+} from "../db";
 import { journalCaught } from "../journal";
 import type { ProgressUpdate } from "../core";
 import type { TrackerAdapter } from "../linear";
@@ -294,7 +302,6 @@ export function* postSteps(
     !(kind === "thought" && key.startsWith("pull-request-opened:"))
   )
     return;
-  const { deduplicateThought, ...activity } = details;
   if (details.ephemeral !== true)
     yield* recordSessionActivitySteps(q, {
       sessionId,
@@ -304,7 +311,6 @@ export function* postSteps(
       sourceKey: `post:${key}`,
       now: state.now(),
     });
-  return;
 }
 
 export function* canReportProgressSteps(

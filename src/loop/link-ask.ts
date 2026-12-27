@@ -1,11 +1,72 @@
 import { askSteps, restartSteps } from "./operations";
 import { JOB_KIND } from "../core";
-import { setQuestionHandoffVersionSteps, applyLinearTurnsSteps, applyWorkItemEventSteps, approveCloseoutBypassChecksSteps, auditWorkspaceAccessSteps, closeLinkAskSteps, commandInstance, delegatedLinearUserIdSteps, emitJobReady, enqueueJobOnceSteps, failWorkItemSteps, getLinkAskSteps, getWorkItemSteps, grantSpendSteps, itemWorkspaceIdsSteps, listCloseoutBypassChecksSteps, listCloseoutRecoveriesSteps, mcpWorkOriginSteps, LINK_ASK_DECISIONS, LINK_ASK_NOTE_REQUIRED, openFixRecordsSteps, openLinkAsksSteps, schedulingProjectLeadSteps, sourcelessItemDeciderSteps, recordLinkAskDecisionSteps, reopenAskedFixRecordsSteps, saveCheckpointSteps, type LinkAsk, type LinkAskDecision, type LinkAskKind, type VisualReviewMark, type LinkAskRounds, type LinkAskSpend, type Q, type Steps, type WorkItemRecord, type Db } from "../db";
-import { answerQuestionSteps, canAnswer, cancelQuestionSteps, getQuestionSteps, getVisualReviewSteps, LINK_ASK_ANCHORS, linkAskDecidedNote, linkAskHandoff, openLinkAskSteps, removeLinkAskUrlSteps, shortCommit, type StoredQuestion } from "../questions";
+import {
+  setQuestionHandoffVersionSteps,
+  applyLinearTurnsSteps,
+  applyWorkItemEventSteps,
+  approveCloseoutBypassChecksSteps,
+  auditWorkspaceAccessSteps,
+  closeLinkAskSteps,
+  commandInstance,
+  delegatedLinearUserIdSteps,
+  emitJobReady,
+  enqueueJobOnceSteps,
+  failWorkItemSteps,
+  getLinkAskSteps,
+  getWorkItemSteps,
+  grantSpendSteps,
+  itemWorkspaceIdsSteps,
+  listCloseoutBypassChecksSteps,
+  listCloseoutRecoveriesSteps,
+  mcpWorkOriginSteps,
+  LINK_ASK_DECISIONS,
+  LINK_ASK_NOTE_REQUIRED,
+  openFixRecordsSteps,
+  openLinkAsksSteps,
+  schedulingProjectLeadSteps,
+  sourcelessItemDeciderSteps,
+  recordLinkAskDecisionSteps,
+  reopenAskedFixRecordsSteps,
+  saveCheckpointSteps,
+  type LinkAsk,
+  type LinkAskDecision,
+  type LinkAskKind,
+  type VisualReviewMark,
+  type LinkAskRounds,
+  type LinkAskSpend,
+  type Q,
+  type Steps,
+  type WorkItemRecord,
+  type Db,
+} from "../db";
+import {
+  answerQuestionSteps,
+  canAnswer,
+  cancelQuestionSteps,
+  getQuestionSteps,
+  getVisualReviewSteps,
+  LINK_ASK_ANCHORS,
+  linkAskDecidedNote,
+  linkAskHandoff,
+  openLinkAskSteps,
+  removeLinkAskUrlSteps,
+  shortCommit,
+  type StoredQuestion,
+} from "../questions";
 import type { VisualReviewBinding } from "../evidence";
 import { worktreeBranch } from "./sources";
-import { approveRiskSteps, mayDecideMcpRiskSteps, postRiskActivitySteps, riskDecidedNote, stopForRiskSteps } from "./risk-approval";
-import { decideVisualReviewSteps, postNoteSteps, visualReviewBindingValidSteps } from "./visual-review";
+import {
+  approveRiskSteps,
+  mayDecideMcpRiskSteps,
+  postRiskActivitySteps,
+  riskDecidedNote,
+  stopForRiskSteps,
+} from "./risk-approval";
+import {
+  decideVisualReviewSteps,
+  postNoteSteps,
+  visualReviewBindingValidSteps,
+} from "./visual-review";
 import { dashboardIssuePath } from "../dashboard-links";
 
 export const LINK_ASK_NEEDS_PUBLIC_URL =

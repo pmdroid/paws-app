@@ -1,5 +1,3 @@
-
-
 export type ReconciliationRequest = { itemId: string; token: string };
 
 export type ReconciliationEffect = { itemId: string; kind: string; token: string };

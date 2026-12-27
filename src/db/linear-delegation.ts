@@ -67,10 +67,7 @@ type LinearTaskDelegationInput = {
   humanActorId?: string | null;
 };
 
-function* requireLinearTaskDelegationSteps(
-  q: Q,
-  input: LinearTaskDelegationInput,
-): Steps<void> {
+function* requireLinearTaskDelegationSteps(q: Q, input: LinearTaskDelegationInput): Steps<void> {
   const { linearTaskDelegation } = q.t;
   if ([input.itemId, input.issueId, input.teamId, input.appUserId].some((id) => id.trim() === ""))
     throw new Error("Linear delegation ownership is incomplete.");
