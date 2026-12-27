@@ -48,6 +48,7 @@ export function* itemAgentSteps(q: db.Q, itemId: string): db.Steps<Selection | n
       if (!current.selected)
         return { profile: null, reason: current.reason ?? "Add a coding agent" };
       selected = current.selected as AgentProfile;
+      yield* db.keepOnlyAgentSteps(q, workspaceId, current.selected, Date.now());
     }
     // Invariant: A queued item must not follow a later change of workspace default.
     const requested = JSON.stringify({ workspaceId, profile: selected });

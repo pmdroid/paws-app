@@ -75,13 +75,13 @@ It is ready when it prints `Paws is ready for its first admin.` If your hosting 
 
 ## Install plugins
 
-GitHub is built in. Claude, Codex, OpenCode, exe.dev, Boat and Hetzner ship with Paws too, so a new Paws can start without another plugin. Skip this step unless you want one from this repository, such as Linear, Jira, GitHub Issues or exe.dev.
+Paws needs at least one coding agent to work: Claude, Codex or OpenCode. Its reviewer is Codex by default, so install that too or [set another](configuration.md#deployment-defaults). GitHub, exe.dev, Boat and Hetzner ship with Paws. Linear, Jira, GitHub Issues and the other plugins in this repository are up to you.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
 2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it:
 
    ```sh
-   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-jira packages/plugin-github-issues
+   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-claude packages/plugin-codex
    ```
 
 3. Start Paws again with the same command as before.
@@ -101,7 +101,7 @@ Open the link and sign in with GitHub. The first person who does is the admin, a
 Then set up the rest in the dashboard:
 
 1. In **Workspace › Integrations**, connect GitHub and choose the repositories. Before Paws changes code in one, it needs [`.agents/paws.yaml`](configuration.md) and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml` on its main branch.
-2. In **Settings › Agent accounts**, add an account for Claude, Codex or OpenCode.
+2. In **Settings › Agent accounts**, add an account for each agent that you installed.
 3. In **Workspace › Agents**, choose the implementer. The reviewer is Codex unless you [set another](configuration.md#deployment-defaults), so add an account for it too.
 
 ## Give Paws somewhere to run

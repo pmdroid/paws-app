@@ -4,10 +4,16 @@ import type { FakeStep } from "../../src/acp/testing/script";
 import { getWorkItemSteps, type WorkItemRecord } from "../../src/db";
 import { ISSUE_VM_SWEEP_JOB } from "../../src/issue-vm";
 import type { createLocalRepositories } from "../../src/local-repositories";
-import { migratedHome } from "../helpers";
 import { folderState, gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
-import { addVmHost, machineEnv, openPaws, reachable, waitCalmly } from "./fixtures/standalone-paws";
+import {
+  addVmHost,
+  homeWithClaude,
+  machineEnv,
+  openPaws,
+  reachable,
+  waitCalmly,
+} from "./fixtures/standalone-paws";
 import type { Proof } from "./harness";
 
 const POLICY = `specVersion: "0.1"
@@ -52,7 +58,7 @@ export default {
         ".agents/paws.yaml": "version: 1\n",
         ".agents/closeout.yaml": POLICY,
       });
-      const home = await migratedHome(join(root, "paws"));
+      const home = await homeWithClaude(root);
       const paws = await openPaws({
         ...machineEnv(root, home, network.path),
         // Why: The owner signs in one agent, which then also reviews.

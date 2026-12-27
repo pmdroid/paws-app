@@ -1,22 +1,7 @@
-import { agentRegistry } from "./devices";
-import type { RunnerCodingAgent, RunnerAgentSignIn } from "../runner-protocol";
-import { AGENT_PACKAGES } from "../agent-catalog";
-import { agentSignIn, builtinAgentProviders, type AgentProvider } from "../plugins";
+import type { RunnerAgentSignIn } from "../runner-protocol";
+import type { AgentProvider } from "../plugins";
 
 type Request = (url: string, init?: RequestInit) => Promise<Response>;
-export function accountProvider(
-  agent: string,
-  now = Date.now,
-  check?: (token: string) => Promise<boolean>,
-  request?: Request,
-) {
-  return agentRegistry(builtinAgentProviders(now, check, request)).resolve(agent);
-}
-export async function checkApiKey(agent: RunnerCodingAgent, key: string, request?: Request) {
-  if (!Object.hasOwn(AGENT_PACKAGES, agent)) return false;
-  const method = agentSignIn(accountProvider(agent, Date.now, undefined, request), "api_key");
-  return method.kind === "api-key" && method.check(key);
-}
 
 export function runnerAgentSignIns(provider: AgentProvider): RunnerAgentSignIn[] {
   return [
@@ -61,7 +46,6 @@ export function fakeApiKeyProvider(accepted: Iterable<string>) {
   return {
     calls,
     request,
-    check: (agent: RunnerCodingAgent, key: string) => checkApiKey(agent, key, request),
     setOffline(value: boolean) {
       offline = value;
     },

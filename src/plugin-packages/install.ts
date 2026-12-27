@@ -354,8 +354,8 @@ export function createPluginPackages(options: {
           }
           // Why: Where Paws still ships a copy, that copy takes over again, so nothing in use loses its plugin.
           const ships = bundled.some((entry) => entry.kind === kind && entry.id === pluginId);
-          // Why: Its connection stays stored, and its work goes on once a package that starts is installed.
-          if (kind === "issue-provider" && !running(name)) continue;
+          // Why: Its connection or its accounts stay stored, and its work goes on once a package that starts is installed.
+          if ((kind === "issue-provider" || kind === "agent-provider") && !running(name)) continue;
           if (
             !(ships && replacesBundled(kind as PluginManifest["kind"], pluginId, name)) &&
             (yield* pluginInUseSteps(q, kind, pluginId))

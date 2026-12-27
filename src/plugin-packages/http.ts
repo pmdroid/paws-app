@@ -1,14 +1,13 @@
 import { z } from "zod";
 import type { Db } from "../db";
-import { workingRunnerVersionsSteps, workspaceMemberSteps, workspaceMemberUsable } from "../db";
-import { runnerInstallsAgentPackages } from "../runner-protocol";
+import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { BUNDLED_PLUGINS } from "../plugins";
 import { createBodyReader } from "../webhook-body";
 import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
 import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
-import { bundledCopy, pluginState, type InstalledPlugins } from "./startup";
+import { pluginState, runnersUseOwnCopy, type InstalledPlugins } from "./startup";
 
 const install = z.strictObject({
   package: z.string().max(214),
@@ -68,25 +67,14 @@ export async function handlePluginPackages(
     const admin = isWorkspaceAdmin(member.role);
     const plugins = await packages.list();
     const moved = await packages.moved();
-    const runners = moved.inUse.some(({ kind }) => kind === "agent-provider")
-      ? await options.store.run((q) => workingRunnerVersionsSteps(q, actor.workspaceId))
-      : [];
     return json({
       moved: moved.inUse,
-      outdatedRunners: runners
-        .filter(({ version }) => version !== null && !runnerInstallsAgentPackages(version))
-        .map(({ name }) => name),
       available: moved.available,
       canInstall: admin && (await packages.mayInstall(actor)),
       bundled: BUNDLED_PLUGINS.filter(
         ({ kind, id }) =>
           !plugins.some(({ manifest }) => manifest.kind === kind && manifest.id === id),
-      ).map((plugin) => ({
-        ...plugin,
-        version:
-          (plugin.kind === "agent-provider" && options.installed.bundledAgents?.get(plugin.id)) ||
-          null,
-      })),
+      ),
       plugins: plugins.map(({ manifest, source, installedAt }) => ({
         package: manifest.package,
         version: manifest.version,
@@ -97,7 +85,7 @@ export async function handlePluginPackages(
         source,
         installedAt,
         ...pluginState(options.installed, manifest.package, manifest.version, manifest.sha256),
-        bundledCopy: bundledCopy(options.installed, manifest.package),
+        runnerCopy: runnersUseOwnCopy(options.installed, manifest.package),
         // Security: The reason can quote a plugin's own text, so only admins get it.
         ...(admin ? {} : { problem: null }),
       })),

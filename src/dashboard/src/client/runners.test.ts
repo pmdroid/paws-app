@@ -1043,7 +1043,7 @@ describe("simpler runner card", () => {
     );
     const failed = html("failed", "npm refused it.");
     expect(failed).toContain('<span class="runner-state bad">Install failed</span>');
-    expect(failed).toContain("npm refused it. Work uses the copy that ships with Paws.");
+    expect(failed).toContain("npm refused it. Work uses the copy that came with the runner.");
   });
 
   test("a runner that reports no coding agents says so and still links to Agent accounts", () => {

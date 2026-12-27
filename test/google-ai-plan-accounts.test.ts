@@ -1,10 +1,11 @@
+import { createGoogleAiPlanProvider, createOpencodeProvider } from "./plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAccountManagement } from "../src/account-management";
 import { createAgentAuth } from "../src/agent-auth";
-import { createGoogleAiPlanProvider, createOpencodeProvider } from "../src/plugins";
+
 import { writeAgentCredentialSteps } from "../src/credentials";
 import { agentCredentialCiphertextSteps } from "../src/db";
 import type { WorkspacePrincipal } from "../src/workspace";
@@ -54,13 +55,20 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
       if (token === "fail") throw new Error("revoke unavailable");
     },
   };
+  const providers = [createOpencodeProvider(undefined, () => NOW, undefined, google)];
   const agentAuth = createAgentAuth({
     store: db,
     secretsDir,
-    providers: [createOpencodeProvider(undefined, () => NOW, undefined, google)],
+    providers,
     now: () => NOW,
   });
-  const api = createAccountManagement({ store: db, secretsDir, now: () => NOW, agentAuth });
+  const api = createAccountManagement({
+    store: db,
+    secretsDir,
+    now: () => NOW,
+    providers,
+    agentAuth,
+  });
   const send = (principal: WorkspacePrincipal, method: string, path: string, body?: unknown) =>
     api(
       new Request(`http://127.0.0.1:8787/api/runners/agent-accounts${path}`, {
@@ -136,4 +144,7 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
   });
   expect(revoked).toEqual(["refresh-secret"]);
   expect((await db.run((q) => agentCredentialCiphertextSteps(q, String(id))))!.ciphertext).toBe("");
+  await write(googleFile(sealed({ access: "a", refresh: "kept", metadata: {} })));
+  const missing = createAgentAuth({ store: db, secretsDir, providers: [], now: () => NOW });
+  expect(await missing.signOut("acme", String(id))).toBeInstanceOf(Error);
 });

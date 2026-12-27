@@ -1,10 +1,6 @@
+import { createCodexProvider, createOpencodeProvider } from "./plugin-sources";
 import { expect, test } from "bun:test";
-import {
-  createCodexProvider,
-  createOpencodeProvider,
-  createAgentProviderRegistry,
-  agentSignIn,
-} from "../src/plugins";
+import { createAgentProviderRegistry, agentSignIn } from "../src/plugins";
 import { AGENT_PACKAGES } from "../src/agent-catalog";
 import { runAgentProviderContract } from "./agent-provider-contract";
 

@@ -37,6 +37,7 @@ import { createAdmission, workspaceAdmitsStarts } from "../../src/scheduler";
 import { saveAndStartWork } from "../../src/work-start";
 import { workspaceId } from "../../src/workspace";
 import { githubClient } from "../e2e-harness";
+import { ownAgents } from "../plugin-sources";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
 
@@ -197,7 +198,7 @@ const paws = await startPaws(
     PAWS_DEFAULT_REVIEWER_AGENT: "codex",
     PAWS_DEFAULT_REVIEWER_MODEL: "review-model",
   },
-  { refreshAgentCatalog: false, refreshRepositories: false },
+  { refreshAgentCatalog: false, refreshRepositories: false, ownAgents: ownAgents() },
 );
 await paws.ready;
 assert.equal(trackerAtStartup, null, "Paws started with no Linear tracker");

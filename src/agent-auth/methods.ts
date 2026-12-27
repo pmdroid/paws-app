@@ -7,13 +7,12 @@ import {
   setAgentAccountSignInMethodSteps,
   type Db,
 } from "../db";
-import { builtinAgentProviders, type AgentProvider } from "../plugins";
+import type { AgentProvider } from "../plugins";
 import { legacyAgent, RUNNER_AGENT_CREDENTIAL_FILES } from "../runner-protocol";
 
-const builtins = builtinAgentProviders();
 const Paths = z.array(z.object({ path: z.string() })).min(1);
 
-export function googlePlan(providers: readonly AgentProvider[] = builtins) {
+export function googlePlan(providers: readonly AgentProvider[]) {
   for (const provider of providers) {
     const method = provider.signIns.find((m) => m.id === "google-ai-plan");
     if (method?.kind === "browser" && method.billing === "subscription")
@@ -22,20 +21,19 @@ export function googlePlan(providers: readonly AgentProvider[] = builtins) {
   return undefined;
 }
 
+/* Invariant: Credentials stored before sign-in methods had names. The names are stored too, so they never change, and they don't depend on an installed plugin. */
+const SUBSCRIPTIONS: Readonly<Record<string, string>> = {
+  ".claude/paws-oauth.json": "setup-token",
+  ".codex/auth.json": "device",
+  ".paws/opencode-credential.json": "device",
+  [GOOGLE_AI_PLAN_FILE]: "google-ai-plan",
+};
+
 export function legacySignInMethod(agent: string, files: { path: string }[]) {
-  const provider = builtins.find((p) => p.definition.name === agent);
   const path = files[0]?.path;
-  if (!provider || files.length !== 1 || !path || !legacyAgent(agent)) return undefined;
+  if (agent === "grok" || files.length !== 1 || !path || !legacyAgent(agent)) return undefined;
   if (!RUNNER_AGENT_CREDENTIAL_FILES[agent].includes(path)) return undefined;
-  if (path === GOOGLE_AI_PLAN_FILE) return googlePlan([provider])?.method.id;
-  if (agentCredentialAuth(files) === "api_key") return provider.defaultSignIn.api_key;
-  if (
-    ![".claude/paws-oauth.json", ".codex/auth.json", ".paws/opencode-credential.json"].includes(
-      path,
-    )
-  )
-    return undefined;
-  return provider.defaultSignIn.subscription;
+  return agentCredentialAuth(files) === "api_key" ? "api-key" : SUBSCRIPTIONS[path];
 }
 
 export async function backfillAgentSignIns(

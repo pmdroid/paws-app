@@ -325,7 +325,17 @@ describe("plugin import boundary", () => {
 
   test("Paws ships only the plugins it names as shipped", () => {
     const file = join(SRC, "plugins/index.ts");
-    const source = readFileSync(file, "utf8");
+    let source = readFileSync(file, "utf8");
+    // Why: Runners still start their own copy of each agent, and it needs these parts.
+    for (const part of [
+      "claude/src/session",
+      "codex/src/session",
+      "opencode/src/session",
+      "codex/src/plugin",
+    ]) {
+      expect(source).toContain(`"../../packages/plugin-${part}"`);
+      source = source.replace(`"../../packages/plugin-${part}"`, `"runner"`);
+    }
     const shipped = pluginPackages()
       .filter((root) => packageReferences(root, file, source))
       .map((root) => relative(PACKAGES, root).replace(/^plugin-/, ""));

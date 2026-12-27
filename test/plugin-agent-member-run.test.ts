@@ -245,6 +245,7 @@ for (const [kind, program] of [
         store: db,
         secretsDir,
         now,
+        providers: [],
         plugins: (id) => (id === AGENT ? provider : undefined),
       });
       const keys = generateKeyPairSync("ed25519");
@@ -281,7 +282,7 @@ for (const [kind, program] of [
           secretsDir,
           now,
           agentAuth,
-          provider: () => provider,
+          plugins: () => provider,
         });
         const send = async (method: string, path = "", body?: unknown) => {
           const response = (await api(

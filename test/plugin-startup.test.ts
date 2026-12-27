@@ -420,14 +420,9 @@ test("trusted agent registrations work without the plugin switch, also in nested
         ["no-config", "Sample agent"],
       ]);
       const enabled = await catalogue();
-      expect(enabled.agents.map((p) => p.id)).toEqual([
-        "claude",
-        "codex",
-        "opencode",
-        "sample-agent",
-      ]);
+      expect(enabled.agents.map((p) => p.id)).toEqual(["sample-agent"]);
       expect(enabled.agents.at(-1)).toMatchObject({ label: "Sample agent", version: "0.2.0" });
-      expect(enabled.selected).toBeNull();
+      expect(enabled.selected).toEqual({ agent: "sample-agent", model: null });
       await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: true });
       expect((await labels()).length).toBe(3);
       expect(await catalogue()).toEqual(enabled);

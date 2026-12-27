@@ -1,1 +1,1 @@
-export default ["db", "credentials", "agent-auth", "workspace", "core"];
+export default ["agent-auth", "core", "credentials", "db", "plugins", "workspace"];

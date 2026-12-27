@@ -28,21 +28,16 @@ import {
   readAgentCredentialSteps,
   writeAgentCredentialSteps,
 } from "../credentials";
-import {
-  legacyAgent,
-  RunnerAgentIdSchema,
-  type RunnerAgentSignIn,
-  type RunnerCodingAgent,
-} from "../runner-protocol";
+import { legacyAgent, RunnerAgentIdSchema, type RunnerAgentSignIn } from "../runner-protocol";
 import { agentSignIn, type AgentProvider } from "../plugins";
 import {
   googlePlan,
   legacySignInMethod,
-  accountProvider,
   guardedProvider,
   runnerAgentSignInRefusal,
   BrowserSignInError,
   PluginSignInError,
+  type PluginAgents,
 } from "../agent-auth";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
@@ -95,18 +90,26 @@ export function createAccountManagement(
       signOut?(workspaceId: string, id: string, remove?: boolean): Promise<unknown>;
     };
     requiredAgents?: () => readonly string[];
-    provider?: (agent: string) => AgentProvider;
+    /* Why: Paws' own agents, each from its installed package. */
+    providers?: readonly AgentProvider[];
+    plugins?: PluginAgents;
     canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean>;
-    checkClaudeToken?: (token: string) => Promise<boolean>;
-    checkApiKey?: (agent: RunnerCodingAgent, key: string) => Promise<boolean>;
   } = {},
 ) {
   const now = options.now ?? Date.now;
-  const plan = googlePlan();
+  const { providers = [] } = options;
+  const plan = googlePlan(providers);
   const googleNotice = plan?.method.notice;
-  const find =
-    options.provider ?? ((id: string) => accountProvider(id, now, options.checkClaudeToken));
-  const resolve = (id: string) => (legacyAgent(id) ? find(id) : guardedProvider(find(id)));
+  const own = (id: string) => providers.find(({ definition }) => definition.name === id);
+  const resolve = (id: string) => {
+    const plugin = legacyAgent(id) ? undefined : options.plugins?.(id);
+    const provider = plugin ? guardedProvider(plugin) : own(id);
+    if (!provider)
+      throw new PluginSignInError(
+        `The plugin for ${AGENT_ACCOUNT_NAMES[id as keyof typeof AGENT_ACCOUNT_NAMES] ?? id} isn't running. An admin can install it under Workspace › Plugins.`,
+      );
+    return provider;
+  };
   return async function browser(
     request: Request,
     principal: WorkspacePrincipal,
@@ -115,15 +118,10 @@ export function createAccountManagement(
     const keys = /^\/api\/runners\/agent-accounts\/workspace-keys(?:\/([^/]+))?$/.exec(path);
     const payer = path === "/api/runners/agent-accounts/payer";
     if ((keys || payer) && options.store) {
+      const host = { ...options, store: options.store, provider: own };
       try {
-        if (payer)
-          return await workspacePayer(request, principal, { ...options, store: options.store });
-        return await workspaceKeys(
-          request,
-          principal,
-          { ...options, store: options.store },
-          keys?.[1],
-        );
+        if (payer) return await workspacePayer(request, principal, host);
+        return await workspaceKeys(request, principal, host, keys?.[1]);
       } catch (error) {
         if (error instanceof z.ZodError || error instanceof SyntaxError)
           return json({ error: "Invalid workspace API key request." }, 400);
@@ -429,8 +427,7 @@ export function createAccountManagement(
       }
       if (action === "token" && method === "PUT") {
         const { secretsDir } = options;
-        if (!secretsDir || (!options.provider && !options.checkClaudeToken))
-          return json({ error: "Token sign-in is unavailable." }, 503);
+        if (!secretsDir) return json({ error: "Token sign-in is unavailable." }, 503);
         const refused = await refusal("oauth_token");
         if (refused) return refused;
         const createdAt = now();
@@ -469,9 +466,8 @@ export function createAccountManagement(
         return json({ ok: true });
       }
       if (action === "api-key" && method === "PUT") {
-        const { secretsDir, checkApiKey } = options;
-        if (!secretsDir || (!options.provider && !checkApiKey))
-          return json({ error: "API key sign-in is unavailable." }, 503);
+        const { secretsDir } = options;
+        if (!secretsDir) return json({ error: "API key sign-in is unavailable." }, 503);
         const refused = await refusal("api_key");
         if (refused) return refused;
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
@@ -481,11 +477,7 @@ export function createAccountManagement(
           return json({ error: "API key sign-in is unavailable." }, 503);
         const provider = signIn.vendor;
         const { key } = PastedKey.parse(await request.json());
-        const accepted = await (
-          checkApiKey && legacyAgent(codingAgent)
-            ? checkApiKey(codingAgent, key)
-            : signIn.check(key)
-        ).catch((error: unknown) => {
+        const accepted = await signIn.check(key).catch((error: unknown) => {
           journalCaught(error, "account-management.checkApiKey", null);
           return null;
         });

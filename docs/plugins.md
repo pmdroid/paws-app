@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. GitHub, Claude, Codex, OpenCode, exe.dev, Boat and Hetzner ship with Paws. An admin installs the others, such as Linear, Jira, GitHub Issues, Hoot, the cost export and OpenTelemetry.
+A plugin adds a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. GitHub, exe.dev, Boat and Hetzner ship with Paws. A new Paws has none of the others, such as Claude, Codex, OpenCode, Linear or Jira, and an admin [installs them](#install-our-plugins-from-files). Paws needs at least one coding agent before it can work.
 
 A plugin runs inside Paws and can do anything Paws can, including reading its secrets. Paws checks that a download matches npm's checksum, but not what the code does. For a file, it can't check who made it either. Only install plugins you trust.
 
@@ -13,61 +13,46 @@ You need to be an admin, and this Paws must have exactly one workspace.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
 4. Restart Paws. Until then the plugin shows **Waiting for restart**.
 
-A tracker then appears under **Workspace › Integrations**, where you connect it. People keep signing in with GitHub after you install or connect Linear. [Linear sign-in](workspace-access.md) is a choice for a new Paws. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent chosen before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them on the agent's page under **Workspace › Plugins**. Paws keeps using them when you turn that off again. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. A cloud VM provider can be installed, but not chosen for work yet. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
+A tracker then appears under **Workspace › Integrations**, where you connect it. People keep signing in with GitHub after you install or connect Linear. [Linear sign-in](workspace-access.md) is a choice for a new Paws. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent that Paws worked with before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them on the agent's page under **Workspace › Plugins**. Paws keeps using them when you turn that off again. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. A cloud VM provider can be installed, but not chosen for work yet. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
 
 A check verifies finished work. It runs once a repository names it in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and **Workspace › Experimental › Plugin system** is on. For now, Paws can't install a check that runs commands, reads CI results or starts a reviewer. The Plugins page says so when you select **Check package**.
 
-Claude, Codex and OpenCode ship with Paws. Only our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`, may take their place. For now, work stays on the copy that ships with Paws even when one of them is installed, and the Plugins page shows which version is in use. When a new Paws names agents under **Needs its own package**, first update the runners that it lists; a VM made for an issue can't be updated, and Paws deletes it some time after its work ends. Then one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
+Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's sign-in, models and usage. For now, runners start their own copy of the agent's program, and the Plugins page says so. When Paws names agents under **Needs its own package**, install them [from files](#install-our-plugins-from-files). Once they are on npm, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
-## Update a Paws that already uses these plugins
+## Install our plugins from files
 
-Linear, Jira, GitHub Issues, Hoot, the cost export and OpenTelemetry no longer ship with Paws. If you use one, install its package:
+These plugins have their own packages:
 
-| Plugin        | Package                              |
-| ------------- | ------------------------------------ |
-| Linear        | `@pmdroid/paws-plugin-linear`        |
-| Jira          | `@pmdroid/paws-plugin-jira`          |
-| GitHub Issues | `@pmdroid/paws-plugin-github-issues` |
-| Hoot          | `@pmdroid/paws-plugin-hoot`          |
-| Cost export   | `@pmdroid/paws-plugin-cost-export`   |
-| OpenTelemetry | `@pmdroid/paws-plugin-opentelemetry` |
+| Plugin        | Folder                          | Package                              |
+| ------------- | ------------------------------- | ------------------------------------ |
+| Claude        | `packages/plugin-claude`        | `@pmdroid/paws-plugin-claude`        |
+| Codex         | `packages/plugin-codex`         | `@pmdroid/paws-plugin-codex`         |
+| OpenCode      | `packages/plugin-opencode`      | `@pmdroid/paws-plugin-opencode`      |
+| Linear        | `packages/plugin-linear`        | `@pmdroid/paws-plugin-linear`        |
+| Jira          | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
+| GitHub Issues | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
+| Hoot          | `packages/plugin-hoot`          | `@pmdroid/paws-plugin-hoot`          |
+| Cost export   | `packages/plugin-cost-export`   | `@pmdroid/paws-plugin-cost-export`   |
+| OpenTelemetry | `packages/plugin-opentelemetry` | `@pmdroid/paws-plugin-opentelemetry` |
 
-Build the packages from the source of the Paws version that you update to.
-
-**Paws from source.** Name the plugins you use in the last command:
+Build the files from the source of the Paws version that you run. In the last command, name the plugins you want:
 
 ```sh
-# Stop Paws first.
-git pull
+git clone --branch v<version> https://github.com/pmdroid/paws-app
+cd paws-app
 bun install --frozen-lockfile
-bun run paws plugin install packages/plugin-jira packages/plugin-hoot
+bun run paws plugin pack packages/plugin-claude packages/plugin-jira
 ```
 
-Then start Paws. Run the command as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`.
+Each file is in the `dist` folder of its plugin. Sign in to Paws, [install each file](#install-a-plugin-from-a-file) under **Workspace › Plugins** and restart Paws once.
 
-**Paws from the `.deb` or `.rpm`.** The package starts the new Paws by itself, so have the plugin files ready before you update:
-
-1. On any computer with Bun, get the source of the new version, then build one `.tgz` for each plugin you use. Each is in the `dist` folder of its plugin:
-
-   ```sh
-   git clone --branch v<version> https://github.com/pmdroid/paws-app
-   cd paws-app
-   bun install --frozen-lockfile
-   bun run paws plugin pack packages/plugin-jira packages/plugin-hoot
-   ```
-
-2. Update Paws.
-3. [Install each file](#install-a-plugin-from-a-file) under **Workspace › Plugins** and restart Paws once: `sudo systemctl restart paws.service`.
-
-With more than one workspace, stop Paws and install the files with the command instead. Add your `PAWS_DATABASE_URL` if you set one, and put the files where the `paws` user can read them:
+If Paws runs from this repository, stop it and install the folders directly instead:
 
 ```sh
-sudo systemctl stop paws.service
-sudo -u paws env PAWS_HOME=/var/lib/paws paws plugin install /tmp/plugins/*.tgz
-sudo systemctl start paws.service
+bun run paws plugin install packages/plugin-claude packages/plugin-jira
 ```
 
-While a package is missing, Doctor names it. Connections, settings and links stay stored, and running work goes on. Status updates wait, and Paws sends them after you install the package and restart. Nothing has to be connected again. What happens in the tracker meanwhile depends on the tracker:
+While a package that this Paws uses is missing, Doctor names it. Work for a missing coding agent waits until its package is back. Connections, settings and links stay stored, and running work goes on. Status updates wait, and Paws sends them after you install the package and restart. Nothing has to be connected again. What happens in the tracker meanwhile depends on the tracker:
 
 - **Linear:** Paws catches up on issues that people delegated or changed. It doesn't add its own messages from that time to the Linear session later; they are in Paws. If people sign in with Linear, those signed in stay in, and an admin gets in with [an admin link](workspace-access.md#when-nobody-can-sign-in).
 - **Jira:** Paws catches up on the last 7 days. Set older start labels again.
@@ -91,11 +76,11 @@ On the computer that runs Paws, `paws plugin install <folder>` does steps 1 to 3
 
 The page shows that the plugin was installed from a file, because the package name in a file can be anyone's. A new build doesn't need a new version: it replaces the one with the same version, and Paws can't go back to that one. Enter the package name and version to replace a file with the version on npm.
 
-Raise the version of a check for each new build, because Closeout keeps a check's result until the version changes. Do the same for Claude, Codex and OpenCode packages. Work uses the copy that ships with Paws today, and runners will refuse a second build of the same version once they install these packages.
+Raise the version of a check for each new build, because Closeout keeps a check's result until the version changes. A new build of Claude, Codex or OpenCode can keep its version for now, because runners start their own copy of the agent's program.
 
 ## Remove a plugin
 
-Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. A tracker that isn't running can be removed too. Its connection stays stored for when you install it again. To drop the connection as well, install the tracker, disconnect it and then remove it.
+Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
 
 ## When a plugin keeps Paws from starting
 

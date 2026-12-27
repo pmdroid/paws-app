@@ -2,10 +2,10 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { getWorkItemSteps, sessionActivitySteps } from "../../src/db";
 import { listWorkItemFiles, WORK_FILES_API_PATH } from "../../src/work-files";
-import { migratedHome } from "../helpers";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
   addVmHost,
+  homeWithClaude,
   filesHolding,
   machineEnv,
   openPaws,
@@ -56,7 +56,7 @@ export default {
     const network = refuseNetwork(root, reachable);
     const closers: (() => Promise<unknown>)[] = [];
     try {
-      const home = await migratedHome(join(root, "paws"));
+      const home = await homeWithClaude(root);
       const env = machineEnv(root, home, network.path);
 
       const first = await openPaws(env);

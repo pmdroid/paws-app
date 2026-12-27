@@ -1,3 +1,4 @@
+import { ownAgents } from "./plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,7 +44,7 @@ async function fixture() {
         return { userCode: "USER-CODE", verificationUri: "https://auth.example/device" };
       },
     },
-    checkClaudeToken: async (token) => token === "sk-ant-oat01-good",
+    providers: ownAgents(undefined, async (token) => token === "sk-ant-oat01-good"),
   });
   return { db, devices, agentAccounts };
 }

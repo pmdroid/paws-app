@@ -11,8 +11,6 @@ import {
   pluginPackageSteps,
   putWorkspaceUser,
   saveCloseoutPolicySummarySteps,
-  recordRunnerHostStatusSteps,
-  saveVmHostSteps,
   type Db,
 } from "../src/db";
 import {
@@ -488,80 +486,6 @@ test("a moved plugin is offered only while it is used and its package isn't inst
   }
 });
 
-test("the agents' notice names the VMs and VM hosts whose runner can't take packages", async () => {
-  const claude = {
-    kind: "agent-provider",
-    id: "claude",
-    label: "Claude",
-    package: "@pmdroid/paws-plugin-claude",
-  } as const;
-  const { db, actor, packages, pair } = await fixture({
-    moved: [{ ...claude, release: { version: "1.0.0", integrity } }],
-    bundled: [claude],
-  });
-  await withoutForeignKeys(db);
-  const other = workspaceId();
-  await seed(db, (q) =>
-    q.orm.insert(q.t.workspace).values({ id: other, name: "Other", createdAt: NOW }),
-  );
-  const old = "0.1.149";
-  const add = async (
-    name: string,
-    version: string | null,
-    isolation: "none" | "issue_vm" = "issue_vm",
-    change: { workspaceId?: string; revokedAt?: number } = {},
-  ) => {
-    const id = await pair(name, 1, null, isolation);
-    const sample = version ? { runnerVersion: version } : {};
-    await db.transaction((q) => recordRunnerHostStatusSteps(q, id, sample, NOW));
-    if (Object.keys(change).length)
-      await seed(db, (q) => q.orm.update(q.t.runner).set(change).where(eq(q.t.runner.id, id)));
-    return id;
-  };
-  await add("vm", old);
-  await add("new-vm", "0.1.150");
-  await add("silent", null);
-  await add("personal", old, "none");
-  await add("deleted", old, "issue_vm", { revokedAt: NOW });
-  await add("elsewhere", old, "issue_vm", { workspaceId: other });
-  const host = await add("host", old, "none");
-  await db.run((q) =>
-    saveVmHostSteps(q, {
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 40,
-      reserveVcpus: 1,
-      reserveMemoryGb: 1,
-      slotCap: null,
-      runnerId: host,
-      updatedAt: NOW,
-      updatedBy: actor.userId,
-    }),
-  );
-  const response = await handlePluginPackages(
-    new Request("http://127.0.0.1/api/settings/plugin-packages"),
-    {
-      store: db,
-      packages,
-      installed: {
-        off: false,
-        issueSources: [],
-        agentProviders: [],
-        vmProviders: [],
-        exporters: [],
-        stages: [],
-        starts: new Map(),
-      },
-      csrfToken: "token",
-      principal: actor as Parameters<typeof handlePluginPackages>[1]["principal"],
-    },
-  );
-  expect(await response.json()).toMatchObject({
-    moved: [{ id: "claude", version: "1.0.0", bundled: true }],
-    outdatedRunners: ["host", "vm"],
-  });
-});
-
 test("a moved plugin without a release is named only once Paws no longer ships it", async () => {
   for (const ships of [true, false]) {
     const { db, actor, packages } = await fixture({
@@ -632,8 +556,9 @@ test("only Jira's own package provides Jira, and it stays while connected", asyn
   expect(kept.map(({ state }) => state)).toEqual(["connected"]);
 });
 
-test("only our own package installs as Claude, and removing it keeps the accounts", async () => {
-  const { db, actor, packages, publish } = await fixture();
+test("only our own package installs as Claude, and a running one stays while it has accounts", async () => {
+  let running = true;
+  const { db, actor, packages, publish } = await fixture({ running: () => running });
   const claude = "@pmdroid/paws-plugin-claude";
   const manifest = { kind: "agent-provider", id: "claude" };
   publish(packageFiles({ manifest }));
@@ -647,6 +572,8 @@ test("only our own package installs as Claude, and removing it keeps the account
     label: "Claude",
     now: NOW,
   });
+  await expect(packages.remove(actor, claude)).rejects.toThrow("still has accounts");
+  running = false;
   expect(await packages.remove(actor, claude)).toBe(true);
   const accounts = await db.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
   expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);

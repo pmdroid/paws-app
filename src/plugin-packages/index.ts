@@ -4,7 +4,7 @@ export { handlePluginPackages } from "./http";
 export { createPluginPackages } from "./install";
 export {
   installedPluginChecks,
-  keepBundledAgents,
+  takeOwnAgents,
   missingStage,
   costExporter,
   monitoringExporter,

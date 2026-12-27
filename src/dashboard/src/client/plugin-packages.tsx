@@ -23,15 +23,14 @@ type Installed = Manifest & {
   installedAt: number;
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
-  bundledCopy: string | null;
+  runnerCopy: boolean;
 };
 type Moved = Omit<Manifest, "needs" | "version"> & { version: string | null; bundled: boolean };
 export type PluginListing = {
   canInstall: boolean;
-  bundled: { id: string; kind: Kind; label: string; version: string | null }[];
+  bundled: { id: string; kind: Kind; label: string }[];
   plugins: Installed[];
   moved: Moved[];
-  outdatedRunners: string[];
   available: Moved[];
 };
 
@@ -60,21 +59,20 @@ function byPackage(plugins: readonly Installed[]): Installed[][] {
 }
 
 function detail([newest, ...older]: Installed[]): string {
-  const copy = newest!.bundledCopy;
-  const running = copy ? undefined : older.find((entry) => entry.state === "running");
+  const running = older.find((entry) => entry.state === "running");
   const parts = [kinds[newest!.kind], newest!.package, `version ${newest!.version}`];
   if (newest!.source === "file") parts.push("installed from a file");
-  const own = copy ? ` Work uses the copy that ships with Paws, version ${copy}.` : "";
-  const kept = running ? ` Version ${running.version} is running until then.` : own;
+  const copy = newest!.runnerCopy ? " Runners use their own copy of this agent for now." : "";
+  const kept = running ? ` Version ${running.version} is running until then.` : "";
   if (newest!.state === "waiting_for_restart")
     return `${parts.join(" · ")}. Restart Paws to start it.${kept}`;
   if (newest!.state === "failed")
     return `${parts.join(" · ")}. ${newest!.problem ?? "Ask a workspace admin for the reason."}${
-      running ? ` Version ${running.version} is running instead.` : own
+      running ? ` Version ${running.version} is running instead.` : ""
     }`;
   if (newest!.state === "off")
-    return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.${own}`;
-  return `${parts.join(" · ")}.${own}`;
+    return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.`;
+  return `${parts.join(" · ")}.${copy}`;
 }
 
 function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean): string {
@@ -91,18 +89,11 @@ type Offered = Moved & { version: string };
 
 const names = (plugins: readonly Moved[]) => plugins.map(({ label }) => label).join(", ");
 
-function agentsHint(agents: readonly Offered[], data: PluginListing): string {
-  const waiting = agents.filter(({ bundled }) => !bundled);
-  const [these, packages] =
-    agents.length === 1 ? ["This agent", "its package"] : ["These agents", "their packages"];
-  const state = waiting.length
-    ? `Work for ${names(waiting)} waits until the package is installed.`
-    : `${these} will no longer ship with Paws.`;
-  if (!data.canInstall) return `${state} An admin has to install ${packages}.`;
-  const update = data.outdatedRunners.length
-    ? ` These runners can't run packages yet: ${data.outdatedRunners.join(", ")}. Update them first. A VM made for an issue can't be updated. Paws deletes it some time after its work ends.`
-    : "";
-  return `${state}${update} Install ${packages}, then restart Paws once. Accounts, models and prices stay as they are.`;
+function agentsHint(agents: readonly Offered[], canInstall: boolean): string {
+  const packages = agents.length === 1 ? "its package" : "their packages";
+  const state = `Work for ${names(agents)} waits until ${agents.length === 1 ? "its package is" : "their packages are"} installed.`;
+  if (!canInstall) return `${state} An admin has to install ${packages}.`;
+  return `${state} Install ${packages}, then restart Paws once. Accounts, models and prices stay as they are.`;
 }
 
 function PluginPackages({ engine }: { engine: string }) {
@@ -217,7 +208,7 @@ function PluginPackages({ engine }: { engine: string }) {
       await request("DELETE", { package: plugin.package });
       await load();
       setNote(
-        plugin.state === "running" && !plugin.bundledCopy
+        plugin.state === "running"
           ? `${plugin.label} is removed. It keeps running until Paws restarts.`
           : `${plugin.label} is removed.`,
       );
@@ -242,10 +233,6 @@ function PluginPackages({ engine }: { engine: string }) {
     [...(data?.plugins ?? []), ...(data?.bundled ?? [])].map(({ kind, id }) => `${kind}:${id}`),
   );
   const others = pages.filter(({ id }) => !rows.has(id));
-  const shipped =
-    preview?.kind === "agent-provider" &&
-    (data?.plugins.some((plugin) => plugin.bundledCopy && plugin.id === preview.id) ||
-      data?.bundled.some(({ kind, id }) => kind === preview.kind && id === preview.id));
   const current = preview && groups.find(([entry]) => entry!.package === preview.package)?.[0];
   const added = preview?.needs.filter((need) => !current?.needs.includes(need)) ?? [];
   return (
@@ -271,7 +258,7 @@ function PluginPackages({ engine }: { engine: string }) {
         <>
           {data.moved.length > 0 && <SettingsSection>Needs its own package</SettingsSection>}
           {agents.length > 0 && (
-            <SettingsRow label={agentNames} hint={agentsHint(agents, data)}>
+            <SettingsRow label={agentNames} hint={agentsHint(agents, data.canInstall)}>
               {data.canInstall && (
                 <Button
                   size="sm"
@@ -312,10 +299,7 @@ function PluginPackages({ engine }: { engine: string }) {
           {groups.length === 0 && <p className="settings-empty">No plugins installed yet.</p>}
           {groups.map((versions) => {
             const plugin = versions[0]!;
-            const [glyph, label] =
-              plugin.state === "running" && plugin.bundledCopy
-                ? (["queued", "Not in use yet"] as const)
-                : states[plugin.state];
+            const [glyph, label] = states[plugin.state];
             return (
               <SettingsRow key={plugin.package} label={plugin.label} hint={detail(versions)}>
                 <div className="settings-panel-actions">
@@ -498,7 +482,6 @@ function PluginPackages({ engine }: { engine: string }) {
                         : `It needs: ${preview.needs.join(", ")}.`}
                     </p>
                     {current && added.length > 0 && <p>New in this version: {added.join(", ")}.</p>}
-                    {shipped && <p>Work stays on the copy that ships with Paws for now.</p>}
                     <p>
                       This plugin runs inside Paws and can do anything Paws can. Only install
                       plugins you trust.
@@ -532,7 +515,7 @@ function PluginPackages({ engine }: { engine: string }) {
             <SettingsRow
               key={`${plugin.kind}:${plugin.id}`}
               label={plugin.label}
-              hint={`${kinds[plugin.kind]}${plugin.version ? ` · version ${plugin.version}` : ""}`}
+              hint={kinds[plugin.kind]}
             >
               <div className="settings-panel-actions">
                 <span className="settings-tag">Included</span>

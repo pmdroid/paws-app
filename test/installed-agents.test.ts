@@ -1,6 +1,7 @@
+import { ownAgents } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import type { InstalledAgentsResponse } from "../src/dashboard";
-import { builtinAgentProviders, createFakeAgentProvider } from "../src/plugins";
+import { createFakeAgentProvider } from "../src/plugins";
 import { handleInstalledAgentsRequest } from "../src/server/installed-agents";
 
 type Installed = ReturnType<Parameters<typeof handleInstalledAgentsRequest>[2]>;
@@ -47,7 +48,7 @@ test("an added agent offers only the sign-ins Paws can use for it", async () => 
 });
 
 test("skills and hooks are supported only by agents with a place for them", async () => {
-  const { agents } = await list(builtinAgentProviders());
+  const { agents } = await list(ownAgents());
   expect(agents.map(({ id, supports }) => [id, supports.skills, supports.hooks])).toEqual([
     ["claude", true, true],
     ["codex", true, true],
@@ -63,7 +64,7 @@ test("a removed agent leaves the list, and one whose models fail does not hide t
       throw new Error("No models");
     },
   };
-  const builtins = builtinAgentProviders().filter((p) => p.definition.name !== "codex");
+  const builtins = ownAgents().filter((p) => p.definition.name !== "codex");
   const { agents } = await list([...builtins, broken]);
   expect(agents.map((agent) => agent.id)).toEqual(["claude", "opencode", "broken-agent"]);
   expect(agents.at(-1)).not.toHaveProperty("models");

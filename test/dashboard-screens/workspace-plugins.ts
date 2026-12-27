@@ -17,7 +17,7 @@ const tracker = {
   installedAt: 1,
   state: "running",
   problem: null,
-  bundledCopy: null,
+  runnerCopy: false,
 };
 const packages = {
   canInstall: true,
@@ -36,13 +36,11 @@ const packages = {
       id: label.toLowerCase(),
       kind: "agent-provider",
       label,
-      bundled: true,
+      bundled: false,
     })),
   ],
-  outdatedRunners: ["attic"],
   bundled: [
     { id: "linear", kind: "issue-provider", label: "Linear" },
-    { id: "opencode", kind: "agent-provider", label: "OpenCode", version: "1.0.0" },
     { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
   ],
   available: [
@@ -84,7 +82,7 @@ const packages = {
       id: "claude",
       kind: "agent-provider",
       label: "Claude",
-      bundledCopy: "1.0.0",
+      runnerCopy: true,
     },
     {
       ...tracker,
@@ -95,7 +93,6 @@ const packages = {
       label: "Codex",
       state: "failed",
       problem: "The plugin took too long to start.",
-      bundledCopy: "1.0.0",
     },
   ],
 };

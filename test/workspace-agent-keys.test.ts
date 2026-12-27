@@ -1,7 +1,8 @@
+import { ownAgent } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { createAccountManagement } from "../src/account-management";
-import { accountProvider, fakeApiKeyProvider } from "../src/agent-auth";
+import { fakeApiKeyProvider } from "../src/agent-auth";
 import { readAgentCredentialSteps } from "../src/credentials";
 import {
   agentCredentialCiphertextSteps,
@@ -59,19 +60,23 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
       store: db,
       secretsDir,
       requiredAgents: () => ["claude", "codex", "claude"],
-      provider: (agent) => {
-        const current = accountProvider(agent, Date.now, undefined, provider.request);
-        const key = current.signIns.find((m) => m.kind === "api-key");
-        if (!key || !newDefault) return current;
+      providers: ["claude", "codex", "opencode"].map((agent) => {
+        const current = ownAgent(agent, undefined, undefined, provider.request);
+        const key = current.signIns.find((m) => m.kind === "api-key")!;
         return {
           ...current,
-          defaultSignIn: { ...current.defaultSignIn, api_key: "next" },
-          signIns: [
-            ...(removeOriginal ? [] : current.signIns),
-            { ...key, id: "next", check: async () => false },
-          ],
+          get defaultSignIn() {
+            return newDefault
+              ? { ...current.defaultSignIn, api_key: "next" }
+              : current.defaultSignIn;
+          },
+          get signIns() {
+            if (!newDefault) return current.signIns;
+            const next = { ...key, id: "next", check: async () => false };
+            return [...(removeOriginal ? [] : current.signIns), next];
+          },
         };
-      },
+      }),
     });
     const send = async (method: string, agent = "", body?: unknown, who = admin) => {
       const path =

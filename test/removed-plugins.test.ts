@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
+  createAgentAccount,
   commitIssueProviderEventsSteps,
   issueProviderEventKey,
   issueProviderEventSteps,
@@ -12,10 +13,12 @@ import {
   updateSettingSteps,
 } from "../src/db";
 import { startPaws } from "../src/index";
+import { itemAgentSteps, itemAgentWaitSteps } from "../src/loop/workspace-agent";
 import { runPluginCli } from "../src/plugin-packages";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
-import { seed } from "./pglite-fixtures";
+import { installPackagedPlugin } from "./packaged-plugin";
+import { seed, seedCredential } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
 const closers: (() => Promise<void> | void)[] = [];
@@ -71,7 +74,7 @@ async function running(env: Record<string, string>) {
     ).checks.filter(({ ok }) => !ok);
   // Why: A local Paws answers only its own page, so the call for Hoot comes from there.
   const hoot = () => request("/api/integrations/hoot/v1/connection");
-  return { paws, session, read, failing, hoot, stop };
+  return { paws, session, request, read, failing, hoot, stop };
 }
 
 test("Paws starts without the packages of plugins in use, names each one, and goes on once they are installed", async () => {
@@ -168,3 +171,66 @@ test("Paws starts without the packages of plugins in use, names each one, and go
     await installed.paws.store.run((q) => readHootStateSteps<typeof grant>(q, "grant", sha(GRANT))),
   ).toEqual(grant);
 }, 60_000);
+
+test("work and accounts of an agent without its package wait, and go on once it is installed", async () => {
+  const home = await migratedHome();
+  closers.push(() => rmSync(home, { recursive: true, force: true }));
+  const env = localEnv(home);
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+  const first = await running(env);
+  const { workspaceId, userId } = first.session;
+  const { id } = await createAgentAccount(first.paws.store, {
+    workspaceId,
+    ownerUserId: userId,
+    agent: "codex",
+    label: "Codex",
+    now: 1,
+  });
+  await seedCredential(first.paws.store, id, "codex");
+  const question = {
+    clientToken: "question-1",
+    title: "Which database should a small shop use?",
+    brief: "Compare two options.",
+    acceptanceCriteria: "",
+    repository: null,
+    mode: "answer",
+  };
+  const created = await first.request("/api/work", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(question),
+  });
+  expect(created.status).toBe(201);
+  const { itemId } = (await created.json()) as { itemId: string };
+  const choice = ({ paws }: typeof first) => paws.store.run((q) => itemAgentSteps(q, itemId));
+  const wait = ({ paws }: typeof first) => paws.store.run((q) => itemAgentWaitSteps(q, itemId));
+  const accounts = ({ paws }: typeof first) =>
+    paws.store.run((q) =>
+      q.all(
+        q.orm
+          .select({ id: q.t.agentAccount.id, agent: q.t.agentAccount.agent })
+          .from(q.t.agentAccount),
+      ),
+    );
+  expect(await first.paws.store.transaction((q) => itemAgentSteps(q, itemId))).toMatchObject({
+    profile: { agent: "codex" },
+  });
+  expect(await accounts(first)).toEqual([{ id, agent: "codex" }]);
+  await first.stop();
+
+  await withHomeStore(home, (db) => seed(db, (q) => q.orm.delete(q.t.pluginPackage)));
+  const without = await running(env);
+  expect((await without.failing()).map(({ detail }) => detail).join("\n")).toContain(
+    "install @pmdroid/paws-plugin-codex",
+  );
+  expect(await wait(without)).toBe("Agent not installed: codex");
+  expect(await without.read("/api/agents")).toMatchObject({ agents: [] });
+  expect(await accounts(without)).toEqual([{ id, agent: "codex" }]);
+  await without.stop();
+
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+  const installed = await running(env);
+  expect(await wait(installed)).toBeNull();
+  expect(await choice(installed)).toMatchObject({ profile: { agent: "codex" } });
+  expect(await accounts(installed)).toEqual([{ id, agent: "codex" }]);
+}, 90_000);

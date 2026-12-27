@@ -13,12 +13,7 @@ import { costExportEnabled, registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
-import {
-  accountProvider,
-  createAccountUsage,
-  createAgentAuth,
-  createSignInPolicy,
-} from "./agent-auth";
+import { createAccountUsage, createAgentAuth, createSignInPolicy } from "./agent-auth";
 import {
   browserSetupRuntime,
   forgetSetupToken,
@@ -275,7 +270,7 @@ import {
   createPluginPackages,
   handlePluginPackages,
   installedPluginChecks,
-  keepBundledAgents,
+  takeOwnAgents,
   missingStage,
   movedPluginChecks,
   pluginsOffChecks,
@@ -644,8 +639,8 @@ export type StartOptions = {
     Parameters<typeof import("./plugins").createAgentProviderRegistry>[0],
     "experimental" | "allowed"
   >;
-  /* Invariant: The agents that ship with Paws. An empty list is a Paws whose admin installs the first one. */
-  bundledAgents?: readonly AgentProvider[];
+  /* Invariant: Agents to use besides the installed packages, for tests. Without it only installed packages bring agents. */
+  ownAgents?: readonly AgentProvider[];
   /* Why: Lets a test start work from installed agent packages before the minimum runner version allows it. */
   startAgentPackages?: boolean;
   issueProviders?: readonly IssueProviderInstance[];
@@ -895,15 +890,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const { createBoat, createExeDev } = await import("./plugins");
   if (options?.linearPlugin) useLinearEngine(startedPlugins.linear ?? null);
   const hasLinear = hasLinearEngine();
-  const bundledAgents =
-    options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
   const {
     boat: installedBoat,
     exeDev: installedExeDev,
     setupVms,
+    ownAgents,
     ...installedPlugins
   } = takeInstalledVms(
-    keepBundledAgents(startedPlugins, bundledAgents, options?.startAgentPackages),
+    takeOwnAgents(startedPlugins, options?.ownAgents, options?.startAgentPackages),
   );
   const packageTargets = agentPackageTargets(installedPlugins.agentPackages);
   const agentProviders = installedPlugins.agentProviders.length
@@ -921,6 +915,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   let agentLabels: ReadonlyMap<string, string> | undefined;
   let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
   const pluginAgent = (agent: string) => agentPlugins?.find(agent);
+  const agentProvider = (agent: string) =>
+    ownAgents.find(({ definition }) => definition.name === agent) ?? pluginAgent(agent);
   const agentPrograms = () => {
     const packages = [...installedPlugins.agentPackages.keys()];
     return {
@@ -945,14 +941,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const monitoring = monitoringExporter(installedPlugins);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders, setupVms);
   const installedAgents = () => [
-    ...bundledAgents,
+    ...ownAgents,
     ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
   ];
   const providersStore = postgresDb(
     database.store.orm,
     agentProviders ? () => agentLabels : undefined,
     vmCatalogues,
-    createSignInPolicy(pluginAgent),
+    createSignInPolicy(agentProvider),
     () =>
       installedAgents()
         .map((provider) => ({
@@ -1834,6 +1830,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }
       : {}),
     db: store,
+    agents: ownAgents,
     discoverModels: false,
     modelCatalog: runnerModels,
     defaultProfiles: () => resolveAgentProfiles(loadSettings(paths.home)),
@@ -2062,6 +2059,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const agentAuth = createAgentAuth({
     store,
     secretsDir: paths.secretsDir,
+    providers: ownAgents,
     plugins: pluginAgent,
   });
   await agentAuth.backfillMethods();
@@ -2074,7 +2072,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const accountUsage = createAccountUsage({
     store,
     secretsDir: paths.secretsDir,
-    provider: pluginAgent,
+    provider: agentProvider,
   });
   periodic.push({
     queue: "agent.usage.poll",
@@ -2086,13 +2084,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     queue: "agent.workspace-key.recheck",
     everyMs: 60_000,
     run: () =>
-      recheckWorkspaceKeys({ store, secretsDir: paths.secretsDir, provider: accountProvider }),
+      recheckWorkspaceKeys({ store, secretsDir: paths.secretsDir, provider: agentProvider }),
   });
   const accountManagement = createAccountManagement({
     store,
     agentAuth,
     secretsDir: paths.secretsDir,
-    provider: (agent) => pluginAgent(agent) ?? accountProvider(agent),
+    providers: ownAgents,
+    plugins: pluginAgent,
     canRunWork: ({ workspaceId, userId }) =>
       store.run((q) =>
         canCreateIssueVmSteps(q, {
@@ -2432,10 +2431,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const stored = await pluginPackages.list();
         return {
           agent: pluginSetup(
-            installedPlugins,
+            { ...installedPlugins, agentProviders: installedAgents() },
             stored,
             "agent-provider",
-            bundledAgents.map(({ definition }) => definition),
           ),
           place: pluginSetup(installedPlugins, stored, "vm-provider"),
         };

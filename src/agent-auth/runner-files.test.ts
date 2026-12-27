@@ -1,3 +1,4 @@
+import { ownAgents } from "../../test/plugin-sources";
 import { expect, test } from "bun:test";
 import { accessCredentialExpiry, GOOGLE_AI_PLAN_CREDENTIAL_FILE } from "../runner-protocol";
 import { runnerAccessFiles } from "./devices";
@@ -14,6 +15,7 @@ test("a central Grok sign-in goes to the runner access-only", () => {
     create_time: "2026-11-18T01:10:00Z",
   };
   const [file] = runnerAccessFiles(
+    ownAgents(),
     "grok",
     JSON.stringify([{ path: ".grok/auth.json", data: encoded(stored) }]),
   );
@@ -24,6 +26,7 @@ test("a central Grok sign-in goes to the runner access-only", () => {
 test("a central Claude sign-in file is still refused", () => {
   expect(() =>
     runnerAccessFiles(
+      ownAgents(),
       "claude",
       JSON.stringify([{ path: ".claude/.credentials.json", data: encoded({}) }]),
     ),
@@ -33,6 +36,7 @@ test("a central Claude sign-in file is still refused", () => {
 test("a central Google AI plan sign-in goes to the runner access-only with its expiry", () => {
   const stored = { type: "oauth", access: "a", refresh: "r", expires: 1_900_000_000_000 };
   const files = runnerAccessFiles(
+    ownAgents(),
     "opencode",
     JSON.stringify([{ path: GOOGLE_AI_PLAN_CREDENTIAL_FILE, data: encoded(stored) }]),
     "google-ai-plan",

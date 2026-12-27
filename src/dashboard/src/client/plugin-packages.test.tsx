@@ -27,7 +27,7 @@ const tracker = {
   installedAt: 1,
   state: "running" as const,
   problem: null,
-  bundledCopy: null,
+  runnerCopy: false,
 };
 let window: Window;
 let root: HTMLElement;
@@ -45,10 +45,9 @@ beforeEach(() => {
   root = document.body.appendChild(document.createElement("div"));
   listing = {
     canInstall: true,
-    bundled: [{ id: "linear", kind: "issue-provider", label: "Linear", version: null }],
+    bundled: [{ id: "linear", kind: "issue-provider", label: "Linear" }],
     plugins: [],
     moved: [],
-    outdatedRunners: [],
     available: [],
   };
   pages = [];
@@ -113,7 +112,7 @@ async function check(version: string, needs: string[], plugin: object = {}) {
 }
 
 test("a bundled connected app shows its plugin kind", async () => {
-  listing.bundled.push({ id: "hoot", kind: "connected-app", label: "Hoot", version: null });
+  listing.bundled.push({ id: "hoot", kind: "connected-app", label: "Hoot" });
   await open();
   expect(text()).toContain("Connected app");
 });
@@ -191,47 +190,20 @@ test("an update names both versions and what is new", async () => {
   expect(button("Update plugin")).toBeDefined();
 });
 
-test("a package for an agent that ships with Paws says which copy work uses", async () => {
-  const agent = { ...tracker, kind: "agent-provider" as const, bundledCopy: "1.0.0" };
+test("our agent's package says that runners use their own copy for now", async () => {
+  const agent = { ...tracker, kind: "agent-provider" as const };
   const problem = "The plugin failed to start.";
+  const own = "Runners use their own copy of this agent for now.";
+  const claude = "@pmdroid/paws-plugin-claude";
+  const codex = "@pmdroid/paws-plugin-codex";
   listing.plugins = [
-    {
-      ...agent,
-      id: "claude",
-      package: "@pmdroid/paws-plugin-claude",
-      label: "Claude",
-      version: "3.0.0",
-    },
-    {
-      ...agent,
-      id: "codex",
-      package: "@pmdroid/paws-plugin-codex",
-      label: "Codex",
-      state: "failed",
-      problem,
-    },
+    { ...agent, id: "claude", package: claude, label: "Claude", runnerCopy: true },
+    { ...agent, id: "codex", package: codex, label: "Codex", state: "failed", problem },
   ];
-  listing.bundled.push({
-    id: "opencode",
-    kind: "agent-provider",
-    label: "OpenCode",
-    version: "1.0.0",
-  });
   await open();
-  const own = "Work uses the copy that ships with Paws, version 1.0.0.";
-  expect(text()).toContain(`@pmdroid/paws-plugin-claude · version 3.0.0. ${own}`);
-  expect(text()).toContain("Not in use yet");
-  expect(text()).toContain(`${problem} ${own}`);
-  expect(text()).toContain("Coding agent · version 1.0.0");
-  const unused = "Work stays on the copy that ships with Paws for now.";
-  for (const id of ["opencode", "codex"]) {
-    await check("3.1.0", [], { package: `@pmdroid/paws-plugin-${id}`, id, kind: "agent-provider" });
-    expect(text()).toContain(unused);
-    button("Cancel").click();
-    await settleReactWork();
-  }
-  await check("1.0.0", [], { id: "acme", kind: "agent-provider" });
-  expect(text()).not.toContain(unused);
+  expect(text()).toContain(`${claude} · version 1.0.0. ${own}`);
+  expect(text()).toContain(`${codex} · version 1.0.0. ${problem}`);
+  expect(text()).not.toContain(`${problem} ${own}`);
 });
 
 test("a failed start shows its reason and the version that runs instead", async () => {
@@ -301,10 +273,8 @@ test("one button installs the packages of all agents in use, also after one of t
     label,
   });
   listing.moved = [agent("lantern", "Lantern"), orbit, agent("quill", "Quill")];
-  listing.outdatedRunners = ["den", "attic"];
   await open();
-  expect(text()).toContain("These agents will no longer ship with Paws.");
-  expect(text()).toContain("These runners can't run packages yet: den, attic. Update them first.");
+  expect(text()).toContain("Work for Lantern, Quill waits until their packages are installed.");
   expect(button("Install Quill")).toBeUndefined();
   answers.push(
     () => Response.json({ error: "npm is down." }, { status: 400 }),
@@ -316,7 +286,7 @@ test("one button installs the packages of all agents in use, also after one of t
   button("Install Lantern, Quill").click();
   await shows("Lantern: npm is down.");
   await shows("Quill 1.0.0 is installed. Restart Paws to start it.");
-  expect(text()).toContain("Work for Lantern waits until the package is installed.");
+  expect(text()).toContain("Work for Lantern waits until its package is installed.");
   answers.push(() => {
     listing.moved = [orbit];
     return Response.json({ installed: {} });
@@ -366,7 +336,7 @@ test("a member sees that work waits and that an admin has to act", async () => {
 
 test("a plugin that isn't on npm yet asks for its file", async () => {
   listing.moved = [{ ...orbit, version: null, bundled: false }];
-  listing.available = [{ ...orbit, package: "@acme/paws-quill", label: "Quill", version: null }];
+  listing.available = [{ ...orbit, version: null, package: "@acme/paws-quill", label: "Quill" }];
   await open();
   expect(text()).toContain("Install @acme/paws-orbit from a file, then restart Paws.");
   expect(text()).toContain("@acme/paws-quill · install it from a file");

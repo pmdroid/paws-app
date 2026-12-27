@@ -7,8 +7,10 @@ import { JOB_KIND } from "../../../src/core";
 import { startPaws } from "../../../src/index";
 import { MINIMUM_RUNNER_VERSION } from "../../../src/runner-protocol";
 import { chooseAgent } from "../../choose-fixture-agent";
+import { migratedHome, withHomeStore } from "../../helpers";
 import { localEnv, openLocalPaws } from "../../local-paws";
 import { createRunnerCaFixture } from "../../local/runner-ca";
+import { installPackagedPlugin } from "../../packaged-plugin";
 import type { ProofContext } from "../harness";
 import {
   startVmHost,
@@ -84,6 +86,13 @@ export function spaced(act: () => Promise<unknown>) {
     await act();
     next = Date.now() + 5_000;
   };
+}
+
+/* Why: Paws ships no coding agent, so its owner has installed Claude's package. */
+export async function homeWithClaude(root: string): Promise<string> {
+  const home = await migratedHome(join(root, "paws"));
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
+  return home;
 }
 
 export async function openPaws(env: Record<string, string>) {

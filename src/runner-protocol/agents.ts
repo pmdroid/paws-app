@@ -86,7 +86,7 @@ const RunnerPluginProgramSchema = z.strictObject({
   sessionVersions: z.array(RunnerAgentVersionSchema).max(32).optional(),
 });
 
-/* Invariant: This runner and older ones can't install the Claude, Codex and OpenCode packages, and they refuse every target sent with OpenCode's. Work stays on the copies that ship with Paws until the minimum is newer. */
+/* Invariant: This runner and older ones can't install the Claude, Codex and OpenCode packages, and they refuse every target sent with OpenCode's. Work stays on the runner's own copies until the minimum is newer. */
 const LAST_RUNNER_WITHOUT_AGENT_PACKAGES = "0.1.149";
 
 export function runnerInstallsAgentPackages(version: string) {

@@ -1,4 +1,3 @@
-import { expect } from "bun:test";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -9,7 +8,10 @@ import type { ConnectedApp } from "../src/plugins";
 /* Why: The package's build, checked the way its author does it. */
 export async function packagedPlugin(name: string): Promise<{ default: unknown }> {
   const source = join(import.meta.dir, `../packages/plugin-${name}`);
-  for (const op of ["build", "check"]) expect(await runPluginCli([op, source], () => {})).toBe(0);
+  const said: string[] = [];
+  for (const op of ["build", "check"])
+    if ((await runPluginCli([op, source], (line) => said.push(line))) !== 0)
+      throw new Error(`plugin-${name} can't be packaged: ${said.join("\n")}`);
   return import(pathToFileURL(join(source, "dist/plugin.js")).href);
 }
 

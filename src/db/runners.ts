@@ -1674,30 +1674,6 @@ export function* runnerAgentReadinessSteps(q: Q, agent: string) {
   );
 }
 
-/* Why: Only VMs made for an issue take work, and only their hosts start new ones. An old personal runner does neither. */
-export function* workingRunnerVersionsSteps(q: Q, workspaceId: string) {
-  const { runner: r, runnerHostStatus: host, vmHost } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ name: r.name, version: host.runnerVersion })
-      .from(r)
-      .innerJoin(host, eq(host.runnerId, r.id))
-      .where(
-        and(
-          eq(r.workspaceId, workspaceId),
-          isNull(r.revokedAt),
-          or(
-            eq(r.isolation, "issue_vm"),
-            exists(
-              q.orm.select({ id: vmHost.runnerId }).from(vmHost).where(eq(vmHost.runnerId, r.id)),
-            ),
-          ),
-        ),
-      )
-      .orderBy(r.name),
-  );
-}
-
 export function* activeAgentRunnersSteps(q: Q) {
   const { runner: r, runnerAgentPolicy: p } = q.t;
   return yield* q.all(

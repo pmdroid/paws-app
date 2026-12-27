@@ -1,7 +1,8 @@
+import { ownAgent } from "./plugin-sources";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { createAccountManagement, recheckWorkspaceKeys } from "../src/account-management";
-import { accountProvider, fakeApiKeyProvider } from "../src/agent-auth";
+import { fakeApiKeyProvider } from "../src/agent-auth";
 import { FakeClock, JOB_KIND } from "../src/core";
 import {
   getRunnerSetupHold,
@@ -40,7 +41,7 @@ let secretsDir: string;
 const provider = fakeApiKeyProvider([]);
 let accepted: ReturnType<typeof fakeApiKeyProvider>;
 const agentProvider = (agent: string) =>
-  accountProvider(agent, Date.now, undefined, (url, init) => {
+  ownAgent(agent, undefined, undefined, (url, init) => {
     provider.calls.push({ url, headers: {} });
     return accepted.request(url, init);
   });
@@ -139,7 +140,7 @@ async function saveKey(key: string) {
     store: fixture.db,
     secretsDir,
     requiredAgents: () => ["claude"],
-    provider: agentProvider,
+    providers: ["claude", "codex", "opencode"].map(agentProvider),
     now: () => clock.now(),
   });
   const request = new Request(

@@ -1,9 +1,10 @@
+import { ownAgents } from "../../test/plugin-sources";
 import { expect, test } from "bun:test";
 import { BUNDLED_AGENT_EFFORTS } from "../config";
-import { builtinAgentProviders } from "../plugins";
+
 import { defaultModels, modelsDevAdditions } from "./defaults";
 
-const agents = builtinAgentProviders();
+const agents = ownAgents();
 const agent = (id: string) => agents.find(({ definition }) => definition.name === id)!;
 
 test("the default Codex models start with the newest and merge without duplicates", () => {

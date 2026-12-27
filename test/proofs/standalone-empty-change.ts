@@ -2,11 +2,11 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { getWorkItemSteps } from "../../src/db";
 import { findOpenQuestion } from "../../src/questions";
-import { migratedHome } from "../helpers";
 import { folderState, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
   addVmHost,
+  homeWithClaude,
   machineEnv,
   openPaws,
   reachable,
@@ -36,7 +36,7 @@ export default {
           'specVersion: "0.1"\nitems:\n  - id: readme\n    kind: command\n    gate: beforePR\n    exec: ["test", "-f", "README.md"]\n    timeoutSeconds: 60\n',
       });
       const before = folderState(folder.path);
-      const home = await migratedHome(join(root, "paws"));
+      const home = await homeWithClaude(root);
       const paws = await openPaws({
         ...machineEnv(root, home, network.path),
         PAWS_DEFAULT_REVIEWER_AGENT: "claude",

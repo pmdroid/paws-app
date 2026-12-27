@@ -61,9 +61,7 @@ export type InstalledPlugins = Readonly<{
   /* Why: Linear also signs people in, so it is kept apart instead of joining as one more tracker. */
   linear?: IssueSource;
   agentProviders: readonly AgentProvider[];
-  /* Why: The version of each agent that Paws brings itself. */
-  bundledAgents?: ReadonlyMap<string, string>;
-  /* Security: Our own packages of agents that ship with Paws, each with the digest that was checked. */
+  /* Security: Our own agents' packages whose programs runners install, each with the digest that was checked. */
   agentPackages?: ReadonlyMap<AgentProvider, AgentPackagePin>;
   vmProviders: readonly VmProviderPlugin[];
   exporters: readonly Exporter[];
@@ -136,7 +134,7 @@ export async function startInstalledPlugins(options: {
       if (plugin.definition.kind === "agent-provider") {
         const provider = plugin as AgentProvider;
         const { name: id } = provider.definition;
-        // Security: Only our own package may carry the ID of an agent that ships with Paws.
+        // Security: Only our own package may carry the ID of one of Paws' own agents.
         const replacement = replacesBundled("agent-provider", id, name);
         createAgentProviderRegistry({
           integrations,
@@ -259,38 +257,38 @@ export function takeInstalledVms<T extends Pick<InstalledPlugins, "vmProviders">
   };
 }
 
-/* Invariant: Each agent has one provider. A package for an agent that ships with Paws is checked and shown, but it never joins the others, so it can't bring back an agent that this Paws doesn't have. Runs start its programs once every supported runner can install them. */
-export function keepBundledAgents<
-  T extends Pick<InstalledPlugins, "agentProviders" | "agentPackages">,
->(
+/* Invariant: Each of Paws' own agents has one provider, from its package. Sign-ins, models and usage come from it at once. Its programs run once every supported runner can install them, and until then a runner uses the copy it brings itself. */
+export function takeOwnAgents<T extends Pick<InstalledPlugins, "agentProviders" | "agentPackages">>(
   installed: T,
-  bundled: readonly AgentProvider[],
+  others: readonly AgentProvider[] = [],
   startPackages: boolean = runnersInstallAgentPackages(),
 ) {
-  const agents = new Set(bundled.map(({ definition }) => definition.name));
   const shipped = SHIPPED_PLUGIN_IDS["agent-provider"];
+  const own = installed.agentProviders.filter(({ definition }) =>
+    shipped.includes(definition.name),
+  );
+  const names = new Set(own.map(({ definition }) => definition.name));
   return {
     ...installed,
-    agentProviders: installed.agentProviders.filter(
-      ({ definition }) => !shipped.includes(definition.name),
-    ),
-    agentPackages: new Map(
-      [...(installed.agentPackages ?? [])].filter(
-        ([{ definition }]) => startPackages && agents.has(definition.name),
-      ),
-    ),
-    bundledAgents: new Map(
-      bundled.map(({ definition }) => [definition.name, definition.implementationVersion]),
-    ),
+    agentProviders: installed.agentProviders.filter((provider) => !own.includes(provider)),
+    agentPackages: new Map(startPackages ? installed.agentPackages : []),
+    ownAgents: [
+      ...own.map(({ program: _program, ...provider }): AgentProvider => ({
+        ...provider,
+        runnerIntegrationId: provider.definition.name,
+      })),
+      ...others.filter(({ definition }) => !names.has(definition.name)),
+    ],
   };
 }
 
-/* Why: The version of Paws' own copy that work uses instead of this package, or null when work uses the package. */
-export function bundledCopy(installed: InstalledPlugins, name: string): string | null {
-  if ([...(installed.agentPackages?.values() ?? [])].some((pin) => pin.package === name))
-    return null;
-  const agent = MOVED_PLUGINS.find((p) => p.kind === "agent-provider" && p.package === name);
-  return (agent && installed.bundledAgents?.get(agent.id)) ?? null;
+/* Why: The plugin runs in Paws, but runners still use their own copy of its agent instead of this package's program. */
+export function runnersUseOwnCopy(installed: InstalledPlugins, name: string): boolean {
+  return (
+    MOVED_PLUGINS.some((p) => p.kind === "agent-provider" && p.package === name) &&
+    installed.starts.get(name)?.some(({ problem }) => problem === null) === true &&
+    ![...(installed.agentPackages?.values() ?? [])].some((pin) => pin.package === name)
+  );
 }
 
 /* Invariant: The last export installed runs. Null when none is installed. */
@@ -404,15 +402,13 @@ export function pluginsOffChecks(
 
 export function installedPluginChecks(installed: InstalledPlugins) {
   return [...installed.starts].flatMap(([name, tried]) => {
-    const copy = bundledCopy(installed, name);
-    const used = copy === null ? "" : ` Paws uses its own copy, version ${copy}.`;
+    const copy = runnersUseOwnCopy(installed, name)
+      ? " Runners use their own copy of this agent for now."
+      : "";
     return tried.map(({ version, problem }) => ({
       name: `Plugin ${name}`,
       ok: problem === null,
-      detail:
-        problem === null
-          ? `Version ${version} ${used ? "can start." : "is running."}${used}`
-          : `Version ${version}: ${problem}${used}`,
+      detail: `Version ${version}${problem === null ? ` is running.${copy}` : `: ${problem}`}`,
     }));
   });
 }

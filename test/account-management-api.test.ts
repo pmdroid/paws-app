@@ -1,3 +1,4 @@
+import { ownAgent, ownAgents } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { createFakeAgentProvider } from "../src/plugins";
@@ -297,7 +298,7 @@ describePglite((connect) => {
         store,
         secretsDir,
         now: () => NOW,
-        provider: () => provider,
+        plugins: () => provider,
       });
       const send = async (method: string, path = "", body?: unknown, as = principal) => {
         const response = (await api(
@@ -382,8 +383,8 @@ describePglite((connect) => {
           now: NOW,
         }),
       );
-      const provider = createFakeAgentProvider();
-      const api = createAccountManagement({ store: db, secretsDir, provider: () => provider });
+      const provider = createFakeAgentProvider("codex");
+      const api = createAccountManagement({ store: db, secretsDir, providers: [provider] });
       for (const [path, body, id] of [
         ["token", { token: "sample" }, "plan"],
         ["api-key", { key: "sample" }, "key"],
@@ -419,7 +420,10 @@ describePglite((connect) => {
         store: db,
         secretsDir,
         now: () => NOW,
-        checkClaudeToken: async (token) => accepted.has(token),
+        providers: ownAgents(
+          () => NOW,
+          async (token) => accepted.has(token),
+        ),
         agentAuth: {
           device: async () => {
             throw new Error("device sign-in started");
@@ -550,7 +554,7 @@ describePglite((connect) => {
         store: db,
         secretsDir,
         now: () => NOW,
-        checkApiKey: provider.check,
+        providers: ownAgents(undefined, undefined, provider.request),
       });
       const send = (method: string, path: string, body?: unknown) =>
         api(
@@ -617,7 +621,8 @@ describePglite((connect) => {
         store: db,
         secretsDir,
         now: () => NOW,
-        provider: () => ({
+        provider: (name) => ({
+          ...ownAgent(name),
           usage: async () => {
             reads++;
             return { state: "ok", limits: [] };
@@ -658,7 +663,11 @@ describePglite((connect) => {
           { runnerId: "R2", runnerVersion: "9.0.0", reportedAt: NOW },
         ]),
       );
-      const api = createAccountManagement({ store: db, now: () => NOW });
+      const api = createAccountManagement({
+        store: db,
+        now: () => NOW,
+        providers: ownAgents(() => NOW),
+      });
       const send = (method: string, path: string, body?: unknown, who = principal) =>
         api(
           new Request(`http://127.0.0.1:8787/api/runners/agent-accounts${path}`, {
@@ -859,7 +868,11 @@ describePglite((connect) => {
           }),
         sealedCredentialSecret(signedIn.id, NOW),
       );
-      const api = createAccountManagement({ store: db, now: () => NOW });
+      const api = createAccountManagement({
+        store: db,
+        now: () => NOW,
+        providers: ownAgents(() => NOW),
+      });
       const putEnabled = (id: string, enabled: boolean) =>
         api(
           new Request(`http://127.0.0.1:8787/api/runners/agent-accounts/${id}/enabled`, {
@@ -940,7 +953,11 @@ describePglite((connect) => {
           resetsAt: NOW + 3_600_000,
         });
       });
-      const api = createAccountManagement({ store: db, now: () => NOW });
+      const api = createAccountManagement({
+        store: db,
+        now: () => NOW,
+        providers: ownAgents(() => NOW),
+      });
       const response = await api(
         new Request(`http://127.0.0.1:8787/api/runners/agent-accounts/${account.id}/extra-usage`, {
           method: "PUT",

@@ -1,3 +1,4 @@
+import { ownAgents, createOpencodeProvider } from "../../test/plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -14,7 +15,7 @@ import {
 import { readAgentCredentialSteps } from "../credentials";
 import { accessCredentialExpiry } from "../runner-protocol";
 import { runnerAccessFiles, createAgentAuth } from "./index";
-import { createOpencodeProvider } from "../plugins";
+
 import { fakeOpencodeConsole } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -143,9 +144,9 @@ test("an OpenCode device sign-in with no runner online stores the credential and
       orgName: "Beta",
     },
   });
-  expect(accessCredentialExpiry(runnerAccessFiles("opencode", JSON.stringify(files)))).toBe(
-    s.now() + 3_600_000,
-  );
+  expect(
+    accessCredentialExpiry(runnerAccessFiles(ownAgents(), "opencode", JSON.stringify(files))),
+  ).toBe(s.now() + 3_600_000);
   expect(await s.bindings()).toEqual([{ runnerId: "offline" }]);
   s.fake.org("org-c");
   s.advance(3_000_000);

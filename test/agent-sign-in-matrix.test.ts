@@ -1,6 +1,7 @@
-import { runnerAgentSignInRefusal, runnerAgentSignIns, accountProvider } from "../src/agent-auth";
+import { ownAgent, ownAgents } from "./plugin-sources";
+import { runnerAgentSignInRefusal, runnerAgentSignIns } from "../src/agent-auth";
 const modes = (agent: string) =>
-  agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(accountProvider(agent));
+  agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(ownAgent(agent));
 import { SUPPORTED_AGENTS } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -177,7 +178,7 @@ test("the matrix names every agent, sign-in and command type that carries an acc
         expect(RUNNER_AGENT_CREDENTIAL_FILES[agent]).toContain(file.path);
   }
   expect(Object.keys(LAUNCH_PATHS).sort()).toEqual(launchPaths.toSorted());
-  expect(runnerAgentSignInRefusal(accountProvider("claude"), "central")).toBe(
+  expect(runnerAgentSignInRefusal(ownAgent("claude"), "central")).toBe(
     "Claude accounts can't sign in with a browser sign-in. Use a setup token or an API key.",
   );
 });
@@ -226,6 +227,7 @@ describePglite((connect) => {
       eventKey: randomBytes(32),
       secretsDir,
       now: () => NOW,
+      agents: ownAgents(),
     });
     const privateKey = readFileSync(key.keyPath, "utf8");
     const cells: {

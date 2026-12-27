@@ -71,7 +71,7 @@ const packageCopy = (pin: { package: string; version: string }): AgentCopy => ({
   version: pin.version,
 });
 
-/* Why: What a new run saves for each agent that ships with Paws, so its later turns, retries and reviews stay on the same copy. */
+/* Why: What a new run saves for each of our own agents, so its later turns, retries and reviews stay on the same copy. */
 export function agentCopies(q: Q, workspaceId: string): AgentCopies | undefined {
   const copies: AgentCopies = {};
   for (const { id, version, packageTarget } of q.workspaceAgents?.(workspaceId) ?? [])
@@ -82,7 +82,7 @@ export function agentCopies(q: Q, workspaceId: string): AgentCopies | undefined 
   return Object.keys(copies).length ? copies : undefined;
 }
 
-/* Invariant: The package whose programs this command has to start, or undefined for the copy in Paws. A run without a saved choice started before the package was installed and stays on the copy in Paws. A run whose package was removed or can't be installed goes on with the copy in Paws, and that is saved. */
+/* Invariant: The package whose programs this command has to start, or undefined for the runner's own copy. A run without a saved choice started before the package was installed and stays on the runner's own copy. A run whose package was removed or can't be installed goes on with the runner's own copy, and that is saved. */
 export function* chooseAgentPackageSteps(q: Q, command: RunnerCommand, now: number) {
   const agent =
     "profile" in command ? command.profile.agent : "agent" in command ? command.agent : null;
@@ -116,9 +116,10 @@ const profile = z.strictObject({
   model: z.string().nullable(),
   effort: z.string().optional(),
 });
+type AgentChoice = z.infer<typeof profile>;
 const choice = z.strictObject({ version: z.number().int().positive(), profile });
 
-export function* preserveAgentChoicesSteps(q: Q, current: z.infer<typeof profile>, now: number) {
+export function* preserveAgentChoicesSteps(q: Q, current: AgentChoice, now: number) {
   // Invariant: Only workspaces present at the upgrade inherit the previous deployment default.
   if (!(yield* claimSettingSteps(q, "agent-choices-migrated", "1", now))) return;
   const saved = JSON.stringify(choice.parse({ version: 1, profile: current }));
@@ -151,6 +152,12 @@ export function* workspaceAgentChoiceSteps(q: Q, workspaceId: string) {
     agents.map(({ id, version, program }) => [id, version, program?.id]),
   ]);
   return { agents, selected, reason, revision, version: stored?.version ?? 0 };
+}
+
+// Why: A second installed agent would otherwise leave a workspace that worked with its only one without a choice.
+export function* keepOnlyAgentSteps(q: Q, workspaceId: string, only: AgentChoice, now: number) {
+  const saved = JSON.stringify(choice.parse({ version: 1, profile: only }));
+  yield* claimSettingSteps(q, key(workspaceId), saved, now);
 }
 
 export const ChooseAgent = z.strictObject({ agent: z.string(), revision: z.string() });
