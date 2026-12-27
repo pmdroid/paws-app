@@ -20,7 +20,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-agent-usage-limits",
     "plugin-agent-sign-in",
     "plugin-agent-packages",
-    "agent-package-moves",
+    "runner-own-agents",
     "plugin-cost-export-package",
     "code-host-missing-jobs",
     "github-missing",

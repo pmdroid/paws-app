@@ -4,7 +4,8 @@ import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import type { AgentProvider, Exporter } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
-import { workspacePluginSwitchesSteps } from "../db";
+import { sameToken, readJson } from "../settings";
+import { approvePreview, workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
@@ -108,8 +109,6 @@ import {
   BRIEF_SETTINGS_PATH,
   handleBriefSettingsRequest,
   FINDING_SETTINGS_PATH,
-  AGENT_UPDATE_SETTINGS_PATH,
-  handleAgentUpdateSettingsRequest,
   HOOK_SETTINGS_PATH,
   SKILL_SETTINGS_PATH,
   handleAgentSettingsRequest,
@@ -319,6 +318,7 @@ export type ServerOptions = {
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
   linearMissing?: boolean;
+  eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<
     IssueSources,
@@ -557,6 +557,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         route(request, {
           health,
           ...(codeHost ? { codeHost } : {}),
+          eventWebhook: options.eventWebhook,
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           linearUsage: options.linearUsage,
@@ -749,6 +750,7 @@ type Secrets = {
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
   webhooks: () => boolean;
+  eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   csrfToken: string;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
@@ -993,6 +995,30 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sessionIds = await store.run((q) =>
         workspaceSessionIdsSteps(q, workspaceId, userId, clientId),
       );
+      if (path === "/api/questions/preview") {
+        if (request.method !== "POST" || !sameToken(request.headers.get("x-paws-csrf"), csrfToken))
+          return new Response(null, { status: 403 });
+        const data = await readJson(request).catch(() => null);
+        if (
+          !data ||
+          typeof data !== "object" ||
+          !("itemId" in data) ||
+          typeof data.itemId !== "string" ||
+          !("runId" in data) ||
+          typeof data.runId !== "string" ||
+          !("head" in data) ||
+          typeof data.head !== "string" ||
+          !("url" in data) ||
+          typeof data.url !== "string"
+        )
+          return new Response(null, { status: 400 });
+        const ok = await approvePreview(
+          store,
+          { workspaceId, userId, sessionIds },
+          { itemId: data.itemId, runId: data.runId, url: data.url, head: data.head },
+        );
+        return Response.json({ ok }, { status: ok ? 200 : 409 });
+      }
       if (path === "/api/execution-controls" && secrets.executionControls !== undefined) {
         const response = await secrets.executionControls(request, access.principal, sessionIds);
         if (response !== null) return response;
@@ -1185,23 +1211,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return (await handleSkillSettingsRequest(request, {
       ...secrets.skillSettings,
       workspaceId: principal?.workspaceId,
-      store,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (path === AGENT_UPDATE_SETTINGS_PATH && secrets.store) {
-    const store = secrets.store;
-    return (await handleAgentUpdateSettingsRequest(request, {
       store,
       csrfToken,
       ...(principal === undefined ? {} : { role: principal.role }),
@@ -1734,6 +1743,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       if (!secrets.codeHost) return new Response("not found", { status: 404 });
       return handleCodeHostWebhook(request, secrets.codeHost, { enabled: secrets.webhooks() });
     }
+    const source = /^\/webhooks\/events\/([a-zA-Z0-9_-]+)\/([a-z0-9-]+)$/.exec(path);
+    if (source && request.method === "POST" && secrets.eventWebhook)
+      return secrets
+        .eventWebhook(source[1]!, source[2]!, request)
+        .catch(() => new Response(null, { status: 503 }));
     const issueInstance = issueWebhookInstance(path);
     if (request.method === "POST" && issueInstance !== null && secrets.issueIntake) {
       try {

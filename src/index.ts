@@ -1,3 +1,4 @@
+import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -172,6 +173,7 @@ import {
   maintainPglite,
   jobRunAtByKeySteps,
   getPullRequestDraftSteps,
+  issueVmByIdSteps,
   getWorkItemRepositorySteps,
   getWorkspaceSteps,
   listSkillsSteps,
@@ -221,6 +223,7 @@ import { movePluginSettingsSteps, startupPluginSettingsSteps } from "./plugin-se
 import {
   costExporter,
   monitoringExporter,
+  createNpmRegistry,
   createPluginPackages,
   handlePluginPackages,
   installedPluginChecks,
@@ -275,12 +278,7 @@ import {
   usePublicationRepositories,
 } from "./git";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
-import {
-  agentPackageTargets,
-  agentRequestFile,
-  providerProgramPin,
-  recoverRunnerWorkStall,
-} from "./runner-work";
+import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
 import {
   openLinearConnection,
   hasLinearEngine,
@@ -427,8 +425,6 @@ import {
   SKILL_BUNDLE_LIMIT,
   SKILL_UPDATE_INTERVAL,
 } from "./skills";
-import { AGENT_PACKAGES, createAgentCatalog, createNpmRegistry } from "./agent-catalog";
-import { AGENT_UPDATES_JOB, AGENT_UPDATES_TICK_MS, createAgentUpdates } from "./agent-updates";
 import {
   loadPublicTls,
   loadRunnerCa,
@@ -553,8 +549,6 @@ export type StartOptions = {
   >;
   /* Invariant: Agents to use besides the installed packages, for tests. Without it only installed packages bring agents. */
   ownAgents?: readonly AgentProvider[];
-  /* Why: Lets a test start work from installed agent packages before the minimum runner version allows it. */
-  startAgentPackages?: boolean;
   issueProviders?: readonly IssueProviderInstance[];
   /* Invariant: The code host to use in place of the installed package, for tests. Without it only the package brings one. */
   gitHub?: CodeHostEngine;
@@ -571,7 +565,6 @@ export type StartOptions = {
   runnerTranscriptObjects?: RunnerTranscriptObjects;
   evidenceObjects?: EvidenceObjects;
   refreshRepositories?: boolean;
-  refreshAgentCatalog?: boolean;
   issueVmDrivers?: IssueVmDrivers;
   tailscaleFetch?: TailscaleFetch;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
@@ -782,7 +775,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store: database.store,
     folder: paths.tmpDir,
     off: pluginsOff,
-    integrations: AGENT_PACKAGES,
     vmHost,
     githubSignIn,
     codeHost: options?.gitHub !== undefined,
@@ -804,10 +796,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     setupVms,
     ownAgents,
     ...installedPlugins
-  } = takeInstalledVms(
-    takeOwnAgents(startedPlugins, options?.ownAgents, options?.startAgentPackages),
-  );
-  const packageTargets = agentPackageTargets(installedPlugins.agentPackages);
+  } = takeInstalledVms(takeOwnAgents(startedPlugins, options?.ownAgents));
   const agentProviders = installedPlugins.agentProviders.length
     ? {
         installed: () => [
@@ -825,19 +814,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const pluginAgent = (agent: string) => agentPlugins?.find(agent);
   const agentProvider = (agent: string) =>
     ownAgents.find(({ definition }) => definition.name === agent) ?? pluginAgent(agent);
-  const agentPrograms = () => {
-    const packages = [...installedPlugins.agentPackages.keys()];
-    return {
-      approved: installedPlugins.agentPackages,
-      forWorkspace: () => ({
-        resolve(id: string) {
-          const found =
-            packages.find(({ definition }) => definition.name === id) ?? agentPlugins?.find(id);
-          if (!found) throw new Error("Unknown agent provider.");
-          return found;
-        },
-      }),
-    };
+  const agentPrograms = {
+    forWorkspace: () => ({
+      resolve(id: string) {
+        const found = agentPlugins?.find(id);
+        if (!found) throw new Error("Unknown agent provider.");
+        return found;
+      },
+    }),
   };
   const hootApp = installedPlugins.connectedApps?.find(
     (entry) => entry.id === "hoot" && entry.package === "@pmdroid/paws-plugin-hoot",
@@ -865,7 +849,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           label: provider.label,
           version: provider.definition.implementationVersion,
           ...providerProgramPin(provider),
-          packageTarget: packageTargets.get(provider.definition.name),
         }))
         .sort((a, b) => a.id.localeCompare(b.id)),
   );
@@ -988,7 +971,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (agentProviders) {
       agentPlugins = pluginModule.createAgentProviderRegistry({
         ...agentProviders,
-        integrations: AGENT_PACKAGES,
         builtins: [],
       });
       agentLabels = agentPlugins.labels();
@@ -1001,6 +983,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ? []
           : [{ definition: provider.definition }];
       }) ?? []),
+      ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
       ...(githubSignIn && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
@@ -1260,17 +1243,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
   });
   for (const { detail } of movedPluginChecks(await pluginPackages.moved())) journal(detail);
-  const agentCatalog = options?.refreshAgentCatalog
-    ? createAgentCatalog({ store, registry: createNpmRegistry() })
-    : null;
-  if (agentCatalog) {
-    periodic.push({
-      queue: "agent.catalog.refresh",
-      everyMs: 60 * 60 * 1000,
-      atStartup: true,
-      run: (signal) => agentCatalog.refreshIfDue(AbortSignal.any([signal, abort.signal])),
-    });
-  }
   const skillRegistry = {
     store,
     root: paths.skillsDir,
@@ -1497,10 +1469,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agents: installedAgents,
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
-    ...(agentPlugins || packageTargets.size > 0
+    ...(agentPlugins
       ? {
           providerPilot: {
-            ...agentPrograms(),
+            ...agentPrograms,
             credentials: { refresh: (id: string) => agentAuth.refresh(id) },
           },
         }
@@ -1605,7 +1577,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       bootstrap: () => issueVmBootstrap(id),
       agents: () => {
         const names = agentPlugins?.list().map((agent) => agent.name) ?? [];
-        return agentRequestFile(agentPrograms(), [...names, ...packageTargets.keys()]);
+        return agentRequestFile(agentPrograms, names);
       },
       readToken: () => readVmProviderToken(paths.home, id),
       enabled: () => issueVmProviders().includes(id),
@@ -1637,6 +1609,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ];
   const issueVmBootstrap = createIssueVmBootstrap({
     tailnetKeys,
+    previewTag: async (name) => {
+      const id = /^paws-(?:iv-|vm-)?([a-z0-9]{26})$/.exec(name)?.[1];
+      if (!id) return null;
+      const repository = await store.run(function* (q) {
+        const vm = yield* issueVmByIdSteps(q, id.toUpperCase());
+        return vm ? yield* getWorkItemRepositorySteps(q, vm.itemId) : null;
+      });
+      if (!repository) return null;
+      const file = await readRepositoryConfig(repositoryIdOf(repository));
+      return file.preview ? (envSource.PAWS_PREVIEW_VM_TAG ?? "tag:paws-vm") : null;
+    },
     providers: [
       ...(exeDevVm ? [{ id: "exe-dev", execVm: exeDevVm.adapter.exec }] : []),
       ...(boatVm ? [{ id: "boat", execVm: boatVm.adapter.exec }] : []),
@@ -1981,6 +1964,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearPlugin: options?.linearPlugin,
     linearWebhooks: true,
   });
+  const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
+  if (installedPlugins.extensions?.some((p) => "poll" in p && p.poll))
+    periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
   const forWorkspace = (id: string) =>
     pluginSettings(store, async () => id, { installations: vmPlugins.installations });
   const githubIssues =
@@ -2232,6 +2218,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                         githubIssues.receive(codeHostEngine.delivery(raw).body, request),
                     }
                   : {}),
+                checks: async (id, event) => {
+                  if (!installedPlugins.extensions?.some((p) => "codeHostEvent" in p)) return;
+                  const connection = (await hostContext.connections.list()).find(
+                    (c) => c.id === id,
+                  );
+                  if (
+                    connection &&
+                    event.kind === "checks" &&
+                    connection.repositories.includes(event.repository)
+                  )
+                    await extensions.codeHostEvent(
+                      connection.workspaceId,
+                      event,
+                      codeHost.host(hostContext, connection),
+                      readRepositoryConfig,
+                    );
+                },
                 repositoriesChanged: async (id) => {
                   for (const connection of await hostContext.connections.list())
                     if (connection.id === id) await setupPages.repositoriesChanged(connection);
@@ -2255,6 +2258,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           }
         : {}),
       webhooks: () => webhooks || gitHubWebhookSecret(paths.home) !== null,
+      eventWebhook: extensions.webhook,
       db: store,
       store,
       jobLoop: roleRunsJobs(runtime.role) ? () => jobLoop?.liveness() ?? null : undefined,
@@ -2356,7 +2360,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           vms: vmPlugins.vms,
           forWorkspace,
           githubIssues,
-          checks: options?.pluginChecks,
+          ...(installedPlugins.extensions?.length
+            ? {
+                inspectRepository: async (workspaceId: string, repository: string) =>
+                  extensions.inspectRepository(
+                    workspaceId,
+                    repository,
+                    await readRepositoryConfig(repository),
+                  ),
+              }
+            : {}),
+          checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
@@ -2521,9 +2535,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ),
         missingStage: async (id) =>
           missingStage(installedPlugins, await store.run(pluginPackagesSteps), id),
+        extensions,
         pluginHost: {
-          installations: vmPlugins.installations.filter(({ definition }) =>
-            runSettingsOf(definition),
+          installations: vmPlugins.installations.filter(
+            ({ definition }) =>
+              runSettingsOf(definition) &&
+              !["event-source", "agent-tool", "secrets-provider"].includes(definition.kind),
           ),
           granted: options?.pluginGrant,
         },
@@ -2916,18 +2933,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
       await registerCostExport(store, created.jobs, paths.home, s3, exporter);
-      if (agentCatalog) {
-        const agentUpdates = createAgentUpdates({ store, catalog: agentCatalog, journal });
-        created.jobs.register(AGENT_UPDATES_JOB, (_job, context) =>
-          agentUpdates.tick(AbortSignal.any([context.signal, abort.signal])),
-        );
-        await enqueueJobOnce(store, {
-          queue: AGENT_UPDATES_JOB,
-          jobKey: AGENT_UPDATES_JOB,
-          recurringEveryMs: AGENT_UPDATES_TICK_MS,
-          now: Date.now(),
-        });
-      }
       if (memberSync) {
         const sync = memberSync;
         created.jobs.register(WORKSPACE_MEMBER_SYNC_JOB, (job, context) =>
@@ -3440,7 +3445,6 @@ if (import.meta.main || compiled()) {
   );
   const starting = startPaws(process.env, {
     refreshRepositories: true,
-    refreshAgentCatalog: true,
     linearPlugin: true,
     restart: canStartAgain() ? () => shutdown(0, true) : undefined,
   });

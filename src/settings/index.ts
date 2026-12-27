@@ -1,14 +1,9 @@
-export {
-  AGENT_UPDATE_SETTINGS_PATH,
-  handleAgentUpdateSettingsRequest,
-  readAgentUpdateSettings,
-} from "./agent-updates";
-export type { AgentUpdateSettings } from "./agent-updates";
 export { handleAgentSettingsRequest, json, localRequest, readJson, sameToken } from "./handler";
 export {
   PLUGINS_SETTINGS_PATH,
   PLUGIN_PACKAGES_PATH,
   handlePluginSettings,
+  bindingName,
   type PluginAdministration,
 } from "./plugin-administration";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";

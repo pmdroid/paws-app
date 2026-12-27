@@ -1849,8 +1849,9 @@ export async function openRunnerRuntime(options: {
       check(entry);
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
-      const needsInputs =
-        command.type !== "checks" && Boolean(command.inputFiles?.length || command.promptContext);
+      const needsInputs = Boolean(
+        command.inputFiles?.length || (command.type !== "checks" && command.promptContext),
+      );
       if (needsInputs && !options.daemon.readInputs)
         throw new Error("Runner input transport is unavailable");
       const inputs = needsInputs

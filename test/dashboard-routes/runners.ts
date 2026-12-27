@@ -12,8 +12,6 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
     ["POST", "/api/runners/enrollments"],
     ["GET", "/api/runners/usage"],
     ["GET", "/api/runners/models"],
-    ["POST", "/api/runners/coding-agents/update-all"],
-    ["POST", "/api/runners/:id/coding-agents/:agent/update"],
     ["POST", "/api/runners/:id/status"],
     ["GET", "/api/runners/:id/health"],
     ["PUT", "/api/runners/:id/repositories"],

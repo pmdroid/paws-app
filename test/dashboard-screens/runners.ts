@@ -12,7 +12,6 @@ const OTHER = "01K7STUDIO0000000000000001";
 const agent = (name: string, current: string) => ({
   agent: name,
   current,
-  pending: null,
   reportedAt: minutes(4),
 });
 const signedIn = (...names: string[]) => names.map((name) => ({ agent: name, state: "signed-in" }));
@@ -48,16 +47,6 @@ const os = { id: "ubuntu", version: "24.04" };
 const version = "0.1.114";
 const claude = agent("claude", "2.1.7");
 const codex = agent("codex", "0.61.0");
-const codexPackage = {
-  ...codex,
-  pending: {
-    version: "0.62.0",
-    status: "failed",
-    error: "The runner didn't finish the install within 15 minutes.",
-    plugin: true,
-  },
-};
-
 const runners = [
   {
     id: BUILD,
@@ -128,7 +117,7 @@ const runners = [
     repositories: { admin: ["acme/platform", "acme/web"], host: null },
     metrics: metrics(8, [18, 16], [64, 41], [960, 702], 1.86),
     running: [],
-    codingAgents: [claude, codexPackage],
+    codingAgents: [claude, codex],
   },
   {
     id: HOSTS[1],
@@ -179,10 +168,6 @@ const listing = {
   latestRunnerVersion: version,
   minimumRunnerVersion: "0.1.100",
   workspaceReady: true,
-  agentVersions: [
-    { agent: "claude", offered: "2.1.7", refused: [], checkedAt: minutes(35) },
-    { agent: "codex", offered: "0.61.0", refused: [], checkedAt: minutes(35) },
-  ],
 };
 
 const usage = (
@@ -261,14 +246,6 @@ const api = {
       { runnerId: OTHER, monthlyUsd: null },
     ],
   },
-  "/api/settings/agent-updates": {
-    newRunners: true,
-    daily: true,
-    hourUtc: 4,
-    agents: { claude: true, codex: true },
-    agentNames: ["claude", "codex"],
-    lastDaily: "2026-10-09",
-  },
   "/api/runners/usage": {
     usage: [
       usage(
@@ -302,11 +279,10 @@ const api = {
 
 const noRunners = {
   ...api,
-  "/api/runners": { ...listing, runners: [], agentVersions: [] },
+  "/api/runners": { ...listing, runners: [] },
   "/api/vm-hosts": { hosts: [], grant: null },
   "/api/runners/issue-vms": { vms: [] },
   "/api/settings/runner-prices": { runners: [] },
-  "/api/settings/agent-updates": {},
   "/api/settings/vm-providers": {
     plugins: [{ id: "exe-dev", canPlace: true, status: { set: true } }],
   },

@@ -3,10 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { createFakeNpmRegistry } from "../src/agent-catalog";
+import {
+  createFakeNpmRegistry,
+  createPluginPackages,
+  handlePluginPackages,
+  runPluginCli,
+} from "../src/plugin-packages";
 import type { Db } from "../src/db";
 import { startPaws } from "../src/index";
-import { createPluginPackages, handlePluginPackages, runPluginCli } from "../src/plugin-packages";
 import { createPluginClone } from "../src/plugin-packages/clone";
 import { MOVED_PLUGINS, type MovedPlugin } from "../src/plugins";
 import { migratedHome } from "./helpers";
@@ -232,6 +236,10 @@ test("a local Paws offers what it can use, installs it with one request and runs
     body: { available: { label: string; source: string }[] };
   };
   expect(body.available.map(({ label }) => label)).toEqual([
+    "1Password",
+    "MCP servers",
+    "Default branch CI",
+    "Sentry",
     "Cost export",
     "OpenTelemetry",
     "Hoot",

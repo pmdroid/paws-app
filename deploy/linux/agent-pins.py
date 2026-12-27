@@ -66,7 +66,7 @@ def release_notes(source, cutoff, fetch=release.npm_package):
         return ""
     return "\n".join([
         "### Coding agent upgrades", "",
-        "Fresh runners will upgrade these agents after connecting to Paws.", "", *upgrades, "",
+        "npm has these newer versions. This release still installs the pinned ones.", "", *upgrades, "",
     ])
 
 
@@ -77,7 +77,7 @@ def main():
     parser.add_argument("--hold", default="{}", help="JSON object mapping agent names to hold reasons")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     args = parser.parse_args()
-    policy = json.loads((SOURCE / "src/agent-catalog/version-policy.json").read_text())
+    policy = json.loads((SOURCE / "deploy/linux/agent-version-policy.json").read_text())
     cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(milliseconds=policy["minimumAgeMs"])
     if args.mode == "refresh":
         body = refresh(SOURCE, args.bun, json.loads(args.hold), cutoff)

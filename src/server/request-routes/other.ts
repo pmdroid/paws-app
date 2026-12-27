@@ -8,6 +8,7 @@ export const routes: readonly string[] = `
 /health
 /setup
 /webhooks
+/webhooks/events/:workspace/:source
 /webhooks/github
 /webhooks/issues/*
 /webhooks/linear

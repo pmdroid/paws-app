@@ -220,7 +220,6 @@ test("the three installed packages start with Paws", async () => {
       store: db,
       folder,
       off: false,
-      integrations: {},
     });
     for (const agent of ["claude", "codex", "opencode"])
       expect(started.starts.get(`@pmdroid/paws-plugin-${agent}`)).toEqual([

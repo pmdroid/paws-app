@@ -15,12 +15,17 @@ export type IssueVmBootstrapSource = {
   serverCa?: string | null;
   runnerControl: () => Promise<{ port?: number; serverVersion: string | null } | null>;
   latestRelease: () => Promise<string | null>;
+  previewTag?: (vm: string) => Promise<string | null>;
   /* Why: The key saved on Workspace › Runner VMs: a pasted auth key, or an OAuth client that mints
    * one key per VM.
    */
   tailnetKeys?: {
     configured(): boolean;
-    authKey(vm: string): string | null | Promise<string | null>;
+    authKey(
+      vm: string,
+      signal?: AbortSignal,
+      previewTag?: string | null,
+    ): string | null | Promise<string | null>;
   };
   providers: readonly RunnerBootstrapOptions["provider"][];
   guardBootstrap?: <T>(provider: string, name: string, action: () => Promise<T>) => Promise<T>;
@@ -95,7 +100,8 @@ export function createIssueVmBootstrap(
         controlPlaneUrl: new URL(controlPlaneUrl).origin,
         serverCa: source.serverCa ?? null,
         tailnet: {
-          authKey: (vm) => keys.authKey(vm),
+          previewTag: source.previewTag,
+          authKey: (vm, tag) => keys.authKey(vm, undefined, tag),
           configured: () => keys.configured(),
           release: PINNED_TAILSCALE.amd64,
         },

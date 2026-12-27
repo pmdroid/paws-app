@@ -1267,7 +1267,7 @@ async function installFake(db: Db, folder: string, small = false) {
       installedAt: Date.now(),
     }),
   );
-  const result = await startInstalledPlugins({ store: db, folder, off: false, integrations: {} });
+  const result = await startInstalledPlugins({ store: db, folder, off: false });
   expect(result.vmProviders.map((p) => p.definition.name)).toEqual(["fake"]);
   return result.vmProviders;
 }

@@ -21,13 +21,11 @@ import {
   recordItemFiledIssueSteps,
   recordItemPullRequest,
   replaceWorkspaceRepositories,
-  updateSetting,
 } from "../src/db";
 
 const args = process.argv.slice(2);
 const screenshotsOnly = args.includes("--screenshots");
 const issueCiOnly = args.includes("--issue-ci");
-const agentUpdatesOnly = args.includes("--agent-updates");
 const out =
   args.find((arg) => !arg.startsWith("--")) ??
   join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
@@ -303,116 +301,6 @@ async function prepareDashboard() {
   await pull("PAS-7", 15);
 }
 
-async function verifyAgentUpdates() {
-  await replaceWorkspaceRepositories(f.db, {
-    workspaceId: "workspace",
-    actorId: "admin",
-    repositories: [{ repository: "acme/app", teamId: "team" }],
-    now: Date.now(),
-  });
-  const path = "/dashboard/runners";
-  const settings = "/api/settings/agent-updates";
-  const runner = {
-    id: "agent-updates-runner",
-    name: "build-box",
-    isolation: "issue_vm",
-    ownerUserId: "admin",
-    status: "active",
-    metrics: null,
-    os: null,
-    version: "1.2.0",
-    idle: false,
-    codingAgents: [
-      {
-        agent: "codex",
-        current: "1.0.0",
-        pending: { version: "1.1.0", status: "waiting", sessions: 2 },
-      },
-    ],
-  };
-  for (const width of [1440, 390]) {
-    const initial = { newRunners: false, daily: true, hourUtc: 10, agents: { codex: false } };
-    await updateSetting(f.db, "settings.agent-updates", () => JSON.stringify(initial));
-    await updateSetting(f.db, "agent-updates.last-daily", () => "2026-12-01");
-    const admin = await open(width, f.adminCookie, "Europe/Berlin");
-    await admin.route("**/api/runners", (route) =>
-      route.fulfill({ json: { runners: [runner], workspaceReady: true } }),
-    );
-    await admin.goto(`${f.origin}${path}`);
-    const block = admin.getByRole("region", { name: "Agent updates" });
-    const daily = block.getByRole("switch", { name: "Update all runners daily" });
-    const newRunners = block.getByRole("switch", {
-      name: "Update new runners to the newest agents",
-    });
-    const codex = block.getByRole("switch", { name: "Codex" });
-    const hour = block.getByLabel("Daily update hour");
-    const save = block.getByRole("button", { name: "Save", exact: true });
-    const versions = admin.locator("[data-agents-open]");
-    await versions.click();
-    await expect(daily).toBeChecked();
-    await expect(newRunners).not.toBeChecked();
-    await expect(codex).not.toBeChecked();
-    await expect(hour).toHaveValue("10");
-    await expect(block.getByText("10:00 UTC", { exact: true }).first()).toBeAttached();
-    await expect(block.getByText(/(?:11|12):00 .* local time/)).toBeVisible();
-    await expect(block.getByText(/Last daily run 2026-12-01 · next/)).toBeVisible();
-    await expect(save).toBeDisabled();
-    expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await block.evaluate((element) => element.scrollIntoView({ block: "center" }));
-    await admin.screenshot({ path: join(out, `agent-updates-${width}.png`) });
-
-    await daily.uncheck();
-    await expect(save).toBeEnabled();
-    await daily.check();
-    await expect(save).toBeDisabled();
-    await daily.uncheck();
-    await hour.selectOption("17");
-    await codex.check();
-    const [put] = await Promise.all([
-      admin.waitForResponse(
-        (response) => response.url().endsWith(settings) && response.request().method() === "PUT",
-      ),
-      save.click(),
-    ]);
-    expect(put.ok()).toBe(true);
-    expect(put.request().postDataJSON()).toEqual({
-      ...initial,
-      daily: false,
-      hourUtc: 17,
-      agents: { claude: true, codex: true, opencode: true },
-    });
-    await admin.reload();
-    await versions.click();
-    await expect(hour).toHaveValue("17");
-    await expect(daily).not.toBeChecked();
-    await expect(codex).toBeChecked();
-    await expect(save).toBeDisabled();
-
-    await admin.route("**/api/runners/usage?runner=*", (route) =>
-      route.fulfill({ json: { usage: [] } }),
-    );
-    await admin.goto(`${f.origin}${path}/${runner.id}`);
-    await expect(admin.getByText("Update to 1.1.0 waiting for 2 sessions to end")).toBeVisible();
-
-    const member = await open(width);
-    await member.route("**/api/runners", (route) =>
-      route.fulfill({ json: { runners: [], workspaceReady: true } }),
-    );
-    const memberReads: string[] = [];
-    member.on("request", (request) => {
-      if (request.url().endsWith(settings)) memberReads.push(request.method());
-    });
-    await member.goto(`${f.origin}${path}`);
-    await expect(member.getByRole("heading", { name: "Runners", exact: true })).toBeVisible();
-    await expect(member.getByRole("region", { name: "Agent updates" })).toHaveCount(0);
-    expect(memberReads).toEqual([]);
-    await member.context().close();
-    await admin.context().close();
-  }
-  expect(errors).toEqual([]);
-  console.log(`Agent update settings verified at 1440px and 390px. Screenshots: ${out}`);
-}
-
 try {
   if (args.includes("--alerts")) {
     await replaceWorkspaceRepositories(f.db, {
@@ -444,7 +332,6 @@ try {
     await prepareDashboard();
     await verifyIssueRoute();
   } else if (args.includes("--merge-ci")) await verifyMergeCi();
-  else if (agentUpdatesOnly) await verifyAgentUpdates();
   else {
     await prepareDashboard();
     await verifyAlerts();

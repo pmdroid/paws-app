@@ -176,6 +176,7 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     root: join(options.root, "inputs"),
     work,
     remote: runnerFiles,
+    secretsDir: options.secretsDir,
   });
   const helpers = createRunnerHelpers({
     store: options.db,

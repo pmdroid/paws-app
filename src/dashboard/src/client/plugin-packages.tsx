@@ -26,7 +26,6 @@ type Installed = Manifest & {
   installedAt: number;
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
-  runnerCopy: boolean;
 };
 type Moved = Omit<Manifest, "needs" | "version"> & {
   version: string | null;
@@ -44,6 +43,9 @@ export type PluginListing = {
 const kinds = {
   "issue-provider": "Tracker",
   "agent-provider": "Coding agent",
+  "agent-tool": "Agent tool",
+  "event-source": "Event source",
+  "secrets-provider": "Secrets provider",
   "vm-provider": "Cloud VMs",
   "code-host": "Code host",
   "connected-app": "Connected app",
@@ -75,7 +77,6 @@ function detail([newest, ...older]: Installed[]): string {
   const parts = [kinds[newest!.kind], newest!.package, `version ${newest!.version}`];
   if (newest!.source === "file") parts.push("installed from a file");
   if (newest!.source === "clone") parts.push("built from this Paws’ source");
-  const copy = newest!.runnerCopy ? " Runners use their own copy of this agent for now." : "";
   const kept = running ? ` Version ${running.version} is running until then.` : "";
   if (newest!.state === "waiting_for_restart")
     return `${parts.join(" · ")}. Restart Paws to start it.${kept}`;
@@ -85,7 +86,7 @@ function detail([newest, ...older]: Installed[]): string {
     }`;
   if (newest!.state === "off")
     return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.`;
-  return `${parts.join(" · ")}.${copy}`;
+  return `${parts.join(" · ")}.`;
 }
 
 function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean): string {

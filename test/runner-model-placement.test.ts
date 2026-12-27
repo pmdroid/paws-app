@@ -27,8 +27,6 @@ import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { offerFixtureModels, seed, seedCredential, signInFixtureRunner } from "./pglite-fixtures";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
-import { createAgentCatalog, createFakeNpmRegistry } from "../src/agent-catalog";
-import { createAgentUpdates } from "../src/agent-updates";
 
 const MODEL = "gpt-6.2-sol";
 let close: (() => Promise<void>) | undefined;
@@ -47,19 +45,6 @@ async function fixture() {
 
 const offer = (db: Db, runnerId: string, models: string[], at = NOW) =>
   offerFixtureModels(db, runnerId, "claude", models, at);
-
-const requestTarget = (db: Db, runnerId: string, agent: string, version: string, at = NOW) =>
-  seed(db, (q) =>
-    q.orm.insert(q.t.runnerAgentTarget).values({
-      runnerId,
-      agent,
-      id: `target-${agent}-${version}`,
-      version,
-      integrity: "fixture",
-      packages: [{ name: agent, version, integrity: "fixture" }],
-      requestedAt: at,
-    }),
-  );
 
 const request = {
   itemId: "item",
@@ -96,19 +81,8 @@ test("reviewer and implementer turns refuse an unoffered Codex model", async () 
     db.run((q) =>
       recordRunnerAgentsSteps(q, runnerId, [{ agent: "codex", status: "current", version }], NOW),
     );
-  await seed(db, (q) =>
-    q.orm.insert(q.t.agentVersion).values({
-      agent: "codex",
-      version: "2.13.0",
-      status: "eligible",
-      integrity: "fixture",
-      firstSeenAt: NOW,
-      checkedAt: NOW,
-    }),
-  );
   await report("2.1.1");
   await offerFixtureModels(db, runnerId, "codex", [MODEL]);
-  await requestTarget(db, runnerId, "codex", "2.13.0");
   const reasons: string[] = [];
   const reviewer = {
     ...request,
@@ -116,83 +90,17 @@ test("reviewer and implementer turns refuse an unoffered Codex model", async () 
     profile: { agent: "codex", model: MODEL },
     onRejected: ({ detail }: { detail: string }) => void reasons.push(detail),
   } as const;
-  expect(await placement.candidates(reviewer)).toEqual([]);
-  expect(reasons).toContain("codex is updating on this runner");
+  expect(await placement.candidates(reviewer)).toHaveLength(1);
   await report("2.13.0");
   expect(await placement.candidates(reviewer)).toEqual([]);
+  expect(reasons).toEqual(["codex models are not probed yet on this runner"]);
   await offerFixtureModels(db, runnerId, "codex", [MODEL]);
   expect(await placement.candidates(reviewer)).toHaveLength(1);
 });
 
-test("a runner behind the offered Claude version is refused only while its update is pending", async () => {
+test("a catalog probed under an older version counts as not probed", async () => {
   const { db, pair, queue } = await fixture();
   const runnerId = await pair("jose", 2, null);
-  await seed(db, (q) =>
-    q.orm.insert(q.t.agentVersion).values({
-      agent: "claude",
-      version: "0.115.1",
-      status: "eligible",
-      integrity: "fixture",
-      firstSeenAt: NOW,
-      checkedAt: NOW,
-    }),
-  );
-  await db.run((q) =>
-    recordRunnerAgentsSteps(
-      q,
-      runnerId,
-      [{ agent: "claude", status: "current", version: "0.115.0" }],
-      NOW,
-    ),
-  );
-  await offer(db, runnerId, [MODEL]);
-  await queue("item");
-  const placement = createRunnerPlacement({ store: db, now: () => NOW });
-  const rejected: { code: string; detail: string }[] = [];
-  const candidates = () =>
-    placement.candidates({ ...request, onRejected: (refusal) => void rejected.push(refusal) });
-  expect((await candidates()).map((runner) => runner.id)).toEqual([runnerId]);
-
-  await requestTarget(db, runnerId, "claude", "0.115.1");
-  expect(await candidates()).toEqual([]);
-  expect(rejected).toContainEqual(
-    expect.objectContaining({ code: "upgrading", detail: "claude is updating on this runner" }),
-  );
-
-  await seed(db, (q) =>
-    q.orm.update(q.t.runnerAgentTarget).set({ requestedAt: NOW - 2 * 60 * 60 * 1000 }),
-  );
-  expect((await candidates()).map((runner) => runner.id)).toEqual([runnerId]);
-  const journal: string[] = [];
-  const updates = createAgentUpdates({
-    store: db,
-    catalog: createAgentCatalog({
-      store: db,
-      registry: createFakeNpmRegistry().registry,
-      agents: {},
-      now: () => NOW,
-    }),
-    journal: (line) => journal.push(line),
-    now: () => NOW,
-  });
-  await updates.tick();
-  await updates.tick();
-  expect(journal).toEqual(["agent update stalled runner=jose agent=claude version=0.115.1"]);
-});
-
-test("a catalog probed under an older version is not probed, not updating, without a pending update", async () => {
-  const { db, pair, queue } = await fixture();
-  const runnerId = await pair("jose", 2, null);
-  await seed(db, (q) =>
-    q.orm.insert(q.t.agentVersion).values({
-      agent: "claude",
-      version: "0.117.0",
-      status: "eligible",
-      integrity: "fixture",
-      firstSeenAt: NOW,
-      checkedAt: NOW,
-    }),
-  );
   const report = (version: string) =>
     db.run((q) =>
       recordRunnerAgentsSteps(q, runnerId, [{ agent: "claude", status: "current", version }], NOW),
@@ -211,13 +119,6 @@ test("a catalog probed under an older version is not probed, not updating, witho
       code: "model_not_offered",
       detail: "claude models are not probed yet on this runner",
     }),
-  ]);
-
-  rejected.length = 0;
-  await requestTarget(db, runnerId, "claude", "0.117.0");
-  expect(await candidates()).toEqual([]);
-  expect(rejected).toEqual([
-    expect.objectContaining({ code: "upgrading", detail: "claude is updating on this runner" }),
   ]);
 });
 

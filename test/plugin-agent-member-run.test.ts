@@ -17,7 +17,6 @@ import { PgTable } from "drizzle-orm/pg-core";
 import { git } from "../src/acp";
 import { createAccountManagement } from "../src/account-management";
 import { createAgentAuth } from "../src/agent-auth";
-import { AGENT_PACKAGES } from "../src/agent-catalog";
 import {
   beginImplementRun,
   bindAgentAccount,
@@ -226,7 +225,6 @@ for (const [kind, program] of [
         ],
       };
       const installed = createAgentProviderRegistry({
-        integrations: AGENT_PACKAGES,
         builtins: [],
         installed: () => [provider],
         allowed: new Set([AGENT]),

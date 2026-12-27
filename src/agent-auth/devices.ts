@@ -1,4 +1,3 @@
-import { AGENT_PACKAGES } from "../agent-catalog";
 import { agentSignIn, createAgentProviderRegistry, type AgentProvider } from "../plugins";
 import {
   legacyAgent,
@@ -11,7 +10,6 @@ export type PluginAgents = (agent: string) => AgentProvider | undefined;
 
 export function agentRegistry(providers: readonly AgentProvider[], plugins?: PluginAgents) {
   const registry = createAgentProviderRegistry({
-    integrations: AGENT_PACKAGES,
     builtins: providers,
     allowed: new Set(),
   });

@@ -4,7 +4,6 @@ import {
   certificateRunnerRevokedSteps,
   expiredRunnerCertificatesSteps,
   workspaceMemberUsable,
-  agentCatalogSummarySteps,
   auditWorkspaceAccessSteps,
   createRunnerEnrollmentSteps,
   emitJobReady,
@@ -16,8 +15,6 @@ import {
   listRunnerOverviewSteps,
   runSessionKeysSteps,
   renewRunnerCertificateSteps,
-  requestAllRunnerAgentUpdatesSteps,
-  requestRunnerAgentUpdateSteps,
   isCurrentRunnerCertificateSteps,
   runnerForCertificateSteps,
   type Db,
@@ -39,7 +36,6 @@ import {
 } from "../workspace";
 import { journalCaught } from "../journal";
 import { realpathSync } from "node:fs";
-import { agentCatalogPackagesSteps } from "../agent-catalog";
 import type { RunnerAuthority, RunnerPeer } from "../runner-identity";
 import { releaseVersionFromPath, RUNNER_CODING_AGENTS } from "../runner-protocol";
 import { bindingReadinessSteps, type BindingUnavailableReason } from "../runner-placement";
@@ -245,9 +241,6 @@ export function createRunnerControl(options: {
     serverVersion() {
       return serverVersion;
     },
-    agentVersions() {
-      return store.run(agentCatalogSummarySteps);
-    },
     async setStatus(
       principal: WorkspacePrincipal,
       runnerId: string,
@@ -273,40 +266,6 @@ export function createRunnerControl(options: {
       });
       if (status === "active") emitJobReady(store);
       for (const fingerprint of fingerprints) options.disconnect(fingerprint);
-    },
-    async updateAgent(
-      principal: WorkspacePrincipal,
-      runnerId: string,
-      agent: string,
-      version: string,
-    ) {
-      await store.transaction(function* (q) {
-        yield* adminSteps(q, principal);
-        const at = now();
-        yield* requestRunnerAgentUpdateSteps(q, {
-          runnerId,
-          agent,
-          version,
-          workspaceId: principal.workspaceId,
-          userId: principal.userId,
-          now: at,
-          id: workspaceId(at),
-          catalogPackages: agentCatalogPackagesSteps,
-        });
-      });
-    },
-    updateAllAgents(principal: WorkspacePrincipal) {
-      return store.transaction(function* (q) {
-        yield* adminSteps(q, principal);
-        const at = now();
-        return yield* requestAllRunnerAgentUpdatesSteps(q, {
-          workspaceId: principal.workspaceId,
-          userId: principal.userId,
-          now: at,
-          id: () => workspaceId(at),
-          catalogPackages: agentCatalogPackagesSteps,
-        });
-      });
     },
     async setRepositories(
       principal: WorkspacePrincipal,

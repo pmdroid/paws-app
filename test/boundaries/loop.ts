@@ -1,4 +1,5 @@
 export default [
+  "extensions",
   "code-host",
   "plugin-settings",
   "plugins",

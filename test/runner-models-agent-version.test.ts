@@ -129,7 +129,7 @@ async function modelRunner(agent: "codex" | "opencode" = "codex", initial = ["gp
     stored: () =>
       sqlRows<{ model: string; agent_version: string | null }>(
         db,
-        "SELECT model, agent_version FROM agent_model_catalog",
+        "SELECT model, agent_version FROM agent_model_catalog ORDER BY model DESC",
       ),
     reports: (version: string) =>
       db.run((q) =>
@@ -202,6 +202,36 @@ test("a catalog probed under an older agent version is due again once the runner
   await runner.later(minutes);
   await runner.refresh();
   expect(await runner.probes()).toBe(2);
+});
+
+test("a new agent version is probed at once, and its failed probe waits ten minutes", async () => {
+  const minute = 60_000;
+  const runner = await modelRunner("codex", ["gpt-6-luna", "gpt-6.2-sol"]);
+  runner.pick("gpt-6.2-sol");
+  await runner.reports("0.118.1");
+  await runner.probeAnswered();
+  await runner.probeAnswered("gpt-6.2-sol");
+  await runner.later(minute);
+  await runner.reports("0.118.1");
+  await runner.refresh();
+  expect(await runner.probes()).toBe(2);
+
+  await runner.reports("0.119.2");
+  await runner.probeAnswered("", "No space left on device");
+  await runner.probeAnswered("gpt-6.2-sol", "No space left on device");
+  await runner.later(9 * minute);
+  await runner.reports("0.119.2");
+  await runner.refresh();
+  expect(await runner.probes()).toBe(4);
+  await runner.later(minute);
+  await runner.probeAnswered();
+  await runner.probeAnswered("gpt-6.2-sol");
+  expect(await runner.stored()).toEqual([
+    { model: "gpt-6.2-sol", agent_version: "0.119.2" },
+    { model: "", agent_version: "0.119.2" },
+  ]);
+  await runner.refresh();
+  expect(await runner.probes()).toBe(6);
 });
 
 test("a catalog saved without an agent version waits out the usual six hours", async () => {

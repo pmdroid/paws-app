@@ -93,7 +93,7 @@ export function accountSafeEvent(
     case "repository":
       return guard(event.repository);
     case "question":
-      return guard(event.question, event.context, event.options);
+      return guard(event.question, event.context, event.options, event.previewReview);
     case "pull_request":
       return guard(event.title, event.body, event.remaining, event.labels);
     case "recall":

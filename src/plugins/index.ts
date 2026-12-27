@@ -81,7 +81,7 @@ export {
 
 const metadata = z.object({
   kind: z.enum(PLUGIN_KINDS),
-  name: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  name: z.string().regex(/^(?:1password|[a-z][a-z0-9-]*)$/),
   apiVersion: z.literal(PLUGIN_API_VERSION),
   implementationVersion: z.string().trim().min(1),
   needs: z.array(z.string().trim().min(1)),
@@ -233,7 +233,6 @@ export function sessionFor(agent: string) {
 }
 
 export function createAgentProviderRegistry(options: {
-  integrations: Readonly<Record<string, unknown>>;
   builtins: readonly AgentProvider[];
   installed?: () => readonly AgentProvider[];
   allowed: ReadonlySet<string>;
@@ -242,7 +241,7 @@ export function createAgentProviderRegistry(options: {
   const registry = createPluginRegistry(providers);
   const available = new Map<string, AgentProvider>();
   for (const provider of providers) {
-    validateAgentProvider(provider, options.integrations);
+    validateAgentProvider(provider);
     const name = provider.definition.name;
     const builtin = options.builtins.includes(provider);
     if (
@@ -292,3 +291,5 @@ export {
 } from "./configuration";
 
 export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";
+
+export type * from "./extensions";

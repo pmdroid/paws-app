@@ -73,14 +73,6 @@ export type Runner = {
 export type RunnerCodingAgent = {
   agent: string;
   current: string | null;
-  pending: {
-    version: string;
-    status: "requested" | "installing" | "waiting" | "failed";
-    sessions: number | null;
-    error: string | null;
-    requestedAt: number;
-    plugin?: true;
-  } | null;
   reportedAt: number | null;
 };
 export type RunnerRuntime = {
@@ -98,12 +90,6 @@ export type RunnerSkill = {
   error: string | null;
   waiting?: number | null;
   reportedAt: number | null;
-};
-export type AgentCatalogEntry = {
-  agent: string;
-  offered: string | null;
-  refused: { version: string; reason: string }[];
-  checkedAt: number;
 };
 export type StrayProcess = { pid: number; name: string; ageSeconds: number; cpuPercent: number };
 export type RunningSession = {
@@ -223,182 +209,10 @@ function runnerGlyph(runner: Runner, now: number): GlyphName {
   return runner.running?.length || !runner.idle ? "running" : "idle";
 }
 
-const AGENT_UPDATES_PATH = "/api/settings/agent-updates";
 const RUNNER_PRICES_PATH = "/api/settings/runner-prices";
-type AgentUpdateDraft = {
-  newRunners: boolean;
-  daily: boolean;
-  hourUtc: number;
-  agents: Record<string, boolean>;
-};
-type AgentUpdateSettings = AgentUpdateDraft & { agentNames: string[]; lastDaily: string | null };
-
-function agentUpdatesDirty(saved: AgentUpdateSettings, draft: AgentUpdateDraft): boolean {
-  return (
-    draft.newRunners !== saved.newRunners ||
-    draft.daily !== saved.daily ||
-    draft.hourUtc !== saved.hourUtc ||
-    saved.agentNames.some((agent) => draft.agents[agent] !== saved.agents[agent])
-  );
-}
-
-function nextAgentUpdate(hour: number, lastDaily: string | null, now: number): Date {
-  const next = new Date(now);
-  next.setUTCHours(hour, 0, 0, 0);
-  if (next.toISOString().slice(0, 10) === lastDaily || now >= next.getTime() + 3_600_000)
-    next.setUTCDate(next.getUTCDate() + 1);
-  return next;
-}
-
-function agentUpdatesMarkup(
-  saved: AgentUpdateSettings | null,
-  draft: AgentUpdateDraft | null,
-  busy: boolean,
-  now: number,
-): string {
-  const heading =
-    '<section class="flex min-w-0 flex-col gap-3 border-t border-border pt-3" aria-labelledby="agent-updates-heading"><h3 id="agent-updates-heading">Agent updates</h3>';
-  if (!saved)
-    return `${heading}<p class="muted">Agent update settings are unavailable.</p></section>`;
-  const values = draft ?? saved;
-  const disabled = busy ? " disabled" : "";
-  const toggle = (name: string, label: string, on: boolean) =>
-    `<label class="settings-inherit"><input type="checkbox" role="switch" data-agent-update-switch name="${esc(name)}" data-focus="updates:${esc(name)}"${on ? " checked" : ""}${disabled}><span>${esc(label)}</span></label>`;
-  const utc = (hour: number) => `${String(hour).padStart(2, "0")}:00 UTC`;
-  const local = (date: Date) =>
-    date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
-  const selectedTime = nextAgentUpdate(values.hourUtc, saved.lastDaily, now);
-  const next = nextAgentUpdate(saved.hourUtc, saved.lastDaily, now);
-  const nextLabel =
-    saved.daily && Object.values(saved.agents).some(Boolean)
-      ? `next ${next.toLocaleDateString()} at ${local(next)} (${utc(saved.hourUtc)})`
-      : "next run unscheduled";
-  const options = Array.from(
-    { length: 24 },
-    (_, hour) =>
-      `<option value="${hour}"${hour === values.hourUtc ? " selected" : ""}>${utc(hour)}</option>`,
-  ).join("");
-  return `${heading}<form class="flex min-w-0 flex-col gap-3" data-agent-updates>
-    <p class="muted">These updates apply only to built-in agents.</p>
-    ${toggle("newRunners", "Update new runners to the newest agents", values.newRunners)}
-    ${toggle("daily", "Update all runners daily", values.daily)}
-    <div class="flex w-full max-w-[400px] flex-col gap-2"><label for="agent-updates-hour">Daily update hour</label><select id="agent-updates-hour" name="hourUtc" data-focus="updates:hour" aria-describedby="agent-updates-local"${disabled}>${options}</select><span id="agent-updates-local" class="text-xs text-muted-foreground">${esc(local(selectedTime))} local time</span></div>
-    <div class="row wrap" role="group" aria-label="Agents to update">${saved.agentNames.map((agent) => toggle(`agent:${agent}`, pastAgentName(agent), values.agents[agent] === true)).join("")}</div>
-    <p class="muted">Last daily run ${esc(saved.lastDaily ?? "never")} · ${esc(nextLabel)}</p>
-    <div class="settings-actions"><button class="btn primary" type="submit"${busy || !agentUpdatesDirty(saved, values) ? " disabled" : ""}>Save</button></div>
-    </form></section>`;
-}
-
-export function codingAgentsButtonMarkup(behind: number): string {
-  const label = behind
-    ? `Update coding agents <span class="ds-count" aria-label="${behind} behind">${behind}</span>`
-    : "Coding agents up to date";
-  return `<button class="btn" data-variant="ghost" data-agents-open aria-haspopup="dialog" data-focus="agents-open">${label}</button>`;
-}
-
-export function agentCatalogMarkup(
-  entries: readonly AgentCatalogEntry[],
-  runners: readonly Runner[],
-  now: number,
-  update: { manages: boolean; busy: boolean; behind: number; notice?: string; settings?: string },
-): string {
-  const sections = entries
-    .map((entry) => {
-      const name = pastAgentName(entry.agent);
-      const offered = entry.offered
-        ? `Offered <span class="mono">${esc(entry.offered)}</span>`
-        : '<span class="muted">No version is eligible yet</span>';
-      const refused = entry.refused
-        .map(
-          (item) =>
-            `<p class="runner-skill-error" role="note"><b>Refused <span class="mono">${esc(item.version)}</span>.</b> ${esc(item.reason)}</p>`,
-        )
-        .join("");
-      const installed = codingAgentRows(
-        listedRunners(runners).flatMap((runner) =>
-          (runner.codingAgents ?? [])
-            .filter((agent) => agent.agent === entry.agent)
-            .map((agent) => ({ ...agent, name: runner.name })),
-        ),
-        { catalog: entries },
-      );
-      return `<div class="flex min-w-0 flex-col gap-2" data-agent-catalog="${esc(entry.agent)}"><h3>${esc(name)}</h3><p class="runner-skill-name">${offered}<span class="muted">Checked ${esc(updatedLabel(entry.checkedAt, now))}</span></p>${refused}${installed ? `<ul class="runner-skill-list" role="list" aria-label="${esc(name)} on your runners">${installed}</ul>` : '<p class="muted">No runner reports this agent.</p>'}</div>`;
-    })
-    .join("");
-  const all =
-    update.manages && update.behind > 0
-      ? `<button class="btn primary" data-agents-update-all data-focus="agents-update-all"${update.busy ? " disabled" : ""}>Update all runners</button>`
-      : "";
-  const behind = update.behind
-    ? `<p>${update.behind === 1 ? "1 coding agent on your runners is" : `${update.behind} coding agents on your runners are`} behind the newest eligible version.</p>`
-    : "";
-  return `<dialog id="agents-dialog" aria-labelledby="agents-heading"><div class="dialog-body"><div class="between"><h2 id="agents-heading">Coding agent versions</h2><button class="btn" data-agents-close data-focus="agents-close">Close</button></div>${update.notice ?? ""}<p class="muted">Paws offers a version once it has been on npm for 2 days, is not deprecated or a prerelease, and its integrity has not changed.</p>${behind}${all ? `<div class="settings-actions">${all}</div>` : ""}${sections}${update.settings ?? ""}</div></dialog>`;
-}
-
-export function codingAgentUpdate(
-  entry: RunnerCodingAgent,
-  catalog: readonly AgentCatalogEntry[],
-): string | null {
-  const offered = catalog.find((item) => item.agent === entry.agent)?.offered ?? null;
-  if (offered === null || entry.current === null || offered === entry.current) return null;
-  if ((compareVersions(offered, entry.current) ?? 1) < 0) return null;
-  const pending = entry.pending;
-  if (pending && pending.version === offered && pending.status !== "failed") return null;
-  return offered;
-}
 
 export function listedRunners(runners: readonly Runner[]): Runner[] {
   return runners.filter((runner) => runner.status !== "revoked");
-}
-
-export function codingAgentsBehind(
-  runners: readonly Runner[],
-  catalog: readonly AgentCatalogEntry[],
-): number {
-  return runners
-    .filter((runner) => runner.status !== "revoked")
-    .flatMap((runner) => runner.codingAgents ?? [])
-    .filter((entry) => codingAgentUpdate(entry, catalog) !== null).length;
-}
-
-function codingAgentRows(
-  agents: readonly (RunnerCodingAgent & { name: string })[],
-  view: { catalog: readonly AgentCatalogEntry[] },
-): string {
-  return agents
-    .map((entry) => {
-      const name = entry.name;
-      const offered = view.catalog.find((item) => item.agent === entry.agent)?.offered ?? null;
-      const update = codingAgentUpdate(entry, view.catalog);
-      const pending = entry.pending;
-      const current = entry.current ?? "not reported";
-      let tag: [string, string];
-      let detail = "";
-      let error = "";
-      if (pending?.status === "failed") {
-        tag = ["bad", "Install failed"];
-        error = `<p class="runner-skill-error" role="note">${esc(pending.error ?? "The runner did not report why.")}${pending.plugin ? " Work uses the copy that came with the runner." : ""}</p>`;
-      } else if (pending?.status === "waiting") {
-        tag = ["running", "Waiting"];
-        const sessions = pending.sessions === null ? "sessions" : sessionCount(pending.sessions);
-        detail = `Update to ${pending.version} waiting for ${sessions} to end`;
-      } else if (pending) {
-        tag = ["running", "Installing"];
-        detail =
-          pending.status === "requested"
-            ? `Installing ${pending.version} at the runner's next heartbeat.`
-            : pending.plugin
-              ? `Installing ${pending.version} from its plugin. New work waits for it, for at most 15 minutes.`
-              : `Installing ${pending.version}. Sessions use ${current} until it is in place.`;
-      } else if (update) tag = ["warn", "Update available"];
-      else tag = ["ok", "Up to date"];
-      const newest =
-        offered === null || offered === entry.current
-          ? ""
-          : `<span class="muted">Newest eligible <span class="mono">${esc(offered)}</span></span>`;
-      return `<li class="runner-skill" data-coding-agent="${esc(entry.agent)}"><span class="runner-skill-name"><b>${esc(name)}</b><span class="mono">${esc(current)}</span>${newest}</span><span class="runner-state ${tag[0]}">${esc(tag[1])}</span>${detail ? `<p class="muted">${esc(detail)}</p>` : ""}${error}</li>`;
-    })
-    .join("");
 }
 
 type AgentSignIn = { agent: string } & (
@@ -1095,10 +909,6 @@ export function runnerDrained(
   );
 }
 
-function sessionCount(count: number): string {
-  return `${count} ${count === 1 ? "session" : "sessions"}`;
-}
-
 export function runnerDrainMarkup(
   runner: Pick<Runner, "id" | "status" | "running" | "slots" | "idle">,
 ): string {
@@ -1291,17 +1101,13 @@ function metricsGauges(metrics: NonNullable<Runner["metrics"]>) {
   return gauges;
 }
 
-export function runnerAgentsMarkup(
-  runner: Pick<Runner, "name" | "codingAgents">,
-  catalog: readonly AgentCatalogEntry[],
-): string {
-  const rows = codingAgentRows(
-    (runner.codingAgents ?? []).map((entry) => ({
-      ...entry,
-      name: pastAgentName(entry.agent),
-    })),
-    { catalog },
-  );
+export function runnerAgentsMarkup(runner: Pick<Runner, "name" | "codingAgents">): string {
+  const rows = (runner.codingAgents ?? [])
+    .map(
+      ({ agent, current }) =>
+        `<li class="runner-skill" data-coding-agent="${esc(agent)}"><span class="runner-skill-name"><b>${esc(pastAgentName(agent))}</b><span class="mono">${esc(current ?? "not reported")}</span></span></li>`,
+    )
+    .join("");
   return rows
     ? `<ul class="runner-skill-list" role="list" aria-label="Agents on ${esc(runner.name)}">${rows}</ul>`
     : '<p class="muted">This runner does not report its coding agents. Update the runner package to list them here.</p>';
@@ -1370,7 +1176,6 @@ export function runnerDetailMarkup(
     open?: ReadonlySet<string>;
     repositoryDraft?: readonly string[] | null;
     workspaceRepositories?: readonly string[];
-    catalog?: readonly AgentCatalogEntry[];
     price?: number | null;
   },
 ): string {
@@ -1457,12 +1262,7 @@ export function runnerDetailMarkup(
   }${
     revoked
       ? ""
-      : block(
-          "agents",
-          "Agents",
-          agentAccountsAside(runner, owns),
-          runnerAgentsMarkup(runner, view.catalog ?? []),
-        )
+      : block("agents", "Agents", agentAccountsAside(runner, owns), runnerAgentsMarkup(runner))
   }${skills}${runtimes}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
     metrics?.strayProcesses?.length
       ? block("strays", "Stray processes", "", runnerStrayMarkup(metrics.strayProcesses))
@@ -1493,14 +1293,12 @@ export function createRunners() {
   let serverVersion: string | null = null;
   let latestRunnerVersion: string | null = null;
   let minimumRunnerVersion: string | null = null;
-  let agentCatalog: AgentCatalogEntry[] = [];
   let session: Session | null = null;
   let setupRequired = false;
   let workspaceReady = false;
   let usage: Usage[] = [];
   let usageRunner: string | null = null;
   let addingHost = false;
-  let showingAgents = false;
   let hostName = "";
   let enrollment: HostEnrollment | null = null;
   const vmHostSize: Record<(typeof VM_HOST_FIELDS)[number][0], string> = {
@@ -1523,8 +1321,6 @@ export function createRunners() {
   let pendingFocus: string | null = null;
   const repositoryDrafts = new Map<string, string[] | null>();
   let workspaceRepositories: string[] = [];
-  let agentUpdates: AgentUpdateSettings | null = null;
-  let agentUpdateDraft: AgentUpdateDraft | null = null;
   let stopPolling: (() => void) | null = null;
   let prices: ReadonlyMap<string, number | null> | null = null;
   let highlighted: string | null = null;
@@ -1552,10 +1348,7 @@ export function createRunners() {
     runners = [];
     serverVersion = null;
     latestRunnerVersion = null;
-    agentCatalog = [];
     workspaceRepositories = [];
-    agentUpdates = null;
-    agentUpdateDraft = null;
     repositoryDrafts.clear();
     usage = [];
     usageRunner = null;
@@ -1628,7 +1421,6 @@ export function createRunners() {
         serverVersion?: string | null;
         latestRunnerVersion?: string | null;
         minimumRunnerVersion?: string;
-        agentVersions?: AgentCatalogEntry[];
         setupRequired?: boolean;
         workspaceReady?: boolean;
       }>("/api/runners");
@@ -1723,24 +1515,12 @@ export function createRunners() {
             )
           : null;
       if (current !== generation) return;
-      if (identity.role === "admin" && target === null) {
-        const settings = await api<AgentUpdateSettings>(AGENT_UPDATES_PATH).catch((caught) => {
-          journalCaught(caught, "runners.load.agentUpdates", null);
-          return agentUpdates;
-        });
-        if (current !== generation) return;
-        agentUpdates = settings?.agentNames ? settings : null;
-      } else if (identity.role !== "admin") {
-        agentUpdates = null;
-        agentUpdateDraft = null;
-      }
       queued = queue;
       runners = listedRunners(list.runners);
       loaded = true;
       serverVersion = list.serverVersion ?? null;
       latestRunnerVersion = list.latestRunnerVersion ?? null;
       minimumRunnerVersion = list.minimumRunnerVersion ?? null;
-      agentCatalog = list.agentVersions ?? [];
       session = identity;
       usage = activity.usage;
       usageRunner = target;
@@ -1812,8 +1592,6 @@ export function createRunners() {
       (runner) => runner.isolation === "issue_vm" || hostIds.has(runner.id),
     );
     const listed = current.length > 0 || Boolean(issueVms?.length);
-    const behind = codingAgentsBehind(current, agentCatalog);
-    const agents = agentCatalog.length || agentUpdates ? codingAgentsButtonMarkup(behind) : "";
     const adds = addsHosts() && (listed || vmHosts.length || busy || error) ? add : "";
     const empty = addsHosts()
       ? `<section aria-labelledby="runners-empty-heading"><h2 id="runners-empty-heading">No runners are enrolled</h2><p class="muted">Add a Linux machine with KVM as a VM host or configure a cloud provider in <a href="/workspace/issue-vms">Workspace › Issue VMs</a>.</p>${add}</section>`
@@ -1888,14 +1666,13 @@ export function createRunners() {
       ? `<dialog id="machine-confirm" aria-labelledby="machine-confirm-label"><div class="dialog-body"><h2 id="machine-confirm-label">${verb} ${esc(pending.name)}?</h2><p>${verb === "Pause" ? "Stop assigning new work until you resume this machine." : "Stop assigning new work and mark this machine as drained once all sessions finish."} Existing sessions can finish.</p>
     <div class="line"><button data-machine-cancel class="btn">Cancel</button><button class="btn primary" data-machine-confirm>${verb} machine</button></div></div></dialog>`
       : "";
-    const settings = manages() ? agentUpdatesMarkup(agentUpdates, agentUpdateDraft, busy, now) : "";
     const keys = vmHosts.length ? ROW_SHORTCUTS : [];
     return `<div class="op-page op-runners">
-    <div class="extra-heading"><div><h1>Runners</h1><p>Workspace machines and active sessions</p></div><div class="extra-buttons">${agents}${adds}</div></div>
-    <div class="runner-notices">${adding || showingAgents ? "" : alert + status}</div>${summary}
+    <div class="extra-heading"><div><h1>Runners</h1><p>Workspace machines and active sessions</p></div><div class="extra-buttons">${adds}</div></div>
+    <div class="runner-notices">${adding ? "" : alert + status}</div>${summary}
     <div class="op-fleet"${rail ? "" : " data-closed"}><div>${sections}${!busy && !listed && !vmHosts.length && !error ? empty : ""}${tally}</div>${rail}</div>
     ${keyboardFooter({ shortcuts: [...keys, ["?", "all shortcuts"]] })}
-    ${showingAgents && agents ? agentCatalogMarkup(agentCatalog, current, now, { manages: manages(), busy, behind, notice: alert + status, settings }) : ""}${dialog}${confirm}</div>`;
+    ${dialog}${confirm}</div>`;
   }
   function detailView(id: string, now: number, notices: string): string {
     const list = routeHref({ view: "runners", id: null });
@@ -1917,7 +1694,6 @@ export function createRunners() {
           ? { repositoryDraft: repositoryDrafts.get(runner.id)! }
           : {}),
         workspaceRepositories,
-        catalog: agentCatalog,
         ...(prices ? { price: prices.get(runner.id) ?? null } : {}),
       },
     )}<section class="runner-block" aria-labelledby="runner-history-heading"><div class="runner-block-head"><h3 id="runner-history-heading">Execution history</h3></div>${usageRunner === id ? runnerHistoryMarkup(usage) : '<p class="muted">Loading execution history…</p>'}</section></div>`;
@@ -2086,39 +1862,6 @@ export function createRunners() {
         else show(id);
       });
     root!.querySelector("[data-runner-rail-close]")?.addEventListener("click", closeRail);
-    const updatesForm = root!.querySelector<HTMLFormElement>("[data-agent-updates]");
-    updatesForm?.addEventListener("change", () => {
-      if (!agentUpdates || busy) return;
-      const fields = new FormData(updatesForm);
-      agentUpdateDraft = {
-        newRunners: fields.has("newRunners"),
-        daily: fields.has("daily"),
-        hourUtc: Number(fields.get("hourUtc")),
-        agents: Object.fromEntries(
-          agentUpdates.agentNames.map((agent) => [agent, fields.has(`agent:${agent}`)]),
-        ),
-      };
-      if (!agentUpdatesDirty(agentUpdates, agentUpdateDraft)) agentUpdateDraft = null;
-      paint();
-    });
-    updatesForm?.addEventListener("submit", (event) => {
-      event.preventDefault();
-      if (!agentUpdates || !agentUpdateDraft || !agentUpdatesDirty(agentUpdates, agentUpdateDraft))
-        return;
-      const draft = agentUpdateDraft;
-      const lastDaily = agentUpdates.lastDaily;
-      void change(async () => {
-        const saved = await api<Omit<AgentUpdateSettings, "lastDaily">>(
-          AGENT_UPDATES_PATH,
-          draft,
-          undefined,
-          "PUT",
-        );
-        agentUpdates = { ...saved, lastDaily };
-        agentUpdateDraft = null;
-        feedback = "Agent update settings saved.";
-      });
-    });
     root!.querySelector("[data-runners-setup]")?.addEventListener("click", () => void load());
     for (const input of root!.querySelectorAll<HTMLInputElement>("[data-runner-vm-host]"))
       input.addEventListener("input", () => {
@@ -2233,42 +1976,6 @@ export function createRunners() {
         });
       });
     }
-    root!.querySelector("[data-agents-open]")?.addEventListener("click", () => {
-      showingAgents = true;
-      error = "";
-      feedback = "";
-      refocus("agents-close");
-      paint();
-    });
-    const agentsDialog = root!.querySelector<HTMLDialogElement>("#agents-dialog");
-    if (agentsDialog) {
-      if (!agentsDialog.open) agentsDialog.showModal();
-      agentsDialog.addEventListener("close", () => {
-        if (!agentsDialog.isConnected || !showingAgents) return;
-        showingAgents = false;
-        refocus("agents-open");
-        paint();
-      });
-      agentsDialog.addEventListener("click", (event) => {
-        if (event.target === agentsDialog) agentsDialog.close();
-      });
-      agentsDialog
-        .querySelector("[data-agents-close]")
-        ?.addEventListener("click", () => agentsDialog.close());
-    }
-    root!.querySelector("[data-agents-update-all]")?.addEventListener(
-      "click",
-      () =>
-        void change(async () => {
-          const result = await api<{ requested: number }>(
-            "/api/runners/coding-agents/update-all",
-            {},
-          );
-          feedback = result.requested
-            ? `Sent ${result.requested} coding agent ${result.requested === 1 ? "update" : "updates"} to your runners.`
-            : "Every runner already runs or is installing the newest eligible versions.";
-        }),
-    );
     const confirmation = root!.querySelector<HTMLDialogElement>("#machine-confirm");
     if (confirmation) {
       confirmation.showModal();

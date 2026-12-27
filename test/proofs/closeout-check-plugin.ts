@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFakeNpmRegistry } from "../../src/agent-catalog";
-import { pluginPackagesSteps, putWorkspaceUser, type Db } from "../../src/db";
 import {
+  createFakeNpmRegistry,
   createPluginPackages,
   missingStage,
   startInstalledPlugins,
 } from "../../src/plugin-packages";
+import { pluginPackagesSteps, putWorkspaceUser, type Db } from "../../src/db";
 import { archive } from "../packaged-plugin";
 import { seed } from "../pglite-fixtures";
 import fixRound from "./closeout-fix-round";
@@ -36,7 +36,7 @@ let installed: Awaited<ReturnType<typeof startInstalledPlugins>>;
 async function load() {
   const folder = await mkdtemp(join(tmpdir(), "paws-check-plugin-"));
   try {
-    installed = await startInstalledPlugins({ store, folder, off: false, integrations: {} });
+    installed = await startInstalledPlugins({ store, folder, off: false });
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -62,8 +62,7 @@ async function install() {
     { path: "package/plugin.js", body: CODE },
   ]);
   npm.publish(NAME, VERSION, {
-    publishedAt: Date.now(),
-    integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
+    dist: { integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}` },
   });
   const packages = createPluginPackages({
     store,

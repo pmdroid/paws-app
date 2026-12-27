@@ -757,6 +757,14 @@ export async function mainRerun(
 
 const DEFAULT_TEST_RESOURCES: TestResources = { cpus: 4, memory_gb: 8 };
 
+export async function mainPreviewChecks(repo: string, commit: string) {
+  const policy = await commitPolicy(repo, commit);
+  return (policy?.items ?? []).flatMap((item) =>
+    item.kind === "preview" && !("supported" in item)
+      ? [{ id: item.id, paths: item.paths, except: item.except }]
+      : [],
+  );
+}
 export async function mainTestChecks(
   repo: string,
   changed?: readonly string[],

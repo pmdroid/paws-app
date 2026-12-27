@@ -2,8 +2,6 @@ import { runnerFailureStatus, MINIMUM_RUNNER_VERSION } from "../runner-protocol"
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import { journalCaught } from "../journal";
 import { z } from "zod";
-import { RunnerAgentUpdateError } from "../db";
-import { RUNNER_CODING_AGENTS, RunnerAgentVersionSchema } from "../runner-protocol";
 import type { RunnerPeer } from "../runner-identity";
 import type { WorkspacePrincipal } from "../workspace";
 import {
@@ -49,11 +47,6 @@ const runnerRepositories = z
       .nullable(),
   })
   .strict();
-const agentUpdate = z.object({ version: RunnerAgentVersionSchema }).strict();
-const agentNames = RUNNER_CODING_AGENTS.join("|");
-const agentPath = new RegExp(
-  `^/api/runners/([0-9A-HJKMNP-TV-Z]{26})/coding-agents/(${agentNames})/update$`,
-);
 
 export type RunnerHostConfig = {
   controlPlaneUrl: string;
@@ -115,7 +108,6 @@ export function createRunnerHttp(
             serverVersion: control.serverVersion(),
             latestRunnerVersion: (await options.latestRunnerVersion?.()) ?? null,
             minimumRunnerVersion: MINIMUM_RUNNER_VERSION.join("."),
-            agentVersions: await control.agentVersions(),
           });
         if (path === "/api/runners/enrollments" && request.method === "POST") {
           const input = enrollmentRequest.parse(await readBoundedJson(request, CONTROL_BODY_LIMIT));
@@ -147,19 +139,10 @@ export function createRunnerHttp(
           await control.setRepositories(principal, repositories[1]!, parsed.data.repositories);
           return jsonResponse({ ok: true });
         }
-        if (path === "/api/runners/coding-agents/update-all" && request.method === "POST")
-          return jsonResponse({ requested: await control.updateAllAgents(principal) });
-        const agent = agentPath.exec(path);
-        if (agent && request.method === "POST") {
-          const [, runnerId, name] = agent;
-          const { version } = agentUpdate.parse(await readBoundedJson(request, CONTROL_BODY_LIMIT));
-          await control.updateAgent(principal, runnerId!, name!, version);
-          return jsonResponse({ ok: true, version });
-        }
         return null;
       } catch (error) {
         journalCaught(error, "http.browser.json", null);
-        if (error instanceof RunnerAgentUpdateError || error instanceof RunnerEnrollmentInvalid)
+        if (error instanceof RunnerEnrollmentInvalid)
           return jsonResponse({ error: error.message }, 400);
         if (error instanceof VmHostEnrollmentForbidden)
           return jsonResponse({ error: error.message }, 403);

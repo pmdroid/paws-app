@@ -30,7 +30,7 @@ export class TailnetKeyError extends Error {
 export type TailnetKeys = {
   mode(): Exclude<TailscaleCredentialKind, "unknown"> | null;
   configured(): boolean;
-  authKey(vm: string, signal?: AbortSignal): Promise<string | null>;
+  authKey(vm: string, signal?: AbortSignal, previewTag?: string | null): Promise<string | null>;
   forgetDevice(vmId: string, signal?: AbortSignal): Promise<number>;
   api(): TailscaleApi | null;
 };
@@ -70,14 +70,17 @@ export function createTailnetKeys(options: TailnetKeysOptions): TailnetKeys {
     configured: () => saved().value !== null,
     api,
 
-    async authKey(vm, signal) {
+    async authKey(vm, signal, previewTag) {
       const { value, kind } = saved();
       if (value === null) return null;
       if (kind !== "oauth-client") return value;
       try {
         const minted = await api()!.createAuthKey(
           {
-            tags: [PAWS_RUNNER_TAG],
+            tags:
+              previewTag && previewTag !== PAWS_RUNNER_TAG
+                ? [PAWS_RUNNER_TAG, previewTag]
+                : [PAWS_RUNNER_TAG],
             expirySeconds: TAILNET_KEY_EXPIRY_SECONDS,
             description: `Paws ${vm}`.slice(0, 50),
             preauthorized: true,

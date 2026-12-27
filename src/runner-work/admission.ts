@@ -40,7 +40,7 @@ export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {
     profile: { agent },
     account,
   } = command;
-  const pin = yield* runnerAgentPinSteps(q, workspaceId, runnerId, agent, command);
+  const pin = yield* runnerAgentPinSteps(q, workspaceId, runnerId, agent);
   if (!pin || !account) return null;
   if (command.type === "run" && !command.provider) {
     const profile = (yield* getRunProfileSteps(q, command.runId)) as {

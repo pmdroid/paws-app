@@ -159,6 +159,48 @@ Use a start command that serves a production build. Development-server sizes are
 
 Only when script bytes exceed both thresholds does the check send work back. Timing results are informational, marked not reliable if they vary substantially. A newly added page has no base comparison. The report includes the median values, affected paths and the files that grew most. A person can accept an intentional increase using Closeout's existing bypass.
 
+## Review a live preview
+
+Add a preview to `.agents/paws.yaml` on the default branch. The implementer starts the app in its issue VM. Browser checks use the same command and port. The older `browser_check` setting still works for browser checks alone.
+
+```yaml
+version: 1
+preview:
+  command: bun run dev
+  port: 3000
+  path: /
+  expose: node_port
+  time_limit_minutes: 60
+  fixtures: { NODE_ENV: development }
+```
+
+Use fixtures for non-sensitive settings. For [test credentials](plugins.md#give-a-run-test-credentials), declare a `preview` target and optionally list the permitted names in `preview.secrets`. The app must listen on the configured loopback port. The runner checks that the app owns the port before serving it. The preview ends when the app exits, the run ends or its time limit expires. Choose 1 to 240 minutes.
+
+Enable MagicDNS and HTTPS certificates in Tailscale. Use a Tailscale OAuth client authorized for both `tag:paws-runner` and `tag:paws-vm`, or create a reusable, ephemeral, preauthorized key allowed to advertise `tag:paws-vm` and save it in **Workspace › Runner VMs**. Preview VMs need the key even if Paws has a public address. To choose another tag, set `PAWS_PREVIEW_VM_TAG` on the Paws host and update the policy and key. The runner worker needs permission to use Tailscale Serve. Keep Funnel off.
+
+Define the reviewers group and merge this grant into the tailnet policy. Check existing rules for broader grants to the same VMs.
+
+```json
+{
+  "tagOwners": { "tag:paws-vm": ["autogroup:admin"] },
+  "grants": [{ "src": ["group:paws-reviewers"], "dst": ["tag:paws-vm"], "ip": ["tcp:20000-20999"] }]
+}
+```
+
+The default `node_port` mode picks a free HTTPS port in that range. To use preconfigured Tailscale Services, choose `expose: service` and allow reviewers to reach the service on TCP 443.
+
+To require approval for a UI change, add this entry to the `items` list in `.agents/closeout.yaml`.
+
+```yaml
+- id: look-at-the-ui
+  kind: preview
+  gate: beforePR
+  approval: human
+  paths: ["src/dashboard/**"]
+```
+
+Open the work item while the preview is live, follow **Open live preview** on the tailnet, then approve the displayed commit in Paws. A different commit needs a new approval. If the preview expires, run the implementation again to get a new link.
+
 ## Configure a repository in `.agents/paws.yaml`
 
 Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. This is the smallest valid file.

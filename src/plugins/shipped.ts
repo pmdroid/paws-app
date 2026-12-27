@@ -2,6 +2,9 @@ import type { PluginDefinition } from "./api";
 
 /* Security: IDs of Paws' own plugins, whether they still ship with Paws or not. No other package may use one. */
 export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
+  "secrets-provider": ["1password"],
+  "agent-tool": ["mcp"],
+  "event-source": ["ci-main", "sentry"],
   "agent-provider": ["claude", "codex", "grok", "opencode"],
   "code-host": ["github"],
   "connected-app": ["hoot"],
@@ -22,6 +25,34 @@ export type MovedPlugin = Readonly<{
 
 /* Security: Paws' own plugins that have a package. Only that package may use the ID, also after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
+  {
+    kind: "secrets-provider",
+    id: "1password",
+    label: "1Password",
+    package: "@pmdroid/paws-plugin-1password",
+    release: null,
+  },
+  {
+    kind: "agent-tool",
+    id: "mcp",
+    label: "MCP servers",
+    package: "@pmdroid/paws-plugin-mcp",
+    release: null,
+  },
+  {
+    kind: "event-source",
+    id: "ci-main",
+    label: "Default branch CI",
+    package: "@pmdroid/paws-plugin-ci-main",
+    release: null,
+  },
+  {
+    kind: "event-source",
+    id: "sentry",
+    label: "Sentry",
+    package: "@pmdroid/paws-plugin-sentry",
+    release: null,
+  },
   {
     kind: "exporter",
     id: "parquet",

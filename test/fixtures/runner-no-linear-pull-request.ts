@@ -191,7 +191,7 @@ const paws = await startPaws(
     PAWS_DEFAULT_REVIEWER_AGENT: "codex",
     PAWS_DEFAULT_REVIEWER_MODEL: "review-model",
   },
-  { refreshAgentCatalog: false, refreshRepositories: false, ownAgents: ownAgents() },
+  { refreshRepositories: false, ownAgents: ownAgents() },
 );
 await paws.ready;
 

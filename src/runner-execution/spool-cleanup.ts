@@ -1,11 +1,11 @@
-import { closeSync, lstatSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, rmSync, lstatSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
 import { journal, journalCaught } from "../journal";
 import { removeRunnerTreeSteps } from "./accounts";
 import { removeAgentLog } from "./agent-unit";
 import { ExecutionIdSchema } from "./jobs";
-import { openRoot, type RunnerSpool } from "./spool";
+import { secretPath, openRoot, type RunnerSpool } from "./spool";
 import { measureSteps, paced } from "./work-root";
 
 const JOB_IDLE_MS = 24 * 3_600_000;
@@ -25,6 +25,8 @@ export function removeRunnerJob(spool: RunnerSpool, executionId: string): void {
   if (process.getuid?.() !== spool.runnerUid) throw new Error("Only the runner may remove jobs");
   const root = openRoot(spool);
   try {
+    if (present("/run/paws-runner/agent/" + executionId + ".secrets"))
+      rmSync(dirname(secretPath(executionId)), { recursive: true, force: true });
     const path = `/proc/self/fd/${root}/${executionId}`;
     if (present(path)) for (const _ of removeRunnerTreeSteps(path));
   } finally {
