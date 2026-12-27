@@ -5,9 +5,10 @@ import {
   createNpmRegistry,
   NPM_REGISTRY_URL,
   type NpmRegistry,
+  packPluginPackage,
   type RegistryFetch,
-} from "../src/agent-catalog";
-import { packPluginPackage, runPluginCli } from "../src/plugin-packages";
+  runPluginCli,
+} from "../src/plugin-packages";
 import { MOVED_PLUGINS } from "../src/plugins";
 
 const ROOT = resolve(import.meta.dir, "..");

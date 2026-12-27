@@ -1,5 +1,4 @@
 export default [
-  "agent-catalog",
   "runner-placement",
   "repository-config",
   "metrics",

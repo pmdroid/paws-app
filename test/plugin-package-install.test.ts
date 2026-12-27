@@ -1,7 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { createFakeNpmRegistry } from "../src/agent-catalog";
+import {
+  createFakeNpmRegistry,
+  createPluginPackages,
+  handlePluginPackages,
+  movedPluginChecks,
+} from "../src/plugin-packages";
 import {
   beginImplementRun,
   bindWorkItemRepository,
@@ -13,11 +18,6 @@ import {
   saveCloseoutPolicySummarySteps,
   type Db,
 } from "../src/db";
-import {
-  createPluginPackages,
-  handlePluginPackages,
-  movedPluginChecks,
-} from "../src/plugin-packages";
 import { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS, type MovedPlugin } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
 import { refreshCloseoutPolicySummary } from "../src/loop";

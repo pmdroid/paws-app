@@ -32,7 +32,6 @@ export type EligibleRunnerReason =
   | "revoked"
   | "agent-removed"
   | "program-unavailable"
-  | "agent-installing"
   | "agent-not-signed-in"
   | "sign-ins-on-disk"
   | "auth-expired"

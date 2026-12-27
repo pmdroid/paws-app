@@ -1045,7 +1045,6 @@ async function switching(
       store: db,
       folder: home,
       off: state === "missing",
-      integrations: {},
       vmHost: host,
     });
     expect([...started.starts.values()].flat().map(({ problem }) => problem)).toEqual(

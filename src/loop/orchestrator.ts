@@ -72,8 +72,6 @@ import {
 import {
   clearConversationBlockSteps,
   deferWorkItem,
-  agentCopies,
-  type AgentCopies,
   enqueueJobOnce,
   enqueueOutboxOnceSteps,
   usageLimitLine,
@@ -10252,7 +10250,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const snapshot: ProfileSnapshot = {
       ...selection,
       ...(pluginInputs ? { pluginInputs } : {}),
-      ...(retry && previous?.agentCopies ? { agentCopies: previous.agentCopies } : {}),
       settingsSwitch,
       basis: this.agentSettingsKey(),
       profilesAt: now,
@@ -10274,14 +10271,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         freshSession: true,
         ownerInstance,
       });
-      const workspaceId = (yield* itemOwnerScopeRowSteps(q, item.id))?.workspaceId;
-      const copies = !(retry && previous) && workspaceId ? agentCopies(q, workspaceId) : undefined;
-      yield* saveRunProfileSteps(
-        q,
-        run.id,
-        copies ? { ...snapshot, agentCopies: copies } : snapshot,
-        now,
-      );
+      yield* saveRunProfileSteps(q, run.id, snapshot, now);
       if (previousRunId && carries) yield* carryConnectionReadsSteps(q, previousRunId, run.id);
       yield* setCurrentRunSteps(q, item.id, run.id);
       if (cooled)
@@ -12419,7 +12409,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       const scopeRoute = stored?.scopeRoute ?? matched;
       const kept: ProfileSnapshot = {
         ...snapshot,
-        ...(stored?.agentCopies ? { agentCopies: stored.agentCopies } : {}),
         ...(scopeRoute && !Bun.deepEquals(snapshot.route, scopeRoute) ? { scopeRoute } : {}),
         ...(stored?.routeExceeded && !snapshot.routeExceeded
           ? {
@@ -14129,7 +14118,6 @@ type ProfileSnapshot = ProfileSelection & {
   mainCommit?: string | null;
   profileThoughts?: string[];
   pluginInputs?: PluginInputs[];
-  agentCopies?: AgentCopies;
   repositoryConfig?: RepositoryConfig;
 
   candidate?: AgentIdentity;

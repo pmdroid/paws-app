@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { NPM_REGISTRY_URL, type NpmRegistry, type RegistryFetch } from "../agent-catalog";
 import {
   auditWorkspaceAccessSteps,
   deletePluginPackageSteps,
@@ -31,6 +30,7 @@ import {
   type PluginManifest,
   type PluginPackage,
 } from "./manifest";
+import { NPM_REGISTRY_URL, type NpmRegistry, type RegistryFetch } from "./registry";
 
 export class PluginInstallDenied extends PluginPackageError {
   override name = "PluginInstallDenied";

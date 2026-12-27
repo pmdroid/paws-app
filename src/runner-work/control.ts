@@ -4,12 +4,7 @@ import {
   runnerAccountRouteSteps,
 } from "./admission";
 import { providerCredentialSteps } from "./provider-credential";
-import {
-  agentPackageLaunch,
-  programTargets,
-  resolveProviderLaunch,
-  type ProviderPilot,
-} from "./provider";
+import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
 import type { AgentProvider } from "../plugins";
 import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
@@ -72,17 +67,13 @@ import {
   getRunProfileSteps,
   recordRunAgentSetupSteps,
   recordRunnerAccountCapabilitySteps,
-  awaitedAgentPackagesSteps,
   recordRunnerAgentsSteps,
-  storedRunnerAgentReportsSteps,
   recordRunnerCapacityWakingSteps,
   recordRunnerHostStatusSteps,
   recordRunnerRepositoriesSteps,
   recordRunnerRuntimesSteps,
   recordRunnerSkillsSteps,
   heldIssueVmAgentSteps,
-  runnerAgentTargetsSteps,
-  chooseAgentPackageSteps,
   runnerAgentCurrentVersionSteps,
   runnerCancelPendingSteps,
   savesFinalCheckpointSteps,
@@ -143,7 +134,6 @@ import {
   legacyAgent,
   signRunnerCommand,
   type RunnerCommand,
-  RunnerAgentTargetSchema,
   type RunnerAgentTarget,
   type RunnerPluginAgentTarget,
   RunnerAgentTargetsSchema,
@@ -562,11 +552,6 @@ export function createRunnerWork(options: {
     return reference;
   }
   function* queueSteps(q: Q, command: RunnerCommand) {
-    const agentPackage = yield* chooseAgentPackageSteps(q, command, now());
-    if (agentPackage) {
-      if (command.type === "run") command.provider = agentPackageLaunch(agentPackage);
-      else Object.assign(command, { agentPackage });
-    }
     if (command.type === "run") {
       if (!legacyAgent(command.profile.agent))
         command.provider = yield* providerSteps(q, command, now());
@@ -897,7 +882,6 @@ export function createRunnerWork(options: {
       runnerId: string,
       supports: {
         pluginPrograms?: boolean;
-        agentImplementations?: boolean;
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
         reviewFallback?: boolean;
@@ -946,19 +930,14 @@ export function createRunnerWork(options: {
             }
             const profile = "profile" in payload ? payload.profile : undefined;
             const agent = profile?.agent ?? ("agent" in payload ? payload.agent : null);
-            // Why: An older runner refuses a command that names a package.
-            if ("agentPackage" in payload && payload.agentPackage && !supports.agentImplementations)
-              continue;
             if (payload.type === "run" && payload.provider) {
               if (
                 !supports.providerLaunch ||
-                (payload.provider.implementation && !supports.agentImplementations) ||
                 (payload.provider.program && !supports.pluginPrograms)
               )
                 continue;
-              // Why: The work admission above already compared an agent package with the installed one.
               try {
-                if (externalProvider(payload)) yield* providerSteps(q, payload);
+                yield* providerSteps(q, payload);
               } catch (error) {
                 journalCaught(error, "runner-work.provider-unavailable", payload.itemId);
                 continue;
@@ -1356,7 +1335,6 @@ export function createRunnerWork(options: {
       accounts?: RunnerAccountCapability,
       conversations?: number,
       pluginPrograms = false,
-      agentImplementations = false,
     ) {
       const running =
         reported && new Set(reported.map(({ runId, generation }) => `${runId}:${generation}`));
@@ -1397,51 +1375,11 @@ export function createRunnerWork(options: {
           agents = agents?.filter(known);
           if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
         }
-        let programs: ReturnType<typeof programTargets> | undefined;
         let held: RunnerInstalledAgent | null = null;
-        let known: Parameters<typeof recordRunnerAgentsSteps>[2] | undefined;
-        // Invariant: A runner below the minimum may refuse a whole list that names an agent package.
-        const hasPackages = q.workspaceAgents?.(runner.workspaceId).some((a) => a.packageTarget);
-        const supported =
-          (hasPackages || agentImplementations) &&
-          runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), MINIMUM_RUNNER_VERSION);
-        const takesPackages = agentImplementations && supported;
         if (agents) {
-          const pilot = options.providerPilot;
-          const packages = [...(pilot?.approved?.keys() ?? [])].map((p) => p.definition.name);
-          const names = [...new Set([...(q.agentProviders?.()?.keys() ?? []), ...packages])];
-          try {
-            if (pluginPrograms)
-              programs = programTargets(pilot, runner.workspaceId, names, takesPackages);
-          } catch (error) {
-            journalCaught(error, "control.heartbeat.programTargets", null);
-          }
-          const reports = agents.filter((row) =>
-            row.implementation?.kind === "package"
-              ? programs?.matches(row)
-              : !legacyAgent(row.agent) || row.status !== "current" || !row.target,
-          );
-          const packaged = new Set(
-            reports
-              .filter((row) => row.implementation?.kind === "package" && row.status === "current")
-              .map((row) => row.agent),
-          );
-          const rows = reports.map((row) =>
-            packaged.has(row.agent) && row.status === "current" && !row.target
-              ? { ...row, status: "previous" as const }
-              : row,
-          );
           held = pluginPrograms ? yield* heldIssueVmAgentSteps(q, runnerId, at) : null;
-          known = held ? [...rows, held] : rows;
+          yield* recordRunnerAgentsSteps(q, runnerId, held ? [...agents, held] : agents, at);
         }
-        if (hasPackages && supported) {
-          // Why: Some heartbeats name no agents, and a runner without an installer never does. What is stored stays.
-          known ??= yield* storedRunnerAgentReportsSteps(q, runnerId);
-          const { workspaceId } = runner;
-          const awaited = yield* awaitedAgentPackagesSteps(q, runnerId, workspaceId, known, at);
-          known = [...awaited, ...known];
-        }
-        if (known) yield* recordRunnerAgentsSteps(q, runnerId, known, at);
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -1453,20 +1391,18 @@ export function createRunnerWork(options: {
         if ((reconnected || placementChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
           woke = true;
         if (placementChanged) woke = true;
-        let targets: (RunnerAgentTarget | RunnerPluginAgentTarget)[] | undefined;
-        if (agents) {
-          targets = [];
-          for (const target of yield* runnerAgentTargetsSteps(q, runnerId)) {
-            const parsed = RunnerAgentTargetSchema.safeParse(target);
-            if (parsed.success) targets.push(parsed.data);
-          }
-          if (pluginPrograms) {
-            const batch =
-              programs &&
-              RunnerAgentTargetsSchema.safeParse(
-                programs.merge(targets).filter((target) => target.agent !== held?.agent),
-              );
-            targets = batch?.success ? batch.data : undefined;
+        // Invariant: Only a plugin's own program is ever installed on a runner. The agents that come with it stay as its package installed them.
+        let targets: (RunnerAgentTarget | RunnerPluginAgentTarget)[] | undefined = agents && [];
+        if (agents && pluginPrograms) {
+          const names = [...(q.agentProviders?.()?.keys() ?? [])];
+          try {
+            const programs = programTargets(options.providerPilot, runner.workspaceId, names);
+            targets = RunnerAgentTargetsSchema.safeParse(
+              programs.filter((target) => target.agent !== held?.agent),
+            ).data;
+          } catch (error) {
+            journalCaught(error, "control.heartbeat.programTargets", null);
+            targets = undefined;
           }
         }
         /* Invariant: A receipt ACK and an expired command never confirm worker termination. Only
@@ -1548,7 +1484,6 @@ export function createRunnerWork(options: {
           ...(offlineCredit === undefined ? {} : offlineCredit),
           ...(ceiling === undefined || concurrency === undefined ? {} : { concurrency }),
           ...(skills === undefined ? {} : { skills }),
-          ...(agentImplementations ? { agentImplementations: true as const } : {}),
           ...(targets === undefined ? {} : { agents: targets }),
           firstHeartbeat: lastSeenAt === null,
           protocolLevel: CONTROL_PLANE_PROTOCOL_LEVEL,

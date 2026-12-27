@@ -1,6 +1,5 @@
 export default [
   "agent-auth",
-  "agent-catalog",
   "config",
   "plugins",
   "run-files",

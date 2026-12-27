@@ -25,8 +25,7 @@ const server = Bun.serve({
         workspaces: [{ id: "workspace", name: "Acme" }],
         user: { name: "Member", email: "member@example.invalid" },
       });
-    if (path === "/api/runners")
-      return Response.json({ runners: [], serverVersion: null, agentVersions: [] });
+    if (path === "/api/runners") return Response.json({ runners: [], serverVersion: null });
     if (path === "/api/runners/enrollments" && request.method === "POST") {
       minted.push(await request.json());
       return Response.json({

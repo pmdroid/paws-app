@@ -278,9 +278,9 @@ test("our package for Claude or Codex leaves one agent per ID, the admin's choic
     plugins: { id: string }[];
   };
   expect(plugins.toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject([
-    { id: "claude", state: "running", runnerCopy: true },
-    { id: "codex", state: "failed", runnerCopy: false },
-    { id: "opencode", state: "running", runnerCopy: true },
+    { id: "claude", state: "running" },
+    { id: "codex", state: "failed" },
+    { id: "opencode", state: "running" },
   ]);
   await again.stop();
 

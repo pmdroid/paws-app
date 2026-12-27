@@ -6,7 +6,6 @@ export default [
   "runner-identity",
   "runner-protocol",
   "runner-placement",
-  "agent-catalog",
   "vm-hosts",
   "webhook-body",
 ];

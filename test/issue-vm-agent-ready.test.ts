@@ -33,7 +33,7 @@ afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();
 });
 
-async function world(packaged = false) {
+async function world(agent: string = AGENT) {
   const opened = await tempStore();
   closers.push(opened.close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(opened.db);
@@ -65,23 +65,16 @@ async function world(packaged = false) {
     },
   };
   const { program } = providerProgramPin(provider);
-  const implementation = {
-    kind: "package" as const,
-    package: "@pmdroid/paws-plugin-sample",
-    version: "3.0.0",
-    sha256: "a".repeat(64),
-  };
-  const packageTarget = { ...provider.program, id: program!.id, implementation };
-  const row = {
-    ...{ id: AGENT, label: provider.label, version: "1.0.0" },
-    ...(packaged ? { packageTarget } : { program }),
-  };
+  const known = [
+    { id: AGENT, label: provider.label, version: "1.0.0", program },
+    ...(agent === AGENT ? [] : [{ id: agent, label: agent, version: "1.0.0" }]),
+  ];
   const db = postgresDb(
     opened.db.orm,
     () => new Map([[AGENT, provider.label]]),
     undefined,
     undefined,
-    () => [row],
+    () => known,
   );
   const lines: string[] = [];
   closers.push(setJournalSink((line) => lines.push(line)));
@@ -101,7 +94,7 @@ async function world(packaged = false) {
       itemId: "item",
       memberUserId: userId,
       provider: "host",
-      spec: { vcpus: 2, memoryGb: 4, diskGb: 20, packages: [], probeAgent: AGENT },
+      spec: { vcpus: 2, memoryGb: 4, diskGb: 20, packages: [], probeAgent: agent },
       now: clock.t,
     }),
   );
@@ -271,40 +264,24 @@ test.each([
   expect(w.clock.t - NOW).toBe(6_000);
 });
 
-test.each([
-  ["is installed", installed],
-  ["can't be installed", failed],
-])("a new VM starts once the package of an agent in Paws %s", async (_, outcome) => {
-  const w = await world(true);
-  await w.report([installed()]);
-  const seen: unknown[] = [];
-  await w.start(async (poll) => {
-    seen.push((await w.phase())?.detail);
-    if (poll === 2) await w.report([outcome(w.target)]);
-  });
-  expect(seen).toEqual(Array(2).fill("Installing sample-agent 2.0.0"));
-  expect((await w.vm()).state).toBe("awake");
-});
+test.each(["claude", "codex", "opencode"])(
+  "a new VM starts %s with the copy its runner came with, without installing anything",
+  async (agent) => {
+    const w = await world(agent);
+    const own = { agent, version: "0.9.0", status: "current" as const };
+    let polls = 0;
+    await w.report([own]);
+    await w.start(() => polls++);
+    expect((await w.vm()).state).toBe("awake");
+    expect(polls).toBe(0);
+    expect(w.clock.t).toBe(NOW);
+    expect((await w.beat([own])).map((target) => target.agent)).not.toContain(agent);
+  },
+);
 
-test("a VM whose agent also ships with Paws is kept when its package takes too long", async () => {
-  const w = await world(true);
-  await w.start(() => w.report([installed()]));
-  expect(w.clock.t - NOW).toBeGreaterThan(14 * 60_000);
-  expect((await w.vm()).state).toBe("awake");
-  expect(w.lines).toContainEqual(expect.stringContaining("issue_vm_agent_late"));
-
-  const stopped = await world(true);
-  await stopped.start(() => stopped.lifecycle.stop());
-  await stopped.open().sweep();
-  expect((await stopped.vm()).state).toBe("awake");
-});
-
-test("a restart of Paws while the agent is missing replaces the VM", async () => {
+test("a VM whose agent was still installing when Paws stopped is not used", async () => {
   const w = await world();
   await w.start(() => w.lifecycle.stop());
-  expect(await w.vm()).toMatchObject({ state: "unknown", operation: "create" });
   await w.open().sweep();
-  expect(await w.vm()).toMatchObject({ state: "failed", failure: "Paws stopped during create" });
-  expect(await w.replace()).toMatchObject([{ outcome: "replaced" }]);
-  expect(await w.paid()).toHaveLength(1);
+  expect((await w.vm()).state).toBe("failed");
 });

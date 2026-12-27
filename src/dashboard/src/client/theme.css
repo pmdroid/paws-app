@@ -3096,9 +3096,6 @@ a.visual-review-frame:focus-visible {
   .runner-page[data-rail] .runner-tally {
     gap: var(--s-2);
   }
-  .runner-page[data-rail] > .ds-toolbar [data-agents-open] {
-    padding-inline: var(--s-1);
-  }
   .runner-list .runner-version {
     display: none;
   }

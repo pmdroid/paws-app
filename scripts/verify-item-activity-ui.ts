@@ -90,8 +90,7 @@ const server = Bun.serve({
         workspaces: [{ id: "workspace", name: "Acme" }],
         user: { name: "Pascal" },
       });
-    if (path === "/api/runners")
-      return Response.json({ runners: [runner], serverVersion: null, agentVersions: [] });
+    if (path === "/api/runners") return Response.json({ runners: [runner], serverVersion: null });
     if (path === "/api/runners/vm") return Response.json({ vms: [] });
     if (path === "/api/runners/usage") return Response.json({ usage: [] });
     return (

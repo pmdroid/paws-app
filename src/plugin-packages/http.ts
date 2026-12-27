@@ -6,7 +6,7 @@ import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { createBodyReader } from "../webhook-body";
 import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
 import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
-import { pluginState, runnersUseOwnCopy, type InstalledPlugins } from "./startup";
+import { pluginState, type InstalledPlugins } from "./startup";
 
 const install = z.union([
   z.strictObject({ package: z.string().max(214), source: z.literal("clone") }),
@@ -85,7 +85,6 @@ export async function handlePluginPackages(
         rebuildable: source === "clone" && rebuildable.has(manifest.package),
         installedAt,
         ...pluginState(options.installed, manifest.package, manifest.version, manifest.sha256),
-        runnerCopy: runnersUseOwnCopy(options.installed, manifest.package),
         // Security: The reason can quote a plugin's own text, so only admins get it.
         ...(admin ? {} : { problem: null }),
       })),

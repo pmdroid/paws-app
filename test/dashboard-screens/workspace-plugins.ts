@@ -18,7 +18,6 @@ const tracker = {
   installedAt: 1,
   state: "running",
   problem: null,
-  runnerCopy: false,
 };
 const packages = {
   canInstall: true,
@@ -79,7 +78,6 @@ const packages = {
       id: "claude",
       kind: "agent-provider",
       label: "Claude",
-      runnerCopy: true,
       source: "clone",
       rebuildable: true,
     },

@@ -1,7 +1,14 @@
 import { z } from "zod";
-import type { NpmVersionMetadata } from "../db";
 
 export const NPM_REGISTRY_URL = "https://registry.npmjs.org";
+
+type NpmVersionMetadata = {
+  publishedAt: number | null;
+  integrity: string | null;
+  deprecated: string | null;
+  dependencies: Record<string, string>;
+  optionalDependencies: Record<string, string>;
+};
 
 export type NpmFetchResult =
   | { status: "not-modified" }

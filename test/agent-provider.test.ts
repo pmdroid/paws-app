@@ -1,7 +1,6 @@
 import { createOpencodeProvider } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { runAgentProviderContract } from "./agent-provider-contract";
-import { AGENT_PACKAGES } from "../src/agent-catalog";
 import { emptyConfigFile, loadDeploymentDefaults, resolveAgentProfiles } from "../src/config";
 import {
   agentSignIn,
@@ -12,7 +11,6 @@ import {
 
 const sample = createFakeAgentProvider();
 const host = {
-  integrations: AGENT_PACKAGES,
   builtins: [],
   allowed: new Set(["sample-agent"]),
   installed: () => [sample],

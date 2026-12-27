@@ -1,5 +1,4 @@
 export default [
-  "agent-catalog",
   "assets",
   "db",
   "issue-vm",

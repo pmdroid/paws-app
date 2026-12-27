@@ -28,7 +28,6 @@ const tracker = {
   installedAt: 1,
   state: "running" as const,
   problem: null,
-  runnerCopy: false,
 };
 let window: Window;
 let root: HTMLElement;
@@ -187,22 +186,6 @@ test("an update names both versions and what is new", async () => {
   expect(text()).toContain("Version 1.0.0 → 2.0.0");
   expect(text()).toContain("New in this version: files.");
   expect(button("Update plugin")).toBeDefined();
-});
-
-test("our agent's package says that runners use their own copy for now", async () => {
-  const agent = { ...tracker, kind: "agent-provider" as const };
-  const problem = "The plugin failed to start.";
-  const own = "Runners use their own copy of this agent for now.";
-  const claude = "@pmdroid/paws-plugin-claude";
-  const codex = "@pmdroid/paws-plugin-codex";
-  listing.plugins = [
-    { ...agent, id: "claude", package: claude, label: "Claude", runnerCopy: true },
-    { ...agent, id: "codex", package: codex, label: "Codex", state: "failed", problem },
-  ];
-  await open();
-  expect(text()).toContain(`${claude} · version 1.0.0. ${own}`);
-  expect(text()).toContain(`${codex} · version 1.0.0. ${problem}`);
-  expect(text()).not.toContain(`${problem} ${own}`);
 });
 
 test("a failed start shows its reason and the version that runs instead", async () => {

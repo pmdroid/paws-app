@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { preparePlugins, verifyPlugins } from "../scripts/plugin-release";
-import { createFakeNpmRegistry } from "../src/agent-catalog";
+import { createFakeNpmRegistry } from "../src/plugin-packages";
 
 const FIXTURES = resolve(import.meta.dir, "fixtures");
 const ID = "@acme/paws-sample-tracker";

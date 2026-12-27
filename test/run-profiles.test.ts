@@ -10,8 +10,6 @@ import {
   beginImplementRun,
   postgresDb,
   insertRunSteps,
-  markRunSteps,
-  type ApprovedAgentPackage,
   setCurrentRunSteps,
   getRunProfileSteps,
   readSettingSteps,
@@ -24,7 +22,6 @@ import {
 import { runDir } from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator, backfillRunProfiles } from "../src/loop";
-import { packaged } from "./agent-package";
 import { tempStore } from "./pglite";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
 import { seed } from "./pglite-fixtures";
@@ -286,33 +283,4 @@ test("missing run profiles never restore the deployment agent over a workspace c
       expect(await db.run((q) => readSettingSteps(q, "item-implementer:" + agent))).toBeNull();
     }
   }
-});
-
-test("a new run saves the copy of each agent, a retry keeps it and a fresh attempt chooses again", async () => {
-  const db = await store();
-  const root = home();
-  await writeAgentSettings(root, { defaults: first });
-  const { queue } = await workspaceWithRunners(db);
-  await queue("copies");
-  let packageTarget: ApprovedAgentPackage | undefined;
-  const chosen = postgresDb(db.orm, undefined, undefined, undefined, () => [
-    { id: "claude", label: "Claude", version: "1.0.0", packageTarget },
-  ]);
-  const current = worker(chosen, root);
-  const attempt = async (fresh?: boolean) => {
-    const run = await current.ensureRun((await getWorkItem(db, "copies"))!, fresh);
-    await db.run((q) => markRunSteps(q, run.id, "lost", NOW));
-    const payload = { reason: "transient_failure", runId: run.id };
-    current.leasedJobs.set("copies", { payload });
-    return ((await profileOf(db, run.id)) as { agentCopies?: unknown }).agentCopies;
-  };
-  const builtin = { claude: { kind: "builtin", version: "1.0.0" } };
-  expect(await attempt()).toEqual(builtin);
-  packageTarget = packaged("claude");
-  expect(await attempt()).toEqual(builtin);
-  const { package: name, version } = packageTarget.implementation;
-  const installed = { claude: { kind: "package", package: name, version } };
-  expect(await attempt(true)).toEqual(installed);
-  packageTarget = undefined;
-  expect(await attempt()).toEqual(installed);
 });

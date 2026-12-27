@@ -113,7 +113,7 @@ async function fixture() {
   cleanups.push(() => close());
   const scratch = folder(join(tmpdir(), "paws-plugin-start-"));
   const start = (options: Partial<Parameters<typeof startInstalledPlugins>[0]> = {}) =>
-    startInstalledPlugins({ store: db, folder: scratch, off: false, integrations: {}, ...options });
+    startInstalledPlugins({ store: db, folder: scratch, off: false, ...options });
   const versions = async () =>
     (await db.run(pluginPackagesSteps)).map(({ package: name, version }) => `${name}@${version}`);
   return { db, scratch, start, versions };
@@ -212,7 +212,7 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and run
   await add(ours("grok"), "grok");
   await add("@acme/paws-sample", "sample-agent");
 
-  const started = await start({ integrations: { codex: {} } });
+  const started = await start();
   const problem = (name: string) => stateOf(started, name, "3.0.0").problem;
   expect(problem(ours("claude"))).toBeNull();
   expect(problem(ours("codex"))).toBe("The plugin failed to start.");
@@ -345,25 +345,21 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
 });
 
-test("Paws starts with an installed agent package, and runners keep their own copy until they can install it", async () => {
+test("Paws starts with an installed agent package", async () => {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
-  const check = async (options?: Parameters<typeof startPaws>[1]) => {
-    const paws = await startPaws(localEnv(home), options);
-    try {
-      const { request } = await openLocalPaws(paws.server);
-      const response = await request("/api/settings/doctor");
-      const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
-      return checks.find(({ name }) => name === "Plugin @pmdroid/paws-plugin-claude")?.detail;
-    } finally {
-      await paws.stop();
-    }
-  };
-  expect(await check({ startAgentPackages: false })).toBe(
-    "Version 1.1.0 is running. Runners use their own copy of this agent for now.",
-  );
-  expect(await check({ startAgentPackages: true })).toBe("Version 1.1.0 is running.");
+  const paws = await startPaws(localEnv(home));
+  try {
+    const { request } = await openLocalPaws(paws.server);
+    const response = await request("/api/settings/doctor");
+    const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
+    expect(checks.find(({ name }) => name === "Plugin @pmdroid/paws-plugin-claude")?.detail).toBe(
+      "Version 1.1.0 is running.",
+    );
+  } finally {
+    await paws.stop();
+  }
 });
 
 test("a new Paws asks for a coding agent, then for a restart, and then it's ready", async () => {
