@@ -413,8 +413,8 @@ test("a stage review uses the existing human link and requires exact current evi
       questionId: question.id,
       decision: "approve",
       note: null,
-      answeredBy: "someone",
-      actor,
+      answeredBy: pawsAnswererId("colleague"),
+      actor: { ...actor, userId: "colleague", name: "Col" },
       now: NOW + 60,
     }),
   ).toBe("forbidden");
@@ -424,7 +424,7 @@ test("a stage review uses the existing human link and requires exact current evi
       questionId: question.id,
       decision: "approve",
       note: null,
-      answeredBy: "lead",
+      answeredBy: starter,
       actor,
       now: NOW + 100,
     }),
@@ -453,7 +453,7 @@ test("a stage carries only exact image hashes into a new head and asks when one 
       questionId: question.id,
       decision: "approve",
       note: null,
-      answeredBy: "lead",
+      answeredBy: starter,
       actor,
       now: NOW + 100,
     }),
@@ -496,7 +496,7 @@ test("a stage carries only exact image hashes into a new head and asks when one 
           },
         },
       ],
-      sessionId: "ses_1",
+      sessionId: item.sessionId,
       publicUrl: "https://paws.example/",
       base: "base",
       head,
@@ -511,10 +511,10 @@ test("a stage carries only exact image hashes into a new head and asks when one 
       stageReviewApprovedSteps(q, itemId, "visual-proof", "new-head", identical.evidence),
     ),
   ).toBe(true);
-  expect(await findOpenQuestion(db, "ses_1")).toBeNull();
+  expect(await findOpenQuestion(db, item.sessionId)).toBeNull();
   const different = await next("another-head", "changed", true);
   expect(different.asked).toBe(true);
-  const pending = (await findOpenQuestion(db, "ses_1"))!;
+  const pending = (await findOpenQuestion(db, item.sessionId))!;
   const review = await getVisualReview(db, pending.id);
   expect(review?.evidenceIds).toEqual(different.evidence.map(({ id }) => id));
   expect(review?.carried.map(({ evidenceId }) => evidenceId)).toEqual(["changed0"]);

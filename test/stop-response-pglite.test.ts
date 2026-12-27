@@ -15,7 +15,7 @@ import { describePglite, insertWorkItem } from "./pglite-fixtures";
 const item = {
   id: "item",
   branchName: "paws/item",
-  linearIdentifier: "PAS-1",
+  key: "PAS-1",
   checkpoint: null,
 } as WorkItemRecord;
 
