@@ -711,7 +711,9 @@ test("a search for a collapsed grant field opens Add grant", async () => {
 test("admins can change placement order without editing provider configuration", async () => {
   const root = await mount();
   const providers = root.querySelector("#vm-sizes")!;
-  expect(providers.querySelector("a")?.getAttribute("href")).toEndWith("/runner-vms");
+  expect(providers.querySelector('[data-vm-provider="boat"] a')?.getAttribute("href")).toEndWith(
+    "/workspace/plugins/vm-provider/boat",
+  );
   expect(providers.querySelector("select, input")).toBeNull();
   await press(root, '[aria-label="Move boat up"]');
   expect(puts()).toEqual([
@@ -723,7 +725,9 @@ test("admins can change placement order without editing provider configuration",
   ]);
   expect(root.querySelector("ol li")?.textContent).toContain("1. boat");
   expect(root.querySelector("[data-note=order]")?.textContent).toContain("moved to position 1");
-  expect(providers.querySelector('[data-vm-provider="boat"]')?.textContent).toBe("On for new VMs");
+  expect(providers.querySelector('[data-vm-provider="boat"]')?.textContent).toBe(
+    "On for new VMsSettings",
+  );
   expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
   const memberView = await mount(false);
   expect(memberView.querySelector("#vm-sizes")).toBeNull();

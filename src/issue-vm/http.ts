@@ -170,7 +170,7 @@ function parseSpend(body: unknown): SpendChanges | string {
   if (typeof body !== "object" || body === null) return "Expected a JSON object";
   const { monthlyLimitUsd, snapshots } = body as Record<string, unknown>;
   const changes: SpendChanges = {};
-  if (snapshots !== undefined) return "Change provider snapshots in Settings › Runner VMs.";
+  if (snapshots !== undefined) return "Change provider snapshots in Workspace › Plugins.";
   if (monthlyLimitUsd !== undefined) {
     const limit = amount(monthlyLimitUsd, "monthlyLimitUsd");
     if (typeof limit === "string") return limit;

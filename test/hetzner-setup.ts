@@ -46,9 +46,8 @@ export function withHetznerSetup(
 ) {
   return {
     ...plugin,
-    definition: { ...plugin.definition, name: "hetzner" },
+    definition: { ...plugin.definition, name: "hetzner", settings: hetznerVmSettings },
     setup: {
-      description: hetznerVmSettings,
       firstKeyOnly: false,
       ready: true,
       size: null,

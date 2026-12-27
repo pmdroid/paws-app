@@ -19,6 +19,8 @@ import { validSettings } from "./settings-check";
 export {
   pluginSettingsOf,
   runSettingsOf,
+  setupSettingsOf,
+  VM_KEY_SLOT,
   settingNames,
   settingScope,
   usesOldSettings,
@@ -50,7 +52,6 @@ export {
   type VmLifecycleReporter,
   type VmLifecycleStage,
   type VmLifecycleFailureCode,
-  type VmSettingsDescription,
   type IssueLifecycleEvent,
   type IssuePollResult,
   type IssueConnectionChange,
@@ -247,7 +248,7 @@ export {
   createHetznerVmPlugin,
   hetznerVmDefinition,
   hetznerVmSettings,
-  hetznerVmTokenSettings,
+  hetznerVmTokenDefinition,
   inspectHetznerServerType,
   type HetznerServerTypeFacts,
 } from "../../packages/plugin-hetzner/src/plugin";

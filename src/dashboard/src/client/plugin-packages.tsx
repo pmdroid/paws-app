@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
+import { pluginSettingsRequest } from "./plugin-settings";
+import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
 import { Button } from "./ui/button";
 import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
@@ -105,6 +107,8 @@ function agentsHint(agents: readonly Offered[], data: PluginListing): string {
 
 function PluginPackages({ engine }: { engine: string }) {
   const [data, setData] = useState<PluginListing>();
+  const [pagesFailed, setPagesFailed] = useState(false);
+  const [pages, setPages] = useState<{ id: string; label: string }[]>([]);
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
   const [preview, setPreview] = useState<Preview>();
@@ -146,7 +150,19 @@ function PluginPackages({ engine }: { engine: string }) {
       setBusy("");
     }
   };
-  const load = async () => setData(await request("GET"));
+  const load = async () => {
+    const [listing, settings] = await Promise.all([
+      request("GET"),
+      // Why: The list and its install form still work when the settings can't be read.
+      pluginSettingsRequest(engine, "GET").catch((caught) => {
+        journalCaught(caught, "plugin-packages.settings", null);
+        return null;
+      }),
+    ]);
+    setPages(settings?.entries ?? []);
+    setPagesFailed(settings === null);
+    setData(listing);
+  };
   useEffect(() => {
     void run("Loading plugins…", load);
   }, [engine]);
@@ -212,6 +228,20 @@ function PluginPackages({ engine }: { engine: string }) {
   );
   const agentNames = names(agents);
   const groups = byPackage(data?.plugins ?? []);
+  const settingsLink = (id: string, label: string) =>
+    pages.some((page) => page.id === id) && (
+      <a
+        className="btn compact"
+        href={routeHref({ view: "workspace", page: "plugins", plugin: id })}
+        aria-label={`Settings of ${label}`}
+      >
+        Settings
+      </a>
+    );
+  const rows = new Set(
+    [...(data?.plugins ?? []), ...(data?.bundled ?? [])].map(({ kind, id }) => `${kind}:${id}`),
+  );
+  const others = pages.filter(({ id }) => !rows.has(id));
   const shipped =
     preview?.kind === "agent-provider" &&
     (data?.plugins.some((plugin) => plugin.bundledCopy && plugin.id === preview.id) ||
@@ -221,6 +251,11 @@ function PluginPackages({ engine }: { engine: string }) {
   return (
     <div data-design-primitive="">
       {error && <p role="alert">{error}</p>}
+      {pagesFailed && (
+        <p role="alert">
+          Paws can’t read the plugins’ settings, so their links are missing. Reload to try again.
+        </p>
+      )}
       {(busy || note) && <p role="status">{busy || note}</p>}
       {!data && error && (
         <Button
@@ -285,6 +320,7 @@ function PluginPackages({ engine }: { engine: string }) {
               <SettingsRow key={plugin.package} label={plugin.label} hint={detail(versions)}>
                 <div className="settings-panel-actions">
                   <StatusGlyph state={glyph} label={label} />
+                  {settingsLink(`${plugin.kind}:${plugin.id}`, plugin.label)}
                   {data.canInstall && removing !== plugin.package && (
                     <>
                       <Button
@@ -498,7 +534,16 @@ function PluginPackages({ engine }: { engine: string }) {
               label={plugin.label}
               hint={`${kinds[plugin.kind]}${plugin.version ? ` · version ${plugin.version}` : ""}`}
             >
-              <span className="settings-tag">Included</span>
+              <div className="settings-panel-actions">
+                <span className="settings-tag">Included</span>
+                {settingsLink(`${plugin.kind}:${plugin.id}`, plugin.label)}
+              </div>
+            </SettingsRow>
+          ))}
+          {others.length > 0 && <SettingsSection>Other plugins</SettingsSection>}
+          {others.map(({ id, label }) => (
+            <SettingsRow key={id} label={label} hint={kinds[id.split(":")[0] as Kind]}>
+              {settingsLink(id, label)}
             </SettingsRow>
           ))}
         </>

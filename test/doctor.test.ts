@@ -154,7 +154,7 @@ test("doctor reports whether the exe.dev token is present and readable", () => {
   for (const status of ["empty", "unreadable"] as const) {
     const item = exeDev(status);
     expect(item?.ok).toBe(false);
-    expect(item?.fix).toContain("Workspace › Runner VMs");
+    expect(item?.fix).toContain("Workspace › Plugins");
   }
 });
 

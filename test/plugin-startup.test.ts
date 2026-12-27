@@ -57,24 +57,29 @@ async function vmCatalogue(server: LocalServer) {
   return response.json();
 }
 
+type PluginEntry = { id: string; revision: number; workspace: Record<string, unknown> };
+async function pluginEntry(server: LocalServer, name: string) {
+  const response = await (await openLocalPaws(server)).request("/api/settings/plugins");
+  expect(response.status).toBe(200);
+  const { entries } = (await response.json()) as { entries: PluginEntry[] };
+  return entries.find(({ id }) => id === "vm-provider:" + name);
+}
+
 const vmProviders = [
   {
     id: "exe-dev",
     canPlace: true,
     status: { set: false },
-    configuration: { scope: "installation", canEdit: true },
   },
   {
     id: "boat",
     canPlace: true,
     status: { set: false },
-    configuration: { scope: "workspace", canEdit: true },
   },
   {
     id: "hetzner",
     canPlace: false,
     status: { set: false, off: true },
-    configuration: { scope: "installation", canEdit: true, values: { apiToken: null } },
   },
 ];
 
@@ -87,6 +92,16 @@ test.each([undefined, false])(
         expect(await doctor(paws.server)).toBeUndefined();
         expect(await vmCatalogue(paws.server)).toMatchObject({
           plugins: vmProviders,
+        });
+        expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
+          scope: "installation",
+          canEdit: true,
+        });
+        expect(await pluginEntry(paws.server, "boat")).toMatchObject({ scope: "workspace" });
+        expect(await pluginEntry(paws.server, "hetzner")).toMatchObject({
+          scope: "installation",
+          canEdit: true,
+          secrets: [{ id: "token", label: "Hetzner Cloud API token" }],
         });
       } finally {
         await paws.stop();
@@ -181,9 +196,15 @@ test.each([4, undefined])(
               id: "hetzner",
               canPlace: false,
               status: { set: false, off: true },
-              configuration: { scope: "installation", canEdit: true, values: { apiToken: null } },
             },
           ],
+        });
+        // Why: The operator's profile holds the settings, so the page asks only for the first key.
+        expect(await pluginEntry(server, "hetzner")).toMatchObject({
+          canEdit: true,
+          schema: { properties: {} },
+          secrets: [{ id: "token" }],
+          workspace: {},
         });
       };
       const paws = await startPaws(source);
@@ -233,7 +254,10 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
       expect(hetzner).toMatchObject({
         canPlace: false,
         note: expect.stringContaining("public HTTPS address"),
-        configuration: { scope: "installation", restartRequired: true },
+      });
+      expect(await pluginEntry(paws.server, "hetzner")).toMatchObject({
+        restartRequired: true,
+        workspace: { location: "fsn1", serverType: "cpx31", serverHourlyUsd: "0.04" },
       });
       expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
     } finally {
@@ -264,11 +288,13 @@ test("provider configuration, retired off switches and existing secret survive r
             {
               id: "exe-dev",
               status: { off: true },
-              configuration: { values: { exeDevImage: true } },
             },
             { id: "boat", status: { off: false } },
             { id: "hetzner", canPlace: false },
           ],
+        });
+        expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
+          workspace: { exeDevImage: true },
         });
         expect(readSecretFile(token, false)).toBe("fixture-only-key");
         expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
@@ -311,45 +337,48 @@ test("a VM plugin with a declared key appears without enabling placement", async
             label: "Fixture Cloud",
             canPlace: false,
             credential: { key: plugin.name },
-            configuration: { scope: "workspace", canEdit: true, values: { zone: null } },
           },
         ],
       });
       const { request } = await openLocalPaws(paws.server);
-      const save = (provider: string, configuration: unknown) =>
-        request("/api/settings/vm-providers", {
+      const save = async (name: string, values: unknown, expectedRevision?: number) =>
+        request("/api/settings/plugins", {
           method: "PUT",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ provider, configuration }),
+          body: JSON.stringify({
+            id: "vm-provider:" + name,
+            expectedRevision:
+              expectedRevision ?? (await pluginEntry(paws.server, name))?.revision ?? 0,
+            values,
+          }),
         });
+      expect(await pluginEntry(paws.server, plugin.name)).toMatchObject({
+        scope: "workspace",
+        revision: 0,
+        workspace: {},
+      });
       expect((await save(plugin.name, { zone: "bad" })).status).toBe(400);
       expect((await save(plugin.name, { zone: "zone-1" })).status).toBe(200);
+      expect((await save(plugin.name, { zone: "zone-1" }, 0)).status).toBe(409);
       expect((await save("boat", { snapshot: "bsh_123", prepareSnapshot: false })).status).toBe(
         200,
       );
       expect((await save("exe-dev", { exeDevStandalone: true })).status).toBe(200);
-      expect(await vmCatalogue(paws.server)).toMatchObject({
-        plugins: [
-          { configuration: { values: { exeDevStandalone: true, exeDevImage: false } } },
-          { configuration: { values: { snapshot: "bsh_123", prepareSnapshot: false } } },
-          { id: "hetzner" },
-          { configuration: { values: { zone: "zone-1" } } },
-        ],
+      expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
+        workspace: { exeDevStandalone: true },
+        effective: { exeDevStandalone: true, exeDevImage: false },
+      });
+      expect(await pluginEntry(paws.server, "boat")).toMatchObject({
+        workspace: { snapshot: "bsh_123", prepareSnapshot: false },
+      });
+      expect(await pluginEntry(paws.server, plugin.name)).toMatchObject({
+        workspace: { zone: "zone-1" },
       });
       expect((await save(plugin.name, { zone: "zone-2" })).status).toBe(400);
       expect((await save(plugin.name, { zone: "" })).status).toBe(200);
-      expect(await vmCatalogue(paws.server)).toMatchObject({
-        plugins: [
-          {},
-          {},
-          {},
-          {
-            configuration: { values: { zone: null } },
-          },
-        ],
-      });
+      expect((await pluginEntry(paws.server, plugin.name))?.workspace).toEqual({});
       await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
-      expect((await save(plugin.name, { zone: "zone-2" })).status).toBe(404);
+      expect((await save(plugin.name, { zone: "zone-1" })).status).toBe(404);
     } finally {
       await paws.stop();
     }
