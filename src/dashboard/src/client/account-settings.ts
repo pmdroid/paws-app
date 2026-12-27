@@ -79,7 +79,7 @@ export function initializeAccountSettings(
 }
 
 type Tracker = { source: string; label: string; linked: boolean };
-function initializeTrackers(root: HTMLElement, csrf: string) {
+export function initializeTrackers(root: HTMLElement, csrf: string) {
   const section = document.createElement("section");
   section.hidden = true;
   root.append(section);
