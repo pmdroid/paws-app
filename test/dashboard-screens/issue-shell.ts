@@ -21,6 +21,10 @@ api["/api/issues/ENG-102"] = {
 
 const widths = [1440, 390];
 
+async function simple(page: Page): Promise<void> {
+  await showIssueView(page, "simple");
+}
+
 async function detailed(page: Page): Promise<void> {
   await showIssueView(page, "detailed");
 }
@@ -37,7 +41,8 @@ export default [
     path: "/issues/ENG-102",
     api,
     widths,
-    ready: '.issue-layout[data-issue-view="simple"] .issue-title',
+    ready: ".issue-layout .issue-title",
+    act: simple,
   },
   {
     name: "issue-shell-running-detailed",
@@ -78,7 +83,8 @@ export default [
     path: "/issues/ENG-99",
     api,
     widths,
-    ready: '.issue-layout[data-issue-view="simple"] .issue-title',
+    ready: ".issue-layout .issue-title",
+    act: simple,
   },
   {
     name: "issue-shell-merged-detailed",
