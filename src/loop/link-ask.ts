@@ -161,25 +161,7 @@ export function* askWithLinkSteps(
       : {}),
     now: input.now,
   });
-  yield* enqueueJobOnceSteps(q, {
-    queue: JOB_KIND.linkAskReminder,
-    jobKey: `link-ask-reminder:${opened.question.id}`,
-    payload: { questionId: opened.question.id },
-    runAt: input.now + LINK_ASK_REMINDER_MS,
-    now: input.now,
-  });
   return opened;
-}
-
-export async function remindLinkAsk(store: Db, questionId: string, now: number): Promise<boolean> {
-  return await store.transaction(function* (q) {
-    const question = yield* getQuestionSteps(q, questionId);
-    const linkAsk = yield* getLinkAskSteps(q, questionId);
-    if (question?.status !== "open" || linkAsk === null || linkAsk.closedAt !== null) return false;
-    const item = yield* getWorkItemSteps(q, question.itemId);
-    if (item === null || item.cancelRequested || ENDED.has(item.state)) return false;
-    return false;
-  });
 }
 
 export type LinkAskEffectResult = { applied: boolean; jobReady: boolean };

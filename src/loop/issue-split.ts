@@ -120,22 +120,16 @@ function definition(settings: SplitSettings) {
   };
 }
 
-export async function isSubIssue(
-  store: Db,
-  tracker: TrackerAdapter | null,
-  item: WorkItemRecord,
-): Promise<boolean> {
-  if (await store.run((q) => splitPartIdForWorkSteps(q, item))) return true;
-  return false;
+export async function isSubIssue(store: Db, item: WorkItemRecord): Promise<boolean> {
+  return Boolean(await store.run((q) => splitPartIdForWorkSteps(q, item)));
 }
 
 export async function splitLimit(
   store: Db,
-  tracker: TrackerAdapter | null,
   item: WorkItemRecord,
   settings: SplitSettings,
 ): Promise<number> {
-  if (!settings.enabled || (await isSubIssue(store, tracker, item))) return 0;
+  if (!settings.enabled || (await isSubIssue(store, item))) return 0;
   return nativeSplitItem(item) ? settings.maxSubIssues : 0;
 }
 
@@ -179,7 +173,6 @@ export function splitQuestionBody(identifier: string, drafts: readonly SubIssueD
 
 export type SplitToolsInput = {
   store: Db;
-  tracker: TrackerAdapter | null;
   item: WorkItemRecord;
   runId: string;
   repository: string | null;
@@ -189,16 +182,14 @@ export type SplitToolsInput = {
 };
 
 export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools | undefined> {
-  const { store, tracker, item, runId, settings } = input;
+  const { store, item, runId, settings } = input;
   if (!settings.enabled) return undefined;
-  const native = nativeSplitItem(item);
-  const sessionId = native ? questionSession(item) : null;
-  const parentIssueId = item.id;
-  if (sessionId === null || !native) return undefined;
+  if (!nativeSplitItem(item)) return undefined;
+  const sessionId = questionSession(item);
   let proposed = false;
   const propose = async (args: Record<string, unknown>): Promise<string> => {
     if (proposed) throw new Error("This turn already proposed a split.");
-    if (await isSubIssue(store, tracker, item))
+    if (await isSubIssue(store, item))
       throw new Error("This issue is a sub-issue, and a sub-issue cannot be split.");
     const drafts = splitDrafts(args, settings.maxSubIssues);
     if (drafts.some((draft) => draft.title.length > 200))
@@ -208,12 +199,10 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
       if (
         current?.state !== "running" ||
         current.currentRunId !== runId ||
-        nativeSplitItem(current) !== native
+        !nativeSplitItem(current)
       )
         throw new Error("This turn is no longer current.");
-      const workspaceId =
-        (yield* delegatorSteps(q, current))?.workspaceId ??
-        (native ? yield* ownerWorkspaceSteps(q, current.id) : null);
+      const workspaceId = yield* ownerWorkspaceSteps(q, current.id);
       const automatic =
         (yield* approvedSplitCountSteps(q, workspaceId)) >= settings.approvalsBeforeAuto;
       const asked = automatic
@@ -233,7 +222,7 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
         id: ulid(input.now()),
         itemId: item.id,
         workspaceId,
-        parentIssueId: parentIssueId,
+        parentIssueId: item.id,
         parentIdentifier: current.key,
         repository: input.repository,
         drafts,
@@ -304,7 +293,7 @@ export function* startSplitSteps(
     (yield* splitPartsSteps(q, current.id)).length === current.drafts.length
   )
     return;
-  const native = nativeSplitItem(item) && !item.issue;
+  const native = !item.issue;
   const actor = native
     ? yield* resolveNativeSplitActorSteps(q, item, current.decidedBy)
     : yield* followUpActorSteps(q, item, current.decidedBy);

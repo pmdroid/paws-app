@@ -110,7 +110,7 @@ export async function proposePlan(
     return;
   }
   const sessionId = questionSession(item);
-  const parentIssueId = (await state.delegationIssueId(item)) ?? null;
+  const parentIssueId = await state.delegationIssueId(item);
   const repository = await state.store.run((q) => getWorkItemRepositorySteps(q, item.id));
   const now = state.now;
   await state.store.transaction((q) =>
@@ -144,7 +144,7 @@ export function* proposePlanSteps(
   yield* savePlanProposalSteps(q, {
     questionId: asked.question.id,
     itemId: item.id,
-    parentIssueId: parentIssueId,
+    parentIssueId,
     repository: repository ? repositoryIdOf(repository) : null,
     drafts: plan.drafts,
     project: plan.project ?? null,

@@ -2,13 +2,11 @@ import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-re
 import { itemAgentSteps, itemAgentWaitSteps, unsupportedProviderCommand } from "./workspace-agent";
 import { vmRetryQuestionSteps } from "./vm-retry";
 import {
-  activitySession,
   allItemsSteps,
   questionSession,
   assignSessionSteps,
   delegationItemsSteps,
   hasPublishedPullRequestSteps,
-  itemSessionSteps,
   itemsForSessionSteps,
   type MissingAgentAccount,
   type ProfileRole,
@@ -190,7 +188,6 @@ import {
   type SessionActivityState,
 } from "./session-activity";
 import { closeStoppedChange } from "./close-change";
-import { takeLinkedPull } from "./linked-pull";
 import {
   canReportProgressSteps,
   flushPosts,
@@ -1664,21 +1661,7 @@ export class Orchestrator {
         }),
       );
     });
-    jobs.register(JOB_KIND.linkAskReminder, async (job, context) => {
-      const questionId = readString(job.payload, "questionId");
-      if (!(await context.isCurrent()) || questionId === null) return;
-      if (await remindLinkAsk(this.store, questionId, this.now())) await this.flush();
-    });
     jobs.register(JOB_KIND.itemLimitsSaved, () => this.resumeUnderItemLimits());
-    jobs.register(JOB_KIND.reaskQuestion, async (job, context) => {
-      const itemId = readString(job.payload, "itemId");
-      const questionId = readString(job.payload, "questionId");
-      if (!(await context.isCurrent()) || itemId === null || questionId === null) return;
-      if (
-        await reaskDeadQuestion(this.store, { itemId, questionId, jobId: job.id, now: this.now() })
-      )
-        await this.flush();
-    });
     jobs.register(JOB_KIND.runnerSetupCheck, async (job) => {
       const owner = readString(job.payload, "ownerUserId");
       if (owner !== null) await this.checkRunnerSetup(owner);
@@ -1693,14 +1676,12 @@ export class Orchestrator {
       await this.flush();
     });
     jobs.register(JOB_KIND.start, async (job, context) => {
-      if (await this.waitingForConversation(job, context)) return;
       if (await waitingForRunnerSlot(waits, job)) return;
       if (!(await this.runLeasedJob(job, context, () => this.executeRetried(job, context)))) return;
       await this.settleVerifying(job, context);
     });
     jobs.register(JOB_KIND.resume, async (job, context) => {
       if (await this.waitingForItemOwner(job, context)) return;
-      if (await this.waitingForConversation(job, context)) return;
       if (await waitingForRunnerSlot(waits, job)) return;
       if (await this.mergeInsteadOfTurn(job, context)) return;
       await announceFixRound(this.sessionActivityState(), job);
@@ -1728,7 +1709,6 @@ export class Orchestrator {
       const kept = await this.supersededReverify(job, item);
       if (!kept) return;
       job = kept;
-      if (await this.waitingForConversation(job, context)) return;
       await this.failOnLastAttempt(job, context, "reverify", async () => {
         if (await this.reverifyHeld(item)) {
           await this.waitForVerification(job, context, item);
@@ -3330,10 +3310,6 @@ export class Orchestrator {
         await this.assertJobCurrent(itemId);
       }
       if (!(await this.selectRepository(item))) return;
-      if (!(await this.takeLinkedPull(item))) {
-        await this.flush();
-        return;
-      }
       item = (await this.store.run((q) => getWorkItemSteps(q, loaded.id))) ?? item;
       if ((item.state === "queued" || !item.currentRunId) && !(await this.startPolicyReady(item))) {
         if (item.state === "running")
@@ -3892,33 +3868,6 @@ export class Orchestrator {
     }
   }
 
-  private async takeLinkedPull(item: WorkItemRecord): Promise<boolean> {
-    const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-    const repository = current && (await this.repositoryForItem(current));
-    if (!current || !repository) return true;
-    const github = this.githubForRepository(repository);
-    const host = this.codeHost(repository);
-    return takeLinkedPull({
-      store: this.store,
-      item: current,
-      repository,
-      enabled: async () =>
-        storedExperimental(
-          await this.store.run((q) => readSettingSectionsSteps(q, ["experimental"])),
-        ).linkedPullRequests,
-      tracker: null,
-      changes: host?.changes ?? null,
-      canPush: async (signal) =>
-        github !== null &&
-        github.canPush({
-          signal,
-        }),
-      signal: this.authRecoveryController.signal,
-      post: (body) => this.post(item, "thought", body, `${item.id}:linked-pull`),
-      now: this.now(),
-    });
-  }
-
   private async runResponse(
     item: WorkItemRecord,
     task: { mode: ResponseTaskMode },
@@ -4095,17 +4044,6 @@ export class Orchestrator {
         await this.store.transaction((q) =>
           completeArtifactTaskSteps(q, item.id, body, this.now(), finish),
         );
-      } else if (mode === "artifact") {
-        const links = (await this.store.run((q) => listArtifactsSteps(q, item.id)))
-          .filter((artifact) => artifact.state === "uploaded")
-          .map(
-            (artifact) =>
-              `[${artifact.displayName.replace(/[\\[\]]/g, "\\$&")}](<${artifact.assetUrl}>)`,
-          );
-        const body = [activity.resultBody(), ...links].join("\n\n");
-        await this.store.transaction((q) =>
-          completeArtifactTaskSteps(q, item.id, body, this.now(), finish),
-        );
       } else {
         const body = activity.resultBody();
         await this.store.transaction((q) =>
@@ -4260,7 +4198,6 @@ export class Orchestrator {
         await this.post(item, "thought", live.progress, `${item.id}:fix:${item.version}`);
       }
       if (working !== undefined) await startPost(this.sessionActivityState(), working);
-      await this.store.transaction((q) => this.postStatusSteps(q, item, "started"));
       const { promptRunner, replies: pendingReplies } = await this.prepareConversation(item);
       const checkout = await this.runCheckout(item);
       const comments = undefined;
@@ -5575,13 +5512,7 @@ export class Orchestrator {
       return true;
     });
     if (asked === null) throw error;
-    if (asked === false)
-      await this.fail(
-        item,
-        "error",
-        `Someone else committed to this branch and Paws has no session to ask about it.\n\n${message}`,
-      );
-    else await this.flush();
+    await this.flush();
     return null;
   }
 
@@ -6336,7 +6267,6 @@ export class Orchestrator {
         const runner = await runRunnerAvailability(this.store, runId);
         if (runner) runnerName = runner.name;
         const need = runner && runnerWaitReason(runner, this.now()) && (await testNeed?.());
-        const preview = undefined;
         return runner;
       },
       now: () => this.now(),
@@ -6443,15 +6373,14 @@ export class Orchestrator {
     const found = await this.store.run(function* (q) {
       const implementation = (yield* lastSuccessfulImplementationSteps(q, item.id))?.model;
       if (!implementation || implementation !== reviewer.model) return null;
-      const session = null;
-      const workspace = null;
+      const workspaceId = (yield* workStartSteps(q, item.id))?.workspaceId;
       const runners: ReviewerRunner[] = [];
-      for (const runner of [])
+      for (const runner of workspaceId ? yield* workspaceAgentRunnersSteps(q, workspaceId) : [])
         runners.push({
           ...runner,
           catalog: yield* latestModelCatalogSteps(q, runner.runnerId, runner.agent),
         });
-      const unsupported = [];
+      const unsupported = workspaceId ? yield* unsupportedModelsSteps(q, workspaceId) : [];
       const alternatives = reviewerModelAlternatives(implementation, runners, unsupported);
       return { implementation, alternatives };
     });
@@ -10039,7 +9968,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       admission: this.admission,
       ...(this.options.journal ? { log: this.options.journal } : {}),
       handoffForItem: (q, itemId) => this.dependencyHandoffSteps(q, itemId),
-      sessionFor: (q, itemId) => null,
       admissionRepository: (itemId, version) => {
         const entry = this.repositoryAdmissions.get(itemId);
         return entry?.version === version ? (entry.repository ?? undefined) : undefined;
@@ -11223,7 +11151,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   private *announceMergedSteps(q: Q, item: WorkItemRecord): Steps<void> {
     const progress = yield* sessionProgressSteps(this.sessionActivityState(), q, item);
     if (progress) yield* progress.phase(q, "completed");
-    yield* this.postStatusSteps(q, item, "completed");
   }
 
   private *jobCurrentSteps(q: Q, itemId: string): Steps<boolean> {
@@ -12713,7 +12640,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     );
   }
 
-  private questionSession(item: WorkItemRecord): string | null {
+  private questionSession(item: WorkItemRecord): string {
     return item.sessionId;
   }
 
@@ -13224,19 +13151,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       ? await repositoryTools(this.store, item, this.options.readDescriptionConfig)
       : undefined;
     const hostTools = joinHostTools(
-      working
-        ? await linearToolsFor({
-            store: this.store,
-            tracker: null,
-            item,
-          })
-        : undefined,
       repositories,
       working ? await notebookToolsFor(this.notebookInput(item, repository)) : undefined,
       working
         ? await splitToolsFor({
             store: this.store,
-            tracker: null,
             item,
             runId: input.runId,
             repository: repositoryIdOf(repository),
@@ -13923,7 +13842,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const live = await this.beginLive(item.id, liveKey);
     const controller = live.controller;
     const generation = 0;
-    const current = async () => !(await this.stopped(item.id)) && true;
+    const current = async () => !(await this.stopped(item.id));
     try {
       if (bound !== null) {
         const allowed =
@@ -14465,19 +14384,17 @@ export function* workContextValuesSteps(
 ): Steps<WorkContextInput> {
   const taskKey = yield* itemParentTaskKeySteps(q, item.id);
   const classification = taskKey ? yield* getTaskClassificationSteps(q, taskKey) : null;
-  const activities = [];
   const projectOverview = memory
     ? [overview, PROJECT_MEMORY_NOTE].filter(Boolean).join("\n\n")
     : overview;
   const userUpdates = (yield* listLinearTurnsForItemSteps(q, item.id)).map((turn) => turn.body);
-  const sessionContext = "";
   return {
     brief: item.brief,
     projectOverview,
     userUpdates,
     taskContext: classification?.mode !== "clarify" ? (classification?.context ?? "") : "",
-    sessionContext,
-    activities,
+    sessionContext: "",
+    activities: [],
   };
 }
 

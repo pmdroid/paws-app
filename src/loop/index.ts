@@ -76,7 +76,7 @@ export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { authorizeLinearTask } from "./linear-task-access";
 export { restart, halt, askSteps } from "./operations";
-export { decideLinkAsk, remindLinkAsk } from "./link-ask";
+export { decideLinkAsk } from "./link-ask";
 export { VISUAL_REVIEW_NEEDS_LINK, VISUAL_REVIEW_REPLY_NOTE } from "./visual-review";
 export {
   failedReviewFindings,

@@ -300,8 +300,7 @@ function* staleReasonSteps(q: Q, question: StoredQuestion): Steps<string | null>
   if (item.cancelRequested || ENDED_STATES.has(item.state)) return `its task is ${item.state}`;
   if (question.runId !== null && item.currentRunId !== question.runId)
     return "its run is no longer current";
-  if (item.sessionId !== question.sessionId)
-    return "its session moved";
+  if (item.sessionId !== question.sessionId) return "its session moved";
   if (question.kind === "closeout-help")
     return yield* closeoutCandidateMovedSteps(q, question, item);
   if (question.kind === "link") {

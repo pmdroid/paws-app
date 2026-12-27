@@ -72,8 +72,6 @@ type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;
 
 export const EXECUTION_CONTROL_JOB = "execution.control";
 
-const pawsOnly = (item: Pick<WorkItemRecord, "linearIssueId" | "sessionKey">): boolean => true;
-
 const TIMELINE_LINES: Record<string, (name: string) => string> = {
   stop: (name) => `${name} stopped the work.`,
   pause: (name) => `${name} paused the work.`,
@@ -173,28 +171,11 @@ export function createExecutionControls(input: {
     options: { stoppedSession?: boolean },
   ): Steps<WorkItemRecord | null> {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
-    if (pawsOnly(item))
-      return workspaceMemberUsable(member) &&
+    return workspaceMemberUsable(member) &&
         (yield* pawsWorkInWorkspaceSteps(q, item.id, principal.workspaceId)) &&
         (yield* followUpAccessibleSteps(q, item.id, { ...principal, sessionIds }))
         ? item
         : null;
-    const session = null;
-    const workspace = yield* getWorkspaceSteps(q, principal.workspaceId);
-    const clientId = null;
-    return workspaceMemberUsable(member) &&
-      null &&
-      workspace &&
-      null &&
-      (session.stoppedAt === null || options.stoppedSession === true || item.state === "paused") &&
-      session.delegationId === item.delegationId &&
-      session.organizationId === workspace.organizationId &&
-      (sessionIds === null || sessionIds.includes(session.sessionId)) &&
-      (yield* workspaceSessionIdsSteps(q, workspace.id, member.userId, null)).includes(
-        session.sessionId,
-      )
-      ? item
-      : null;
   }
   const audit = (entry: Parameters<typeof auditWorkspaceAccessSteps>[1]) =>
     store.run((q) => auditWorkspaceAccessSteps(q, entry));
