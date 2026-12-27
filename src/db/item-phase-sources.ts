@@ -4,6 +4,7 @@ import { type WorkItemState } from "../core";
 import { type Q, type Steps } from "./db";
 import { type ItemHoldReason } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
+import { itemStateSinceSql } from "./item-state-since";
 import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { type RunnerSetupHold } from "./runner-setup-hold";
@@ -55,7 +56,7 @@ export function* itemPhaseSourcesSteps(
   itemIds: readonly string[],
   now: number,
 ): Steps<ItemPhaseSources> {
-  const { workItem: i, workItemEvent: e, linearSession: s, workspace: w } = q.t;
+  const { workItem: i, linearSession: s, workspace: w } = q.t;
   const { agentWait, runnerCommand } = q.t;
   const { job, runnerWork, runner, runnerSetupHold, itemHold, itemHoldInterval, queuePosition } =
     q.t;
@@ -69,10 +70,7 @@ export function* itemPhaseSourcesSteps(
         version: i.version,
         currentRunId: i.currentRunId,
         createdAt: i.createdAt,
-        stateSince: sql<number | null>`(SELECT max(${e.at}) FROM ${e}
-          WHERE ${e.itemId} = ${i.id} AND ${e.toState} = ${i.state} AND ${e.fromState} <> ${e.toState})`.mapWith(
-          (value) => (value === null ? null : Number(value)),
-        ),
+        stateSince: itemStateSinceSql(q),
         workspaceId: w.id,
       })
       .from(i)

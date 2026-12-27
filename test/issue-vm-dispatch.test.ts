@@ -293,6 +293,56 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
 });
 
+test("an item that waits for an answer keeps its VM awake for five minutes", async () => {
+  const db = await world();
+  await vmHost(db);
+  const driver = createFakeIssueVmDriver();
+  const drivers = { host: driver };
+  let now = Date.now();
+  // Why: A new sweep each time stands for a Paws that restarted.
+  const sweep = () => createIssueVmSweep(db, { drivers, now: () => now })();
+  await tick(db, drivers);
+  const [vm] = await vms(db);
+  await sweep();
+  await db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
+  let version = 100;
+  const moved = async (fromState: string, toState: string) => {
+    await seed(db, (q) =>
+      q.orm.insert(q.t.workItemEvent).values({
+        ...{ itemId: "PAS-1", version: version++, at: now, fromState, toState, event: "test" },
+      }),
+    );
+    await setState(db, toState);
+  };
+  const minutes = (count: number) => (now += count * 60_000);
+  const ops = () => driver.calls.map((call) => call.op);
+
+  await moved("queued", "running");
+  minutes(20);
+  await moved("running", "awaiting_input");
+  await sweep();
+  minutes(1);
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+  await moved("awaiting_input", "running");
+  minutes(10);
+  await moved("running", "awaiting_input");
+  minutes(4);
+  await moved("awaiting_input", "awaiting_input");
+  await sweep();
+  expect(ops()).toEqual(["create"]);
+  minutes(1);
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "asleep", want: "asleep" });
+  expect(ops()).toEqual(["create", "sleep"]);
+  await moved("awaiting_input", "running");
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+  await moved("running", "completed");
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "asleep", want: "asleep" });
+});
+
 test("Stop keeps the guest available for checkpoint and confirmed teardown", async () => {
   const db = await world();
   await vmHost(db);

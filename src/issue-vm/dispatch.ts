@@ -9,6 +9,7 @@ import {
   hasLiveIssueVm,
   openVmAllocationsSteps,
   issueVmBuild,
+  ISSUE_VM_ANSWER_GRACE_MS,
   ISSUE_VM_KEEP_ITEM_STATES,
   upsertIssueVmOversizeSteps,
   latestItemIssueVmSteps,
@@ -515,10 +516,16 @@ function* followIssueVmItemsSteps(
   onPhase?: IssueVmPhaseObserver,
   canPlace?: (provider: string) => boolean | undefined,
 ) {
-  for (const { vm, itemState } of yield* liveIssueVmItemsSteps(q)) {
+  for (const { vm, itemState, itemStateSince } of yield* liveIssueVmItemsSteps(q)) {
     if (onPhase) yield* onPhase(q, vm.itemId, now);
     const drain = itemState === "queued" && canPlace?.(vm.provider) === false;
     if (drain || !ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
+      if (
+        itemState === "awaiting_input" &&
+        itemStateSince !== null &&
+        itemStateSince > now - ISSUE_VM_ANSWER_GRACE_MS
+      )
+        continue;
       if (itemState === "cancelled" && vm.runnerId && vm.want === "awake") {
         const runner = yield* runnerStandingSteps(q, vm.runnerId);
         if (

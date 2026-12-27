@@ -1,6 +1,7 @@
 import { lockVmAllocationBudgetSteps } from "./vm-allocations";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql } from "./item-key";
+import { itemStateSinceSql } from "./item-state-since";
 import type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
 import {
   type AnyColumn,
@@ -44,6 +45,8 @@ export type IssueVmState = (typeof ISSUE_VM_STATES)[number];
 
 const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
 export const ISSUE_VM_KEEP_ITEM_STATES = ["running", "verifying", "recovering", "queued"];
+// Why: A quick answer then costs no sleep and wake.
+export const ISSUE_VM_ANSWER_GRACE_MS = 5 * 60_000;
 const REUSED_ACTION = "issue_vm_reused";
 
 export type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
@@ -423,7 +426,7 @@ export function* claimIssueVmCreateSteps(
   const { issueVm: v, workItem: i } = q.t;
   const found = yield* q.one(
     q.orm
-      .select({ vm: v, itemState: i.state })
+      .select({ vm: v, itemState: i.state, itemStateSince: itemStateSinceSql(q) })
       .from(v)
       .leftJoin(i, eq(i.id, v.itemId))
       .where(eq(v.id, input.id))
@@ -1018,13 +1021,13 @@ export function* liveIssueVmItemsSteps(q: Q) {
   const { issueVm: v, workItem: i } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ vm: v, itemState: i.state })
+      .select({ vm: v, itemState: i.state, itemStateSince: itemStateSinceSql(q) })
       .from(v)
       .innerJoin(i, eq(i.id, v.itemId))
       .where(and(notInArray(v.state, [...ENDED_STATES, "deleting"]), isNull(v.releasedAt)))
       .orderBy(v.id),
   );
-  return rows.map((row) => ({ vm: row.vm as IssueVm, itemState: row.itemState }));
+  return rows.map((row) => ({ ...row, vm: row.vm as IssueVm }));
 }
 
 /* Why: The runner of every issue VM that may still be running, with the item that owns it ("" once released). A failed VM counts until it is deleted, because Paws can mark a VM failed while its machine is awake and its runner still connected. */
