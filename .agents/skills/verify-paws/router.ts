@@ -3,6 +3,12 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 export const model = "recursive/flint-v1.1:free";
+const implementationTools = new Set([
+  "Read",
+  "Edit",
+  "mcp__paws__list_checks",
+  "mcp__paws__run_check",
+]);
 
 export async function openRouter(key: string) {
   const request = globalThis.fetch;
@@ -43,6 +49,7 @@ export async function openRouter(key: string) {
   const token = randomUUID();
   const calls = { messages: 0, responses: 0, refused: 0, errors: [] as number[] };
   let remaining = 45;
+  let toolRounds = 8;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -62,7 +69,9 @@ export async function openRouter(key: string) {
       const data = z
         .looseObject({
           model: z.string(),
-          tools: z.array(z.looseObject({ type: z.string().optional() })).optional(),
+          tools: z
+            .array(z.looseObject({ type: z.string().optional(), name: z.string().optional() }))
+            .optional(),
         })
         .parse(await req.json());
       if (
@@ -76,6 +85,13 @@ export async function openRouter(key: string) {
       ) {
         calls.refused++;
         return new Response(null, { status: 403 });
+      }
+      if (endpoint === "messages" && data.tools) {
+        data.tools = data.tools.filter((tool) => tool.name && implementationTools.has(tool.name));
+        if (data.tools.length && toolRounds-- <= 0) {
+          data.tools = [];
+          delete data.tool_choice;
+        }
       }
       const result = await request(api + "/" + endpoint, {
         method: "POST",
