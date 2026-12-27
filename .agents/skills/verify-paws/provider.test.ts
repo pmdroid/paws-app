@@ -9,11 +9,12 @@ const cycle = ["started", "checked", "stopped"]
 
 test("each boot must pass its own sleep check on the original unit", () => {
   const events = "PAWS pool\nPAWS enrolled\n" + cycle + cycle;
-  expect(providerCycles(events, id).unit).toBe(unit);
-  expect(() => providerCycles(cycle, id)).toThrow();
-  expect(() => providerCycles(events.replace("checked", "missing"), id)).toThrow();
-  expect(() => providerCycles(events.replace("-1-2-4", "-2-2-4"), id)).toThrow();
-  expect(() => providerCycles(events + cycle, id)).toThrow();
+  expect(providerCycles(events, id, 4).unit).toBe(unit);
+  expect(() => providerCycles(events, id, 8)).toThrow();
+  expect(() => providerCycles(cycle, id, 4)).toThrow();
+  expect(() => providerCycles(events.replace("checked", "missing"), id, 4)).toThrow();
+  expect(() => providerCycles(events.replace("-1-2-4", "-2-2-4"), id, 4)).toThrow();
+  expect(() => providerCycles(events + cycle, id, 4)).toThrow();
 });
 
 test("report only recognized failures from the private console", () => {

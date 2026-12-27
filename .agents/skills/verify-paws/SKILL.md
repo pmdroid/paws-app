@@ -55,6 +55,16 @@ PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/
 
 Open the **Workflow** link in `matrix-results.md`. Check the guest boot ID, host and runner IDs, work item, run and command generations in `browser/accepted.json`. Implementation starts at the original head. Checks and review must see the accepted commit. The proof advances the sweep clock past the idle retention period after sleep. Require runner revocation, a stopped QEMU process, disk removal and one closed host billing interval. Compare the two screenshots with the accepted branch and its fresh checkout.
 
+### Local issue VM provider (F57)
+
+Use a disposable KVM host to check the provider itself. In addition to the KVM prerequisites above, enable nested virtualization, allow 11 GiB RAM for QEMU and reserve 40 GiB of free space on the temporary filesystem. Use a checksum-verified sealed Paws Ubuntu issue VM image with LVM, systemd, cloud-init and a runner meeting the checkout’s minimum version. Check that `/usr/bin/mcopy` and the pinned `cloud-hypervisor` and `firmware.fd` under `/usr/local/lib/paws-issue-vm` are installed. Run one proof at a time from the checkout root.
+
+```sh
+TMPDIR=/var/tmp PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/provider.ts
+```
+
+The default guest uses 8 GiB. Set `PAWS_TEST_VM_MEMORY_GB=4` to check the smallest guest size. The launcher prints the evidence directory. Inspect `provider.json` for the host, issue VM and runner IDs. The host boots from an overlay and uses the checkout’s systemd units, thin pool, network setup and Cloud Hypervisor. Verify eligibility and a fresh heartbeat on the same guest runner after wake. Require two successful sleep checks, two closed billing intervals, disk removal and runner revocation after the retention sweep. On failure, use the last phase and any recorded failure to locate the failing step. Pair this receipt with the F57 browser proof for implementation, review and delivery evidence.
+
 ## Behavioral proofs
 
 Start with the proof scenarios covering the changed behavior:

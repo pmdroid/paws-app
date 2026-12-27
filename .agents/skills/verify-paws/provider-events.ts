@@ -27,8 +27,8 @@ export function providerFailure(events: string, boot: string) {
   return null;
 }
 
-export function providerCycles(events: string, id: string) {
-  const unit = issueVmUnit(id, 1, { vcpus: 2, memoryGb: 4 });
+export function providerCycles(events: string, id: string, memoryGb: number) {
+  const unit = issueVmUnit(id, 1, { vcpus: 2, memoryGb });
   const observed = [];
   for (const [, step, name] of events.matchAll(/^PAWS (started|checked|stopped) (\S+)\s*$/gm)) {
     assert.equal(name, unit);
