@@ -1128,6 +1128,10 @@ export function createRemoteAgentRunner(options: {
               isChecks
                 ? (open) =>
                     open.rulecheckMode === input.checksCommand!.rulecheckMode &&
+                    Bun.deepEquals(open.tool, input.checksCommand!.tool) &&
+                    (!input.checkToolHead ||
+                      (open.repository.baseSha === input.checkToolHead &&
+                        (open.repository.mainSha ?? open.repository.baseSha) === input.mainSha)) &&
                     Bun.deepEquals(open.testRetries, input.checksCommand!.testRetries) &&
                     Bun.deepEquals(open.fromCi ?? [], input.fromCi ?? []) &&
                     Bun.deepEquals(open.carried ?? [], input.carried ?? []) &&
@@ -1803,6 +1807,8 @@ export function createRemoteAgentRunner(options: {
                 await owned((q) =>
                   saveCheckpointSteps(q, itemId, { phase: "running", baseSha, wipCommit: baseSha }),
                 );
+              if (input.checkToolHead && baseSha !== input.checkToolHead)
+                throw new Error("The check tool candidate moved before dispatch.");
               const checkpointBase = (await store.run((q) => getWorkItemSteps(q, itemId)))
                 ?.checkpoint?.baseSha;
               /* Why: The owner can commit while the work runs. The work of a folder keeps the
@@ -2970,6 +2976,25 @@ export function createRemoteAgentRunner(options: {
                     error: `${event.artifact.path} was not published: ${event.dropped}.`,
                   }),
                 });
+              } else if (
+                event.type === "artifact" &&
+                !answered &&
+                assigned.type === "checks" &&
+                assigned.tool
+              ) {
+                if (!options.artifacts || event.artifact.path !== assigned.tool.name + ".out")
+                  throw new Error("Unexpected check tool output artifact");
+                await options.artifacts.snapshot(
+                  assigned.runId,
+                  assigned.generation,
+                  event.artifact,
+                );
+                await answerOwned({
+                  runId: assigned.runId,
+                  generation: assigned.generation,
+                  sequence: row.sequence,
+                  answer: JSON.stringify({ ok: true }),
+                });
               } else if (event.type === "artifact" && !answered) {
                 if (!input.publishArtifact || !options.artifacts)
                   throw new Error("Remote artifact publication is unavailable");
@@ -3596,11 +3621,25 @@ export function createRemoteAgentRunner(options: {
             const { lostCommits: _sent, ...rest } = delivered;
             await owned((q) => saveCheckpointSteps(q, itemId, rest));
           }
+          const checkToolOutput =
+            assigned.type === "checks" && assigned.tool && complete.toolReport
+              ? await options.artifacts?.snapshot(
+                  assigned.runId,
+                  assigned.generation,
+                  complete.toolReport.output,
+                )
+              : undefined;
+          if (complete.toolReport && !checkToolOutput)
+            throw new Error("The check tool output artifact is missing.");
           await work.finish(assigned.runId, assigned.generation, ownedStore);
           command = undefined;
           await emit({ type: "prompt_complete", stopReason: complete.stopReason });
           const { usage: _usage, ...run } = scrub(complete);
-          return { ...run, transcriptPath: transcript };
+          return {
+            ...run,
+            ...(checkToolOutput ? { checkToolOutput: checkToolOutput.bytes } : {}),
+            transcriptPath: transcript,
+          };
         } catch (caught) {
           let error = questionError instanceof StaleQuestionOwner ? questionError : caught;
           if (question && questionSession !== null && !(error instanceof StaleQuestionOwner)) {
