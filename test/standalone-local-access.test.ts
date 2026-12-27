@@ -29,6 +29,12 @@ const read: LocalRequestFacts = {
   target: "api",
 };
 const own = { origin: "http://127.0.0.1:8787" };
+const TAILNET_PEER = "100.101.102.103";
+const tailnet = {
+  peer: TAILNET_PEER,
+  host: "agentbox.example.ts.net:8790",
+  origin: "http://agentbox.example.ts.net:8790",
+};
 const link = { fetchSite: "cross-site", fetchMode: "navigate", fetchDest: "document" };
 const check = (change: Partial<LocalRequestFacts>, listening = LISTENING) => {
   const result = checkLocalRequest({ ...read, ...change }, listening);
@@ -48,6 +54,10 @@ describe("the check of a local request", () => {
     ["a link on another site to a page", { ...link, target: "page" }],
     ["a link on another port to a page", { ...link, fetchSite: "same-site", target: "page" }],
     ["the way back from an issue source", { ...link, target: "callback" }],
+    ["a computer on the tailnet", { peer: TAILNET_PEER, host: "agentbox.example.ts.net:8790" }],
+    ["a write by its own page on the tailnet", { ...tailnet, write: true }],
+    ["a tailnet address in its IPv6 form", { peer: "::ffff:100.64.0.1", host: "box:8787" }],
+    ["the IPv6 range of the tailnet", { peer: "fd7a:115c:a1e0::1", host: "box:8787" }],
   ])("allows %s", (_what, change) => expect(check(change)).toBe("allowed"));
 
   test.each<[string, Partial<LocalRequestFacts>, string]>([
@@ -72,7 +82,28 @@ describe("the check of a local request", () => {
     ["a link on another site to data", link, "other_site"],
     ["a frame on another site", { ...link, fetchDest: "iframe", target: "page" }, "other_site"],
     ["a script on another site", { fetchSite: "cross-site", target: "page" }, "other_site"],
+    ["an address just outside the tailnet", { peer: "100.128.0.1" }, "not_this_computer"],
+    ["an address just below the tailnet", { peer: "100.63.255.255" }, "not_this_computer"],
+    ["a public IPv6 address", { peer: "2001:db8::1" }, "not_this_computer"],
+    ["a proxy on the tailnet", { ...tailnet, forwarded: true }, "forwarded"],
+    ["no Host on the tailnet", { ...tailnet, host: null }, "wrong_host"],
+    ["a Host with a path on the tailnet", { ...tailnet, host: "box/x" }, "wrong_host"],
+    [
+      "another name's Origin on the tailnet",
+      { ...tailnet, origin: "http://other.example:8790", write: true },
+      "wrong_origin",
+    ],
+    [
+      "a read from another site on the tailnet",
+      { ...tailnet, fetchSite: "cross-site" },
+      "other_site",
+    ],
   ])("refuses %s", (_what, change, reason) => expect(check(change)).toBe(reason));
+
+  test("opens under this computer's names when it listens on every address", () => {
+    expect(check({}, new URL("http://0.0.0.0:8787"))).toBe("allowed");
+    expect(check({ host: "localhost:8787" }, new URL("http://[::]:8787"))).toBe("allowed");
+  });
 
   test("leaves out the port that HTTP uses by default", () => {
     expect(check({ host: "localhost" }, new URL("http://127.0.0.1:80"))).toBe("allowed");
@@ -230,9 +261,13 @@ describe("a local Paws", () => {
   });
 });
 
-const OTHER_ADDRESS = Object.values(networkInterfaces())
+const ADDRESSES = Object.values(networkInterfaces())
   .flatMap((addresses) => addresses ?? [])
-  .find((address) => address.family === "IPv4" && !address.internal)?.address;
+  .filter((address) => address.family === "IPv4" && !address.internal)
+  .map((address) => address.address);
+const onTailnet = (address: string) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(address);
+const OTHER_ADDRESS = ADDRESSES.find((address) => !onTailnet(address));
+const TAILNET_ADDRESS = ADDRESSES.find(onTailnet);
 
 test.skipIf(OTHER_ADDRESS === undefined)(
   "the peer comes from the connection and not from a header",
@@ -252,8 +287,29 @@ test.skipIf(OTHER_ADDRESS === undefined)(
       const refused = await ask(OTHER_ADDRESS!);
       expect(refused.status).toBe(403);
       expect(await refused.json()).toEqual({
-        error: "This Paws opens only on the computer that it runs on.",
+        error: "This Paws opens only on the computer that it runs on and on its tailnet.",
       });
+    } finally {
+      await server.stop(true);
+      await close();
+    }
+  },
+);
+
+test.skipIf(TAILNET_ADDRESS === undefined)(
+  "opens over plain HTTP under any name for a computer on the tailnet",
+  async () => {
+    const { db, close } = await tempStore();
+    const server = await openToTheNetwork(db);
+    try {
+      const response = await fetch(`http://${TAILNET_ADDRESS}:${server.port}/api/auth/session`, {
+        headers: {
+          host: `agentbox.example.ts.net:${server.port}`,
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("set-cookie")).toContain(`${LOCAL_WORKSPACE_COOKIE}=`);
     } finally {
       await server.stop(true);
       await close();
