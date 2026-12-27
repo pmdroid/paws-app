@@ -1,3 +1,5 @@
+import { boatFlow } from "./boat";
+import type { IssueVmDrivers } from "../../../src/issue-vm";
 import { kvmMachine } from "./kvm";
 import type { FakeStep } from "../../../src/acp/testing/script";
 import assert from "node:assert/strict";
@@ -45,16 +47,29 @@ items:
 `,
 };
 
+async function stopAll(close: Array<() => Promise<unknown>>) {
+  const errors = [];
+  for (const stop of close) {
+    try {
+      await stop();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, "Proof cleanup failed");
+}
+
 async function drive(
   root: string,
   evidence: string,
   relay?: { node: string; url: string; token: string },
+  boatKey?: string,
 ) {
   const image = process.env.PAWS_TEST_VM_IMAGE;
   const reviewerModel = relay ? model : "test-model";
   const { path, head } = await ownersFolder(
     join(root, "owner", "math"),
-    image
+    image || boatKey
       ? {
           ...fixture,
           ".agents/paws.yaml": "version: 1\nvm:\n  resources: {cpus: 2, memory_gb: 4}\n",
@@ -76,6 +91,7 @@ async function drive(
     installAgent(root, "claude");
     installAgent(root, "codex");
   }
+  const nativeFetch = globalThis.fetch;
   const network = refuseNetwork(root, (address) =>
     address.href === "https://api.openai.com/v1/models"
       ? Response.json({ data: [] })
@@ -84,11 +100,17 @@ async function drive(
   try {
     const home = await homeWithClaude(root);
     await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
-    const app = await openPaws({
-      ...machineEnv(root, home, network.path),
-      PAWS_DEFAULT_REVIEWER_AGENT: "codex",
-      PAWS_DEFAULT_REVIEWER_MODEL: reviewerModel,
-    });
+    const drivers: IssueVmDrivers = {};
+    if (boatKey) await withHomeStore(home, (db) => installPackagedPlugin(db, "boat"));
+    const machine = machineEnv(root, home, network.path);
+    const app = await openPaws(
+      {
+        ...machine,
+        PAWS_DEFAULT_REVIEWER_AGENT: "codex",
+        PAWS_DEFAULT_REVIEWER_MODEL: reviewerModel,
+      },
+      boatKey ? { issueVmDrivers: drivers } : undefined,
+    );
     const { send, request, paws } = app;
     close.push(paws.stop);
     assert.equal(app.session.mode, "local");
@@ -128,19 +150,26 @@ async function drive(
     const guest = image
       ? await kvmMachine(root, image, relay ? [] : repair, review, relay)
       : undefined;
-    const host = await addVmHost(app, {
-      root,
-      signIn: "sk-ant-oat01-local",
-      limit: 1,
-      machines: guest?.machines,
-      steps: (command) => (!relay && command.type === "run" ? repair : []),
-      ...(guest
-        ? {}
-        : relay
-          ? { agents, programs: programs(root, relay.node, relay.url, relay.token) }
-          : { programs: () => ({ providerCli: () => review }) }),
-    });
-    close.unshift(host.stop);
+    const boat =
+      boatKey && relay
+        ? await boatFlow({ app, root, evidence, machine, drivers, relay, boatKey, nativeFetch })
+        : undefined;
+    const host =
+      boat ??
+      (await addVmHost(app, {
+        root,
+        signIn: "sk-ant-oat01-local",
+        limit: 1,
+        machines: guest?.machines,
+        steps: (command) => (!relay && command.type === "run" ? repair : []),
+        ...(guest
+          ? {}
+          : relay
+            ? { agents, programs: programs(root, relay.node, relay.url, relay.token) }
+            : { programs: () => ({ providerCli: () => review }) }),
+      }));
+    if (boat) close.push(host.stop);
+    else close.unshift(host.stop);
     const browser = await chromium.launch({
       executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
       args: ["--disable-background-networking"],
@@ -173,10 +202,14 @@ async function drive(
       .object({ itemId: z.string(), key: z.string() })
       .parse(await (await start).json());
     console.log("Work", itemId);
+    await page.goto(origin + "/dashboard/issues/" + key);
+    await page.getByText("Fix integer addition", { exact: true }).first().waitFor();
+    await page.screenshot({ path: join(evidence, "submitted.png") });
     const wait = async (setup: boolean) =>
       waitFor(
         async () => {
           guest?.read();
+          boat?.read();
           const item = await getWorkItem(paws.store, itemId);
           assert(item);
           if (host.failures.length) {
@@ -203,7 +236,7 @@ async function drive(
           await new Promise((resolve) => setTimeout(resolve, 1000));
         },
         {
-          timeoutMs: setup ? 240000 : 480000,
+          timeoutMs: setup ? (boat ? 420000 : 240000) : 480000,
           what: setup ? "runner preparation" : "review and delivery",
         },
       );
@@ -227,7 +260,8 @@ async function drive(
       ["add.py"],
     );
     const kvm = await guest?.finish(paws.store, itemId, head);
-    const commands = kvm?.commands ?? host.ran.map(({ command }) => command);
+    const cloud = await boat?.finish(itemId, head);
+    const commands = cloud?.commands ?? kvm?.commands ?? host.ran.map(({ command }) => command);
     const run = commands.find((c) => c.type === "run");
     assert(run?.type === "run" && run.profile?.agent === "claude");
     assert(commands.some((c) => c.type === "checks" && c.repository.baseSha === diff.headSha));
@@ -241,7 +275,9 @@ async function drive(
       ),
     );
     const sawFix =
-      !!kvm || (relay ? reviewReadFix(root) : await Bun.file(join(root, "read-fix")).exists());
+      !!cloud ||
+      !!kvm ||
+      (relay ? reviewReadFix(root) : await Bun.file(join(root, "read-fix")).exists());
     assert(sawFix, "Codex must read the corrected source");
     await page.goto(origin + "/dashboard/issues/" + key);
     await page.locator("input[name=newBranch]").fill("addition");
@@ -271,6 +307,7 @@ async function drive(
     });
     return {
       kvm,
+      boat: cloud,
       itemId,
       runId: run.runId,
       clients: relay ? "live" : "scripted",
@@ -283,7 +320,7 @@ async function drive(
     };
   } finally {
     try {
-      for (const stop of close) await stop();
+      await stopAll(close);
     } finally {
       network.restore();
     }
@@ -292,8 +329,10 @@ async function drive(
 
 if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
   const live = process.argv[2] === "--live";
+  const boat = process.argv[3] === "--boat";
+  if (boat) assert(live && process.env.PAWS_BOAT_CONFIRM === "one-personal-issue-vm");
   const kvm = process.argv[3] === "--kvm";
-  assert(process.argv.length === (kvm ? 4 : 3));
+  assert(process.argv.length === (kvm || boat ? 4 : 3));
   if (kvm) assert(process.env.PAWS_TEST_VM_IMAGE);
   const evidence =
     !live && process.env.PAWS_EVIDENCE_DIR
@@ -306,13 +345,18 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
   let code;
   try {
     const driverCommand = [process.execPath, "--no-env-file", import.meta.path];
+    let boatKey: string | undefined;
     if (live) {
       const executable = Bun.spawnSync(["node", "-p", "process.execPath"]);
       assert.equal(executable.exitCode, 0);
       driverCommand.push("--drive", realpathSync(executable.stdout.toString().trim()), evidence);
       assert(!process.stdin.isTTY, "Supply the trial key on standard input");
-      const key = (await Bun.stdin.text()).trim();
-      if (!key.startsWith("sk-or-v1-")) throw Error("Missing OpenRouter key");
+      const [key, boatToken] = (await Bun.stdin.text()).trim().split(/\s+/);
+      if (boat) {
+        assert(boatToken?.startsWith("boat_"));
+        boatKey = boatToken;
+      }
+      if (!key?.startsWith("sk-or-v1-")) throw Error("Missing OpenRouter key");
       relay = await openRouter(key, kvm ? join(root, "openrouter.sock") : undefined);
     } else driverCommand.push("--drive-scripted", evidence);
     const child = Bun.spawn(
@@ -337,12 +381,13 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
       {
         env: {
           ...env,
+          PAWS_CLOUDFLARED: boat ? (Bun.which("cloudflared") ?? undefined) : undefined,
           PAWS_TEST_VM_IMAGE: kvm ? process.env.PAWS_TEST_VM_IMAGE : undefined,
           PLAYWRIGHT_BROWSERS_PATH:
             process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME!, ".cache/ms-playwright"),
           PLAYWRIGHT_CHROMIUM_EXECUTABLE: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
         },
-        stdin: relay ? Buffer.from(JSON.stringify([relay.url, relay.token])) : "ignore",
+        stdin: relay ? Buffer.from(JSON.stringify([relay.url, relay.token, boatKey])) : "ignore",
         stdout: "inherit",
         stderr: "inherit",
       },
@@ -373,11 +418,13 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
     root && realpathSync(root) === root && process.env.PAWS_HOME === join(root, "home", ".paws"),
   );
   const evidence = process.argv[2] === "--drive" ? process.argv[4]! : process.argv[3]!;
-  const [url, token] = process.argv[2] === "--drive" ? JSON.parse(await Bun.stdin.text()) : [];
+  const [url, token, boatKey] =
+    process.argv[2] === "--drive" ? JSON.parse(await Bun.stdin.text()) : [];
   const outcome = await drive(
     root,
     evidence,
     process.argv[2] === "--drive" ? { node: process.argv[3]!, url, token } : undefined,
+    boatKey,
   );
   writeFileSync(join(evidence, "accepted.json"), JSON.stringify(outcome), { flag: "wx" });
 } else throw Error("Expected --live or --scripted");

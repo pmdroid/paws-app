@@ -95,8 +95,11 @@ export async function homeWithClaude(root: string): Promise<string> {
   return home;
 }
 
-export async function openPaws(env: Record<string, string>) {
-  const paws = await startPaws(env);
+export async function openPaws(
+  env: Record<string, string>,
+  options?: Parameters<typeof startPaws>[1],
+) {
+  const paws = await startPaws(env, options);
   const { request, session } = await openLocalPaws(paws.server);
   return {
     paws,
