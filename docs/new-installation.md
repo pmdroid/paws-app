@@ -75,13 +75,13 @@ It is ready when it prints `Paws is ready for its first admin.` If something els
 
 ## Install plugins
 
-GitHub is built in. Claude, Codex, OpenCode, exe.dev, Boat and Hetzner ship with Paws too, so a new Paws can start without another plugin. Skip this step unless you want one from this repository instead, such as Linear or GitHub Issues.
+GitHub is built in. Claude, Codex, OpenCode, exe.dev, Boat and Hetzner ship with Paws too, so a new Paws can start without another plugin. Skip this step unless you want one from this repository, such as Linear, Jira, GitHub Issues or exe.dev.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
 2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it:
 
    ```sh
-   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-github-issues packages/plugin-exe-dev
+   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-jira packages/plugin-github-issues
    ```
 
 3. Start Paws again with the same command as before.
