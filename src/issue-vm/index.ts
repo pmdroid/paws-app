@@ -25,7 +25,7 @@ export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./
 export { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
 export { vmAllocationChecks } from "./vm-allocation";
 export { createPreparedIssueVms } from "./prepared-vms";
-export { VM_SNAPSHOT_EVERY_MS, createVmSnapshots } from "./snapshots";
+export { VM_SNAPSHOT_EVERY_MS, createVmSnapshots, runVmSnapshots } from "./snapshots";
 export type { PreparedIssueVms } from "./prepared-vms";
 export { issueVmDriverProblem } from "./plugin-driver";
 export { createIssueVmBootstrap } from "./bootstrap";

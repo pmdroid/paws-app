@@ -369,6 +369,7 @@ import {
   pluginVmId,
   VM_SNAPSHOT_EVERY_MS,
   createVmSnapshots,
+  runVmSnapshots,
   createIssueVmSweep,
   ISSUE_VM_ADVANCE_JOB,
   ISSUE_VM_SWEEP_EVERY_MS,
@@ -2688,12 +2689,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
       created.jobs.register(JOB_KIND.vmSnapshots, (_job, context) =>
-        whileJobSlotReleased(async () => {
-          const jobs = [...snapshotJobs.values()].map((job) => job.run(context.signal));
-          const results = await Promise.allSettled(jobs);
-          if (results.some((result) => result.status === "rejected"))
-            throw new Error("Failed to prepare one or more VM snapshots.");
-        }),
+        whileJobSlotReleased(() => runVmSnapshots(snapshotJobs, context.signal)),
       );
       await enqueueJobOnce(store, {
         queue: JOB_KIND.vmSnapshots,
