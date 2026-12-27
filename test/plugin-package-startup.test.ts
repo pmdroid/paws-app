@@ -268,7 +268,7 @@ test("only GitHub Issues works through GitHub's connection, and only that way", 
   const name = "@pmdroid/paws-plugin-github-issues";
   await store(db, own, { package: name, id: "github-issues" });
   await store(db, other, { package: "other" });
-  const installed = await start({ githubSignIn: true, codeHost: true });
+  const installed = await start({ githubPeople: true, codeHost: true });
   expect(installed.repositoryTracker).toBeUndefined();
   expect(installed.issueSources).toEqual([]);
   const problem = (plugin: string) => stateOf(installed, plugin, "1.0.0").problem;

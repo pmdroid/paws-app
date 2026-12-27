@@ -310,6 +310,7 @@ describe("New work panel", () => {
     let refusal: string | null;
     let lists: Record<string, unknown>;
     let listed: (string | null)[];
+    let repositories: string[];
 
     beforeEach(() => {
       local = {
@@ -324,6 +325,7 @@ describe("New work panel", () => {
       const answer = globalThis.fetch;
       lists = {};
       listed = [];
+      repositories = [];
       globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
         if (String(url) === "/api/local-repositories/browse") {
           const { path } = JSON.parse(String(init?.body));
@@ -341,7 +343,7 @@ describe("New work panel", () => {
           );
         if (String(url) !== "/api/work") return await answer(url, init);
         const modes = [...(local.codeRefusal ? [] : ["code"]), "answer", "artifact", "plan"];
-        return Response.json({ canStart: true, repositories: [], modes, local });
+        return Response.json({ canStart: true, repositories, modes, local });
       }) as unknown as typeof fetch;
       (window.HTMLElement.prototype as unknown as { showPopover: () => void }).showPopover = () =>
         void shown++;
@@ -401,6 +403,24 @@ describe("New work panel", () => {
       expect(root.querySelector<HTMLInputElement>("[data-folder-path]")!.value).toBe("");
       press(root, "[data-new-work-discard]");
       expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("");
+    });
+
+    test("with a GitHub repository, the form says where Paws opens a pull request", async () => {
+      repositories = ["acme/web"];
+      local.codeRefusal = null;
+      const alone = await mounted();
+      expect(choices(alone.root, "repository").options).toEqual(["Choose later", "acme/web"]);
+      expect(alone.root.textContent).toContain("Paws opens a pull request in the repository.");
+      expect(choices(alone.root, "mode").options).not.toContain("Change code");
+      local.folders = [WIDGETS];
+      const { root } = await mounted();
+      expect(choices(root, "repository").options).toEqual([
+        "Choose later",
+        "acme/web",
+        "widgets (branch master)",
+      ]);
+      expect(root.textContent).toContain("In a repository, Paws opens a pull request.");
+      expect(choices(root, "mode").options).toContain("Change code");
     });
 
     test("a folder that Paws refuses shows the reason and keeps what was typed", async () => {
