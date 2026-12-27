@@ -136,7 +136,7 @@ Paws can work on a Git repository that is on the same computer. It makes its own
 2. Open **New work**. Under **Folders on this computer**, select **Choose a folder**. The list starts in the home folder of the user that Paws runs as. Select a name to open that folder, or **Up** to leave it.
 3. Folders marked **Git folder** hold a repository. Select **Use** next to one, and Paws adds it and chooses it as the repository of the new work. If Paws can already see that it can't use a Git folder, the list says why.
 
-Paws takes the branch that is checked out. For another one, enter its name under **Branch** before you select **Use**. Hidden folders aren't in the list, and it shows at most 500 folders at a time. Folders on a network or shared disk are marked, and Paws looks inside only when you open them. For any other folder, enter its full path and select **Add folder**.
+Paws takes the branch that is checked out. For another one, enter its name under **Branch** before you select **Use**. Hidden folders aren't in the list, and it shows at most 500 folders at a time. A network or shared disk is marked, and Paws looks inside only when you open it. Links to such a disk aren't in the list. For any other folder, enter its full path and select **Add folder**.
 
 Paws has another agent or model review each change, by default Codex. Install and sign in Codex too, or set another reviewer in `~/paws.env` and restart Paws. With only Claude, use a different model than the one that does the work, such as `PAWS_DEFAULT_REVIEWER_AGENT=claude` and `PAWS_DEFAULT_REVIEWER_MODEL=claude-sonnet-5-6`. With two agents, choose which one does the work under **Workspace › Agents**.
 

@@ -122,6 +122,9 @@ test("the list doesn't touch network disks, not even through a link", async () =
   await ownersFolder(join(home, "away disk", "shop"));
   symlinkSync(join(home, "away disk", "shop"), join(home, "link"));
   symlinkSync("link", join(home, "link-to-link"));
+  symlinkSync(home, join(home, "closer", "back"));
+  symlinkSync("closer/back/away disk/shop", join(home, "link-in-the-middle"));
+  symlinkSync("closer/../code", join(home, "near"));
   const mount = (path: string, kind: string) =>
     `36 35 0:42 / ${path.replaceAll(" ", "\\040")} rw,noatime shared:1 - ${kind} server:/disk rw`;
   const browse = createFolderBrowser({
@@ -142,21 +145,34 @@ test("the list doesn't touch network disks, not even through a link", async () =
     ["away disk", false, elsewhere],
     ["closer", false, null],
     ["code", false, null],
-    ["link", false, elsewhere],
-    ["link-to-link", false, elsewhere],
+    ["near", false, null],
   ]);
   expect(await reasons(join(home, "away disk"))).toEqual([["shop", true, null]]);
+  const path = join(home, "away disk", "shop");
+  expect((await folders().register({ actor, path, branch: null, name: "away" })).ok).toBe(true);
+  const automounter = createFolderBrowser({
+    store,
+    mounts: async () => mount(join(home, "away disk"), "autofs"),
+  });
+  expect(await automounter(actor.workspaceId, join(home, "away disk"))).toMatchObject({
+    folders: [{ name: "shop", git: true, refusal: null, added: true }],
+  });
+  expect(await automounter(actor.workspaceId, home)).toMatchObject({
+    folders: [{ refusal: elsewhere }, { name: "closer" }, { name: "code" }, { name: "near" }],
+  });
 });
 
 test("a folder that doesn't answer gets a reason and is asked only once at a time", async () => {
   const home = fresh();
   let asked = 0;
+  const reached = Promise.withResolvers<void>();
   const away = Promise.withResolvers<string>();
   const browse = createFolderBrowser({
     store,
-    patienceMs: 1,
+    patienceMs: 300,
     mounts: () => {
       asked++;
+      reached.resolve();
       return away.promise;
     },
   });
@@ -166,8 +182,10 @@ test("a folder that doesn't answer gets a reason and is asked only once at a tim
   } as const;
   expect(await browse(actor.workspaceId, home)).toEqual(silent);
   expect(await browse(actor.workspaceId, home)).toEqual(silent);
+  await reached.promise;
   expect(asked).toBe(1);
   away.resolve("");
+  while (!(await browse(actor.workspaceId, home)).ok) await Bun.sleep(1);
 });
 
 test("a list of very many folders says that there are more", async () => {

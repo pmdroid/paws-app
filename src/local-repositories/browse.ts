@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { listLocalRepositoriesSteps, storedWorkspaceModeSteps, type Db } from "../db";
 import { placeRefusal, refusalOf, refused } from "./folder-check";
-import { leadsTo, readMounts, slowDisksBelow } from "./slow-disks";
+import { isOn, leadsTo, readMounts, slowDisksBelow } from "./slow-disks";
 import type { BrowsedFolder, BrowseResult } from "./types";
 
 const MAX_FOLDERS = 500;
@@ -36,15 +36,13 @@ async function look(
   slow: readonly string[] = [],
 ): Promise<BrowsedFolder | null> {
   try {
-    if (await leadsTo(slow, shown))
-      return {
-        name,
-        path: shown,
-        open: true,
-        git: false,
-        refusal: ELSEWHERE,
-        added: added.has(shown),
-      };
+    if (isOn(slow, shown)) {
+      const known = added.has(shown);
+      const refusal = known ? null : ELSEWHERE;
+      return { name, path: shown, open: true, git: known, refusal, added: known };
+    }
+    // Why: Whether such a link leads to a file or a folder shows only on the disk itself.
+    if (await leadsTo(slow, shown)) return null;
     // Why: Paws adds only the real folder, so a link in the list stands for the place it leads to.
     const path = await realpath(shown);
     if (!(await stat(path)).isDirectory()) return null;
