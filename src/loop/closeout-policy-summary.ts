@@ -14,6 +14,12 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 
+/* Why: Open work can still need the stages of the last policy that Paws could read. */
+function keepStages(summary: PolicySummary, old: unknown): PolicySummary {
+  const stages = (old as PolicySummary | undefined)?.stages;
+  return summary.ok || !stages ? summary : { ...summary, stages };
+}
+
 export async function saveMirrorPolicySummary(
   store: Db,
   workspaceId: string,
@@ -37,7 +43,10 @@ export async function saveMirrorPolicySummary(
     const newer = base !== null && base === old?.commit;
     if (old && ((!newer && readAt <= old.readAt) || (older && !refresh))) return;
     const cached = old?.summary as PolicySummary | undefined;
-    const policy = older || cached?.commit === commit ? cached : await policySummary(path, commit);
+    // Why: A summary saved by an older Paws doesn't name the stages.
+    const complete = cached?.commit === commit && (!cached.ok || cached.stages !== undefined);
+    const policy =
+      older || complete ? cached : keepStages(await policySummary(path, commit), cached);
     const saved = await store.run((q) =>
       saveCloseoutPolicySummarySteps(
         q,
@@ -71,7 +80,13 @@ async function saveGitHubPolicySummary(
     signal.throwIfAborted();
     const old = await store.run((q) => closeoutPolicySummarySteps(q, workspaceId, repository));
     if (old && readAt <= old.readAt) return;
-    const row = { workspaceId, repository, commit: main.commit, readAt, summary };
+    const row = {
+      workspaceId,
+      repository,
+      commit: main.commit,
+      readAt,
+      summary: keepStages(summary, old?.summary),
+    };
     if (await store.run((q) => saveCloseoutPolicySummarySteps(q, row, old ?? null))) return;
   }
 }
@@ -98,15 +113,16 @@ export async function refreshCloseoutPolicySummary(options: {
   } catch (error) {
     options.signal.throwIfAborted();
     journalCaught(error, "closeout-policy.refresh", null);
+    const old = await store.run((q) => closeoutPolicySummarySteps(q, workspaceId, repository));
     await store.run((q) =>
       saveCloseoutPolicySummarySteps(q, {
         workspaceId,
         repository,
         readAt: now,
-        summary: {
-          ok: false,
-          message: "Paws could not refresh this repository's Closeout policy.",
-        },
+        summary: keepStages(
+          { ok: false, message: "Paws could not refresh this repository's Closeout policy." },
+          old?.summary,
+        ),
       }),
     );
   }

@@ -157,3 +157,18 @@ test("a cancelled attempt or non-independent turn cannot return a pass", async (
   await expect(run(attempt, f.host)).rejects.toThrow();
   expect(f.closed()).toBe(1);
 });
+
+test("cancelling ends a check that never answers", async () => {
+  const f = stageFixture();
+  const started = Promise.withResolvers<void>();
+  const invoke = installStage(
+    stage([], () => {
+      started.resolve();
+      return new Promise(() => {});
+    }),
+  );
+  const result = invoke(attempt, f.host);
+  await started.promise;
+  f.controller.abort(new Error("Cancelled"));
+  await expect(result).rejects.toThrow("Cancelled");
+});

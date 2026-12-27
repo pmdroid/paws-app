@@ -244,6 +244,7 @@ import {
   standaloneWorkspace,
   storedLinearWorkspace,
   ISSUE_SOURCE_TARGET,
+  pluginPackagesSteps,
 } from "./db";
 import {
   METRICS_FLUSH_EVERY_MS,
@@ -275,6 +276,7 @@ import {
   installedPluginChecks,
   journalOldPluginSettings,
   keepBundledAgents,
+  missingStage,
   movedPluginChecks,
   pluginSetup,
   runPluginCli,
@@ -392,6 +394,8 @@ import {
   importLinearUploadManifests,
   backfillRunProfiles,
   repositoryCommentFilter,
+  BUILTIN_VERIFY_STAGES,
+  verifyRegistrations,
 } from "./loop";
 import {
   PROBE_COLLECT_JOB,
@@ -2962,7 +2966,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           )
         : Promise.resolve(null);
       const attached = attachOrchestrator({
-        verifyStages: vmPlugins.experimental ? options?.verifyStages : undefined,
+        verifyStages: verifyRegistrations(
+          BUILTIN_VERIFY_STAGES,
+          options?.verifyStages ?? [],
+          installedPlugins.stages,
+        ),
+        missingStage: async (id) =>
+          missingStage(installedPlugins, await store.run(pluginPackagesSteps), id),
         pluginHost:
           vmPlugins.experimental || agentPlugins
             ? {

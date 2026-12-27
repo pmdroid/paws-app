@@ -8,9 +8,13 @@ import {
   JobLoop,
   OutboxDispatcher,
   beginImplementRun,
+  bindWorkItemRepository,
   postgresDb,
+  finishRunnerWorkSteps,
+  insertRunnerResultSteps,
   insertRunSteps,
   markRunSteps,
+  saveRunProfileSteps,
   type ApprovedAgentPackage,
   setCurrentRunSteps,
   getRunProfileSteps,
@@ -24,6 +28,12 @@ import {
 import { runDir } from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator, backfillRunProfiles } from "../src/loop";
+import { createFakeGitReader } from "../src/closeout-spec";
+import { readMirrorRepositoryConfig } from "../src/repository-config";
+import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
+import { runnerWorkFixture } from "./runner-work-fixture";
+import { stage } from "./stage-fixture";
+import { repositoryBinding } from "./repository-binding";
 import { packaged } from "./agent-package";
 import { tempStore } from "./pglite";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
@@ -51,9 +61,9 @@ async function store(): Promise<Db> {
   return db;
 }
 
-function home(): string {
+function home(config?: string): string {
   const root = tempHome();
-  const settings = useMemorySettings(root);
+  const settings = useMemorySettings(root, config);
   cleanups.push(() => {
     settings.release();
     rmSync(root, { recursive: true, force: true });
@@ -83,9 +93,15 @@ type Internals = {
   candidateFor(runId: string): Promise<unknown>;
   reconcileWaitingProfiles(): Promise<number>;
   applyAgentSettingsToWaiting(): Promise<number>;
+  checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
 };
 
-function worker(db: Db, root: string, now = 1000): Internals {
+function worker(
+  db: Db,
+  root: string,
+  now = 1000,
+  options: Partial<ConstructorParameters<typeof Orchestrator>[0]> = {},
+): Internals {
   const clock = new FakeClock(now);
   return new Orchestrator({
     store: db,
@@ -93,8 +109,135 @@ function worker(db: Db, root: string, now = 1000): Internals {
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     clock,
+    ...options,
   }) as unknown as Internals;
 }
+
+test("a run keeps its old check until its work is saved, then a new one pins the new version", async () => {
+  const f = await runnerWorkFixture();
+  cleanups.push(() => f.close());
+  const root = home("[experimental]\nplugin_system = true\n");
+  await writeAgentSettings(root, { defaults: first });
+  const plugin = stage([], async () => ({ kind: "pass", evidence: [] }));
+  const definition = { ...plugin.definition, implementationVersion: "2" };
+  let down = true;
+  const resume = () =>
+    worker(f.db, root, f.clock.at, {
+      verifyStages: [{ plugin: { ...plugin, definition } }],
+      async readRepositoryConfig(path) {
+        if (down) return { vm: { packages: [] }, kind: "unavailable", error: "GitHub is down" };
+        const yaml = "version: 1\npipeline:\n  - use: verify-widgets\n";
+        return readMirrorRepositoryConfig(path, createFakeGitReader({ ".agents/paws.yaml": yaml }));
+      },
+    });
+  const pipeline = [{ stageId: "verify-widgets", implementationVersion: "1", config: {} }];
+  await f.db.run((q) =>
+    saveRunProfileSteps(q, f.run.id, { profiles: first, pipeline }, f.clock.at),
+  );
+  const item = async () => (await getWorkItem(f.db, f.item.id))!;
+  const keepsRun = async () => {
+    const paws = resume();
+    expect((await paws.ensureRun(await item())).id).toBe(f.run.id);
+    expect(await paws.checkRunProfiles(await item(), f.run.id)).toBe(true);
+  };
+
+  const { command, result } = await f.admit(1);
+  await keepsRun();
+
+  await seed(f.db, (q) =>
+    q.orm.insert(q.t.runBundle).values({
+      ...{ id: "bundle", workspaceId: f.workspaceId, repository: "fixture/repository" },
+      ...{ runId: f.run.id, itemId: f.item.id, commandId: command.id, generation: 1 },
+      ...{ kind: "candidate", sequence: 0, status: "ready", reservedAt: f.clock.at },
+      ...{ createdAt: f.clock.at, readyAt: f.clock.at, outcome: { stopReason: "end_turn" } },
+    }),
+  );
+  f.clock.at = command.expiresAt + RUNNER_LEASE_GRACE_MS + 1;
+  await keepsRun();
+
+  // Why: Recorded and ended, but still marked as lost, as when Paws publishes for a runner that went away.
+  const row = { runId: f.run.id, generation: 1, commandId: command.id, receivedAt: f.clock.at };
+  await f.db.transaction((q) =>
+    insertRunnerResultSteps(q, { ...row, payload: JSON.stringify(result) }),
+  );
+  await f.db.transaction((q) => finishRunnerWorkSteps(q, f.run.id, 1, f.clock.at));
+  await seed(f.db, (q) =>
+    q.orm
+      .update(q.t.runnerWork)
+      .set({ lostAt: f.clock.at })
+      .where(eq(q.t.runnerWork.runId, f.run.id)),
+  );
+  // Why: Without main's settings a new run would lose the check, and the work could merge unchecked.
+  await expect(resume().ensureRun(await item())).rejects.toThrow("GitHub is down");
+  expect((await item()).currentRunId).toBe(f.run.id);
+  down = false;
+  const next = await resume().ensureRun(await item());
+  expect(next.id).not.toBe(f.run.id);
+  expect(await profileOf(f.db, next.id)).toMatchObject({
+    pipeline: [{ stageId: "verify-widgets", implementationVersion: "2" }],
+  });
+}, 30_000);
+
+test("a run from before its repository was known gives way to one with the repository's checks", async () => {
+  const db = await store();
+  const root = home("[experimental]\nplugin_system = true\n");
+  await writeAgentSettings(root, { defaults: first });
+  let yaml = "version: 1\npipeline:\n  - use: verify-widgets\n";
+  const resume = () =>
+    worker(db, root, 1000, {
+      verifyStages: [{ plugin: stage([], async () => ({ kind: "pass", evidence: [] })) }],
+      readRepositoryConfig: (path) =>
+        readMirrorRepositoryConfig(path, createFakeGitReader({ ".agents/paws.yaml": yaml })),
+    });
+  await insertQueuedItem(db, { id: "late", now: 1000 });
+  const run = async () => resume().ensureRun((await getWorkItem(db, "late"))!);
+
+  const early = await run();
+  expect(await run()).toMatchObject({ id: early.id });
+  expect(await profileOf(db, early.id)).not.toHaveProperty("pipeline");
+
+  await bindWorkItemRepository(
+    db,
+    "late",
+    repositoryBinding({ id: "fixture/repository", baseSha: "a".repeat(40) }),
+  );
+  const checks = yaml;
+  yaml = "version: 1\n";
+  expect(await run()).toMatchObject({ id: early.id });
+  // Why: A broken file can still name a check, so the work waits for a readable one.
+  yaml = checks + "bogus: 1\n";
+  await expect(run()).rejects.toThrow("bogus");
+  yaml = checks;
+  const next = await run();
+  expect(next.id).not.toBe(early.id);
+  expect(await profileOf(db, next.id)).toMatchObject({
+    pipeline: [{ stageId: "verify-widgets", implementationVersion: "1" }],
+  });
+  expect(await run()).toMatchObject({ id: next.id });
+});
+
+test("a retry of a run without its checks reads them again", async () => {
+  const f = await runnerWorkFixture();
+  cleanups.push(() => f.close());
+  const root = home("[experimental]\nplugin_system = true\n");
+  await writeAgentSettings(root, { defaults: first });
+  const yaml = "version: 1\npipeline:\n  - use: verify-widgets\n";
+  const paws = worker(f.db, root, f.clock.at, {
+    verifyStages: [{ plugin: stage([], async () => ({ kind: "pass", evidence: [] })) }],
+    readRepositoryConfig: (path) =>
+      readMirrorRepositoryConfig(path, createFakeGitReader({ ".agents/paws.yaml": yaml })),
+  });
+  await f.db.run((q) => saveRunProfileSteps(q, f.run.id, { profiles: first }, f.clock.at));
+  await f.admit(1);
+  await f.db.run((q) => markRunSteps(q, f.run.id, "lost", f.clock.at));
+  const payload = { reason: "transient_failure", runId: f.run.id };
+  paws.leasedJobs.set(f.item.id, { payload });
+  const next = await paws.ensureRun((await getWorkItem(f.db, f.item.id))!);
+  expect(next.id).not.toBe(f.run.id);
+  expect(await profileOf(f.db, next.id)).toMatchObject({
+    pipeline: [{ stageId: "verify-widgets" }],
+  });
+}, 30_000);
 
 test("a second worker with a fresh home recovers the saved identity after the defaults changed", async () => {
   const db = await store();

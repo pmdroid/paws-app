@@ -106,6 +106,22 @@ With `rerun.ci.run: failed`, the fix after failed GitHub CI on a commit Closeout
 
 Runners need version 0.1.102 or newer for these keys; Paws places work only on such runners.
 
+## Use a check from a plugin
+
+Set `kind` to the ID of an [installed plugin](plugins.md) that checks work, and put its settings under `config`:
+
+```yaml
+items:
+  - id: blackbox
+    kind: black-box-verifier
+    gate: beforePR
+    paths: ["src/**"]
+    config:
+      scenarios: approved
+```
+
+Work whose changed files match `paths` never merges without this check. If the plugin isn't installed, didn't start or is turned off, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or turn it on, restart Paws if you installed it, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
+
 ## Configure a repository in `.agents/paws.yaml`
 
 Every repository needs a valid `.agents/paws.yaml` on `origin/main` before Paws starts work. Paws holds new work in that repository until the file is present and valid. This is the smallest valid file.

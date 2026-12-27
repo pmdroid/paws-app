@@ -396,7 +396,10 @@ test("an invalid repository config holds a new start while an existing run stays
 
 test.each([
   ["plugins:\n  stage:unknown:\n    token: marker", "Unknown plugin namespace"],
-  ["pipeline: [{use: unknown, with: {key: marker}}]", "unknown is not an installed verify stage"],
+  [
+    "pipeline: [{use: unknown, with: {key: marker}}]",
+    "needs the unknown plugin, which isn't installed or didn't start",
+  ],
 ])("%s holds the queued item without logging YAML values", async (yaml, reason) => {
   const { db, close } = await tempStore();
   open.push(close);

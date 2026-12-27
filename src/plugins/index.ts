@@ -402,6 +402,7 @@ export {
 export { BUNDLED_PLUGINS, MOVED_PLUGINS, SHIPPED_PLUGIN_IDS } from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
+export { missingStageNeeds } from "./stage-needs";
 export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";
 export {
   checkPluginInputs,

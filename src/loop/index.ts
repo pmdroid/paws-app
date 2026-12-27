@@ -121,3 +121,4 @@ export { refreshCloseoutPolicySummary } from "./closeout-policy-summary";
 
 export { pluginSettings } from "./plugin-inputs";
 export { installStage, type StageHost } from "./stage-context";
+export { BUILTIN_VERIFY_STAGES, verifyRegistrations } from "./verify-stages";

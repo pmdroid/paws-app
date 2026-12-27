@@ -25,6 +25,7 @@ import {
   packageName,
   PluginPackageError,
   replacesBundled,
+  requireStageNeeds,
   type PluginManifest,
   type PluginPackage,
 } from "./manifest";
@@ -69,8 +70,9 @@ const integrityOf = (archive: Uint8Array) =>
 
 function installable(archive: Uint8Array): PluginPackage {
   const plugin = readPluginArchive(archive);
-  if (["stage", "code-host"].includes(plugin.manifest.kind))
+  if (plugin.manifest.kind === "code-host")
     throw new PluginPackageError("Paws can't install plugins of this kind yet.");
+  if (plugin.manifest.kind === "stage") requireStageNeeds(plugin.manifest.needs);
   return plugin;
 }
 
@@ -358,7 +360,9 @@ export function createPluginPackages(options: {
                 ? "This plugin is still connected. Disconnect it first."
                 : kind === "vm-provider"
                   ? "This plugin still has VMs. Wait until Paws has deleted them."
-                  : "This plugin still has accounts. Remove them first.",
+                  : kind === "stage"
+                    ? "Open work still needs this check. Finish or cancel that work first."
+                    : "This plugin still has accounts. Remove them first.",
             );
         }
         yield* deletePluginPackageSteps(q, name);
