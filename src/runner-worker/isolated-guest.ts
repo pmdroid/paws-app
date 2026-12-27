@@ -1,14 +1,14 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-// Security: Only root-owned installation files can be mounted into the browser. A
-// same-UID agent must not swap a parent directory, package module or executable.
+/* Security: Only root-owned installation files can be mounted into a check. A
+ * same-UID agent must not swap a parent directory, package module or executable. */
 export function trustedCheckInstall(path: string, tree = false): string {
   const full = realpathSync(path);
   const check = (entry: string) => {
     const info = lstatSync(entry);
     if (info.uid !== 0 || (info.mode & 0o022) !== 0 || info.isSymbolicLink())
-      throw new Error("Browser runtime must be a sealed system installation.");
+      throw new Error("Check runtime must be a sealed system installation.");
     return info;
   };
   for (let parent = full; ; parent = dirname(parent)) {
@@ -21,7 +21,7 @@ export function trustedCheckInstall(path: string, tree = false): string {
         const entryPath = join(folder, entry);
         const stat = check(entryPath);
         if (stat.isDirectory()) walk(entryPath);
-        else if (!stat.isFile()) throw new Error("Unsafe browser runtime entry.");
+        else if (!stat.isFile()) throw new Error("Unsafe check runtime entry.");
       }
     };
     walk(full);
@@ -34,10 +34,10 @@ export function trustedCheckInstall(path: string, tree = false): string {
 export function assertIsolatedCheckGuest(marker: string, proc = "/proc", uid = process.getuid?.()) {
   const info = lstatSync(marker, { throwIfNoEntry: false });
   if (uid === undefined || uid === 0 || !info?.isFile() || info.uid !== 0 || info.mode & 0o022)
-    throw new Error("Browser checks require a dedicated issue VM.");
+    throw new Error("Isolated checks require a dedicated issue VM.");
   const unit = readFileSync(join(proc, String(process.pid), "cgroup"), "utf8").trim();
   if (!unit.includes("/paws-agent@") || !unit.endsWith(".service"))
-    throw new Error("Browser checks require a dedicated runner execution service.");
+    throw new Error("Isolated checks require a dedicated runner execution service.");
   for (const pid of readdirSync(proc)) {
     if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
     try {
