@@ -46,6 +46,18 @@ export function stageToolCommand(
 }
 
 export async function stageToolResult(name: string, result: RunAgentResult): Promise<ToolResult> {
+  const failure = result.errorMessage ?? "";
+  if (result.timedOut || /ran longer than/i.test(failure))
+    throw new Error("The isolated check tool timed out.");
+  if (/checksum/i.test(failure)) throw new Error("The check tool checksum did not match.");
+  if (/downloading|download|public internet/i.test(failure))
+    throw new Error("The runner could not download a trusted check tool.");
+  if (/larger than|wrote more|output limit/i.test(failure))
+    throw new Error("The check tool exceeded its size limit.");
+  if (/configuration not allowed/i.test(failure))
+    throw new Error("The checkout contains an unsupported scanner configuration.");
+  if (/isolated environment/i.test(failure))
+    throw new Error("The runner does not support the required check sandbox.");
   const report = result.toolReport;
   const output = result.checkToolOutput;
   if (
