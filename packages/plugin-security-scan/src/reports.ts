@@ -10,7 +10,8 @@ export type SecurityFinding = {
   severity: Severity;
 };
 function object(value: unknown): Row {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid report");
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Invalid report");
   return value as Row;
 }
 function array(value: unknown): unknown[] {
@@ -18,7 +19,12 @@ function array(value: unknown): unknown[] {
   return value;
 }
 function label(value: unknown): string {
-  if (typeof value !== "string" || !value || value.length > 256 || /[\u0000-\u001f\u007f]/u.test(value))
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.length > 256 ||
+    /[\u0000-\u001f\u007f]/u.test(value)
+  )
     throw new Error("Invalid report label");
   return value;
 }
@@ -61,9 +67,11 @@ export function packageFindings(report: string): SecurityFinding[] {
   for (const value of array(document.vulnerabilities ?? [])) {
     const vulnerability = object(value);
     const rule = label(vulnerability.id);
-    const scores = array(vulnerability.ratings ?? []).map(object).flatMap(({ score }) =>
-      typeof score === "number" && score >= 0 && score <= 10 ? [score] : [],
-    );
+    const scores = array(vulnerability.ratings ?? [])
+      .map(object)
+      .flatMap(({ score }) =>
+        typeof score === "number" && score >= 0 && score <= 10 ? [score] : [],
+      );
     if (!scores.length) throw new Error("Vulnerability has no numerical severity");
     const score = Math.max(...scores);
     const severity = score >= 9 ? "P0" : score >= 7 ? "P1" : score >= 4 ? "P2" : "P3";
@@ -92,7 +100,11 @@ export function packageFindings(report: string): SecurityFinding[] {
   }
   return findings;
 }
-export function newFindings(head: readonly SecurityFinding[], base: readonly SecurityFinding[], accepted: readonly string[]): SecurityFinding[] {
+export function newFindings(
+  head: readonly SecurityFinding[],
+  base: readonly SecurityFinding[],
+  accepted: readonly string[],
+): SecurityFinding[] {
   const known = new Set([...base.map(({ key }) => key), ...accepted]);
   return head.filter(({ key }) => {
     if (known.has(key)) return false;
