@@ -26,3 +26,4 @@ proof-evidence
 codemod-report.md
 __pycache__/
 test/fixtures/tmp-plugin-*
+test/fixtures/plugin-tmp-*

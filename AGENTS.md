@@ -153,6 +153,8 @@ Import another module only through its `index.ts`. `test/boundaries.test.ts` fai
 
 Each plugin's source lives in its own folder in `packages/`. Paws ships it through the imports in `src/plugins/index.ts`, the only file in `src` that may import these packages. `plugin.ts` holds the plugin; `index.ts` is the entry of the npm package, built with `bun src/index.ts plugin build packages/<name>`. exe.dev has no npm entry yet. `MOVED_PLUGINS` in `src/plugins/shipped.ts` names the only package that may replace a shipped copy. The runner uses this code too, so `deploy/linux/package.py` puts each package's `src` in the runner's archive.
 
+`bun run plugin:prepare [name…]` builds, checks and packs the packages that Paws can install, on an unchanged, current `main` with the locked libraries, and prints the publish commands for what isn't on npm yet; it never publishes. `bun run plugin:verify [name…]` compares them with npm afterwards and prints each `release` entry for `MOVED_PLUGINS`. A published version can't be replaced, so a later change needs a new version in the package and its plugin.
+
 The stages of Paws itself (`implement`, `checks` and `review`) stay under named directories inside the plugins module's `builtins/` folder.
 
 A plugin may import files in its own directory, the plugin API at `src/plugins/api.ts`, and external packages. The `plugin-import-boundary` test checks imports and re-exports in CI; dynamic imports and direct require calls must use literal paths. This is an architecture check, not runtime isolation; only install operator-trusted in-process code.
