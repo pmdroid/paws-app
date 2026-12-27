@@ -79,6 +79,7 @@ export type Blocker = Readonly<{
   mergeSha: string | null;
   delivery: Delivery;
   deliveredHead: string | null;
+  completedWithoutChange?: boolean;
 }>;
 
 // Invariant: Local code work satisfies others only after the owner accepted it.
@@ -88,7 +89,8 @@ export function isBlockerSatisfied(blocker: Blocker): boolean {
     (blocker.state === "completed" && isResponseTaskMode(blocker.mode)) ||
     (blocker.state === "completed" &&
       blocker.delivery === "local_branch" &&
-      !!blocker.deliveredHead)
+      (!!blocker.deliveredHead ||
+        (blocker.mode === "code" && blocker.completedWithoutChange === true)))
   );
 }
 

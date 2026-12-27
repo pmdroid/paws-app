@@ -4,6 +4,7 @@ import { throwawayEnvironment } from "../scripts/throwaway-environment";
 import { runProof } from "./proofs/harness";
 import acceptedChange from "./proofs/standalone-accepted-change";
 import brokenSettings from "./proofs/standalone-broken-settings";
+import dependencies from "./proofs/standalone-dependencies";
 import emptyChange from "./proofs/standalone-empty-change";
 import localFolder from "./proofs/standalone-local-folder";
 import stoppedRun from "./proofs/standalone-stopped-run";
@@ -17,6 +18,10 @@ afterEach(() => {
 });
 
 const scenarios = [
+  {
+    ...{ name: "standalone-dependencies", proof: dependencies, claims: 10 },
+    does: "reevaluates dependencies after an owner decision and restart",
+  },
   {
     ...{ name: "standalone-empty-change", proof: emptyChange, claims: 4 },
     does: "asks before completing a code request with no change",

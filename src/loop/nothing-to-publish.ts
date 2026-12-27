@@ -1,4 +1,4 @@
-import { JOB_KIND, type WorkItemState } from "../core";
+import { COMPLETE_WITHOUT_CHANGE, JOB_KIND, type WorkItemState } from "../core";
 import {
   applyWorkItemEventSteps,
   cancelAdvancingJobsSteps,
@@ -14,8 +14,7 @@ import {
 import type { StoredQuestion } from "../questions";
 import { questionSession } from "./item-reads";
 
-export const NOTHING_TO_PUBLISH_REASON = "nothing_to_publish";
-const COMPLETE_WITHOUT_CHANGE = "Complete without a change";
+export { NOTHING_TO_PUBLISH_REASON } from "../core";
 export const EMPTY_LOCAL_CHANGE = {
   body: "The agent made no changes, so there is no new branch to accept in your local folder. Complete this work or send it back to the agent?",
   options: [COMPLETE_WITHOUT_CHANGE, "Send back to the agent"],

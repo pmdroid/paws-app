@@ -87,6 +87,55 @@ test("two work items with no outside issue run in order", async () => {
   expect(await db.run((q) => blockingIssuesSteps(q, "second"))).toEqual([]);
 });
 
+test("only the current run's confirmed no-change decision releases local code", async () => {
+  const db = await openStore();
+  await native(db, "first", "completed");
+  await native(db, "second");
+  await db.transaction((q) =>
+    saveItemDependenciesSteps(q, "second", [{ kind: "item", ref: "first" }]),
+  );
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ delivery: "local_branch", currentRunId: "current" })
+        .where(eq(q.t.workItem.id, "first")),
+    (q) => q.orm.insert(q.t.workItemTask).values({ itemId: "first", mode: "code" }),
+    (q) =>
+      q.orm.insert(q.t.question).values({
+        id: "choice",
+        itemId: "first",
+        runId: "old",
+        sessionId: "session",
+        kind: "ci-help",
+        status: "answered",
+        body: "Continue?",
+        reason: "nothing_to_publish",
+        answer: "Complete without a change",
+        createdAt: 1,
+        answeredAt: 2,
+      }),
+  );
+  const readiness = () => itemReadiness(db, "second", "start");
+  expect(await readiness()).toBe("blocked");
+  for (const answer of [
+    { runId: "current", answer: "Send back to the agent" },
+    { answer: "Complete without a change", reason: "other" },
+    { reason: "nothing_to_publish", cancelledAt: 3 },
+  ]) {
+    await seed(db, (q) =>
+      q.orm.update(q.t.question).set(answer).where(eq(q.t.question.id, "choice")),
+    );
+    expect(await readiness()).toBe("blocked");
+  }
+  await seed(db, (q) =>
+    q.orm.update(q.t.question).set({ cancelledAt: null }).where(eq(q.t.question.id, "choice")),
+  );
+  expect(await readiness()).toBeNull();
+  expect(await db.run((q) => blockingIssuesSteps(q, "second"))).toEqual([]);
+});
+
 test("a cancelled blocker keeps holding its dependent", async () => {
   const db = await openStore();
   await native(db, "first");

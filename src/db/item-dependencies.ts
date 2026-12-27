@@ -16,6 +16,8 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
+  COMPLETE_WITHOUT_CHANGE,
+  NOTHING_TO_PUBLISH_REASON,
   LINEAR_PROVIDER,
   delegationHasOpenWork,
   parentIssueIdSql,
@@ -546,6 +548,7 @@ export type DependencyBlockerItem = {
   delivery: Delivery;
   deliveredHead: string | null;
   splitClosed: boolean;
+  completedWithoutChange: boolean;
 };
 
 export function dependencyNodeKey(node: DependencyNode): string {
@@ -558,7 +561,8 @@ export function* listDependencyBlockerItemsSteps(
   nodes: readonly DependencyNode[],
   forItemId?: string,
 ) {
-  const { remoteMergeFact, workItem, workItemSpecification, workItemTask, workStart } = q.t;
+  const { remoteMergeFact, workItem, workItemSpecification, workItemTask, workStart, question } =
+    q.t;
   const own = alias(workStart, "own_start");
   const elsewhere =
     forItemId === undefined
@@ -589,6 +593,21 @@ export function* listDependencyBlockerItemsSteps(
         mergeSha: remoteMergeFact.mergeSha,
         delivery: workItem.delivery,
         deliveredHead: workItem.deliveredHead,
+        completedWithoutChange: exists(
+          q.orm
+            .select({ one: sql`1` })
+            .from(question)
+            .where(
+              and(
+                eq(question.itemId, workItem.id),
+                eq(question.runId, workItem.currentRunId),
+                eq(question.status, "answered"),
+                isNull(question.cancelledAt),
+                eq(question.reason, NOTHING_TO_PUBLISH_REASON),
+                eq(question.answer, COMPLETE_WITHOUT_CHANGE),
+              ),
+            ),
+        ).mapWith(Boolean),
         issueProvider: workItem.issueProvider,
         issueExternalId: workItem.issueExternalId,
       })
