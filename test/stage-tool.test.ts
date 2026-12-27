@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
 import type { RunAgentResult } from "../src/acp";
 import { stageToolCommand, stageToolCommandsEnabled, stageToolResult } from "../src/loop/stage-tool";
@@ -43,7 +44,7 @@ test("private output is checked against the exact tool receipt before returning 
         displayName: "scanner.out",
         mimeType: "application/octet-stream",
         sizeBytes: blob.size,
-        sha256: "a".repeat(64),
+        sha256: createHash("sha256").update("{}").digest("hex"),
         attachToIssue: false,
       },
       stderrTail: "",
@@ -57,6 +58,7 @@ test("private output is checked against the exact tool receipt before returning 
     files: [{ path: "scanner.out", source: blob }],
   });
   await expect(stageToolResult("other", complete)).rejects.toThrow("complete isolated");
+  await expect(stageToolResult(tool.name, { ...complete, checkToolOutput: new Blob(["[]"]) })).rejects.toThrow("checksum");
   await expect(stageToolResult(tool.name, { ...complete, checkToolOutput: undefined })).rejects.toThrow(
     "complete isolated",
   );
