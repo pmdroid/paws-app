@@ -35,6 +35,31 @@ type Input = {
   nativeFetch: typeof fetch;
 };
 
+export async function boatArchive(root: string) {
+  const stage = join(root, "bundle");
+  mkdirSync(stage);
+  for (const [source, dest] of [
+    [join(import.meta.dir, "kvm-runner.ts"), "runner.js"],
+    [join(import.meta.dir, "boat-sleep.ts"), "sleep.js"],
+    ["src/acp/ask-team-mcp.ts", "ask-team-mcp.ts"],
+    ["src/process/process-anchor.ts", "process-anchor.ts"],
+  ] as const) {
+    const build = await Bun.build({ entrypoints: [source], target: "bun" });
+    assert(build.success, String(build.logs));
+    await Bun.write(join(stage, dest), build.outputs[0]!);
+  }
+  copyFileSync("package.json", join(stage, "package.json"));
+  for (const program of ["claude-program", "codex-program"]) {
+    mkdirSync(join(stage, program));
+    for (const file of ["package.json", "bun.lock"])
+      copyFileSync(join(root, program, file), join(stage, program, file));
+  }
+
+  const archive = join(root, "paws.tar.gz");
+  execFileSync("tar", ["--mode=u=rwX,go=rX", "-czf", archive, "-C", stage, "."]);
+  return archive;
+}
+
 export async function boatFlow({
   app,
   root,
@@ -146,27 +171,7 @@ export async function boatFlow({
   ].map(Number);
   let cloud: Bun.Subprocess | undefined;
   let address = "";
-  const stage = join(root, "bundle");
-  mkdirSync(stage);
-  for (const [source, dest] of [
-    [join(import.meta.dir, "kvm-runner.ts"), "runner.js"],
-    [join(import.meta.dir, "boat-sleep.ts"), "sleep.js"],
-    ["src/acp/ask-team-mcp.ts", "ask-team-mcp.ts"],
-    ["src/process/process-anchor.ts", "process-anchor.ts"],
-  ] as const) {
-    const build = await Bun.build({ entrypoints: [source], target: "bun" });
-    assert(build.success, String(build.logs));
-    await Bun.write(join(stage, dest), build.outputs[0]!);
-  }
-  copyFileSync("package.json", join(stage, "package.json"));
-  for (const program of ["claude-program", "codex-program"]) {
-    mkdirSync(join(stage, program));
-    for (const file of ["package.json", "bun.lock"])
-      copyFileSync(join(root, program, file), join(stage, program, file));
-  }
-
-  const archive = join(root, "paws.tar.gz");
-  execFileSync("tar", ["--mode=u=rwX,go=rX", "-czf", archive, "-C", stage, "."]);
+  const archive = await boatArchive(root);
   note("bundle ready");
   const bridge = listeners(ports);
   let resumed = false;
