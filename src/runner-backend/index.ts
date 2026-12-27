@@ -2984,7 +2984,11 @@ export function createRemoteAgentRunner(options: {
               ) {
                 if (!options.artifacts || event.artifact.path !== assigned.tool.name + ".out")
                   throw new Error("Unexpected check tool output artifact");
-                await options.artifacts.snapshot(assigned.runId, assigned.generation, event.artifact);
+                await options.artifacts.snapshot(
+                  assigned.runId,
+                  assigned.generation,
+                  event.artifact,
+                );
                 await answerOwned({
                   runId: assigned.runId,
                   generation: assigned.generation,
@@ -3631,7 +3635,11 @@ export function createRemoteAgentRunner(options: {
           command = undefined;
           await emit({ type: "prompt_complete", stopReason: complete.stopReason });
           const { usage: _usage, ...run } = scrub(complete);
-          return { ...run, ...(checkToolOutput ? { checkToolOutput: checkToolOutput.bytes } : {}), transcriptPath: transcript };
+          return {
+            ...run,
+            ...(checkToolOutput ? { checkToolOutput: checkToolOutput.bytes } : {}),
+            transcriptPath: transcript,
+          };
         } catch (caught) {
           let error = questionError instanceof StaleQuestionOwner ? questionError : caught;
           if (question && questionSession !== null && !(error instanceof StaleQuestionOwner)) {
