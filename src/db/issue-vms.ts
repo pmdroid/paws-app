@@ -226,6 +226,19 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
   return (row ?? null) as IssueVmPhaseRow | null;
 }
 
+/* Invariant: Check plugins inspect a mutable checkout owned exclusively by this
+ * item. The existing issue-VM slot capacity is one, unlike shared runners. */
+export function* dedicatedCheckRunnerSteps(q: Q, itemId: string, runnerId: string) {
+  const vm = yield* latestItemIssueVmSteps(q, itemId);
+  if (!vm || vm.state !== "awake" || vm.runnerId !== runnerId || vm.releasedAt !== null)
+    return false;
+  const runner = q.t.runner;
+  const row = yield* q.one(
+    q.orm.select({ isolation: runner.isolation }).from(runner).where(eq(runner.id, runnerId)),
+  );
+  return row?.isolation === "issue_vm";
+}
+
 export function hasLiveIssueVm(latest: IssueVm | null): boolean {
   return (
     latest !== null &&
