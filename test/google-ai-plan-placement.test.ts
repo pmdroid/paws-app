@@ -15,6 +15,7 @@ import {
 import { createRunnerPlacement } from "../src/runner-placement";
 import { createRunnerModelCatalog } from "../src/runner-models";
 import { GOOGLE_AI_PLAN_MODELS, RUNNER_OPENCODE_MEMORY_PROTOCOL } from "../src/runner-protocol";
+import { ownAgent } from "./plugin-sources";
 import { tempStore } from "./pglite";
 import { seed, signInFixtureRunner } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
@@ -30,12 +31,7 @@ const MODEL = "google-ai-plan/gemini-4-neon";
 async function fixture(stored = true) {
   const store = await tempStore();
   close = store.close;
-  const db = postgresDb(
-    store.db.orm,
-    undefined,
-    undefined,
-    createSignInPolicy(() => undefined),
-  );
+  const db = postgresDb(store.db.orm, undefined, undefined, createSignInPolicy(ownAgent));
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
   const runnerId = await pair("plan", 2, null);
   await signInFixtureRunner(db, runnerId, "opencode");
