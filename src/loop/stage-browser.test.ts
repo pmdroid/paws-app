@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import { parseRepositoryConfig } from "../repository-config";
@@ -10,9 +11,8 @@ const commits = { base: "a".repeat(40), head: "b".repeat(40) };
 const request = { paths: ["/"], script: "({bytes:42})", viewport: { width: 1440, height: 900 } };
 
 function report(runner: string, path = "/", screenshotBase64 = png): RunAgentResult {
-  const output = new Blob([
-    JSON.stringify([{ path, status: 200, result: { bytes: 42 }, screenshotBase64 }]),
-  ]);
+  const contents = JSON.stringify([{ path, status: 200, result: { bytes: 42 }, screenshotBase64 }]);
+  const output = new Blob([contents]);
   return {
     role: "implementer",
     stopReason: "end_turn",
@@ -33,7 +33,7 @@ function report(runner: string, path = "/", screenshotBase64 = png): RunAgentRes
         displayName: "Browser output",
         mimeType: "application/json",
         sizeBytes: output.size,
-        sha256: "a".repeat(64),
+        sha256: createHash("sha256").update(contents).digest("hex"),
         attachToIssue: false,
       },
     },
@@ -75,6 +75,9 @@ test("unexpected paths, screenshots and runner movement refuse the observation",
   await expect(pages.visit({ handle, ...request })).rejects.toThrow("unexpected pages");
   response = report("vm", "/", "invalid");
   await expect(pages.visit({ handle, ...request })).rejects.toThrow("invalid screenshot");
+  response = report("vm");
+  response.toolReport!.output.sha256 = "a".repeat(64);
+  await expect(pages.visit({ handle, ...request })).rejects.toThrow("checksum");
   response = report("vm");
   await pages.visit({ handle, ...request });
   response = report("other-vm");

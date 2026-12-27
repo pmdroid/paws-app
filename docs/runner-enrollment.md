@@ -248,6 +248,18 @@ A runner clones and fetches repositories through Paws, and hands its commits to 
 
 Let running work finish, then update Paws and every runner together: an older runner can't deliver its result or take work from this version of Paws, and this runner can't work with an older Paws. Stop new work before you publish or install the new runner release: a Paws that runs from a source checkout installs the latest release on each new cloud VM, and a sleeping issue VM keeps the runner it was made with.
 
+## Verify browser checks on a runner
+
+Browser check plugins need a root-installed compatible runner, working system Chromium, bubblewrap, Python 3 with Linux memfd sealing, and user namespaces. Browser checks start the repository's trusted start command in a private network. The app and browser share only that loopback network; no agent account, runner identity, credential directory or package download is available inside it. Prepare the application's requirements before the check. If the browser or sandbox is missing, the check cannot run.
+
+Before enabling browser checks on a new runner release, run this on a disposable Linux runner installed from that release:
+
+```sh
+sudo -u paws-agent env PAWS_VERIFY_BROWSER_SANDBOX=1 /opt/paws-runner/bin/bun --no-env-file --config=/dev/null test /opt/paws-runner/current/src/runner-worker/browser/browser.test.ts
+```
+
+Expect five tests passing and none skipped. The browser fixture starts two synthetic app versions in succession, checks their distinct output, obtains PNG screenshots, and proves that the app cannot read a synthetic account marker or driver files and that the page cannot reach another loopback origin. The normal CI run does not qualify a real browser sandbox. Repeat with one disposable Paws issue, the exact released runner and the installed check plugin before enabling this capability.
+
 ## The agent's read-only GitHub token
 
 During an implementation or fix turn, the agent can use the bundled GitHub CLI to read the task repository's issues, pull requests and Actions logs. Its token is read-only, limited to that repository and revoked when the turn ends. Code running during the turn can read it.
