@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { readTailscaleAuthKey, readVmProviderToken } from "../src/config";
+import { readTailscaleAuthKey, readVmProviderToken, saveVmProviderToken } from "../src/config";
 import { storedSecrets, useDatabaseSecrets } from "../src/credentials";
 import { putVmProviderCheckSteps, vmProviderCheckSteps, type Db } from "../src/db";
 import { handleRunnerVmKeysSettingsRequest } from "../src/settings";
@@ -67,6 +67,9 @@ test("DELETE clears one key and leaves the other", async () => {
   expect(readTailscaleAuthKey(home)).toBeNull();
   expect(readVmProviderToken(home, "exe-dev")).toBe("exe-token-1");
   expect((await call(clear("other"))).status).toBe(400);
+  await saveVmProviderToken(home, "hetzner", "hetzner-token-1");
+  expect((await call(clear("hetzner"))).status).toBe(400);
+  expect(readVmProviderToken(home, "hetzner")).toBe("hetzner-token-1");
 });
 
 test("members, a missing CSRF token and a spaced key are refused", async () => {

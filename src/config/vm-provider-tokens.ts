@@ -19,9 +19,7 @@ export function savedVmProviderKeys(home: string) {
   const dir = pawsPaths(home).secretsDir;
   const names = storedSecrets()?.map((s) => s.name) ?? (existsSync(dir) ? readdirSync(dir) : []);
   return [
-    ...KNOWN_VMS.filter(
-      (p) => "member" in p && secretFileExists(vmProviderTokenPath(home, p.id)),
-    ).map((p) => p.id),
+    ...KNOWN_VMS.filter((p) => secretFileExists(vmProviderTokenPath(home, p.id))).map((p) => p.id),
     ...names.flatMap((name) => {
       const id = /^vm-plugin-([a-z][a-z0-9-]{0,63})-token$/.exec(name)?.[1];
       return id && !knownVm(id) && !["constructor", "host", "tailscale"].includes(id) ? [id] : [];

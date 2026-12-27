@@ -10,7 +10,7 @@ import {
 import { createIssueVmLifecycle, createIssueVmSweep, recordIssueVmSteps } from "../src/issue-vm";
 import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
 import { DEFAULT_ISSUE_VM } from "../src/issue-vm/resources";
-import { createHetznerVmPlugin } from "../src/plugins";
+import { createHetznerVmPlugin } from "../packages/plugin-hetzner/src/plugin";
 import { loadHetznerIssueVmConfig as loadProfile } from "../packages/plugin-hetzner/src/profile";
 import {
   hetznerEndpoints,

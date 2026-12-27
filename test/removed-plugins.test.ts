@@ -8,6 +8,7 @@ import {
   commitIssueProviderEventsSteps,
   issueProviderEventKey,
   issueProviderEventSteps,
+  openVmAllocationsSteps,
   putHootStateSteps,
   readHootStateSteps,
   setIssueSourceValueSteps,
@@ -325,3 +326,55 @@ test.each<keyof typeof sleepingVms>(["exe-dev", "boat"])(
   },
   60_000,
 );
+
+test("an open Hetzner server is named and stays booked without its package", async () => {
+  const id = "01SLEEPINGVM00000000000000";
+  const name = issueVmName(id, "hetzner");
+  const calls: string[] = [];
+  fakeService("api.hetzner.cloud", ({ pathname }) => {
+    calls.push(pathname);
+    return new Response("{}", { status: 503 });
+  });
+  const home = await migratedHome();
+  closers.push(() => rmSync(home, { recursive: true, force: true }));
+  const first = await running(localEnv(home));
+  const { workspaceId, userId } = first.session;
+  const now = Date.now();
+  await insertWorkItem(first.paws.store, "PAS-7");
+  await seed(first.paws.store, (q) =>
+    q.orm.insert(q.t.issueVm).values({
+      ...{ id, workspaceId, itemId: "PAS-7", memberUserId: userId, provider: "hetzner" },
+      ...{ state: "awake", want: "asleep", createdAt: now, stateAt: now },
+    }),
+  );
+  await seed(first.paws.store, (q) =>
+    q.orm.insert(q.t.hetznerAllocation).values({
+      ...{ vmId: id, generation: 1, installationId: "paws-1", serverType: "cpx22" },
+      ...{ location: "hel1", hourlyUsdMicros: 42_000, startedAt: now },
+    }),
+  );
+  await first.stop();
+
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  closers.push(() => restore());
+  const without = await running(localEnv(home));
+  const { store } = without.paws;
+  const named = (await without.failing()).map(({ detail }) => detail);
+  const expected = expect.stringMatching(
+    new RegExp(`install @pmdroid/paws-plugin-hetzner .*These VMs still exist: ${name}\\.`),
+  );
+  expect(named).toContainEqual(expected);
+  expect(lines).toContainEqual(expected);
+  await seed(store, (q) =>
+    q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.queue, ISSUE_VM_SWEEP_JOB)),
+  );
+  await waitFor(() => lines.some((line) => line.includes("No issue VM driver for hetzner")), {
+    timeoutMs: 20_000,
+  });
+  expect(await store.run((q) => q.one(q.orm.select().from(q.t.issueVm)))).toMatchObject({
+    ...{ state: "awake", want: "asleep", deletedAt: null },
+  });
+  expect(await store.run((q) => openVmAllocationsSteps(q, "hetzner"))).toHaveLength(1);
+  expect(calls).toEqual([]);
+}, 60_000);

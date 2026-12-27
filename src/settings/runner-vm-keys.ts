@@ -78,7 +78,8 @@ export async function handleRunnerVmKeysSettingsRequest(
   const keysByName: typeof KEYS = { ...KEYS, ...Object.fromEntries(extra) };
   if (request.method === "DELETE")
     for (const id of savedVmProviderKeys(options.home))
-      keysByName[keyName(id)] ??= providerKey(id, id + " key");
+      // Why: Paws needs Hetzner's token to delete a server that still costs money, so nobody can clear it here.
+      if (!knownVm(id)?.ownSettings) keysByName[keyName(id)] ??= providerKey(id, id + " key");
   const isKey = (name: unknown): name is string =>
     typeof name === "string" && Object.hasOwn(keysByName, name);
   const set = (name: string) => keysByName[name]!.status(options.home) === "readable";

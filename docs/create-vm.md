@@ -50,6 +50,8 @@ A new issue VM is ready only once its runner reports the version of the item's a
 
 ### Hetzner Cloud issue VMs
 
+[Install the Hetzner plugin](plugins.md#install-a-plugin) first. Its page appears after the restart.
+
 Hetzner is for short-lived **issue VMs**. A workspace admin sets it up on the Hetzner Cloud page under **Workspace › Plugins**; no environment variable, config file or custom image is needed, and repository YAML can't change it. Use a dedicated Hetzner Cloud project for this Paws, and don't point another Paws database at the same project.
 
 1. In the Hetzner Cloud console, create a read and write API token in that project.

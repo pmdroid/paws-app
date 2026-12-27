@@ -56,7 +56,7 @@ export function pluginBilling(
   plugin: VmProviderPlugin,
   store: Db,
   now: () => number,
-  // Why: It checks its saved settings itself, and the bundled and the installed copy read the same ones, so there is no installed version to compare.
+  // Why: It checks its saved settings itself, and every version reads the same ones, so there is no installed version to compare.
   ownSetup = false,
 ) {
   const { billing, definition, catalogue } = plugin;

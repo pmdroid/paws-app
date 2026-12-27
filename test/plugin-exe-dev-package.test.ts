@@ -159,6 +159,7 @@ test("an incomplete installed exe.dev is not used", () => {
   expect(takeInstalledVms({ vmProviders: [{ ...plugin, adapter }] })).toEqual({
     boat: null,
     exeDev: null,
+    setupVms: [],
     vmProviders: [],
   });
 });

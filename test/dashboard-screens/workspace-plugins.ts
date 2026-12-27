@@ -39,10 +39,7 @@ const packages = {
       bundled: false,
     })),
   ],
-  bundled: [
-    { id: "linear", kind: "issue-provider", label: "Linear" },
-    { id: "hetzner", kind: "vm-provider", label: "Hetzner" },
-  ],
+  bundled: [{ id: "github", kind: "code-host", label: "GitHub" }],
   available: [
     {
       package: "@acme/paws-lantern",

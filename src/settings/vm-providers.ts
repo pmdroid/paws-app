@@ -147,7 +147,7 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
     label: knownVm(id)?.label ?? id,
     installed: false,
     canPlace: false,
-    ...(saved.includes(id)
+    ...(saved.includes(id) && !knownVm(id)?.ownSettings
       ? { credential: { key: keyName(id), label: knownVm(id)?.keyLabel ?? id + " key", help: "" } }
       : {}),
   }));

@@ -581,7 +581,7 @@ test("only our own package installs as Claude, and a running one stays while it 
   expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);
 });
 
-test("Hetzner's own package stays while a server is open, because the bundled copy may not read its settings", async () => {
+test("Hetzner's package stays while a server is open or still costs money", async () => {
   const { db, actor, packages, publish } = await fixture();
   const hetzner = "@pmdroid/paws-plugin-hetzner";
   publish(
@@ -618,6 +618,8 @@ test("Hetzner's own package stays while a server is open, because the bundled co
   await db.run((q) =>
     q.exec(q.orm.update(q.t.hetznerAllocation).set({ endedAt: NOW, cleanup: "deleted" })),
   );
+  await expect(packages.remove(actor, hetzner)).rejects.toThrow("still has VMs");
+  await seed(db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted", deletedAt: NOW }));
   expect(await packages.remove(actor, hetzner)).toBe(true);
 });
 

@@ -91,9 +91,10 @@ export { itemIssueVmAttemptsSteps, type IssueVmAttempt } from "./attempts";
 export {
   isBoatVm,
   isExeDevVm,
+  isHetznerVm,
   lacksOwnVmParts,
   ownVms,
   type BoatVm,
   type ExeDevVm,
 } from "./own-vms";
-export { createVmPluginHost, startSetupVms } from "./plugin-setup";
+export { createVmPluginHost } from "./plugin-setup";

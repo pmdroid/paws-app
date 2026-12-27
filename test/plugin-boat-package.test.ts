@@ -156,6 +156,7 @@ test("an incomplete installed Boat is not used", () => {
   expect(takeInstalledVms({ vmProviders: [{ ...plugin, adapter }] })).toEqual({
     boat: null,
     exeDev: null,
+    setupVms: [],
     vmProviders: [],
   });
 });

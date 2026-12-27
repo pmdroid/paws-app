@@ -7,7 +7,11 @@ import { writeSecretFile } from "../src/credentials";
 import { putWorkspaceUser, syncWorkspaceMember } from "../src/db";
 import { boatVmDefinition } from "../packages/plugin-boat/src/plugin";
 import { exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
-import { hetznerVmDefinition, hetznerVmTokenDefinition, type SetupVmPlugin } from "../src/plugins";
+import {
+  hetznerVmDefinition,
+  hetznerVmTokenDefinition,
+} from "../packages/plugin-hetzner/src/plugin";
+import type { SetupVmPlugin } from "../src/plugins";
 import { definePlugin } from "../src/plugins/api";
 import { handlePluginSettings, type PluginAdministration } from "../src/settings";
 import { fakeVmProvider } from "./fake-vm-provider";

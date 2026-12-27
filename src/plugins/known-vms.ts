@@ -2,8 +2,10 @@ type KnownVm = Readonly<{
   id: string;
   label: string;
   namePrefix: string;
-  /* Why: Its key is one of Paws' own VM keys. Hetzner keeps its key with its own settings. */
+  /* Why: Its key is one of Paws' own VM keys. */
   member?: true;
+  /* Why: It keeps its own settings and key for the whole installation, so its plugin gets access to those. */
+  ownSettings?: true;
   keyName?: string;
   keyLabel: string;
   bareSnapshotScope?: true;
@@ -36,6 +38,7 @@ export const KNOWN_VMS = [
     label: "Hetzner Cloud",
     namePrefix: "paws-",
     keyLabel: "Hetzner Cloud API token",
+    ownSettings: true,
     allocationLedger: true,
   },
 ] as const satisfies readonly KnownVm[];
