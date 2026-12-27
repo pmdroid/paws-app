@@ -1,11 +1,9 @@
-import { vmProviders } from "../src/config";
+import { TEST_VMS } from "./vm-providers";
 import { expect, test } from "bun:test";
-import {
-  boatCatalogue,
-  exeDevCatalogue,
-  hetznerCatalogue,
-  createHetznerVmPlugin,
-} from "../src/plugins";
+import { exeDevCatalogue } from "../packages/plugin-exe-dev/src/catalogue";
+import { boatCatalogue } from "../packages/plugin-boat/src/catalogue";
+import { hetznerCatalogue } from "../packages/plugin-hetzner/src/catalogue";
+import { createHetznerVmPlugin } from "../packages/plugin-hetzner/src/plugin";
 import {
   buildIssueVmProviders,
   issueVmCatalog,
@@ -61,7 +59,7 @@ test("an unconfigured Hetzner size stays absent and its price stays unknown even
   expect(plugin.catalogue.price(size)).toBeNull();
   const sizesOf = (own?: typeof plugin) =>
     issueVmCatalog(buildIssueVmProviders([], own && [own])).sizes["hetzner"];
-  expect(sizesOf()).toEqual([]);
+  expect(sizesOf()).toBeUndefined();
   expect(sizesOf(plugin)).toEqual([
     { vcpus: 2, memoryGb: 4, diskGb: 40, hourlyUsd: null, stoppedHourlyUsd: null },
   ]);
@@ -79,9 +77,9 @@ test("the page gets a new provider's sizes, limits and name from its own catalog
   };
   const { limits: _limits, ...unlimited } = catalogue;
   const providers = [
-    { ...vmProviders()[0]!, id: "acme-vm", label: "Acme VMs", catalogue },
+    { ...TEST_VMS[0]!, id: "acme-vm", label: "Acme VMs", catalogue },
     {
-      ...vmProviders()[0]!,
+      ...TEST_VMS[0]!,
       id: "any-size",
       label: "Any Size",
       catalogue: { ...unlimited, sizes: () => [] },
@@ -101,7 +99,7 @@ test("the page gets a new provider's sizes, limits and name from its own catalog
 });
 
 test("dashboard and hourly spend use the same dated provider rates", () => {
-  const catalog = issueVmCatalog(vmProviders());
+  const catalog = issueVmCatalog(TEST_VMS);
   expect(catalog.checkedAt).toBe("2026-12-06");
   for (const [provider, catalogue] of [
     ["boat", boatCatalogue],
@@ -114,7 +112,7 @@ test("dashboard and hourly spend use the same dated provider rates", () => {
         hourlyUsd,
         stoppedHourlyUsd,
       });
-      expect(issueVmHourlyUsd({ provider, provisionedSize })).toBe(hourlyUsd);
+      expect(issueVmHourlyUsd({ provider, provisionedSize }, TEST_VMS)).toBe(hourlyUsd);
     }
   }
 });

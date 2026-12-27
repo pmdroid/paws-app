@@ -460,3 +460,14 @@ test("an uninstalled provider only permits removing its key", async () => {
   await click('[data-clear="harbor"]');
   expect(calls).toEqual([["DELETE", "/api/settings/runner-vm-keys?key=harbor", undefined]]);
 });
+
+test("an uninstalled provider that needs its key offers no way to remove it", async () => {
+  const { card } = await mount(none(), undefined, {
+    extra: [
+      { id: "orphan", label: "Harbor", installed: false, status: { set: true, check: null } },
+    ],
+  });
+  expect(card("orphan").textContent).toContain("Reinstall the plugin to manage VMs.");
+  expect(card("orphan").textContent).not.toContain("Removing the key");
+  expect(card("orphan").querySelector("button")).toBeNull();
+});

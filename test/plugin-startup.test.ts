@@ -10,6 +10,7 @@ import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws, type LocalServer } from "./local-paws";
 import { seedSettings } from "./saved-settings";
+import { installPackagedPlugin } from "./packaged-plugin";
 import { workspaceSettings } from "./plugin-values";
 
 const plugin = definePlugin({
@@ -43,13 +44,13 @@ async function withPluginHome(
   }
 }
 
-async function doctor(server: LocalServer) {
+async function doctor(server: LocalServer, name = "Experimental plugins") {
   const response = await (await openLocalPaws(server)).request("/api/settings/doctor");
   expect(response.status).toBe(200);
   const body = (await response.json()) as {
     checks: Array<{ name: string; ok: boolean; detail: string }>;
   };
-  return body.checks.find((check) => check.name === "Experimental plugins");
+  return body.checks.find((check) => check.name === name);
 }
 
 async function vmCatalogue(server: LocalServer) {
@@ -66,44 +67,18 @@ async function pluginEntry(server: LocalServer, name: string) {
   return entries.find(({ id }) => id === "vm-provider:" + name);
 }
 
-const vmProviders = [
-  {
-    id: "exe-dev",
-    canPlace: true,
-    status: { set: false },
-  },
-  {
-    id: "boat",
-    canPlace: true,
-    status: { set: false },
-  },
-  {
-    id: "hetzner",
-    canPlace: false,
-    status: { set: false, off: true },
-  },
-];
-
 test.each([undefined, false])(
-  "flag %s skips experimental plugins and keeps all built-in VM providers",
+  "flag %s skips experimental plugins, and a new Paws has no cloud VM provider and says so",
   async (flag) => {
     await withPluginHome(flag, async (env) => {
       const paws = await startPaws(env, { pluginInstallations: [invalid] });
       try {
         expect(await doctor(paws.server)).toBeUndefined();
-        expect(await vmCatalogue(paws.server)).toMatchObject({
-          plugins: vmProviders,
-        });
-        expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
-          scope: "installation",
-          canEdit: true,
-        });
-        expect(await pluginEntry(paws.server, "boat")).toMatchObject({ scope: "workspace" });
-        expect(await pluginEntry(paws.server, "hetzner")).toMatchObject({
-          scope: "installation",
-          canEdit: true,
-          secrets: [{ id: "token", label: "Hetzner Cloud API token" }],
-        });
+        expect(await vmCatalogue(paws.server)).toMatchObject({ plugins: [] });
+        for (const name of ["exe-dev", "boat", "hetzner"])
+          expect(await pluginEntry(paws.server, name)).toBeUndefined();
+        const setup = await (await openLocalPaws(paws.server)).request("/api/setup");
+        expect(await setup.json()).toMatchObject({ plugins: { place: "missing" } });
       } finally {
         await paws.stop();
       }
@@ -131,34 +106,40 @@ test("Doctor lists enabled plugins and hides them when the flag is turned off", 
         detail: "vm-provider:fixture-provider@0.1.0",
       });
       expect(await vmCatalogue(paws.server)).toMatchObject({
-        plugins: [...vmProviders, { id: plugin.name, canPlace: false, status: { set: false } }],
+        plugins: [{ id: plugin.name, canPlace: false, status: { set: false } }],
       });
       await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
       expect(await doctor(paws.server)).toBeUndefined();
-      expect(await vmCatalogue(paws.server)).toMatchObject({
-        plugins: vmProviders,
-      });
+      expect(await vmCatalogue(paws.server)).toMatchObject({ plugins: [] });
     } finally {
       await paws.stop();
     }
   });
 });
 
-test.each([false, true])(
-  "malformed Hetzner operator config is rejected with experimental plugins %s",
-  async (flag) => {
-    await withPluginHome(flag, async (env) => {
-      await expect(startPaws({ ...env, PAWS_HETZNER_ISSUE_VM: "not JSON" })).rejects.toThrow(
-        "must be valid JSON",
-      );
-    });
-  },
-);
+const installHetzner = (home: string) =>
+  withHomeStore(home, (db) => installPackagedPlugin(db, "hetzner"));
+
+test("malformed Hetzner operator config stops only the Hetzner plugin", async () => {
+  await withPluginHome(false, async (env) => {
+    await installHetzner(env.PAWS_HOME);
+    const paws = await startPaws({ ...env, PAWS_HETZNER_ISSUE_VM: "not JSON" });
+    try {
+      const check = await doctor(paws.server, "Plugin @pmdroid/paws-plugin-hetzner");
+      expect(check).toMatchObject({ ok: false });
+      expect(check?.detail).toContain("failed to start");
+      expect(await vmCatalogue(paws.server)).toMatchObject({ plugins: [] });
+    } finally {
+      await paws.stop();
+    }
+  });
+});
 
 test.each([4, undefined])(
   "Hetzner firewall %s stays configured after Experimental Plugins is disabled",
   async (firewallId) => {
     await withPluginHome(true, async (env) => {
+      await installHetzner(env.PAWS_HOME);
       const serverCaFile = join(env.PAWS_HOME, "canary-ca.pem");
       writeFileSync(
         serverCaFile,
@@ -191,8 +172,6 @@ test.each([4, undefined])(
       const expectInstalledWithoutKey = async (server: LocalServer) => {
         expect(await vmCatalogue(server)).toMatchObject({
           plugins: [
-            vmProviders[0],
-            vmProviders[1],
             {
               id: "hetzner",
               canPlace: false,
@@ -228,6 +207,7 @@ test.each([4, undefined])(
 
 test("Hetzner settings saved in the dashboard load without operator configuration", async () => {
   await withPluginHome(false, async (env) => {
+    await installHetzner(env.PAWS_HOME);
     await withHomeStore(env.PAWS_HOME, (db) =>
       db.transaction((q) =>
         updateSettingSteps(q, "vm-provider.hetzner.setup", () =>
@@ -286,16 +266,9 @@ test("provider configuration, retired off switches and existing secret survive r
         const catalogue = await vmCatalogue(paws.server);
         expect(catalogue).toMatchObject({
           plugins: [
-            {
-              id: "exe-dev",
-              status: { off: true },
-            },
-            { id: "boat", status: { off: false } },
-            { id: "hetzner", canPlace: false },
+            { id: "hetzner", canPlace: false, installed: false, status: { set: true } },
+            { id: "exe-dev", canPlace: false, installed: false, status: { off: true } },
           ],
-        });
-        expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
-          workspace: { exeDevImage: true },
         });
         expect(readSecretFile(token, false)).toBe("fixture-only-key");
         expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
@@ -323,7 +296,6 @@ test("a VM plugin with a declared key appears without enabling placement", async
     try {
       expect(await vmCatalogue(paws.server)).toMatchObject({
         plugins: [
-          ...vmProviders,
           {
             id: plugin.name,
             label: "Fixture Cloud",
@@ -352,16 +324,6 @@ test("a VM plugin with a declared key appears without enabling placement", async
       expect((await save(plugin.name, { zone: "bad" })).status).toBe(400);
       expect((await save(plugin.name, { zone: "zone-1" })).status).toBe(200);
       expect((await save(plugin.name, { zone: "zone-1" }, 0)).status).toBe(409);
-      expect((await save("boat", { snapshot: "bsh_123", prepareSnapshot: false })).status).toBe(
-        200,
-      );
-      expect((await save("exe-dev", { exeDevStandalone: true })).status).toBe(200);
-      expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
-        workspace: { exeDevStandalone: true },
-      });
-      expect(await pluginEntry(paws.server, "boat")).toMatchObject({
-        workspace: { snapshot: "bsh_123", prepareSnapshot: false },
-      });
       expect(await pluginEntry(paws.server, plugin.name)).toMatchObject({
         workspace: { zone: "zone-1" },
       });

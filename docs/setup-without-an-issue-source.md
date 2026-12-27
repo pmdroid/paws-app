@@ -77,7 +77,7 @@ Workspace › Integrations shows the prerequisite checks under Prerequisites. Wh
 
 ## Connect Linear later
 
-First [install the Linear plugin](plugins.md) and restart Paws. Until then Paws offers no Linear sign-in, connection or setting. Then an admin can open **Workspace › Integrations**, save the Linear OAuth app settings and select **Connect** for Linear. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
+First [install the Linear plugin](plugins.md) and restart Paws. Until then Paws offers no Linear sign-in, connection or setting. Then create an OAuth app in Linear, with the callback URL `https://<your Paws address>/api/settings/issue-sources/linear/callback`. An admin can now open **Workspace › Integrations**, save the app's client ID and secret and select **Connect** for Linear. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
 
 If you use webhooks, copy the **Webhook URL** shown for Linear in **Workspace › Integrations** into the Linear app and save the webhook secret in Paws. Without webhooks, Paws polls Linear.
 

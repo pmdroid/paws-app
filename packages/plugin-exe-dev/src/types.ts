@@ -37,7 +37,7 @@ export type ExeDev = {
     request?: { key?: string; image?: string },
   ): Promise<ExeDevCreatedVm & { id: string }>;
   getVm(name: string): Promise<ExeDevVm & { state: VmState }>;
-  checkSharingAllowed?(name: string): Promise<void>;
+  checkSharingAllowed?(name: string, operation?: "createVm" | "resumeVm"): Promise<void>;
   verifyInbound?(name: string): Promise<void>;
   deleteVm(name: string): Promise<"deleted" | "missing">;
   execVm(name: string, command: string, options?: { timeoutMs?: number }): Promise<VmExecResult>;

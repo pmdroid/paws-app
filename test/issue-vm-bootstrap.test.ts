@@ -12,7 +12,7 @@ import {
 } from "../src/provisioning";
 import { createFakeExeDev } from "./fake-exe-dev";
 import { setJournalSink } from "../src/journal";
-import { createBoatVmPlugin } from "../src/plugins";
+import { createBoatVmPlugin } from "../packages/plugin-boat/src/plugin";
 
 const INSTALLER = readFileSync(new URL("../deploy/linux/install.sh", import.meta.url), "utf8");
 const VM = "ada-paws";
