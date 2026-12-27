@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  type PluginSettingsDeclaration,
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
@@ -33,82 +34,67 @@ const OWNER_VALUE = /^[A-Za-z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$/;
 const IMAGE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
 const CLOUD_INIT_LIMIT = 32 * 1024;
 
+const cloudName = { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,62}$" } as const;
+const usdPrice = { type: "string", pattern: "^(?:0|[1-9][0-9]{0,3})(?:\\.[0-9]{1,6})?$" } as const;
+
 export const hetznerVmSettings = {
+  schemaVersion: 1,
   scope: "installation",
   restartRequired: true,
-  fields: [
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      location: cloudName,
+      serverType: cloudName,
+      serverHourlyUsd: usdPrice,
+      ipv4HourlyUsd: usdPrice,
+      firewallId: { type: "string", pattern: "^(?:[1-9][0-9]{0,15})?$" },
+      placement: { type: "boolean" },
+    },
+    required: ["location", "serverType", "serverHourlyUsd", "ipv4HourlyUsd"],
+  },
+  secrets: [
     {
-      id: "apiToken",
-      type: "password",
+      id: "token",
+      credentialKind: "api-token",
       label: "Hetzner Cloud API token",
       help: "A read and write token from a Hetzner Cloud project used only by this Paws. Paws checks it with Hetzner when you save.",
-      pattern: "^\\S{1,4096}$",
     },
+  ],
+  fields: [
     {
       id: "location",
-      type: "text",
       label: "Location",
       help: "The Hetzner location for new VMs, such as fsn1, nbg1, hel1, ash or hil.",
-      required: true,
-      pattern: "^[a-z0-9][a-z0-9-]{0,62}$",
     },
     {
       id: "serverType",
-      type: "text",
       label: "Server type",
       help: "The Hetzner server type for each issue VM, such as cpx31. Paws reads its CPU, memory and disk from Hetzner.",
-      required: true,
-      pattern: "^[a-z0-9][a-z0-9-]{0,62}$",
     },
     {
       id: "serverHourlyUsd",
-      type: "text",
       label: "Server price per hour in USD",
       help: "What one server of this type costs per hour in this location, such as 0.03. Paws counts it against the monthly issue VM limit.",
-      required: true,
-      pattern: "^(?:0|[1-9][0-9]{0,3})(?:\\.[0-9]{1,6})?$",
     },
     {
       id: "ipv4HourlyUsd",
-      type: "text",
       label: "Public IPv4 price per hour in USD",
       help: "What Hetzner charges per hour for each server's public IPv4 address, from its price list.",
-      required: true,
-      pattern: "^(?:0|[1-9][0-9]{0,3})(?:\\.[0-9]{1,6})?$",
     },
     {
       id: "firewallId",
-      type: "text",
       label: "Existing firewall ID (optional)",
       help: "Leave empty and Paws creates its own Cloud Firewall that blocks inbound traffic. Or give the ID of a firewall with no rules.",
-      pattern: "^(?:[1-9][0-9]{0,15})?$",
     },
     {
       id: "placement",
-      type: "boolean",
       label: "Allow new Hetzner issue VMs",
       help: "Turning this off stops new VMs and still cleans up existing ones.",
     },
   ],
-} as const satisfies import("../../../src/plugins/api").VmSettingsDescription;
-
-/* Why: An installation configured with PAWS_HETZNER_ISSUE_VM keeps its operator profile; the
- * dashboard only installs the first token for it.
- */
-export const hetznerVmTokenSettings = {
-  scope: "installation",
-  restartRequired: false,
-  fields: [
-    {
-      id: "apiToken",
-      type: "password",
-      label: "Hetzner Cloud API token",
-      help: "Install the first token for the operator profile. Rotate existing credentials through the operator's secret store.",
-      required: true,
-      pattern: "^\\S{1,4096}$",
-    },
-  ],
-} as const satisfies import("../../../src/plugins/api").VmSettingsDescription;
+} as const satisfies PluginSettingsDeclaration;
 
 export type HetznerServerTypeFacts = Readonly<{
   size: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>;
@@ -166,23 +152,29 @@ export const hetznerVmDefinition = definePlugin({
     recheckWake: false,
     reuseSleeping: false,
     label: "Hetzner Cloud",
-    secret: { name: "hetzner", label: "Hetzner Cloud API token" },
   },
   name: "hetzner",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  configSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["serverType", "image", "location", "installationId"],
-    properties: {
-      serverType: { type: "string", minLength: 1, maxLength: 63 },
-      image: { type: "string", minLength: 1, maxLength: 63 },
-      location: { type: "string", minLength: 1, maxLength: 63 },
-      firewallId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
-      installationId: { type: "string", minLength: 1, maxLength: 63 },
-    },
+  settings: hetznerVmSettings,
+});
+
+/* Why: An installation configured with PAWS_HETZNER_ISSUE_VM keeps its operator profile; the
+ * dashboard only installs the first token for it.
+ */
+export const hetznerVmTokenDefinition = definePlugin({
+  ...hetznerVmDefinition,
+  settings: {
+    schemaVersion: 1,
+    scope: "installation",
+    schema: { type: "object", additionalProperties: false, properties: {} },
+    secrets: [
+      {
+        ...hetznerVmSettings.secrets[0],
+        help: "Install the first token for the operator profile. Rotate existing credentials through the operator's secret store.",
+      },
+    ],
   },
 });
 
@@ -871,7 +863,6 @@ export function createHetznerVmPlugin(
       },
     },
     definition: hetznerVmDefinition,
-    secret: hetznerVmDefinition.vm.secret,
     capabilities: {
       sleep: true,
       exec: false,

@@ -333,7 +333,7 @@ async function bearer(operation: ProvisioningOperation, read: VmTokenReader): Pr
     throw new ProvisioningError(
       operation,
       "no_token",
-      `exe.dev ${operation}: the exe.dev token is missing or unreadable. Save it on Workspace › Runner VMs.`,
+      `exe.dev ${operation}: the exe.dev token is missing or unreadable. Save it on its page under Workspace › Plugins.`,
     );
   }
   return trimmed;

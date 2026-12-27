@@ -1,5 +1,8 @@
 import type { Page } from "@playwright/test";
-import { statusApi, type Screen } from "./screen";
+import { boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
+import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
+import { pluginEntry, statusApi, type Screen } from "./screen";
+import { boat, hetzner, providers, rejected } from "./workspace-runner-vms";
 
 const PACKAGES = "/api/settings/plugin-packages";
 const path = "/workspace/plugins";
@@ -95,7 +98,52 @@ const packages = {
     },
   ],
 };
-const api = { ...statusApi(), [PACKAGES]: packages };
+const sample = {
+  id: "sample",
+  label: "Sample Cloud",
+  settings: {
+    schemaVersion: 1,
+    scope: "workspace",
+    schema: {
+      type: "object",
+      properties: {
+        allow: { type: "boolean", title: "Make new VMs here" },
+        count: { type: "integer", minimum: 1 },
+        region: { type: "string", enum: ["Europe", "USA"] },
+      },
+    },
+    defaults: { allow: true, count: 2, region: "Europe" },
+    repoOverrideKeys: ["count"],
+  },
+} as const;
+const boatEntry = pluginEntry(
+  { id: "boat", label: "Boat", settings: boatVmDefinition.settings! },
+  { workspace: { snapshot: "runner-base-12" } },
+);
+const hetznerEntry = pluginEntry(
+  { id: "hetzner", label: "Hetzner Cloud", settings: hetznerVmDefinition.settings! },
+  { secrets: hetznerVmDefinition.settings!.secrets },
+);
+const api = {
+  ...statusApi(),
+  [PACKAGES]: packages,
+  "/api/settings/plugins": {
+    admin: true,
+    repositories: ["acme/web"],
+    entries: [
+      pluginEntry(sample, {
+        workspace: { count: 3 },
+        repositoryKeys: ["count"],
+        bindings: [{ id: "access", label: "Access key", version: 1 }],
+        canCheck: true,
+      }),
+      boatEntry,
+      hetznerEntry,
+    ],
+  },
+  "/api/settings/vm-providers": providers([boat, hetzner]),
+};
+const pageOf = (name: string) => `${path}/vm-provider/${name}`;
 
 async function checkUpdate(page: Page) {
   const { package: name, id, kind, label, needs } = tracker;
@@ -124,48 +172,40 @@ export default [
   },
   {
     name: "workspace-plugins",
-    path,
+    path: pageOf("sample"),
     widths: [1440, 390],
-    ready: "#plugin-settings [aria-label=Count]",
+    ready: "#plugin-page [aria-label=Count]",
+    api,
+  },
+  {
+    name: "workspace-plugin-boat",
+    path: pageOf("boat"),
+    widths: [1440, 390],
+    ready: '[data-vm-provider="boat"]',
+    api,
+    act: (tab) => tab.locator("#runner-vm-details-boat").click(),
+  },
+  {
+    name: "workspace-plugin-boat-rejected",
+    path: pageOf("boat"),
+    ready: '[data-vm-provider="boat"]',
     api: {
       ...api,
-      "/api/auth/session": {
-        role: "admin",
-        pluginSystem: true,
-        workspaceId: "workspace",
-        userId: "admin",
-        csrfToken: "",
-        user: { name: "Aisha Khan", email: "aisha@example.com" },
-        workspaces: [{ id: "workspace", name: "Acme" }],
-        setup: { repositories: 1, complete: true },
-      },
-      "/api/settings/plugins": {
-        admin: true,
-        revision: 1,
-        repositories: ["acme/web"],
-        entries: [
-          {
-            id: "vm-provider:sample",
-            version: "1.0.0",
-            schemaVersion: 1,
-            schema: {
-              type: "object",
-              properties: {
-                allow: { type: "boolean", title: "Make new VMs here" },
-                count: { type: "integer", minimum: 1 },
-                region: { type: "string", enum: ["Europe", "USA"] },
-              },
-            },
-            workspace: { count: 3 },
-            defaults: { allow: true, count: 2, region: "Europe" },
-            effective: { allow: true, count: 3, region: "Europe" },
-            sources: { count: "workspace", allow: "default", region: "default" },
-            bindings: [{ id: "access", version: 1 }],
-            canCheck: true,
-          },
-        ],
-      },
-      "/api/settings/vm-providers": { plugins: [], tailscale: { set: false }, nextCheckAt: null },
+      "/api/settings/vm-providers": providers([
+        { ...boat, status: { ...boat.status, check: rejected } },
+      ]),
     },
+    async act(tab) {
+      await tab.locator('[data-provider-on="boat"]').press("Space");
+      await tab.locator("#runner-vm-details-boat").click();
+      await tab.locator("#runner-vm-replace-boat").click();
+    },
+  },
+  {
+    name: "workspace-plugin-hetzner",
+    path: pageOf("hetzner"),
+    widths: [1440, 390],
+    ready: "#plugin-page [aria-label=Location]",
+    api,
   },
 ] satisfies Screen[];

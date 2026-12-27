@@ -16,12 +16,16 @@ import {
   createPluginRegistry,
   PluginConfigError,
   resolvePluginInputs,
-  runSettingsOf,
+  pluginSettingsOf,
+  VM_KEY_SLOT,
+  type PluginDefinition,
   type PluginInstallation,
 } from "../plugins";
+import { pluginIdOf } from "../plugin-settings";
 import { trustedPluginOverrides, type RepositoryConfigReader } from "../repository-config";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
+import { vmPluginForm, type VmFormPlugin } from "./vm-plugin-settings";
 
 export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
 export const PLUGIN_PACKAGES_PATH = "/api/settings/plugin-packages";
@@ -36,6 +40,8 @@ export type PluginAdministration = {
     toggle(workspaceId: string, repository: string, enabled: boolean): Promise<boolean>;
   };
   installations: readonly PluginInstallation[];
+  /* Why: The VM providers that work without the plugin system. Their settings show with or without it. */
+  vms?: readonly VmFormPlugin[];
   forWorkspace(workspaceId: string): {
     current(): Promise<Record<string, { revision: number; values: Values }>>;
     update(
@@ -69,6 +75,15 @@ const save = z.strictObject({
   id: z.string(),
   expectedRevision: revisionSchema,
   values: z.record(z.string(), z.unknown()),
+  secrets: z
+    .record(
+      z.string(),
+      z
+        .string()
+        .trim()
+        .regex(/^\S{1,8192}$/),
+    )
+    .optional(),
 });
 const bind = z.strictObject({
   id: z.string(),
@@ -77,6 +92,11 @@ const bind = z.strictObject({
   secret: z.string().trim().min(1).max(8192).optional(),
 });
 const check = z.strictObject({ id: z.string() });
+
+const isVmProvider = (definition: PluginDefinition): definition is VmFormPlugin["definition"] =>
+  definition.kind === "vm-provider";
+const sourcesOf = (values: Values | undefined, source: string) =>
+  Object.fromEntries(Object.keys(values ?? {}).map((key) => [key, source]));
 
 function bindingName(workspace: string, id: string, slot: string, kind: string) {
   const hash = createHash("sha256")
@@ -89,7 +109,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   const { store, home, principal, plugins } = options;
   const unavailable = () => json({ error: "Plugins unavailable." }, 404);
   const enabled = plugins?.loaded === true && experimentalSettings(home).pluginSystem;
-  if (!plugins || (!enabled && !plugins.githubIssues)) return unavailable();
+  if (!plugins) return unavailable();
   const { workspaceId, userId } = principal;
   const denied = () => json({ error: "Workspace access denied." }, 403);
   if (!localRequest(request, options.trustedOrigin)) return denied();
@@ -101,14 +121,27 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     (!admin || !sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
   )
     return denied();
-  const registry = createPluginRegistry(plugins.installations);
-  const definitions = new Map(
-    plugins.installations.map(({ definition: d }) => [d.kind + ":" + d.name, d]),
-  );
+  const installations = enabled ? plugins.installations : [];
+  const vms = new Map<string, VmFormPlugin>();
+  for (const { definition } of installations)
+    if (isVmProvider(definition)) vms.set(pluginIdOf(definition), { definition });
+  for (const plugin of plugins.vms ?? []) vms.set(pluginIdOf(plugin.definition), plugin);
+  const forms = new Map([...vms].map(([id, plugin]) => [id, vmPluginForm(store, home, plugin)]));
+  const definitions = new Map<string, PluginDefinition>([
+    ...[...forms].map(([id, { definition }]) => [id, definition] as const),
+    ...installations.flatMap(({ definition }) =>
+      isVmProvider(definition) ? [] : [[pluginIdOf(definition), definition] as const],
+    ),
+  ]);
   const settingsOf = (id: string) => {
     const definition = definitions.get(id);
-    return definition ? runSettingsOf(definition) : null;
+    return definition ? pluginSettingsOf(definition) : null;
   };
+  // Why: A VM provider's key is saved with the other VM keys or by the provider itself.
+  const slotsOf = (id: string) =>
+    (forms.get(id)?.secrets.length ? [] : (settingsOf(id)?.secrets ?? [])).filter(
+      (slot) => !forms.has(id) || slot.id !== VM_KEY_SLOT,
+    );
   const settings = plugins.forWorkspace(workspaceId);
   const audit = (subject: string) =>
     auditWorkspaceAccess(store, {
@@ -122,56 +155,70 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   const stale = () => json({ error: "Settings changed. Reload before saving again." }, 409);
   try {
     if (request.method === "GET") {
-      if (!enabled && !admin) return unavailable();
       const repositories = options.readRepositoryConfig
         ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
         : [];
-      if (!enabled)
-        return json({
-          admin,
-          repositories,
-          entries: [],
-          githubIssues: await plugins.githubIssues!.enabled(workspaceId),
-        });
       const repo = new URL(request.url).searchParams.get("repository");
       if (repo && !repositories.includes(repo)) return denied();
       const file = repo ? await options.readRepositoryConfig?.(repo) : undefined;
       if (repo && (!file || file.error || !file.mainCommit))
         return json({ error: "Cannot read the selected repository’s settings on main." }, 409);
       const overrides = file && trustedPluginOverrides(file);
-      const saved = await settings.current();
+      const saved = enabled ? await settings.current() : {};
       const resolved = resolvePluginInputs(
-        registry,
+        createPluginRegistry(installations),
         Object.fromEntries(
           Object.entries(saved).flatMap(([id, { values }]) =>
             Object.keys(values).length ? [[id, values]] : [],
           ),
         ),
-        overrides && { ...overrides, source: "trusted-main" },
+        enabled && overrides ? { ...overrides, source: "trusted-main" } : undefined,
         "settings",
       );
       const entries = await Promise.all(
         [...definitions].map(async ([id, d]) => {
           const spec = settingsOf(id);
-          const effective = resolved.find((item) => item.pluginId === id);
+          const form = forms.get(id);
+          const { revision, values } = (await form?.read(workspaceId)) ??
+            saved[id] ?? { revision: 0, values: {} };
+          const run = resolved.find((item) => item.pluginId === id);
+          const trusted = Object.entries(run?.provenanceByKey ?? {}).flatMap(([key, source]) =>
+            source === "trusted-main" ? [key] : [],
+          );
           const bindings = await Promise.all(
-            (spec?.secrets ?? []).map(async (slot) => {
+            slotsOf(id).map(async (slot) => {
               const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
               const row = await store.run((q) => readSecretSteps(q, name));
-              return { id: slot.id, version: row?.value ? row.version : 0 };
+              const { label, help } = slot;
+              return { id: slot.id, label, help, version: row?.value ? row.version : 0 };
             }),
           );
           return {
             id,
             version: d.implementationVersion,
+            label: d.vm?.label ?? d.name,
             schemaVersion: spec?.schemaVersion,
             schema: spec?.schema ?? false,
-            revision: saved[id]?.revision ?? 0,
-            workspace: saved[id]?.values ?? {},
+            scope: spec?.scope,
+            fields: spec?.fields,
+            restartRequired: spec?.restartRequired === true,
+            repositoryKeys: spec?.repoOverrideKeys ?? [],
+            canEdit: admin && form?.canEdit() !== false,
+            secrets: form?.secrets.map(({ id: slot, label, help }) => ({ id: slot, label, help })),
+            revision,
+            workspace: values,
             defaults: spec?.defaults ?? {},
-            effective: effective?.values ?? {},
-            sources: effective?.provenanceByKey ?? {},
-            mainCommit: effective?.mainCommit,
+            effective: {
+              ...spec?.defaults,
+              ...values,
+              ...Object.fromEntries(trusted.map((key) => [key, run!.values[key]])),
+            },
+            sources: {
+              ...sourcesOf(spec?.defaults, "default"),
+              ...sourcesOf(values, "workspace"),
+              ...Object.fromEntries(trusted.map((key) => [key, "trusted-main"])),
+            },
+            mainCommit: run?.mainCommit,
             bindings,
             canCheck: plugins.checks?.has(id) === true,
           };
@@ -205,12 +252,17 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         return json({ saved: true });
       }
     }
-    if (!enabled) return unavailable();
+    if (!enabled && !forms.has(String((body as { id?: unknown } | null)?.id))) return unavailable();
     if (request.method === "PUT") {
       const parsed = save.safeParse(body);
       if (!parsed.success) return invalid();
-      const { id, expectedRevision, values } = parsed.data;
-      const { revision } = await settings.update(member.role, id, expectedRevision, values);
+      const { id, expectedRevision, values, secrets = {} } = parsed.data;
+      const form = forms.get(id);
+      const slots = form?.secrets.map((slot) => slot.id) ?? [];
+      if (!Object.keys(secrets).every((slot) => slots.includes(slot))) return invalid();
+      const { revision } = form
+        ? await form.save({ workspaceId, expectedRevision, values, secrets })
+        : await settings.update(member.role, id, expectedRevision, values);
       await audit("Updated settings of " + id);
       return json({ saved: true, revision });
     }
@@ -223,7 +275,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const run = plugins.checks?.get(id);
       if (!run || !definitions.has(id)) return invalid();
       const bindings = new Map<string, string>();
-      for (const slot of settingsOf(id)?.secrets ?? []) {
+      for (const slot of slotsOf(id)) {
         const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
         const row = await store.run((q) => readSecretSteps(q, name));
         if (!row?.value) continue;
@@ -247,7 +299,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const parsed = bind.safeParse(body);
     if (!parsed.success) return invalid();
     const { id, slot, version, secret } = parsed.data;
-    const binding = settingsOf(id)?.secrets?.find((s) => s.id === slot);
+    const binding = slotsOf(id).find((s) => s.id === slot);
     if (!binding || (request.method === "DELETE") !== (secret === undefined)) return invalid();
     const name = bindingName(workspaceId, id, slot, binding.credentialKind);
     const value = secret ? sealSecret(dir, name, secret) : null;

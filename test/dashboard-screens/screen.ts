@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { PluginSettingsDeclaration } from "../../src/plugins";
 import { bundledAgents } from "../installed-agents-fixture";
 import {
   fullStatusFixture,
@@ -99,5 +100,34 @@ export function statusApi(full: FullStatus = fullStatusFixture()): Record<string
     ...Object.fromEntries(
       full.items.map((item) => [`/api/issues/${item.id}`, issueResource(full, item.id)]),
     ),
+  };
+}
+
+/* Why: A plugin page draws what `/api/settings/plugins` answers, so its screens start from the settings the plugin declares. */
+export function pluginEntry(
+  { id, label, settings }: { id: string; label: string; settings: PluginSettingsDeclaration },
+  own: Record<string, unknown> = {},
+) {
+  const defaults = settings.defaults ?? {};
+  const workspace = { ...(own.workspace as Record<string, unknown> | undefined) };
+  return {
+    id: `vm-provider:${id}`,
+    version: "1.0.0",
+    label,
+    schemaVersion: settings.schemaVersion,
+    schema: settings.schema,
+    scope: settings.scope,
+    fields: settings.fields,
+    restartRequired: settings.restartRequired === true,
+    repositoryKeys: [],
+    canEdit: true,
+    revision: 1,
+    workspace,
+    defaults,
+    effective: { ...defaults, ...workspace },
+    sources: {},
+    bindings: [],
+    canCheck: false,
+    ...own,
   };
 }

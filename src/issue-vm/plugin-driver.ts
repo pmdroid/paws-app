@@ -107,7 +107,8 @@ export function installedVmDriver(
   async function createOptions(
     name: string,
   ): Promise<{ options?: PluginValues; snapshot?: string }> {
-    if (!vmSettingsOf(definition)) return {};
+    // Why: A plugin that keeps its own settings already has them.
+    if (plugin.setup || !vmSettingsOf(definition)) return {};
     const id = name.slice((definition.vm?.namePrefix ?? "paws-").length).toUpperCase();
     // Security: Select the workspace from the VM claim and pass only the declared, non-secret fields.
     return options.store.run(function* (q) {

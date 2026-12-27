@@ -3,7 +3,7 @@ import type {
   VmAdapter,
   VmRunnerBootstrap,
   VmCreateSpec,
-  VmSettingsDescription,
+  PluginSettingsSpec,
 } from "./api";
 
 import type { VmCatalogue, VmCapacity, VmProviderCatalogue } from "../core";
@@ -23,7 +23,8 @@ export interface VmSnapshots {
 
 /* Why: A plugin whose one form serves the whole installation. The plugin keeps and checks the settings, and Paws decides who may open the form. */
 export type VmPluginSetup = Readonly<{
-  description: VmSettingsDescription;
+  // Why: Old way, read until the next plugin API version. Declare the form in the definition's `settings`.
+  description?: PluginSettingsSpec;
   // Why: The operator manages the settings, so the form only takes the first key.
   firstKeyOnly: boolean;
   // Invariant: False without usable settings. Paws then starts no driver, and an open bill stays open.
@@ -33,8 +34,11 @@ export type VmPluginSetup = Readonly<{
   current?: ((saved: string | null) => boolean) | undefined;
   note(): string;
   values(): Promise<Record<string, string | boolean | null>>;
-  // Invariant: Returns why it saved nothing, in words for the admin, or null.
-  save(values: Readonly<Record<string, string | boolean>>): Promise<string | null>;
+  // Invariant: Returns why it saved nothing, in words for the admin, or null. It gets every setting, "" for an empty one, and a secret under its ID only when the admin typed one. `shown` is what values() returned for the form, so a save over someone else's change can be refused.
+  save(
+    values: Readonly<Record<string, string | boolean>>,
+    shown?: Readonly<Record<string, string | boolean | null>>,
+  ): Promise<string | null>;
 }>;
 
 export interface VmProviderPlugin {

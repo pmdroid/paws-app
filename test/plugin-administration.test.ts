@@ -3,7 +3,7 @@ import { definePlugin } from "../src/plugins";
 import { pluginFixture } from "./plugin-admin-fixture";
 
 const id = "vm-provider:fake";
-test("with the experimental switch off, only an admin's GitHub Issues choice is available", async () => {
+test("with the experimental switch off, only the GitHub Issues choice and the VM providers are available", async () => {
   const site = await pluginFixture(false);
   const request = (method: string, body?: unknown, member = false) =>
     fetch(site.origin + "/api/settings/plugins", {
@@ -18,7 +18,8 @@ test("with the experimental switch off, only an admin's GitHub Issues choice is 
     });
   const change = { repository: "acme/web", githubIssues: true };
   try {
-    expect((await request("GET", undefined, true)).status).toBe(404);
+    const shown = await (await request("GET", undefined, true)).json();
+    expect(shown).toEqual({ admin: false, repositories: ["acme/web"], entries: [] });
     expect((await request("POST", change, true)).status).toBe(403);
     expect((await request("POST", change)).status).toBe(200);
     expect(await (await request("GET")).json()).toEqual({

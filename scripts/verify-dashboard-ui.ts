@@ -1648,16 +1648,24 @@ async function verifyDashboard() {
     await expect(admin.locator("[data-provider-state]")).toHaveCount(3);
     await admin.screenshot({ path: join(out, `runner-vms-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
+    const providerPage = async (id: string) => {
+      await admin.goto(`${f.origin}/dashboard/workspace/plugins/vm-provider/${id}`);
+      await expect(admin.locator(`[data-vm-provider="${id}"]`)).toBeVisible();
+    };
+    await providerPage("boat");
     await admin.locator("#runner-vm-details-boat").click();
     await admin.locator('[data-check="boat"]').click();
     await expect(admin.locator('[data-vm-provider="boat"] [data-provider-state]')).toHaveText(
       /^Working/,
     );
+    await providerPage("exe-dev");
     await admin.locator('[data-provider-on="exe-dev"]').press("Space");
     await admin.locator("#runner-vms-save").click();
     await expect(admin.locator('[data-vm-provider="exe-dev"] [data-provider-state]')).toHaveText(
       /^Off/,
     );
+    await providerPage("boat");
+    await admin.locator("#runner-vm-details-boat").click();
     await admin.locator('[data-clear="boat"]').click();
     await admin.locator("#runner-vm-connect-boat").click();
     await admin.locator("#runner-vm-boat").fill("boat-synthetic");
@@ -1665,10 +1673,10 @@ async function verifyDashboard() {
     await expect(admin.locator('[data-vm-provider="boat"] [role="status"]')).toHaveText(
       "boat accepted the key.",
     );
-    await admin.screenshot({ path: join(out, `runner-vms-connect-${width}.png`), fullPage: true });
+    await admin.screenshot({ path: join(out, `plugin-boat-connect-${width}.png`), fullPage: true });
     const scroll = await admin.evaluate(() => document.documentElement.scrollWidth);
     if (scroll > admin.viewportSize()!.width)
-      throw new Error(`Runner VMs scrolls sideways (${scroll}px)`);
+      throw new Error(`The Boat plugin page scrolls sideways (${scroll}px)`);
     await admin.setViewportSize({ width, height: 900 });
 
     let merging = { ...mergingFixture };

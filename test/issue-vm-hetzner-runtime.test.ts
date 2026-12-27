@@ -72,7 +72,7 @@ const endpoints = {
   runnerApiUrl: "https://paws.example.com:8788",
 };
 const form = {
-  apiToken: "fixture-token",
+  token: "fixture-token",
   location: "fsn1",
   serverType: "cpx31",
   serverHourlyUsd: "0.04",
@@ -128,7 +128,7 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
     expect(empty.config).toBeNull();
     expect(await empty.values()).toMatchObject({ location: null, placement: false });
     const { deps, calls } = setupDeps();
-    await expect(empty.save({ ...form, apiToken: "" }, deps)).rejects.toThrow(HetznerSetupRefused);
+    await expect(empty.save({ ...form, token: "" }, deps)).rejects.toThrow(HetznerSetupRefused);
     await expect(empty.save({ ...form, serverHourlyUsd: "0" }, deps)).rejects.toThrow(
       "server price per hour",
     );
@@ -528,7 +528,7 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
       primaryIpv6Id: "12",
     });
     await expect(active.save({ location: "nbg1" }, deps)).rejects.toThrow("still open");
-    await expect(active.save({ apiToken: "other-project" }, deps)).rejects.toThrow("still open");
+    await expect(active.save({ token: "other-project" }, deps)).rejects.toThrow("still open");
     await active.save({ placement: false }, deps);
     const restarted = await openHetznerUiSetup(db, {}, endpoints);
     const paused = plugin({ ...restarted.config!, serverType: "cpx41" });

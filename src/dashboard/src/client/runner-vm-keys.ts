@@ -13,7 +13,6 @@ import { settingsFacts, settingsStatus } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
 import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
-import { readVmConfiguration, vmConfigurationMarkup } from "./vm-provider-configuration";
 import type { VmProviderCheck, VmProviderEntry, VmProviderStatus } from "./vm-provider-catalogue";
 
 type Fact = VmProviderCheck["facts"][number];
@@ -25,7 +24,7 @@ type Spend = {
     sizes: Record<string, { vcpus: number; memoryGb: number; hourlyUsd: number | null }[]>;
   };
 };
-type Panel = { id: string; mode: "connect" | "details" | "replace" | "configure" };
+type Panel = { id: string; mode: "connect" | "details" | "replace" };
 
 const SAVE = "runner-vms";
 const FORM = `${SAVE}-settings-form`;
@@ -71,7 +70,9 @@ function button(label: string, attributes: string, disabled: boolean, quiet = fa
   return `<button class="btn" type="button"${quiet ? ' data-variant="ghost"' : ""} ${attributes}${disabled ? " disabled" : ""}>${label}</button>`;
 }
 
-export function createRunnerVmKeys(providersOnly = false) {
+/* Why: The Runner VMs page shows every provider's state. A provider's own plugin page mounts the same rows for that provider alone, with its key and switch. */
+export function createRunnerVmKeys() {
+  let only: string | null = null;
   let root: HTMLElement | undefined;
   let engine = "";
   let status: VmProviderStatus | null = null;
@@ -150,16 +151,10 @@ export function createRunnerVmKeys(providersOnly = false) {
   const actions = (id: string) => {
     const definition = plugin(id);
     if (definition?.installed === false) {
-      const config = definition.configuration;
-      const snapshot = config?.values.snapshot;
-      const clearSnapshot =
-        config?.canEdit && snapshot
-          ? button("Remove snapshot setting", `data-clear-snapshot="${esc(id)}"`, busy !== null)
-          : "";
       const clearKey = connected(id)
         ? button("Remove key", `data-clear="${esc(credential(id)!.key)}"`, busy !== null)
         : "";
-      return `${snapshot ? hint("Saved snapshot " + esc(String(snapshot))) : ""}<div class="settings-provider-actions">${clearSnapshot}${clearKey}</div>`;
+      return `<div class="settings-provider-actions">${clearKey}</div>`;
     }
     const off = offDrafts.get(id) ?? entryOf(id).off ?? false;
     const choice = canSwitch(id)
@@ -174,12 +169,11 @@ export function createRunnerVmKeys(providersOnly = false) {
           ...{ "data-provider-on": id },
         })
       : "";
-    const configure = plugin(id)?.configuration?.canEdit
-      ? openButton(id, "configure", "Configure", Boolean(credential(id)))
-      : "";
     const buttons = connected(id)
       ? openButton(id, "details", "Key and facts", id !== "tailscale")
-      : `${credential(id) ? openButton(id, "connect", "Connect", false) : ""}${configure}`;
+      : credential(id)
+        ? openButton(id, "connect", "Connect", false)
+        : "";
     const note =
       choice && off
         ? `<p class="ds-hint" id="runner-vm-off-${esc(id)}">Paws still cleans up the VMs it already made here.</p>`
@@ -205,36 +199,23 @@ export function createRunnerVmKeys(providersOnly = false) {
         )
       : "";
     const remove = button("Remove key", `data-clear="${esc(credential(id)!.key)}"`, busy !== null);
-    const configure = definition?.configuration?.canEdit
-      ? openButton(id, "configure", "Configure", false)
-      : "";
-    return `${facts.length ? settingsFacts(facts) : ""}${id === "tailscale" ? hint(esc(TAILSCALE.help)) : ""}<div class="settings-panel-actions">${check}${openButton(id, "replace", "Replace key", false)}${remove}${configure}</div>`;
+    return `${facts.length ? settingsFacts(facts) : ""}${id === "tailscale" ? hint(esc(TAILSCALE.help)) : ""}<div class="settings-panel-actions">${check}${openButton(id, "replace", "Replace key", false)}${remove}</div>`;
   };
 
   const panelOf = (id: string) => {
     if (panel?.id !== id || plugin(id)?.installed === false) return "";
-    const { mode } = panel;
-    const config = plugin(id)?.configuration;
-    const form =
-      mode === "connect" || mode === "replace"
-        ? keyForm(id)
-        : mode === "configure" && config
-          ? vmConfigurationMarkup(id, config, busy !== null)
-          : "";
+    const form = panel.mode === "details" ? "" : keyForm(id);
     return `<div class="settings-panel" data-provider-panel>${connected(id) ? details(id) : ""}${form}</div>`;
   };
 
   const row = (id: string) => {
     const { check } = entryOf(id);
     const definition = plugin(id);
+    // Why: Only the plugin's own page changes a provider. One without its plugin has no page, so its key is removed here.
+    const summary = only === null && definition !== undefined && definition.installed !== false;
     const alert =
       check && (check.state === "rejected" || check.state === "unreachable")
         ? `<p class="ds-hint" role="alert">${esc(check.message)}</p>`
-        : "";
-    const readOnly =
-      definition?.configuration?.canEdit === false &&
-      definition.configuration.scope === "installation"
-        ? hint("Installation settings are read-only here.")
         : "";
     const note = definition?.note ? hint(esc(definition.note)) : "";
     const message =
@@ -243,13 +224,16 @@ export function createRunnerVmKeys(providersOnly = false) {
         : "";
     const rowHint =
       definition?.installed === false
-        ? "Reinstall the plugin to manage VMs. Removing settings keeps remote VMs intact."
+        ? "Reinstall the plugin to manage VMs. Removing the key keeps remote VMs intact."
         : !definition
           ? "The key that joins runner VMs to your tailnet. Required before a new cloud runner can enroll."
-          : `Cloud runner VMs on ${title(id)}.${credential(id) ? " Default is on once a key is saved." : ""}`;
+          : `Cloud runner VMs on ${title(id)}.${credential(id) && !summary ? " Default is on once a key is saved." : ""}`;
+    const controls = summary
+      ? `<div class="settings-provider-actions"><a class="btn compact" href="${routeHref({ view: "workspace", page: "plugins", plugin: `vm-provider:${id}` })}" aria-label="Settings of ${esc(title(id))}">Settings</a></div>`
+      : `${note}${actions(id)}${size(id)}${message}${panelOf(id)}`;
     return `<div role="group" aria-label="${esc(title(id))}" data-vm-provider="${esc(id)}">${settingsRow(
       { label: title(id), hint: rowHint },
-      `${healthLine(id)}${alert}${note}${readOnly}${actions(id)}${size(id)}${message}${panelOf(id)}`,
+      `${healthLine(id)}${alert}${controls}`,
     )}</div>`;
   };
 
@@ -270,7 +254,7 @@ export function createRunnerVmKeys(providersOnly = false) {
 
   const paintBar = () => {
     if (!root?.isConnected) return;
-    if (!providersOnly) {
+    if (only === null) {
       const assigned = prices?.filter(
         (price) => (priceDrafts.get(price.runnerId) ?? price.monthlyUsd ?? "") !== "",
       );
@@ -294,7 +278,7 @@ export function createRunnerVmKeys(providersOnly = false) {
     }
     paintSaveBar(
       SAVE,
-      (providersOnly ? plugins().length && status : status || prices)
+      (only === null ? prices : canSwitch(only))
         ? { busy: saving ? "Saving…" : null, error: saveError, saved }
         : null,
     );
@@ -302,17 +286,22 @@ export function createRunnerVmKeys(providersOnly = false) {
 
   const paint = () => {
     if (!root) return;
-    if (providersOnly && status && !plugins().length) {
+    const empty = (text: string) => `<p class="settings-empty">${text}</p>`;
+    const rows = status
+      ? plugins()
+          .filter(({ id }) => only === null || id === only)
+          .map(({ id }) => row(id))
+          .join("")
+      : "";
+    // Why: A provider that Paws can't use yet has nothing to connect, so its page shows only its settings.
+    if (only !== null && status && !rows) {
       renderMarkup(root, "");
       return;
     }
-    const empty = (text: string) => `<p class="settings-empty">${text}</p>`;
     const providers = status
-      ? `${
-          plugins()
-            .map(({ id }) => row(id))
-            .join("") || empty("No VM provider plugins are available.")
-        }${providersOnly ? "" : settingsSection("Network") + row("tailscale")}`
+      ? only === null
+        ? `${rows || empty("No VM provider plugins are available.")}${settingsSection("Network")}${row("tailscale")}`
+        : rows
       : loadError
         ? `<div class="settings-panel"><p class="settings-empty" role="alert">${esc(loadError)}</p><div class="settings-panel-actions">${button("Try again", "data-reload", busy !== null)}</div></div>`
         : '<p class="settings-empty" role="status">Loading VM providers…</p>';
@@ -323,7 +312,7 @@ export function createRunnerVmKeys(providersOnly = false) {
         : '<p class="settings-empty" role="status">Loading runner prices…</p>';
     renderMarkup(
       root,
-      `<div><form id="${FORM}" hidden></form>${settingsSection("VM providers")}${providers}${providersOnly ? "" : settingsSection("Runner prices") + priceRows}</div>`,
+      `<div><form id="${FORM}" hidden></form>${settingsSection(only === null ? "VM providers" : "Connection")}${providers}${only === null ? settingsSection("Runner prices") + priceRows : ""}</div>`,
     );
     paintBar();
   };
@@ -363,7 +352,7 @@ export function createRunnerVmKeys(providersOnly = false) {
         (next) => (status = next),
         (error) => (loadError = failure(error)),
       ),
-      !providersOnly &&
+      only === null &&
         call(PRICES_PATH).then(
           (next) => (prices = next.runners ?? []),
           (error) => (pricesError = failure(error)),
@@ -437,25 +426,6 @@ export function createRunnerVmKeys(providersOnly = false) {
       return;
     }
     if (busy || saving) return;
-    const id = form.dataset.vmConfig;
-    if (id) {
-      const config = plugin(id)?.configuration;
-      if (!config?.canEdit || panel?.id !== id) return;
-      const configuration = readVmConfiguration(form, config);
-      if (Object.keys(configuration).length === 0) {
-        notice = { id, text: "Enter a value before saving.", failed: true };
-        paint();
-        return;
-      }
-      void run(id, `configuration:${id}`, async () => {
-        status = await call("/api/settings/vm-providers", "PUT", { provider: id, configuration });
-        panel = connected(id) ? { id, mode: "details" } : null;
-        return config.restartRequired
-          ? "Settings saved. Restart Paws to apply them."
-          : "Settings saved.";
-      });
-      return;
-    }
     const key = form.dataset.runnerVmKey;
     const name = key && nameOf(key);
     if (!name) return;
@@ -500,29 +470,17 @@ export function createRunnerVmKeys(providersOnly = false) {
 
   const click = (event: Event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-check],[data-clear],[data-clear-snapshot],[data-panel],[data-cancel],[data-reload]",
+      "[data-check],[data-clear],[data-panel],[data-cancel],[data-reload]",
     );
     if (!target || busy || saving) return;
-    const { check, clear, clearSnapshot, panelFor: id, cancel, reload } = target.dataset;
+    const { check, clear, panelFor: id, cancel, reload } = target.dataset;
     if (reload !== undefined) void load();
     else if (check && plugin(check)?.canCheck)
       void run(check, `check:${check}`, async () => {
         status = await call("/api/settings/vm-providers/check", "POST", { key: check });
         return `Checked ${title(check)}.`;
       });
-    else if (
-      clearSnapshot &&
-      plugin(clearSnapshot)?.installed === false &&
-      plugin(clearSnapshot)?.configuration?.canEdit
-    ) {
-      void run(clearSnapshot, "snapshot:" + clearSnapshot, async () => {
-        status = await call("/api/settings/vm-providers", "PUT", {
-          provider: clearSnapshot,
-          configuration: { snapshot: null },
-        });
-        return "Removed the saved snapshot setting.";
-      });
-    } else if (clear) {
+    else if (clear) {
       const name = nameOf(clear);
       if (!name) return;
       const label = credential(name)!.label;
@@ -553,8 +511,8 @@ export function createRunnerVmKeys(providersOnly = false) {
   };
 
   return {
-    mount(next: HTMLElement, nextEngine: string | null) {
-      if ((root === next && engine === nextEngine) || !nextEngine) return;
+    mount(next: HTMLElement, nextEngine: string | null, provider: string | null = null) {
+      if ((root === next && engine === nextEngine && only === provider) || !nextEngine) return;
       const events = { submit, reset, click, change, input: change };
       for (const [name, listener] of Object.entries(events)) {
         root?.removeEventListener(name, listener);
@@ -562,12 +520,16 @@ export function createRunnerVmKeys(providersOnly = false) {
       }
       root = next;
       engine = nextEngine;
+      only = provider;
       status = prices = panel = notice = null;
       saved = saveError = null;
       spend = {};
       offDrafts.clear();
       priceDrafts.clear();
       void load();
+    },
+    reload() {
+      if (root?.isConnected && !busy && !saving) void load();
     },
   };
 }

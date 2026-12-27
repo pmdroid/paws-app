@@ -1,6 +1,5 @@
 import { vmContract } from "./vm-provider-contract";
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { hetznerVmSettings } from "../packages/plugin-hetzner/src/plugin";
 import {
   mkdirSync,
   mkdtempSync,
@@ -275,10 +274,9 @@ describe.each(["bundled", "package"] as const)("Hetzner / %s", (kind) => {
 
   test("Hetzner creates an unbooted server and verifies the firewall before first boot", async () => {
     const w = fixture();
-    const { adapter, capabilities, secret } = w.open();
+    const { adapter, capabilities } = w.open();
     expect(capabilities).toMatchObject({ exec: false, sleep: true, closeInbound: true });
     expect(Object.keys(adapter)).not.toContain("exec");
-    expect(secret.name).toBe("hetzner");
     expect(await adapter.status(vm)).toBe("missing");
     expect(await adapter.create(vm, { startupData: cloudInit, cpu: 2 }, "slot-1")).toEqual({
       id: "75",
@@ -934,9 +932,7 @@ describe.each(["bundled", "package"] as const)("Hetzner / %s", (kind) => {
     return {
       plugin: { ...plugin, runnerBootstrap },
       name: vm,
-      settings: hetznerVmSettings,
       quotaStatus: 403,
-      config: options,
       spec: { startupData: runnerBootstrap.render(bootContext) },
       check: plugin.checkKey,
     };
@@ -1205,7 +1201,10 @@ test.each([
   ["can't write the start-up data", "p.runnerBootstrap={...p.runnerBootstrap,render:undefined}"],
   ["offers no size", "p.catalogue={...p.catalogue,sizes:()=>[]}"],
   ["bills only while awake", 'p.catalogue={...p.catalogue,billedWhile:"awake"}'],
-  ["has no form", "p.setup={...p.setup,description:undefined}"],
+  [
+    "has no form",
+    'p.definition={...p.definition,settings:undefined,vm:{...p.definition.vm,secret:{name:"hetzner",label:"Token"}}}',
+  ],
   ["can't use the saved settings", "p.setup={...p.setup,ready:false}"],
 ])("Paws keeps its own copy when the installed one %s", async (_name, statement) => {
   const w = await switching();

@@ -22,8 +22,8 @@ try {
         json: { ...(await response.json()), setup: { complete: true } },
       });
     });
-    await page.goto(site.origin + "/dashboard/workspace/plugins");
-    const form = page.locator("#plugin-settings");
+    await page.goto(site.origin + "/dashboard/workspace/plugins/vm-provider/fake");
+    const form = page.locator("#plugin-page");
     const button = (name: string) => form.getByRole("button", { name, exact: true });
     const count = form.getByLabel("Count", { exact: true });
     const toggle = form.locator("input[type=checkbox]");

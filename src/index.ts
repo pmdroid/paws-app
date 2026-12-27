@@ -6,7 +6,7 @@ import {
   startSetupVms,
 } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
-import { vmProviderKeyName, vmProviderSettings, setupVmSettings } from "./settings";
+import { vmProviderKeyName } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { alertDeliverer } from "./alert-destinations";
 import { costExportEnabled, registerCostExport } from "./cost-export";
@@ -1105,11 +1105,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     installedPlugins.repositoryTracker ?? (await import("./plugins")).githubIssuesTracker;
   const vmPlugins = await Promise.try(async () => {
     const pluginModule = await import("./plugins");
-    const registry = pluginModule.createPluginRegistry([
+    const vms = [
       { definition: pluginModule.exeDevVmDefinition },
       { definition: pluginModule.boatVmDefinition },
-      ...setupVms.map(({ definition }) => ({ definition })),
-    ]);
+      ...setupVms,
+    ];
+    const registry = pluginModule.createPluginRegistry(
+      vms.map(({ definition }) => ({ definition })),
+    );
     if (agentProviders) {
       agentPlugins = pluginModule.createAgentProviderRegistry({
         ...agentProviders,
@@ -1135,6 +1138,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
     return {
       ...registry,
+      vms,
       experimental,
       installations,
       createExeDevVmPlugin: pluginModule.createExeDevVmPlugin,
@@ -2500,7 +2504,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             entries.push({
               id,
               label,
-              configuration: setupVmSettings(store, paths.home, own),
               canPlace: own.canPlace(),
               operatorStatus: {
                 set: setup.ready && vmHost(id).setup?.keyReadable() === true,
@@ -2526,7 +2529,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               label: key.label,
               help: key.help ?? "Connect this VM provider.",
             },
-            configuration: vmProviderSettings(store, definition),
           });
         }
         return entries;
@@ -2725,16 +2727,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             packages: pluginPackages,
             installed: installedPlugins,
           }),
-        plugins:
-          vmPlugins.experimental || githubIssues
-            ? {
-                loaded: vmPlugins.experimental !== null,
-                installations: vmPlugins.installations,
-                forWorkspace,
-                githubIssues,
-                checks: options?.pluginChecks,
-              }
-            : undefined,
+        plugins: {
+          loaded: vmPlugins.experimental !== null,
+          installations: vmPlugins.installations,
+          vms: vmPlugins.vms,
+          forWorkspace,
+          githubIssues,
+          checks: options?.pluginChecks,
+        },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
         applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,

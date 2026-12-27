@@ -13,7 +13,7 @@ import {
 } from "./route";
 import { render } from "./render";
 
-beforeEach(() => setSettingsAdmin(true, true));
+beforeEach(() => setSettingsAdmin(true));
 
 const model = {
   phase: "ready" as const,

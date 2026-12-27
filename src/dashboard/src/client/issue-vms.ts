@@ -87,12 +87,12 @@ export function issueVmsMarkup(
   now: number,
   agentNotes?: (runnerId: string) => string,
 ): string {
-  const settings = routeHref({ view: "workspace", page: "runner-vms" });
+  const settings = routeHref({ view: "workspace", page: "plugins" });
   const message =
     vms === null
       ? "Issue VMs could not be loaded."
       : needsSetup
-        ? `Issue VMs aren't set up. Enable a provider plugin in <a href="${settings}">Workspace › Runner VMs</a> or <a href="#runner-add-dialog" data-add-vm-host>add a VM host</a>.`
+        ? `Issue VMs aren't set up. Enable a provider plugin in <a href="${settings}">Workspace › Plugins</a> or <a href="#runner-add-dialog" data-add-vm-host>add a VM host</a>.`
         : "";
   const rows = vms
     ?.map((vm) => {
