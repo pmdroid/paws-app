@@ -85,3 +85,19 @@ export function* setWorkspacePluginSwitchSteps(
   });
   return { status: 200, ...next };
 }
+
+/* Invariant: A waiting item's existing pin keeps its prior agent availability. A disabled
+ * agent at first selection remains blocked until an admin enables it again. */
+export function* itemWorkspaceAgentOffSteps(
+  q: Q,
+  itemId: string,
+  workspaceId: string,
+  agent: string,
+) {
+  const raw = yield* readSettingSteps(q, "item-implementer:" + itemId);
+  const id = "agent-provider:" + agent;
+  const off = yield* workspacePluginOffSteps(q, workspaceId, id);
+  if (!off || !raw) return off;
+  const pin = JSON.parse(raw) as { workspaceId: string; offAtPin?: string[] };
+  return pin.workspaceId !== workspaceId || (pin.offAtPin ?? []).includes(id);
+}
