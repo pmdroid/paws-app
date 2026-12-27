@@ -19,6 +19,7 @@ import {
 import type { EvidenceSink } from "./artifacts";
 import { worktreeBranch } from "./sources";
 import { installStage, type StageHost } from "./stage-context";
+import { StageToolBlocked } from "./stage-tool";
 
 type Attempt = Omit<VerifyInput, "config">;
 
@@ -180,6 +181,10 @@ export function closeoutStages(
             signal,
             assertCurrent: host.assertCurrent,
             reportProgress: host.reportProgress,
+          }).catch((error: unknown) => {
+            if (error instanceof StageToolBlocked)
+              return { kind: "blocked" as const, reason: error.message };
+            throw error;
           });
           return verdict.kind === "needs_input"
             ? { kind: "blocked", reason: "Verifier needs input" }
