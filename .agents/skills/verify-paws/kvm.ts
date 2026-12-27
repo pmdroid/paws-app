@@ -1,3 +1,6 @@
+import { connect, type Server } from "node:net";
+import { guestBubblewrap } from "./programs";
+import { forward } from "./kvm-proxy";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -33,7 +36,13 @@ const command = z.object({
   profile: z.object({ agent: z.string(), model: z.string().optional() }).optional(),
 });
 
-export async function kvmMachine(root: string, base: string, steps: FakeStep[], reviewer: string) {
+export async function kvmMachine(
+  root: string,
+  base: string,
+  steps: FakeStep[],
+  reviewer: string,
+  relay?: { node: string; url: string; token: string },
+) {
   const dir = join(root, "kvm");
   const seed = join(dir, "seed");
   mkdirSync(seed, { recursive: true, mode: 0o700 });
@@ -48,13 +57,25 @@ export async function kvmMachine(root: string, base: string, steps: FakeStep[], 
     ["src/acp/ask-team-mcp.ts", "ask-team-mcp.ts"],
     ["src/process/process-anchor.ts", "process-anchor.ts"],
   ] as const) {
+    if (relay && file === "fake-agent.js") continue;
     const built = await Bun.build({ entrypoints: [resolve(repo, entry)], target: "bun" });
     assert(built.success, String(built.logs));
     await Bun.write(join(seed, file), built.outputs[0]!);
   }
   copyFileSync(process.execPath, join(seed, "bun"));
   copyFileSync(join(repo, "package.json"), join(seed, "package.json"));
-  copyFileSync(reviewer, join(seed, "reviewer"));
+  if (relay) {
+    copyFileSync(relay.node, join(seed, "node"));
+    exec(
+      "tar",
+      "-cf",
+      join(seed, "clients.tar"),
+      "-C",
+      root,
+      "claude-program/node_modules",
+      "codex-program/node_modules",
+    );
+  } else copyFileSync(reviewer, join(seed, "reviewer"));
   writeFileSync(
     join(seed, "network-config"),
     "version: 2\nethernets:\n  proof:\n    match: {name: 'en*'}\n    dhcp4: true\n",
@@ -65,15 +86,30 @@ export async function kvmMachine(root: string, base: string, steps: FakeStep[], 
       "#!/bin/sh",
       "set -eu",
       "exec >/dev/ttyS0 2>&1",
-      "mkdir /opt/verification /tmp/runner",
+      "mkdir /opt/verification /var/lib/verification",
       "mount -o ro -L cidata /mnt",
       "cd /opt/verification",
-      "cp /mnt/bun /mnt/runner.js /mnt/reviewer /mnt/fake-agent.js /mnt/*.ts /mnt/package.json .",
+      "install -m 755 /mnt/bun bun",
+      "install -m 644 /mnt/runner.js /mnt/*.ts /mnt/package.json .",
+      ...(relay
+        ? [
+            "install -m 755 /mnt/node node",
+            "tar -xf /mnt/clients.tar",
+            "test -x " + guestBubblewrap,
+            "if [ -x /usr/sbin/apparmor_parser ]; then",
+            "printf '%s\\n' 'abi <abi/4.0>,' 'profile paws-proof-bwrap " +
+              guestBubblewrap +
+              " flags=(unconfined) { userns, }' | /usr/sbin/apparmor_parser -a",
+            "fi",
+          ]
+        : [
+            "install -m 755 /mnt/reviewer reviewer",
+            "install -m 644 /mnt/fake-agent.js fake-agent.js",
+          ]),
       "install -m 600 -o nobody /mnt/config.json /run/verification.json",
       "umount /mnt",
-      "chmod 755 bun reviewer",
-      "chown nobody /dev/ttyS1 /tmp/runner",
-      "exec runuser -u nobody -- env -i HOME=/tmp/runner PATH=/opt/verification:/usr/bin:/bin GIT_AUTHOR_NAME=Verification GIT_COMMITTER_NAME=Verification GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_EMAIL=test@example.invalid ./bun --no-env-file runner.js",
+      "chown nobody /dev/ttyS1 /var/lib/verification",
+      "exec runuser -u nobody -- env -i HOME=/var/lib/verification PATH=/opt/verification:/usr/bin:/bin GIT_AUTHOR_NAME=Verification GIT_COMMITTER_NAME=Verification GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_EMAIL=test@example.invalid ./bun --no-env-file runner.js",
     ].join("\n") + "\n",
   );
   const events = join(dir, "events");
@@ -100,10 +136,13 @@ export async function kvmMachine(root: string, base: string, steps: FakeStep[], 
   let vm: string | undefined;
   let active: string | undefined;
   let startedUnit: string | undefined;
+  let bridge: Server | undefined;
   let qemu: Bun.Subprocess | undefined;
   let stopped = false;
   let failure: string | undefined;
   const stop = async () => {
+    bridge?.close();
+    bridge = undefined;
     if (!qemu || stopped) return;
     active = undefined;
     qemu.kill("SIGTERM");
@@ -126,9 +165,20 @@ export async function kvmMachine(root: string, base: string, steps: FakeStep[], 
           assert(/^[A-Za-z0-9_-]{16,256}$/.test(token));
           rmSync(staged);
           writeFileSync(join(seed, "meta-data"), "instance-id: " + vm + "\n");
-          writeFileSync(join(seed, "config.json"), JSON.stringify({ id: vm, paws, token, steps }), {
-            mode: 0o600,
-          });
+          writeFileSync(
+            join(seed, "config.json"),
+            JSON.stringify({
+              id: vm,
+              paws,
+              token,
+              steps,
+              relayToken: relay?.token,
+              relayUrl: relay?.url,
+            }),
+            {
+              mode: 0o600,
+            },
+          );
           exec(
             "genisoimage",
             "-quiet",
@@ -141,7 +191,17 @@ export async function kvmMachine(root: string, base: string, steps: FakeStep[], 
             "seed",
           );
           rmSync(join(seed, "config.json"));
-          const forwards = [paws.controlPlaneUrl, paws.runnerApiUrl].map((url) => {
+          if (relay) {
+            rmSync(join(seed, "clients.tar"));
+            bridge = await forward(Number(new URL(relay.url).port), () =>
+              connect(join(root, "openrouter.sock")),
+            );
+          }
+          const forwards = [
+            paws.controlPlaneUrl,
+            paws.runnerApiUrl,
+            ...(relay ? [relay.url] : []),
+          ].map((url) => {
             const { hostname, port } = new URL(url);
             assert(["0.0.0.0", "localhost", "127.0.0.1"].includes(hostname) && Number(port) > 0);
             return "guestfwd=tcp:10.0.2.100:" + port + "-cmd:/usr/bin/nc 127.0.0.1 " + port;
@@ -223,7 +283,10 @@ export async function kvmMachine(root: string, base: string, steps: FakeStep[], 
     );
     assert.equal(run.repository.baseSha, head);
     assert.notEqual(boot, readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim());
-    assert(lines.some((e) => e.readFix === true));
+    assert(
+      lines.some((e) => e.readFix === true),
+      "Guest reviewer must read the corrected source",
+    );
     const row = () => store.run((q) => issueVmByIdSteps(q, id));
     const asleep = await waitFor(
       async () => {
