@@ -1,5 +1,7 @@
-import { readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { verifyGuest } from "./guest";
+import { report } from "./report";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../../..");
 const matrix = readFileSync(resolve(import.meta.dir, "matrix.md"), "utf8");
@@ -34,25 +36,102 @@ export function checksFor(ids: string[]) {
       else throw new Error(`${id} links to a non-runnable check: ${path}`);
     }
   }
+  if (families.every(([id]) => ids.includes(id!))) {
+    const missing = readdirSync(join(root, "test/proofs")).filter(
+      (file) => file.endsWith(".ts") && file !== "harness.ts" && !proofs.has(file.slice(0, -3)),
+    );
+    if (missing.length) throw new Error("Unlinked workflow proofs " + missing.join(", "));
+  }
   return { tests: [...tests], proofs: [...proofs] };
 }
 
 if (import.meta.main) {
-  const ids = process.argv.slice(2);
-  if (!ids.length)
-    throw new Error("Usage: bun --no-env-file .agents/skills/verify-paws/matrix.ts F07 F09");
+  const args = process.argv.slice(2);
+  const guest = args.includes("--guest");
+  const kvm = args.includes("--kvm");
+  const image = process.env.PAWS_TEST_VM_IMAGE;
+  const browser = guest || kvm || args.includes("--browser");
+  const selected = args.filter((arg) => !["--browser", "--guest", "--kvm"].includes(arg));
+  const ids = args.includes("--all") ? families.map(([id]) => id!) : [...new Set(selected)];
+  if (
+    !ids.length ||
+    (guest && kvm) ||
+    ((guest || kvm) && (!image || !ids.includes("F57"))) ||
+    (browser && !ids.includes("F66")) ||
+    (args.includes("--all") && selected.length !== 1)
+  )
+    throw new Error(
+      "Choose workflow IDs or --all. Use --browser with F66 or one of --guest and --kvm with F57, F66 and PAWS_TEST_VM_IMAGE.",
+    );
   const { tests, proofs } = checksFor(ids);
-  for (const [command, names] of [
-    [["test", "--timeout=20000", "--no-orphans"], tests],
-    [["scripts/verify-proof.ts"], proofs],
-  ] as const) {
-    if (!names.length) continue;
-    console.log(`Running ${command[0]} for ${ids.join(", ")}: ${names.join(", ")}`);
-    const child = Bun.spawn([process.execPath, "--no-env-file", ...command, ...names], {
+  const parent = resolve(process.env.PAWS_EVIDENCE_DIR ?? join(root, "proof-evidence"));
+  mkdirSync(parent, { recursive: true });
+  const directory = mkdtempSync(join(parent, "matrix-"));
+  const git = (...cmd: string[]) => {
+    const result = Bun.spawnSync(["git", ...cmd], { cwd: root });
+    return result.exitCode === 0 ? result.stdout.toString().trim() : "unknown";
+  };
+  const revision =
+    git("rev-parse", "--short=12", "HEAD") +
+    (git("status", "--porcelain", "--untracked-files=no") ? " (modified)" : "");
+  const run = async (...command: string[]) => {
+    const child = Bun.spawn([process.execPath, "--no-env-file", ...command], {
       cwd: root,
       stdout: "inherit",
       stderr: "inherit",
+      env: { ...process.env, PAWS_EVIDENCE_DIR: directory },
     });
-    if ((await child.exited) !== 0) process.exitCode = 1;
+    const interrupt = () => {
+      child.kill("SIGTERM");
+      process.exitCode = 130;
+    };
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", interrupt);
+    const code = await child.exited;
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+    if (process.exitCode === 130) process.exit(130);
+    if (code === 0) return true;
+    process.exitCode = 1;
+    return false;
+  };
+  console.log(
+    `Running ${ids.length} families, ${tests.length} test files and ${proofs.length} proofs at ${revision}. Evidence in ${directory}`,
+  );
+  if (tests.length)
+    await run(
+      "test",
+      "--parallel=3",
+      "--timeout=30000",
+      "--no-orphans",
+      "--reporter=junit",
+      "--reporter-outfile=" + join(directory, "tests.xml"),
+      ...tests,
+    );
+  if (proofs.length) await run("scripts/verify-proof.ts", ...proofs);
+  const captured =
+    browser &&
+    (await run("run", "build:dashboard")) &&
+    (await run(".agents/skills/verify-paws/live.ts", "--scripted", ...(kvm ? ["--kvm"] : [])));
+  let vmResult: "Workflow" | "Pass" | "Fail" | "Not run" = "Not run";
+  if (kvm) vmResult = captured ? "Workflow" : "Fail";
+  if (guest && captured && image) {
+    try {
+      verifyGuest(directory, image);
+      vmResult = "Pass";
+    } catch (error) {
+      vmResult = "Fail";
+      console.error("Guest checkout failed", error);
+      process.exitCode = 1;
+    }
   }
+  const success = report(
+    directory,
+    ids.map((id) => ({ id, ...checksFor([id]) })),
+    revision,
+    browser ? (captured ? "Pass" : "Fail") : "Not run",
+    vmResult,
+  );
+  console.log(join(directory, "matrix-results.md"));
+  if (!success) process.exitCode = 1;
 }

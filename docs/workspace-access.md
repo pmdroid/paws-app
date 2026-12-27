@@ -75,7 +75,7 @@ Paws can also run with no Linear installation. Without `PAWS_SIGN_IN`, or with `
 
 Work started in Paws runs, pushes, opens its pull request and merges with no Linear connected. Paws holds every start when neither Linear nor GitHub sign-in is set up. With Linear connected too, work started in Paws does not wait for Linear changes to sync; work from Linear still does.
 
-Sign-in with GitHub asks GitHub only who the person is. Paws keeps that account's GitHub no-reply address, never a private one, and credits it on work the person starts in Paws ([credit link](github-app.md#credit-link)). Work from Linear still credits only the separate, optional credit link. Linking a Linear account to a member who signs in with GitHub is not available yet.
+Sign-in with GitHub asks GitHub only who the person is. Paws keeps that account's GitHub no-reply address, never a private one. Paws uses it for work you start unless you choose another account or revoke consent in [GitHub credit](github-app.md#credit-link). To delegate work from Linear, link your Linear account once in **Settings > Your account > Tracker accounts**.
 
 ## Open Paws on your own computer
 

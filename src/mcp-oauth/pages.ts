@@ -1,3 +1,5 @@
+import { MAX_MCP_SIGN_IN_QUERY } from "../workspace";
+
 export function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -54,11 +56,16 @@ export function messagePage(title: string, message: string, status = 400): Respo
   );
 }
 
-export function signInPage(signInPath: string): Response {
+export function signInPage(signInPath: string, query: string): Response {
+  const resume = query && query.length <= MAX_MCP_SIGN_IN_QUERY;
+  const link = resume ? `${signInPath}?mcp=${encodeURIComponent(query)}` : signInPath;
+  const next = resume
+    ? "Sign in to review the app’s request."
+    : "Sign in to Paws in this browser, then start the connection again from the app.";
   return htmlResponse(
     page(
       "Sign in to Paws",
-      `<h1>Sign in to Paws first</h1><p>An app is asking to read your Paws work. Sign in to Paws in this browser, then start the connection again from the app.</p><p><a href="${escapeHtml(signInPath)}">Sign in to Paws</a></p>`,
+      `<h1>Sign in to Paws first</h1><p>An app is asking to read your Paws work. ${next}</p><p><a href="${escapeHtml(link)}">Sign in to Paws</a></p>`,
     ),
     401,
   );

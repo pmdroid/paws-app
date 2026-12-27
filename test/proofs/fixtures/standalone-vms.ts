@@ -9,6 +9,8 @@ import {
   createRunnerHostSampler,
   issueVmDisks,
   openRunnerDaemon,
+  type IssueVmDisks,
+  type IssueVmUnits,
 } from "../../../src/runner-daemon";
 import {
   createRunnerResultDirectory,
@@ -73,7 +75,7 @@ const release = { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") };
 /* Why: One issue VM without the VM. It is the real runner an issue VM starts, joined with the token
  * its host was given; only the coding agent inside it is fake.
  */
-async function startVm(input: {
+export async function startVm(input: {
   id: string;
   root: string;
   token: string;
@@ -82,6 +84,9 @@ async function startVm(input: {
   programs?: AgentPrograms;
   agents?: (root: string) => RunnerAgents;
   ran: (command: RunnerCommand) => void;
+  finished?: (command: RunnerCommand) => void;
+  enrolled?: (runnerId: string) => void;
+  agentScript?: string;
   failed: (error: unknown) => void;
 }) {
   const { id, root, failed } = input;
@@ -102,6 +107,7 @@ async function startVm(input: {
   });
   const paired = await daemon.enroll(`paws-vm-${id.toLowerCase()}`, input.token);
   assert(paired.phase === "paired");
+  input.enrolled?.(paired.runnerId);
 
   const spool = {
     root: privateFolder(join(root, "spool"), 0o750),
@@ -170,12 +176,15 @@ async function startVm(input: {
         answer: waitForAnswer,
         launch: programs?.launch ?? {
           command: process.execPath,
-          args: ["--no-env-file", fakeAgent, `${script}.log`, script],
+          args: ["--no-env-file", input.agentScript ?? fakeAgent, `${script}.log`, script],
         },
         providerCli: programs?.providerCli,
         loginCommand: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" }),
       });
-      const done = work.then(() => undefined, failed).finally(() => running.delete(executionId));
+      const done = work
+        .then(() => input.finished?.(command))
+        .catch(failed)
+        .finally(() => running.delete(executionId));
       running.set(executionId, { abort, done });
       return { alreadyAdmitted: false };
     },
@@ -221,6 +230,11 @@ export async function startVmHost(input: {
   steps: AgentSteps;
   programs?: AgentPrograms;
   agents?: (root: string) => RunnerAgents;
+  machines?: (addresses: PawsAddresses) => {
+    units: IssueVmUnits;
+    disks: IssueVmDisks;
+    stop(): Promise<void>;
+  };
 }) {
   const failures: string[] = [];
   const failed = (error: unknown) =>
@@ -266,14 +280,16 @@ export async function startVmHost(input: {
     },
   };
   let clock = 0;
+  const machines = input.machines?.(input.paws);
   const reconcile = issueVmReconciler(
     daemon,
-    units,
+    machines?.units ?? units,
     () => (clock += 60_000),
     tokens,
-    issueVmDisks(
-      createFakeIssueVmDiskHelper({ poolBytes: 1024 ** 4, baseBytes: 1024 ** 3 }).helper,
-    ),
+    machines?.disks ??
+      issueVmDisks(
+        createFakeIssueVmDiskHelper({ poolBytes: 1024 ** 4, baseBytes: 1024 ** 3 }).helper,
+      ),
   );
   const tick = async () => {
     await daemon.heartbeat();
@@ -294,6 +310,7 @@ export async function startVmHost(input: {
       fake.calls.filter((call) => call.startsWith("start ")).map((call) => idOf(call.slice(6))),
     async stop() {
       await stopTicks();
+      await machines?.stop();
       for (const vm of vms.values()) await (await vm.catch(() => undefined))?.();
       daemon.close();
     },

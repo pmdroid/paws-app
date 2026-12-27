@@ -6,6 +6,7 @@ import {
 } from "./workspace";
 import { and, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
+import { ownerWorkspaceSteps } from "./item-workspace";
 import { dashboardPath } from "../dashboard-links";
 
 export type VerifiedGitHubAttribution = { id: number; login: string; name: string; email: string };
@@ -273,8 +274,8 @@ function signInAttribution(user: {
   };
 }
 
-export function* startedWorkCreditSteps(q: Q, itemId: string) {
-  const { workItem, workStart, workspaceUser: user, verifiedGithubAttribution: v } = q.t;
+export function* startedWorkOwnerSteps(q: Q, itemId: string) {
+  const { workItem, workStart } = q.t;
   const started = yield* q.one(
     q.orm
       .select({ workspaceId: workStart.workspaceId, userId: workItem.ownerUserId })
@@ -288,26 +289,58 @@ export function* startedWorkCreditSteps(q: Q, itemId: string) {
         ),
       ),
   );
-  if (!started?.userId) return null;
-  const { workspaceId, userId } = started;
-  const linked = yield* githubAttributionSteps(q, workspaceId, userId);
-  if (linked) return linked;
-  const link = yield* q.one(
+  return started?.userId ? { workspaceId: started.workspaceId, userId: started.userId } : null;
+}
+
+function* workspaceAttributionsSteps(q: Q, workspaceId: string, userId?: string) {
+  const { workspaceMember: m, workspaceUser: user, verifiedGithubAttribution: v } = q.t;
+  const rows = yield* q.all(
     q.orm
-      .select({ revokedAt: v.revokedAt })
-      .from(v)
-      .where(and(eq(v.workspaceId, workspaceId), eq(v.userId, userId))),
+      .select({
+        githubId: user.githubId,
+        name: user.name,
+        email: user.email,
+        linkedId: v.githubId,
+        linkedLogin: v.login,
+        linkedName: v.name,
+        consentedAt: v.consentedAt,
+      })
+      .from(m)
+      .innerJoin(user, eq(user.id, m.userId))
+      .leftJoin(v, and(eq(v.workspaceId, m.workspaceId), eq(v.userId, m.userId)))
+      .where(
+        and(
+          eq(m.workspaceId, workspaceId),
+          userId === undefined ? undefined : eq(m.userId, userId),
+          workspaceMemberUsableWhere(m),
+          isNull(v.revokedAt),
+        ),
+      ),
   );
-  if (link?.revokedAt != null) return null;
-  const member = yield* workspaceMemberSteps(q, workspaceId, userId);
-  if (!workspaceMemberUsable(member)) return null;
-  const row = yield* q.one(
-    q.orm
-      .select({ githubId: user.githubId, name: user.name, email: user.email })
-      .from(user)
-      .where(eq(user.id, userId)),
-  );
-  return row ? signInAttribution(row) : null;
+  const identities: VerifiedGitHubAttribution[] = [];
+  for (const row of rows) {
+    if (row.consentedAt !== null) {
+      const { linkedId: id, linkedLogin: login, linkedName: name } = row;
+      if (id && login)
+        identities.push({
+          id,
+          login,
+          name: name ?? login,
+          email: `${id}+${login}@users.noreply.github.com`,
+        });
+    } else {
+      const identity = signInAttribution(row);
+      if (identity) identities.push(identity);
+    }
+  }
+  return identities;
+}
+
+export function* startedWorkCreditSteps(q: Q, itemId: string) {
+  const started = yield* startedWorkOwnerSteps(q, itemId);
+  if (!started) return null;
+  const [credit] = yield* workspaceAttributionsSteps(q, started.workspaceId, started.userId);
+  return credit ?? null;
 }
 
 export async function startedWorkCredit(
@@ -317,57 +350,11 @@ export async function startedWorkCredit(
   return store.run((q) => startedWorkCreditSteps(q, itemId));
 }
 
-export function* attributionItemScopeSteps(q: Q, itemId: string) {
-  const { workItem, linearSession, workspace } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({
-        workspaceId: workspace.id,
-        organizationId: workspace.linearOrganizationId,
-        sessionId: linearSession.sessionId,
-        teamId: sql<string>`${linearSession.teamId}`,
-      })
-      .from(workItem)
-      .innerJoin(linearSession, eq(linearSession.sessionId, workItem.sessionKey))
-      .innerJoin(workspace, eq(workspace.linearOrganizationId, linearSession.organizationId))
-      .where(eq(workItem.id, itemId)),
-  );
-  // Why: The join matches a Linear organization, so the workspace always has one here.
-  if (row === undefined || row.organizationId === null) return null;
-  return { ...row, organizationId: row.organizationId };
-}
-
-export async function attributionItemScope(
-  store: Db,
-  itemId: string,
-): Promise<{
-  workspaceId: string;
-  organizationId: string;
-  sessionId: string;
-  teamId: string;
-} | null> {
-  return store.run((q) => attributionItemScopeSteps(q, itemId));
-}
-
 export function* itemWorkspaceGitHubMembersSteps(q: Q, itemId: string) {
-  const scope = yield* attributionItemScopeSteps(q, itemId);
-  if (!scope) return [];
-  const { verifiedGithubAttribution: v, workspaceMember: m } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: v.githubId, login: v.login })
-      .from(v)
-      .innerJoin(m, and(eq(m.workspaceId, v.workspaceId), eq(m.userId, v.userId)))
-      .where(
-        and(
-          eq(v.workspaceId, scope.workspaceId),
-          isNotNull(v.consentedAt),
-          isNull(v.revokedAt),
-          workspaceMemberUsableWhere(m),
-        ),
-      ),
-  );
-  return rows.flatMap(({ id, login }) => (id && login ? [{ id, login }] : []));
+  const workspaceId = yield* ownerWorkspaceSteps(q, itemId);
+  if (!workspaceId) return [];
+  const identities = yield* workspaceAttributionsSteps(q, workspaceId);
+  return identities.map(({ id, login }) => ({ id, login }));
 }
 
 export async function itemWorkspaceGitHubMembers(

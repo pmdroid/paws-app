@@ -73,10 +73,10 @@ const GRANT_DAYS = new Set([7, 30, 90]);
 const MCP_BODY_LIMIT = 64 * 1024;
 const FORM_LIMIT = 16 * 1024;
 const MAX_REDIRECTS = 5;
-const SIGN_IN_PATH = "/auth/linear";
 
 export interface McpEndpointOptions {
   store: Db;
+  signInPath: string;
   /* Invariant: The configured https origin, or null when Paws runs without workspace sign-in. */
   origin: () => string | null;
   reader: RuntimeReader;
@@ -343,7 +343,10 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     if (request.method !== "GET" && request.method !== "POST")
       return messagePage("Method not allowed", "Use the link the app opened.", 405);
     const access = await requestWorkspaceSession(store, request, now());
-    if (access === null) return signInPage(SIGN_IN_PATH);
+    if (access === null) {
+      const query = request.method === "GET" ? new URL(request.url).searchParams.toString() : "";
+      return signInPage(options.signInPath, query);
+    }
     const { principal, session } = access;
     let params: URLSearchParams;
     if (request.method === "GET") params = new URL(request.url).searchParams;

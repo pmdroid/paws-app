@@ -1,13 +1,17 @@
+import { kvmMachine } from "./kvm";
+import type { FakeStep } from "../../../src/acp/testing/script";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { chromium } from "@playwright/test";
 import { z } from "zod";
 import { throwawayEnvironment } from "../../../scripts/throwaway-environment";
-import { migratedHome } from "../../../test/helpers";
+import { withHomeStore } from "../../../test/helpers";
+import { installPackagedPlugin } from "../../../test/packaged-plugin";
 import { ownersFolder, gitIn } from "../../../test/local-folder";
 import {
+  homeWithClaude,
   openPaws,
   addVmHost,
   machineEnv,
@@ -17,7 +21,7 @@ import { refuseNetwork } from "../../../test/proofs/fixtures/refused-network";
 import { getWorkItem } from "../../../src/db";
 import { waitFor } from "../../../test/wait-for";
 import { openRouter, model } from "./router";
-import { agents, programs } from "./programs";
+import { agents, installAgent, programs, reviewReadFix } from "./programs";
 
 const fixture = {
   "add.py": "def add(a,b):\n    return a - b\n",
@@ -41,8 +45,22 @@ items:
 `,
 };
 
-async function drive(root: string, node: string, url: string, token: string, evidence: string) {
-  const { path, head } = await ownersFolder(join(root, "owner", "math"), fixture);
+async function drive(
+  root: string,
+  evidence: string,
+  relay?: { node: string; url: string; token: string },
+) {
+  const image = process.env.PAWS_TEST_VM_IMAGE;
+  const reviewerModel = relay ? model : "test-model";
+  const { path, head } = await ownersFolder(
+    join(root, "owner", "math"),
+    image
+      ? {
+          ...fixture,
+          ".agents/paws.yaml": "version: 1\nvm:\n  resources: {cpus: 2, memory_gb: 4}\n",
+        }
+      : fixture,
+  );
   const state = async () => [
     await gitIn(path, "rev-parse", "HEAD"),
     await gitIn(path, "status", "--porcelain=v2", "--branch"),
@@ -54,18 +72,22 @@ async function drive(root: string, node: string, url: string, token: string, evi
   const check = (cwd: string) => Bun.spawnSync(["python3", "-B", "check.py"], { cwd }).exitCode;
   assert.equal(check(path), 1);
   const close: Array<() => Promise<unknown>> = [];
-  const agentPrograms = programs(root, node, url, token);
+  if (relay) {
+    installAgent(root, "claude");
+    installAgent(root, "codex");
+  }
   const network = refuseNetwork(root, (address) =>
     address.href === "https://api.openai.com/v1/models"
       ? Response.json({ data: [] })
       : reachable(address),
   );
   try {
-    const home = await migratedHome(join(root, "paws"));
+    const home = await homeWithClaude(root);
+    await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
     const app = await openPaws({
       ...machineEnv(root, home, network.path),
       PAWS_DEFAULT_REVIEWER_AGENT: "codex",
-      PAWS_DEFAULT_REVIEWER_MODEL: model,
+      PAWS_DEFAULT_REVIEWER_MODEL: reviewerModel,
     });
     const { send, request, paws } = app;
     close.push(paws.stop);
@@ -73,13 +95,50 @@ async function drive(root: string, node: string, url: string, token: string, evi
     const accounts = "/api/runners/agent-accounts";
     const a = await send(accounts, { agent: "codex", label: "Codex" });
     await send(accounts + "/" + a.id + "/api-key", { key: "synthetic-codex-key-only" }, "PUT");
+    const review = join(root, "review-fixture");
+    if (!relay)
+      writeFileSync(
+        review,
+        [
+          "#!/bin/sh",
+          "set -eu",
+          'test "$1 $2" = "exec review"',
+          'grep -Fq "return a + b" add.py',
+          image
+            ? `echo 'PAWS_F57 {"readFix":true}' > /dev/ttyS1`
+            : 'touch "$(dirname "$0")/read-fix"',
+          ...[
+            { type: "thread.started", thread_id: "scripted-review" },
+            { type: "item.completed", item: { type: "agent_message", text: "[]" } },
+            { type: "turn.completed" },
+          ].map((event) => "echo '" + JSON.stringify(event) + "'"),
+        ].join("\n") + "\n",
+        { mode: 0o700 },
+      );
+    const repair: FakeStep[] = [
+      {
+        type: "terminal",
+        command: "sh",
+        args: [
+          "-c",
+          "sed -i 's/return a - b/return a + b/' add.py && git add add.py && git commit -qm 'Fix integer addition'",
+        ],
+      },
+    ];
+    const guest = image
+      ? await kvmMachine(root, image, relay ? [] : repair, review, relay)
+      : undefined;
     const host = await addVmHost(app, {
       root,
       signIn: "sk-ant-oat01-local",
       limit: 1,
-      steps: () => [],
-      agents,
-      programs: agentPrograms,
+      machines: guest?.machines,
+      steps: (command) => (!relay && command.type === "run" ? repair : []),
+      ...(guest
+        ? {}
+        : relay
+          ? { agents, programs: programs(root, relay.node, relay.url, relay.token) }
+          : { programs: () => ({ providerCli: () => review }) }),
     });
     close.unshift(host.stop);
     const browser = await chromium.launch({
@@ -104,7 +163,7 @@ async function drive(root: string, node: string, url: string, token: string, evi
     await page
       .locator("#new-work-brief")
       .fill(
-        "Use the literal relative file_path ./add.py for both Read and Edit. Fix the addition operator. Only change add.py. Use the Paws list_checks and run_check tools to verify arithmetic. Finish with a one-line summary. Paws saves the edit as a Git commit and runs independent review. No shell commands are needed.",
+        "Fix the addition operator in add.py only. Implementer: use Read and Edit with file_path ./add.py, then list_checks and run_check with id 'arithmetic' once. Finish with one sentence. Paws commits and requests review. Reviewer: inspect the Git diff and read add.py and check.py in one read-only command, then report findings.",
       );
     await page.locator("#new-work-acceptanceCriteria").fill("Both assertions pass.");
     await page.locator("#new-work-mode").selectOption("code");
@@ -117,6 +176,7 @@ async function drive(root: string, node: string, url: string, token: string, evi
     const wait = async (setup: boolean) =>
       waitFor(
         async () => {
+          guest?.read();
           const item = await getWorkItem(paws.store, itemId);
           assert(item);
           if (host.failures.length) {
@@ -166,32 +226,22 @@ async function drive(root: string, node: string, url: string, token: string, evi
       diff.files.map((f) => f.path),
       ["add.py"],
     );
-    const commands = host.ran.map(({ command }) => command);
+    const kvm = await guest?.finish(paws.store, itemId, head);
+    const commands = kvm?.commands ?? host.ran.map(({ command }) => command);
     const run = commands.find((c) => c.type === "run");
-    assert(run && run.profile.agent === "claude");
+    assert(run?.type === "run" && run.profile?.agent === "claude");
     assert(commands.some((c) => c.type === "checks" && c.repository.baseSha === diff.headSha));
     assert(
       commands.some(
         (c) =>
           c.type === "review" &&
-          c.profile.agent === "codex" &&
-          c.profile.model === model &&
+          c.profile?.agent === "codex" &&
+          c.profile.model === reviewerModel &&
           c.repository.baseSha === diff.headSha,
       ),
     );
-    const sessions = join(root, "review", "sessions");
-    let sawFix = false;
-    for (const file of new Bun.Glob("**/rollout*.jsonl").scanSync({ cwd: sessions })) {
-      const lines = await Bun.file(join(sessions, file)).text();
-      for (const line of lines.trim().split("\n")) {
-        const event = JSON.parse(line);
-        if (
-          event.payload?.type === "function_call_output" &&
-          event.payload.output?.includes("return a + b")
-        )
-          sawFix = true;
-      }
-    }
+    const sawFix =
+      !!kvm || (relay ? reviewReadFix(root) : await Bun.file(join(root, "read-fix")).exists());
     assert(sawFix, "Codex must read the corrected source");
     await page.goto(origin + "/dashboard/issues/" + key);
     await page.locator("input[name=newBranch]").fill("addition");
@@ -202,6 +252,9 @@ async function drive(root: string, node: string, url: string, token: string, evi
     const notice = page.locator("[data-local-change-accepted]");
     await notice.scrollIntoViewIfNeeded();
     assert((await notice.innerText()).includes("addition"));
+    await page.reload();
+    await notice.scrollIntoViewIfNeeded();
+    assert((await notice.innerText()).includes("addition"));
     await page.screenshot({ path: join(evidence, "accepted.png") });
     assert.equal(accepted.outcome, "accepted");
     assert.equal(await gitIn(path, "rev-parse", "addition"), diff.headSha);
@@ -209,20 +262,24 @@ async function drive(root: string, node: string, url: string, token: string, evi
     const checkout = join(root, "accepted");
     await gitIn(root, "clone", "--quiet", "--branch", "addition", path, checkout);
     assert.equal(check(checkout), 0);
+    if (!relay)
+      await gitIn(checkout, "bundle", "create", join(evidence, "addition.bundle"), "addition");
     network.expectNoCodeHostOrTracker({
       expect(name, passed) {
         assert(passed, name);
       },
     });
     return {
+      kvm,
       itemId,
       runId: run.runId,
-      adapters: agents().installed(),
+      clients: relay ? "live" : "scripted",
+      ...(relay ? { adapters: agents().installed() } : {}),
       head,
       accepted: diff.headSha,
       branch: accepted.branch,
       implementation: run.profile,
-      review: { agent: "codex", model, head: diff.headSha, sawFix },
+      review: { agent: "codex", model: reviewerModel, head: diff.headSha, sawFix },
     };
   } finally {
     try {
@@ -233,59 +290,94 @@ async function drive(root: string, node: string, url: string, token: string, evi
   }
 }
 
-if (process.argv[2] === "--live") {
-  const executable = Bun.spawnSync(["node", "-p", "process.execPath"]);
-  assert.equal(executable.exitCode, 0);
-  const node = executable.stdout.toString().trim();
-  const evidence = mkdtempSync(join(tmpdir(), "paws-live-"));
+if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
+  const live = process.argv[2] === "--live";
+  const kvm = process.argv[3] === "--kvm";
+  assert(process.argv.length === (kvm ? 4 : 3));
+  if (kvm) assert(process.env.PAWS_TEST_VM_IMAGE);
+  const evidence =
+    !live && process.env.PAWS_EVIDENCE_DIR
+      ? join(process.env.PAWS_EVIDENCE_DIR, "browser")
+      : mkdtempSync(join(tmpdir(), live ? "paws-live-" : "paws-browser-"));
+  if (!live && process.env.PAWS_EVIDENCE_DIR) mkdirSync(evidence, { mode: 0o700 });
+  const { root, env } = throwawayEnvironment();
   console.log("Evidence", evidence);
-  assert(!process.stdin.isTTY, "Supply the trial key on standard input");
-  const key = (await Bun.stdin.text()).trim();
-  if (!key.startsWith("sk-or-v1-")) throw Error("Missing OpenRouter key");
-  const { env, root } = throwawayEnvironment();
-  if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE)
-    env.PLAYWRIGHT_CHROMIUM_EXECUTABLE = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
-  else
-    env.PLAYWRIGHT_BROWSERS_PATH =
-      process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME!, ".cache/ms-playwright");
+  let relay: Awaited<ReturnType<typeof openRouter>> | undefined;
+  let code;
   try {
-    const relay = await openRouter(key);
-    let code;
-    try {
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          "--no-env-file",
-          import.meta.path,
-          "--drive",
-          realpathSync(node),
-          evidence,
-        ],
-        {
-          env,
-          stdin: Buffer.from(JSON.stringify([relay.url, relay.token])),
-          stdout: "inherit",
-          stderr: "inherit",
+    const driverCommand = [process.execPath, "--no-env-file", import.meta.path];
+    if (live) {
+      const executable = Bun.spawnSync(["node", "-p", "process.execPath"]);
+      assert.equal(executable.exitCode, 0);
+      driverCommand.push("--drive", realpathSync(executable.stdout.toString().trim()), evidence);
+      assert(!process.stdin.isTTY, "Supply the trial key on standard input");
+      const key = (await Bun.stdin.text()).trim();
+      if (!key.startsWith("sk-or-v1-")) throw Error("Missing OpenRouter key");
+      relay = await openRouter(key, kvm ? join(root, "openrouter.sock") : undefined);
+    } else driverCommand.push("--drive-scripted", evidence);
+    const child = Bun.spawn(
+      kvm
+        ? [
+            "unshare",
+            "--user",
+            "--map-current-user",
+            "--keep-caps",
+            "--net",
+            "--pid",
+            "--fork",
+            "--kill-child",
+            "--mount-proc",
+            "/bin/sh",
+            "-ec",
+            '/usr/sbin/ip link set lo up && exec "$@"',
+            "paws-kvm",
+            ...driverCommand,
+          ]
+        : driverCommand,
+      {
+        env: {
+          ...env,
+          PAWS_TEST_VM_IMAGE: kvm ? process.env.PAWS_TEST_VM_IMAGE : undefined,
+          PLAYWRIGHT_BROWSERS_PATH:
+            process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME!, ".cache/ms-playwright"),
+          PLAYWRIGHT_CHROMIUM_EXECUTABLE: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
         },
-      );
+        stdin: relay ? Buffer.from(JSON.stringify([relay.url, relay.token])) : "ignore",
+        stdout: "inherit",
+        stderr: "inherit",
+      },
+    );
+    const interrupt = () => child.kill(kvm ? "SIGKILL" : "SIGTERM");
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", interrupt);
+    try {
       code = await child.exited;
     } finally {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", interrupt);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    if (relay) {
       const usage = await relay.close();
       writeFileSync(join(evidence, "usage.json"), JSON.stringify(usage), { flag: "wx" });
       assert.equal(usage.spent, 0);
       if (code === 0) assert(usage.calls.messages > 0 && usage.calls.responses > 0);
     }
-    assert.equal(code, 0);
-    console.log("PASS", await Bun.file(join(evidence, "accepted.json")).json());
-  } finally {
-    rmSync(root, { recursive: true, force: true });
   }
-} else if (process.argv[2] === "--drive") {
+  assert.equal(code, 0);
+  console.log("PASS", await Bun.file(join(evidence, "accepted.json")).json());
+} else if (process.argv[2] === "--drive" || process.argv[2] === "--drive-scripted") {
   const root = process.env.PAWS_VERIFY_ROOT!;
   assert(
     root && realpathSync(root) === root && process.env.PAWS_HOME === join(root, "home", ".paws"),
   );
-  const [url, token] = JSON.parse(await Bun.stdin.text());
-  const outcome = await drive(root, process.argv[3]!, url, token, process.argv[4]!);
-  writeFileSync(join(process.argv[4]!, "accepted.json"), JSON.stringify(outcome), { flag: "wx" });
-} else throw Error("Expected --live");
+  const evidence = process.argv[2] === "--drive" ? process.argv[4]! : process.argv[3]!;
+  const [url, token] = process.argv[2] === "--drive" ? JSON.parse(await Bun.stdin.text()) : [];
+  const outcome = await drive(
+    root,
+    evidence,
+    process.argv[2] === "--drive" ? { node: process.argv[3]!, url, token } : undefined,
+  );
+  writeFileSync(join(evidence, "accepted.json"), JSON.stringify(outcome), { flag: "wx" });
+} else throw Error("Expected --live or --scripted");

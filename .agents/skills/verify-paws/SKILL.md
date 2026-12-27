@@ -23,15 +23,37 @@ Run `bun run verify:issue-contract --list` for the adapters, `bun run verify:iss
 
 ## Workflow matrix
 
-Use the [workflow matrix](matrix.md) to choose a scenario by its stable ID. Keep IDs when revising a row. Append a new ID for new behavior. Link the focused tests and scripted proofs that exercise the row, then run the matrix test and the affected IDs.
+Choose a [workflow](matrix.md) by stable ID. Keep IDs when revising rows. Append a new ID for new behavior. Link each runnable proof under `test/proofs` to at least one row. The catalog tests check those links, all state and event pairs, dashboard labels and startup decisions.
 
 ```sh
-bun --no-env-file test test/workflow-matrix.test.ts src/dashboard/src/live/issues.test.ts
-evidence=$(mktemp -d /tmp/paws-matrix.XXXXXXXX)
-PAWS_EVIDENCE_DIR="$evidence" PAWS_PROOF_CONCURRENCY=1 bun --no-env-file .agents/skills/verify-paws/matrix.ts F07 F09
+bun --no-env-file test ./.agents/skills/verify-paws/report.test.ts test/workflow-matrix.test.ts src/dashboard/src/live/issues.test.ts
+export PAWS_EVIDENCE_DIR=$(mktemp -d /tmp/paws-matrix.XXXXXXXX)
+export PAWS_PROOF_CONCURRENCY=1
+bun --no-env-file .agents/skills/verify-paws/matrix.ts F07 F09
+bun --no-env-file .agents/skills/verify-paws/matrix.ts --all
 ```
 
-The tests check the catalog, all state and event pairs, dashboard labels and startup decisions. F51–F54 separate routing acceptance criteria from the linked baseline checks. The ID command runs each selected test file and proof once, including checks shared between rows. Read the proof reports and test output. Identify the exact variants exercised when reporting results. Follow the browser and live trial sections separately for those observations.
+Each invocation runs shared checks once and prints its fresh `matrix-*` evidence directory. Read `matrix-results.md` by family and `matrix-results.json` by check. Compare the run date and Git revision with the changes under review. A pass covers the linked assertions. Check the exercise and expected result for the exact variants to observe. Skipped means at least one focused case was skipped. Unlinked means a column has no linked check. Missing means an expected result is absent. For the concurrency cases in F48 and F55, set `PAWS_TEST_DATABASE_URL` to a disposable PostgreSQL server. Inspect `tests.xml` and the individual proof reports for details. Use the live trial below to gather separate evidence from real agents.
+
+For F66, `--browser` builds the dashboard and drives Chromium with scripted Claude and Codex clients. Check `browser/diff.png`, `browser/accepted.png` and `browser/accepted.json` for the reviewed commit, accepted branch and reload. Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to the local executable.
+
+```sh
+bun --no-env-file .agents/skills/verify-paws/matrix.ts F55 F56 F57 F58 F59 F63 F66 --browser
+```
+
+To check that same delivery inside a guest, include F57 and F66 and use `--guest`. On x86-64 Linux, check access to KVM and install QEMU, `genisoimage`, `timeout` and OVMF with `/usr/share/OVMF/OVMF_CODE_4M.fd`. Supply a checksum-verified blank Linux cloud image in raw format with cloud-init, Git and Python 3. The command runs the browser journey, boots a temporary disk snapshot without a network interface and transfers the accepted Git bundle on a seed disk. Compare the commit in `guest.json` with the browser receipt. “Checkout only” records the guest's checkout and arithmetic check. Verify provisioning, agent execution and cleanup separately for the full F57 journey.
+
+```sh
+PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/matrix.ts F57 F66 --guest
+```
+
+For F57, use `--kvm` to let Paws place the work and enroll the guest before implementation. Use the same verified image with Ubuntu cloud-init, `runuser` and a virtio network interface. The host also needs `qemu-img`, `/usr/bin/nc`, `/usr/sbin/ip` and permission to create user, PID, mount and network namespaces with `unshare`. Run in a disposable checkout with space for a temporary disk overlay. The browser and Paws run in a private network namespace with loopback only. QEMU forwards only the test enrollment and runner TLS ports. The guest runs the checkout’s runner code with scripted clients.
+
+```sh
+PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/matrix.ts F57 F66 --kvm
+```
+
+Open the **Workflow** link in `matrix-results.md`. Check the guest boot ID, host and runner IDs, work item, run and command generations in `browser/accepted.json`. Implementation starts at the original head. Checks and review must see the accepted commit. The proof advances the sweep clock past the idle retention period after sleep. Require runner revocation, a stopped QEMU process, disk removal and one closed host billing interval. Compare the two screenshots with the accepted branch and its fresh checkout.
 
 ## Behavioral proofs
 
@@ -87,13 +109,19 @@ Require all six JSON and Markdown pairs, every assertion passing and no GitHub o
 
 ## Live standalone trial
 
-Run only when the owner authorizes live inference. Use a clean checkout, a disposable Linux account with Node on PATH, Bubblewrap (`bwrap`), a short-lived trial key and no personal data. The simulated VM runs real commands as the current user. Claude runs under Bubblewrap with a private filesystem and host networking. Codex uses its native read-only sandbox. Paws signs in synthetic accounts. A loopback relay holds the OpenRouter key and allows up to 45 inference requests to `recursive/flint-v1.1:free` through Claude Code and Codex in separate sessions. Check the free model and account privacy settings before running.
+Run only when the owner authorizes live inference. Use a clean checkout, a disposable Linux account with Node on PATH, Bubblewrap (`bwrap`), a short-lived trial key and no personal data. The simulated VM runs real commands as the current user. Claude runs under Bubblewrap with a private filesystem and host networking. Codex uses its native read-only sandbox. Paws signs in synthetic accounts. A host relay holds the OpenRouter key and allows up to 45 inference requests to `recursive/flint-v1.1:free` through Claude Code and Codex in separate sessions. Check the free model and account privacy settings before running.
 
 Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium executable. The trial installs Claude Code and Codex from npm into its temporary folder, at the versions in `deploy/linux/agents.json`. From the repository root, build the dashboard and enter the key at the hidden prompt.
 
 ```sh
 bun run build:dashboard
 python3 -c 'import getpass, sys; sys.stdout.write(getpass.getpass("OpenRouter trial key: "))' | bun --no-env-file .agents/skills/verify-paws/live.ts --live
+```
+
+For a complete F57 and F66 run with live clients, use the KVM prerequisites above and installed Linux x64 Claude Code and Codex packages. Allow at least 5 GiB in the temporary directory for packaging and the throwaway overlay. Set `TMPDIR` to a disk-backed directory if needed. The guest runs both clients unprivileged inside the disposable VM. Claude and Codex use the bundled Bubblewrap executable. On Ubuntu the guest loads a temporary AppArmor profile allowing that executable to create user namespaces. Codex uses read-only review. Restricted QEMU networking forwards the two Paws connections and one guest loopback port to the host relay’s private Unix socket. Only a per-run relay token enters the VM.
+
+```sh
+python3 -c 'import getpass, sys; sys.stdout.write(getpass.getpass("OpenRouter trial key: "))' | PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/live.ts --live --kvm
 ```
 
 The driver uses Chromium to register a throwaway Git folder with a failing Python check, submit New work, display the completed diff and accept it as `addition`. The relay advertises Read, Edit, `list_checks` and `run_check` to the implementer for up to eight tool rounds. Later implementation requests are text only. Paws saves the edit at turn completion. Require Claude Code to implement, the arithmetic check to pass and the native Codex review to run at the accepted head. The accepted branch must pass the same test in a fresh checkout. The original branch, staged edits, working edits and untracked notes must survive.
