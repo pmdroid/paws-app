@@ -3,7 +3,12 @@ import { useFixtureSettings } from "./fixture-agent-defaults";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp";
+import {
+  runAgent,
+  type AgentIdentity,
+  type RunAgentOptions,
+  type RunAgentResult,
+} from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { systemClock } from "../src/core";
 import { claimSettingSteps, JobLoop, listWorkItems, OutboxDispatcher, postgresDb } from "../src/db";
@@ -35,7 +40,7 @@ async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
 
 setDefaultTimeout(120_000);
 type Case = {
-  preparation?: { provider: string; model: string; session: string; fallback?: true };
+  preparation?: AgentIdentity;
   reviewer?: string;
   fallback?: string;
   unsupported?: string;

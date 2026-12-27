@@ -201,6 +201,13 @@ for (const [label, implementer, reviewer, differentModel, independent] of [
     true,
     false,
   ],
+  [
+    "an isolated verifier using the author's model as a fallback",
+    author,
+    { ...native, model: author.model, fallback: true },
+    true,
+    false,
+  ],
   ["two native models", author, native, true, true],
   ["a shared session under session-only review", routed, routed, false, false],
   [
