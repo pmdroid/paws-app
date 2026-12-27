@@ -71,7 +71,7 @@ Start Paws:
 bun --env-file="$HOME/paws.env" run paws
 ```
 
-It is ready when it prints `Paws is ready for its first admin.` If something else watches `/health`, such as your hosting provider, know that it answers 503 until GitHub has sent the first webhook, and again whenever none has arrived for an hour. Don't let it restart Paws.
+It is ready when it prints `Paws is ready for its first admin.` If your hosting provider watches Paws, let it check only that the port accepts connections. `/health` is for alerts: it answers 503 when something needs a look, for example when GitHub has sent no webhook for an hour. A restart doesn't fix that.
 
 ## Install plugins
 
