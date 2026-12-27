@@ -1506,14 +1506,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
 
   if (path === PLUGINS_SETTINGS_PATH && principal && secrets.agentSettings && secrets.store) {
-    const { home, plugins, readRepositoryConfig } = secrets.agentSettings;
+    const { home, plugins } = secrets.agentSettings;
     return handlePluginSettings(request, {
       store: secrets.store,
       home,
       principal,
       csrfToken,
       plugins,
-      readRepositoryConfig,
       trustedOrigin: workspace?.origin,
     });
   }
