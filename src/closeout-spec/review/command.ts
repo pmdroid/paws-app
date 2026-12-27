@@ -282,7 +282,7 @@ export function reaskArgv(input: {
 
 export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): ReviewCommandReply {
   const reply: ReviewCommandReply = { session: "", text: "" };
-  const inspection = { failed: new Set<string>(), inspected: false };
+  const failedCommands = new Set<string>();
   for (const line of stdout.split("\n")) {
     const event = eventOf(line);
     if (!event) continue;
@@ -295,10 +295,10 @@ export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): Re
       const usage = readReviewUsage(agent, event);
       if (usage) reply.usage = usage;
     }
-    if (agent === "codex") readCodexEvent(event, reply, inspection);
+    if (agent === "codex") readCodexEvent(event, reply, failedCommands);
     else readClaudeEvent(event, reply);
   }
-  if (inspection.failed.size && !inspection.inspected) reply.inspectionFailed = true;
+  if (failedCommands.size) reply.inspectionFailed = true;
   return reply;
 }
 
@@ -357,7 +357,7 @@ function sumTokenCounts(...counts: (number | undefined)[]): number | undefined {
 function readCodexEvent(
   event: Record<string, unknown>,
   reply: ReviewCommandReply,
-  inspection: { failed: Set<string>; inspected: boolean },
+  failedCommands: Set<string>,
 ): void {
   const type = event.type;
   if (type === "thread.started") {
@@ -370,13 +370,12 @@ function readCodexEvent(
       const command = stringField(item, "command") ?? "";
       const output = stringField(item, "aggregated_output") ?? "";
       if (item.status === "failed" || (typeof item.exit_code === "number" && item.exit_code !== 0))
-        inspection.failed.add(command);
-      else if (
-        item.exit_code === 0 &&
-        ((command && inspection.failed.has(command) && output.trim()) ||
-          (/^diff --git /m.test(output) && /^@@ -\d+.* \+\d+.* @@/m.test(output)))
-      )
-        inspection.inspected = true;
+        failedCommands.add(command);
+      else if (item.exit_code === 0 && failedCommands.size && output.trim()) {
+        if (/^diff --git /m.test(output) && /^@@ -\d+.* \+\d+.* @@/m.test(output))
+          failedCommands.clear();
+        else if (command) failedCommands.delete(command);
+      }
     }
     if (item.type === "agent_message" && typeof item.text === "string") reply.text = item.text;
     return;
