@@ -39,22 +39,33 @@ export function* itemAgentSteps(q: db.Q, itemId: string): db.Steps<Selection | n
     return unavailable(effective);
   let saved = yield* db.readSettingSteps(q, key);
   if (!saved) {
-    let selected = override ?? snapshot?.profiles?.implementer;
-    if (!selected) {
-      const current = yield* db.workspaceAgentChoiceSteps(q, workspaceId);
-      const run = runId ? yield* db.getRunSteps(q, runId) : null;
-      if (run && run.agent !== current.selected?.agent)
-        return unavailable(run.agent, "The saved coding agent profile is missing for " + run.agent);
-      if (!current.selected)
-        return { profile: null, reason: current.reason ?? "Add a coding agent" };
-      selected = current.selected as AgentProfile;
-      yield* db.keepOnlyAgentSteps(q, workspaceId, current.selected, Date.now());
-    }
-    // Invariant: A queued item must not follow a later change of workspace default.
-    const requested = JSON.stringify({ workspaceId, profile: selected });
-    saved = (yield* db.claimSettingSteps(q, key, requested, Date.now()))
-      ? requested
-      : yield* db.readSettingSteps(q, key);
+    // The first selection and a workspace switch must agree which happened first.
+    const pinned = yield* q.transaction(function* (tx): db.Steps<Selection | string | null> {
+      yield* db.lockWorkspacePluginSwitchesSteps(tx, workspaceId);
+      const existing = yield* db.readSettingSteps(tx, key);
+      if (existing) return existing;
+      let selected = override ?? snapshot?.profiles?.implementer;
+      if (!selected) {
+        const current = yield* db.workspaceAgentChoiceSteps(tx, workspaceId);
+        const run = runId ? yield* db.getRunSteps(tx, runId) : null;
+        if (run && run.agent !== current.selected?.agent)
+          return unavailable(
+            run.agent,
+            "The saved coding agent profile is missing for " + run.agent,
+          );
+        if (!current.selected)
+          return { profile: null, reason: current.reason ?? "Add a coding agent" };
+        selected = current.selected as AgentProfile;
+        yield* db.keepOnlyAgentSteps(tx, workspaceId, current.selected, Date.now());
+      }
+      // Invariant: A queued item must not follow a later change of workspace default.
+      const requested = JSON.stringify({ workspaceId, profile: selected });
+      return (yield* db.claimSettingSteps(tx, key, requested, Date.now()))
+        ? requested
+        : yield* db.readSettingSteps(tx, key);
+    });
+    if (typeof pinned === "object" && pinned !== null) return pinned;
+    saved = pinned;
   }
   const pin = saved ? (JSON.parse(saved) as { workspaceId: string; profile: AgentProfile }) : null;
   if (!pin || pin.workspaceId !== workspaceId)
