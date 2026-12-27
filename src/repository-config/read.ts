@@ -42,11 +42,6 @@ export function trustedPluginOverrides(file: RepositoryConfig) {
   return overrides.get(file);
 }
 
-const pipelines = new WeakMap<RepositoryConfig, { commit: string; entries: unknown }>();
-export function trustedPipeline(file: RepositoryConfig) {
-  return pipelines.get(file);
-}
-
 const probeChecks = new WeakMap<RepositoryConfig, () => ReturnType<typeof readMainPolicy>>();
 // Invariant: Only the Closeout policy reader judges probes, because it also reads the files they name.
 export async function probesError(file: RepositoryConfig): Promise<string | undefined> {
@@ -74,20 +69,11 @@ export async function readMirrorRepositoryConfig(
   if (existing) return existing;
   const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote, commit).then((file) => {
     let values: Record<string, unknown> | undefined;
-    let entries: unknown;
-    const config = repositoryConfigFrom(
-      file,
-      (plugins) => {
-        values = plugins;
-      },
-      (value) => {
-        entries = value;
-      },
-    );
+    const config = repositoryConfigFrom(file, (plugins) => {
+      values = plugins;
+    });
     if (file.ok) {
       config.mainCommit = file.commit;
-      if (entries !== undefined && !config.error)
-        pipelines.set(config, { commit: file.commit, entries });
       if (config.probes?.length)
         probeChecks.set(config, () => readMainPolicy(mirror, file.commit, remote));
       if (values && !config.error) overrides.set(config, { commit: file.commit, values });
@@ -162,7 +148,6 @@ export function createRepositoryVmReader(
 function repositoryConfigFrom(
   read: Awaited<ReturnType<typeof trustedMainFile>> | Awaited<ReturnType<typeof upstreamMainFile>>,
   receivePlugins?: (value: Record<string, unknown>) => void,
-  receivePipeline?: (value: unknown) => void,
 ): RepositoryConfig {
   if (!read.ok) {
     const kind = "kind" in read ? read.kind : undefined;
@@ -189,5 +174,5 @@ function repositoryConfigFrom(
   } catch {
     return invalidRepositoryConfig("not UTF-8 text");
   }
-  return parseRepositoryConfig(text, "all", receivePlugins, receivePipeline);
+  return parseRepositoryConfig(text, "all", receivePlugins);
 }

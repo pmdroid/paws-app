@@ -32,11 +32,6 @@ type Stage = {
 };
 
 export interface VerifyStages {
-  pipeline?: readonly {
-    stageId: string;
-    config: ResolvedVerify["config"];
-    implementationVersion: string;
-  }[];
   /* Invariant: `hold` says why the stage can't run. The check then blocks, and is never skipped. */
   resolve(
     stageId: string,

@@ -11,7 +11,6 @@ import {
   pluginPackageSteps,
   putWorkspaceUser,
   saveCloseoutPolicySummarySteps,
-  saveRunProfileSteps,
   recordRunnerHostStatusSteps,
   saveVmHostSteps,
   type Db,
@@ -283,7 +282,7 @@ test("a check installs like other plugins, and stays while open work needs it", 
   await install();
 
   const { id } = await insertQueuedItem(db, { id: "item", branchName: "paws/item" });
-  const { run } = await beginImplementRun(db, id, NOW);
+  await beginImplementRun(db, id, NOW);
   const refused = () =>
     expect(packages.remove(actor, NAME)).rejects.toThrow("Open work still needs this check.");
   await bindWorkItemRepository(db, id, {
@@ -329,8 +328,7 @@ test("a check installs like other plugins, and stays while open work needs it", 
   expect(await packages.remove(actor, NAME)).toBe(true);
 
   await install();
-  const pipeline = [{ stageId: "acme-check", config: {}, implementationVersion: "1.1.0" }];
-  await db.run((q) => saveRunProfileSteps(q, run.id, { pipeline }, NOW));
+  await summary(["acme-check"], later + 3);
   await refused();
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, id)),
