@@ -338,9 +338,29 @@ test("an item that waits for an answer keeps its VM awake for five minutes", asy
   await moved("awaiting_input", "running");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
-  await moved("running", "completed");
+  await moved("running", "awaiting_input");
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+  await moved("awaiting_input", "cancelled");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "asleep", want: "asleep" });
+});
+
+test("a question asked before the item's VM was made starts no VM", async () => {
+  const db = await world();
+  await vmHost(db);
+  const driver = createFakeIssueVmDriver();
+  await tick(db, { host: driver });
+  expect((await vms(db))[0]).toMatchObject({ state: "creating", want: "awake" });
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workItemEvent).values({
+      ...{ itemId: "PAS-1", version: 100, at: Date.now(), event: "test" },
+      ...{ fromState: "queued", toState: "awaiting_input" },
+    }),
+  );
+  await setState(db, "awaiting_input");
+  await createIssueVmSweep(db, { drivers: { host: driver } })();
+  expect(driver.calls).toEqual([]);
 });
 
 test("Stop keeps the guest available for checkpoint and confirmed teardown", async () => {

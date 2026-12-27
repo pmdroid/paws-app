@@ -426,7 +426,7 @@ export function* claimIssueVmCreateSteps(
   const { issueVm: v, workItem: i } = q.t;
   const found = yield* q.one(
     q.orm
-      .select({ vm: v, itemState: i.state, itemStateSince: itemStateSinceSql(q) })
+      .select({ vm: v, itemState: i.state })
       .from(v)
       .leftJoin(i, eq(i.id, v.itemId))
       .where(eq(v.id, input.id))

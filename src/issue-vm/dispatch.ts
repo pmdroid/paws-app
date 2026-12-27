@@ -522,6 +522,7 @@ function* followIssueVmItemsSteps(
     if (drain || !ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
       if (
         itemState === "awaiting_input" &&
+        vm.state === "awake" &&
         itemStateSince !== null &&
         itemStateSince > now - ISSUE_VM_ANSWER_GRACE_MS
       )
