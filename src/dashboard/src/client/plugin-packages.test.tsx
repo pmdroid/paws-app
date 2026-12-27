@@ -23,6 +23,7 @@ const tracker = {
   kind: "issue-provider" as const,
   label: "Acme Tracker",
   needs: ["network"],
+  source: "npm" as const,
   installedAt: 1,
   state: "running" as const,
   problem: null,
@@ -59,7 +60,14 @@ beforeEach(() => {
         ? Response.json({ admin: true, repositories: [], entries: pages })
         : Response.json({ error: "Paws is restarting." }, { status: 503 });
     if (init.method === "GET") return Response.json(listing);
-    calls.push({ method: init.method!, body: JSON.parse(String(init.body)) });
+    const { body } = init;
+    calls.push({
+      method: init.method!,
+      body:
+        body instanceof ArrayBuffer
+          ? `${url.search}${Buffer.from(body)}`
+          : JSON.parse(String(body)),
+    });
     return answers.shift()!();
   }) as unknown as typeof fetch;
 });
@@ -130,6 +138,30 @@ test("an admin checks a package, reads the warning and installs it once", async 
   expect(calls).toEqual([
     { method: "POST", body: { package: tracker.package, version: "1.0.0", preview: true } },
     { method: "POST", body: { package: tracker.package, version: "1.0.0" } },
+  ]);
+});
+
+test("an admin installs a file, and the page says that it came from one", async () => {
+  listing.plugins = [{ ...tracker, source: "file" }];
+  await open();
+  expect(text()).toContain("version 1.0.0 · installed from a file");
+  const { package: name, version, id, kind, label, needs } = tracker;
+  answers.push(() =>
+    Response.json({ preview: { package: name, version, id, kind, label, needs } }),
+  );
+  const input = root.querySelector<HTMLInputElement>("#plugin-package-file")!;
+  Object.defineProperty(input, "files", {
+    value: [new File(["a new build"], "acme-paws-tracker-1.0.0.tgz")],
+  });
+  input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  await shows("From a file. Paws can't check who made it");
+  expect(text()).toContain("It replaces the installed build of the same version.");
+  answers.push(() => Response.json({ installed: {} }));
+  button("Update plugin").click();
+  await shows("Acme Tracker 1.0.0 is installed. Restart Paws to start it.");
+  expect(calls).toEqual([
+    { method: "POST", body: "?preview=1a new build" },
+    { method: "POST", body: "a new build" },
   ]);
 });
 

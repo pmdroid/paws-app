@@ -3,6 +3,7 @@ import { NPM_REGISTRY_URL, type NpmRegistry, type RegistryFetch } from "../agent
 import {
   auditWorkspaceAccessSteps,
   deletePluginPackageSteps,
+  deletePluginVersionSteps,
   insertPluginPackageSteps,
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
@@ -17,17 +18,15 @@ import {
   type Q,
 } from "../db";
 import { BUNDLED_PLUGINS, MOVED_PLUGINS, type MovedPlugin } from "../plugins";
-import { unpackPluginArchive } from "./archive";
+import { readPluginArchive } from "./archive";
 import {
   exactVersion,
   MAX_PLUGIN_BYTES,
   packageName,
-  parsePluginManifest,
-  PLUGIN_MANIFEST,
   PluginPackageError,
   replacesBundled,
-  verifyPluginPackage,
   type PluginManifest,
+  type PluginPackage,
 } from "./manifest";
 
 export class PluginInstallDenied extends PluginPackageError {
@@ -35,8 +34,10 @@ export class PluginInstallDenied extends PluginPackageError {
 }
 
 export type PluginActor = Readonly<{ workspaceId: string; userId: string }>;
+export type PluginSource = "npm" | "file";
 export type InstalledPlugin = Readonly<{
   manifest: PluginManifest;
+  source: PluginSource;
   integrity: string;
   installedBy: string;
   installedAt: number;
@@ -61,6 +62,95 @@ function* requireInstallerSteps(q: Q, { workspaceId, userId }: PluginActor) {
     throw new PluginInstallDenied(
       "This Paws has more than one workspace, so no single workspace can install or remove plugins.",
     );
+}
+
+const integrityOf = (archive: Uint8Array) =>
+  `sha512-${createHash("sha512").update(archive).digest("base64")}`;
+
+function installable(archive: Uint8Array): PluginPackage {
+  const plugin = readPluginArchive(archive);
+  if (["stage", "code-host"].includes(plugin.manifest.kind))
+    throw new PluginPackageError("Paws can't install plugins of this kind yet.");
+  return plugin;
+}
+
+/* Security: A file passes every check that a download passes, except the one against npm's checksum. Its package name is what the file says, so it is stored and shown as a file even when that name is one of ours. */
+function readPluginFile(file: Uint8Array) {
+  if (file.byteLength > MAX_PLUGIN_BYTES)
+    throw new PluginPackageError("The file is larger than 10 MB.");
+  if (file[0] !== 0x1f || file[1] !== 0x8b)
+    throw new PluginPackageError(
+      'This isn\'t a plugin file. Make one with "paws plugin pack <folder>".',
+    );
+  return { ...installable(file), integrity: integrityOf(file), source: "file" as const };
+}
+
+/* Security: A version from npm never changes. Only a file may be rebuilt, and npm may take a file's place. */
+function refuseChanged(
+  stored: { source: PluginSource; integrity: string } | null | undefined,
+  integrity: string,
+) {
+  if (stored?.source === "npm" && stored.integrity !== integrity)
+    throw new PluginPackageError(
+      "Integrity changed: npm now lists other content for a version that is already installed.",
+    );
+}
+
+function* storePluginSteps(
+  q: Q,
+  plugin: PluginPackage & { integrity: string; source: PluginSource },
+  actor: PluginActor | null,
+  now: number,
+) {
+  const { manifest, code, integrity, source } = plugin;
+  const { package: name, version, kind, id } = manifest;
+  yield* lockPluginPackagesSteps(q);
+  if (actor) yield* requireInstallerSteps(q, actor);
+  const prior = (yield* pluginPackagesSteps(q)).filter((row) => row.package === name);
+  const same = prior.find((row) => row.version === version);
+  if (source === "npm") refuseChanged(same, integrity);
+  if (same && same === prior.at(-1) && same.source === source && same.integrity === integrity)
+    return { manifest, replaced: null };
+  // Invariant: Startup retains one version per package. Changing identity would silently remove a connected plugin.
+  if (prior.some((row) => row.kind !== kind || row.pluginId !== id))
+    throw new PluginPackageError(
+      "Every version must provide the same plugin ID and kind. Remove the existing package before changing it.",
+    );
+  const other = yield* pluginProvidedByOtherSteps(q, { package: name, kind, pluginId: id });
+  if (other) throw new PluginPackageError(`The package ${other} already provides "${id}".`);
+  // Why: A developer builds one version many times, so a new build takes the place of the one before it.
+  if (same) yield* deletePluginVersionSteps(q, name, version);
+  yield* insertPluginPackageSteps(q, {
+    package: name,
+    version,
+    kind,
+    pluginId: id,
+    source,
+    manifest,
+    integrity,
+    sha256: manifest.sha256,
+    code,
+    installedBy: actor?.userId ?? "command line",
+    // Why: Startup and pruning use installation order, even when two writes share a millisecond.
+    installedAt: Math.max(now, (prior.at(-1)?.installedAt ?? -1) + 1),
+  });
+  yield* auditWorkspaceAccessSteps(q, {
+    workspaceId: actor?.workspaceId ?? (yield* onlyWorkspaceSteps(q)),
+    userId: actor?.userId ?? null,
+    action: "plugin.installed",
+    subject:
+      source === "npm"
+        ? `${name}@${version}`
+        : `${name}@${version} from a file${actor ? "" : " on the command line"}, SHA-256 ${manifest.sha256}`,
+    now,
+  });
+  return { manifest, replaced: same?.source ?? null };
+}
+
+/* Security: For the command line only. Whoever can open this Paws' database already stands above its admins. */
+export function installPluginFile(store: Db, file: Uint8Array, now = Date.now()) {
+  const plugin = readPluginFile(file);
+  return store.transaction((q) => storePluginSteps(q, plugin, null, now));
 }
 
 async function download(request: RegistryFetch, url: string, signal: AbortSignal) {
@@ -122,19 +212,11 @@ export function createPluginPackages(options: {
     // Security: The registry's own address for the file. An address from the metadata is never followed.
     const file = `${name.slice(name.indexOf("/") + 1)}-${version}.tgz`;
     const archive = await download(request, `${base}/${name}/-/${file}`, signal);
-    if (`sha512-${createHash("sha512").update(archive).digest("base64")}` !== integrity)
+    if (integrityOf(archive) !== integrity)
       throw new PluginPackageError("The package doesn't match the checksum that npm lists.");
-    const files = unpackPluginArchive(archive);
-    const manifestBytes = files.get(PLUGIN_MANIFEST);
-    if (!manifestBytes) throw new PluginPackageError("This package isn't a Paws plugin.");
-    const { entry } = parsePluginManifest(manifestBytes);
-    const code = files.get(entry);
-    if (!code) throw new PluginPackageError(`The package has no ${entry}.`);
-    const plugin = verifyPluginPackage(manifestBytes, code);
+    const plugin = installable(archive);
     if (plugin.manifest.package !== name || plugin.manifest.version !== version)
       throw new PluginPackageError("The plugin's manifest names another package or version.");
-    if (["stage", "code-host"].includes(plugin.manifest.kind))
-      throw new PluginPackageError("Paws can't install plugins of this kind yet.");
     return plugin;
   }
 
@@ -182,10 +264,16 @@ export function createPluginPackages(options: {
       return (await fetchPackage(name, version, integrity, signal).catch(unreachable)).manifest;
     },
 
+    async previewFile(actor: PluginActor, file: Uint8Array): Promise<PluginManifest> {
+      await store.run((q) => requireInstallerSteps(q, actor));
+      return readPluginFile(file).manifest;
+    },
+
     async list(): Promise<InstalledPlugin[]> {
       const rows = await store.run(pluginPackagesSteps);
-      return rows.map(({ manifest, integrity, installedBy, installedAt }) => ({
+      return rows.map(({ manifest, source, integrity, installedBy, installedAt }) => ({
         manifest: manifest as PluginManifest,
+        source,
         integrity,
         installedBy,
         installedAt,
@@ -229,57 +317,21 @@ export function createPluginPackages(options: {
       await store.run((q) => requireInstallerSteps(q, actor));
       const signal = AbortSignal.timeout(timeoutMs);
       const integrity = await listedIntegrity(name, version, signal);
-      const same = (stored: { integrity: string; manifest: unknown }) => {
-        if (stored.integrity !== integrity)
-          throw new PluginPackageError(
-            "Integrity changed: npm now lists other content for a version that is already installed.",
-          );
-        return stored.manifest as PluginManifest;
-      };
       const stored = await store.run((q) => pluginPackageSteps(q, name, version));
-      if (stored) return same(stored);
-      const { manifest, code } = await fetchPackage(name, version, integrity, signal).catch(
-        unreachable,
-      );
-      return store.transaction(function* (q) {
-        yield* lockPluginPackagesSteps(q);
-        yield* requireInstallerSteps(q, actor);
-        const winner = yield* pluginPackageSteps(q, name, version);
-        if (winner) return same(winner);
-        // Invariant: Startup retains one version per package. Changing identity would silently remove a connected plugin.
-        const prior = (yield* pluginPackagesSteps(q)).filter((row) => row.package === name);
-        if (prior.some((row) => row.kind !== manifest.kind || row.pluginId !== manifest.id))
-          throw new PluginPackageError(
-            "Every version must provide the same plugin ID and kind. Remove the existing package before changing it.",
-          );
-        const other = yield* pluginProvidedByOtherSteps(q, {
-          package: name,
-          kind: manifest.kind,
-          pluginId: manifest.id,
-        });
-        if (other)
-          throw new PluginPackageError(`The package ${other} already provides "${manifest.id}".`);
-        yield* insertPluginPackageSteps(q, {
-          package: name,
-          version,
-          kind: manifest.kind,
-          pluginId: manifest.id,
-          manifest,
-          integrity,
-          sha256: manifest.sha256,
-          code,
-          installedBy: actor.userId,
-          // Why: Startup and pruning use installation order, even when two writes share a millisecond.
-          installedAt: Math.max(now(), (prior.at(-1)?.installedAt ?? -1) + 1),
-        });
-        yield* auditWorkspaceAccessSteps(q, {
-          ...actor,
-          action: "plugin.installed",
-          subject: `${name}@${version}`,
-          now: now(),
-        });
-        return manifest;
-      });
+      refuseChanged(stored, integrity);
+      // Why: The same checksum means the same file, so it isn't downloaded again.
+      const plugin =
+        stored?.integrity === integrity
+          ? { manifest: stored.manifest as PluginManifest, code: stored.code }
+          : await fetchPackage(name, version, integrity, signal).catch(unreachable);
+      const stores = { ...plugin, integrity, source: "npm" as const };
+      return (await store.transaction((q) => storePluginSteps(q, stores, actor, now()))).manifest;
+    },
+
+    async installFile(actor: PluginActor, file: Uint8Array): Promise<PluginManifest> {
+      await store.run((q) => requireInstallerSteps(q, actor));
+      const plugin = readPluginFile(file);
+      return (await store.transaction((q) => storePluginSteps(q, plugin, actor, now()))).manifest;
     },
 
     async remove(actor: PluginActor, name: string): Promise<boolean> {

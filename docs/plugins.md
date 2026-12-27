@@ -1,8 +1,8 @@
 # Plugins
 
-A plugin adds a tracker, a coding agent, a cloud VM provider or an export to Paws. Some ship with Paws, such as Linear, Jira, Claude and Codex. An admin can install more from npm.
+A plugin adds a tracker, a coding agent, a cloud VM provider or an export to Paws. Some ship with Paws, such as Linear, Jira, Claude and Codex. An admin can install more from npm or from a file.
 
-A plugin runs inside Paws and can do anything Paws can, including reading its secrets. Paws checks that the download matches npm's checksum, but not what the code does. Only install plugins you trust.
+A plugin runs inside Paws and can do anything Paws can, including reading its secrets. Paws checks that a download matches npm's checksum, but not what the code does. For a file, it can't check who made it either. Only install plugins you trust.
 
 ## Install a plugin
 
@@ -20,6 +20,21 @@ Claude, Codex and OpenCode ship with Paws. Only our own packages, `@pmdroid/paws
 ## Update a plugin
 
 Paws never updates a plugin by itself. Select **Update** next to the plugin, enter the new version and restart Paws. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. An agent that is working finishes its turn on the old version, and its next turn uses the new one. If the new version can't use the saved settings, the work stops and says so.
+
+## Install a plugin from a file
+
+Use a file to try a plugin that you are building, without publishing it.
+
+1. Run `paws plugin pack <folder>` with the plugin's source folder. It builds the plugin and writes one `.tgz` file to the `dist` folder.
+2. Open **Workspace › Plugins** and choose that file under **Install a plugin**.
+3. Read what the plugin is and what it needs, then select **Install plugin**.
+4. Restart Paws.
+
+On the computer that runs Paws, `paws plugin install <folder>` does steps 1 to 3. It also takes the file. Run it as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`. If Paws keeps its database itself, stop Paws first. With your own Postgres, Paws can keep running.
+
+The page shows that the plugin was installed from a file, because the package name in a file can be anyone's. A new build doesn't need a new version: it replaces the one with the same version, and Paws can't go back to that one. Enter the package name and version to replace a file with the version on npm.
+
+Raise the version of Claude, Codex and OpenCode packages for each new build. Work uses the copy that ships with Paws today, and runners will refuse a second build of the same version once they install these packages.
 
 ## Remove a plugin
 
@@ -44,5 +59,5 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
    The entry file's default export is a function that returns the plugin.
 
 2. Run `paws plugin build <folder>`. It writes one file of at most 10 MB and its manifest to the `dist` folder.
-3. Run `paws plugin check <folder>` to check the result the way Paws does.
+3. Run `paws plugin check <folder>` to check the result the way Paws does, and [install it from a file](#install-a-plugin-from-a-file) to try it.
 4. Publish the `dist` folder to npm.

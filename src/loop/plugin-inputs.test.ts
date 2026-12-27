@@ -354,13 +354,34 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     for (const change of [
       { configSchema: { ...agent.configSchema, required: ["mode", "region"] } },
       { configuration: undefined },
-    ]) {
-      const strict = settings(true, "3.0.0", change);
-      await expect(strict.launch("task", stored, "sample")).rejects.toThrow(
-        "can't use its saved settings",
+    ])
+      // Why: A plugin from a file can change its settings without a new version.
+      for (const version of ["3.0.0", "1.0.0"]) {
+        const strict = settings(true, version, change);
+        await expect(strict.launch("task", stored, "sample")).rejects.toThrow(
+          "can't use its saved settings",
+        );
+        expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
+      }
+    const roomier = {
+      ...agent.configSchema,
+      properties: { ...agent.configSchema.properties, area: { type: "string" } },
+      required: ["area"],
+    };
+    const rebuilt = settings(true, "1.0.0", {
+      configSchema: roomier,
+      configuration: { ...agent.configuration!, defaults: { area: "eu" } },
+    });
+    expect(await rebuilt.launch("task", stored, "sample", true)).toBe(stored);
+    expect((await rebuilt.launch("task", stored, "sample"))?.[1]).toMatchObject({
+      implementationVersion: "1.0.0",
+      values: { mode: "updated", area: "eu" },
+    });
+    const tampered = [stored[0]!, { ...stored[1]!, values: { mode: "other" } }];
+    for (const working of [false, true])
+      await expect(rebuilt.launch("task", tampered, "sample", working)).rejects.toThrow(
+        "new attempt",
       );
-      expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
-    }
     await expect(removed.prepare(allowed, null)).rejects.toThrow("Unknown plugin");
   } finally {
     snapshot.release();
