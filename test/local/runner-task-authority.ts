@@ -53,6 +53,18 @@ export async function probeRunnerTaskAuthority(
       email: "owner@example.invalid",
     }),
   );
+  // Why: Only an empty Paws can claim its first admin. The second workspace tests cross-workspace denial.
+  const standalone =
+    scenario === "paws"
+      ? await consumeWorkspaceBootstrap(db, {
+          id: workspaceId(),
+          organizationId: null,
+          name: "Standalone",
+          userId,
+          tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, null, now)),
+          now,
+        })
+      : null;
   const workspace = await consumeWorkspaceBootstrap(db, {
     id: workspaceId(),
     organizationId: "task-org",
@@ -154,14 +166,7 @@ export async function probeRunnerTaskAuthority(
     error instanceof RunnerRequestError && error.status === code;
   const hash = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
   async function probeStandalone(runnerId: string) {
-    const standalone = await consumeWorkspaceBootstrap(db, {
-      id: workspaceId(),
-      organizationId: null,
-      name: "Standalone",
-      userId,
-      tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, null, now)),
-      now,
-    });
+    assert(standalone);
     const actor = { workspaceId: standalone.id, userId };
     const pairing = await coordinator.control.createEnrollment(
       { ...actor, role: "admin", authenticatedAt: now, teamIds: [] },
