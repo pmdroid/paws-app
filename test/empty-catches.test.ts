@@ -83,7 +83,6 @@ const SLEEPING_TESTS = new Set([
   "closeout-session.test.ts",
   "closeout-timeout-policy.test.ts",
   "control-lane.test.ts",
-  "credential-refresh.test.ts",
   "evidence-resources.test.ts",
   "github-delivery-merge.test.ts",
   "github-hosted-connect.test.ts",
