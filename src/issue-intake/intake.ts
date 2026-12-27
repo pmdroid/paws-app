@@ -22,6 +22,7 @@ import {
   type Db,
   type IssueProviderEventOutcome,
   waitForIssueActorSteps,
+  deferIssueProviderEventSteps,
   type IssueProviderEventRecord,
 } from "../db";
 import { journal, journalCaught } from "../journal";
@@ -46,6 +47,7 @@ export const DEFAULT_ISSUE_POLL_MS = 5 * 60_000;
 export const MAX_EVENT_ATTEMPTS = 5;
 
 const CLAIM_LEASE_MS = 2 * 60_000;
+const SOURCE_WAIT_MS = 60_000;
 const RETRY_BASE_MS = 30_000;
 const NO_ACTOR = "the source named no actor";
 const ACTOR_WAIT_MS = 24 * 60 * 60_000;
@@ -151,6 +153,8 @@ export type IssueIntakeOptions = {
     instance: string,
     events: readonly SessionMirrorInboundEvent[],
   ) => Promise<unknown>;
+  /* Why: A connected source whose plugin isn't running comes back once an admin installs it, so its events wait. */
+  awaitsSource?: (instance: string) => Promise<boolean>;
   now?: () => number;
   owner?: string;
 };
@@ -483,6 +487,16 @@ export function createIssueIntake(options: IssueIntakeOptions) {
       );
     const entry = instances.get(record.instance);
     if (entry === undefined) {
+      if (await options.awaitsSource?.(record.instance)) {
+        await options.db.transaction((q) =>
+          deferIssueProviderEventSteps(q, record.dedupeKey, {
+            owner,
+            until: now() + SOURCE_WAIT_MS,
+            reason: "The source isn't running.",
+          }),
+        );
+        return;
+      }
       await settle("refused", "no provider is installed under this instance");
       return;
     }
@@ -524,6 +538,8 @@ export function createIssueIntake(options: IssueIntakeOptions) {
 
   async function drain(): Promise<void> {
     for (;;) {
+      // Why: Sources stop together with intake, so a later event would find none.
+      if (stopped) return;
       const checkedAt = now();
       const record = await options.db.transaction((q) =>
         claimNextIssueProviderEventSteps(q, { owner, now: checkedAt, leaseMs: CLAIM_LEASE_MS }),

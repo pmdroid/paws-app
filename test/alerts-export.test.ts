@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { ExportResultCode, type ExportResult } from "@opentelemetry/core";
 import { InMemoryLogRecordExporter, type ReadableLogRecord } from "@opentelemetry/sdk-logs";
+import { createOpenTelemetryExporter, type ExporterSet } from "./plugin-sources";
 import { exportAlerts, readAlertExportWorkspaceId, readAlerts } from "../src/alerts";
 import {
   deliveredAlertEventsSteps,
@@ -23,7 +24,6 @@ import {
 } from "../src/telemetry";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { createOpenTelemetryExporter, type ExporterSet } from "../src/plugins";
 
 const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 10, 27, 6, 0, 0);

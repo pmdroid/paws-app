@@ -28,6 +28,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-file-install",
     "plugin-package-startup",
     "plugin-release",
+    "removed-plugins",
     "plugin-sdk",
     "plugin-startup",
     "source-wiring",

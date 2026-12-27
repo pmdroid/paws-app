@@ -11,12 +11,10 @@ import { journal, journalCaught } from "../journal";
 import {
   BUNDLED_PLUGINS,
   createAgentProviderRegistry,
-  createOpenTelemetryExporter,
   isBoatVmPlugin,
   isExeDevVmPlugin,
   MOVED_PLUGINS,
   SHIPPED_PLUGIN_IDS,
-  parquetExporter,
   type AgentProvider,
   type BoatVmPlugin,
   type ConnectedApp,
@@ -287,29 +285,24 @@ export function bundledCopy(installed: InstalledPlugins, name: string): string |
   return (agent && installed.bundledAgents?.get(agent.id)) ?? null;
 }
 
-/* Invariant: An installed export takes the bundled copy's place, the last one installed first. Null once Paws ships none and none runs. */
+/* Invariant: The last export installed runs. Null when none is installed. */
 function chosenExporter(
   part: "costs" | "monitoring",
   exporters: readonly Exporter[],
-  bundled: Exporter | null,
 ): Exporter | null {
   const able = exporters.filter((exporter) => exporter[part]);
   if (able.length > 1)
     journal(
       `More than one ${part === "costs" ? "cost" : "monitoring"} export is installed. Paws uses "${able[0]!.definition.name}", the last one installed.`,
     );
-  return able[0] ?? bundled;
+  return able[0] ?? null;
 }
 
 type InstalledExporters = Pick<InstalledPlugins, "exporters">;
-export const costExporter = (
-  { exporters }: InstalledExporters,
-  bundled: Exporter | null = parquetExporter,
-) => chosenExporter("costs", exporters, bundled);
-export const monitoringExporter = (
-  { exporters }: InstalledExporters,
-  bundled: Exporter | null = createOpenTelemetryExporter(),
-) => chosenExporter("monitoring", exporters, bundled);
+export const costExporter = ({ exporters }: InstalledExporters) =>
+  chosenExporter("costs", exporters);
+export const monitoringExporter = ({ exporters }: InstalledExporters) =>
+  chosenExporter("monitoring", exporters);
 
 export type PluginState = "running" | "waiting_for_restart" | "failed" | "off";
 
@@ -381,8 +374,24 @@ export function movedPluginChecks(moved: readonly MovedPluginInUse[]) {
     .map(({ kind, label, package: name, version }) => ({
       name: `Plugin ${label}`,
       ok: false,
-      detail: `${label} no longer ships with Paws, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${version === null ? "" : ` ${version}`} under Workspace › Plugins and restart Paws.`,
+      detail: `${label} no longer ships with Paws, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${version === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs, and restart Paws.`,
     }));
+}
+
+/* Why: Paws doesn't try to start a plugin while they are off, so no other check tells why an installed one does nothing. */
+export function pluginsOffChecks(
+  { off }: Pick<InstalledPlugins, "off">,
+  stored: readonly Readonly<{ manifest: Pick<PluginManifest, "label"> }>[],
+) {
+  if (!off || !stored.length) return [];
+  const labels = [...new Set(stored.map(({ manifest }) => manifest.label))].sort().join(", ");
+  return [
+    {
+      name: "Installed plugins",
+      ok: false,
+      detail: `PAWS_PLUGINS=off keeps these plugins from running: ${labels}. Their work waits. Remove that setting and restart Paws.`,
+    },
+  ];
 }
 
 export function installedPluginChecks(installed: InstalledPlugins) {

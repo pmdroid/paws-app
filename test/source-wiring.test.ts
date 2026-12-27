@@ -263,7 +263,9 @@ async function delivering() {
     { claims: true, backoffBaseMs: 1 },
   );
   outbox.setHandler(async () => {});
-  outbox.setTargetHandler(ISSUE_SOURCE_TARGET, wiring!.deliverIssueUpdate);
+  outbox.setTargetHandler(ISSUE_SOURCE_TARGET, (row, context) =>
+    wiring!.deliverIssueUpdate(row, context),
+  );
   remote.record({ externalId: "iss-1", event: "start_requested", actorId: "actor-admin" });
   await issueIntake.pollOnce(NAME);
   await issueIntake.drain();
@@ -332,6 +334,32 @@ test("a source that refuses an update never holds the work or the updates after 
   await flush();
   expect(remote.sessionLinks).toEqual([]);
   expect(remote.statuses.map((entry) => entry.status)).toEqual(["started", "in_review", "done"]);
+});
+
+test("updates wait while a connected source has no plugin, and arrive once it runs again", async () => {
+  const { source, issueSources, issueIntake, sessionMirror, flush, openPull, merge } =
+    await delivering();
+  await flush();
+  await issueSources.stop();
+  await issueIntake.stop();
+  await sessionMirror.stop();
+  const without = await wire([]);
+  await without.issueSources.start();
+  await openPull();
+  await merge();
+  await flush();
+  expect(await without.issueSources.health("workspace")).toMatchObject([
+    { source: NAME, ok: false, detail: expect.stringContaining("Its issues wait.") },
+  ]);
+  const remotes = source.remotes;
+  const again = await wire([createFakeIssueSource({ remotes })]);
+  await again.issueSources.start();
+  await flush();
+  expect(remotes.get(NAME)!.statuses.map((entry) => entry.status)).toEqual([
+    "started",
+    "in_review",
+    "done",
+  ]);
 });
 
 test("an issue closed in its source keeps the status it has there", async () => {
@@ -795,12 +823,9 @@ function setState(itemId: string, state: string) {
   );
 }
 
-test("Jira is offered with the plugin system off, and stays unconnected until an admin connects it", async () => {
+test("a new Paws offers no source until its plugin is installed", async () => {
   const { issueSources, linearPath } = await wire();
-  const sources = await issueSources!.list("workspace");
-  expect(sources.map(({ label, connectedAt }) => ({ label, connectedAt }))).toEqual([
-    { label: "Jira", connectedAt: null },
-  ]);
+  expect(await issueSources.list("workspace")).toEqual([]);
   expect(linearPath).toBeUndefined();
 });
 

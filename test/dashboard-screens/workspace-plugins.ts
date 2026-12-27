@@ -42,7 +42,6 @@ const packages = {
   outdatedRunners: ["attic"],
   bundled: [
     { id: "linear", kind: "issue-provider", label: "Linear" },
-    { id: "jira", kind: "issue-provider", label: "Jira" },
     { id: "opencode", kind: "agent-provider", label: "OpenCode", version: "1.0.0" },
     { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
   ],

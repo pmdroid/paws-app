@@ -1,6 +1,6 @@
 import { and, asc, eq, isNull, like, lt, ne, notInArray, sql } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
-import type { Q } from "./db";
+import type { Q, Steps } from "./db";
 import type { pluginPackage } from "./schema-pg";
 
 export type StoredPluginPackage = typeof pluginPackage.$inferSelect;
@@ -156,4 +156,22 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
         .limit(1),
     )) !== undefined
   );
+}
+
+/* Why: The source that a connection's stored events belong to, or null once it is disconnected. */
+export function* connectedIssueSourceSteps(q: Q, instance: string): Steps<string | null> {
+  const s = q.t.issueSourceInstall;
+  const row = yield* q.one(
+    q.orm
+      .select({ source: s.source })
+      .from(s)
+      .where(and(eq(s.instance, instance), eq(s.state, "connected")))
+      .limit(1),
+  );
+  if (row !== undefined) return row.source;
+  // Why: GitHub Issues stores no connection, and the ID of one is a digest, so only its beginning tells.
+  const github =
+    /^github-issues-[0-9a-f]{32}$/.test(instance) &&
+    (yield* pluginInUseSteps(q, "issue-provider", "github-issues"));
+  return github ? "github-issues" : null;
 }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
+import { githubIssuesDefinition, jiraIssueSourceDefinition } from "./plugin-sources";
 import { FakeClock } from "../src/core";
 import {
   enqueueOutboxOnceSteps,
@@ -16,8 +17,6 @@ import { createFakeTracker, createLinearIssueProvider } from "../src/linear";
 import {
   createFakeIssueProvider,
   fakeIssueProviderDefinition,
-  githubIssuesDefinition,
-  jiraIssueSourceDefinition,
   type FakeIssueProvider,
 } from "../src/plugins";
 import { keepLeftForLaterSteps } from "../src/loop";

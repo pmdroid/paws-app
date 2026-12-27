@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHootApp } from "../../test/plugin-sources";
 import type { ConnectedApp } from "../plugins";
 import { connectedAppRoutes } from "./connected-app";
 import { packagedHoot } from "../../test/packaged-plugin";
@@ -131,12 +132,12 @@ afterAll(async () => {
 
 function route(
   config = loadHootIntegration(env)!,
-  app: ConnectedApp | null = packaged,
+  app: ConnectedApp = packaged,
   current = async () => true,
 ) {
   return createHootIntegration({
     config,
-    ...(app ? { app: { app, current } } : {}),
+    app: { app, current },
     tracker: null,
     store: store.db,
     enabled: async () => true,
@@ -366,6 +367,7 @@ test("only members of the configured workspace can link, and other work reads as
         ["paws-hoot-token-v3", "other-workspace", callback, otherToken].join("\0"),
       ),
     })!,
+    app: { app: packaged, current: async () => true },
     tracker: null,
     store: store.db,
     enabled: async () => true,
@@ -396,6 +398,7 @@ test("with Linear connected, Hoot stays off until Paws work is explicitly select
   const byDefault = loadHootIntegration({ ...withLinear, PAWS_HOOT_TOKEN_SHA256: v2 })!;
   const filing = createHootIntegration({
     config: byDefault,
+    app: { app: packaged, current: async () => true },
     tracker: null,
     store: store.db,
     enabled: async () => true,
@@ -407,6 +410,7 @@ test("with Linear connected, Hoot stays off until Paws work is explicitly select
   const checked: string[] = [];
   const handle = createHootIntegration({
     config,
+    app: { app: packaged, current: async () => true },
     tracker: null,
     store: store.db,
     enabled: async () => true,
@@ -549,7 +553,7 @@ test("a connected app can start and read only its own marked work with a current
 });
 
 test("a link and a work item from bundled Hoot survive the switch to the package", async () => {
-  const bundled = route(undefined, null);
+  const bundled = route(undefined, createHootApp());
   const renewed = await issueWorkspaceSession(store.db, {
     workspaceId,
     userId: "ada",

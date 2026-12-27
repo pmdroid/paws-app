@@ -1,6 +1,6 @@
 # Workspace webhooks
 
-In **Workspace → Webhooks**, use **Connect Hoot** to send selected work events from all projects in
+In **Workspace → Webhooks**, use **Connect a receiver** to send selected work events from all projects in
 the workspace, including issues without a Linear project. See [One-time receiver setup](#one-time-receiver-setup).
 Paws keeps follow-ups of Linear issues out of workspace webhooks because receivers cannot verify team access.
 Existing subscriptions keep their scope, event selections, and delivery history under
@@ -74,7 +74,7 @@ there is no automatic historical replay.
 
 ## One-time receiver setup
 
-In **Webhooks → Connect Hoot**, a workspace admin can create a setup code for selected events from all projects, including issues without a project. Hoot can filter by project after receipt. The setup API also continues to accept an explicit Linear project UUID for project-scoped receivers; send `projectId: null` for workspace-wide scope. Optionally pin the receiver's public HTTPS origin. The code expires after ten minutes. It cannot read issues, start work, or manage other subscriptions. Treat it like a password until it expires; don't put it in a URL, chat, or log.
+In **Webhooks → Connect a receiver**, a workspace admin can create a setup code for selected events from all projects, including issues without a project. A receiver can filter by project after receipt. The setup API also continues to accept an explicit Linear project UUID for project-scoped receivers; send `projectId: null` for workspace-wide scope. Optionally pin the receiver's public HTTPS origin. The code expires after ten minutes. It cannot read issues, start work, or manage other subscriptions. Treat it like a password until it expires; don't put it in a URL, chat, or log.
 
 The receiving service generates a random 32-byte signing secret, encodes it as 64 lowercase hex characters, and securely stages it locally before redeeming the code. It submits `{"url":"https://receiver.example/path","secret":"…" }` to `POST /api/webhook-setup/v1/redeem` using `Authorization: Bearer <setup-code>` and `Content-Type: application/json`. The receiver can assert the code's scope with `expectedProjectId`: send a Linear project UUID for that exact project, or explicit `null` for all projects. Omit it if no scope assertion is needed. An assertion cannot change the grant. The callback then receives the ordinary signed `webhook.test` event and must authenticate it, return 2xx, and echo `Paws-Webhook-Challenge`.
 

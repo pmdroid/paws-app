@@ -69,7 +69,10 @@ function packageFiles(
 }
 
 async function fixture(
-  moved: Pick<Parameters<typeof createPluginPackages>[0], "moved" | "bundled" | "savedVmKeys"> = {},
+  moved: Pick<
+    Parameters<typeof createPluginPackages>[0],
+    "moved" | "bundled" | "savedVmKeys" | "running"
+  > = {},
 ) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
@@ -168,11 +171,11 @@ test("a bad package is refused and nothing is stored", async () => {
   publish(packageFiles({ manifest: { id: "sample-host", kind: "code-host" } }));
   await refuse("can't install plugins of this kind yet");
   publish(packageFiles({ manifest: { id: "parquet", kind: "exporter" } }));
-  await refuse("belongs to a plugin that ships with Paws");
+  await refuse("belongs to one of Paws' own plugins");
   publish(packageFiles({ manifest: { id: "github", kind: "code-host" } }));
-  await refuse("belongs to a plugin that ships with Paws");
+  await refuse("belongs to one of Paws' own plugins");
   publish(packageFiles({ manifest: { id: "linear" } }));
-  await refuse("belongs to a plugin that ships with Paws");
+  await refuse("belongs to one of Paws' own plugins");
 
   publish(packageFiles());
   const url = "https://registry.test/@acme/paws-tracker/-/paws-tracker-1.0.0.tgz";
@@ -337,7 +340,7 @@ test("a check installs like other plugins, and stays while open work needs it", 
 });
 
 test("the API is for admins, and with two workspaces for nobody", async () => {
-  const { db, actor, packages, publish } = await fixture();
+  const { db, actor, packages, publish } = await fixture({ moved: [] });
   publish(packageFiles());
   const call = (method: string, body?: unknown, options: { userId?: string; csrf?: string } = {}) =>
     handlePluginPackages(
@@ -428,12 +431,8 @@ test("every plugin listed as included is one that no package can replace", () =>
   for (const { kind, id } of BUNDLED_PLUGINS) expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
 });
 
-test("a moved plugin keeps its reserved ID, and only one that Paws still ships may lack a release", () => {
-  for (const { kind, id, release } of MOVED_PLUGINS) {
-    expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
-    if (!BUNDLED_PLUGINS.some((entry) => entry.kind === kind && entry.id === id))
-      expect(release).not.toBeNull();
-  }
+test("a moved plugin keeps its reserved ID", () => {
+  for (const { kind, id } of MOVED_PLUGINS) expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
 });
 
 const movedTracker = (release: MovedPlugin["release"]): MovedPlugin => ({
@@ -569,9 +568,14 @@ test("a moved plugin without a release is named only once Paws no longer ships i
       moved: [movedTracker(null)],
       bundled: ships ? [{ kind: "issue-provider", id: "acme-tracker" }] : [],
     });
-    await connect(db, actor.workspaceId);
-    expect((await packages.moved()).inUse.map(({ version }) => version)).toEqual(
+    expect((await packages.moved()).available.map(({ version }) => version)).toEqual(
       ships ? [] : [null],
+    );
+    await connect(db, actor.workspaceId);
+    const { inUse } = await packages.moved();
+    expect(inUse.map(({ version }) => version)).toEqual(ships ? [] : [null]);
+    expect(movedPluginChecks(inUse).map(({ detail }) => detail)).toEqual(
+      ships ? [] : [expect.stringContaining(`install ${NAME} from a file`)],
     );
   }
 });
@@ -596,14 +600,15 @@ test("a moved plugin whose checksum on npm changed is refused", async () => {
   expect(await stored(db)).toBeNull();
 });
 
-test("only Jira's own package replaces the bundled copy, and it can be removed while connected", async () => {
-  const { db, actor, packages, publish } = await fixture();
+test("only Jira's own package provides Jira, and it stays while connected", async () => {
+  let running = true;
+  const { db, actor, packages, publish } = await fixture({ running: () => running });
   const jira = "@pmdroid/paws-plugin-jira";
   publish(packageFiles({ manifest: { id: "jira" } }));
-  await expect(packages.install(actor, wanted)).rejects.toThrow("ships with Paws");
+  await expect(packages.install(actor, wanted)).rejects.toThrow("Paws' own plugins");
   publish(packageFiles({ manifest: { id: "linear", package: jira } }), jira);
   await expect(packages.install(actor, { package: jira, version: "1.0.0" })).rejects.toThrow(
-    "ships with Paws",
+    "Paws' own plugins",
   );
   publish(packageFiles({ manifest: { id: "jira", package: jira } }), jira);
   await packages.install(actor, { package: jira, version: "1.0.0" });
@@ -619,7 +624,12 @@ test("only Jira's own package replaces the bundled copy, and it can be removed w
       updatedAt: NOW,
     }),
   );
+  await expect(packages.remove(actor, jira)).rejects.toThrow("still connected");
+  // Why: With PAWS_PLUGINS=off nothing can disconnect Jira, so a package that stops Paws has to go anyway.
+  running = false;
   expect(await packages.remove(actor, jira)).toBe(true);
+  const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
+  expect(kept.map(({ state }) => state)).toEqual(["connected"]);
 });
 
 test("only our own package installs as Claude, and removing it keeps the accounts", async () => {
@@ -627,7 +637,7 @@ test("only our own package installs as Claude, and removing it keeps the account
   const claude = "@pmdroid/paws-plugin-claude";
   const manifest = { kind: "agent-provider", id: "claude" };
   publish(packageFiles({ manifest }));
-  await expect(packages.install(actor, wanted)).rejects.toThrow("ships with Paws");
+  await expect(packages.install(actor, wanted)).rejects.toThrow("Paws' own plugins");
   publish(packageFiles({ manifest: { ...manifest, package: claude } }), claude);
   await packages.install(actor, { package: claude, version: "1.0.0" });
   await createAgentAccount(db, {
