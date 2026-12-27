@@ -49,6 +49,8 @@ test("the proof limits review tools independently and leaves the verdict to Code
     await response.body?.cancel();
     expect(bodies.at(-1)).toEqual(read);
   } finally {
-    await relay.close();
+    const receipt = await relay.close();
+    expect(receipt.observedRequests).toEqual({ messages: model, responses: model });
+    expect(receipt.spent).toBe(0);
   }
 });

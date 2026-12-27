@@ -320,8 +320,22 @@ async function drive(
       head,
       accepted: diff.headSha,
       branch: accepted.branch,
-      implementation: run.profile,
-      review: { agent: "codex", model: reviewerModel, head: diff.headSha, sawFix },
+      implementation: relay
+        ? {
+            agent: "claude",
+            provider: "openrouter",
+            model,
+            placementModel: run.profile.model ?? null,
+            servedModel: null,
+          }
+        : run.profile,
+      review: {
+        agent: "codex",
+        model: reviewerModel,
+        ...(relay ? { provider: "openrouter", servedModel: null } : {}),
+        head: diff.headSha,
+        sawFix,
+      },
     };
   } finally {
     try {
