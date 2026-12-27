@@ -1,6 +1,9 @@
 import { exeDevCatalogue } from "./catalogue";
+import { createExeDev, type ExeDevOptions } from "./client";
 import {
   definePlugin,
+  isVmProviderError,
+  type PluginHost,
   PLUGIN_API_VERSION,
   type PluginSettingsDeclaration,
   type ProviderVmRef,
@@ -27,6 +30,17 @@ type ExeDevTransport = {
   resumeVm(name: string): Promise<void>;
   execVm(name: string, command: string, options?: { timeoutMs?: number }): Promise<VmExecResult>;
 };
+
+export {
+  createExeDev,
+  DEFAULT_TIMEOUT_MS,
+  EXE_DEV_ENDPOINT,
+  EXE_DEV_EXEC_LIMIT_MS,
+  type ExeDevFetch,
+} from "./client";
+export { isExeDevPoolName } from "./commands";
+export type { ExeDev } from "./types";
+export type ExeDevVmPlugin = ReturnType<typeof createExeDevVmPlugin>;
 
 export const exeDevSettings = {
   schemaVersion: 2,
@@ -66,6 +80,46 @@ export const exeDevVmDefinition = definePlugin({
   needs: [],
   settings: exeDevSettings,
 });
+
+type ExeDevImageChoice = {
+  runnerVersion: string | undefined;
+  onFallback(error: unknown): void;
+  beforeFallback(): void;
+};
+
+export function createExeDevPackage(
+  { vm }: PluginHost,
+  options: Pick<ExeDevOptions, "fetch"> = {},
+) {
+  if (!vm) throw new Error("The exe.dev plugin needs access to its key.");
+  return createExeDevVmPlugin(
+    createExeDev({ ...options, readToken: () => vm.readKey(), checkSharing: true }),
+    (error) => isVmProviderError(error) && error.code === "missing",
+  );
+}
+
+/* Why: Core runs exe.dev through steps that need more than the general VM interface. An installed copy without them is left out. */
+export function isExeDevVmPlugin(plugin: VmProviderPlugin): plugin is ExeDevVmPlugin {
+  const { adapter, checkKey, definition } = plugin as Partial<ExeDevVmPlugin>;
+  const parts: unknown[] = [
+    checkKey,
+    ...(
+      [
+        "create",
+        "status",
+        "delete",
+        "sleep",
+        "wake",
+        "exec",
+        "inspect",
+        "createIssueVm",
+        "verifyInbound",
+      ] as const
+    ).map((name) => adapter?.[name]),
+    ...(["install", "start"] as const).map((name) => adapter?.bootstrap?.[name]),
+  ];
+  return definition?.name === "exe-dev" && parts.every((part) => typeof part === "function");
+}
 
 export function createExeDevVmPlugin(
   client: ExeDevTransport,
@@ -112,11 +166,20 @@ export function createExeDevVmPlugin(
     name: string,
     size: Omit<VmCreateSpec, "runnerImage">,
     operationId: string,
-    image: {
-      runnerVersion: string | undefined;
-      onFallback(error: unknown): void;
-      beforeFallback(): void;
-    },
+    image: ExeDevImageChoice,
+    reporter?: VmLifecycleReporter,
+  ) {
+    const { vm, image: used } = await createWithImage(name, size, operationId, image, reporter);
+    // Security: Before Paws puts the runner's token on the VM.
+    await client.verifyInbound?.(name);
+    return { vm, image: used };
+  }
+
+  async function createWithImage(
+    name: string,
+    size: Omit<VmCreateSpec, "runnerImage">,
+    operationId: string,
+    image: ExeDevImageChoice,
     reporter?: VmLifecycleReporter,
   ) {
     if (image.runnerVersion !== undefined) {

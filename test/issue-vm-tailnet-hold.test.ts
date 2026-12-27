@@ -9,12 +9,8 @@ import {
   issueVmAdmissionSteps,
   issueVmPlacementSteps,
 } from "../src/issue-vm";
-import {
-  createFakeBoat,
-  createFakeBootstrap,
-  createFakeExeDev,
-  type TailnetJoinFailure,
-} from "../src/provisioning";
+import { createFakeBoat, createFakeBootstrap, type TailnetJoinFailure } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import { handleRunnerVmKeysSettingsRequest } from "../src/settings";
 import { tempHome } from "./helpers";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";

@@ -1,18 +1,23 @@
-import { journalCaught } from "../journal";
-import { sizeRefused } from "./client";
-import { adoptVmCommand, assertCommand, assertVmName, newVmCommand } from "./names";
+import {
+  VmProviderError,
+  type VmErrorCode,
+  type VmExecResult,
+  type VmOperation,
+} from "../src/plugins/api";
+import { sizeRefused } from "../packages/plugin-exe-dev/src/client";
+import {
+  adoptVmCommand,
+  assertCommand,
+  assertVmName,
+  newVmCommand,
+} from "../packages/plugin-exe-dev/src/commands";
 import {
   exeDevVmState,
-  ProvisioningError,
   type ExeDev,
-  type CreatedVm,
   type ExeDevCreatedVm,
-  type VmExecResult,
   type ExeDevPool,
   type ExeDevVm,
-  type ProvisioningErrorCode,
-  type ProvisioningOperation,
-} from "./types";
+} from "../packages/plugin-exe-dev/src/types";
 
 export type FakeExeDevCall =
   | { operation: "createVm"; vm: string; command: string | null }
@@ -45,12 +50,12 @@ export type FakeExeDev = ExeDev & {
   addVm(name: string, vm?: Partial<Omit<ExeDevVm, "name">>): ExeDevVm;
   setStatus(name: string, status: string): void;
   scriptExec(vm: string, command: string | RegExp, result: FakeExecScript | FakeExecScript[]): void;
-  fail(operation: ProvisioningOperation, code: ProvisioningErrorCode, failure?: FakeFailure): void;
+  fail(operation: VmOperation, code: VmErrorCode, failure?: FakeFailure): void;
 };
 
 type Script = { vm: string; command: string | RegExp; results: FakeExecScript[] };
 type Rule = Required<Pick<FakeFailure, "times">> &
-  Omit<FakeFailure, "times"> & { operation: ProvisioningOperation; code: ProvisioningErrorCode };
+  Omit<FakeFailure, "times"> & { operation: VmOperation; code: VmErrorCode };
 
 export const FAKE_UNSCRIPTED_EXIT = 127;
 
@@ -74,7 +79,7 @@ export function createFakeExeDev(): FakeExeDev {
     return value;
   }
 
-  function failIfScripted(operation: ProvisioningOperation, vm: string, command?: string): void {
+  function failIfScripted(operation: VmOperation, vm: string, command?: string): void {
     const index = rules.findIndex(
       (rule) =>
         rule.operation === operation &&
@@ -86,7 +91,7 @@ export function createFakeExeDev(): FakeExeDev {
     if (rule === undefined) return;
     rule.times -= 1;
     if (rule.times <= 0) rules.splice(index, 1);
-    throw new ProvisioningError(
+    throw new VmProviderError(
       operation,
       rule.code,
       `fake exe.dev ${operation} for ${vm} failed (${rule.code}).`,
@@ -94,10 +99,10 @@ export function createFakeExeDev(): FakeExeDev {
     );
   }
 
-  function existing(operation: ProvisioningOperation, vm: string): ExeDevVm {
+  function existing(operation: VmOperation, vm: string): ExeDevVm {
     const found = vms.get(vm);
     if (found !== undefined) return found;
-    throw new ProvisioningError(
+    throw new VmProviderError(
       operation,
       "missing",
       `fake exe.dev ${operation}: ${vm} is not listed.`,
@@ -111,8 +116,8 @@ export function createFakeExeDev(): FakeExeDev {
     existing(operation, vm).status = operation === "pauseVm" ? "paused" : "running";
   }
 
-  function unknownPool(operation: "createVm" | "adoptVm", pool: string): ProvisioningError {
-    return new ProvisioningError(
+  function unknownPool(operation: "createVm" | "adoptVm", pool: string): VmProviderError {
+    return new VmProviderError(
       operation,
       "unknown",
       `fake exe.dev ${operation}: no pool ${pool}.`,
@@ -155,7 +160,7 @@ export function createFakeExeDev(): FakeExeDev {
       rules.push({ ...failure, operation, code, times: failure.times ?? 1 });
     },
 
-    async createVm(name, size, request): Promise<ExeDevCreatedVm & CreatedVm> {
+    async createVm(name, size, request): Promise<ExeDevCreatedVm & { id: string }> {
       const call: Extract<FakeExeDevCall, { operation: "createVm" }> = {
         operation: "createVm",
         vm: String(name),
@@ -167,12 +172,12 @@ export function createFakeExeDev(): FakeExeDev {
       call.command = command;
       failIfScripted("createVm", vm);
       if (vms.has(vm)) {
-        throw new ProvisioningError("createVm", "conflict", `fake exe.dev createVm: ${vm} exists.`);
+        throw new VmProviderError("createVm", "conflict", `fake exe.dev createVm: ${vm} exists.`);
       }
       const pool = size?.pool;
       if (pool !== undefined && !pools.has(pool))
         throw sizeRefused(
-          unknownPool("createVm", pool) as ProvisioningError & { detail: string },
+          unknownPool("createVm", pool) as VmProviderError & { detail: string },
           vm,
           command,
           null,
@@ -193,10 +198,7 @@ export function createFakeExeDev(): FakeExeDev {
       try {
         failIfScripted("deleteVm", vm);
       } catch (error) {
-        if (error instanceof ProvisioningError && error.code === "missing") {
-          journalCaught(error, "fake.deleteVm.failIfScripted", null);
-          return "missing";
-        }
+        if (error instanceof VmProviderError && error.code === "missing") return "missing";
         throw error;
       }
       return vms.delete(vm) ? "deleted" : "missing";
@@ -226,7 +228,7 @@ export function createFakeExeDev(): FakeExeDev {
       existing("adoptVm", name);
       if (!pools.has(pool)) {
         const refused = unknownPool("adoptVm", pool);
-        throw new ProvisioningError(
+        throw new VmProviderError(
           "adoptVm",
           refused.code,
           `exe.dev refused moving ${name} to pool ${pool}: ${refused.detail}.`,

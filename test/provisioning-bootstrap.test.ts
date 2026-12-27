@@ -18,13 +18,11 @@ import {
   ISSUE_SWAP_COMMAND,
   BOOTSTRAP_UNIT,
   BootstrapError,
-  createExeDev,
   createRunnerBootstrap,
-  createFakeExeDev,
-  EXE_DEV_EXEC_LIMIT_MS,
   type RunnerBootstrapOptions,
-  type FakeExeDev,
 } from "../src/provisioning";
+import { createFakeExeDev, type FakeExeDev } from "./fake-exe-dev";
+import { createExeDev, EXE_DEV_EXEC_LIMIT_MS } from "../packages/plugin-exe-dev/src/client";
 import { runnerFailureLine } from "../src/runner-cli";
 import { transportFailure } from "../src/runner-daemon";
 import {

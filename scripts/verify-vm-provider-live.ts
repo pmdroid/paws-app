@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
-import { createExeDev } from "../src/provisioning/client";
-import { isExeDevPoolName } from "../src/provisioning/names";
+import { createExeDev } from "../packages/plugin-exe-dev/src/client";
+import { isExeDevPoolName } from "../packages/plugin-exe-dev/src/commands";
 import { ProvisioningError } from "../src/provisioning/types";
 import type { ProviderVmState } from "../src/plugins/api";
 

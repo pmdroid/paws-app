@@ -15,10 +15,10 @@ import { setJournalSink } from "../src/journal";
 import {
   createFakeBoat,
   createFakeBootstrap,
-  createFakeExeDev,
   type RunnerBootstrap,
   type FakeBootstrap,
 } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 

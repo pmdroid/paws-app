@@ -65,13 +65,13 @@ import {
 } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import {
-  createExeDev,
   createFakeBoat,
   createFakeBootstrap,
-  createFakeExeDev,
   ProvisioningError,
   isProvisioningError,
 } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
+import { createExeDev } from "../packages/plugin-exe-dev/src/client";
 import type { RepositoryVm } from "../src/repository-config";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";

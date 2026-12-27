@@ -59,6 +59,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   },
   {
     kind: "vm-provider",
+    id: "exe-dev",
+    label: "exe.dev",
+    package: "@pmdroid/paws-plugin-exe-dev",
+    release: null,
+  },
+  {
+    kind: "vm-provider",
     id: "hetzner",
     label: "Hetzner",
     package: "@pmdroid/paws-plugin-hetzner",
