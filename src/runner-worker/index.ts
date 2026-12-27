@@ -226,6 +226,7 @@ import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
 import { runTool, type ToolTransport } from "./tool";
+import { assertIsolatedCheckGuest } from "./isolated-guest";
 import { compactAcpEvent } from "./compact";
 import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
 import {
@@ -1565,6 +1566,14 @@ export async function executeRunnerCommand(
   const previewStart = new AbortController();
   try {
     enterPhase("checkout");
+    if (checks && command.tool?.stage) {
+      if (options.toolTransport?.dedicatedIssueVm) {
+        if (!options.toolTransport.dedicatedIssueVm())
+          throw new Error("This isolated check requires a dedicated issue VM.");
+      } else {
+        assertIsolatedCheckGuest(ISSUE_VM_MARKER);
+      }
+    }
     if (
       issueVm &&
       (issueOpenCode ||
@@ -1865,11 +1874,49 @@ export async function executeRunnerCommand(
         ]);
       }
     }
+    if (checks && command.tool?.stage?.requiresFullHistory) {
+      // Security: Hydrate only signed candidate/base history via the already-authorized Git relay.
+      // Security: No remote from repository config, credentials or relay address enters the scanner sandbox.
+      try {
+        const head = command.repository.baseSha;
+        const base = command.repository.mainSha ?? head;
+        if (
+          (await invokeGit(["-C", worktree, "rev-parse", "--is-shallow-repository"])).trim() !==
+          "false"
+        )
+          throw new Error("Shallow history");
+        const complete = (commit: string, bases: string[]) =>
+          fillMissingObjects({
+            worktree,
+            head: commit,
+            bases,
+            remoteUrl: options.codeAddress?.(),
+            env,
+            verifyComplete: true,
+            ...(options.signal ? { signal: options.signal } : {}),
+          });
+        for (const commit of new Set([base, head])) {
+          const tree = (await invokeGit(["-C", worktree, "rev-parse", commit + "^{tree}"])).trim();
+          if (!/^[a-f0-9]{40}$/.test(tree)) throw new Error("Tree unavailable");
+          await complete(tree, []);
+        }
+        if (base !== head) await complete(head, [base]);
+      } catch {
+        throw new Error(
+          "The check requires complete candidate history; the Git relay could not supply it.",
+        );
+      }
+    }
+    if (checks && command.tool?.stage?.on === "base") {
+      const base = command.repository.mainSha ?? command.repository.baseSha;
+      await invokeGit(["-C", worktree, "checkout", "--detach", base]);
+    }
     phase("checkout");
     enterPhase("mise");
-    const installed = options.preserveStalled
-      ? { binPaths: [] }
-      : await installCommandRuntimes(command, job.executionId, options, emit);
+    const installed =
+      options.preserveStalled || (checks && command.tool !== undefined)
+        ? { binPaths: [] }
+        : await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
     if (installed.failure !== undefined) throw new RuntimeInstallFailure(installed.failure);
     if (checks && command.tool) {

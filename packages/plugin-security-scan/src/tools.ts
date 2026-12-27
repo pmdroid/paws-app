@@ -32,6 +32,7 @@ export const tools = [
       },
     ],
     discardStderr: true,
+    requiresFullHistory: true,
     outputJsonFields: [
       { name: "File", type: "string" },
       { name: "RuleID", type: "string" },

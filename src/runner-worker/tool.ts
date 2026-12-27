@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import {
   closeSync,
+  existsSync,
+  lstatSync,
   constants,
   fstatSync,
   mkdirSync,
@@ -17,12 +19,18 @@ import { spawnArgv } from "../closeout-spec";
 import { journalCaught } from "../journal";
 import { publicAddress } from "../public-address";
 import { RUNNER_TOOL_LIMITS, redactAgentText, type RunnerTool } from "../runner-protocol";
+import { executableFromArchive, validateToolOutput } from "./tool-safety";
+import { EGRESS_LAUNCHER, openToolEgress } from "./tool-egress";
+import { sealedCheckCommand, type SealedLaunchFile } from "./sealed-launch";
+import { trustedCheckInstall } from "./isolated-guest";
 
 const REDIRECTS = 5;
 const DOWNLOAD_MS = 300_000;
 const STDERR_TAIL_BYTES = 4_096;
 
 export type ToolTransport = {
+  // Security: Test-only injection; command data cannot set runner host identity.
+  dedicatedIssueVm?: () => boolean;
   resolve?: (hostname: string) => Promise<{ address: string; family: number }[]>;
   fetch?: (url: URL, init: RequestInit) => Promise<Response>;
   limits?: { toolBytes: number; outputBytes: number };
@@ -126,7 +134,29 @@ export async function runTool(
     signal: AbortSignal;
   } & ToolTransport,
 ): Promise<{ exitCode: number; durationMs: number; bytes: Buffer; stderrTail: string }> {
-  const { tool, signal } = input;
+  const { signal } = input;
+  const stage = input.tool.stage;
+  const platform = process.arch;
+  if (stage && platform !== "x64" && platform !== "arm64")
+    throw new Error("This check tool has no download for the runner architecture.");
+  const chosen = stage?.downloads[platform as "x64" | "arm64"];
+  const tool = { ...input.tool, ...(chosen ?? {}) };
+  if (stage) {
+    try {
+      trustedCheckInstall("/usr/bin/python3");
+      trustedCheckInstall("/usr/bin/bwrap");
+    } catch {
+      throw new Error("The check tool could not start in its isolated environment.");
+    }
+    for (const path of stage.refuseCandidateFiles ?? []) {
+      try {
+        lstatSync(join(input.cwd, path));
+        throw new Error("The checkout contains a scanner configuration not allowed by this check.");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  }
   const limits = input.limits ?? RUNNER_TOOL_LIMITS;
   mkdirSync(input.store, { recursive: true, mode: 0o700 });
   const kept = join(input.store, tool.sha256);
@@ -142,23 +172,132 @@ export async function runTool(
     }
   }
   // Security: Other work on this runner can write to the store, so the checked bytes run from this execution's own folder.
-  const executable = join(input.temporary, tool.name);
+  if (chosen?.archiveMember)
+    program = executableFromArchive(program, chosen.archiveMember, limits.toolBytes);
+  const executable = join(input.temporary, stage ? ".program" : tool.name);
   writeFileSync(executable, program, { flag: "wx", mode: 0o700 });
   const home = join(input.temporary, ".home");
   mkdirSync(home, { mode: 0o700 });
+  const toolDir = join(input.temporary, "config");
+  const sealed: SealedLaunchFile[] = [
+    {
+      source: executable,
+      dest: "/tool/bin/" + tool.name,
+      sha256: digest(program),
+      sizeBytes: program.byteLength,
+      mode: "0555",
+    },
+  ];
+  if (stage) {
+    mkdirSync(toolDir, { mode: 0o700 });
+    for (const file of stage.trustedFiles ?? []) {
+      const source = join(toolDir, file.path);
+      const bytes = Buffer.from(file.content);
+      writeFileSync(source, bytes, { flag: "wx", mode: 0o400 });
+      sealed.push({
+        source,
+        dest: "/tool/config/" + file.path,
+        sha256: digest(bytes),
+        sizeBytes: bytes.byteLength,
+        mode: "0400",
+      });
+    }
+  }
+  // Security: The runner worker can see other accounts on its host. Do not let a
+  // check tool inherit that filesystem; if user namespaces are unavailable it blocks.
+  const launcher = join(input.temporary, "https.py");
+  if (stage?.httpsHosts?.length) {
+    const bytes = Buffer.from(EGRESS_LAUNCHER);
+    writeFileSync(launcher, bytes, { flag: "wx", mode: 0o400 });
+    sealed.push({
+      source: launcher,
+      dest: "/tool/https.py",
+      sha256: digest(bytes),
+      sizeBytes: bytes.byteLength,
+      mode: "0400",
+    });
+  }
+  const egress = stage?.httpsHosts?.length
+    ? await openToolEgress(stage.httpsHosts, signal)
+    : undefined;
   const started = performance.now();
-  const ran = await spawnArgv(
-    [executable, ...tool.args],
-    input.cwd,
-    // Security: Nothing is inherited from the worker, so no credential can reach the tool.
-    { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8", HOME: home, TMPDIR: input.temporary },
-    tool.timeoutSeconds,
-    undefined,
-    limits.outputBytes + 1,
-    { signal, stderrTailBytes: STDERR_TAIL_BYTES },
-  );
+  let ran: Awaited<ReturnType<typeof spawnArgv>>;
+  try {
+    const isolated = stage
+      ? sealedCheckCommand(
+          [
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--clearenv",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            ...["/usr", "/lib", "/lib64", "/bin", "/etc/ssl/certs", "/etc/pki/tls/certs"].flatMap(
+              (path) => (existsSync(path) ? ["--ro-bind", path, path] : []),
+            ),
+            "--ro-bind",
+            input.cwd,
+            "/repo",
+            "--tmpfs",
+            "/tool",
+            "--dir",
+            "/tool/.home",
+            "--dir",
+            "/tool/config",
+            "--dir",
+            "/tool/bin",
+            "--chdir",
+            "/repo",
+            "--setenv",
+            "PATH",
+            "/usr/bin:/bin",
+            "--setenv",
+            "LANG",
+            "C.UTF-8",
+            "--setenv",
+            "HOME",
+            "/tool/.home",
+            "--setenv",
+            "TMPDIR",
+            "/tool",
+            ...(egress ? ["--ro-bind", egress.directory, "/proxy"] : []),
+          ],
+          [
+            ...(egress ? ["/usr/bin/python3", "-I", "/tool/https.py"] : []),
+            "/tool/bin/" + tool.name,
+            ...tool.args.map((arg) => arg.replaceAll("${toolDir}", "/tool/config")),
+          ],
+          sealed,
+        )
+      : [executable, ...tool.args];
+    ran = await spawnArgv(
+      isolated,
+      input.cwd,
+      // Security: Nothing is inherited from the worker, so no credential can reach the tool.
+      {
+        PATH: "/usr/local/bin:/usr/bin:/bin",
+        LANG: "C.UTF-8",
+        HOME: home,
+        TMPDIR: input.temporary,
+      },
+      tool.timeoutSeconds,
+      undefined,
+      limits.outputBytes + 1,
+      { signal, stderrTailBytes: STDERR_TAIL_BYTES },
+    );
+  } finally {
+    egress?.close();
+  }
   signal.throwIfAborted();
-  if (!ran.started) throw new Error(`${tool.name} could not start: ${ran.stderr}`);
+  if (egress?.failed())
+    throw new Error("The check tool could not reach an approved HTTPS destination.");
+  if (
+    !ran.started ||
+    (stage && (ran.stderr.startsWith("bwrap:") || ran.stderr.startsWith("paws sealed launch:")))
+  )
+    throw new Error(`${tool.name} could not start in its isolated environment.`);
   if (ran.timedOut) throw new Error(`${tool.name} ran longer than ${tool.timeoutSeconds} seconds.`);
   if (ran.stdoutBytes.length > limits.outputBytes)
     throw new Error(`${tool.name} wrote more than ${limits.outputBytes} bytes.`);
@@ -166,7 +305,7 @@ export async function runTool(
   return {
     exitCode: ran.exitCode,
     durationMs: Math.round(performance.now() - started),
-    bytes: ran.stdoutBytes,
-    stderrTail: redactAgentText(ran.stderr).slice(-8192),
+    bytes: validateToolOutput(ran.stdoutBytes, stage?.outputJsonFields),
+    stderrTail: stage?.discardStderr ? "" : redactAgentText(ran.stderr).slice(-8192),
   };
 }

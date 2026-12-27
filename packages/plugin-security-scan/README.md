@@ -7,3 +7,5 @@ OSV only runs when explicitly enabled: it sends dependency names and versions to
 A network failure, missing tool, archive or scan incompatibility blocks the check.
 Gitleaks must produce only the fixed template report and never persist stderr.
 Candidate-local .gitleaksignore is refused instead of allowing the candidate to suppress findings.
+
+The secrets check scans both snapshots and every commit in the exact base-to-head range. It refuses incomplete or shallow history unless the trusted Paws Git relay can hydrate the required objects.

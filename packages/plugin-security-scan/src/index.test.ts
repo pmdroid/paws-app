@@ -41,16 +41,22 @@ function run(config: VerifyInput["config"], respond: (request: ToolRequest) => T
   return { verdict: plugin().run(input, context), requests, stored };
 }
 test("new secret sends back; existing secret does not; OSV is opt-in", async () => {
-  const changed = run({}, ({ on }) =>
-    result(on === "head" ? secretRows : empty, on === "head" ? 1 : 0),
+  const changed = run({}, ({ on, args }) =>
+    result(
+      on === "head" && args[0] === "dir" ? secretRows : empty,
+      on === "head" && args[0] === "dir" ? 1 : 0,
+    ),
   );
   expect((await changed.verdict).kind).toBe("send_back");
   expect(await changed.stored[0]!.text()).not.toContain("synthetic-secret-marker");
   expect(changed.requests.map(({ tool, on }) => [tool, on])).toEqual([
     ["gitleaks", "base"],
     ["gitleaks", "head"],
+    ["gitleaks", "head"],
   ]);
-  const existing = run({}, () => result(secretRows, 1));
+  const existing = run({}, ({ args }) =>
+    args[0] === "git" ? result(empty) : result(secretRows, 1),
+  );
   expect((await existing.verdict).kind).toBe("pass");
 });
 test("unavailable tools, disabled network and malformed reports block without leaking input", async () => {
@@ -107,4 +113,12 @@ test("new high vulnerability blocks, low is recorded, known advisory stays basel
   const known = scan(9.8, "CVE-2026-1");
   expect((await known.verdict).kind).toBe("pass");
   expect(known.stored).toHaveLength(0);
+});
+
+test("a secret deleted before the final candidate is still found in signed base-to-head history", async () => {
+  const check = run({}, ({ args }) => (args[0] === "git" ? result(secretRows, 1) : result(empty)));
+  expect((await check.verdict).kind).toBe("send_back");
+  expect(check.requests.find(({ args }) => args[0] === "git")?.args).toContain(
+    "a".repeat(40) + ".." + "b".repeat(40),
+  );
 });

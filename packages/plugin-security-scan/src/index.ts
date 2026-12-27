@@ -40,10 +40,10 @@ const definition = definePlugin({
 });
 type Need = (typeof definition.needs)[number];
 const levels = ["critical", "high", "medium", "low"] as const;
-const sha = /^[a-f0-9]{40,64}$/;
+const sha = /^[a-f0-9]{40}$/;
 const toolDir = "${toolDir}";
-const secretArgs = (commit: string) => [
-  "git",
+const secretArgs = (range?: string) => [
+  range ? "git" : "dir",
   "--no-banner",
   "--no-color",
   "--redact=100",
@@ -60,8 +60,7 @@ const secretArgs = (commit: string) => [
   "/dev/stdout",
   "--exit-code",
   "1",
-  "--log-opts",
-  commit,
+  ...(range ? ["--log-opts", range] : []),
   ".",
 ];
 const packageArgs = [
@@ -107,18 +106,34 @@ async function scan(
   on: "base" | "head",
   osv: boolean,
 ): Promise<SecurityFinding[]> {
-  const commit = input[on];
-  const secrets = await context.runTool({ tool: "gitleaks", args: secretArgs(commit), on });
-  if (![0, 1].includes(secrets.exitCode)) throw new Error("Secret scan blocked");
-  const findings = secretFindings(secrets.stdout);
-  if (secrets.exitCode === 1 && !findings.length) throw new Error("Missing secret findings");
+  const secrets = async (range?: string) => {
+    const result = await context.runTool({ tool: "gitleaks", args: secretArgs(range), on });
+    if (![0, 1].includes(result.exitCode)) throw new Error("Secret scan blocked");
+    const found = secretFindings(result.stdout);
+    if ((result.exitCode === 1) !== found.length > 0)
+      throw new Error("Unmatched secret finding status");
+    return found;
+  };
+  const snapshot = await secrets();
+  const history =
+    on === "head" && input.base !== input.head ? await secrets(input.base + ".." + input.head) : [];
+  const findings = [
+    ...snapshot.filter(
+      (finding) =>
+        !history.some(
+          ({ location, rule }) => location === finding.location && rule === finding.rule,
+        ),
+    ),
+    ...history,
+  ];
   if (!osv) return findings;
   const deps = await context.runTool({ tool: "osv-scanner", args: packageArgs, on });
   // Exit 128 is documented by OSV as no packages found.
   if (deps.exitCode === 128) return findings;
   if (![0, 1].includes(deps.exitCode)) throw new Error("Dependency scan blocked");
   const vulnerable = packageFindings(deps.stdout);
-  if (deps.exitCode === 1 && !vulnerable.length) throw new Error("Missing vulnerable packages");
+  if ((deps.exitCode === 1) !== vulnerable.length > 0)
+    throw new Error("Unmatched vulnerability status");
   return [...findings, ...vulnerable];
 }
 const plugin = {

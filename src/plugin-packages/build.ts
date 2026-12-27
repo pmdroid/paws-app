@@ -10,6 +10,7 @@ import {
   exactVersion,
   MAX_PLUGIN_BYTES,
   packageName,
+  parsePluginManifest,
   PLUGIN_MANIFEST,
   pluginLabel,
   PluginPackageError,
@@ -102,18 +103,23 @@ export async function buildPluginPackage(folder: string) {
       throw new PluginPackageError(
         `package.json has version ${source.version}, but the plugin says ${definition.implementationVersion}.`,
       );
-    manifest = {
-      format: 1,
-      package: source.name,
-      version: source.version,
-      id: definition.name,
-      kind: definition.kind,
-      label: source.label,
-      apiVersion: PLUGIN_API_VERSION,
-      needs: [...definition.needs].sort(),
-      entry: "plugin.js",
-      sha256: sha256(code),
-    };
+    manifest = parsePluginManifest(
+      Buffer.from(
+        json({
+          format: 1,
+          package: source.name,
+          version: source.version,
+          id: definition.name,
+          kind: definition.kind,
+          label: source.label,
+          apiVersion: PLUGIN_API_VERSION,
+          needs: [...definition.needs].sort(),
+          ...(definition.tools ? { tools: definition.tools } : {}),
+          entry: "plugin.js",
+          sha256: sha256(code),
+        }),
+      ),
+    );
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
