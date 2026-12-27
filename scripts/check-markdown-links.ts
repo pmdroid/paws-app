@@ -16,7 +16,7 @@ const INLINE_LINK = /!?\[[^\]]*]\((<[^>]+>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)
 const REF_LINK = /^\[[^\]]+]:\s*(<[^>]+>|\S+)/gm;
 const HTML_URL = /\b(?:href|src)="([^"]+)"/g;
 const CODE_SPAN = /`([^`\n]+)`/g;
-const SOURCE_PATH = /^(?:src|scripts|deploy|test|evals|\.agents|\.paws|\.github)\//;
+const SOURCE_PATH = /^(?:src|packages|scripts|deploy|test|evals|\.agents|\.paws|\.github)\//;
 
 type Broken = { file: string; dest: string; reason: string };
 

@@ -1,6 +1,7 @@
 import { dashboardUrl } from "../dashboard-links";
 import {
   alertsEnabledSteps,
+  onlyWorkspaceSteps,
   OutboxFinalDisposition,
   workspaceNameSteps,
   type AlertDelivery,
@@ -42,8 +43,11 @@ export async function sendAlert(
   };
   if ("service" in saved) await sendChat(saved, message, options, transport);
   else {
+    // Security: The admin of the only workspace runs this Paws. With more than one, a workspace admin may not reach into its network.
+    const publicOnly = (await store.run(onlyWorkspaceSteps)) !== workspaceId;
     const refused = await sendEmail(saved, message, id, {
       ...options,
+      publicOnly,
       ca: transport?.ca,
       directPort: transport?.directPort,
     });

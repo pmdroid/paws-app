@@ -1,1 +1,1 @@
-export { createHootApp as default } from "../../../src/plugins/builtins/hoot";
+export { createHootApp as default } from "./plugin";

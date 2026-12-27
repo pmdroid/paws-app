@@ -39,6 +39,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | Path                             | Owns                                                                  |
 | -------------------------------- | --------------------------------------------------------------------- |
 | `src/index.ts`                   | Process composition, startup and shutdown                             |
+| `packages/plugin-*`              | The plugins: agents, issue trackers, VMs, exporters and Hoot          |
 | `packages/plugin-github`         | GitHub App API, repository access, pull requests, checks and merging  |
 | `packages/plugin-linear`         | Linear API, tracker, sessions, sign-in and the issue plugin           |
 | `src/onboarding-start.ts`        | Onboarding startup                                                    |
@@ -149,9 +150,11 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 
 Import another module only through its `index.ts`. `test/boundaries.test.ts` fails the build otherwise. A new npm dependency is fine; a deep import is not.
 
-Put each shipped built-in under its own named directory inside the plugins module's `builtins/` folder. It may import files in its own directory, the plugin API at `src/plugins/api.ts`, and external packages. The `plugin-import-boundary` test checks imports and re-exports in CI; dynamic imports and direct require calls must use literal paths. This is an architecture check, not runtime isolation; only install operator-trusted in-process code.
+Each plugin's source lives in its own folder in `packages/`. Paws ships it through the imports in `src/plugins/index.ts`, the only file in `src` that may import these packages. `plugin.ts` holds the plugin; `index.ts` is the entry of the npm package, built with `bun src/index.ts plugin build packages/<name>`. exe.dev has no npm entry yet. `MOVED_PLUGINS` in `src/plugins/shipped.ts` names the only package that may replace a shipped copy. The runner uses this code too, so `deploy/linux/package.py` puts each package's `src` in the runner's archive.
 
-A built-in that also ships as its own npm package has a folder in `packages/`, built with `bun src/index.ts plugin build packages/<name>`. `MOVED_PLUGINS` in `src/plugins/shipped.ts` names the only package that may replace a bundled copy.
+The stages of Paws itself (`implement`, `checks` and `review`) stay under named directories inside the plugins module's `builtins/` folder.
+
+A plugin may import files in its own directory, the plugin API at `src/plugins/api.ts`, and external packages. The `plugin-import-boundary` test checks imports and re-exports in CI; dynamic imports and direct require calls must use literal paths. This is an architecture check, not runtime isolation; only install operator-trusted in-process code.
 
 GitHub lives only in `packages/plugin-github` and is bundled with Paws. `src/code-host/bundled.ts` is the one place that imports it; ask the active code host everywhere else. The package may import its own files, `src/plugins/api.ts` and `src/plugins/bundled-host.ts`, which holds what an in-process host shares with Paws, such as Git, the journal and metrics. `test/boundaries.test.ts` checks both directions.
 

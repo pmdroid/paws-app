@@ -37,7 +37,7 @@ type Resolve = (hostname: string) => Promise<{ address: string; family: number }
 type PinnedPost = (url: URL, init: RequestInit) => Promise<Response>;
 export type DeliveryTransport = { resolve?: Resolve; post?: PinnedPost };
 
-function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+export function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(signal.reason);
     if (signal.aborted) abort();
