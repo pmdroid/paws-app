@@ -54,7 +54,7 @@ export async function probeRunnerTaskAuthority(
     }),
   );
   // Why: Only an empty Paws can claim its first admin. The second workspace tests cross-workspace denial.
-  const standalone =
+  const firstWorkspace =
     scenario === "paws"
       ? await consumeWorkspaceBootstrap(db, {
           id: workspaceId(),
@@ -390,7 +390,7 @@ export async function probeRunnerTaskAuthority(
     await write((q) =>
       q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
     );
-    if (standalone) return await probeStandalone(runnerId, standalone);
+    if (firstWorkspace) return await probeStandalone(runnerId, firstWorkspace);
     const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
     await write((q) =>
       q.orm.insert(q.t.workspaceRepository).values({
