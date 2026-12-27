@@ -77,6 +77,7 @@ const StageTools = z
         )
         .max(8)
         .optional(),
+      requiresFullHistory: z.boolean().optional(),
       refuseCandidateFiles: z.array(toolPath).max(16).optional(),
     }),
   )

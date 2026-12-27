@@ -307,6 +307,7 @@ export const RunnerToolSchema = z.strictObject({
         )
         .max(8)
         .optional(),
+      requiresFullHistory: z.boolean().optional(),
       refuseCandidateFiles: z.array(toolFile).max(16).optional(),
     })
     .optional(),

@@ -22,12 +22,15 @@ import { RUNNER_TOOL_LIMITS, redactAgentText, type RunnerTool } from "../runner-
 import { executableFromArchive, validateToolOutput } from "./tool-safety";
 import { EGRESS_LAUNCHER, openToolEgress } from "./tool-egress";
 import { sealedCheckCommand, type SealedLaunchFile } from "./sealed-launch";
+import { trustedCheckInstall } from "./isolated-guest";
 
 const REDIRECTS = 5;
 const DOWNLOAD_MS = 300_000;
 const STDERR_TAIL_BYTES = 4_096;
 
 export type ToolTransport = {
+  // Security: Test-only injection; command data cannot set runner host identity.
+  dedicatedIssueVm?: () => boolean;
   resolve?: (hostname: string) => Promise<{ address: string; family: number }[]>;
   fetch?: (url: URL, init: RequestInit) => Promise<Response>;
   limits?: { toolBytes: number; outputBytes: number };
@@ -139,6 +142,12 @@ export async function runTool(
   const chosen = stage?.downloads[platform as "x64" | "arm64"];
   const tool = { ...input.tool, ...(chosen ?? {}) };
   if (stage) {
+    try {
+      trustedCheckInstall("/usr/bin/python3");
+      trustedCheckInstall("/usr/bin/bwrap");
+    } catch {
+      throw new Error("The check tool could not start in its isolated environment.");
+    }
     for (const path of stage.refuseCandidateFiles ?? []) {
       try {
         lstatSync(join(input.cwd, path));

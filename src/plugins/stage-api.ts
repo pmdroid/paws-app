@@ -75,6 +75,7 @@ export type StageTool = Readonly<{
   discardStderr?: boolean;
   outputJsonFields?: readonly Readonly<{ name: string; type: "string" | "integer" }>[];
   httpsHosts?: readonly string[];
+  requiresFullHistory?: boolean;
   refuseCandidateFiles?: readonly string[];
 }>;
 export type ToolRequest = Readonly<{
