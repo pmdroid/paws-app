@@ -56,7 +56,7 @@ export function pluginBilling(
   plugin: VmProviderPlugin,
   store: Db,
   now: () => number,
-  // Why: It checks its saved settings itself, and the bundled and the installed copy read the same ones, so there is no installed version to compare.
+  // Why: It checks its saved settings itself, and every version reads the same ones, so any installed version will do.
   ownSetup = false,
 ) {
   const { billing, definition, catalogue } = plugin;
@@ -87,11 +87,12 @@ export function pluginBilling(
     if (!price || !Number.isFinite(price.hourlyUsd) || price.hourlyUsd !== price.stoppedHourlyUsd)
       throw new Error("Missing lifetime price.");
     const unchanged = function* (q: Q): Steps<boolean> {
-      if (ownSetup) return yield* vmSetupCurrentSteps(q, plugin);
       yield* lockPluginPackagesSteps(q);
       const installed = (yield* pluginPackagesSteps(q)).filter(
         (p) => p.kind === "vm-provider" && p.pluginId === provider,
       );
+      // Why: Once its package is removed, nothing could delete the server after a restart.
+      if (ownSetup) return installed.length > 0 && (yield* vmSetupCurrentSteps(q, plugin));
       if (
         installed.at(-1)?.version !== definition.implementationVersion ||
         billing?.installationId !== installation

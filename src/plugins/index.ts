@@ -9,8 +9,6 @@ import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
-import { hetznerCatalogue } from "../../packages/plugin-hetzner/src/catalogue";
-import { createHetznerPackage, isHetznerVmPlugin } from "../../packages/plugin-hetzner/src/package";
 import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
@@ -179,20 +177,6 @@ export {
 } from "./builtins/implement/prompt";
 export { reviewStage } from "./builtins/review";
 
-/* Why: These VM providers keep their own settings for the whole installation, so Paws starts them with access to those. */
-export const SETUP_VM_PACKAGES = [
-  { id: "hetzner", create: createHetznerPackage, complete: isHetznerVmPlugin },
-] as const;
-
-export {
-  createHetznerVmPlugin,
-  hetznerVmDefinition,
-  hetznerVmSettings,
-  hetznerVmTokenDefinition,
-  inspectHetznerServerType,
-  type HetznerServerTypeFacts,
-} from "../../packages/plugin-hetzner/src/plugin";
-
 export {
   createFakeIssueProvider,
   fakeIssueProviderDefinition,
@@ -289,7 +273,6 @@ export function createAgentProviderRegistry(options: {
 /* Why: Only the runner uses it, to renew a Codex sign-in. */
 export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
 export { defineApiKeySignIn } from "./key-check";
-export { hetznerCatalogue };
 
 export {
   runVmProviderContract,
