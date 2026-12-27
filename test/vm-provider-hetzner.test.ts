@@ -1151,6 +1151,17 @@ test("a server whose create reply was lost is found and deleted after a restart"
   expect(w.api.count("DELETE", "/servers/75")).toBe(1);
 });
 
+test("Paws starts no server once its package is removed, also before the restart", async () => {
+  const w = await switching();
+  await w.install();
+  const running = await w.start();
+  await seed(w.db, (q) => q.orm.delete(q.t.pluginPackage));
+  expect(running.plugin.canPlace()).toBe(true);
+  await running.sweep();
+  expect(await w.bill()).toBeNull();
+  expect(w.api.count("POST", "/servers")).toBe(0);
+});
+
 test("installing the package turns nothing on", async () => {
   const empty = await switching({}, null);
   await empty.install();

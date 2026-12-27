@@ -21,6 +21,7 @@ import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../src/runner-prot
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import {
   hasOpenHetznerAllocationSteps,
+  insertHetznerPackageSteps,
   openHetznerUiSetup,
   withHetznerSetup,
 } from "./hetzner-setup";
@@ -279,6 +280,7 @@ function hetznerDriver(
 async function queuedHetznerVm(db: Db, spec?: Parameters<typeof recordIssueVmSteps>[1]["spec"]) {
   const { queue, workspace, userId } = await workspaceWithRunners(db);
   await queue("PAS-1");
+  await db.transaction(insertHetznerPackageSteps);
   return db.transaction((q) =>
     recordIssueVmSteps(q, {
       workspaceId: workspace.id,
