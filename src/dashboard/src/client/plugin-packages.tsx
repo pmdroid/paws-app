@@ -30,11 +30,9 @@ type Installed = Manifest & {
 type Moved = Omit<Manifest, "needs" | "version"> & {
   version: string | null;
   source: "npm" | "clone" | null;
-  bundled: boolean;
 };
 export type PluginListing = {
   canInstall: boolean;
-  bundled: { id: string; kind: Kind; label: string }[];
   plugins: Installed[];
   moved: Moved[];
   available: Moved[];
@@ -88,9 +86,7 @@ function detail([newest, ...older]: Installed[]): string {
 }
 
 function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean): string {
-  const state = plugin.bundled
-    ? "This plugin will no longer ship with Paws."
-    : "This plugin no longer ships with Paws, so its work waits.";
+  const state = "This plugin no longer ships with Paws, so its work waits.";
   if (!canInstall) return `${state} An admin has to install its package.`;
   if (plugin.version === null)
     return `${state} Install ${plugin.package} from a file, then restart Paws.`;
@@ -305,9 +301,7 @@ function PluginPackages({ engine }: { engine: string }) {
       </div>
     );
   };
-  const rows = new Set(
-    [...(data?.plugins ?? []), ...(data?.bundled ?? [])].map(({ kind, id }) => `${kind}:${id}`),
-  );
+  const rows = new Set((data?.plugins ?? []).map(({ kind, id }) => `${kind}:${id}`));
   const others = [
     ...new Map([...pages, ...(switches?.entries ?? [])].map((entry) => [entry.id, entry])).values(),
   ].filter(({ id }) => !rows.has(id));
@@ -593,20 +587,6 @@ function PluginPackages({ engine }: { engine: string }) {
               )}
             </>
           )}
-          {data.bundled.length > 0 && <SettingsSection>Included with Paws</SettingsSection>}
-          {data.bundled.map((plugin) => (
-            <SettingsRow
-              key={`${plugin.kind}:${plugin.id}`}
-              label={plugin.label}
-              hint={kinds[plugin.kind]}
-            >
-              <div className="settings-panel-actions">
-                <span className="settings-tag">Included</span>
-                {settingsLink(`${plugin.kind}:${plugin.id}`, plugin.label)}
-                {workspaceSwitch(`${plugin.kind}:${plugin.id}`)}
-              </div>
-            </SettingsRow>
-          ))}
           {others.length > 0 && <SettingsSection>Other plugins</SettingsSection>}
           {others.map(({ id, label }) => (
             <SettingsRow key={id} label={label} hint={kinds[id.split(":")[0] as Kind]}>

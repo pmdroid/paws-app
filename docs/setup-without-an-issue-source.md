@@ -59,7 +59,7 @@ Admins change roles, revoke access and restore it on Workspace › Members, as d
 
 ## Repositories
 
-Open **Workspace › Integrations**, select **Connect GitHub**, and choose the repositories Paws can work on. Every invited member can see and start work on every repository you choose; repositories are not split by team. Paws opens and merges pull requests with the App.
+[Install the GitHub plugin](plugins.md#install-our-plugins) and restart Paws. Then open **Workspace › Integrations**, select **Connect GitHub**, and choose the repositories Paws can work on. Every invited member can see and start work on every repository you choose; repositories are not split by team. Paws opens and merges pull requests with the App.
 
 ## Set up issue VMs
 

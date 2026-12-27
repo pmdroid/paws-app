@@ -111,7 +111,7 @@ Require all six JSON and Markdown pairs, every assertion passing and no GitHub o
 
 Run only when the owner authorizes live inference. Use a clean checkout, a disposable Linux account with Node on PATH, Bubblewrap (`bwrap`), a short-lived trial key and no personal data. The simulated VM runs real commands as the current user. Claude runs under Bubblewrap with a private filesystem and host networking. Codex uses its native read-only sandbox. Paws signs in synthetic accounts. A loopback relay holds the OpenRouter key and allows up to 45 inference requests to `recursive/flint-v1.1:free` through Claude Code and Codex in separate sessions. Check the free model and account privacy settings before running.
 
-Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium executable. From the repository root, build the dashboard and enter the key at the hidden prompt.
+Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium executable. The trial installs Claude Code and Codex from npm into its temporary folder, at the versions in `deploy/linux/agents.json`. From the repository root, build the dashboard and enter the key at the hidden prompt.
 
 ```sh
 bun run build:dashboard

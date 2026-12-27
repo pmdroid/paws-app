@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { gitHub } from "../packages/plugin-github/src";
+import { codeHostEngineOf } from "../src/code-host";
 import {
   BranchMovedError,
   GitCommandError,
@@ -128,4 +129,25 @@ test("a class counts the errors of the package's copy, but not those of its own 
   expect(new Unnamed(["push"], "")).toBeInstanceOf(Unnamed);
   expect(new Unnamed(["push"], "")).toBeInstanceOf(GitCommandError);
   expect({ constructor: GitCommandError }).not.toBeInstanceOf(GitCommandError);
+});
+
+test("Paws refuses a package that lacks a part or was made for another Paws", async () => {
+  const { default: create } = (await packagedPlugin("github")) as { default: () => object };
+  const plugin = create() as { engine: object; engineVersion: number };
+  const engine = codeHostEngineOf(plugin);
+  expect(engine).not.toBeNull();
+  for (const part of Object.keys(engine!))
+    expect(codeHostEngineOf({ ...plugin, engine: { ...engine, [part]: undefined } })).toBeNull();
+  expect(codeHostEngineOf({ ...plugin, engineVersion: plugin.engineVersion + 1 })).toBeNull();
+  expect(codeHostEngineOf({})).toBeNull();
+});
+
+test("Paws ships no GitHub delivery code of its own", async () => {
+  const entrypoints = [join(import.meta.dir, "../src/index.ts")];
+  const built = await Bun.build({ entrypoints, target: "bun" });
+  const code = await built.outputs[0]!.text();
+  const files = [...code.matchAll(/^\/\/ (packages\/plugin-github\/\S+)$/gm)].map(
+    ([, file]) => file,
+  );
+  expect(files).toEqual(["packages/plugin-github/src/engine-version.ts"]);
 });

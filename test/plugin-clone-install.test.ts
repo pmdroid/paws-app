@@ -229,9 +229,8 @@ test("a local Paws offers what it can use, installs it with one request and runs
   };
   const first = await open();
   const { body } = (await first.call()) as {
-    body: { bundled: unknown[]; available: { label: string; source: string }[] };
+    body: { available: { label: string; source: string }[] };
   };
-  expect(body.bundled).toEqual([]);
   expect(body.available.map(({ label }) => label)).toEqual([
     "Cost export",
     "OpenTelemetry",

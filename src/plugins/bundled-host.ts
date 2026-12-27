@@ -1,5 +1,5 @@
-/* Why: What a code host shipped inside Paws may use beyond the plugin API. It is not part of the
-published API, because these exist only while the host runs in the same process as Paws. */
+/* Why: What Paws' own code host may use beyond the plugin API. Its package brings a copy of each of these files. It is not part of the
+published API, because it changes with Paws. */
 export {
   appCommitBot,
   branchForIssue,

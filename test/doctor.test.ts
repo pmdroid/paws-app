@@ -293,7 +293,8 @@ test("doctor checks Paws config on origin/main and leaves the Closeout prerequis
     await seedWorkspace(db);
     const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
     const git = createFakeGitReader();
-    const ready = await realProbe(env, db, git);
+    const running = async () => [];
+    const ready = await realProbe(env, db, git, running);
     expect(ready.facts.repos).toEqual(["acme/api", "acme/widgets"]);
     expect(ready.facts.workspace).toBe("Workspace");
     expect(ready.facts.closeout).toEqual({
@@ -313,8 +314,10 @@ test("doctor checks Paws config on origin/main and leaves the Closeout prerequis
       fix,
     });
 
+    expect(pawsConfig(await realProbe(env, db, git))).toBeUndefined();
+
     git.put(path, "version: 2");
-    expect(pawsConfig(await realProbe(env, db, git))).toMatchObject({
+    expect(pawsConfig(await realProbe(env, db, git, running))).toMatchObject({
       ok: false,
       detail: expect.stringContaining("`.agents/paws.yaml` is invalid: /version"),
       fix,
@@ -322,14 +325,14 @@ test("doctor checks Paws config on origin/main and leaves the Closeout prerequis
 
     git.put(path, "version: 1");
     git.readError = "blob unavailable";
-    expect(pawsConfig(await realProbe(env, db, git))).toMatchObject({
+    expect(pawsConfig(await realProbe(env, db, git, running))).toMatchObject({
       ok: false,
       detail: expect.stringContaining("`.agents/paws.yaml` could not be read"),
       fix,
     });
 
     git.readError = undefined;
-    expect(pawsConfig(await realProbe(env, db, git))).toEqual({
+    expect(pawsConfig(await realProbe(env, db, git, running))).toEqual({
       name: "paws-config",
       ok: true,
       detail: ".agents/paws.yaml loads from each repository's origin/main",
@@ -481,7 +484,7 @@ test("Doctor shows the code host's own rows, and names the plugin that is missin
       ok: true,
       note: true,
       detail:
-        "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't deliver code to GitHub",
+        "the GitHub plugin (@pmdroid/paws-plugin-github) isn't running, so work on repositories waits; install or update it and restart Paws",
     },
   ]);
 });
