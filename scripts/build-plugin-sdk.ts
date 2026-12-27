@@ -11,6 +11,7 @@ const TYPES = [
   "sdk",
   "api",
   "agent-api",
+  "extensions",
   "connected-app",
   "vm-api",
   "code-host-api",
