@@ -30,6 +30,7 @@ import {
   workspaceMemberSteps,
   workspaceMemberUsable,
   type AgentModelSource,
+  type ProbeProfile,
   type Q,
   type Steps,
   type Db,
@@ -73,6 +74,7 @@ const ModelProbeSchema = RunnerHealthResultSchema.pick({ efforts: true, effort: 
 type ModelProbe = z.infer<typeof ModelProbeSchema>;
 type Principal = { workspaceId: string; userId: string };
 type ModelSelection = { agent: string | null; model: string | null };
+type ProbeCandidate = { source: Source; need?: ProbeProfile };
 export type AgentModelCatalog = {
   agent: Agent;
   models: Array<
@@ -241,32 +243,46 @@ export function createRunnerModels(
     }
   }
   const sourceKey = (runnerId: string, agent: string) => `${runnerId}:${agent}`;
-  function* availableSteps(q: Q, runnerId?: string): Steps<Source[]> {
-    const waiting = new Set<string>();
+  /* Invariant: One list for each runner. What its waiting items need comes first, the oldest item first. */
+  function* availableSteps(q: Q, runnerId?: string): Steps<ProbeCandidate[][]> {
+    const needs = new Map<string, ProbeProfile[]>();
+    const add = (id: string, profiles: ProbeProfile[]) =>
+      needs.set(id, [...(needs.get(id) ?? []), ...profiles]);
     for (const vm of yield* issueVmModelTargetsSteps(q, runnerId)) {
-      const agent =
-        vm.spec?.probeAgent ?? vm.runAgent ?? options.defaultProfiles?.().implementer.agent;
-      if (agent && vm.runnerId) waiting.add(sourceKey(vm.runnerId, agent));
+      const agent = vm.agent ?? options.defaultProfiles?.().implementer.agent;
+      if (!vm.runnerId) continue;
+      if (vm.profiles.length) add(vm.runnerId, vm.profiles);
+      else if (agent) add(vm.runnerId, [{ agent, model: null }]);
     }
     if (runnerId === undefined)
       for (const { payload } of yield* queuedModelWaitsSteps(q)) {
         const probe = runnerCapacityWait(payload)?.modelProbe;
-        if (probe) for (const id of probe.runnerIds) waiting.add(sourceKey(id, probe.agent));
+        if (probe) for (const id of probe.runnerIds) add(id, [{ agent: probe.agent, model: null }]);
       }
     const ranked: Array<{ source: Source; lastAt: number; priority: number }> = [];
     for (const source of yield* agentModelSourcesSteps(q, now(), undefined, runnerId)) {
       if (!isImplementer(source.agent)) continue;
-      const priority = Number(waiting.has(sourceKey(source.runnerId, source.agent)));
+      const priority = Number(
+        needs.get(source.runnerId)?.some(({ agent }) => agent === source.agent) ?? false,
+      );
       if (runnerId !== undefined && !priority) continue;
       ranked.push({ source, priority, lastAt: yield* lastAgentModelProbeAtSteps(q, source) });
     }
-    return ranked
+    const sources = ranked
       .sort((a, b) => b.priority - a.priority || a.lastAt - b.lastAt)
       .map(({ source }) => source);
+    return [...Map.groupBy(sources, (source) => source.runnerId)].map(([id, group]) => [
+      ...Map.groupBy(needs.get(id) ?? [], (need) => JSON.stringify(need))
+        .values()
+        .flatMap(([need]) =>
+          group.flatMap((source) => (source.agent === need!.agent ? [{ source, need }] : [])),
+        ),
+      ...group.map((source) => ({ source })),
+    ]);
   }
   function* dueSteps(
     q: Q,
-    source: Source,
+    { source, need }: ProbeCandidate,
     modelsInUse: () => Steps<ModelSelection[]>,
   ): Steps<string | undefined> {
     const rows = yield* cachedAgentModelsSteps(q, source);
@@ -287,7 +303,7 @@ export function createRunnerModels(
     };
     const ids = (catalog?.models ?? []).map(({ id }) => id).filter(concrete);
     const eligible = new Set<string>();
-    for (const { agent, model } of yield* modelsInUse()) {
+    for (const { agent, model } of need ? [need] : yield* modelsInUse()) {
       if (agent === source.agent && model && concrete(model))
         eligible.add(
           catalogModelId(model, catalog?.models ?? []) ?? resolveModelFamily(model, ids),
@@ -298,13 +314,20 @@ export function createRunnerModels(
     if (!ids.length) return undefined;
     for (const model of ids) {
       if (!eligible.has(model)) continue;
+      // Why: The default probe already lists every model. A model's own probe only adds its efforts.
+      const covered = catalog?.identity?.model === model ? catalog.efforts : [];
+      if (need && (!need.effort || covered?.some(({ id }) => id === need.effort))) continue;
       const row = rows.find((entry) => entry.model === model);
       if (row && fresh(row, modelRefreshMs)) continue;
       if (yield* retryable(model)) return model;
     }
     return undefined;
   }
-  function* nextProbeSteps(q: Q, sources: Source[], byWorkspace: Map<string, ModelSelection[]>) {
+  function* nextProbeSteps(
+    q: Q,
+    candidates: ProbeCandidate[],
+    byWorkspace: Map<string, ModelSelection[]>,
+  ) {
     function* modelsInUse(workspaceId: string) {
       const cached = byWorkspace.get(workspaceId);
       if (cached) return cached;
@@ -317,7 +340,8 @@ export function createRunnerModels(
       byWorkspace.set(workspaceId, models);
       return models;
     }
-    for (const source of sources) {
+    for (const candidate of candidates) {
+      const { source } = candidate;
       if (!(yield* availableRunnerIdentitySteps(q, source.runnerId, true))) return null;
       const standing = yield* runnerStandingSteps(q, source.runnerId);
       if (
@@ -329,7 +353,7 @@ export function createRunnerModels(
       const { capacity, occupied } = yield* runnerOccupancySteps(q, source.runnerId, now());
       if (occupied >= capacity) continue;
       if (yield* runnerHealthCommandOutstandingSteps(q, source.runnerId, now())) continue;
-      const due = yield* dueSteps(q, source, () => modelsInUse(source.workspaceId));
+      const due = yield* dueSteps(q, candidate, () => modelsInUse(source.workspaceId));
       if (due === undefined) continue;
       const fit = yield* resolveRunnerAccountSteps(q, { id: source.runnerId }, source.workspaceId, {
         agent: source.agent,
@@ -355,9 +379,9 @@ export function createRunnerModels(
     }
     return null;
   }
-  function enqueue(sources: Source[], byWorkspace: Map<string, ModelSelection[]>) {
+  function enqueue(candidates: ProbeCandidate[], byWorkspace: Map<string, ModelSelection[]>) {
     return store.transaction(function* (q) {
-      const next = yield* nextProbeSteps(q, sources, byWorkspace);
+      const next = yield* nextProbeSteps(q, candidates, byWorkspace);
       if (!next) return false;
       const { source, due, account } = next;
       const { runnerId, userId, agent } = source;
@@ -385,10 +409,10 @@ export function createRunnerModels(
   }
   async function refresh(runnerId?: string) {
     if (runnerId === undefined) await receive();
-    const sources = await store.run((q) => availableSteps(q, runnerId));
+    const groups = await store.run((q) => availableSteps(q, runnerId));
     const byWorkspace = new Map<string, ModelSelection[]>();
     let enqueued = 0;
-    for (const group of Map.groupBy(sources, (source) => source.runnerId).values()) {
+    for (const group of groups) {
       try {
         if (await enqueue(group, byWorkspace)) enqueued++;
       } catch (error) {

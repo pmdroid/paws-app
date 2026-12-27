@@ -46,7 +46,7 @@ const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
 export const ISSUE_VM_KEEP_ITEM_STATES = ["running", "verifying", "recovering", "queued"];
 const REUSED_ACTION = "issue_vm_reused";
 
-export type { IssueVmProviderProgress, IssueVmSpec } from "./schema-pg/issue-vms";
+export type { IssueVmProviderProgress, IssueVmSpec, ProbeProfile } from "./schema-pg/issue-vms";
 
 export type IssueVm = {
   id: string;
@@ -286,7 +286,7 @@ export function* reusableIssueVmSteps(
         eq(v.workspaceId, input.workspaceId),
         eq(v.memberUserId, input.memberUserId),
         eq(v.provider, input.provider),
-        sql`(${issueVmSpecObject(v.spec)} - 'probeAgent') = ${JSON.stringify(issueVmBuild(input.spec))}::text::jsonb`,
+        sql`(${issueVmSpecObject(v.spec)} - 'probeAgent' - 'probeProfiles') = ${JSON.stringify(issueVmBuild(input.spec))}::text::jsonb`,
         eq(v.state, "asleep"),
         eq(v.want, "asleep"),
         gt(v.stateAt, input.asleepAfter),
@@ -309,7 +309,7 @@ export function* reusableIssueVmSteps(
 
 export function* reuseIssueVmSteps(
   q: Q,
-  input: NewIssueVm & { spec: IssueVmSpec; probeAgent?: string },
+  input: NewIssueVm & { spec: IssueVmSpec } & Pick<IssueVmSpec, "probeAgent" | "probeProfiles">,
   candidate: { id: string; itemId: string; generation: number },
 ) {
   const { issueVm: v } = q.t;
@@ -322,6 +322,7 @@ export function* reuseIssueVmSteps(
         spec: {
           ...issueVmBuild(input.spec),
           ...(input.probeAgent ? { probeAgent: input.probeAgent } : {}),
+          ...(input.probeProfiles ? { probeProfiles: input.probeProfiles } : {}),
         },
         want: "awake",
         stateAt: input.now,

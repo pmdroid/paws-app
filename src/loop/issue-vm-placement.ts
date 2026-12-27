@@ -121,13 +121,19 @@ export function* placeAndReportIssueVmSteps(
   const now = state.now();
   const item = yield* getWorkItemSteps(q, itemId);
   if (yield* itemAgentWaitSteps(q, itemId)) return null;
-  const probeAgent =
+  const profiles =
     item && options?.create !== false && !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
-      ? (yield* state.admissionProfilesSteps(q, item, loadSettings(state.options.pawsRoot)))
-          ?.implementer.agent
-      : undefined;
+      ? yield* state.admissionProfilesSteps(q, item, loadSettings(state.options.pawsRoot))
+      : null;
   const placement = yield* state.options.issueVm!(q, itemId, now, {
-    probeAgent,
+    probeAgent: profiles?.implementer.agent,
+    probeProfiles: profiles
+      ? [profiles.implementer, profiles.reviewer].map(({ agent, model, effort }) => ({
+          agent,
+          model,
+          ...(effort === undefined ? {} : { effort }),
+        }))
+      : undefined,
     ...options,
     ...(item?.brief?.issueVmIntake
       ? { repository: state.repositoryAdmissions.get(itemId)?.repository ?? null }

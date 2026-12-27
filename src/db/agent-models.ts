@@ -15,7 +15,8 @@ import {
   sql,
 } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
-import { jsonFromText, jsonText } from "./json-text";
+import { jsonField, jsonFromText, jsonText } from "./json-text";
+import type { ProbeProfile } from "./schema-pg/issue-vms";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { boundAgentAccountWhere } from "./agent-accounts";
 import { wakeReviewerWaitsSteps } from "./runner-capacity";
@@ -79,23 +80,42 @@ export function* agentModelSourcesSteps(
   );
 }
 
+type RunProbeProfiles = { implementer?: ProbeProfile; reviewer?: ProbeProfile };
+
 export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
-  const { issueVm: vm, workItem: item, run } = q.t;
-  return yield* q.all(
+  const { issueVm: v, workItem: item, run, runProfile } = q.t;
+  const rows = yield* q.all(
     q.orm
-      .select({ runnerId: vm.runnerId, spec: vm.spec, runAgent: run.agent })
-      .from(vm)
-      .innerJoin(item, eq(item.id, vm.itemId))
+      .select({
+        runnerId: v.runnerId,
+        spec: v.spec,
+        runAgent: run.agent,
+        profiles: jsonField(runProfile.snapshot, "profiles"),
+      })
+      .from(v)
+      .innerJoin(item, eq(item.id, v.itemId))
       .leftJoin(run, eq(run.id, item.currentRunId))
+      .leftJoin(runProfile, eq(runProfile.runId, item.currentRunId))
       .where(
         and(
-          runnerId === undefined ? undefined : eq(vm.runnerId, runnerId),
-          inArray(vm.state, ["creating", "awake"]),
+          runnerId === undefined ? undefined : eq(v.runnerId, runnerId),
+          inArray(v.state, ["creating", "awake"]),
           inArray(item.state, ["queued", "running"]),
           eq(item.cancelRequested, 0),
         ),
-      ),
+      )
+      .orderBy(item.createdAt, item.id),
   );
+  return rows.map(({ spec, runAgent, profiles, ...vm }) => {
+    const saved = profiles === null ? null : (JSON.parse(profiles) as RunProbeProfiles);
+    return {
+      runnerId: vm.runnerId,
+      agent: spec?.probeAgent ?? runAgent,
+      profiles: saved
+        ? [saved.implementer, saved.reviewer].filter((profile) => profile !== undefined)
+        : (spec?.probeProfiles ?? []),
+    };
+  });
 }
 
 export function* workspaceAgentRunnersSteps(q: Q, workspaceId: string) {
