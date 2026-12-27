@@ -167,12 +167,7 @@ export {
   type StoredGitCommitPolicy,
 } from "./commit-policy";
 
-export {
-  delegationHasOpenWork,
-  delegationIssueIdSql,
-  parentIssueIdSql,
-  parentTaskKeySql,
-} from "./delegation";
+export { delegationHasOpenWork, delegationIssueIdSql, parentTaskKeySql } from "./delegation";
 
 export {
   PawsShutdown,
@@ -304,4 +299,3 @@ export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } fro
 export { branchForIssue, squashCommitMessage } from "./branch-names";
 export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
 export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";
-export { LinearIntakeRefusedError } from "./intake-refused-error";

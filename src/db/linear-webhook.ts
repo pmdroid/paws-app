@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, notInArray } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 export const LINEAR_WEBHOOK_SILENCE_MS = 60 * 60_000;
 
@@ -37,13 +37,6 @@ export function* linearWebhookWarningSteps(q: Q, nowMs: number) {
   return active === undefined
     ? null
     : ({ reason: "silent", lastVerifiedMs, missedMs } satisfies LinearWebhookWarning);
-}
-
-export async function linearWebhookWarning(
-  store: Db,
-  nowMs: number,
-): Promise<LinearWebhookWarning | null> {
-  return store.run((q) => linearWebhookWarningSteps(q, nowMs));
 }
 
 export function describeLinearWebhookWarning(warning: LinearWebhookWarning): string {

@@ -1442,10 +1442,6 @@ button.review-draw-shot[aria-pressed="true"] {
   color: var(--accent-fg);
   font-weight: 500;
 }
-.overview-intake-list {
-  color: var(--g8);
-  padding-inline-start: var(--s-4);
-}
 .timeline-list {
   list-style: none;
   margin: 0;

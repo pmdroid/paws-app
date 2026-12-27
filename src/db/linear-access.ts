@@ -25,38 +25,6 @@ export type LinearInstallationScope = {
 
 export type LinearSessionAccess = "allowed" | "revoked" | "team_removed" | "unknown";
 
-type LinearNotification = LinearInstallationScope & { notificationId: string; createdAtMs: number };
-
-function* hasLinearNotificationSteps(q: Q, input: LinearNotification): Steps<boolean> {
-  const { linearAccessEvent } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(linearAccessEvent)
-      .where(eq(linearAccessEvent.eventKey, notificationKey(input))),
-  );
-  return row !== undefined;
-}
-
-export async function hasLinearNotification(
-  store: Db,
-  input: LinearNotification,
-): Promise<boolean> {
-  return store.run((q) => hasLinearNotificationSteps(q, input));
-}
-
-function notificationKey(input: LinearNotification): string {
-  validate(input.organizationId, input.oauthClientId, input.appUserId, input.notificationId);
-  validateTime(input.createdAtMs);
-  return JSON.stringify([
-    "notification",
-    input.organizationId,
-    input.oauthClientId,
-    input.appUserId,
-    input.notificationId,
-  ]);
-}
-
 const ACCESS_REVOKED = "Linear installation access was revoked.";
 
 function* dropLinearSessionDeliveriesSteps(
@@ -335,13 +303,6 @@ function* getLinearInstallationPermissionsSteps(
     : null;
 }
 
-export async function getLinearInstallationPermissions(
-  store: Db,
-  scope: LinearInstallationScope,
-): Promise<LinearInstallationPermissions | null> {
-  return store.run((q) => getLinearInstallationPermissionsSteps(q, scope));
-}
-
 type LinearSessionInstallation = LinearInstallationScope & {
   teamId: string | null;
   observedAtMs: number;
@@ -373,13 +334,6 @@ export function* getLinearSessionInstallationSteps(
     teamId: row.teamId,
     observedAtMs: row.observedAtMs,
   };
-}
-
-export async function getLinearSessionInstallation(
-  store: Db,
-  sessionId: string,
-): Promise<LinearSessionInstallation | null> {
-  return store.run((q) => getLinearSessionInstallationSteps(q, sessionId));
 }
 
 function linearSessionAccessParts(q: Q) {

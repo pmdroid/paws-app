@@ -20,13 +20,6 @@ export type BriefPlaceholder = (typeof BRIEF_PLACEHOLDERS)[number];
 
 const PLACEHOLDER_SET = new Set<string>(BRIEF_PLACEHOLDERS);
 
-export const BRIEF_RUN_PLACEHOLDERS = [
-  "user_updates",
-  "task_context",
-  "session_context",
-  "conversation",
-] as const;
-
 export const BRIEF_TEMPLATE_MAX = 64_000;
 
 export type WorkContextInput = {

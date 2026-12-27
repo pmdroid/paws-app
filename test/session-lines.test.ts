@@ -10,7 +10,6 @@ import {
 } from "../src/db";
 import { eq } from "drizzle-orm";
 import {
-  acknowledgeNewSession,
   createFakeTracker,
   FIRST_ACTIVITY_BODY,
   type AcceptedLinearEvent,
@@ -142,59 +141,5 @@ describe("a waiting question", () => {
     expect((await listOutbox(db, "ses-1")).find((row) => row.op === "elicitation")?.status).toBe(
       "dropped",
     );
-  });
-});
-
-describe("acknowledgeNewSession on a session with a running item", () => {
-  const prompted: AcceptedLinearEvent = {
-    dedupeKey: "session:ses-1:prompted:a",
-    deliveryId: "a",
-    source: "webhook",
-    action: "prompted",
-    sessionId: "ses-1",
-    issueId: "iss-1",
-    activityId: "act-1",
-    body: "Any update?",
-    signal: null,
-    updatedAtMs: 1,
-    payload: "{}",
-  };
-
-  test("posts no terminal error and leaves the retry to the queue", async () => {
-    const db = await database();
-    await insertQueuedItem(db, { id: "item-1", sessionKey: "ses-1", now: 0 });
-    await beginImplementRun(db, "item-1", 1_000);
-    const tracker = createFakeTracker();
-    await expect(
-      acknowledgeNewSession(
-        tracker,
-        prompted,
-        async () => {
-          throw new Error("Linear refused the follow-up read");
-        },
-        undefined,
-        { sessionBusy: async () => true },
-      ),
-    ).rejects.toThrow("Linear refused the follow-up read");
-    expect(tracker.progress).toEqual([]);
-  });
-
-  test("still reports the failure on a session with nothing running", async () => {
-    const tracker = createFakeTracker();
-    await expect(
-      acknowledgeNewSession(
-        tracker,
-        { ...prompted, action: "created" },
-        async () => {
-          throw new Error("Linear refused the follow-up read");
-        },
-        undefined,
-        { sessionBusy: async () => false },
-      ),
-    ).rejects.toThrow();
-    expect(tracker.progress.map((update) => [update.kind, update.body])).toEqual([
-      ["thought", FIRST_ACTIVITY_BODY],
-      ["error", "Paws could not start work on this issue. Please retry."],
-    ]);
   });
 });

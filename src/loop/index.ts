@@ -10,7 +10,6 @@ export { activityDetail } from "./activity-policy";
 export { hintedRepository, repositoryAnswer } from "./repository-selection";
 export { type GitHubDenial, type GitHubIntegration } from "./github-integration";
 export { FakeGitHubIntegration } from "./fake-installation";
-export { issueTeamNameSteps } from "./repository-access";
 export {
   createAcpReviewer,
   createReviewCommandReviewer,

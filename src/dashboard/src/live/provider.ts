@@ -90,7 +90,6 @@ import {
   listCloseoutRoundsSteps,
   listDashboardOutboxSteps,
   listDeadDeliveriesForItemsSteps,
-  listIntakeQueueSteps,
   listItemHoldsSteps,
   listJobsForItemsSteps,
   listJobsSteps,
@@ -200,7 +199,6 @@ import {
   type StatusRun,
   type StatusRunRoute,
   type StatusSource,
-  type StatusIntakeEntry,
   type StatusLinearBudget,
   type StatusLinearWebhook,
   type StatusPushOutage,
@@ -1153,7 +1151,6 @@ export async function readIntake(
   store: Db,
   options: LiveStatusOptions,
 ): Promise<{
-  intake: StatusIntakeEntry[];
   linearBudget?: StatusLinearBudget;
   linearWebhook?: StatusLinearWebhook;
 }> {
@@ -1170,24 +1167,9 @@ export async function readIntake(
             lastVerifiedAt: iso(warning.lastVerifiedMs),
           },
         };
-  const intake = (await store.run(listIntakeQueueSteps))
-    .filter(
-      (entry) =>
-        options.sessionIds === undefined ||
-        (entry.sessionId !== null && options.sessionIds.includes(entry.sessionId)),
-    )
-    .map((entry) => ({
-      issue: entry.issue,
-      title: entry.title,
-      receivedAt: iso(entry.receivedAt),
-      attempts: entry.attempts,
-      nextAttemptAt: at(entry.nextAttemptAt),
-      lastError: entry.lastError,
-    }));
   const usage = await options.linearUsage?.();
-  if (usage === undefined) return { intake, ...webhook };
+  if (usage === undefined) return webhook;
   return {
-    intake,
     ...webhook,
     linearBudget: {
       requestsRemaining: usage.budget?.requestsRemaining ?? null,

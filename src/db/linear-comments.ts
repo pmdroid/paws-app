@@ -50,21 +50,6 @@ export type LinearCommentChange = "inserted" | "updated" | "removed" | "unchange
 
 const OPEN_STATES: readonly LinearCommentState[] = ["received", "queued"];
 
-function* getLinearCommentSteps(q: Q, commentId: string): Steps<LinearCommentRecord | null> {
-  const { linearComment } = q.t;
-  const row = yield* q.one(
-    q.orm.select().from(linearComment).where(eq(linearComment.commentId, commentId)),
-  );
-  return row === undefined ? null : mapRow(row);
-}
-
-export async function getLinearComment(
-  store: Db,
-  commentId: string,
-): Promise<LinearCommentRecord | null> {
-  return store.run((q) => getLinearCommentSteps(q, commentId));
-}
-
 type LinearCommentOutcome = {
   state: Exclude<LinearCommentState, "received" | "queued">;
   reason?: string;

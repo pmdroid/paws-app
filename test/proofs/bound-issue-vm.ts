@@ -19,7 +19,6 @@ import {
   putWorkspaceUser,
   recordRunnerRepositoriesSteps,
   syncWorkspaceMember,
-  setItemOwnerSteps,
   enqueueJob,
   getRunnerSetupHold,
   getWorkItem,
@@ -233,7 +232,7 @@ export default {
     };
     const start = async (itemId: string, runnerId?: string, ownerUserId = userId) => {
       await bind(itemId);
-      if (ownerUserId !== userId) await store.run((q) => setItemOwnerSteps(q, itemId, ownerUserId));
+      if (ownerUserId !== userId) await store.run((q) => q.exec(q.orm.update(q.t.workItem).set({ ownerUserId }).where(eq(q.t.workItem.id, itemId))));
       const jobId = await enqueueJob(store, {
         queue: JOB_KIND.start,
         payload: { itemId },

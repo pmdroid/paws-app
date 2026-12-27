@@ -6,7 +6,6 @@ import { applyWorkItemEventSteps, cancelAdvancingJobsSteps, getWorkItemSteps } f
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { markRunSteps } from "./runs";
 import { artifactPublicationReadySteps, listArtifactsSteps } from "./artifacts";
-import { enqueueIssueStatusSteps } from "./linear-delegation";
 import { recordSessionActivitySteps } from "./session-activity";
 import { workItemFilesSteps } from "./work-item-files";
 
@@ -202,6 +201,5 @@ function* completeResultTaskSteps(
       now,
     });
   if (mode === "artifact")
-    yield* enqueueIssueStatusSteps(q, (yield* getWorkItemSteps(q, itemId))!, "completed", now);
   if (finish.announce) yield* finish.announce(q);
 }

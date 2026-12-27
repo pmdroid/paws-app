@@ -9,7 +9,7 @@ export type TaskScopeEstimate = {
   confident: boolean;
 };
 
-type StoredTaskClassification =
+export type StoredTaskClassification =
   | {
       mode: TaskMode;
       estimate?: TaskScopeEstimate;
@@ -36,14 +36,7 @@ export function* getTaskClassificationSteps(q: Q, taskKey: string) {
   return row.classification as StoredTaskClassification;
 }
 
-export async function getTaskClassification(
-  store: Db,
-  taskKey: string,
-): Promise<StoredTaskClassification | null> {
-  return store.run((q) => getTaskClassificationSteps(q, taskKey));
-}
-
-function* saveTaskClassificationSteps(
+export function* saveTaskClassificationSteps(
   q: Q,
   taskKey: string,
   classification: StoredTaskClassification,

@@ -9,7 +9,6 @@ import {
   enqueueOutboxSteps,
   getOutboxSteps,
   isOutboxCurrentSteps,
-  linearSessionClosedSteps,
   listOutboxSteps,
   outboxItemIdSteps,
   releaseOutboxLeaseSteps,
@@ -297,8 +296,6 @@ describePglite((open) => {
         ["r", "pending"],
       ]);
       expect(rows.find((row) => row.id === response)?.delivery).toBe("terminal");
-      expect(await db.run((q) => linearSessionClosedSteps(q, "ses", 0))).toBe(true);
-      expect(await db.run((q) => linearSessionClosedSteps(q, "ses", 1))).toBe(false);
     } finally {
       await close();
     }

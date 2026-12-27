@@ -16,7 +16,7 @@ import {
 import { IN_FLIGHT_ITEM_STATES, JOB_KIND } from "../core";
 import { type Db, type Q, type Steps } from "./db";
 import { mergeLaneSql } from "./jobs";
-import { advanceOutboxSessionSteps, enqueueOutboxOnceSteps } from "./outbox";
+import { advanceOutboxSessionSteps } from "./outbox";
 
 type StoredLinearSession = {
   sessionId: string;
@@ -289,13 +289,6 @@ export function* workItemForSessionSteps(q: Q, sessionId: string): Steps<Session
   return row ?? null;
 }
 
-export async function workItemForSession(
-  store: Db,
-  sessionId: string,
-): Promise<SessionWorkItem | null> {
-  return store.run((q) => workItemForSessionSteps(q, sessionId));
-}
-
 export function delegatedLinearUserIdSql(item: string, session: string): string {
   return `COALESCE((SELECT u.linear_user_id FROM workspace_user u WHERE u.id=${item}.owner_user_id), ${item}.delegated_by, ${session}.creator_id)`;
 }
@@ -393,13 +386,6 @@ export function* listPendingLinearTurnsSteps(q: Q, sessionId: string): Steps<Sto
   return rows.map(mapTurn);
 }
 
-export async function listPendingLinearTurns(
-  store: Db,
-  sessionId: string,
-): Promise<StoredLinearTurn[]> {
-  return store.run((q) => listPendingLinearTurnsSteps(q, sessionId));
-}
-
 export function* applyLinearTurnsSteps(
   q: Q,
   sessionId: string,
@@ -437,10 +423,6 @@ export async function applyLinearTurns(
 
 export function* getLinearSessionGenerationSteps(q: Q, sessionId: string): Steps<number> {
   return (yield* getLinearSessionSteps(q, sessionId))?.generation ?? 0;
-}
-
-export async function getLinearSessionGeneration(store: Db, sessionId: string): Promise<number> {
-  return store.run((q) => getLinearSessionGenerationSteps(q, sessionId));
 }
 
 /* Invariant: SQLite's write transaction serializes these operations. Postgres needs the same
@@ -520,179 +502,6 @@ export function* listLinearTurnsForItemsSteps(
   return Map.groupBy(rows.map(mapTurn), (turn) => turn.itemId);
 }
 
-export async function listLinearTurnsForItem(
-  store: Db,
-  itemId: string,
-): Promise<StoredLinearTurn[]> {
-  return store.run((q) => listLinearTurnsForItemSteps(q, itemId));
-}
-
-function* getLinearTurnGenerationSteps(
-  q: Q,
-  sessionId: string,
-  eventKey: string,
-  activityId: string | null,
-): Steps<number | null> {
-  const { linearTurn } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ announcedGeneration: linearTurn.announcedGeneration })
-      .from(linearTurn)
-      .where(
-        and(
-          eq(linearTurn.sessionId, sessionId),
-          or(eq(linearTurn.eventKey, eventKey), sql`${linearTurn.activityId} = ${activityId}`),
-        ),
-      ),
-  );
-  return row?.announcedGeneration ?? null;
-}
-
-export async function getLinearTurnGeneration(
-  store: Db,
-  sessionId: string,
-  eventKey: string,
-  activityId: string | null,
-): Promise<number | null> {
-  return store.run((q) => getLinearTurnGenerationSteps(q, sessionId, eventKey, activityId));
-}
-
-function* announceLinearTurnSteps(
-  q: Q,
-  sessionId: string,
-  eventKey: string,
-  now = Date.now(),
-): Steps<boolean> {
-  yield* lockLinearSessionSteps(q, sessionId);
-  const turn = yield* q.one(
-    q.orm
-      .select({
-        announcedGeneration: q.t.linearTurn.announcedGeneration,
-        state: q.t.linearTurn.state,
-        createdAtMs: q.t.linearTurn.createdAtMs,
-      })
-      .from(q.t.linearTurn)
-      .where(and(eq(q.t.linearTurn.eventKey, eventKey), eq(q.t.linearTurn.sessionId, sessionId))),
-  );
-  if (!turn || turn.state !== "pending" || turn.announcedGeneration !== null) return false;
-  const session = yield* getLinearSessionSteps(q, sessionId);
-  if (
-    session?.stoppedAt !== null &&
-    session?.stoppedAt !== undefined &&
-    turn.createdAtMs <= session.stoppedAt
-  ) {
-    yield* q.exec(
-      q.orm
-        .update(q.t.linearTurn)
-        .set({ state: "cancelled" })
-        .where(eq(q.t.linearTurn.eventKey, eventKey)),
-    );
-    return false;
-  }
-  const generation = yield* advanceLinearSessionGenerationSteps(q, sessionId, { now });
-  yield* q.exec(
-    q.orm
-      .update(q.t.linearTurn)
-      .set({ announcedGeneration: generation })
-      .where(eq(q.t.linearTurn.eventKey, eventKey)),
-  );
-  yield* enqueueOutboxOnceSteps(q, {
-    target: "linear",
-    op: "activity",
-    orderingKey: sessionId,
-    generation,
-    delivery: "critical",
-    idempotencyKey: `turn:ack:${eventKey}`,
-    payload: {
-      sessionId,
-      kind: "thought",
-      body: "Received your update.",
-      id: crypto.randomUUID(),
-    },
-    now,
-  });
-  return true;
-}
-
-export async function announceLinearTurn(
-  store: Db,
-  sessionId: string,
-  eventKey: string,
-  now = Date.now(),
-): Promise<boolean> {
-  return await store.transaction((q) => announceLinearTurnSteps(q, sessionId, eventKey, now));
-}
-
-function* discardLinearTurnsSteps(
-  q: Q,
-  sessionId: string,
-  eventKeys: readonly string[],
-): Steps<void> {
-  const { linearTurn } = q.t;
-  for (const eventKey of eventKeys)
-    yield* q.exec(
-      q.orm
-        .update(linearTurn)
-        .set({ state: "cancelled" })
-        .where(
-          and(
-            eq(linearTurn.sessionId, sessionId),
-            eq(linearTurn.eventKey, eventKey),
-            eq(linearTurn.state, "pending"),
-          ),
-        ),
-    );
-}
-
-export async function discardLinearTurns(
-  store: Db,
-  sessionId: string,
-  eventKeys: readonly string[],
-): Promise<void> {
-  await store.transaction((q) => discardLinearTurnsSteps(q, sessionId, eventKeys));
-}
-
-function* acceptLinearStopSteps(
-  q: Q,
-  sessionId: string,
-  eventKey: string,
-  now: number,
-): Steps<number | null> {
-  yield* lockLinearSessionSteps(q, sessionId);
-  if (
-    yield* q.one(
-      q.orm
-        .select({ one: sql`1` })
-        .from(q.t.linearStopReceipt)
-        .where(
-          and(
-            eq(q.t.linearStopReceipt.sessionId, sessionId),
-            eq(q.t.linearStopReceipt.eventKey, eventKey),
-          ),
-        ),
-    )
-  )
-    return null;
-  const session = yield* ensureLinearSessionSteps(q, { sessionId, now });
-  const generation =
-    session.stoppedAt === null
-      ? yield* advanceLinearSessionGenerationSteps(q, sessionId, { stop: true, now })
-      : session.generation;
-  yield* q.exec(
-    q.orm.insert(q.t.linearStopReceipt).values({ sessionId, eventKey, generation, createdAt: now }),
-  );
-  return generation;
-}
-
-export async function acceptLinearStop(
-  store: Db,
-  sessionId: string,
-  eventKey: string,
-  now: number,
-): Promise<number | null> {
-  return await store.transaction((q) => acceptLinearStopSteps(q, sessionId, eventKey, now));
-}
-
 export function* releaseIdleSessionItemSteps(q: Q, itemId: string, now: number): Steps<void> {
   const { linearSession } = q.t;
   const jobItemId = sql`payload->>'itemId'`;
@@ -723,30 +532,6 @@ export function* linearSessionClientIdSteps(q: Q, sessionId: string): Steps<stri
   return row?.clientId ?? null;
 }
 
-function* linearSessionInWorkspaceSteps(
-  q: Q,
-  sessionId: string,
-  workspaceId: string,
-): Steps<boolean> {
-  const { linearSession, workspace } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(linearSession)
-      .innerJoin(workspace, eq(workspace.linearOrganizationId, linearSession.organizationId))
-      .where(and(eq(linearSession.sessionId, sessionId), eq(workspace.id, workspaceId))),
-  );
-  return row !== undefined;
-}
-
-export async function linearSessionInWorkspace(
-  store: Db,
-  sessionId: string,
-  workspaceId: string,
-): Promise<boolean> {
-  return store.run((q) => linearSessionInWorkspaceSteps(q, sessionId, workspaceId));
-}
-
 type SessionRun = { itemId: string; runId: string };
 
 export function* sessionActiveRunsSteps(q: Q, sessionId: string): Steps<SessionRun[]> {
@@ -764,10 +549,6 @@ export function* sessionActiveRunsSteps(q: Q, sessionId: string): Steps<SessionR
       )
       .limit(2),
   );
-}
-
-export async function sessionActiveRuns(store: Db, sessionId: string): Promise<SessionRun[]> {
-  return store.run((q) => sessionActiveRunsSteps(q, sessionId));
 }
 
 export function* linearSessionForQuestionSteps(

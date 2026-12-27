@@ -2,7 +2,6 @@ import { JOB_KIND, type WorkItemState } from "../core";
 import {
   applyWorkItemEventSteps,
   cancelAdvancingJobsSteps,
-  enqueueIssueStatusSteps,
   enqueueJobOnceSteps,
   enqueueOutboxOnceSteps,
   getItemPullRequestSteps,
@@ -101,6 +100,5 @@ export function* completeWithoutPullSteps(
       },
       now,
     });
-  yield* enqueueIssueStatusSteps(q, (yield* getWorkItemSteps(q, itemId))!, "completed", now);
   return true;
 }

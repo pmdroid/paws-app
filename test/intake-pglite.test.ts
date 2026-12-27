@@ -3,7 +3,6 @@ import {
   delegationWorkspaceIdSteps,
   insertItemContinuationSteps,
   listDelegationItemsSteps,
-  readItemDelegationSteps,
   type Q,
 } from "../src/db";
 import { startTestWork, testIssue, TEST_WORKSPACE } from "./start-work";
@@ -24,7 +23,7 @@ function item(q: Q, id: string, position: number) {
 }
 
 describePglite((open) => {
-  test("an older delegation's items come back in order, and an item names its delegation", async () => {
+  test("an older delegation's items come back in order", async () => {
     const { db, close } = await open();
     try {
       await seed(
@@ -46,12 +45,6 @@ describePglite((open) => {
         },
         expect.objectContaining({ id: "b", position: 1 }),
       ]);
-      expect(await db.run((q) => readItemDelegationSteps(q, "a"))).toEqual({
-        delegationId: "group",
-        issueId: "issue-a",
-        cancelRequested: 0,
-      });
-      expect(await db.run((q) => readItemDelegationSteps(q, "missing"))).toBeNull();
     } finally {
       await close();
     }

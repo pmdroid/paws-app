@@ -85,27 +85,3 @@ export function* applyLinearIssueProjectSteps(
   );
   return rows.length;
 }
-
-export async function applyLinearIssueProject(
-  store: Db,
-  linearIssueId: string,
-  project: WorkItemProject | null,
-): Promise<number> {
-  return store.run((q) => applyLinearIssueProjectSteps(q, linearIssueId, project));
-}
-
-export function* applyLinearIssueLabelsSteps(
-  q: Q,
-  linearIssueId: string,
-  labels: readonly string[],
-) {
-  const { workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(workItem)
-      .set({ labels: workItemLabels(labels) })
-      .where(eq(workItem.linearIssueId, linearIssueId))
-      .returning({ id: workItem.id }),
-  );
-  return rows.length;
-}

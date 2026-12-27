@@ -1,59 +1,10 @@
 import { itemKeySql } from "./item-key";
-import {
-  and,
-  asc,
-  eq,
-  exists,
-  inArray,
-  isNotNull,
-  ne,
-  not,
-  notInArray,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNotNull, ne, not, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Delivery, type TaskMode, type WorkItemState } from "../core";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 import { jsonText } from "./json-text";
 import { ITEM_DEPENDENCY, listItemBlockerNodesSteps, type DependencyNode } from "./task-blocks";
-
-export type ManagedBlockerItem = {
-  state: WorkItemState;
-  mode: TaskMode | null;
-  cancelRequested: number;
-  mergeSha: string | null;
-  delivery: Delivery;
-  deliveredHead: string | null;
-  repository?: string | null;
-};
-
-function* delegationHasItemWithoutSnapshotSteps(q: Q, delegationId: string) {
-  const { workItem } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ id: workItem.id })
-      .from(workItem)
-      .where(
-        and(
-          eq(workItem.delegationId, delegationId),
-          notInArray(workItem.state, ["completed", "merged", "cancelled"]),
-          isNotNull(workItem.linearIssueId),
-          sql`NOT EXISTS(SELECT 1 FROM work_item_specification p WHERE p.item_id=${workItem.id} AND p.present=0)`,
-          sql`NOT EXISTS(SELECT 1 FROM item_dependency_snapshot s WHERE s.item_id=${workItem.id})`,
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
-export async function delegationHasItemWithoutSnapshot(
-  store: Db,
-  delegationId: string,
-): Promise<boolean> {
-  return store.run((q) => delegationHasItemWithoutSnapshotSteps(q, delegationId));
-}
 
 export type ItemDependencyTarget = {
   id: string;

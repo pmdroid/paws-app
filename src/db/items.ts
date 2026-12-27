@@ -86,7 +86,6 @@ import {
 } from "./remote-merges";
 import { getPullRequestDraftSteps } from "./pull-request-drafts";
 import { closeMergedSplitSteps, splitPartIdForWorkSteps } from "./issue-splits";
-import { enqueueIssueStatusSteps } from "./linear-delegation";
 import { recordSessionActivitySteps } from "./session-activity";
 import type { workItem as pgWorkItem } from "./schema-pg";
 import { runnerLeaseCutoff } from "./runner-lease";
@@ -1507,7 +1506,6 @@ function* closeSplitParentSteps(q: Q, partId: string, now: number): Steps<void> 
   if (!closed || !parent) return;
   if (parent.issueInstance && !parent.linearIssueId)
     yield* finishSourceSplitSteps(q, parent.id, closed.split.id, now);
-  yield* enqueueIssueStatusSteps(q, parent, "completed", now);
   const identifier = parent.linearIdentifier ?? parent.key;
   const links = closed.parts.map((part) =>
     part.url ? `[${part.identifier}](<${part.url}>)` : part.identifier,

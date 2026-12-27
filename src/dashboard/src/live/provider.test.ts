@@ -2417,40 +2417,8 @@ describe("live status provider", () => {
     const flaggedBody = (await flagged?.json()) as { source: string };
     expect(flaggedBody.source).toBe("live");
   });
-  test("intake queue and Linear budget come from the inbox and the ledger, scoped to the session", async () => {
+  test("the Linear budget comes from the ledger and stays out of a scoped view", async () => {
     const db = await database();
-    await inboxEvent(db, {
-      dedupeKey: "a",
-      sessionId: "s1",
-      issueId: "issue-a",
-      payload: { agentSession: { issue: { identifier: "ENG-1", title: "First" } } },
-      receivedAt: 1_000,
-      attempts: 2,
-      nextAttemptAt: 90_000,
-      lastError: "Linear GraphQL: RATELIMITED",
-    });
-    await inboxEvent(db, {
-      dedupeKey: "b",
-      sessionId: "s2",
-      issueId: "issue-b",
-      payload: { kind: "session" },
-      receivedAt: 2_000,
-    });
-    await inboxEvent(db, {
-      dedupeKey: "done",
-      sessionId: "s1",
-      payload: {},
-      receivedAt: 500,
-      handled: 1,
-    });
-    await inboxEvent(db, {
-      dedupeKey: "stop",
-      action: "prompted",
-      sessionId: "s1",
-      signal: "stop",
-      payload: {},
-      receivedAt: 600,
-    });
     const usage = async () => ({
       budget: { requestsRemaining: 0, requestsLimit: 1500, requestsResetMs: 3_600_000 },
       holdUntilMs: 300_000,
@@ -2463,24 +2431,6 @@ describe("live status provider", () => {
     const parsed = parseOverviewResponse(await response!.json());
     if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.response.issues).toEqual([]);
-    expect(parsed.response.intake).toEqual([
-      {
-        issue: "ENG-1",
-        title: "First",
-        receivedAt: new Date(1_000).toISOString(),
-        attempts: 2,
-        nextAttemptAt: new Date(90_000).toISOString(),
-        lastError: "Linear GraphQL: RATELIMITED",
-      },
-      {
-        issue: "issue-b",
-        title: null,
-        receivedAt: new Date(2_000).toISOString(),
-        attempts: 0,
-        nextAttemptAt: null,
-        lastError: null,
-      },
-    ]);
     expect(parsed.response.linearBudget).toEqual({
       requestsRemaining: 0,
       requestsLimit: 1500,
@@ -2488,11 +2438,10 @@ describe("live status provider", () => {
       holdUntil: new Date(300_000).toISOString(),
     });
     const scoped = await createLiveStatusProvider(db, { sessionIds: ["s2"] }).overview();
-    expect(scoped.intake.map((entry) => entry.issue)).toEqual(["issue-b"]);
     expect(scoped.linearBudget).toBeNull();
   });
 
-  test("the Intake section carries the warning when Linear may have disabled the webhook", async () => {
+  test("the overview carries the warning when Linear may have disabled the webhook", async () => {
     const db = await database();
     const overview = async (atMs: number) =>
       await createLiveStatusProvider(db, { now: () => new Date(atMs) }).overview();

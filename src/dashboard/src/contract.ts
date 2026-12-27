@@ -1460,7 +1460,6 @@ export interface OverviewResponse {
   issues: OverviewIssue[];
   questions: OverviewQuestion[];
   mergedTimes: StatusMergedTimes | null;
-  intake: StatusIntakeEntry[];
   linearBudget: StatusLinearBudget | null;
   linearWebhook: StatusLinearWebhook | null;
   pushOutages: StatusPushOutage[];
@@ -1486,7 +1485,6 @@ export function parseOverviewResponse(input: unknown): OverviewParseResult {
         issues: list("issues", readOverviewIssue),
         questions: list("questions", readOverviewQuestion),
         mergedTimes: nullable("mergedTimes", readMergedTimes),
-        intake: list("intake", readIntake),
         linearBudget: nullable("linearBudget", readLinearBudget),
         linearWebhook: nullable("linearWebhook", readLinearWebhook),
         pushOutages: list("pushOutages", readPushOutage),
@@ -1990,15 +1988,6 @@ function readItemRisk(input: unknown): StatusItemRisk | null {
   };
 }
 
-export interface StatusIntakeEntry {
-  issue: string;
-  title: string | null;
-  receivedAt: string;
-  attempts: number;
-  nextAttemptAt: string | null;
-  lastError: string | null;
-}
-
 export const DEAD_DELIVERY_KINDS = ["outbox", "job"] as const;
 export type DeadDeliveryKind = (typeof DEAD_DELIVERY_KINDS)[number];
 
@@ -2184,18 +2173,6 @@ function readLinearWebhook(input: unknown, path: string): StatusLinearWebhook {
     warning: text(body, "warning", path),
     fix: text(body, "fix", path),
     lastVerifiedAt: dateString(body, "lastVerifiedAt", path),
-  };
-}
-
-function readIntake(input: unknown, path: string): StatusIntakeEntry {
-  const body = object(input, path);
-  return {
-    issue: text(body, "issue", path),
-    title: nullableText(body, "title", path),
-    receivedAt: dateString(body, "receivedAt", path),
-    attempts: count(body, "attempts", path),
-    nextAttemptAt: nullableDate(body, "nextAttemptAt", path),
-    lastError: nullableText(body, "lastError", path),
   };
 }
 

@@ -29,33 +29,6 @@ export type PlanStepState = {
   readonly delegationIssueId: (item: WorkItemRecord) => Promise<string | null>;
 };
 
-export function* requestTaskClarificationSteps(
-  q: Q,
-  item: WorkItemRecord,
-  runId: string,
-  sessionId: string,
-  body: string,
-  now: () => number,
-): Steps<void> {
-  const current = yield* getWorkItemSteps(q, item.id);
-  if (
-    !current ||
-    (current.state !== "running" && current.state !== "queued") ||
-    current.cancelRequested
-  )
-    throw new Error("The task changed before clarification");
-  yield* askSteps(
-    q,
-    { itemId: item.id, runId, sessionId, version: item.version },
-    "clarification",
-    body,
-    {
-      now: now(),
-    },
-  );
-  yield* closeActiveRunSteps(q, runId, now());
-}
-
 export function* proposePlanSteps(
   q: Q,
   item: WorkItemRecord,

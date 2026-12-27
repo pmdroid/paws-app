@@ -99,7 +99,7 @@ test("loading Overview as an admin never requests health alerts", async () => {
   expect(fetched).toEqual([]);
 });
 
-test("Overview keeps setup, push outages and intake notices without health alerts", () => {
+test("Overview keeps setup and push outages without health alerts", () => {
   const model = {
     route: { view: "overview" as const },
     phase: "ready" as const,
@@ -126,21 +126,10 @@ test("Overview keeps setup, push outages and intake notices without health alert
           installationUrl: "https://github.com/settings/installations/22",
         },
       ],
-      intake: [
-        {
-          issue: "PAS-1",
-          title: "Waiting for intake",
-          receivedAt: NOW,
-          attempts: 0,
-          nextAttemptAt: null,
-          lastError: null,
-        },
-      ],
     },
   } satisfies RenderModel & { alerts: HealthAlert[] };
   const { content } = render(model);
   expect(content).not.toContain("data-alert=");
   expect(content).toContain("data-setup-checklist");
   expect(content).toContain("Push outage on acme/paws");
-  expect(content).toContain("Intake: 1 waiting");
 });

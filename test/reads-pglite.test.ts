@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
-  deliveredLinearIssueStateSteps,
   listOpenQuestionsSteps,
   listWorkItemFactsSteps,
   type Q,
@@ -87,37 +86,5 @@ describePglite((connect) => {
         createdAt: 2,
       },
     ]);
-  });
-
-  test("the delivered issue state is the latest Issue event of the organization", async () => {
-    const handle = await connect();
-    open.push(handle);
-    const { db } = handle;
-    const event = (key: string, updatedAtMs: number, payload: object) => (q: Q) =>
-      q.orm.insert(q.t.inboxEvent).values({
-        dedupeKey: key,
-        source: "webhook",
-        action: "other",
-        updatedAtMs,
-        receivedAt: updatedAtMs,
-        payload: json(db, payload),
-      });
-    const issue = (state: string, organizationId = "org") => ({
-      type: "Issue",
-      organizationId,
-      data: { id: "i1", identifier: "ENG-1", state: { type: state } },
-    });
-    await seed(
-      db,
-      event("a", 1, issue("started")),
-      event("b", 2, issue("completed")),
-      event("c", 3, issue("canceled", "other")),
-      event("d", 4, { type: "Comment", organizationId: "org", data: { id: "i1" } }),
-    );
-    expect(await db.run((q) => deliveredLinearIssueStateSteps(q, "org", "i1"))).toEqual({
-      stateType: "completed",
-      identifier: "ENG-1",
-    });
-    expect(await db.run((q) => deliveredLinearIssueStateSteps(q, "org", "i2"))).toBeNull();
   });
 });

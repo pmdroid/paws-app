@@ -9,7 +9,6 @@ import {
   firstWorkspaceIdSteps,
   listWorkspaceIdsSteps,
   oldestWorkspaceNameSteps,
-  openDelegationWorkspaceIdSteps,
   recordWakeSteps,
   releaseFindingGroupActionSteps,
   runnerAgentReadinessSteps,
@@ -70,9 +69,6 @@ describePglite((open) => {
       expect((await db.run((q) => listWorkspaceIdsSteps(q))).sort()).toEqual(["w1", "w2"]);
       await db.run((q) => itemSteps(q, "open", "d1", "s1"));
       await db.run((q) => itemSteps(q, "done", "d2", "s2", "merged"));
-      expect(await db.run((q) => openDelegationWorkspaceIdSteps(q, "org-1", "d1"))).toBe("w1");
-      expect(await db.run((q) => openDelegationWorkspaceIdSteps(q, "org-1", "d2"))).toBeNull();
-      expect(await db.run((q) => openDelegationWorkspaceIdSteps(q, "org-3", "d1"))).toBeNull();
     } finally {
       await close();
     }

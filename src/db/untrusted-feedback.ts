@@ -76,14 +76,6 @@ export function* untrustedFeedbackPostedSinceSteps(
   return posted.length > 0;
 }
 
-export function* getUntrustedFeedbackSteps(q: Q, id: string): Steps<UntrustedFeedback | null> {
-  const { untrustedPullFeedback } = q.t;
-  const row = yield* q.one(
-    q.orm.select().from(untrustedPullFeedback).where(eq(untrustedPullFeedback.id, id)),
-  );
-  return row === undefined ? null : { ...row, kind: row.kind as UntrustedFeedbackKind };
-}
-
 function* lockAuthorSteps(q: Q, feedback: UntrustedFeedback) {
   const t = q.t.untrustedPullFeedback;
   const key = JSON.stringify([
