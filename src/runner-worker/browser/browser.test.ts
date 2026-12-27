@@ -41,8 +41,8 @@ test("outer namespace mounts only named runtime, work and report paths", () => {
   expect(args).toContain("/driver/node_modules/playwright-core");
 });
 
-// Why: Running a privileged namespace in ordinary CI is not reliable. The release
-// rehearsal must explicitly select this test on the target Linux worker.
+/* Why: Ordinary CI cannot reliably start the namespace. The release rehearsal explicitly
+ * selects this test on the target Linux worker. */
 test.skipIf(Bun.env.PAWS_VERIFY_BROWSER_SANDBOX !== "1")(
   "real app cannot read host files or driver files, and the isolated page is measured",
   async () => {
