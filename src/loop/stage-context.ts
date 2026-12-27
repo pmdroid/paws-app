@@ -3,6 +3,7 @@ import { compareStageScreenshots } from "./stage-image";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import {
   parseFindings,
+  reviewIndependenceFailure,
   type CandidateIdentity,
   type CloseoutCommandPort,
   type LoggedCommandRequest,
@@ -122,12 +123,13 @@ async function verify(
     throw new Error("Verifier turn did not complete");
   }
   const producer = result.identity;
-  const different = (a: string, b: string) =>
-    a.trim() !== "" && b.trim() !== "" && a.trim() !== b.trim();
   if (
     !producer ||
-    !different(producer.session, turn.implementer.session) ||
-    (turn.differentModel && !different(producer.model, turn.implementer.model))
+    reviewIndependenceFailure(
+      { differentSession: true, differentModel: turn.differentModel },
+      turn.implementer,
+      { session: producer.session, model: producer.model, provider: producer.provider },
+    )
   ) {
     throw new Error("Verifier is not independent of the implementer");
   }
