@@ -129,6 +129,17 @@ describe("runReviewCommand runs the agent's review command", () => {
   test("a failed inspection cannot produce a clean Codex review", async () => {
     for (const events of [
       [failedRead],
+      [
+        ok(
+          codexEvents(
+            "thread",
+            "[]",
+            denied,
+            execution("pwd", 1, ""),
+            execution("pwd", 0, "/work"),
+          ),
+        ),
+      ],
       [ok(codexEvents("thread", "[]", denied, execution("pwd", 0, "/work")))],
       [ok(codexEvents("thread", "[]", denied, execution("cat add.py", 0, "")))],
       [ok(codexEvents("thread", "Looks good", denied)), ok(codexEvents("thread", "[]"))],
