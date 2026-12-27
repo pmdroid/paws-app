@@ -31,7 +31,9 @@ function isAgentWork(
 }
 
 export function* workAdmissionSteps(q: Q, command: RunnerCommand, now: number) {
-  if (!q.workspaceAgents || !isAgentWork(command)) return undefined;
+  if (!isAgentWork(command)) return undefined;
+  if (command.account?.route) return null;
+  if (!q.workspaceAgents) return undefined;
   const {
     workspaceId,
     runnerId,
@@ -90,7 +92,7 @@ export function* currentWorkAdmissionSteps(
   now: number,
 ) {
   if (!isAgentWork(command)) return true;
-  if (command.runnerId !== runnerId) return false;
+  if (command.runnerId !== runnerId || command.account?.route) return false;
   const raw = yield* runnerCommandEnvelopeSteps(q, command.id);
   if (!raw) return !q.workspaceAgents;
   const { admission } = JSON.parse(raw) as { admission?: string };

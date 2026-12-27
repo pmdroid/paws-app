@@ -260,7 +260,7 @@ describePglite((connect) => {
         reportedAt: NOW,
       }),
     );
-    const route = {
+    const requestedRoute = {
       agent: "codex",
       method: "openrouter",
       model: "vendor/one:free",
@@ -281,9 +281,9 @@ describePglite((connect) => {
         runId: "run",
         generation: 1,
         prompt: "implement",
-        account: { accountId: stored, bindingId: "binding", route },
+        account: { accountId: stored, bindingId: "binding", route: requestedRoute },
         repository: { id: "acme/repo", baseSha: "a".repeat(40) },
-        profile: { agent: route.agent, model: route.model },
+        profile: { agent: requestedRoute.agent, model: requestedRoute.model },
       },
     });
     expect((await work.attachCredentials("new", [routed])).length).toBe(0);
