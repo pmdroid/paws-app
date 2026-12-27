@@ -86,7 +86,6 @@ export function createRunnerVmKeys() {
   let saving = false;
   let saved: string | null = null;
   let saveError: string | null = null;
-  const offDrafts = new Map<string, boolean>();
   const priceDrafts = new Map<string, string>();
 
   const plugins = () => status?.plugins ?? [];
@@ -156,7 +155,7 @@ export function createRunnerVmKeys() {
         : "";
       return `<div class="settings-provider-actions">${clearKey}</div>`;
     }
-    const off = offDrafts.get(id) ?? entryOf(id).off ?? false;
+    const off = entryOf(id).off ?? false;
     const choice = canSwitch(id)
       ? settingsChoice({
           kind: "toggle",
@@ -276,11 +275,10 @@ export function createRunnerVmKeys() {
         ),
       );
     }
+    // Why: A plugin's page has its own Save, so its switch applies at once. A save bar there would call the plugin's unsaved settings saved.
     paintSaveBar(
       SAVE,
-      (only === null ? prices : canSwitch(only))
-        ? { busy: saving ? "Saving…" : null, error: saveError, saved }
-        : null,
+      only === null && prices ? { busy: saving ? "Saving…" : null, error: saveError, saved } : null,
     );
   };
 
@@ -379,14 +377,9 @@ export function createRunnerVmKeys() {
     saving = true;
     saved = saveError = null;
     paintBar();
-    const count = offDrafts.size + priceDrafts.size;
+    const count = priceDrafts.size;
     let subject = "";
     try {
-      for (const [id, off] of [...offDrafts]) {
-        subject = title(id);
-        status = await call("/api/settings/vm-providers", "PUT", { provider: id, off });
-        if (offDrafts.get(id) === off) offDrafts.delete(id);
-      }
       for (const [runnerId, text] of [...priceDrafts]) {
         const runner = prices?.find((item) => item.runnerId === runnerId);
         if (!runner) continue;
@@ -411,7 +404,6 @@ export function createRunnerVmKeys() {
 
   const reset = (event: Event) => {
     if ((event.target as HTMLElement).id !== FORM || saving) return;
-    offDrafts.clear();
     priceDrafts.clear();
     saved = saveError = null;
     resetPrices();
@@ -445,10 +437,25 @@ export function createRunnerVmKeys() {
     const { providerOn, runnerPrice } = input.dataset;
     if (providerOn && canSwitch(providerOn)) {
       const off = !input.checked;
-      if (off === (entryOf(providerOn).off ?? false)) offDrafts.delete(providerOn);
-      else offDrafts.set(providerOn, off);
-      saved = saveError = null;
-      paint();
+      if (off === (entryOf(providerOn).off ?? false)) return;
+      const key = `switch:${providerOn}:${off}`;
+      // Why: A browser reports one click twice, as input and as change.
+      if (busy === key) return;
+      if (busy) {
+        input.checked = off;
+        return;
+      }
+      void run(providerOn, key, async () => {
+        try {
+          status = await call("/api/settings/vm-providers", "PUT", { provider: providerOn, off });
+        } catch (error) {
+          input.checked = off;
+          throw error;
+        }
+        return off
+          ? `${title(providerOn)} is off for new VMs.`
+          : `${title(providerOn)} is on for new VMs.`;
+      });
     } else if (runnerPrice) {
       const runner = prices?.find((item) => item.runnerId === runnerPrice);
       if (!runner) return;
@@ -488,7 +495,6 @@ export function createRunnerVmKeys() {
         await call(`/api/settings/runner-vm-keys?key=${encodeURIComponent(clear)}`, "DELETE");
         status = await call("/api/settings/vm-providers");
         panel = null;
-        offDrafts.delete(name);
         return `Removed the ${label}.`;
       });
     } else if (cancel !== undefined && panel) {
@@ -524,7 +530,6 @@ export function createRunnerVmKeys() {
       status = prices = panel = notice = null;
       saved = saveError = null;
       spend = {};
-      offDrafts.clear();
       priceDrafts.clear();
       void load();
     },

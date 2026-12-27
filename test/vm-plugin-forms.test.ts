@@ -31,6 +31,7 @@ type Entry = {
   workspace: Record<string, unknown>;
   secrets?: { id: string }[];
   canEdit: boolean;
+  problem?: string;
 };
 type Body = {
   values: Record<string, unknown>;
@@ -236,6 +237,7 @@ test("a plugin that keeps its own settings gets its key and settings together an
     ipv4HourlyUsd: "0.002",
     firewallId: "",
     placement: false,
+    installationId: "paws-1",
   };
   const saves: unknown[] = [];
   const setup: VmPluginSetup = {
@@ -244,8 +246,11 @@ test("a plugin that keeps its own settings gets its key and settings together an
     async save(values, shown) {
       if (values.serverType === "cpx99") return "Hetzner has no server type cpx99.";
       saves.push({ values, shown });
-      const { token: _, ...rest } = values;
-      stored = rest;
+      const { token, ...rest } = values;
+      stored = {
+        ...rest,
+        installationId: token ? `paws-${saves.length + 1}` : stored.installationId!,
+      };
       return null;
     },
   };
@@ -257,6 +262,7 @@ test("a plugin that keeps its own settings gets its key and settings together an
     workspace: { location: "fsn1", placement: false },
   });
   const form = { ...before.workspace };
+  expect(JSON.stringify(before)).not.toContain("paws-1");
   const wrong = await save("hetzner", { values: { ...form, serverHourlyUsd: "four cents" } });
   expect(await wrong.json()).toEqual({
     error: 'Check "Server price per hour in USD" and try again.',
@@ -282,7 +288,7 @@ test("a plugin that keeps its own settings gets its key and settings together an
   expect(saves).toEqual([
     {
       values: { ...form, firewallId: "", placement: true, token: "private-marker" },
-      shown: { ...form, firewallId: "" },
+      shown: { ...form, firewallId: "", installationId: "paws-1" },
     },
   ]);
   const stale = await save("hetzner", { values: form, expectedRevision: before.revision });
@@ -291,6 +297,38 @@ test("a plugin that keeps its own settings gets its key and settings together an
   expect(saves[1]).toMatchObject({ values: { location: "nbg1", placement: false } });
   expect(JSON.stringify(saves[1])).not.toContain("private-marker");
   expect(await (await send("GET")).text()).not.toContain("private-marker");
+
+  // Why: The settings look the same after a new token, so only the revision shows that the open form is old.
+  const { revision, workspace: same } = await entry("hetzner");
+  expect(
+    (await save("hetzner", { values: same, secrets: { token: "second-marker" } })).status,
+  ).toBe(200);
+  expect((await entry("hetzner")).workspace).toEqual(same);
+  const late = { values: same, secrets: { token: "third-marker" }, expectedRevision: revision };
+  expect((await save("hetzner", late)).status).toBe(409);
+});
+
+test("one provider whose settings can't be read leaves the other forms open", async () => {
+  const { entry, save } = await forms([
+    {
+      definition: hetznerVmDefinition,
+      setup: {
+        ...setupBase,
+        values: async () => {
+          throw new Error("no such table");
+        },
+      },
+    },
+    { definition: exeDevVmDefinition },
+  ]);
+  expect(await entry("hetzner")).toMatchObject({
+    canEdit: false,
+    workspace: {},
+    problem: "Paws can’t read the saved settings of this plugin. Reload and try again.",
+  });
+  expect(await entry("exe-dev")).toMatchObject({ canEdit: true });
+  expect((await entry("exe-dev")).problem).toBeUndefined();
+  expect((await save("exe-dev", { values: (await entry("exe-dev")).workspace })).status).toBe(200);
 });
 
 test("an operator profile takes only the first key", async () => {
@@ -327,7 +365,14 @@ test("a plugin built for an older Paws keeps its form, and its password never be
       restartRequired: true,
       fields: [
         { id: "apiToken", type: "password", label: "Token" },
-        { id: "location", type: "text", label: "Location", required: true },
+        // Why: Patterns of older plugins were read without the "u" flag, where this escape is allowed.
+        {
+          id: "location",
+          type: "text",
+          label: "Location",
+          required: true,
+          pattern: "^[a-z\\_0-9]+$",
+        },
       ],
     },
     values: async () => ({ location: "fsn1", apiToken: null }),
@@ -348,7 +393,7 @@ test("a plugin built for an older Paws keeps its form, and its password never be
   expect(JSON.stringify((shown as unknown as { schema: unknown }).schema)).not.toContain(
     "apiToken",
   );
-  const next = { values: { location: "nbg1" }, secrets: { apiToken: "private-marker" } };
+  const next = { values: { location: " nbg1 " }, secrets: { apiToken: "private-marker" } };
   expect((await save("hetzner", next)).status).toBe(200);
   expect(saves).toEqual([{ location: "nbg1", apiToken: "private-marker" }]);
 });

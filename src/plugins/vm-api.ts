@@ -33,6 +33,7 @@ export type VmPluginSetup = Readonly<{
   // Invariant: Paws passes the text saved as "setup", under its lock, right before it opens a bill. False stops the create.
   current?: ((saved: string | null) => boolean) | undefined;
   note(): string;
+  // Why: A name the form has no field for is never shown. It only makes a form opened before it changed out of date, as after a new key.
   values(): Promise<Record<string, string | boolean | null>>;
   // Invariant: Returns why it saved nothing, in words for the admin, or null. It gets every setting, "" for an empty one, and a secret under its ID only when the admin typed one. `shown` is what values() returned for the form, so a save over someone else's change can be refused.
   save(

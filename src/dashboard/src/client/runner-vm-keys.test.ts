@@ -167,6 +167,7 @@ async function mount(
     if (typeof value === "boolean") input.checked = value;
     else input.value = value;
     input.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+    input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
     await settle();
   };
   const bar = () => window.document.querySelector("#runner-vms-feedback")?.textContent;
@@ -240,27 +241,35 @@ test("Check now posts to the check route and repaints the row", async () => {
   expect(card("boat").querySelector('[role="status"]')?.textContent).toBe("Checked boat.");
 });
 
-test("the provider's page saves its switch from the save bar", async () => {
+test("the provider's page applies its switch at once and has no second save bar", async () => {
   const status = none();
   status.boat = { set: true, off: false, check: check("working") };
-  const { root, calls, card, badge, send, edit, bar } = await mount(status, undefined, {
+  const { root, calls, card, badge, edit, bar } = await mount(status, undefined, {
     page: "boat",
   });
   const toggle = () => root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!;
   expect(toggle().checked).toBe(true);
   await edit('[data-provider-on="boat"]', false);
-  expect(calls).toEqual([]);
-  expect(card("boat").textContent).toContain("Paws still cleans up the VMs it already made here.");
-  await send("reset");
-  expect(toggle().checked).toBe(true);
-  await send("submit");
-  expect(calls).toEqual([]);
-  await edit('[data-provider-on="boat"]', false);
-  await send("submit");
   expect(calls).toEqual([["PUT", "/api/settings/vm-providers", { provider: "boat", off: true }]]);
   expect(badge("boat")).toStartWith("Off");
   expect(toggle().checked).toBe(false);
-  expect(bar()).toBe("Runner VM settings saved.");
+  expect(card("boat").textContent).toContain("Paws still cleans up the VMs it already made here.");
+  expect(card("boat").textContent).toContain("is off for new VMs.");
+  expect(bar()).toBeUndefined();
+});
+
+test("a switch Paws refuses goes back and says why", async () => {
+  const status = none();
+  status.boat = { set: true, off: false, check: check("working") };
+  const { root, card, edit } = await mount(status, undefined, { page: "boat" });
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) =>
+    init?.method === "PUT"
+      ? Response.json({ error: "Paws is busy. Try again." }, { status: 503 })
+      : answer(url, init)) as typeof fetch;
+  await edit('[data-provider-on="boat"]', false);
+  expect(root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!.checked).toBe(true);
+  expect(card("boat").textContent).toContain("Paws is busy. Try again.");
 });
 
 test("the Runner VMs page saves its prices from the save bar", async () => {

@@ -17,12 +17,15 @@ import {
   PluginConfigError,
   resolvePluginInputs,
   pluginSettingsOf,
+  runSettingsOf,
+  settingNames,
   VM_KEY_SLOT,
   type PluginDefinition,
   type PluginInstallation,
 } from "../plugins";
 import { pluginIdOf } from "../plugin-settings";
 import { trustedPluginOverrides, type RepositoryConfigReader } from "../repository-config";
+import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 import { vmPluginForm, type VmFormPlugin } from "./vm-plugin-settings";
@@ -92,6 +95,10 @@ const bind = z.strictObject({
   secret: z.string().trim().min(1).max(8192).optional(),
 });
 const check = z.strictObject({ id: z.string() });
+
+const SETTINGS_PROBLEM =
+  "Some of these settings are missing or no longer fit this version of the plugin. Check them and save.";
+const UNREADABLE = "Paws can’t read the saved settings of this plugin. Reload and try again.";
 
 const isVmProvider = (definition: PluginDefinition): definition is VmFormPlugin["definition"] =>
   definition.kind === "vm-provider";
@@ -165,22 +172,55 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         return json({ error: "Cannot read the selected repository’s settings on main." }, 409);
       const overrides = file && trustedPluginOverrides(file);
       const saved = enabled ? await settings.current() : {};
-      const resolved = resolvePluginInputs(
-        createPluginRegistry(installations),
-        Object.fromEntries(
-          Object.entries(saved).flatMap(([id, { values }]) =>
-            Object.keys(values).length ? [[id, values]] : [],
-          ),
-        ),
-        enabled && overrides ? { ...overrides, source: "trusted-main" } : undefined,
-        "settings",
-      );
+      const configured = installations.filter(({ definition }) => runSettingsOf(definition));
+      if (enabled && overrides) {
+        const known: string[] = configured.map(({ definition }) => pluginIdOf(definition));
+        if (!Object.keys(overrides.values).every((id) => known.includes(id)))
+          throw new PluginConfigError("Unknown plugin namespace");
+      }
+      // Why: One plugin whose saved settings no longer fit must not take the other plugins' pages down, nor its own, where an admin repairs it.
+      const problems = new Map<string, string>();
+      const resolved = configured.flatMap((installation) => {
+        const id = pluginIdOf(installation.definition);
+        const registry = createPluginRegistry([installation]);
+        const values = saved[id]?.values ?? {};
+        const workspace = Object.keys(values).length ? { [id]: values } : {};
+        try {
+          resolvePluginInputs(registry, workspace, undefined, "settings");
+        } catch (error) {
+          if (!(error instanceof PluginConfigError)) throw error;
+          problems.set(id, SETTINGS_PROBLEM);
+          return [];
+        }
+        const own = overrides?.values[id];
+        return resolvePluginInputs(
+          registry,
+          workspace,
+          overrides && own !== undefined
+            ? { ...overrides, values: { [id]: own }, source: "trusted-main" }
+            : undefined,
+          "settings",
+        );
+      });
+      const readForm = async (id: string) => {
+        try {
+          return await forms.get(id)?.read(workspaceId);
+        } catch (error) {
+          journalCaught(error, "plugin-administration.read", null);
+          problems.set(id, UNREADABLE);
+          return { revision: 0, values: {} };
+        }
+      };
       const entries = await Promise.all(
         [...definitions].map(async ([id, d]) => {
           const spec = settingsOf(id);
           const form = forms.get(id);
-          const { revision, values } = (await form?.read(workspaceId)) ??
+          const { revision, values: stored } = (await readForm(id)) ??
             saved[id] ?? { revision: 0, values: {} };
+          const names = settingNames(spec);
+          const values = Object.fromEntries(
+            Object.entries(stored).filter(([key]) => names.includes(key)),
+          );
           const run = resolved.find((item) => item.pluginId === id);
           const trusted = Object.entries(run?.provenanceByKey ?? {}).flatMap(([key, source]) =>
             source === "trusted-main" ? [key] : [],
@@ -203,7 +243,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             fields: spec?.fields,
             restartRequired: spec?.restartRequired === true,
             repositoryKeys: spec?.repoOverrideKeys ?? [],
-            canEdit: admin && form?.canEdit() !== false,
+            canEdit: admin && form?.canEdit() !== false && problems.get(id) !== UNREADABLE,
+            problem: problems.get(id),
             secrets: form?.secrets.map(({ id: slot, label, help }) => ({ id: slot, label, help })),
             revision,
             workspace: values,
@@ -225,7 +266,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         }),
       );
       const githubIssues = admin ? await plugins.githubIssues?.enabled(workspaceId) : undefined;
-      return json({ admin, repositories, entries, githubIssues });
+      return json({ admin, pluginSystem: enabled, repositories, entries, githubIssues });
     }
     const body = await readJson(request).catch(() => null);
     if (request.method === "POST" && plugins.githubIssues) {

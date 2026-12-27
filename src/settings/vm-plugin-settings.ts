@@ -50,14 +50,21 @@ function checked(
   definition: PluginDefinition,
   settings: PluginSettingsDeclaration,
   input: Record<string, unknown>,
+  oldPatterns = definition.settings === undefined,
 ): PluginValues {
   const names = settingNames(settings);
   const label = (key: string) => settings.fields?.find(({ id }) => id === key)?.label ?? key;
-  const given = structuredClone(input) as Record<string, JsonValue>;
+  // Why: Pasted text often ends in a space, which a pattern would refuse without a visible reason.
+  const given = Object.fromEntries(
+    Object.entries(input).map(([key, value]) => [
+      key,
+      typeof value === "string" ? value.trim() : structuredClone(value as JsonValue),
+    ]),
+  );
   if (!Object.keys(given).every((key) => names.includes(key)))
     throw new PluginConfigError("This plugin has no such setting. Reload and try again.");
   const next = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== ""));
-  const { values, complete } = vmSettingValues(definition, next);
+  const { values, complete } = vmSettingValues(definition, next, oldPatterns);
   // Why: An older plugin's settings for runs have their own schema, which is checked below.
   const forRuns = settingNames(definition.settings ? null : runSettingsOf(definition));
   const wrong = Object.keys(next).find(
@@ -102,9 +109,10 @@ function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
     canEdit,
     async read() {
       const shown = await setup.values();
+      const names = settingNames(settings);
       const values = Object.fromEntries(
         Object.entries(shown).flatMap(([key, value]) =>
-          value === null || value === "" ? [] : [[key, value]],
+          value === null || value === "" || !names.includes(key) ? [] : [[key, value]],
         ),
       );
       return { revision: revisionOf(shown), values };
@@ -115,7 +123,7 @@ function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
       const shown = await setup.values();
       if (revisionOf(shown) !== expectedRevision)
         throw new PluginConfigError("Plugin settings revision conflict");
-      const next = checked(definition, settings, values);
+      const next = checked(definition, settings, values, plugin.definition.settings === undefined);
       const properties = settings.schema.properties as Readonly<Record<string, { type?: string }>>;
       const all = settingNames(settings).map((key) => [
         key,

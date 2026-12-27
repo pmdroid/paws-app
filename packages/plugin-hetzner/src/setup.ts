@@ -114,6 +114,8 @@ function formValues(saved: HetznerUiSetup | null): FormValues {
     ipv4HourlyUsd: saved ? priceText(saved.primaryIpv4HourlyUsdMicros) : null,
     firewallId: saved?.firewallId === undefined ? "" : String(saved.firewallId),
     placement: saved?.placement ?? false,
+    // Why: The form has no such field. A new token changes it, so a page opened before that can't replace the token.
+    installationId: saved?.installationId ?? null,
   };
 }
 

@@ -364,5 +364,6 @@ test("the plugin list still opens when the settings can't be read", async () => 
   pages = null;
   await open();
   expect(text()).toContain("Linear");
+  expect(text()).toContain("so their links are missing. Reload to try again.");
   expect(root.querySelector('a[aria-label^="Settings of"]')).toBeNull();
 });

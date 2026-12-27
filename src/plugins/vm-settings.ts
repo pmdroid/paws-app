@@ -12,7 +12,11 @@ export function vmSettingsOf(definition: PluginDefinition): PluginSettingsDeclar
 
 const checks = new WeakMap<PluginDefinition, ValidateFunction>();
 
-function checkOf(definition: PluginDefinition, { schema }: PluginSettingsDeclaration) {
+function checkOf(
+  definition: PluginDefinition,
+  { schema }: PluginSettingsDeclaration,
+  oldPatterns: boolean,
+) {
   const known = checks.get(definition);
   if (known) return known;
   const ajv = new Ajv2020({
@@ -20,7 +24,7 @@ function checkOf(definition: PluginDefinition, { schema }: PluginSettingsDeclara
     allErrors: true,
     strict: false,
     // Why: Older plugins wrote their patterns for a plain RegExp.
-    unicodeRegExp: definition.settings !== undefined,
+    unicodeRegExp: !oldPatterns,
   });
   const check = ajv.compile(schema);
   checks.set(definition, check);
@@ -31,6 +35,7 @@ function checkOf(definition: PluginDefinition, { schema }: PluginSettingsDeclara
 export function vmSettingValues(
   definition: PluginDefinition,
   saved: Values,
+  oldPatterns = definition.settings === undefined,
 ): { values: Values; complete: boolean } {
   const settings = vmSettingsOf(definition);
   if (!settings) return { values: {}, complete: true };
@@ -41,7 +46,7 @@ export function vmSettingValues(
         .filter((name) => Object.hasOwn(values, name) && values[name] !== "")
         .map((name) => [name, values[name]!]),
     );
-  const check = checkOf(definition, settings);
+  const check = checkOf(definition, settings, oldPatterns);
   const usable = pick(saved);
   if (!check(usable))
     for (const { instancePath } of check.errors ?? []) {

@@ -196,7 +196,6 @@ export default [
       ]),
     },
     async act(tab) {
-      await tab.locator('[data-provider-on="boat"]').press("Space");
       await tab.locator("#runner-vm-details-boat").click();
       await tab.locator("#runner-vm-replace-boat").click();
     },

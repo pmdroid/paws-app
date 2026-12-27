@@ -1660,7 +1660,6 @@ async function verifyDashboard() {
     );
     await providerPage("exe-dev");
     await admin.locator('[data-provider-on="exe-dev"]').press("Space");
-    await admin.locator("#runner-vms-save").click();
     await expect(admin.locator('[data-vm-provider="exe-dev"] [data-provider-state]')).toHaveText(
       /^Off/,
     );

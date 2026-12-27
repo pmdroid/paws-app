@@ -36,6 +36,7 @@ type Entry = {
   restartRequired: boolean;
   repositoryKeys: string[];
   canEdit: boolean;
+  problem?: string;
   secrets?: { id: string; label: string; help?: string }[];
   revision: number;
   workspace: Values;
@@ -46,7 +47,7 @@ type Entry = {
   bindings: { id: string; label: string; help?: string; version: number }[];
   canCheck: boolean;
 };
-type Listing = { admin: boolean; repositories: string[]; entries: Entry[] };
+type Listing = { admin: boolean; pluginSystem?: boolean; repositories: string[]; entries: Entry[] };
 type Health = {
   state: "working" | "limited" | "rejected" | "unreachable";
   facts: { name: string; text: string }[];
@@ -343,16 +344,27 @@ function PluginPage({
       {!data && busy && <p role="status">Loading the plugin’s settings…</p>}
       {data && !plugin && (
         <p className="settings-empty">
-          This plugin isn’t running, so its settings can’t be shown. Your saved settings are kept.
+          {kind !== "vm-provider" && !data.pluginSystem ? (
+            <>
+              Turn on the plugin system under{" "}
+              <a href={routeHref({ view: "workspace", page: "experimental" })}>
+                Workspace › Experimental
+              </a>{" "}
+              and restart Paws to see this plugin’s settings. Your saved settings are kept.
+            </>
+          ) : (
+            "This plugin isn’t running, so its settings can’t be shown. Your saved settings are kept."
+          )}
         </p>
       )}
       {data && plugin && (
         <div data-plugin-settings="">
           <SettingsSection>Settings</SettingsSection>
+          {plugin.problem && <p role="alert">{plugin.problem}</p>}
           {!admin && (
             <p className="ds-hint">View only. Ask a workspace admin to change these settings.</p>
           )}
-          {admin && !plugin.canEdit && (
+          {admin && !plugin.canEdit && !plugin.problem && (
             <p className="ds-hint">The operator of this Paws manages these settings.</p>
           )}
           {admin && plugin.canEdit && plugin.restartRequired && (
@@ -516,14 +528,14 @@ function PluginPage({
               )}
             </SettingsRow>
           )}
-          {admin && dirty && (
+          {admin && plugin.canEdit && (dirty || plugin.problem) && (
             <div className="settings-panel-actions">
               <button className="btn primary" disabled={busy} onClick={() => void save(plugin)}>
                 Save settings
               </button>
               <button
                 className="btn"
-                disabled={busy}
+                disabled={busy || !dirty}
                 onClick={() => {
                   setChanges(undefined);
                   setSecrets({});

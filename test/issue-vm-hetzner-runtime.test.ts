@@ -164,6 +164,7 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
       ipv4HourlyUsd: "0.002",
       firewallId: "",
       placement: true,
+      installationId: saved.config!.installationId,
     });
 
     const unreachable = await openHetznerUiSetup(db, {}, "Needs a public address.");

@@ -109,7 +109,7 @@ If the step fails, the Runners page shows a `tailnet:` message. `cannot resolve 
 
 ## Provider settings and installation permissions
 
-Every plugin has a page under Workspace › Plugins with the settings it declares. Any admin of the workspace can edit them: the Boat issue VM snapshot, the exe.dev runner-image and standalone options, and the Hetzner settings above. Members see the values but can't change them, and never see a key. The exe.dev and Boat pages also save, check, replace and remove the provider's key, and turn it off for new VMs. If someone else saved the settings after you opened the page, Paws refuses your save and asks you to reload. A Hetzner save that Hetzner refuses, or that can't be checked, shows the reason and saves nothing.
+Each provider's page under Workspace › Plugins shows the settings the provider declares. Any admin of the workspace can edit them: the Boat issue VM snapshot, the exe.dev runner-image and standalone options, and the Hetzner settings above. Members see the values but can't change them, and never see a key. The exe.dev and Boat pages also save, check, replace and remove the provider's key, and turn it off for new VMs. If someone else saved the settings after you opened the page, Paws refuses your save and asks you to reload. A Hetzner save that Hetzner refuses, or that can't be checked, shows the reason and saves nothing.
 
 Paws estimates Hetzner costs from the saved server and primary IPv4 prices. It rounds each allocation up to whole hours within each UTC month, including time powered off or waiting for deletion. The estimate does not apply invoice caps.
 

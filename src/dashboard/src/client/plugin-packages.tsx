@@ -103,6 +103,7 @@ function agentsHint(agents: readonly Offered[], data: PluginListing): string {
 
 function PluginPackages({ engine }: { engine: string }) {
   const [data, setData] = useState<PluginListing>();
+  const [pagesFailed, setPagesFailed] = useState(false);
   const [pages, setPages] = useState<{ id: string; label: string }[]>([]);
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
@@ -147,10 +148,11 @@ function PluginPackages({ engine }: { engine: string }) {
       // Why: The list and its install form still work when the settings can't be read.
       pluginSettingsRequest(engine, "GET").catch((caught) => {
         journalCaught(caught, "plugin-packages.settings", null);
-        return { entries: [] };
+        return null;
       }),
     ]);
-    setPages(settings.entries);
+    setPages(settings?.entries ?? []);
+    setPagesFailed(settings === null);
     setData(listing);
   };
   useEffect(() => {
@@ -229,6 +231,11 @@ function PluginPackages({ engine }: { engine: string }) {
   return (
     <div data-design-primitive="">
       {error && <p role="alert">{error}</p>}
+      {pagesFailed && (
+        <p role="alert">
+          Paws can’t read the plugins’ settings, so their links are missing. Reload to try again.
+        </p>
+      )}
       {(busy || note) && <p role="status">{busy || note}</p>}
       {!data && error && (
         <Button

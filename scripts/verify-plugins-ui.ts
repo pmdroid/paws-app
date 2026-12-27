@@ -70,7 +70,7 @@ try {
           body: JSON.stringify({
             id: entries[0].id,
             expectedRevision: entries[0].revision,
-            values: entries[0].workspace,
+            values: { ...entries[0].workspace, count: 7 },
           }),
         })
       ).ok,

@@ -56,6 +56,7 @@ const harbor = {
   sources: { snapshot: "workspace", network: "workspace", profile: "default" },
   bindings: [] as object[],
   canCheck: false,
+  problem: undefined as string | undefined,
 };
 let window: Window;
 let entries: (typeof harbor)[];
@@ -241,4 +242,30 @@ test("a plugin that isn't running has no form and keeps its saved settings", asy
   await shows("Your saved settings are kept.");
   expect(document.querySelector("h1")?.textContent).toBe("harbor");
   expect(document.querySelector("#plugin-page input")).toBeNull();
+  expect(text()).toContain("This plugin isn’t running");
+});
+
+test("an agent's page names the switch that hides its settings", async () => {
+  entries = [];
+  await open("agent-provider:quill");
+  await shows("Turn on the plugin system under");
+  expect(text()).toContain("Your saved settings are kept.");
+  expect(document.querySelector("#plugin-page a[href$='/workspace/experimental']")).not.toBeNull();
+});
+
+test("settings that no longer fit say so and can be saved again as they are", async () => {
+  entries = [{ ...harbor, problem: "Check them and save." }];
+  await open();
+  expect(text()).toContain("Check them and save.");
+  button("Save settings")!.click();
+  await waitFor(() => puts().length === 1, { what: "save" });
+  expect(puts()[0]).toMatchObject({ expectedRevision: 4, values: harbor.workspace });
+});
+
+test("settings Paws can't read show no Save", async () => {
+  entries = [{ ...harbor, canEdit: false, problem: "Paws can’t read the saved settings." }];
+  await open();
+  expect(text()).toContain("Paws can’t read the saved settings.");
+  expect(text()).not.toContain("The operator of this Paws manages these settings.");
+  expect(button("Save settings")).toBeUndefined();
 });

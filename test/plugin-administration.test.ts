@@ -19,7 +19,12 @@ test("with the experimental switch off, only the GitHub Issues choice and the VM
   const change = { repository: "acme/web", githubIssues: true };
   try {
     const shown = await (await request("GET", undefined, true)).json();
-    expect(shown).toEqual({ admin: false, repositories: ["acme/web"], entries: [] });
+    expect(shown).toEqual({
+      admin: false,
+      pluginSystem: false,
+      repositories: ["acme/web"],
+      entries: [],
+    });
     expect((await request("POST", change, true)).status).toBe(403);
     expect((await request("POST", change)).status).toBe(200);
     expect(await (await request("GET")).json()).toEqual({
@@ -117,6 +122,64 @@ test("installed provider settings validate on save, resolve trusted main and nev
       entries: [{ bindings: [{ id: "access", version: 0 }] }],
     });
     expect(site.driver.vms.size).toBe(0);
+  } finally {
+    await site.close();
+  }
+}, 30000);
+
+test("one plugin's settings that no longer fit leave every page open and can be repaired", async () => {
+  const site = await pluginFixture();
+  const agent = "agent-provider:sample";
+  const sample = (properties: object, required: string[]) => ({
+    definition: definePlugin({
+      kind: "agent-provider",
+      name: "sample",
+      apiVersion: 1,
+      implementationVersion: "1",
+      needs: [],
+      settings: {
+        schemaVersion: 1,
+        scope: "workspace",
+        schema: { type: "object", additionalProperties: false, properties, required },
+      },
+    } as Parameters<typeof definePlugin>[0]),
+  });
+  const request = (body?: unknown, query = "") =>
+    fetch(site.origin + "/api/settings/plugins" + query, {
+      method: body ? "PUT" : "GET",
+      headers: {
+        cookie: site.adminCookie,
+        origin: site.origin,
+        "x-paws-csrf": site.adminCsrfToken,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  const entry = async (wanted: string) => {
+    const response = await request();
+    expect(response.status).toBe(200);
+    const { entries } = (await response.json()) as { entries: { id: string }[] };
+    return entries.find((item) => item.id === wanted);
+  };
+  const save = (expectedRevision: number, values: object) =>
+    request({ id: agent, expectedRevision, values });
+  try {
+    site.installations.push(sample({ mode: { type: "string" }, old: { type: "string" } }, []));
+    expect((await save(0, { mode: "fast", old: "x" })).status).toBe(200);
+    site.installations.pop();
+    site.installations.push(sample({ mode: { type: "string", enum: ["slow"] } }, ["mode"]));
+    expect(await entry(agent)).toMatchObject({
+      revision: 1,
+      canEdit: true,
+      workspace: { mode: "fast" },
+      problem: expect.stringContaining("no longer fit this version of the plugin"),
+    });
+    expect(await entry(id)).toMatchObject({ effective: { count: 2 } });
+    expect((await request({ id, expectedRevision: 0, values: { count: 3 } })).status).toBe(200);
+    expect((await save(1, { mode: "slow" })).status).toBe(200);
+    const repaired = await entry(agent);
+    expect(repaired).toMatchObject({ effective: { mode: "slow" } });
+    expect(repaired).not.toHaveProperty("problem");
   } finally {
     await site.close();
   }
