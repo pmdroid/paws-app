@@ -34,6 +34,8 @@ export const agentAccount = pgTable(
     extraUsage: integer("extra_usage").default(0).notNull(),
     auth: text({ enum: ["subscription", "api_key"] }),
     signInMethod: text("sign_in_method"),
+    modelPin: text("model_pin"),
+    routeRevision: bigint("route_revision", { mode: "number" }).default(0).notNull(),
     googleTermsAcceptedBy: text("google_terms_accepted_by"),
     googleTermsAcceptedAt: bigint("google_terms_accepted_at", { mode: "number" }),
   },
@@ -53,6 +55,8 @@ export const agentAccount = pgTable(
     check("agent_account_check_5", sql`enabled IN (0,1)`),
     check("agent_account_check_6", sql`concurrency IS NULL OR concurrency BETWEEN 1 AND 64`),
     check("agent_account_auth_check", sql`${table.auth} IN ('subscription', 'api_key')`),
+    check("agent_account_route_revision_check", sql`${table.routeRevision} >= 0`),
+    check("agent_account_model_pin_check", sql`${table.modelPin} ~ '^[^[:space:]]+$'`),
     check(
       "agent_account_sign_in_method_check",
       sql`${table.signInMethod} ~ '^[a-z][a-z0-9-]{0,63}$'`,

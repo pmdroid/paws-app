@@ -1,6 +1,6 @@
 import { providerUsageSteps } from "./account-provider-usage";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
-import { agentAuthFailureSteps } from "./agent-auth";
+import { agentAccountRouteSteps, agentAuthFailureSteps } from "./agent-auth";
 import { and, asc, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { legacyAgent, CENTRAL_CREDENTIAL_AGENTS, type RunnerCodingAgent } from "../runner-protocol";
 import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
@@ -34,6 +34,7 @@ export function* agentCredentialCiphertextSteps(
 ): Steps<AgentCredentialCiphertext | null> {
   const { agentAccountCredential: c, secret: s } = q.t;
   if (lock) {
+    yield* agentAccountRouteSteps(q, accountId, true);
     const locked = yield* q.one(
       q.orm.select({ id: c.accountId }).from(c).where(eq(c.accountId, accountId)).for("update"),
     );
@@ -78,7 +79,7 @@ export function* setAgentAccountAuthSteps(
   yield* q.exec(
     q.orm
       .update(a)
-      .set({ auth })
+      .set({ auth, modelPin: null, routeRevision: sql`${a.routeRevision} + 1` })
       .where(and(eq(a.id, accountId), sql`${a.auth} IS DISTINCT FROM ${auth}`)),
   );
 }
@@ -142,6 +143,8 @@ export function* writeAgentCredentialCiphertextSteps(
     ciphertext: string;
     now: number;
     auth?: "subscription" | "api_key";
+    signInMethod?: string | null;
+    modelPin?: string;
   },
 ): Steps<AgentCredentialWrite> {
   const { agentAccount, agentAccountCredential: c } = q.t;
@@ -151,14 +154,28 @@ export function* writeAgentCredentialCiphertextSteps(
         agent: agentAccount.agent,
         workspaceId: agentAccount.workspaceId,
         ownerUserId: agentAccount.ownerUserId,
+        signInMethod: agentAccount.signInMethod,
+        modelPin: agentAccount.modelPin,
       })
       .from(agentAccount)
-      .where(and(eq(agentAccount.id, input.accountId), isNull(agentAccount.removedAt))),
+      .where(and(eq(agentAccount.id, input.accountId), isNull(agentAccount.removedAt)))
+      .for("update"),
   );
   if (!account) throw new AgentAccountError("not_found", "Agent account is unavailable");
   if (!legacyAgent(account.agent)) requireAgentId(q, account.agent, "active");
   const stored = yield* agentCredentialCiphertextSteps(q, input.accountId);
   if ((stored?.version ?? 0) + 1 !== input.version) return "stale_version";
+  const routed =
+    input.signInMethod === "openrouter" &&
+    (account.agent === "claude" || account.agent === "codex");
+  const modelPin =
+    input.modelPin ?? (routed && account.signInMethod === "openrouter" ? account.modelPin : null);
+  if (
+    (routed && (!account.ownerUserId || input.auth !== "api_key" || !modelPin)) ||
+    (!routed && input.modelPin !== undefined) ||
+    (account.modelPin && !input.signInMethod)
+  )
+    throw new AgentAccountError("invalid", "Invalid agent account route");
   const written = {
     agent: account.agent,
     ciphertext: "",
@@ -180,7 +197,17 @@ export function* writeAgentCredentialCiphertextSteps(
   );
   if (rows.length === 0) return "stale_version";
   yield* putAgentCredentialSecretSteps(q, input.accountId, input.ciphertext, input.now);
-  if (input.auth) yield* setAgentAccountAuthSteps(q, input.accountId, input.auth);
+  yield* q.exec(
+    q.orm
+      .update(agentAccount)
+      .set({
+        auth: input.auth,
+        signInMethod: input.signInMethod,
+        modelPin,
+        routeRevision: sql`${agentAccount.routeRevision} + 1`,
+      })
+      .where(eq(agentAccount.id, input.accountId)),
+  );
   for (const binding of yield* listAgentBindingsSteps(q, account.workspaceId, input.accountId))
     if (binding.removedAt === null)
       yield* enqueueRunnerSetupChecksSteps(q, input.now, { runnerId: binding.runnerId });
