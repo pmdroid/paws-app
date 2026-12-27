@@ -86,7 +86,7 @@ Paws needs at least one coding agent to work: Claude, Codex or OpenCode. Its rev
 
 3. Start Paws again with the same command as before.
 
-To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` at the same commit and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
+You can also do this [on the Plugins page](plugins.md#install-our-plugins) after you sign in: select **Install** next to each plugin and restart Paws once. To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` at the same commit and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
 
 ## Sign in
 
@@ -132,7 +132,7 @@ Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The t
 
 ## Add Linear later
 
-1. Stop Paws, install the plugin like the others with `packages/plugin-linear`, and start Paws again.
+1. In **Workspace › Plugins**, select **Install** next to Linear, then restart Paws.
 2. Create an OAuth app in Linear and [connect it](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
 3. In **Settings › Your account › Tracker accounts**, link your own Linear account. Paws starts issues only for people who did.
 

@@ -110,13 +110,9 @@ Keep Paws and the runner on releases that belong together. A Paws that is newer 
 
 ## Install one agent and sign it in
 
-A new Paws has no coding agent. Stop Paws and install the plugin of the one you use, here Claude, from the repository folder. For the others, take `packages/plugin-codex` or `packages/plugin-opencode`:
+A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and [restart Paws](#start-paws). Paws [builds the plugin](plugins.md#install-our-plugins) from the repository folder that it runs from.
 
-```sh
-bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-claude
-```
-
-Start Paws again, open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Changing code needs a reviewer too, see [Work on a folder of this computer](#work-on-a-folder-of-this-computer). Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
+Then open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough for questions, plans and files. Changing code needs a reviewer too, see [Work on a folder of this computer](#work-on-a-folder-of-this-computer). Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
 
 ## Ask, plan and make files
 
@@ -193,7 +189,7 @@ Good to know:
 ## What a standalone Paws can't do yet
 
 - Change a branch that you already have. An accepted change always becomes a new branch, and you merge it yourself.
-- Connect GitHub or Linear while it is open without sign-in.
+- Connect GitHub or Linear while it is open without sign-in. That is why **Workspace › Plugins** lists neither them nor GitHub Issues.
 - Serve more than one person, or a browser on another computer at another address. There are no invites.
 - Receive webhooks, or answer scripts and `curl`: only your own browser gets in.
 - Turn into a Paws with sign-in. To use Linear or GitHub, set up a new Paws with an empty database and [workspace access](workspace-access.md); the work of this one stays behind.

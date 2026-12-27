@@ -475,6 +475,7 @@ test("a moved plugin is offered only while it is used and its package isn't inst
         label: "Acme",
         package: NAME,
         version: "1.0.0",
+        source: "npm",
         bundled: ships,
       },
     ]);

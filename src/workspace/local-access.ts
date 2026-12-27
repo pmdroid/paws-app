@@ -9,6 +9,7 @@ import {
 
 const NOT_CONNECTABLE =
   "This Paws is local and has one owner. It can't connect Linear or GitHub, or invite people, until it can switch to sign-in.";
+const SIGN_IN_SOURCES = ["linear", "github", "github-issues"];
 const SOURCES_PATH = "/api/settings/issue-sources";
 const CONNECT_PATHS = [
   "/api/workspaces/github-app",
@@ -18,10 +19,13 @@ const CONNECT_PATHS = [
   "/api/workspaces/github-attribution",
   "/api/workspaces/invites",
   "/api/settings/linear-client",
-  ...["linear", "github", "github-issues"].map((source) => `${SOURCES_PATH}/${source}`),
+  ...SIGN_IN_SOURCES.map((source) => `${SOURCES_PATH}/${source}`),
 ];
 const SIGN_IN_PATH = /^\/(setup|auth|onboard)(\/|$)/;
 const SOURCE_CALLBACK = /^\/api\/settings\/issue-sources\/[a-z][a-z0-9-]*\/callback$/;
+/* Invariant: The routes above refuse to connect the same ones, so a local Paws doesn't offer them. */
+export const localRefusesPlugin = ({ kind, id }: Readonly<{ kind: string; id: string }>) =>
+  kind === "code-host" || (kind === "issue-provider" && SIGN_IN_SOURCES.includes(id));
 const under = (paths: readonly string[], path: string) =>
   paths.some((entry) => path === entry || path.startsWith(`${entry}/`));
 
