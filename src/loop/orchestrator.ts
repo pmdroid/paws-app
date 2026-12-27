@@ -12791,6 +12791,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       | "livePreview"
       | "runSecrets"
       | "extensionNotes"
+      | "externalDetails"
       | "addRepositories"
       | "suggestedFindings"
       | "reviewFindings"
@@ -12806,7 +12807,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const extensionInputs = async (
       file: RepositoryConfig | undefined,
       existing?: RunAgentOptions["hostTools"],
-    ): Promise<Pick<RunAgentOptions, "hostTools" | "runSecrets" | "extensionNotes">> => {
+    ): Promise<
+      Pick<RunAgentOptions, "hostTools" | "runSecrets" | "extensionNotes" | "externalDetails">
+    > => {
       if (!this.options.extensions) return { hostTools: existing };
       const workspaceId = await this.store.run(function* (q) {
         return (
@@ -12815,8 +12818,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         );
       });
       if (!workspaceId) return { hostTools: existing };
-      if (!file || file.error || !file.mainCommit) return { hostTools: existing };
+      const externalDetails =
+        input.role === "implementer" && !input.checksCommand && !input.readOnly
+          ? await this.options.extensions.details(workspaceId, item.id)
+          : null;
+      const extra = externalDetails ? { externalDetails } : {};
+      if (!file || file.error || !file.mainCommit) return { hostTools: existing, ...extra };
       return {
+        ...extra,
         ...(await this.options.extensions.forRun({
           workspaceId,
           itemId: item.id,
@@ -12865,7 +12874,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
     );
-    const { hostTools, runSecrets, extensionNotes } = await extensionInputs(
+    const { hostTools, runSecrets, extensionNotes, externalDetails } = await extensionInputs(
       working || input.checksCommand ? file : undefined,
       baseTools,
     );
@@ -12885,6 +12894,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ? { closeoutCheckResults: "notify" }
         : {}),
       ...(extensionNotes?.length ? { extensionNotes } : {}),
+      ...(externalDetails ? { externalDetails } : {}),
       ...(hostTools ? { hostTools } : {}),
       ...(livePreview ? { livePreview } : {}),
       ...(runSecrets ? { runSecrets } : {}),

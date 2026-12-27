@@ -182,6 +182,7 @@ export interface RunAgentOptions {
   recall?: (request: unknown) => Promise<string>;
   hostTools?: HostTools;
   extensionNotes?: string[];
+  externalDetails?: string;
   livePreview?: import("../runner-protocol").RunnerLivePreview;
   agentSecretEnv?: Record<string, string>;
   runSecrets?: {

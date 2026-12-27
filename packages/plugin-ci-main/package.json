@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-ci-main",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Default branch CI for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Default branch CI",
+    "entry": "src/index.ts"
+  }
+}
