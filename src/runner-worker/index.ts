@@ -1871,9 +1871,10 @@ export async function executeRunnerCommand(
     }
     phase("checkout");
     enterPhase("mise");
-    const installed = options.preserveStalled || (checks && command.tool !== undefined)
-      ? { binPaths: [] }
-      : await installCommandRuntimes(command, job.executionId, options, emit);
+    const installed =
+      options.preserveStalled || (checks && command.tool !== undefined)
+        ? { binPaths: [] }
+        : await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
     if (installed.failure !== undefined) throw new RuntimeInstallFailure(installed.failure);
     if (checks && command.tool) {
