@@ -57,7 +57,6 @@ test("members read experimental switches, only admins change them, and retired s
   expect(await read()).toEqual({
     prLabelTool: false,
     pullRequestArtifacts: false,
-    pluginSystem: false,
   });
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
   expect((await call(put(path, { prLabelTool: "yes" }), "admin")).status).toBe(400);
@@ -66,14 +65,12 @@ test("members read experimental switches, only admins change them, and retired s
   expect(await read()).toEqual({
     prLabelTool: false,
     pullRequestArtifacts: false,
-    pluginSystem: false,
   });
   expect(audits).toEqual([]);
 
   expect(await (await call(put(path, { prLabelTool: true }), "admin")).json()).toEqual({
     prLabelTool: true,
     pullRequestArtifacts: false,
-    pluginSystem: false,
   });
   expect(audits).toEqual([
     "settings.experimental: Set the pull request label tool (experimental) from off to on",
@@ -98,16 +95,7 @@ test("members read experimental switches, only admins change them, and retired s
   ]);
   await call(put(path, { prLabelTool: true, pullRequestArtifacts: false }), "admin");
   expect((await call(put(path, { moveStoredSessions: true }), "admin")).status).toBe(400);
-
-  expect((await call(put(path, { pluginSystem: true }), "member")).status).toBe(403);
-  expect((await call(put(path, { pluginSystem: "true" }), "admin")).status).toBe(400);
-  expect(await (await call(put(path, { pluginSystem: true }), "admin")).json()).toMatchObject({
-    pluginSystem: true,
-  });
-  expect(audits.at(-1)).toBe(
-    "settings.experimental: Set the plugin system (experimental) from off to on",
-  );
-  expect(experimentalSettings(home).pluginSystem).toBe(true);
+  expect((await call(put(path, { pluginSystem: true }), "admin")).status).toBe(400);
 });
 
 test("the pull request artifacts switch is off unless stored as true, and the route saves and audits it", async () => {
@@ -175,7 +163,7 @@ test("the item spend budget and agent turn limit switches are gone from the API"
   ).not.toContainAnyKeys(["itemSpendBudget", "agentTurnLimit"]);
   for (const key of ["itemSpendBudget", "agentTurnLimit"])
     expect(() => parseExperimentalSettings({ [key]: true })).toThrow(
-      "experimental takes prLabelTool, pullRequestArtifacts or pluginSystem, true or false",
+      "experimental takes prLabelTool or pullRequestArtifacts, true or false",
     );
 });
 

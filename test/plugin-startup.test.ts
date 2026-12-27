@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readSecretFile, writeSecretFile } from "../src/credentials";
-import { loadSettings, writeExperimentalSettings } from "../src/config";
+import { experimentalSettings, loadSettings } from "../src/config";
 import { updateSettingSteps, workspaceAgentChoiceSteps, localOwnerSteps } from "../src/db";
 import { startPaws } from "../src/index";
 import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
@@ -29,22 +29,17 @@ const plugin = definePlugin({
 const invalid = { definition: plugin, config: { unexpected: true } } as const;
 
 async function withPluginHome(
-  flag: boolean | undefined,
   work: (env: Record<string, string> & { PAWS_HOME: string }) => Promise<void>,
 ) {
   const home = await migratedHome();
   try {
-    if (flag !== undefined)
-      await withHomeStore(home, (db) =>
-        seedSettings(db, `[experimental]\nplugin_system = ${flag}\n`),
-      );
     await work({ ...localEnv(home), PAWS_HOME: home });
   } finally {
     rmSync(home, { force: true, recursive: true });
   }
 }
 
-async function doctor(server: LocalServer, name = "Experimental plugins") {
+async function doctor(server: LocalServer, name: string) {
   const response = await (await openLocalPaws(server)).request("/api/settings/doctor");
   expect(response.status).toBe(200);
   const body = (await response.json()) as {
@@ -67,13 +62,20 @@ async function pluginEntry(server: LocalServer, name: string) {
   return entries.find(({ id }) => id === "vm-provider:" + name);
 }
 
-test.each([undefined, false])(
-  "flag %s skips experimental plugins, and a new Paws has no cloud VM provider and says so",
-  async (flag) => {
-    await withPluginHome(flag, async (env) => {
-      const paws = await startPaws(env, { pluginInstallations: [invalid] });
+test.each([undefined, false, true])(
+  "a new Paws has no cloud VM provider and says so, with the retired plugin switch saved as %s",
+  async (saved) => {
+    await withPluginHome(async (env) => {
+      if (saved !== undefined)
+        await withHomeStore(env.PAWS_HOME, (db) =>
+          seedSettings(db, `[experimental]\npr_label_tool = true\nplugin_system = ${saved}\n`),
+        );
+      const paws = await startPaws(env);
       try {
-        expect(await doctor(paws.server)).toBeUndefined();
+        expect(experimentalSettings(env.PAWS_HOME)).toEqual({
+          prLabelTool: saved !== undefined,
+          pullRequestArtifacts: false,
+        });
         expect(await vmCatalogue(paws.server)).toMatchObject({ plugins: [] });
         for (const name of ["exe-dev", "boat", "hetzner"])
           expect(await pluginEntry(paws.server, name)).toBeUndefined();
@@ -86,31 +88,23 @@ test.each([undefined, false])(
   },
 );
 
-test("Paws refuses to start with invalid plugin config when enabled", async () => {
-  await withPluginHome(true, async (env) => {
+test("Paws refuses to start with invalid plugin config", async () => {
+  await withPluginHome(async (env) => {
     await expect(startPaws(env, { pluginInstallations: [invalid] })).rejects.toThrow(
       'Plugin "fixture-provider" has invalid startup config.',
     );
   });
 });
 
-test("Doctor lists enabled plugins and hides them when the flag is turned off", async () => {
-  await withPluginHome(true, async (env) => {
+test("an installed VM provider is offered without a switch", async () => {
+  await withPluginHome(async (env) => {
     const paws = await startPaws(env, {
       pluginInstallations: [{ definition: plugin, config: {} }],
     });
     try {
-      expect(await doctor(paws.server)).toEqual({
-        name: "Experimental plugins",
-        ok: true,
-        detail: "vm-provider:fixture-provider@0.1.0",
-      });
       expect(await vmCatalogue(paws.server)).toMatchObject({
         plugins: [{ id: plugin.name, canPlace: false, status: { set: false } }],
       });
-      await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
-      expect(await doctor(paws.server)).toBeUndefined();
-      expect(await vmCatalogue(paws.server)).toMatchObject({ plugins: [] });
     } finally {
       await paws.stop();
     }
@@ -121,7 +115,7 @@ const installHetzner = (home: string) =>
   withHomeStore(home, (db) => installPackagedPlugin(db, "hetzner"));
 
 test("malformed Hetzner operator config stops only the Hetzner plugin", async () => {
-  await withPluginHome(false, async (env) => {
+  await withPluginHome(async (env) => {
     await installHetzner(env.PAWS_HOME);
     const paws = await startPaws({ ...env, PAWS_HETZNER_ISSUE_VM: "not JSON" });
     try {
@@ -136,9 +130,9 @@ test("malformed Hetzner operator config stops only the Hetzner plugin", async ()
 });
 
 test.each([4, undefined])(
-  "Hetzner firewall %s stays configured after Experimental Plugins is disabled",
+  "Hetzner with firewall %s stays configured after a restart",
   async (firewallId) => {
-    await withPluginHome(true, async (env) => {
+    await withPluginHome(async (env) => {
       await installHetzner(env.PAWS_HOME);
       const serverCaFile = join(env.PAWS_HOME, "canary-ca.pem");
       writeFileSync(
@@ -189,7 +183,6 @@ test.each([4, undefined])(
       };
       const paws = await startPaws(source);
       try {
-        await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
         await expectInstalledWithoutKey(paws.server);
       } finally {
         await paws.stop();
@@ -206,7 +199,7 @@ test.each([4, undefined])(
 );
 
 test("Hetzner settings saved in the dashboard load without operator configuration", async () => {
-  await withPluginHome(false, async (env) => {
+  await withPluginHome(async (env) => {
     await installHetzner(env.PAWS_HOME);
     await withHomeStore(env.PAWS_HOME, (db) =>
       db.transaction((q) =>
@@ -248,7 +241,7 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
 }, 30_000);
 
 test("provider configuration, retired off switches and existing secret survive repeated startup", async () => {
-  await withPluginHome(false, async (env) => {
+  await withPluginHome(async (env) => {
     await withHomeStore(env.PAWS_HOME, (db) =>
       seedSettings(
         db,
@@ -262,7 +255,6 @@ test("provider configuration, retired off switches and existing secret survive r
       try {
         const config = loadSettings(env.PAWS_HOME);
         expect(config.vmSizes).toEqual({ offProviders: ["exe-dev"] });
-        expect(await doctor(paws.server)).toBeUndefined();
         const catalogue = await vmCatalogue(paws.server);
         expect(catalogue).toMatchObject({
           plugins: [
@@ -280,7 +272,7 @@ test("provider configuration, retired off switches and existing secret survive r
 }, 30_000);
 
 test("a VM plugin with a declared key appears without enabling placement", async () => {
-  await withPluginHome(true, async (env) => {
+  await withPluginHome(async (env) => {
     const definition = {
       ...plugin,
       vm: { label: "Fixture Cloud" },
@@ -330,16 +322,14 @@ test("a VM plugin with a declared key appears without enabling placement", async
       expect((await save(plugin.name, { zone: "zone-2" })).status).toBe(400);
       expect((await save(plugin.name, { zone: "" })).status).toBe(200);
       expect((await pluginEntry(paws.server, plugin.name))?.workspace).toEqual({});
-      await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: false });
-      expect((await save(plugin.name, { zone: "zone-1" })).status).toBe(404);
     } finally {
       await paws.stop();
     }
   });
 });
 
-test("trusted agent registrations work without the plugin switch, also in nested database steps", async () => {
-  await withPluginHome(false, async (env) => {
+test("trusted agent registrations work, also in nested database steps", async () => {
+  await withPluginHome(async (env) => {
     const provider = createFakeAgentProvider();
     provider.definition = {
       ...provider.definition,
@@ -356,7 +346,7 @@ test("trusted agent registrations work without the plugin switch, also in nested
     const paws = await startPaws(env, {
       agentProviders: {
         allowed: new Set(["sample-agent", "requires-slots", "no-config"]),
-        experimental: () => [
+        installed: () => [
           provider,
           unsupported,
           createFakeAgentProvider("no-config"),
@@ -385,9 +375,6 @@ test("trusted agent registrations work without the plugin switch, also in nested
       expect(enabled.agents.map((p) => p.id)).toEqual(["sample-agent"]);
       expect(enabled.agents.at(-1)).toMatchObject({ label: "Sample agent", version: "0.2.0" });
       expect(enabled.selected).toEqual({ agent: "sample-agent", model: null });
-      await writeExperimentalSettings(env.PAWS_HOME, { pluginSystem: true });
-      expect((await labels()).length).toBe(3);
-      expect(await catalogue()).toEqual(enabled);
     } finally {
       await paws.stop();
     }

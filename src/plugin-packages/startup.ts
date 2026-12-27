@@ -144,8 +144,7 @@ export async function startInstalledPlugins(options: {
         createAgentProviderRegistry({
           integrations,
           builtins: replacement ? [provider] : [],
-          pluginSystem: true,
-          experimental: () => (replacement ? [] : [provider]),
+          installed: () => (replacement ? [] : [provider]),
           allowed: new Set([id]),
         });
         if (replacement && provider.program) {

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import { createFakeGitReader, readMainPolicy, type GitReader } from "../closeout-spec";
-import { useSettingsStore } from "../config";
 import { systemClock } from "../core";
 import {
   JobLoop,
@@ -392,7 +391,7 @@ test("an invalid repository config holds a new start while an existing run stays
 });
 
 test.each([
-  ["plugins:\n  stage:unknown:\n    token: marker", "Unknown plugin namespace"],
+  ["plugins:\n  stage:unknown:\n    token: marker", "stage:unknown isn't installed"],
   [
     "pipeline: [{use: unknown, with: {key: marker}}]",
     "replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
@@ -401,15 +400,6 @@ test.each([
   const { db, close } = await tempStore();
   open.push(close);
   const home = "/tmp/paws-plugin-outage-test";
-  const settings = await useSettingsStore(home, {
-    async read() {
-      return { experimental: { plugin_system: true } };
-    },
-    async update() {
-      throw new Error("unexpected write");
-    },
-  });
-  open.push(async () => settings.release());
   const files = { ".agents/paws.yaml": "version: 1\n" + yaml + "\n" };
   const lines: string[] = [];
   const orchestrator = attachOrchestrator({

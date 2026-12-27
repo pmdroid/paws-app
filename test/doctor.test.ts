@@ -3,12 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFakeGitReader } from "../src/closeout-spec";
-import {
-  emptyConfigFile,
-  loadDeploymentDefaults,
-  useSettingsStore,
-  vmProviderTokenPath,
-} from "../src/config";
+import { useSettingsStore, vmProviderTokenPath } from "../src/config";
 import { saveSecret, useDatabaseSecrets, writeSecretFile } from "../src/credentials";
 import {
   doctorChecks,
@@ -54,8 +49,6 @@ const NAMES = [
   "github-app-push",
   "github-rate",
   "github-app-events",
-  "claude-acp",
-  "codex-acp",
   "closeout",
   "paws-config",
   "repository",
@@ -362,60 +355,6 @@ test("doctor names the chosen repositories and fails when none is chosen", () =>
   });
 });
 
-test("doctor is green with no Claude adapter when the implementer is OpenCode", () => {
-  const ready = probe(true);
-  const checks = doctorChecks(
-    {
-      ...ready,
-      facts: {
-        ...ready.facts,
-        claudeAdapter: { ok: false, detail: "claude-agent-acp is not installed" },
-      },
-    },
-    {
-      config: emptyConfigFile(
-        loadDeploymentDefaults({ PAWS_DEFAULT_IMPLEMENTER_AGENT: "opencode" }),
-      ),
-    },
-  );
-  expect(checks.every((item) => item.ok)).toBe(true);
-  const text = formatDoctor(checks);
-  expect(text).toContain("note claude-acp: not required by configured agent profiles");
-  expect(text).not.toContain("missing");
-});
-
-test("doctor requires providers used by either default role", () => {
-  const config = emptyConfigFile();
-  const defaults = {
-    implementer: { agent: "claude", model: "model-a" },
-    reviewer: { agent: "claude", model: "model-b" },
-  } as const;
-  config.agentSettings = { defaults };
-  const ready = probe(true);
-  ready.facts.codexAdapter = { ok: false, detail: "Codex adapter absent" };
-  const claudeOnly = doctorChecks(ready, { config });
-  expect(claudeOnly.every((item) => item.ok)).toBe(true);
-  config.agentSettings = {
-    defaults: {
-      implementer: { agent: "codex", model: null },
-      reviewer: { agent: "opencode", model: null },
-    },
-  };
-  const missingAdapter = doctorChecks(ready, { config });
-  expect(missingAdapter.filter((item) => !item.ok).map((item) => item.name)).toEqual(["codex-acp"]);
-});
-
-test("doctor uses role profiles carried by the real probe", () => {
-  const ready = probe(true);
-  ready.facts.agentProfiles = [
-    { implementer: { agent: "opencode", model: null }, reviewer: { agent: "claude", model: null } },
-  ];
-  ready.facts.codexAdapter = { ok: false, detail: "unused" };
-  const checks = doctorChecks(ready);
-  expect(checks.every((item) => item.ok)).toBe(true);
-  expect(checks.find((item) => item.name === "codex-acp")?.note).toBe(true);
-});
-
 test("doctor shows no Linear rows without a Linear credential, only the GitHub ones", () => {
   const ready = withoutLinear(probe(true));
   ready.facts = {
@@ -671,8 +610,6 @@ function greenFacts(): ProbeFacts {
     workspace: "Paws Demo",
     publicUrl: null,
     repos: ["pmdroid/paws-demo"],
-    claudeAdapter: { ok: true, detail: "claude-agent-acp 0.88.0" },
-    codexAdapter: { ok: true, detail: "codex-acp 2.1.1" },
     closeout: { ok: true, detail: "policy loads on origin/main", fix: null },
     pawsConfig: { ok: true, detail: "config loads on origin/main" },
     linearInstalled: true,
@@ -690,8 +627,6 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
     webhooks: false,
     publicUrl: null,
     repos: [],
-    claudeAdapter: { ok: false, detail: "claude-agent-acp is not installed" },
-    codexAdapter: { ok: false, detail: "codex-acp is not installed" },
     closeout: {
       ok: false,
       detail: "policy on origin/main is malformed",
@@ -764,8 +699,5 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   );
   expect(names({ workspace: undefined })).toEqual(["workspace"]);
   expect(names({ configError: "settings can't be read" })).not.toEqual([]);
-  expect(names({ codexAdapter: { ok: false, detail: "codex-acp is not installed" } })).toEqual([
-    "codex-acp",
-  ]);
   expect(names({ repos: ["acme/web"] })).toEqual(["paws-config"]);
 });

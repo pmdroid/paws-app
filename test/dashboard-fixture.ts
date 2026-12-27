@@ -3,7 +3,7 @@ import "./linear-engine";
 import { createLinearBrowserSignIn } from "../src/linear";
 import { TEST_VMS } from "./vm-providers";
 import { createCostsHandler } from "../src/costs";
-import { useMemorySettings, experimentalSettings } from "../src/config";
+import { useMemorySettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -165,7 +165,6 @@ export async function startDashboardFixture(
   const access = createWorkspaceAccess({
     store: db,
     publicUrl: origin,
-    pluginsEnabled: () => !!options.plugins && experimentalSettings(home).pluginSystem,
     clientId: "fixture",
     signIn: createLinearBrowserSignIn({ clientId: async () => "fixture" }),
     installedOrganization: { id: "org", name: "Workspace" },

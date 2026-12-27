@@ -16,7 +16,6 @@ import type { Proof, ProofContext } from "./harness";
 
 const NAME = "@acme/paws-shelf-check";
 const VERSION = "1.0.0";
-const ON = "[experimental]\nplugin_system = true\n";
 const runs: unknown[] = [];
 Object.assign(globalThis, { shelfCheckRuns: runs });
 const CODE = `export default () => ({
@@ -121,8 +120,7 @@ export default {
     "src/closeout-spec/verify.ts",
   ],
   summary:
-    "Work whose check is missing or turned off waits and says why. After the plugin is installed and Paws restarts, the check runs and the work merges.",
-  config: ON,
+    "Work whose check is missing waits and says why. After the plugin is installed and Paws restarts, the check runs and the work merges.",
   policy: `specVersion: "0.1"
 items:
   - id: shelves
@@ -144,13 +142,9 @@ items:
     await install();
     await proof.answer("Retry Closeout");
     if (!(await heldFor(proof, "which is installed but runs only after Paws restarts"))) return;
+    proof.expect("No pull request opens while the check waits", proof.github.opened.length === 0);
     await load();
     await proof.restart();
-    proof.setConfig("");
-    await proof.answer("Retry Closeout");
-    if (!(await heldFor(proof, "which is turned off"))) return;
-    proof.expect("No pull request opens while the check waits", proof.github.opened.length === 0);
-    proof.setConfig(ON);
     await proof.answer("Retry Closeout");
     const merged = await proof.waitFor(
       "the checked candidate merges",

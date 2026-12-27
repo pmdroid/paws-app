@@ -62,7 +62,6 @@ import { openQuestionPg } from "./questions";
 import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
 import { screenshotPng, type Rect } from "./png";
 import { stage } from "./stage-fixture";
-import { writeExperimentalSettings } from "../src/config";
 import type { StagePlugin, StageNeed } from "../src/plugins";
 import { jsonValue, seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
@@ -1040,7 +1039,6 @@ async function pausedForReview(
       ? 'specVersion: "0.1"\nitems:\n  - id: visual-proof\n    kind: verify-widgets\n    gate: beforePR\n    config: {}\n'
       : closeoutPolicy(options.paths),
   );
-  if (options.stage) await writeExperimentalSettings(layout.pawsRoot, { pluginSystem: true });
   let offset = 0;
   const clock: Clock = { now: () => Date.now() + offset, mono: () => performance.now() + offset };
   const { db, close: closeDb } = await tempStore();

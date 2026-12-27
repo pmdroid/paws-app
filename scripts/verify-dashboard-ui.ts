@@ -1526,7 +1526,6 @@ async function verifyDashboard() {
     let experimental = {
       prLabelTool: false,
       pullRequestArtifacts: false,
-      pluginSystem: false,
     };
     const experimentalRoute = async (route: Route) => {
       if (route.request().method() === "PUT")
@@ -1536,7 +1535,7 @@ async function verifyDashboard() {
     await admin.route("**/api/settings/experimental", experimentalRoute);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(3);
+    await expect(switches).toHaveCount(2);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
     const labelTool = admin.locator("#experimental-pr-label-tool");
     await labelTool.check();
@@ -1554,8 +1553,8 @@ async function verifyDashboard() {
       "Experimental",
     );
     const memberSwitches = experimentalMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(4);
-    await expect(memberSwitches.and(experimentalMember.locator(":disabled"))).toHaveCount(4);
+    await expect(memberSwitches).toHaveCount(2);
+    await expect(memberSwitches.and(experimentalMember.locator(":disabled"))).toHaveCount(2);
     await expect(experimentalMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );

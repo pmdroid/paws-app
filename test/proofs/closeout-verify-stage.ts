@@ -14,7 +14,6 @@ export default {
   ],
   summary:
     "A blocked verifier retries the same head without spending a round. Its finding restarts the implementer and the new candidate passes.",
-  config: "[experimental]\nplugin_system = true\n",
   policy: `specVersion: "0.1"
 items:
   - id: shelves

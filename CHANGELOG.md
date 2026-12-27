@@ -2,6 +2,13 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-27: Installed plugins always run
+
+### Changed
+
+- **The Plugin system switch under Workspace › Experimental is gone.** Every plugin that you installed runs from the next start, and its settings are always on its page under **Workspace › Plugins**. Paws ignores the saved switch. If you had it off, check two things first. Work now waits if a `plugins:` entry in a repository's `.agents/paws.yaml` names a plugin that isn't installed or sets something the plugin doesn't let a repository set, so remove such entries. And Paws can create VMs at an installed cloud VM provider from someone else once its key is saved. To start Paws without its plugins, set `PAWS_PLUGINS=off`.
+- **Doctor no longer checks for the Claude and Codex programs.** Agents run on runner VMs, so the computer that runs Paws doesn't need them.
+
 ## 2026-12-27: exe.dev, Boat and Hetzner no longer ship with Paws
 
 ### Changed
