@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import type { StageTool, ToolRequest, ToolResult } from "../plugins";
 import {
@@ -62,9 +63,12 @@ export async function stageToolResult(name: string, result: RunAgentResult): Pro
     report.output.path !== name + ".out"
   )
     throw new Error("The runner did not return a complete isolated check tool result.");
+  const bytes = await output.arrayBuffer();
+  if (createHash("sha256").update(Buffer.from(bytes)).digest("hex") !== report.output.sha256)
+    throw new Error("The check tool output checksum does not match its receipt.");
   return {
     exitCode: report.exitCode,
-    stdout: await output.text(),
+    stdout: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     stderr: report.stderrTail,
     files: [{ path: report.output.path, source: output }],
   };
