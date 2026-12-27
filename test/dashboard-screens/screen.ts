@@ -124,8 +124,6 @@ export function pluginEntry(
     revision: 1,
     workspace,
     defaults,
-    effective: { ...defaults, ...workspace },
-    sources: {},
     bindings: [],
     canCheck: false,
     ...own,

@@ -366,7 +366,6 @@ test("a VM plugin with a declared key appears without enabling placement", async
       expect((await save("exe-dev", { exeDevStandalone: true })).status).toBe(200);
       expect(await pluginEntry(paws.server, "exe-dev")).toMatchObject({
         workspace: { exeDevStandalone: true },
-        effective: { exeDevStandalone: true, exeDevImage: false },
       });
       expect(await pluginEntry(paws.server, "boat")).toMatchObject({
         workspace: { snapshot: "bsh_123", prepareSnapshot: false },

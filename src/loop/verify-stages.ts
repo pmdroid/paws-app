@@ -52,7 +52,6 @@ type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
   pluginsOn: boolean;
   /* Why: The reason that a stage isn't registered, as the end of a sentence about its plugin. */
   missing?(stageId: string): Promise<string>;
-  pipeline?: VerifyStages["pipeline"];
   signal?: AbortSignal;
   store: Db;
   evidence?: EvidenceSink;
@@ -72,7 +71,6 @@ export function closeoutStages(
 ): VerifyStages {
   const signal = host.signal ?? new AbortController().signal;
   return {
-    pipeline: host.pipeline,
     async resolve(stageId, config, checkId) {
       const hold = (reason: string) => ({
         hold: `${checkId} needs the ${stageId} plugin, ${reason}`,

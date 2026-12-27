@@ -41,7 +41,13 @@ type DebugResult = {
   delegated: boolean;
   pawsUrl?: string | null;
   sessionStartedAt?: number | null;
-  phase?: { phase: string; provider: string | null; since: number; detail: string | null } | null;
+  phase?: {
+    phase: string;
+    provider: string | null;
+    providerLabel?: string;
+    since: number;
+    detail: string | null;
+  } | null;
 };
 
 const PHASE_STATES: Readonly<Record<string, ItemState>> = {
@@ -55,7 +61,7 @@ function vmRow({ delegated, phase }: DebugResult): string {
   let detail: string | null;
   if (phase) {
     const parts = [issueVmPhaseLabel(phase.phase)];
-    if (phase.provider) parts.push(issueVmProviderLabel(phase.provider));
+    if (phase.provider) parts.push(issueVmProviderLabel({ ...phase, provider: phase.provider }));
     if (Number.isFinite(phase.since))
       parts.push(durationLabel(Math.max(0, Date.now() - phase.since)));
     status = statusGlyph({

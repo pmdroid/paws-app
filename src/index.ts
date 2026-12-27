@@ -258,6 +258,7 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
 import {
+  builtInVms,
   runSettingsOf,
   vmPluginKey,
   type AgentProvider,
@@ -441,8 +442,7 @@ import {
   enabledIssueVmProviders,
   issueVmProviderVmId,
   pluginVmId,
-  BOAT_SNAPSHOT_EVERY_MS,
-  BOAT_SNAPSHOT_JOB,
+  VM_SNAPSHOT_EVERY_MS,
   createVmSnapshots,
   createIssueVmSweep,
   ISSUE_VM_ADVANCE_JOB,
@@ -947,7 +947,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const { config: hootConfig } = hoot;
   const exporter = costExporter(installedPlugins);
   const monitoring = monitoringExporter(installedPlugins);
-  const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
+  const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders, setupVms);
   const installedAgents = () => [
     ...bundledAgents,
     ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
@@ -1980,8 +1980,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (job && !snapshotJobs.has(id)) snapshotJobs.set(id, job);
   }
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    exeDevVmAdapter,
-    boatVmAdapter: boatAdapter,
+    ...builtInVms({ exeDev: exeDevVmAdapter, boat: boatAdapter }),
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: (provider) => issueVmBootstrap(provider),
     installed: {
@@ -2019,6 +2018,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const issueVmBootstrap = createIssueVmBootstrap({
     tailscaleAuthKey,
     providers: [
+      exeDevProvider,
       boatProvider,
       ...installedVms.flatMap(({ definition, adapter }) =>
         typeof adapter.exec === "function"
@@ -2028,7 +2028,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ],
     guardBootstrap: (id, name, action) =>
       id === "boat" ? boatAdapter.bootstrap.withBootstrapFirewall(name, action) : action(),
-    exeDev: exeDevProvider,
     ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
     installer: () => {
       try {
@@ -2973,7 +2972,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }),
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
-      created.jobs.register(BOAT_SNAPSHOT_JOB, (_job, context) =>
+      created.jobs.register(JOB_KIND.vmSnapshots, (_job, context) =>
         whileJobSlotReleased(async () => {
           const jobs = [...snapshotJobs.values()].map((job) => job.run(context.signal));
           const results = await Promise.allSettled(jobs);
@@ -2982,9 +2981,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }),
       );
       await enqueueJobOnce(store, {
-        queue: BOAT_SNAPSHOT_JOB,
-        jobKey: BOAT_SNAPSHOT_JOB,
-        recurringEveryMs: BOAT_SNAPSHOT_EVERY_MS,
+        queue: JOB_KIND.vmSnapshots,
+        jobKey: JOB_KIND.vmSnapshots,
+        recurringEveryMs: VM_SNAPSHOT_EVERY_MS,
         now: Date.now(),
       });
       created.jobs.register(ISSUE_VM_ADVANCE_JOB, async (job) => {

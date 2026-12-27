@@ -23,7 +23,7 @@ const at = (minute: number, second = 0) =>
 function attempt(change: Partial<StatusIssueVmAttempt> = {}): StatusIssueVmAttempt {
   return {
     attempt: 1,
-    provider: "exe-dev",
+    provider: "acme-vm",
     state: "creating",
     runner: null,
     host: null,
@@ -89,7 +89,7 @@ describe("issue VM setup view", () => {
 
   test("each setup step reads as its own row while the VM is built", () => {
     const vm = (phase: StatusIssueVm["phase"], since: string): StatusIssueVm => ({
-      provider: "exe-dev",
+      provider: "acme-vm",
       state: "creating",
       phase,
       since,
@@ -140,7 +140,7 @@ describe("issue VM setup view", () => {
     });
     const setup = view({
       issueVm: {
-        provider: "exe-dev",
+        provider: "acme-vm",
         state: "awake",
         phase: "online",
         since: at(7),
@@ -161,7 +161,7 @@ describe("issue VM setup view", () => {
   test("VM created, runner online and agent started are three separate steps", () => {
     const setup = view({
       state: "running",
-      issueVm: { provider: "exe-dev", state: "awake", phase: "ready", since: at(8), detail: null },
+      issueVm: { provider: "acme-vm", state: "awake", phase: "ready", since: at(8), detail: null },
       attempts: [
         attempt({
           state: "awake",
@@ -194,17 +194,17 @@ describe("issue VM setup view", () => {
   test("a provider timeout keeps its redacted failure and says Paws replaces it", () => {
     const setup = view({
       issueVm: {
-        provider: "exe-dev",
+        provider: "acme-vm",
         state: "failed",
         phase: "failed",
         since: at(10),
-        detail: "exe.dev did not create the VM within 10 minutes",
+        detail: "Acme VMs did not create the VM within 10 minutes",
       },
       attempts: [
         attempt({
           state: "failed",
           endedAt: at(10),
-          failure: "exe.dev did not create the VM within 10 minutes",
+          failure: "Acme VMs did not create the VM within 10 minutes",
         }),
       ],
     });
@@ -221,11 +221,11 @@ describe("issue VM setup view", () => {
         state: "failed",
         label: "VM created: failed",
         at: at(10),
-        detail: "exe.dev did not create the VM within 10 minutes",
+        detail: "Acme VMs did not create the VM within 10 minutes",
       }),
     ]);
     const html = issueVmSetupSection(setup, false);
-    expect(html).toContain("exe.dev did not create the VM within 10 minutes");
+    expect(html).toContain("Acme VMs did not create the VM within 10 minutes");
     expect(html).not.toContain("Agent started");
   });
 
@@ -241,10 +241,10 @@ describe("issue VM setup view", () => {
   test("a successful replacement keeps the failed attempt listed above the new one", () => {
     const setup = view({
       state: "running",
-      issueVm: { provider: "boat", state: "awake", phase: "ready", since: at(25), detail: null },
+      issueVm: { provider: "harbor", state: "awake", phase: "ready", since: at(25), detail: null },
       attempts: [
         attempt({
-          provider: "boat",
+          provider: "harbor",
           state: "failed",
           createdAt: at(2),
           runnerInstallAt: at(4),
@@ -253,7 +253,7 @@ describe("issue VM setup view", () => {
         }),
         attempt({
           attempt: 2,
-          provider: "boat",
+          provider: "harbor",
           state: "awake",
           requestedAt: at(12),
           createdAt: at(15),
@@ -315,7 +315,7 @@ describe("issue VM setup view", () => {
     });
     const waking = view({
       issueVm: {
-        provider: "exe-dev",
+        provider: "acme-vm",
         state: "asleep",
         phase: "waking",
         since: at(21),
@@ -332,7 +332,7 @@ describe("issue VM setup view", () => {
     expect(waking!.settingUp).toBe(true);
     const started = view({
       state: "running",
-      issueVm: { provider: "exe-dev", state: "awake", phase: "ready", since: at(23), detail: null },
+      issueVm: { provider: "acme-vm", state: "awake", phase: "ready", since: at(23), detail: null },
       attempts: [{ ...reused, state: "awake" }],
       runStartedAt: at(23),
     });
@@ -347,9 +347,21 @@ describe("issue VM setup view", () => {
 describe("issue VM view", () => {
   const queuedAt = at(0);
   const hetzner = (phase: StatusIssueVm["phase"], since: string, detail: string | null = null) =>
-    ({ provider: "hetzner", state: "creating", phase, since, detail }) satisfies StatusIssueVm;
+    ({
+      provider: "hetzner",
+      providerLabel: "Hetzner Cloud",
+      state: "creating",
+      phase,
+      since,
+      detail,
+    }) satisfies StatusIssueVm;
   const vmAttempt = (change: Partial<StatusIssueVmAttempt> = {}) =>
-    attempt({ provider: "hetzner", requestedAt: at(1), ...change });
+    attempt({
+      provider: "hetzner",
+      providerLabel: "Hetzner Cloud",
+      requestedAt: at(1),
+      ...change,
+    });
 
   function vmView(input: {
     state?: ItemState;
@@ -596,7 +608,7 @@ describe("issue VM view", () => {
 
   test("a reused VM wakes instead of being created", () => {
     const shown = vmView({
-      issueVm: { provider: "exe-dev", state: "asleep", phase: "waking", since: at(21) },
+      issueVm: { provider: "acme-vm", state: "asleep", phase: "waking", since: at(21) },
       attempts: [
         attempt({ state: "asleep", createdAt: at(1), runnerOnlineAt: at(2), reusedAt: at(20) }),
       ],
@@ -663,7 +675,7 @@ describe("issue page VM setup", () => {
     for (const mode of ["simple", "detailed"] as const) {
       const html = page(
         mode,
-        { provider: "exe-dev", state: "creating", phase: "installing", since: at(5), detail: null },
+        { provider: "acme-vm", state: "creating", phase: "installing", since: at(5), detail: null },
         [attempt({ createdAt: at(3), runnerInstallAt: at(5) })],
       );
       expect(slot(html, "status")).toContain("<span>Installing the Paws runner</span>");
@@ -688,12 +700,12 @@ describe("issue page VM setup", () => {
   test("a running item whose replacement VM is still connecting shows VM setup, not work", () => {
     const html = page(
       "detailed",
-      { provider: "boat", state: "awake", phase: "connecting", since: at(20), detail: null },
+      { provider: "harbor", state: "awake", phase: "connecting", since: at(20), detail: null },
       [
-        attempt({ provider: "boat", state: "failed", runnerOnlineAt: at(3), endedAt: at(9) }),
+        attempt({ provider: "harbor", state: "failed", runnerOnlineAt: at(3), endedAt: at(9) }),
         attempt({
           attempt: 2,
-          provider: "boat",
+          provider: "harbor",
           state: "awake",
           requestedAt: at(12),
           createdAt: at(15),

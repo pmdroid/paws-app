@@ -11,7 +11,13 @@ import { z } from "zod";
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
 import { createClaudeProvider } from "../../packages/plugin-claude/src/plugin";
 import { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
+import { boatCatalogue } from "../../packages/plugin-boat/src/catalogue";
+import { type createBoatVmPlugin, boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
+import { exeDevCatalogue } from "../../packages/plugin-exe-dev/src/catalogue";
+import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
+import { hetznerCatalogue } from "../../packages/plugin-hetzner/src/catalogue";
 import { createHetznerPackage, isHetznerVmPlugin } from "../../packages/plugin-hetzner/src/package";
+import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
 import { createOpencodeProvider } from "../../packages/plugin-opencode/src/plugin";
 import { VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
@@ -362,9 +368,7 @@ export function builtinAgentProviders(
     createOpencodeProvider(undefined, now, request),
   ];
 }
-export { boatCatalogue } from "../../packages/plugin-boat/src/catalogue";
-export { exeDevCatalogue } from "../../packages/plugin-exe-dev/src/catalogue";
-export { hetznerCatalogue } from "../../packages/plugin-hetzner/src/catalogue";
+export { boatCatalogue, exeDevCatalogue, hetznerCatalogue };
 
 export {
   runVmProviderContract,
@@ -382,9 +386,73 @@ export {
   pluginInputOutdated,
   validatePluginInput,
   resolvePluginInputs,
-  safeStageConfig,
   PluginConfigError,
   type PluginInputs,
 } from "./configuration";
 
 export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";
+
+export type PreparedVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
+
+export function shippedVmProviders() {
+  return [
+    {
+      id: exeDevVmDefinition.name,
+      ...exeDevVmDefinition.vm,
+      key: vmKeyOf(exeDevVmDefinition),
+      catalogue: exeDevCatalogue,
+    },
+    {
+      id: boatVmDefinition.name,
+      ...boatVmDefinition.vm,
+      key: vmKeyOf(boatVmDefinition),
+      catalogue: boatCatalogue,
+    },
+    {
+      id: hetznerVmDefinition.name,
+      ...hetznerVmDefinition.vm,
+      key: vmKeyOf(hetznerVmDefinition),
+      catalogue: hetznerCatalogue(),
+      allocationLedger: true,
+    },
+  ] as const;
+}
+
+type VmProviderExceptions = Readonly<{
+  keyName?: string;
+  bareSnapshotScope?: true;
+  deletedOnStop?: string;
+}>;
+
+/* Security: Names that stored keys and account-wide snapshots already use must stay, or Paws loses track of them. New providers need no entry. */
+const EXCEPTIONS: Readonly<Record<string, VmProviderExceptions>> = {
+  [exeDevVmDefinition.name]: { keyName: "exeDev" },
+  [boatVmDefinition.name]: {
+    bareSnapshotScope: true,
+    deletedOnStop: "Turn zero data retention off for the boat account, then try again.",
+  },
+};
+
+export function vmProviderExceptions(id: string): VmProviderExceptions {
+  return Object.hasOwn(EXCEPTIONS, id) ? EXCEPTIONS[id]! : {};
+}
+
+/* Why: Their drivers use more of the adapter than an installed plugin has to offer, so they get the adapters the caller made. */
+export function builtInVms<Remote>(adapters: { exeDev: Remote; boat: PreparedVmAdapter }) {
+  return {
+    remoteVms: [
+      {
+        definition: exeDevVmDefinition,
+        catalogue: exeDevCatalogue,
+        adapter: adapters.exeDev,
+        createWith: (values: Readonly<Record<string, unknown>>) => ({
+          runnerImage: values.exeDevImage === true,
+          standalone: values.exeDevStandalone === true,
+        }),
+      },
+    ],
+    preparedVms: [
+      { definition: boatVmDefinition, catalogue: boatCatalogue, adapter: adapters.boat },
+    ],
+  };
+}

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { JsonValue, PluginDefinition } from "./api";
-import { pluginSettingsOf, runSettingsOf } from "./settings";
+import { runSettingsOf } from "./settings";
 import { wrongSetting } from "./vm-settings";
 
 type Values = Readonly<Record<string, JsonValue>>;
@@ -44,10 +44,6 @@ function safe(value: unknown, slots: Set<string>, seen = new Set<object>()): val
       key !== "__proto__" &&
       safe(v, slots, seen),
   );
-}
-
-export function safeStageConfig(value: unknown, definition: PluginDefinition): value is JsonValue {
-  return safe(value, new Set(pluginSettingsOf(definition)?.secrets?.map((slot) => slot.id)));
 }
 
 function freeze<T>(value: T): T {

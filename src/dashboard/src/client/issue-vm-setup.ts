@@ -259,7 +259,7 @@ export function issueVmSetupView(input: SetupInput): IssueVmSetupView | null {
     const [tone, label] = attemptTone(attempt, current);
     return {
       attempt: attempt.attempt,
-      provider: issueVmProviderLabel(attempt.provider),
+      provider: issueVmProviderLabel(attempt),
       runner: attempt.runner,
       host: attempt.host,
       label,
@@ -560,7 +560,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
       ms: status === "skipped" || status === "reused" ? null : ms(from ?? null, to),
     };
   });
-  const provider = latest ? issueVmProviderLabel(latest.provider) : "";
+  const provider = latest ? issueVmProviderLabel(latest) : "";
   const capacity = waiting ? CAPACITY.exec(issueVm?.detail ?? "") : null;
   const waitLine = (issueVm?.detail ?? "").replace(/^Waiting for an issue VM:\s*/, "").trim();
   const failure = latest?.failure ?? null;

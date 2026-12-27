@@ -2,40 +2,10 @@ import { readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { storedSecrets, readSecretFile, saveSecret, secretFileExists } from "../credentials";
 import { journalCaught } from "../journal";
-import {
-  boatVmDefinition,
-  exeDevVmDefinition,
-  hetznerVmDefinition,
-  exeDevCatalogue,
-  boatCatalogue,
-  hetznerCatalogue,
-  vmKeyOf,
-} from "../plugins";
+import { shippedVmProviders } from "../plugins";
 import { pawsPaths } from "./paths";
 
-export function vmProviders() {
-  return [
-    {
-      id: exeDevVmDefinition.name,
-      ...exeDevVmDefinition.vm,
-      key: vmKeyOf(exeDevVmDefinition),
-      catalogue: exeDevCatalogue,
-    },
-    {
-      id: boatVmDefinition.name,
-      ...boatVmDefinition.vm,
-      key: vmKeyOf(boatVmDefinition),
-      catalogue: boatCatalogue,
-    },
-    {
-      id: hetznerVmDefinition.name,
-      ...hetznerVmDefinition.vm,
-      key: vmKeyOf(hetznerVmDefinition),
-      catalogue: hetznerCatalogue(),
-      allocationLedger: true,
-    },
-  ] as const;
-}
+export const vmProviders = shippedVmProviders;
 
 export function vmProviderInfo(id: string) {
   return vmProviders().find((p) => p.id === id);
@@ -65,9 +35,6 @@ export function savedVmProviderKeys(home: string) {
         : [];
     }),
   ];
-}
-export function boatTokenPath(home: string) {
-  return vmProviderTokenPath(home, boatVmDefinition.name);
 }
 
 export function readVmProviderToken(home: string, id: string, migrate = true): string | null {

@@ -14,35 +14,28 @@ import {
   type VmState,
 } from "../provisioning";
 import {
-  boatCatalogue,
-  boatVmDefinition,
-  type createBoatVmPlugin,
-  hasBoatCode,
+  vmProviderExceptions,
+  type PreparedVmAdapter,
   type VmLifecycleReporter,
   type VmProviderPlugin,
   type VmRunnerBootstrap,
 } from "../plugins";
 import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { createBudget, type CreateBudget } from "./budget";
-import {
-  createProviderIssueVmDriver,
-  installFailureMessage,
-  type IssueVmDriverOptions,
-  type ProviderIssueVms,
-} from "./driver";
+import { installFailureMessage } from "./driver";
 import { issueVmAptCommand } from "./resources";
 import type { StartQueue } from "./start-queue";
 
 import { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
-export type IssueBoatVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
 
 export type PreparedSnapshots = {
   find(options?: Readonly<Record<string, JsonValue>>): Promise<string | null>;
   reject(snapshot: string, reason: string): Promise<void>;
 };
 
-export type BoatIssueVmOptions = {
-  adapter: IssueBoatVmAdapter;
+type PreparedIssueVmOptions = {
+  provider: string;
+  adapter: PreparedVmAdapter;
   bootstrap: Omit<RunnerBootstrap, "installKey">;
   prepared?: PreparedSnapshots;
   queue: StartQueue;
@@ -57,7 +50,7 @@ export type BoatIssueVmOptions = {
   installMs?: number;
 };
 
-export type BoatIssueVmCreate = {
+export type PreparedIssueVmCreate = {
   name: string;
   key: string;
   snapshot: string | null;
@@ -71,19 +64,19 @@ export type BoatIssueVmCreate = {
   reporter?: VmLifecycleReporter;
 };
 
-export type BoatIssueVm = EnrolledRunner & { name: string; id: string };
+export type PreparedIssueVm = EnrolledRunner & { name: string; id: string };
 
-export type BoatImageVm = Pick<
-  BoatIssueVmCreate,
+export type PreparedImageVm = Pick<
+  PreparedIssueVmCreate,
   "name" | "key" | "size" | "signal" | "budgetMs"
 > & {
   ttlSeconds: number;
 };
 
-export type BoatIssueVms = {
-  installImage(input: BoatImageVm & { token: string; agents: string | null }): Promise<void>;
-  checkImage(input: BoatImageVm & { snapshot: string }): Promise<void>;
-  create(input: BoatIssueVmCreate): Promise<BoatIssueVm>;
+export type PreparedIssueVms = {
+  installImage(input: PreparedImageVm & { token: string; agents: string | null }): Promise<void>;
+  checkImage(input: PreparedImageVm & { snapshot: string }): Promise<void>;
+  create(input: PreparedIssueVmCreate): Promise<PreparedIssueVm>;
   sleep(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   wake(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   remove(name: string, reporter?: VmLifecycleReporter): Promise<"deleted" | "missing">;
@@ -96,8 +89,7 @@ const SYSTEM_CLOCK: BootstrapClock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
-type RemoteVmOptions = Omit<BoatIssueVmOptions, "adapter"> & {
-  provider: string;
+type RemoteVmOptions = Omit<PreparedIssueVmOptions, "adapter"> & {
   imageOptions?: Readonly<Record<string, JsonValue>>;
   adapter: VmProviderPlugin["adapter"];
   strategy: Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
@@ -171,7 +163,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
   }
 
   async function boot(
-    input: Pick<BoatIssueVmCreate, "name" | "owned" | "reporter">,
+    input: Pick<PreparedIssueVmCreate, "name" | "owned" | "reporter">,
     budget: CreateBudget,
     allocate: () => Promise<string>,
   ): Promise<string> {
@@ -225,14 +217,11 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
       budget.check("stopping");
       await stop(name, options.sleepMs ?? 60_000, budget);
     } catch (error) {
-      if (
-        options.provider === "boat" &&
-        error instanceof IssueVmLifecycleError &&
-        error.code === "lost"
-      )
+      const { deletedOnStop } = vmProviderExceptions(options.provider);
+      if (deletedOnStop && error instanceof IssueVmLifecycleError && error.code === "lost")
         throw new IssueVmLifecycleError(
           "retention",
-          `boat deleted ${name} when it stopped, so issue VMs can't sleep between turns. Turn zero data retention off for the boat account, then try again.`,
+          `${options.provider} deleted ${name} when it stopped, so issue VMs can't sleep between turns. ${deletedOnStop}`,
         );
       throw error;
     }
@@ -240,7 +229,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
   }
 
   async function install(
-    input: Pick<BoatIssueVmCreate, "name" | "owned" | "reporter" | "mintToken">,
+    input: Pick<PreparedIssueVmCreate, "name" | "owned" | "reporter" | "mintToken">,
     budget: CreateBudget,
   ): Promise<void> {
     budget.check("installing the runner");
@@ -269,7 +258,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
     await options.strategy.install(context);
   }
 
-  const images: Pick<BoatIssueVms, "installImage" | "checkImage"> = {
+  const images: Pick<PreparedIssueVms, "installImage" | "checkImage"> = {
     async installImage({ token, agents, ...input }) {
       const budget = createBudget(clock, input.name, input);
       const { name, key, size, ttlSeconds } = input;
@@ -304,13 +293,15 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
   return { images, boot, createVm, proveSleep, install, state, reach, stop, resume };
 }
 
-export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
+const keyReused = (error: unknown) =>
+  isProvisioningError(error) && error.detail?.split(":")[0] === "idempotency_key_reused";
+
+export function createPreparedIssueVms(options: PreparedIssueVmOptions): PreparedIssueVms {
   const { adapter, bootstrap } = options;
   const clock = options.clock ?? SYSTEM_CLOCK;
   const { images, boot, createVm, proveSleep, install, state, reach, stop, resume } =
     createRemoteVmLifecycle({
       ...options,
-      provider: "boat",
       strategy: adapter.bootstrap,
       sleep: true,
     });
@@ -330,10 +321,11 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
           } catch (error) {
             const missing = isProvisioningError(error) && error.code === "missing";
             // Why: An interrupted create may have used this key without the snapshot; that VM is reused.
-            if (!missing && !hasBoatCode(error, "idempotency_key_reused")) throw error;
+            if (!missing && !keyReused(error)) throw error;
             const lost = prepared;
             prepared = null;
-            if (missing) await options.prepared?.reject(lost, "boat no longer has it");
+            if (missing)
+              await options.prepared?.reject(lost, `${options.provider} no longer has it`);
             return createVm(name, budget, size, {
               key: missing ? `${key}-base` : key,
               from: null,
@@ -430,12 +422,4 @@ export function createBoatIssueVms(options: BoatIssueVmOptions): BoatIssueVms {
       return adapter.delete(name);
     },
   };
-}
-
-export function createBoatIssueVmDriver(vms: ProviderIssueVms, options: IssueVmDriverOptions) {
-  return createProviderIssueVmDriver(
-    { id: boatVmDefinition.name, ...boatVmDefinition.vm, catalogue: boatCatalogue },
-    vms,
-    options,
-  );
 }

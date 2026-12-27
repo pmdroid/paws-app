@@ -37,10 +37,8 @@ try {
     await page.reload();
     await expect(toggle).toBeChecked({ checked: width !== 1440 });
     await expect(count).toHaveValue("3");
-    await page.locator("#plugin-repository").selectOption("acme/web");
-    await expect(count).toBeDisabled();
-    await expect(count).toHaveValue("4");
-    await expect(form.getByText(/Set on main/)).toBeVisible();
+    await expect(page.locator("#plugin-repository")).toHaveCount(0);
+    await expect(form.getByText(/A repository can set its own value/)).toHaveCount(1);
     for (const label of ["Connect", "Replace"]) {
       await form.getByLabel("access", { exact: true }).fill("private-marker");
       await button(label).click();

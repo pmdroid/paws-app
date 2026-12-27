@@ -116,7 +116,7 @@ export type RunningSession = {
 };
 type Session = { userId: string; role: string };
 const KVM =
-  '<p class="muted">KVM: not known. Check that Linux exposes <code>/dev/kvm</code> before hosting microVMs. Without KVM, use exe.dev, Boat or Hetzner for cloud issue VMs.</p>';
+  '<p class="muted">KVM: not known. Check that Linux exposes <code>/dev/kvm</code> before hosting microVMs. Without KVM, use a cloud provider for issue VMs.</p>';
 const VM_HOST_FIELDS = [
   ["vmVcpus", "vCPUs per VM", 1, 32],
   ["vmMemoryGb", "Memory per VM (GB)", 1, 128],

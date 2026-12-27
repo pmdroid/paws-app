@@ -1,4 +1,4 @@
-import { readExeDevToken, readTailscaleAuthKey } from "../config";
+import { readTailscaleAuthKey, readVmProviderToken } from "../config";
 export { isTailnetUrl } from "../config";
 import type { VmTokenReader } from "./types";
 
@@ -64,7 +64,7 @@ export type {
 } from "./types";
 
 export function exeDevTokenReader(home: string): VmTokenReader {
-  return () => readExeDevToken(home);
+  return () => readVmProviderToken(home, "exe-dev");
 }
 
 // Why: Reads the `tailscale-authkey` key each time, so a key saved later is picked up.

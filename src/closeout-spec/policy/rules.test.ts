@@ -415,6 +415,10 @@ describe("probes in repository config", () => {
       "`.agents/paws.yaml` is invalid: /probes must be array",
     );
     expectBlocked(
+      await origin({ [PUBLIC_POLICY_PATH]: BARE_POLICY, [PAWS]: "version: 1\npipeline: []\n" }),
+      "`.agents/paws.yaml` is invalid: replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
+    );
+    expectBlocked(
       await origin({ [PUBLIC_POLICY_PATH]: BARE_POLICY, [PAWS]: pawsProbes("failOn: P4") }),
       `${PAWS}: /probes/0/failOn must be equal to one of the allowed values`,
     );

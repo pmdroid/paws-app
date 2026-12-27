@@ -66,7 +66,7 @@ export function createRemoteIssueVms({
 }: {
   adapter: RemoteVmAdapter;
   loadBootstrap: () => Promise<RunnerBootstrap>;
-  loadSettings: () => Promise<{ exeDevImage: boolean; exeDevStandalone: boolean }>;
+  loadSettings: () => Promise<{ runnerImage: boolean; standalone: boolean }>;
   remember: (name: string, id: string, imageFallback?: boolean) => void | Promise<void>;
   clock?: BootstrapClock;
 }): ProviderIssueVms {
@@ -103,11 +103,9 @@ export function createRemoteIssueVms({
   return {
     async create(input) {
       const bootstrap = await loadBootstrap();
-      const { exeDevImage, exeDevStandalone } = await loadSettings();
-      const version = exeDevImage ? bootstrap.runnerVersion : undefined;
-      const size: RequestedVmSize = exeDevStandalone
-        ? { ...input.size, standalone: true }
-        : input.size;
+      const { runnerImage, standalone } = await loadSettings();
+      const version = runnerImage ? bootstrap.runnerVersion : undefined;
+      const size: RequestedVmSize = standalone ? { ...input.size, standalone: true } : input.size;
       const started = clock.now();
       const budget = createBudget(clock, input.name, input);
       budget.check("creating the VM");

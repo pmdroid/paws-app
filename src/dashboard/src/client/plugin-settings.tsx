@@ -41,13 +41,10 @@ type Entry = {
   revision: number;
   workspace: Values;
   defaults: Values;
-  effective: Values;
-  sources: Record<string, string>;
-  mainCommit?: string;
   bindings: { id: string; label: string; help?: string; version: number }[];
   canCheck: boolean;
 };
-type Listing = { admin: boolean; pluginSystem?: boolean; repositories: string[]; entries: Entry[] };
+type Listing = { admin: boolean; pluginSystem?: boolean; entries: Entry[] };
 type Health = {
   state: "working" | "limited" | "rejected" | "unreachable";
   facts: { name: string; text: string }[];
@@ -194,15 +191,8 @@ function Field({
   return <p>{unsupported}</p>;
 }
 
-export async function pluginSettingsRequest(
-  engine: string,
-  method: string,
-  body?: unknown,
-  repo = "",
-) {
-  const url = new URL("/api/settings/plugins", engine);
-  if (repo) url.searchParams.set("repository", repo);
-  const response = await fetch(url, {
+export async function pluginSettingsRequest(engine: string, method: string, body?: unknown) {
+  const response = await fetch(new URL("/api/settings/plugins", engine), {
     method,
     cache: "no-store",
     headers: { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) },
@@ -247,15 +237,13 @@ function PluginPage({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
-  const [repository, setRepository] = useState("");
   const [changes, setChanges] = useState<Values>();
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [health, setHealth] = useState<Health>();
   const [kind, name = id] = id.split(":");
   const editable = settingsAreEditable();
   const plugin = data?.entries.find((entry) => entry.id === id);
-  const request = (method: string, body?: unknown, repo?: string) =>
-    pluginSettingsRequest(engine, method, body, repo);
+  const request = (method: string, body?: unknown) => pluginSettingsRequest(engine, method, body);
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setNote("");
@@ -269,14 +257,13 @@ function PluginPage({
       setBusy(false);
     }
   };
-  const load = async (repo: string) => {
-    setData(await request("GET", undefined, repo));
+  const load = async () => {
+    setData(await request("GET"));
     setChanges(undefined);
     setSecrets({});
-    setRepository(repo);
   };
   useEffect(() => {
-    void run(() => load(""));
+    void run(load);
   }, [engine]);
   const typed = Object.fromEntries(
     Object.entries(secrets).flatMap(([slot, value]) =>
@@ -293,7 +280,7 @@ function PluginPage({
         ...(Object.keys(typed).length ? { secrets: typed } : {}),
       });
       setSecrets({});
-      await load(repository);
+      await load();
       setHealth(undefined);
       if (kind === "vm-provider") connection.reload();
       setNote(
@@ -304,7 +291,7 @@ function PluginPage({
     run(async () => {
       await request(secret ? "POST" : "DELETE", { id, slot, version, secret });
       setHealth(undefined);
-      await load(repository);
+      await load();
       setNote(secret ? "Credential saved." : "Credential removed.");
     });
   const admin = editable && data?.admin === true;
@@ -331,11 +318,7 @@ function PluginPage({
       {error && (
         <p role="alert">
           {error}{" "}
-          <button
-            className="btn compact"
-            disabled={busy}
-            onClick={() => void run(() => load(repository))}
-          >
+          <button className="btn compact" disabled={busy} onClick={() => void run(load)}>
             Reload
           </button>
         </p>
@@ -374,39 +357,20 @@ function PluginPage({
           {admin && plugin.canEdit && plugin.restartRequired && (
             <p className="ds-hint">Restart Paws after you save to apply changes.</p>
           )}
-          {data.repositories.length > 0 && plugin.repositoryKeys.length > 0 && (
-            <SettingsRow
-              label="Effective settings"
-              hint="Choose a repository to see overrides from .agents/paws.yaml on main."
-              controlId="plugin-repository"
-            >
-              <select
-                id="plugin-repository"
-                value={repository}
-                disabled={busy || dirty}
-                onChange={(e) => void run(() => load(e.target.value))}
-              >
-                <option value="">Workspace defaults</option>
-                {data.repositories.map((entry) => (
-                  <option key={entry}>{entry}</option>
-                ))}
-              </select>
-            </SettingsRow>
-          )}
           {fields.length === 0 && !plugin.secrets?.length && (
             <p className="settings-empty">This plugin has no settings.</p>
           )}
           {fields.map(({ key, schema, label, help, everywhere }) => {
-            const inherited = plugin.sources[key] === "trusted-main";
-            const source = inherited
-              ? `Set on main at ${plugin.mainCommit?.slice(0, 8)}. Edit the repository file to change this value.`
-              : Object.hasOwn(values, key)
-                ? everywhere
-                  ? "Applies to every workspace of this Paws."
-                  : "Workspace setting"
-                : Object.hasOwn(plugin.defaults, key)
-                  ? "Plugin default"
-                  : "Not set";
+            const source = Object.hasOwn(values, key)
+              ? everywhere
+                ? "Applies to every workspace of this Paws."
+                : "Workspace setting."
+              : Object.hasOwn(plugin.defaults, key)
+                ? "Plugin default."
+                : "Not set.";
+            const own =
+              plugin.repositoryKeys.includes(key) &&
+              "A repository can set its own value in .agents/paws.yaml.";
             const change = (value: unknown) => {
               const next = { ...values };
               if (value === undefined) delete next[key];
@@ -414,24 +378,19 @@ function PluginPage({
               setChanges(next);
             };
             return (
-              <SettingsRow key={key} label={label} hint={[help, source].filter(Boolean).join(" ")}>
-                <fieldset
-                  disabled={!admin || !plugin.canEdit || busy || inherited}
-                  className="min-w-0"
-                >
+              <SettingsRow
+                key={key}
+                label={label}
+                hint={[help, source, own].filter(Boolean).join(" ")}
+              >
+                <fieldset disabled={!admin || !plugin.canEdit || busy} className="min-w-0">
                   <Field
                     label={label}
                     schema={schema}
-                    value={
-                      inherited
-                        ? plugin.effective[key]
-                        : Object.hasOwn(values, key)
-                          ? values[key]
-                          : plugin.defaults[key]
-                    }
+                    value={Object.hasOwn(values, key) ? values[key] : plugin.defaults[key]}
                     set={change}
                   />
-                  {admin && plugin.canEdit && !inherited && Object.hasOwn(values, key) && (
+                  {admin && plugin.canEdit && Object.hasOwn(values, key) && (
                     <button
                       type="button"
                       className="btn compact"

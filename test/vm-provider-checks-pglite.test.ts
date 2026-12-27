@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boatTokenPath, exeDevTokenPath, vmProviderTokenPath } from "../src/config";
+import { vmProviderTokenPath } from "../src/config";
 import { removeSecret, saveSecret } from "../src/credentials";
 import { vmProviderChecksSteps, type Db } from "../src/db";
 import { setJournalSink } from "../src/journal";
@@ -102,7 +102,7 @@ describePglite((connect) => {
 
   test("a working ls stores working, a 401 keeps last_working_at, a timeout is unreachable", async () => {
     const { db, home, exe, checks, tick } = await setup(connect);
-    await saveSecret(exeDevTokenPath(home), "exe-token");
+    await saveSecret(vmProviderTokenPath(home, "exe-dev"), "exe-token");
     exe.addVm("one");
     exe.addVm("two", { status: "stopped" });
 
@@ -145,7 +145,7 @@ describePglite((connect) => {
     opened.push(handle);
     const home = mkdtempSync(join(tmpdir(), "paws-vm-checks-"));
     homes.push(home);
-    await saveSecret(boatTokenPath(home), "boat-token");
+    await saveSecret(vmProviderTokenPath(home, "boat"), "boat-token");
     const hang: VmProviderKeyCheck = () => new Promise(() => {});
     const checks = createVmProviderChecks({
       db: handle.db,
@@ -165,11 +165,11 @@ describePglite((connect) => {
     expect(exe.calls).toEqual([]);
     expect(await rows(db)).toEqual([]);
 
-    await saveSecret(exeDevTokenPath(home), "exe-token");
+    await saveSecret(vmProviderTokenPath(home, "exe-dev"), "exe-token");
     await checks.runVmProviderCheck("exe-dev");
     expect(await rows(db)).toHaveLength(1);
 
-    await removeSecret(exeDevTokenPath(home));
+    await removeSecret(vmProviderTokenPath(home, "exe-dev"));
     await checks.runVmProviderChecks();
     expect(await rows(db)).toEqual([]);
     expect(exe.calls).toHaveLength(1);
@@ -180,8 +180,8 @@ describePglite((connect) => {
     opened.push(handle);
     const home = mkdtempSync(join(tmpdir(), "paws-vm-checks-"));
     homes.push(home);
-    await saveSecret(exeDevTokenPath(home), "exe-token");
-    await saveSecret(boatTokenPath(home), "boat-token");
+    await saveSecret(vmProviderTokenPath(home, "exe-dev"), "exe-token");
+    await saveSecret(vmProviderTokenPath(home, "boat"), "boat-token");
     const ran: string[] = [];
     const stub =
       (name: string): VmProviderKeyCheck =>
@@ -201,7 +201,7 @@ describePglite((connect) => {
 
   test("the journal has one line per state change and none for an unchanged state", async () => {
     const { home, exe, checks } = await setup(connect);
-    await saveSecret(exeDevTokenPath(home), "exe-token");
+    await saveSecret(vmProviderTokenPath(home, "exe-dev"), "exe-token");
     const lines: string[] = [];
     const restore = setJournalSink((line) => lines.push(line));
     try {

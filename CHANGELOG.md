@@ -2,6 +2,12 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-27: Plugin pages no longer show repository values
+
+### Changed
+
+- **`GET /api/settings/plugins` no longer answers `effective`, `sources` and `mainCommit`, and ignores `?repository=`.** A script that read them uses `workspace` and `defaults` instead. `repositories` is there only for an admin, beside `githubIssues`. A plugin's page under **Workspace › Plugins** shows the plugin defaults and the workspace values, and each setting that a repository can set for itself says so. What `.agents/paws.yaml` sets still applies to work in that repository; read it in that file.
+
 ## 2026-11-26: Paws no longer reads config.toml
 
 ### Changed

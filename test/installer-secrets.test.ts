@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureLayout, pawsPaths, readExeDevToken } from "../src/config";
+import { ensureLayout, pawsPaths, readVmProviderToken } from "../src/config";
 import { saveSecret } from "../src/credentials";
 import {
   BROWSER_SETUP_LINE,
@@ -92,7 +92,7 @@ test("secrets already on disk stay as they are", async () => {
   const before = readFileSync(path, "utf8");
   run();
   expect(readFileSync(path, "utf8")).toBe(before);
-  expect(readExeDevToken(home)).toBe("exe-dev-token-ee4");
+  expect(readVmProviderToken(home, "exe-dev")).toBe("exe-dev-token-ee4");
 });
 
 test("the default env file is the user unit's EnvironmentFile", () => {

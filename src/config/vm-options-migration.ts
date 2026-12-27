@@ -44,3 +44,28 @@ export function migrateVmOptions(sections: SettingSections): SettingSections {
     ? { ...sections, vm_options: { ...options, installation, legacyMoved: true } }
     : sections;
 }
+
+/* Why: Sizes were saved for each provider until every issue VM got its size from the repository. */
+const LEGACY_SIZE_KEYS = {
+  "exe-dev": ["cpu", "memory_gb", "disk_gb", "image", "pool"],
+  boat: ["cpu", "memory_gb"],
+};
+
+export function isLegacyVmSizeSection(section: string): boolean {
+  return /^vm_sizes\.(exe-dev|boat)$/.test(section);
+}
+
+export function withoutLegacyMemberVm(sections: SettingSections): SettingSections {
+  const { member_vm: legacy, ...rest } = sections;
+  if (legacy === undefined) return sections;
+  if (rest["vm_sizes"] !== undefined) return rest;
+  const old = legacy as Record<string, unknown>;
+  const provider = old["provider"] === "boat" ? "boat" : "exe-dev";
+  const keys = LEGACY_SIZE_KEYS[provider].filter((key) => old[key] !== undefined);
+  const vmSizes = {
+    ...(old["provider"] === provider ? { provider } : {}),
+    ...(old["off_providers"] === undefined ? {} : { off_providers: old["off_providers"] }),
+    ...(keys.length ? { [provider]: Object.fromEntries(keys.map((key) => [key, old[key]])) } : {}),
+  };
+  return Object.keys(vmSizes).length ? { ...rest, vm_sizes: vmSizes } : rest;
+}

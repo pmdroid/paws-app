@@ -72,7 +72,7 @@ const RECORDS: TimeCostRecords = {
       id: "vm",
       itemId: "item-1",
       workspaceId: "w",
-      provider: "boat",
+      provider: "harbor",
       state: "asleep",
       createdAt: T0 + 2 * MIN,
       stateAt: T0,
@@ -368,7 +368,7 @@ describe("table", () => {
       attempts: [
         {
           attempt: 1,
-          provider: "Boat",
+          provider: "Harbor",
           runner: null,
           host: null,
           label: "Installing the runner",
