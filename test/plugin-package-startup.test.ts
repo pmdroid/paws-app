@@ -192,7 +192,7 @@ test("each broken plugin is left out with its reason, and the others start", asy
   expect(globalThis).not.toHaveProperty("ranChanged");
 });
 
-test("only our own package may carry Claude's, Codex's or OpenCode's ID, and runners keep their own copy for now", async () => {
+test("only our own package may carry Claude's, Codex's or OpenCode's ID, and runners keep their own copy", async () => {
   const { db, start } = await fixture();
   const agent = (id: string, before = "") => `
     ${before}
@@ -229,9 +229,6 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and run
   expect(kept.ownAgents.map(({ definition }) => definition.name)).toEqual(["claude"]);
   expect(kept.agentProviders.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
   const details = installedPluginChecks(kept).map(({ detail }) => detail);
-  expect(details).toContain(
-    "Version 3.0.0 is running. Runners use their own copy of this agent for now.",
-  );
   expect(details).toContain("Version 3.0.0: The plugin failed to start.");
   expect(details).toContain("Version 3.0.0 is running.");
 });

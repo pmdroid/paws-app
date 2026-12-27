@@ -243,7 +243,7 @@ export function createPluginPackages(options: {
   }
 
   async function listedIntegrity(name: string, version: string, signal: AbortSignal) {
-    const found = await registry.fetchPackage(name, null, signal).catch(unreachable);
+    const found = await registry.fetchPackage(name, signal).catch(unreachable);
     const listed = found.status === "ok" ? found.versions[version] : undefined;
     if (!listed) throw new PluginPackageError(`npm has no version ${version} of ${name}.`);
     const integrity = sha512Of(listed.integrity);

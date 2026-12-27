@@ -90,7 +90,7 @@ async function fixture() {
   });
   const publish = (bytes: Uint8Array, version = "1.0.0") => {
     const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
-    npm.publish(NAME, version, { publishedAt: NOW, integrity });
+    npm.publish(NAME, version, { dist: { integrity } });
     downloads.set(`paws-tracker-${version}.tgz`, new Uint8Array(bytes));
   };
   const start = (store = db) =>

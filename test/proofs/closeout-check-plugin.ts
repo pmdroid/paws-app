@@ -62,8 +62,7 @@ async function install() {
     { path: "package/plugin.js", body: CODE },
   ]);
   npm.publish(NAME, VERSION, {
-    publishedAt: Date.now(),
-    integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}`,
+    dist: { integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}` },
   });
   const packages = createPluginPackages({
     store,

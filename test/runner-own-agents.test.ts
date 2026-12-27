@@ -8,6 +8,7 @@ import {
   confirmRunnerWorkTeardownSteps,
   endRunnerWorkSteps,
   listRunnerAgents,
+  listRunnerOverview,
   postgresDb,
   runnerAgentBindingsSteps,
   saveRunProfileSteps,
@@ -18,7 +19,7 @@ import {
   takeOwnAgents,
 } from "../src/plugin-packages";
 import { commandAgentPackage, verifyRunnerCommand } from "../src/runner-protocol";
-import { createRunnerWork } from "../src/runner-work";
+import { createRunnerWork, createRunnerWorkHttp, providerProgramPin } from "../src/runner-work";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { bindFixtureAccounts, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -61,12 +62,22 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
     expect(installedPluginChecks(installed).map(({ detail }) => detail)).toEqual(
       AGENTS.map(() => "Version 1.1.0 is running."),
     );
-    const db = postgresDb(store.db.orm, undefined, undefined, undefined, () =>
-      ownAgents().map(({ definition, label }) => ({
-        id: definition.name,
-        label,
-        version: definition.implementationVersion,
-      })),
+    expect(started.agentProviders.map(({ program }) => program?.agent).toSorted()).toEqual([
+      ...AGENTS,
+    ]);
+    expect(installed.ownAgents.flatMap(({ program }) => program ?? [])).toEqual([]);
+    const db = postgresDb(
+      store.db.orm,
+      () => new Map(AGENTS.map((agent) => [agent, agent])),
+      undefined,
+      undefined,
+      () =>
+        installed.ownAgents.map((provider) => ({
+          id: provider.definition.name,
+          label: provider.label,
+          version: provider.definition.implementationVersion,
+          ...providerProgramPin(provider),
+        })),
     );
     const work = createRunnerWork({
       store: db,
@@ -74,6 +85,12 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
       privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => clock,
+      // Why: Even the packages as they were started, with their programs, must not reach a runner.
+      providerPilot: {
+        forWorkspace: () => ({
+          resolve: (id: string) => started.agentProviders.find((p) => p.definition.name === id)!,
+        }),
+      },
     });
     const own = AGENTS.map((agent) => ({ agent, version: "0.9.0", status: "current" as const }));
     // Why: A runner that can install agent packages must not be told to install any.
@@ -82,7 +99,7 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
       ...([undefined, undefined, undefined, undefined] as const),
       ...([{ protocol: 3, bindings: [] as never[] }, undefined, true] as const),
     );
-    expect(answer.agents ?? []).toEqual([]);
+    expect(answer.agents).toEqual([]);
     expect(
       (await listRunnerAgents(db, runnerId)).map(({ agent, current }) => [agent, current]),
     ).toEqual(AGENTS.map((agent) => [agent, "0.9.0"]));
@@ -146,4 +163,48 @@ test("an installed Claude, Codex or OpenCode plugin starts the copy its runner c
         expect(await turn(agent, type)).toBeUndefined();
     }
   }
+});
+
+test("a runner's list of agent versions is shown, and a malformed one is refused", async () => {
+  const { db, close } = await tempStore();
+  cleanups.push(close);
+  const { workspace, pair } = await workspaceWithRunners(db);
+  const runnerId = await pair("box", 4, null);
+  const work = createRunnerWork({
+    store: db,
+    keyId: "key",
+    privateKey: generateKeyPairSync("ed25519").privateKey,
+    eventKey: Buffer.alloc(32, 7),
+    now: () => NOW,
+  });
+  const http = createRunnerWorkHttp(work);
+  const heartbeat = async (body: unknown) =>
+    (await http(
+      new Request("https://runner.invalid/v1/heartbeat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      runnerId,
+    ))!;
+  const reply = await heartbeat({
+    agents: [
+      { agent: "claude", version: "2.0.0", status: "current" },
+      { agent: "codex", version: "0.9.0", status: "current" },
+    ],
+  });
+  expect(reply.status).toBe(200);
+  expect(await reply.json()).toMatchObject({ agents: [] });
+  for (const agent of [
+    { agent: "../claude", version: "1.0.0", status: "current" },
+    { agent: "claude", version: "../1", status: "current" },
+    { agent: "claude", version: "1.0.0", status: "ready" },
+    { agent: "claude", version: "1.0.0", status: "failed", error: "x".repeat(501) },
+  ])
+    expect((await heartbeat({ agents: [agent] })).status).toBe(403);
+  const [runner] = await listRunnerOverview(db, workspace.id, NOW);
+  expect(runner!.codingAgents).toEqual([
+    { agent: "claude", current: "2.0.0", reportedAt: NOW },
+    { agent: "codex", current: "0.9.0", reportedAt: NOW },
+  ]);
 });

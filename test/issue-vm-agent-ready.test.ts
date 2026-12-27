@@ -279,9 +279,12 @@ test.each(["claude", "codex", "opencode"])(
   },
 );
 
-test("a VM whose agent was still installing when Paws stopped is not used", async () => {
+test("a restart of Paws while the agent is missing replaces the VM", async () => {
   const w = await world();
   await w.start(() => w.lifecycle.stop());
+  expect(await w.vm()).toMatchObject({ state: "unknown", operation: "create" });
   await w.open().sweep();
-  expect((await w.vm()).state).toBe("failed");
+  expect(await w.vm()).toMatchObject({ state: "failed", failure: "Paws stopped during create" });
+  expect(await w.replace()).toMatchObject([{ outcome: "replaced" }]);
+  expect(await w.paid()).toHaveLength(1);
 });
