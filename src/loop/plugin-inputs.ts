@@ -8,6 +8,7 @@ import {
   runSettingsOf,
   type PluginInputs,
   type PluginInstallation,
+  pluginInputOutdated,
 } from "../plugins";
 import { trustedPluginOverrides, type RepositoryConfig } from "../repository-config";
 import { isWorkspaceAdmin } from "../workspace";
@@ -161,10 +162,7 @@ export function pluginSettings(
       const installed = registry();
       const definition = agent ? installed.resolveInstalled("agent-provider", agent) : undefined;
       const old = own.find(
-        ({ pluginId, implementationVersion }) =>
-          pluginId === id &&
-          definition &&
-          implementationVersion !== definition.implementationVersion,
+        (input) => input.pluginId === id && definition && pluginInputOutdated(installed, input),
       );
       const check = (checked: PluginInputs[]) =>
         checkPluginInputs(

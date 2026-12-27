@@ -5,6 +5,7 @@ import {
   createPluginRegistry,
   pluginSettingsOf,
   type createAgentProviderRegistry,
+  pluginInputOutdated,
   validatePluginInput,
   type PluginInputs,
   type AgentProvider,
@@ -164,17 +165,19 @@ export function resolveProviderLaunch(
     pluginSettingsOf(provider.definition)?.secrets?.length
   )
     throw new Error("Provider or saved settings unavailable.");
-  // Invariant: A turn that a runner already has keeps the version it started with after an update.
+  const installed = createPluginRegistry([provider]);
+  // Invariant: A turn that a runner already has keeps the build it started with after an update, also when a file brought the same version again.
   const started = delivered ? command.provider : undefined;
   if (
     started?.providerId === providerId &&
-    [provider.definition, settings].some(
-      ({ implementationVersion }) => implementationVersion !== started.implementationVersion,
-    ) &&
+    (provider.definition.implementationVersion !== started.implementationVersion ||
+      settings.implementationVersion !== started.implementationVersion ||
+      pluginInputOutdated(installed, settings) ||
+      started.program?.id !== (provider.program && targetFor(pilot, provider).id)) &&
     started.implementation?.package === pilot.approved?.get(provider)?.package
   )
     return started;
-  validatePluginInput(createPluginRegistry([provider]), settings);
+  validatePluginInput(installed, settings);
   if (provider.program && !provider.program.program.restoresSessions) {
     delete command.resumeSessionId;
     delete command.restoreSession;

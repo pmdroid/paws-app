@@ -570,6 +570,27 @@ for (const [kind, program] of [
           expect(
             await work.commands("box", { providerLaunch: true, pluginPrograms: true }),
           ).toEqual([]);
+          // Why: A plugin from a file can change its program and settings without a new version.
+          const { configSchema } = provider.definition;
+          for (const change of [
+            {},
+            {
+              configSchema: {
+                ...configSchema,
+                properties: { ...configSchema.properties, area: { type: "string" } },
+                required: ["area"],
+              },
+            },
+          ]) {
+            provider.definition = {
+              ...provider.definition,
+              ...change,
+              implementationVersion: "0.2.0",
+            };
+            expect(
+              await work.refreshCredential("box", { accountId, commandId: command.id }),
+            ).toMatchObject({ state: "ready" });
+          }
         }
 
         const home = join(root, "home");

@@ -5,5 +5,6 @@ export default [
   "plugins",
   "runner-protocol",
   "settings",
+  "webhook-body",
   "workspace",
 ];

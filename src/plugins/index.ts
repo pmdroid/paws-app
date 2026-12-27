@@ -392,6 +392,7 @@ export type * from "./stage-api";
 export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";
 export {
   checkPluginInputs,
+  pluginInputOutdated,
   validatePluginInput,
   resolvePluginInputs,
   safeStageConfig,
