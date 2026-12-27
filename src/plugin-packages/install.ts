@@ -411,12 +411,15 @@ export function createPluginPackages(options: {
                 `Server ${open.name} still has an open billing record. Wait for confirmed deletion before removing the plugin.`,
               );
           }
-          // Why: Its connection or its accounts stay stored, and its work goes on once a package that starts is installed.
-          if (["issue-provider", "agent-provider", "code-host"].includes(kind) && !running(name))
+          // Why: Its connection or its accounts stay stored, and its work goes on once a package that starts is installed. A code host's connection has no other end.
+          if (
+            kind === "code-host" ||
+            (["issue-provider", "agent-provider"].includes(kind) && !running(name))
+          )
             continue;
           if (yield* pluginInUseSteps(q, kind, pluginId))
             throw new PluginPackageError(
-              kind === "issue-provider" || kind === "code-host"
+              kind === "issue-provider"
                 ? "This plugin is still connected. Disconnect it first."
                 : kind === "vm-provider"
                   ? "This plugin still has VMs. Wait until Paws has deleted them."

@@ -190,7 +190,7 @@ export async function startInstalledPlugins(options: {
           throw new PluginPackageError("The plugin doesn't work through GitHub's connection.");
         if (!options.codeHost && !result.codeHost)
           throw new PluginPackageError(
-            "GitHub Issues needs GitHub. Install the GitHub plugin, then restart Paws.",
+            "GitHub Issues needs the GitHub plugin, which isn't running. Install or update it, then restart Paws.",
           );
         if (!options.githubSignIn)
           throw new PluginPackageError(

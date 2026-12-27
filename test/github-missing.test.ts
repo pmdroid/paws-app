@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import type { Db } from "../src/db";
+import { listRepositoryCatalogSteps, replaceRepositoryCatalogSteps, type Db } from "../src/db";
 import { useLinearEngine } from "../src/linear";
 import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { githubSignIn } from "./github-sign-in";
@@ -8,6 +8,7 @@ import { linearFromSource } from "./linear-engine";
 import { openInstallation, ORIGIN } from "./linear-installation";
 import { installPackagedPlugin, storePlugin } from "./packaged-plugin";
 import { seed } from "./pglite-fixtures";
+import { waitFor } from "./wait-for";
 
 afterAll(() => useLinearEngine(linearFromSource));
 
@@ -89,7 +90,7 @@ test("a new Paws lets its admin in to install GitHub, and members wait for repos
   expect(session).not.toHaveProperty("codeHostMissing");
 });
 
-test("connected repositories stay while GitHub is missing, and it can't be removed while connected", async () => {
+test("connected repositories stay while GitHub is missing, and after it is removed", async () => {
   const { home, cookies } = await installation();
   await withHomeStore(home, (db) => connect(db, cookies.workspaceId));
   const paws = await openInstallation(home, env);
@@ -108,7 +109,27 @@ test("connected repositories stay while GitHub is missing, and it can't be remov
   expect((await read(again, cookies.admin)).plugins).toMatchObject([
     { package: PLUGIN, state: "running" },
   ]);
-  expect((await remove(again, cookies.admin)).body).toContain("still connected");
+  // Why: Removing the plugin keeps the connection, so the work can go on once it is back.
+  expect((await remove(again, cookies.admin)).status).toBe(200);
+  expect((await read(again, cookies.admin)).moved).toMatchObject([{ id: "github" }]);
+});
+
+test("the saved repositories stay while no code host runs", async () => {
+  const { home, cookies } = await installation();
+  const entry = { owner: "demo", repo: "web", remoteUrl: "https://github.com/demo/web.git" };
+  await withHomeStore(home, async (db) => {
+    await connect(db, cookies.workspaceId);
+    await db.transaction((q) =>
+      replaceRepositoryCatalogSteps(q, [{ ...entry, defaultBranch: "main" }], 1),
+    );
+  });
+  const paws = await openInstallation(home, env, { refreshRepositories: true });
+  const refreshed = async () =>
+    (await paws.store.run((q) => q.all(q.orm.select().from(q.t.job)))).some(
+      ({ queue, fireCount }) => queue === "repository.catalog.refresh" && fireCount > 0,
+    );
+  await waitFor(refreshed);
+  expect(await paws.store.run(listRepositoryCatalogSteps)).toMatchObject([entry]);
 });
 
 test("a GitHub package made for another Paws doesn't run, and says so", async () => {
@@ -116,7 +137,8 @@ test("a GitHub package made for another Paws doesn't run, and says so", async ()
   await withHomeStore(home, async (db) => {
     const code = new TextEncoder().encode(
       `export default () => ({ definition: { kind: "code-host", name: "github", apiVersion: 1,
-        implementationVersion: "9.0.0", needs: [] } });`,
+        implementationVersion: "9.0.0", needs: [] },
+        label: "GitHub", connect() {}, disconnect() {}, host() {} });`,
     );
     const sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex");
     const described = { id: "github", kind: "code-host", label: "GitHub", apiVersion: 1 };

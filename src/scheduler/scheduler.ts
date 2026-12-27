@@ -4,6 +4,7 @@ import { journal, journalCaught } from "../journal";
 import {
   JOB_KIND,
   holdsExecution,
+  isLocalRepository,
   isTerminalWorkItemState,
   queueLine,
   type RepositoryBinding,
@@ -130,6 +131,7 @@ export type SchedulerOptions = {
   ownerCap?: number | null;
   parallelFiles?: (repository: string) => readonly string[];
   overlapHold?: boolean;
+  codeHostMissing?: boolean;
   conflictProne?: ConflictProneRule;
   log?: (line: string) => void;
 };
@@ -594,8 +596,14 @@ async function admit(
       if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld) {
         const provisional =
           item.owner === null ? options.admissionRepository?.(item.id, item.version) : undefined;
-        const outage = outages.get(repositoryName(item, provisional));
-        if (outage) {
+        const repository = repositoryName(item, provisional);
+        const outage = outages.get(repository);
+        if (options.codeHostMissing && repository && !isLocalRepository(repository))
+          policyHolds.set(
+            item.id,
+            `item ${item.identifier ?? item.id} held: ${repository} needs the GitHub plugin, which isn't running`,
+          );
+        else if (outage) {
           const label =
             outage.path === ".agents/closeout.yaml" ? "Closeout policy" : `\`${outage.path}\``;
           policyHolds.set(

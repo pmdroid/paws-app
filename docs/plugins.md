@@ -100,11 +100,11 @@ Raise the version of a check for each new build, because Closeout keeps a check'
 
 ## Remove a plugin
 
-Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect GitHub or a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
+Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
 
 ## When a plugin keeps Paws from starting
 
-Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No installed plugin runs then, and Doctor says so. Remove the plugin on the Plugins page and start Paws normally again.
+Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No installed plugin runs then, GitHub included, and Doctor says so. Work on your repositories waits. Remove the plugin on the Plugins page and start Paws normally again.
 
 ## Build a plugin
 

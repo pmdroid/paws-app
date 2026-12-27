@@ -33,7 +33,7 @@ import {
   repositoryNameSteps,
 } from "../db";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
-import { hostPart } from "../code-host";
+import { hostPart, NO_CODE_HOST } from "../code-host";
 import {
   PluginConfigError,
   reviewStage,
@@ -105,7 +105,7 @@ import {
 } from "../db";
 import { recoverStalledCloseout } from "./closeout-stall";
 import { getItemPullRequestSteps, recordItemCandidateSteps } from "../db";
-import { nudgeJobRunAtSteps, parkLeasedJobSteps, retryLeasedJobSteps } from "../db";
+import { nudgeJobRunAtSteps, OutboxWait, parkLeasedJobSteps, retryLeasedJobSteps } from "../db";
 import { leaveMergeQueueSteps, recordConfirmedRemoteMergeSteps } from "../db";
 import {
   saveCheckpointSteps,
@@ -1014,6 +1014,7 @@ export type OrchestratorOptions = {
   ) => Promise<string>;
   githubForRepository?: (repository: RepositoryBinding) => RepositoryHost | null;
   codeHostForRepository?: (repository: RepositoryBinding) => CodeHost | null;
+  codeHostMissing?: boolean;
   // Security: The folders on this computer. A run learns their ID and name, never their path.
   localRepositories?: {
     access: RepositoryAccess;
@@ -1147,6 +1148,16 @@ type MergeRun = {
 };
 
 type RunCheckout = { agent: string[]; checks: string[] };
+
+const CODE_HOST_WORK: ReadonlySet<string> = new Set([
+  JOB_KIND.start,
+  JOB_KIND.resume,
+  JOB_KIND.reverify,
+  JOB_KIND.merge,
+  JOB_KIND.closeStoppedPull,
+  JOB_KIND.pullReview,
+  JOB_KIND.pullComments,
+]);
 
 /* Why: A host that names a time to ask again isn't held here. The merge waits until then. */
 const hostGaveNoAnswer = (error: unknown) =>
@@ -1350,7 +1361,9 @@ export class Orchestrator {
             queue === JOB_KIND.command ||
             queue === JOB_KIND.reverify ||
             (await this.store.run((q) => jobVersionCurrentSteps(q, job)))
-              ? handler(job, context)
+              ? (await this.heldForCodeHost(job, context))
+                ? undefined
+                : handler(job, context)
               : undefined,
           ),
         ),
@@ -1745,6 +1758,7 @@ export class Orchestrator {
   }
 
   private async deliverGitHubMessage(message: OutboxRow): Promise<void> {
+    if (this.options.codeHostMissing) throw new OutboxWait(NO_CODE_HOST, GITHUB_WORKSPACE_RETRY_MS);
     const itemId = readString(message.payload, "itemId");
     const item = itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
     const repository = item ? await this.repositoryForItem(item) : null;
@@ -2004,6 +2018,28 @@ export class Orchestrator {
       ...(reads === undefined ? {} : { reads }),
       ...(signal ? { signal } : {}),
     });
+  }
+
+  /* Invariant: While no code host runs, work on its repositories waits and keeps its tries. */
+  private async heldForCodeHost(job: Job, context: JobContext): Promise<boolean> {
+    if (!this.options.codeHostMissing || !CODE_HOST_WORK.has(job.queue)) return false;
+    const itemId =
+      readString(job.payload, "itemId") ?? readString(job.payload, "pullCommentsFor") ?? null;
+    if (itemId !== null) {
+      const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+      if (!item || (item.cancelRequested && item.state !== "cancelled")) return false;
+      if (!(await this.needsMissingCodeHost(item))) return false;
+      await settleItemAwake(this.runnerWaitState(), itemId);
+    }
+    if (await context.isCurrent())
+      await waitForMergeTurn(this.store, job, this.now(), GITHUB_WORKSPACE_RETRY_MS);
+    return true;
+  }
+
+  private async needsMissingCodeHost(item: WorkItemRecord): Promise<boolean> {
+    if (!this.options.codeHostMissing) return false;
+    const repository = await this.repositoryForItem(item);
+    return repository !== null && !isLocalRepository(repository.owner);
   }
 
   private async executeRetried(job: Job, context: JobContext): Promise<void> {
@@ -9547,6 +9583,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const activity = this.checksActivity.get(id);
         return activity && { since: activity.since, running: activity.commands.size > 0 };
       },
+      waiting: (item) => this.needsMissingCodeHost(item),
       cancel: (id) => this.joinChangedItems([id]),
       journal: this.options.journal ?? journal,
     });
@@ -9779,6 +9816,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         return entry?.version === version ? (entry.repository ?? undefined) : undefined;
       },
       ...(await this.options.scheduling?.()),
+      ...(this.options.codeHostMissing ? { codeHostMissing: true } : {}),
       ...(merge
         ? {
             parallelFiles: (repository: string) => parallel.get(repository.toLowerCase()) ?? [],

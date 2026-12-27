@@ -1294,7 +1294,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       everyMs: 600_000,
       atStartup: true,
       run: async (signal) => {
-        await refreshRepositoryCatalog(store, listCatalog);
+        // Why: Without a code host there is nothing to read, and the saved repositories must stay.
+        if (codeHost) await refreshRepositoryCatalog(store, listCatalog);
         await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
@@ -2868,6 +2869,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         githubForRepository: (selected) => gitHub?.repository(selected) ?? null,
         codeHostForRepository: (selected) => hostFor(selected),
+        codeHostMissing: codeHost === null,
         githubMirrors: false,
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,

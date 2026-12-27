@@ -315,7 +315,7 @@ export function linearConnectionMarkup(name: string, runs = true): string {
 const GITHUB_MISSING = `<section data-settings-page="integrations" id="workspace-github-integration">${settingsSection("GitHub")}${settingsRow(
   {
     label: "GitHub App",
-    hint: "Install the GitHub plugin and restart Paws. Then you can connect the GitHub App here.",
+    hint: "Install or update the GitHub plugin and restart Paws. Then you can connect the GitHub App here.",
   },
   `${settingsStatus("attention", "The GitHub plugin isn't running")}${settingsButtons(`<a class="btn primary" href="${routeHref({ view: "workspace", page: "plugins" })}">Open Plugins</a>`)}`,
 )}</section>`;
