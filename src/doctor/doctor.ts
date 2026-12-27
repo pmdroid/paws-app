@@ -225,13 +225,13 @@ export async function realProbe(
 }
 
 const NO_GITHUB_PLUGIN =
-  "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't deliver code to GitHub";
+  "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't change code; install it and restart Paws";
 
 function codeHostRows(probe: DoctorProbe, facts: ProbeFacts): readonly DoctorCheck[] {
-  if (facts.codeHost === null) return [note("github", NO_GITHUB_PLUGIN)];
   const { appId, privateKeyPath } = facts.githubDoctor;
   if (facts.local && appId === null && privateKeyPath === null)
     return [note("github", NOT_CONNECTED)];
+  if (facts.codeHost === null) return [note("github", NO_GITHUB_PLUGIN)];
   const credentials = githubAppCheck(probe, facts.githubDoctor);
   return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];
 }

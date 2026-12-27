@@ -274,16 +274,14 @@ test("our package for Claude or Codex leaves one agent per ID, the admin's choic
   const choice = await again.store.run((q) => workspaceAgentChoiceSteps(q, workspaceId));
   expect(choice.agents.map(({ id }) => id)).toEqual(["claude", "opencode"]);
   expect(choice.selected?.agent).toBe("opencode");
-  const { plugins, bundled } = (await again.read("/api/settings/plugin-packages")).body as {
+  const { plugins } = (await again.read("/api/settings/plugin-packages")).body as {
     plugins: { id: string }[];
-    bundled: { id: string }[];
   };
   expect(plugins.toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject([
     { id: "claude", state: "running", runnerCopy: true },
     { id: "codex", state: "failed", runnerCopy: false },
     { id: "opencode", state: "running", runnerCopy: true },
   ]);
-  expect(bundled.map(({ id }) => id)).not.toContainAnyValues(["claude", "codex", "opencode"]);
   await again.stop();
 
   const without = await started({ ...env, PAWS_PLUGINS: "off" });

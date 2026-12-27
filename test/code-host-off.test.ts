@@ -54,7 +54,7 @@ test("without a code host Paws starts, answers a question and says what is missi
   const lines: string[] = [];
   closers.push(setJournalSink((line) => lines.push(line)));
   const tick = runAgentsHere(home, ANSWER);
-  const paws = await startPaws(localEnv(home), { codeHosts: [], ownAgents: ownAgents() });
+  const paws = await startPaws(localEnv(home), { ownAgents: ownAgents() });
   closers.push(() => paws.stop());
   const { origin, request, session } = await openLocalPaws(paws.server);
   expect((await fetch(`${origin}/health`)).status).toBe(200);
@@ -66,8 +66,7 @@ test("without a code host Paws starts, answers a question and says what is missi
     {
       name: "github",
       ok: true,
-      detail:
-        "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't deliver code to GitHub",
+      detail: "not connected; a local Paws can't connect it yet",
       note: true,
     },
   ]);

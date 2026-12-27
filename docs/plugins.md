@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. GitHub ships with Paws. A new Paws has none of the others, such as Claude, Codex, OpenCode, exe.dev, Boat, Hetzner, Linear or Jira, and an admin [installs them](#install-our-plugins). Paws needs at least one coding agent before it can work.
+A plugin adds GitHub, a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. A new Paws has none, and an admin [installs them](#install-our-plugins). Paws needs at least one coding agent before it can work, and GitHub before it can change code and open pull requests.
 
 A plugin runs inside Paws and can do anything Paws can, including reading its secrets. For a package from npm, Paws checks that a download matches npm's checksum, but not what the code does. For a file, it can't check who made it either. Only install plugins you trust.
 
@@ -25,6 +25,7 @@ These plugins have their own packages:
 
 | Plugin        | Folder                          | Package                              |
 | ------------- | ------------------------------- | ------------------------------------ |
+| GitHub        | `packages/plugin-github`        | `@pmdroid/paws-plugin-github`        |
 | Claude        | `packages/plugin-claude`        | `@pmdroid/paws-plugin-claude`        |
 | Codex         | `packages/plugin-codex`         | `@pmdroid/paws-plugin-codex`         |
 | OpenCode      | `packages/plugin-opencode`      | `@pmdroid/paws-plugin-opencode`      |
@@ -67,6 +68,8 @@ bun run paws plugin install packages/plugin-claude packages/plugin-jira
 
 While a package that this Paws uses is missing, Doctor names it. Work for a missing coding agent waits until its package is back. Connections, settings and links stay stored, and running work goes on. Status updates wait, and Paws sends them after you install the package and restart. Nothing has to be connected again.
 
+Without the GitHub package, Paws can't read or change repositories and doesn't take GitHub's webhooks. Work in a repository can't go on, so finish running work before you change this package. Answers and other work without a repository go on. People still sign in with GitHub, and the App and the chosen repositories stay stored. After you install the package and restart, nothing has to be connected again.
+
 Without the exe.dev, Boat or Hetzner package, Paws makes, wakes and deletes no VM there. Doctor and the log at the start name each of these VMs that still exists, a VM that is on keeps costing money, and an unfinished one still counts toward its member's VM limit. Paws keeps its record of each one, with your key, the sizes and the times, and goes on with them after you install the package and restart. A VM in which Paws was just preparing a Boat snapshot isn't named. Boat ends it after an hour, and Paws deletes it once the package is back. The cost record of a Hetzner server stays open and counts toward the month until Paws has deleted the server.
 
 What happens in the tracker meanwhile depends on the tracker:
@@ -97,7 +100,7 @@ Raise the version of a check for each new build, because Closeout keeps a check'
 
 ## Remove a plugin
 
-Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
+Select **Remove**, then restart Paws. Paws refuses while the plugin is in use: disconnect GitHub or a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
 
 ## When a plugin keeps Paws from starting
 

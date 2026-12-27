@@ -276,7 +276,7 @@ export {
   type VmProviderContract,
   type VmProviderContractFixture,
 } from "./vm-provider-contract";
-export { BUNDLED_PLUGINS, MOVED_PLUGINS, SHIPPED_PLUGIN_IDS } from "./shipped";
+export { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS } from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
 export { KNOWN_VMS, knownVm } from "./known-vms";

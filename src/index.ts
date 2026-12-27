@@ -213,7 +213,6 @@ import {
   runSettingsOf,
   vmKeyOf,
   type AgentProvider,
-  type CodeHostPlugin,
   type IssueProviderInstance,
   type IssueSource,
   type PluginInstallation,
@@ -262,10 +261,10 @@ import {
 } from "./auth";
 import {
   activeCodeHost,
-  bundledCodeHost,
+  codeHostEngineOf,
   NO_CODE_HOST,
   noRepositoryAccess,
-  type BundledCodeHost,
+  type CodeHostEngine,
 } from "./code-host";
 import {
   accessByRepository,
@@ -563,8 +562,8 @@ export type StartOptions = {
   /* Why: Lets a test start work from installed agent packages before the minimum runner version allows it. */
   startAgentPackages?: boolean;
   issueProviders?: readonly IssueProviderInstance[];
-  /* Invariant: The code hosts to use. An empty list is Paws without a code host. */
-  codeHosts?: readonly CodeHostPlugin[];
+  /* Invariant: The code host to use in place of the installed package, for tests. Without it only the package brings one. */
+  gitHub?: CodeHostEngine;
   issueSources?: readonly IssueSource[];
   verifyStages?: OrchestratorOptions["verifyStages"];
   /* Invariant: Run Linear from its installed package, and without Linear when there is none. Paws always starts this way; a test without it keeps the engine that it set. */
@@ -797,7 +796,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     off: pluginsOff,
     integrations: AGENT_PACKAGES,
     vmHost,
-    github: githubSignIn && options?.codeHosts?.length !== 0,
+    githubSignIn,
+    codeHost: options?.gitHub !== undefined,
+    runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
     runsLinear: (plugin) => linearEngineOf(plugin) !== null,
   }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
@@ -806,6 +807,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const { knownVm } = await import("./plugins");
   if (options?.linearPlugin) useLinearEngine(startedPlugins.linear ?? null);
   const hasLinear = hasLinearEngine();
+  /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
+  const codeHostEngine =
+    options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
   const {
     boat: boatVm,
     exeDev: exeDevVm,
@@ -1106,15 +1110,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     home: runtime.env.home,
     env: envSource,
   });
-  /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
-  const bundled = options?.codeHosts?.length === 0 ? null : bundledCodeHost;
   const setupPages =
-    bundled &&
+    codeHostEngine &&
     createGitHubSetupPages({
       store,
       home: runtime.env.home,
       env: envSource,
-      github: bundled.setup(),
+      github: codeHostEngine.setup(),
       repositories: (connection, call) =>
         codeHost!.host(hostContext, connection).repositories(call),
       workspace: async () => {
@@ -1123,7 +1125,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   const codeHost = activeCodeHost(
-    options?.codeHosts ?? (bundled ? [bundled.plugin({ setup: setupPages?.connect })] : []),
+    codeHostEngine ? [codeHostEngine.plugin({ setup: setupPages?.connect })] : [],
   );
   if (setupPages) {
     repositorySweep = setInterval(
@@ -1136,7 +1138,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     repositorySweep.unref();
   }
   const resolveApp = (repository: string) => appActivation.resolve(repository);
-  const gitHub = bundled?.connect(resolveApp) ?? null;
+  const gitHub = codeHostEngine?.connect(resolveApp) ?? null;
   const connected = () => {
     if (!gitHub) throw new Error(NO_CODE_HOST);
     return gitHub;
@@ -1418,6 +1420,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }
       workspace = startWorkspaceAccess({
         linearMissing: !hasLinear,
+        codeHostMissing: codeHost === null,
         store,
         publicUrl: runtime.publicUrl!,
         clientId: "",
@@ -1470,6 +1473,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     try {
       workspace = startWorkspaceAccess({
         linearMissing: !hasLinear,
+        codeHostMissing: codeHost === null,
         onMemberRevoked: async () => {
           await runnerReady;
           await runnerHttp?.control.expireConnections();
@@ -2108,12 +2112,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const forWorkspace = (id: string) =>
     pluginSettings(store, async () => id, { installations: vmPlugins.installations });
   const githubIssues =
-    githubSignIn && bundled && issueTracker
+    githubSignIn && codeHostEngine && issueTracker
       ? createGitHubIssueRoutes(
           store,
           issueIntake,
           githubIssueCredentials(store, paths.home, envSource, resolveApp),
-          bundled.issues(),
+          codeHostEngine.issues(),
           issueTracker,
         )
       : undefined;
@@ -2174,6 +2178,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
         return {
+          codeHost: codeHost ? "ready" : pluginSetup(installedPlugins, stored, "code-host"),
           agent: pluginSetup(
             { ...installedPlugins, agentProviders: installedAgents() },
             stored,
@@ -2369,7 +2374,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           }),
       port: env.port,
       linearWebhookSecret: () => linearWebhookSecret(store, paths.home, envSource),
-      ...(codeHost && bundled && gitHub && setupPages
+      ...(codeHost && codeHostEngine && gitHub && setupPages
         ? {
             codeHost: {
               plugin: codeHost,
@@ -2379,7 +2384,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 ...(githubIssues
                   ? {
                       issues: (raw, request) =>
-                        githubIssues.receive(bundled.delivery(raw).body, request),
+                        githubIssues.receive(codeHostEngine.delivery(raw).body, request),
                     }
                   : {}),
                 repositoriesChanged: async (id) => {
@@ -2387,7 +2392,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     if (connection.id === id) await setupPages.repositoriesChanged(connection);
                 },
                 accept: async (raw) => {
-                  const delivery = bundled.delivery(raw);
+                  const delivery = codeHostEngine.delivery(raw);
                   const moved = mainCommitRepository(delivery.event, delivery.body);
                   if (moved)
                     await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
@@ -3260,7 +3265,7 @@ export function unavailableRemoteExecution(): NonNullable<OrchestratorOptions["r
  */
 function pullCommentFilter(
   runtime: RuntimeConfig,
-  gitHub: ReturnType<BundledCodeHost["connect"]> | null,
+  gitHub: ReturnType<CodeHostEngine["connect"]> | null,
   resolveApp: (repository: string) => Promise<ActiveGitHubApp>,
   readRepositoryConfig: RepositoryConfigReader,
 ): PullCommentFilter {

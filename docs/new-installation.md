@@ -75,18 +75,18 @@ It is ready when it prints `Paws is ready for its first admin.` If your hosting 
 
 ## Install plugins
 
-Paws needs at least one coding agent to work: Claude, Codex or OpenCode. Its reviewer is Codex by default, so install that too or [set another](configuration.md#deployment-defaults). It also needs [somewhere to run](#give-paws-somewhere-to-run), such as Boat. A tracker is optional: without one, work starts from **New work** in the dashboard. GitHub ships with Paws, and the other plugins in this repository are up to you.
+Paws comes with no plugins. It needs the GitHub plugin to change code, open pull requests and merge them, and at least one coding agent to work: Claude, Codex or OpenCode. Its reviewer is Codex by default, so install that too or [set another](configuration.md#deployment-defaults). It also needs [somewhere to run](#give-paws-somewhere-to-run), such as Boat. A tracker is optional: without one, work starts from **New work** in the dashboard. The other plugins in this repository are up to you.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
-2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it. For Boat, Claude and Codex without a tracker:
+2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it. For GitHub, Boat, Claude and Codex without a tracker:
 
    ```sh
-   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-boat packages/plugin-claude packages/plugin-codex
+   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-github packages/plugin-boat packages/plugin-claude packages/plugin-codex
    ```
 
 3. Start Paws again with the same command as before.
 
-You can also do this [on the Plugins page](plugins.md#install-our-plugins) after you sign in: select **Install** next to each plugin and restart Paws once. To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` at the same commit and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
+You can also do this [on the Plugins page](plugins.md#install-our-plugins) after you sign in: select **Install** next to each plugin and restart Paws once. Signing in with GitHub works before its plugin is installed. To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` at the same commit and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
 
 ## Sign in
 

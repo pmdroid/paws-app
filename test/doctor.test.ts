@@ -481,7 +481,7 @@ test("Doctor shows the code host's own rows, and names the plugin that is missin
       ok: true,
       note: true,
       detail:
-        "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't deliver code to GitHub",
+        "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't change code; install it and restart Paws",
     },
   ]);
 });

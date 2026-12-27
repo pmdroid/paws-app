@@ -85,6 +85,5 @@ test("another file on npm fails the check", async () => {
 });
 
 test("only packages that Paws can install are published", async () => {
-  for (const name of ["github", "nothing"])
-    await expect(preparePlugins([name])).rejects.toThrow(`Can't publish ${name}.`);
+  await expect(preparePlugins(["nothing"])).rejects.toThrow("Can't publish nothing.");
 });

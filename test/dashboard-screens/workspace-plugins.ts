@@ -30,7 +30,6 @@ const packages = {
       source: "npm",
       kind: "issue-provider",
       label: "Orbit",
-      bundled: true,
     },
     ...["Fern", "Meadow"].map((label) => ({
       package: `@acme/paws-${label.toLowerCase()}`,
@@ -39,10 +38,8 @@ const packages = {
       source: "npm",
       kind: "agent-provider",
       label,
-      bundled: false,
     })),
   ],
-  bundled: [{ id: "github", kind: "code-host", label: "GitHub" }],
   available: [
     {
       package: "@acme/paws-lantern",
@@ -51,7 +48,6 @@ const packages = {
       source: "clone",
       kind: "agent-provider",
       label: "Lantern",
-      bundled: false,
     },
   ],
   plugins: [
@@ -187,7 +183,6 @@ const local = {
   [PACKAGES]: {
     canInstall: true,
     moved: [],
-    bundled: [],
     plugins: [],
     available: own.map(([id, label, kind]) => ({
       package: `@pmdroid/paws-plugin-${id}`,
@@ -196,7 +191,6 @@ const local = {
       id,
       kind,
       label,
-      bundled: false,
     })),
   },
 };

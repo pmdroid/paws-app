@@ -3,7 +3,6 @@ import type { Db } from "../db";
 import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { BUNDLED_PLUGINS } from "../plugins";
 import { createBodyReader } from "../webhook-body";
 import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
 import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
@@ -75,12 +74,6 @@ export async function handlePluginPackages(
       moved: moved.inUse.map(({ vms: _vms, ...plugin }) => plugin),
       available: moved.available,
       canInstall: admin && (await packages.mayInstall(actor)),
-      bundled: packages
-        .included(BUNDLED_PLUGINS)
-        .filter(
-          ({ kind, id }) =>
-            !plugins.some(({ manifest }) => manifest.kind === kind && manifest.id === id),
-        ),
       plugins: plugins.map(({ manifest, source, installedAt }) => ({
         package: manifest.package,
         version: manifest.version,

@@ -54,7 +54,7 @@ test("without a Linear plugin, people signed in stay in and an admin link still 
   expect(await trackers(paws, cookies.ada)).not.toContain("linear");
   await linearSettings(paws, cookies.ada);
   const { moved } = await read(paws, "/api/settings/plugin-packages", cookies.ada);
-  expect(moved).toMatchObject([{ id: "linear", package: PLUGIN, bundled: false }]);
+  expect(moved).toMatchObject([{ id: "linear", package: PLUGIN }]);
 });
 
 test("once Linear removed the app, a Paws without the plugin lets only admins in", async () => {

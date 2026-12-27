@@ -165,7 +165,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
 
   await installFromSource(home, ["jira", "github-issues", "hoot"]);
   const installed = await running(env);
-  // Why: This home has no GitHub sign-in, which GitHub Issues works through.
+  // Why: This home has no GitHub plugin, which GitHub Issues works through.
   expect(
     (await installed.failing())
       .filter(({ name }) => name.startsWith("Plugin "))

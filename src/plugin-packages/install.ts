@@ -19,7 +19,7 @@ import {
   type Q,
 } from "../db";
 import { issueVmName } from "../issue-vm";
-import { BUNDLED_PLUGINS, MOVED_PLUGINS, type MovedPlugin } from "../plugins";
+import { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS, type MovedPlugin } from "../plugins";
 import { readPluginArchive } from "./archive";
 import { createPluginClone, type PluginClone } from "./clone";
 import {
@@ -27,7 +27,6 @@ import {
   MAX_PLUGIN_BYTES,
   packageName,
   PluginPackageError,
-  replacesBundled,
   requireStageNeeds,
   type PluginManifest,
   type PluginPackage,
@@ -57,8 +56,6 @@ export type MovedPluginInUse = Readonly<{
   version: string | null;
   /* Why: Where the Install button gets it. Null while only a file can bring it. */
   source: "npm" | "clone" | null;
-  /* Why: While true, the copy inside Paws still runs. When false, the plugin's work waits for the package. */
-  bundled: boolean;
   /* Why: These VMs still exist at their provider. Without its plugin, Paws can't wake or delete them. */
   vms?: readonly string[];
 }>;
@@ -78,9 +75,11 @@ const integrityOf = (archive: Uint8Array) =>
 
 function installable(archive: Uint8Array): PluginPackage {
   const plugin = readPluginArchive(archive);
-  if (plugin.manifest.kind === "code-host")
-    throw new PluginPackageError("Paws can't install plugins of this kind yet.");
-  if (plugin.manifest.kind === "stage") requireStageNeeds(plugin.manifest.needs);
+  const { kind, id } = plugin.manifest;
+  // Why: Paws delivers code only through GitHub so far, and only our own package may use that ID.
+  if (kind === "code-host" && !SHIPPED_PLUGIN_IDS[kind].includes(id))
+    throw new PluginPackageError("Paws can only use its own GitHub plugin as a code host.");
+  if (kind === "stage") requireStageNeeds(plugin.manifest.needs);
   return plugin;
 }
 
@@ -201,7 +200,6 @@ export function createPluginPackages(options: {
   timeoutMs?: number;
   now?: () => number;
   moved?: readonly MovedPlugin[];
-  bundled?: readonly Readonly<{ kind: string; id: string }>[];
   /* Why: VM keys are kept with the secrets, so the database can't tell whether a provider has one. */
   savedVmKeys?: () => readonly string[];
   /* Why: The exports that a workspace switched on, by plugin ID. */
@@ -214,7 +212,7 @@ export function createPluginPackages(options: {
 }) {
   const { store, registry, now = Date.now, timeoutMs = 60_000 } = options;
   const request = options.fetch ?? ((url, init) => fetch(url, init));
-  const { moved = MOVED_PLUGINS, bundled = BUNDLED_PLUGINS, savedVmKeys = () => [] } = options;
+  const { moved = MOVED_PLUGINS, savedVmKeys = () => [] } = options;
   const { usedExporters = async () => [], running = () => true } = options;
   const { clone = createPluginClone(), refused = () => false } = options;
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
@@ -268,10 +266,6 @@ export function createPluginPackages(options: {
   }
 
   return {
-    included<Plugin extends Readonly<{ kind: string; id: string }>>(shipped: readonly Plugin[]) {
-      return shipped.filter((plugin) => !refused(plugin));
-    },
-
     /* Why: The packages that a new build from the clone can update, by name. */
     async rebuildable(): Promise<ReadonlySet<string>> {
       const found = await Promise.all(
@@ -338,24 +332,22 @@ export function createPluginPackages(options: {
         const available: MovedPluginInUse[] = [];
         const stopped: { label: string; vms: readonly string[] }[] = [];
         for (const plugin of moved) {
-          const { kind, id, label, package: name, release } = plugin;
-          const ships = bundled.some((entry) => entry.kind === kind && entry.id === id);
+          const { kind, id, label, package: name } = plugin;
           const vms = kind === "vm-provider" ? yield* liveIssueVmIdsSteps(q, id, workspaceId) : [];
           const vmNames = vms.map((vm) => issueVmName(vm, id));
-          if (installed.has(name) && !ships && !running(name) && vms.length)
+          if (installed.has(name) && !running(name) && vms.length)
             stopped.push({ label, vms: vmNames });
-          if (installed.has(name) || (ships && release === null)) continue;
+          if (installed.has(name)) continue;
           const keyed = kind === "vm-provider" && keys.includes(id);
           const exporting = kind === "exporter" && exporters.includes(id);
           const used = keyed || exporting || (yield* pluginInUseSteps(q, kind, id));
-          if (!used && (ships || refused(plugin))) continue;
+          if (!used && refused(plugin)) continue;
           (used ? inUse : available).push({
             kind,
             id,
             label,
             package: name,
             ...offers.get(name)!,
-            bundled: ships,
             ...(vms.length ? { vms: vmNames } : {}),
           });
         }
@@ -393,7 +385,7 @@ export function createPluginPackages(options: {
     async installClone(actor: PluginActor, name: string) {
       await store.run((q) => requireInstallerSteps(q, actor));
       const own = moved.find((plugin) => plugin.package === name);
-      if (own === undefined || own.kind === "code-host" || (await offered(own)).source !== "clone")
+      if (own === undefined || (await offered(own)).source !== "clone")
         throw new PluginPackageError("Paws can't build this plugin from its own source here.");
       const plugin = { ...readPluginFile(await clone.pack(name)), source: "clone" as const };
       const { manifest } = plugin;
@@ -419,16 +411,12 @@ export function createPluginPackages(options: {
                 `Server ${open.name} still has an open billing record. Wait for confirmed deletion before removing the plugin.`,
               );
           }
-          // Why: Where Paws still ships a copy, that copy takes over again, so nothing in use loses its plugin.
-          const ships = bundled.some((entry) => entry.kind === kind && entry.id === pluginId);
           // Why: Its connection or its accounts stay stored, and its work goes on once a package that starts is installed.
-          if ((kind === "issue-provider" || kind === "agent-provider") && !running(name)) continue;
-          if (
-            !(ships && replacesBundled(kind as PluginManifest["kind"], pluginId, name)) &&
-            (yield* pluginInUseSteps(q, kind, pluginId))
-          )
+          if (["issue-provider", "agent-provider", "code-host"].includes(kind) && !running(name))
+            continue;
+          if (yield* pluginInUseSteps(q, kind, pluginId))
             throw new PluginPackageError(
-              kind === "issue-provider"
+              kind === "issue-provider" || kind === "code-host"
                 ? "This plugin is still connected. Disconnect it first."
                 : kind === "vm-provider"
                   ? "This plugin still has VMs. Wait until Paws has deleted them."
