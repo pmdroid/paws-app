@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getWorkItemSteps, sessionActivitySteps } from "../../src/db";
+import { getWorkItemSteps, listWorkItemEventRows, sessionActivitySteps } from "../../src/db";
 import { findOpenQuestion } from "../../src/questions";
 import {
   handleWorkFilesRequest,
@@ -105,6 +105,14 @@ export default {
     await proof.waitFor(
       "the file work finishes",
       async () => (await read(itemId)).state === "completed",
+    );
+    const completions = (await listWorkItemEventRows(proof.store, itemId))
+      .filter((row) => row.toState === "completed")
+      .map((row) => row.event);
+    proof.expect(
+      "the file completes once with artifact_completed",
+      completions.length === 1 && completions[0] === "artifact_completed",
+      completions,
     );
     const launch = proof.launches.find((entry) => entry.purpose === "artifact");
     proof.expect(
