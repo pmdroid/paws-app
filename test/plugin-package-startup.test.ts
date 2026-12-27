@@ -428,7 +428,7 @@ test("installed VM cards explain unsupported billing and missing inbound checks"
     for (const id of ["safe", "unverified", "metered"]) {
       const code = `
         import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
-        import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
+        import { boatCatalogue } from "${import.meta.resolve("../packages/plugin-boat/src/catalogue")}";
         export default () => {
           const { plugin } = fakeVmProvider();
           return { ...plugin, catalogue: { ...boatCatalogue, billedWhile: "${id === "metered" ? "exists" : "awake"}" },

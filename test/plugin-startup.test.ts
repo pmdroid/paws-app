@@ -68,11 +68,6 @@ async function pluginEntry(server: LocalServer, name: string) {
 
 const vmProviders = [
   {
-    id: "boat",
-    canPlace: true,
-    status: { set: false },
-  },
-  {
     id: "hetzner",
     canPlace: false,
     status: { set: false, off: true },
@@ -90,7 +85,7 @@ test.each([undefined, false])(
           plugins: vmProviders,
         });
         expect(await pluginEntry(paws.server, "exe-dev")).toBeUndefined();
-        expect(await pluginEntry(paws.server, "boat")).toMatchObject({ scope: "workspace" });
+        expect(await pluginEntry(paws.server, "boat")).toBeUndefined();
         expect(await pluginEntry(paws.server, "hetzner")).toMatchObject({
           scope: "installation",
           canEdit: true,
@@ -183,7 +178,6 @@ test.each([4, undefined])(
       const expectInstalledWithoutKey = async (server: LocalServer) => {
         expect(await vmCatalogue(server)).toMatchObject({
           plugins: [
-            vmProviders[0],
             {
               id: "hetzner",
               canPlace: false,
@@ -277,7 +271,6 @@ test("provider configuration, retired off switches and existing secret survive r
         const catalogue = await vmCatalogue(paws.server);
         expect(catalogue).toMatchObject({
           plugins: [
-            { id: "boat", status: { off: false } },
             { id: "hetzner", canPlace: false },
             { id: "exe-dev", canPlace: false, installed: false, status: { off: true } },
           ],
@@ -337,12 +330,6 @@ test("a VM plugin with a declared key appears without enabling placement", async
       expect((await save(plugin.name, { zone: "bad" })).status).toBe(400);
       expect((await save(plugin.name, { zone: "zone-1" })).status).toBe(200);
       expect((await save(plugin.name, { zone: "zone-1" }, 0)).status).toBe(409);
-      expect((await save("boat", { snapshot: "bsh_123", prepareSnapshot: false })).status).toBe(
-        200,
-      );
-      expect(await pluginEntry(paws.server, "boat")).toMatchObject({
-        workspace: { snapshot: "bsh_123", prepareSnapshot: false },
-      });
       expect(await pluginEntry(paws.server, plugin.name)).toMatchObject({
         workspace: { zone: "zone-1" },
       });
