@@ -329,3 +329,5 @@ export {
   runnerFailureStatus,
   runnerRequestUnavailable,
 } from "./http-errors";
+
+export { RunnerBrowserSchema, type RunnerBrowser } from "./browser";

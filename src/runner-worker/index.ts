@@ -226,6 +226,7 @@ import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
 import { runTool, type ToolTransport } from "./tool";
+import { runBrowser } from "./browser";
 import { compactAcpEvent } from "./compact";
 import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
 import {
@@ -1819,7 +1820,7 @@ export async function executeRunnerCommand(
     if (
       repository &&
       command.type !== "review" &&
-      !(checks && command.tool) &&
+      !(checks && (command.tool || command.browser)) &&
       command.repository.mainSha &&
       (checks || !resumed)
     ) {
@@ -1865,31 +1866,52 @@ export async function executeRunnerCommand(
         ]);
       }
     }
+    if (checks && command.tool?.stage?.on === "base") {
+      const base = command.repository.mainSha ?? command.repository.baseSha;
+      await invokeGit(["-C", worktree, "checkout", "--detach", base]);
+    }
     phase("checkout");
     enterPhase("mise");
-    const installed = options.preserveStalled
-      ? { binPaths: [] }
-      : await installCommandRuntimes(command, job.executionId, options, emit);
+    const installed =
+      options.preserveStalled || (checks && command.tool !== undefined)
+        ? { binPaths: [] }
+        : await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
     if (installed.failure !== undefined) throw new RuntimeInstallFailure(installed.failure);
-    if (checks && command.tool) {
+    if (checks && (command.tool || command.browser)) {
       enterPhase("tool");
       runTemp = join(options.workRoot, ".paws", "runs", job.executionId, "tmp");
       mkdirSync(runTemp, { recursive: true, mode: 0o700 });
-      const ran = await runTool({
-        tool: command.tool,
-        cwd: worktree,
-        store: join(options.home, ".paws-tools"),
-        temporary: runTemp,
-        signal: options.signal!,
-        ...options.toolTransport,
-      });
+      const name = command.browser ? "browser" : command.tool!.name;
+      const started = Date.now();
+      if (command.browser) {
+        const expected = command.browser.head;
+        if (command.browser.on === "base")
+          await invokeGit(["-C", worktree, "checkout", "--detach", expected]);
+        if ((await invokeGit(["-C", worktree, "rev-parse", "HEAD"])).trim() !== expected)
+          throw new Error("Browser candidate commit mismatch");
+      }
+      const ran = command.browser
+        ? {
+            bytes: await runBrowser(command.browser, worktree, options.signal!),
+            exitCode: 0,
+            durationMs: Date.now() - started,
+            stderrTail: "",
+          }
+        : await runTool({
+            tool: command.tool!,
+            cwd: worktree,
+            store: join(options.home, ".paws-tools"),
+            temporary: runTemp,
+            signal: options.signal!,
+            ...options.toolTransport,
+          });
       options.signal!.throwIfAborted();
       const { bytes, ...report } = ran;
       const output = RunnerArtifactSchema.parse({
         id: randomUUID(),
-        path: `${command.tool.name}.out`,
-        displayName: `${command.tool.name}.out`,
+        path: `${name}.out`,
+        displayName: `${name}.out`,
         mimeType: "application/octet-stream",
         sizeBytes: bytes.length,
         sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -1917,7 +1939,7 @@ export async function executeRunnerCommand(
           timedOut: false,
           authRequired: false,
           agentExited: true,
-          toolReport: { name: command.tool.name, ...report, output },
+          toolReport: { name, ...report, output },
         },
       };
       finishResult(JSON.stringify(result));
