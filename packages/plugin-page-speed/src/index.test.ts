@@ -3,7 +3,26 @@ import type { ObservationHandle, VerifyContext, VerifyInput } from "../../../src
 import plugin from "./index";
 import type { Sample } from "./measurements";
 
-const input = { config: { paths: ["/report"] } } as VerifyInput;
+const input: VerifyInput = {
+  itemId: "fixture",
+  brief: {
+    source: null,
+    issueId: "fixture",
+    identifier: "FIX-1",
+    title: "Fixture page",
+    description: null,
+    acceptanceCriteria: null,
+  },
+  repository: "fixture/repository",
+  branch: "change",
+  base: "a".repeat(40),
+  head: "b".repeat(40),
+  policyDigest: "c".repeat(64),
+  scenarioDigest: "d".repeat(64),
+  attemptId: "fixture-attempt",
+  round: 1,
+  config: { paths: ["/report"] },
+};
 
 function fixture({
   baseStatus = 200,
