@@ -21,9 +21,11 @@ import { initializeRunnerCoordinator } from "../../src/runner-coordinator";
 import { readSecretFile, secretFileExists } from "../../src/credentials";
 import { createFakeRunnerTranscriptObjects } from "../../src/runner-transcripts";
 import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
-import { seedGitHubWorkspace } from "./github-sign-in";
+import { seedGitHubWorkspace, mockGitHubSignInFetch } from "./github-sign-in";
 import { migratedHome } from "../helpers";
 
+const nativeFetch = fetch;
+globalThis.fetch = mockGitHubSignInFetch;
 const mode = process.argv[2]!;
 const enabled = mode === "enabled" || mode === "remote";
 const source: EnvSource = { ...process.env, PAWS_PORT: "0", PAWS_HOST: "127.0.0.1" };
@@ -81,7 +83,7 @@ if (mode === "transcripts-later") {
   await migratedHome(root);
   const paws = await startPaws(source, { server: browserServer });
   try {
-    const health = await fetch(`https://127.0.0.1:${browserPort}/health`, {
+    const health = await nativeFetch(`https://127.0.0.1:${browserPort}/health`, {
       tls: { ca },
     });
     assert.equal(health.status, 200);
@@ -127,7 +129,7 @@ if (mode === "proxy") {
   });
   try {
     await paws.ready;
-    const health = await fetch(`http://127.0.0.1:${paws.server.port}/health`, {
+    const health = await nativeFetch(`http://127.0.0.1:${paws.server.port}/health`, {
       headers: { host: "paws.example.invalid" },
     });
     assert.equal(health.status, 200);
