@@ -21,6 +21,7 @@ export interface LivePreviewSystem {
   answers(port: number): Promise<boolean>;
   listeners(port: number, candidates: ReadonlySet<number>): Promise<(number | null)[]>;
   tree(pid: number): Promise<ReadonlySet<number>>;
+  freePort(slot: number): Promise<number | null>;
   claimSlot(): Promise<{ slot: number; release(): void } | null>;
   tailscale(args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;
   warm(url: string, signal: AbortSignal): Promise<boolean>;
@@ -58,6 +59,7 @@ class PreviewCancelled extends Error {}
 
 export async function startLivePreview(input: {
   preview: RunnerLivePreview;
+  secretEnv?: Record<string, string>;
   runner: string;
   worktree: string;
   signal?: AbortSignal;
@@ -86,11 +88,14 @@ export async function startLivePreview(input: {
   const home = mkdtempSync(join(tmpdir(), "paws-preview-"));
   let child: PreviewProcess | undefined;
   let served = false;
+  let port: number | null = null;
   const teardown = async () => {
     child?.kill();
     if (served)
       await system
-        .tailscale(["serve", "clear", `svc:${service}`])
+        .tailscale(
+          port ? ["serve", `--https=${port}`, "off"] : ["serve", "clear", `svc:${service}`],
+        )
         .catch((error: unknown) => journalCaught(error, "live-preview.teardown.clear", null));
     rmSync(home, { recursive: true, force: true });
     claim.release();
@@ -100,7 +105,7 @@ export async function startLivePreview(input: {
   try {
     const started = system.spawn(preview.command, {
       cwd: input.worktree,
-      env: livePreviewEnv(preview, input.path, home),
+      env: { ...input.secretEnv, ...livePreviewEnv(preview, input.path, home) },
     });
     child = started;
     let exited = false;
@@ -129,21 +134,29 @@ export async function startLivePreview(input: {
       );
     live();
     const status = await system.tailscale(["status", "--json"]);
-    const suffix = status.code === 0 ? magicDnsSuffix(status.stdout) : null;
-    if (!suffix) throw new PreviewFailure("Tailscale did not report the tailnet name.");
+    if (status.code !== 0) throw new PreviewFailure("Tailscale is unavailable.");
+    const target = `http://127.0.0.1:${preview.port}`;
+    let args: string[];
+    if (preview.expose === "service") {
+      const suffix = magicDnsSuffix(status.stdout);
+      if (!suffix) throw new PreviewFailure("Tailscale did not report the tailnet name.");
+      args = ["serve", `--service=svc:${service}`, "--https=443", target];
+      url = `https://${service}.${suffix}${preview.path ?? "/"}`;
+    } else {
+      const node = (
+        JSON.parse(status.stdout) as { Self?: { DNSName?: string } }
+      ).Self?.DNSName?.replace(/\.$/, "");
+      if (!node || !/^([a-z0-9-]{1,63}\.){2,}ts\.net$/i.test(node))
+        throw new PreviewFailure("Tailscale did not report the VM name.");
+      port = await system.freePort(claim.slot);
+      if (!port) throw new PreviewFailure("No preview port is free.");
+      args = ["serve", "--bg", `--https=${port}`, target];
+      url = `https://${node.toLowerCase()}:${port}${preview.path ?? "/"}`;
+    }
     live();
-    const serve = await system.tailscale([
-      "serve",
-      `--service=svc:${service}`,
-      "--https=443",
-      `http://127.0.0.1:${preview.port}`,
-    ]);
+    const serve = await system.tailscale(args);
+    if (serve.code !== 0) throw new PreviewFailure("Tailscale could not serve the preview.");
     served = true;
-    if (serve.code !== 0)
-      throw new PreviewFailure(
-        `tailscale serve failed: ${(serve.stderr || serve.stdout).trim().slice(0, 500)}`,
-      );
-    url = `https://${service}.${suffix}${preview.path ?? "/"}`;
     await until(() => system.warm(url, signal), `${url} did not answer in time.`);
   } catch (error) {
     await teardown();

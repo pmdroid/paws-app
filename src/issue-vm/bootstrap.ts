@@ -15,6 +15,7 @@ export type IssueVmBootstrapSource = {
   serverCa?: string | null;
   runnerControl: () => Promise<{ port?: number; serverVersion: string | null } | null>;
   latestRelease: () => Promise<string | null>;
+  previewTag?: (vm: string) => Promise<string | null>;
   tailscaleAuthKey?: () => string | null;
   providers: readonly RunnerBootstrapOptions["provider"][];
   guardBootstrap?: <T>(provider: string, name: string, action: () => Promise<T>) => Promise<T>;
@@ -88,7 +89,7 @@ export function createIssueVmBootstrap(
         runnerApiUrl: runnerApi.origin,
         controlPlaneUrl: new URL(controlPlaneUrl).origin,
         serverCa: source.serverCa ?? null,
-        tailnet: { authKey, release: PINNED_TAILSCALE.amd64 },
+        tailnet: { authKey, previewTag: source.previewTag, release: PINNED_TAILSCALE.amd64 },
       }),
     );
   };

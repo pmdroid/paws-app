@@ -1,1 +1,1 @@
-export default ["closeout-spec", "config", "core"];
+export default ["runner-protocol", "closeout-spec", "config", "core"];

@@ -24,6 +24,7 @@ import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
   readAgentAuthSteps,
+  recordPreviewSteps,
   liveAccountBindingSteps,
   activeAccountRunnerWorkSteps,
   setAgentCredentialRefreshLeaseSteps,
@@ -1633,6 +1634,23 @@ export function createRunnerWork(options: {
         if (input.sequence !== work.lastSequence + 1) throw new Error("Event sequence has a gap.");
         const sealed = sealRunnerEvent(eventKey, input, event);
         yield* insertRunnerEventSteps(q, key, sealed, at);
+        if (input.event.type === "preview" || input.event.type === "preview_review") {
+          if (command.type !== "run" || !command.livePreview)
+            throw new Error("No preview assigned.");
+          if (
+            input.event.type === "preview_review" &&
+            input.event.checks.some((id) => !command.livePreview?.checks?.some((c) => c.id === id))
+          )
+            throw new Error("Unknown preview check");
+          yield* recordPreviewSteps(
+            q,
+            command.itemId,
+            command.runId,
+            input.event,
+            command.livePreview.timeLimitMinutes ?? 60,
+            at,
+          );
+        }
         if (
           (yield* setRunnerWorkLastSequenceSteps(
             q,

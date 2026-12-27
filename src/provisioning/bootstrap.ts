@@ -56,6 +56,7 @@ export type TailscaleRelease = {
 };
 
 export type RunnerBootstrapTailnet = {
+  previewTag?: (vm: string) => Promise<string | null>;
   /* Why: Reads the `tailscale-authkey` key at join time. Null skips the `tailnet` step, so a Paws
    * on a public URL provisions as before.
    */
@@ -298,16 +299,16 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
     return key;
   }
 
-  async function join(vm: string, authKey: string): Promise<void> {
+  async function join(vm: string, authKey: string, tag: string | null): Promise<void> {
     try {
-      await runJoin(vm, authKey);
+      await runJoin(vm, authKey, tag);
     } catch (error) {
       if (isBootstrapError(error)) error.join ??= "failed";
       throw error;
     }
   }
 
-  async function runJoin(vm: string, authKey: string): Promise<void> {
+  async function runJoin(vm: string, authKey: string, tag: string | null): Promise<void> {
     const key = await exec("tailnet", vm, TAILNET_KEY_COMMAND);
     if (key.exitCode !== 0)
       throw failure("tailnet", vm, "tailnet: could not create the auth key key", key);
@@ -316,7 +317,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
       "tailnet",
       "tailnet-join",
       vm,
-      joinCommand(vm, ciphertext),
+      joinCommand(vm, ciphertext, tag),
       TAILSCALE_JOIN_TIMEOUT_MS,
       authKey,
     );
@@ -370,7 +371,15 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
       checkVm("tailnet", vm);
       const tailnet = options.tailnet;
       if (tailnet === undefined || pinned.tailscale === null) return "skipped";
+      const tag = (await tailnet.previewTag?.(vm)) ?? null;
+      if (tag && !/^tag:[a-z][a-z0-9-]{0,62}$/.test(tag))
+        throw new BootstrapError("tailnet", "Invalid preview VM tag");
       const authKey = await readAuthKey(tailnet);
+      if (tag && !authKey)
+        throw new BootstrapError(
+          "tailnet",
+          "Create VM needs a preauthorized Tailscale key for previews. Save it on Workspace › Runner VMs.",
+        );
       if (authKey === null) return "skipped";
       const probed = await exec("tailnet", vm, TAILNET_PROBE_COMMAND);
       if (probed.exitCode !== 0)
@@ -402,7 +411,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
         if (started.exitCode !== 0)
           throw failure("tailnet", vm, "tailnet: tailscaled did not start", started, authKey);
         if (parseTailscaleStatus(started.stdout) !== "Running") {
-          await join(vm, authKey);
+          await join(vm, authKey, tag);
           result = "joined";
         }
       }
@@ -789,6 +798,7 @@ const SEAL_IMAGE_COMMAND = `sudo sh -c ${shellQuote(
     `if systemctl is-enabled --quiet ${RUNNER_SERVICE} 2>/dev/null || [ -e ${ISSUE_VM_MARKER} ]; then echo "the runner on this VM is enrolled" >&2; exit 3; fi`,
     `systemctl stop ${TAILSCALED_SERVICE} 2>/dev/null || true`,
     `systemctl stop ${BOOTSTRAP_UNIT} 2>/dev/null || true`,
+    "rm -rf /run/paws-runner/agent/*.secrets",
     "rm -rf /var/lib/tailscale",
     "install -d -o root -g root -m 0700 /var/lib/tailscale",
     `rm -rf ${BOOTSTRAP_STAGE_DIR} ${BOOTSTRAP_LOG_DIR}`,
@@ -923,13 +933,13 @@ function tokenCommand(ciphertext: string): string {
   ].join(" && ");
 }
 
-function joinCommand(vm: string, ciphertext: string): string {
+function joinCommand(vm: string, ciphertext: string, tag: string | null): string {
   return [
     [
       decryptInto(BOOTSTRAP_TAILNET_KEY, BOOTSTRAP_AUTHKEY_FILE, ciphertext),
       `sudo rm -f ${BOOTSTRAP_TAILNET_KEY}`,
       `sudo test -s ${BOOTSTRAP_AUTHKEY_FILE}`,
-      `sudo ${TAILSCALE_BINARY} up --auth-key=file:${BOOTSTRAP_AUTHKEY_FILE} --hostname=${shellQuote(vm)} --timeout=120s`,
+      `sudo ${TAILSCALE_BINARY} up --auth-key=file:${BOOTSTRAP_AUTHKEY_FILE} --hostname=${shellQuote(vm)}${tag ? " --advertise-tags=" + tag : ""} --timeout=120s`,
     ].join(" && "),
     "code=$?",
     `sudo rm -f ${BOOTSTRAP_AUTHKEY_FILE} ${BOOTSTRAP_TAILNET_KEY}`,

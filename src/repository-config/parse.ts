@@ -1,3 +1,4 @@
+import { livePreviewFor, type RunConfiguration } from "./run";
 import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
@@ -53,23 +54,24 @@ export type RepositoryMerge = {
 
 export type RepositorySplits = z.infer<typeof repositorySplitsSchema>;
 
-export type RepositoryConfig = import("../closeout-spec").PolicyReadError & {
-  vm: RepositoryVm;
-  description?: string;
-  agents?: z.infer<typeof agentsSchema>;
-  rulecheck?: RepositoryRulecheck;
-  probes?: RepositoryProbe[];
-  closeout?: RepositoryCloseout;
-  browser_check?: { command: string; port: number };
-  limits?: RepositoryLimits;
-  merge?: RepositoryMerge;
-  splits?: RepositorySplits;
-  mainCommit?: string;
-  missing?: true;
-  error?: string;
-};
+export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
+  RunConfiguration & {
+    vm: RepositoryVm;
+    description?: string;
+    agents?: z.infer<typeof agentsSchema>;
+    rulecheck?: RepositoryRulecheck;
+    probes?: RepositoryProbe[];
+    closeout?: RepositoryCloseout;
+    browser_check?: { command: string; port: number };
+    limits?: RepositoryLimits;
+    merge?: RepositoryMerge;
+    splits?: RepositorySplits;
+    mainCommit?: string;
+    missing?: true;
+    error?: string;
+  };
 
-type ConfigDocument = {
+type ConfigDocument = RunConfiguration & {
   plugins?: Record<string, unknown>;
   version: 1;
   description?: string;
@@ -183,6 +185,14 @@ export function parseRepositoryConfig(
   )
     value.description = value.description.trim();
   if (!validate(value)) return invalidRepositoryConfig(schemaMessage(validate.errors?.[0]));
+  if (value.secrets?.default_for?.includes("agent"))
+    return invalidRepositoryConfig("Choose the agent target explicitly for each secret.");
+  if (value.preview && !livePreviewFor(value))
+    return invalidRepositoryConfig(
+      "invalid preview command, path or fixtures. Fixtures cannot contain credentials.",
+    );
+  if (value.preview?.secrets?.some((name) => !Object.hasOwn(value.secrets?.values ?? {}, name)))
+    return invalidRepositoryConfig("preview.secrets names an undeclared secret.");
   if (value.plugins) receivePlugins?.(value.plugins);
   const { max, pinned, packages = [] } = value.vm ?? {};
   for (const key of ["cpus", "memory_gb"] as const) {
@@ -211,7 +221,17 @@ export function parseRepositoryConfig(
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
-    ...(value.browser_check === undefined ? {} : { browser_check: value.browser_check }),
+    ...(value.preview
+      ? {
+          preview: value.preview,
+          browser_check: { command: value.preview.command, port: value.preview.port },
+        }
+      : value.browser_check
+        ? { browser_check: value.browser_check }
+        : {}),
+    ...(value.tools ? { tools: value.tools } : {}),
+    ...(value.secrets ? { secrets: value.secrets } : {}),
+    ...(value.events ? { events: value.events } : {}),
     ...(value.limits === undefined ? {} : { limits: value.limits }),
     vm: { ...value.vm, packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),

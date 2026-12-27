@@ -228,6 +228,7 @@ export const RUNNER_QUESTION_EVENT_TYPES: readonly string[] = [
   "remember",
   "recall",
   "tool",
+  "preview_review",
 ];
 
 export const RUNNER_WAKE_EVENT_TYPES: readonly string[] = [
@@ -334,6 +335,11 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ci_rerun"), reason: z.string().min(1).max(2000) }),
   z.object({ type: z.literal("remember"), operations: RunnerRememberOperationsSchema }),
   z.object({ type: z.literal("recall"), ...recallFields }).refine(...oneRecallTarget),
+  z.object({
+    type: z.literal("preview_review"),
+    head: z.string().regex(/^[a-f0-9]{40}$/),
+    checks: z.array(z.string().min(1).max(200)).min(1).max(200),
+  }),
   z.object({
     type: z.literal("tool"),
     name: HostToolNameSchema,

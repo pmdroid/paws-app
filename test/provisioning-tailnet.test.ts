@@ -148,6 +148,19 @@ async function bootstrapError(promise: Promise<unknown>): Promise<BootstrapError
   return error as BootstrapError;
 }
 
+test("preview VMs join with the chosen tag, including when Paws has a public URL", async () => {
+  const { exe } = simulate();
+  const config = options(exe);
+  config.controlPlaneUrl = "https://paws.example.test";
+  config.tailnet!.previewTag = async (vm) => (vm === VM ? "tag:paws-vm" : null);
+  expect(await createRunnerBootstrap(config).joinTailnet(VM)).toBe("joined");
+  expect(commands(exe).some((line) => line.includes("--advertise-tags=tag:paws-vm"))).toBe(true);
+  const missing = options(exe, () => null);
+  missing.tailnet!.previewTag = config.tailnet!.previewTag;
+  expect((await bootstrapError(createRunnerBootstrap(missing).joinTailnet(VM))).message).toContain(
+    "preauthorized",
+  );
+});
 test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins, then checks it reaches Paws", async () => {
   const { exe, vm } = simulate();
   expect(await createRunnerBootstrap(options(exe)).joinTailnet(VM)).toBe("joined");

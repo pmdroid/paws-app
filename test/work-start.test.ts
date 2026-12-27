@@ -1,6 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  recordPreviewSteps,
+  livePreviewSteps,
+  previewApprovalsSteps,
+  approvePreview,
   claimNextJob,
   acceptanceSnapshotSteps,
   getTaskModeSteps,
@@ -38,6 +42,46 @@ const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of openStores.splice(0)) await close();
 });
+
+test("preview approval needs a live URL, the current head and workspace access", async () => {
+  const db = await openStore();
+  const result = await saveAndStartWork(db, request());
+  if (!result.ok) throw new Error(result.refusal.message);
+  const itemId = result.item.id,
+    runId = "run",
+    head = "a".repeat(40),
+    url = "https://vm.example.ts.net:20000/";
+  const viewer = { ...ADA, sessionIds: [] };
+  const approval = { itemId, runId, head, url };
+  const now = Date.now();
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ currentRunId: runId }).where(eq(q.t.workItem.id, itemId)),
+  );
+  await db.transaction(function* (q) {
+    yield* recordPreviewSteps(q, itemId, runId, { type: "preview", state: "ready", url }, 60, now);
+    yield* recordPreviewSteps(
+      q,
+      itemId,
+      runId,
+      { type: "preview_review", checks: ["look"], head },
+      60,
+      now,
+    );
+  });
+  expect(await db.run((q) => livePreviewSteps(q, itemId, runId, now + 3600000))).toBeNull();
+  expect(await approvePreview(db, { ...viewer, workspaceId: "other" }, approval)).toBe(false);
+  expect(await approvePreview(db, viewer, { ...approval, head: "b".repeat(40) })).toBe(false);
+  expect(await approvePreview(db, viewer, { ...approval, url: url + "other" })).toBe(false);
+  expect(await approvePreview(db, viewer, approval)).toBe(true);
+  expect(await approvePreview(db, viewer, approval)).toBe(false);
+  await db.transaction((q) =>
+    recordPreviewSteps(q, itemId, runId, { type: "preview", state: "stopped" }, 60, now + 1000),
+  );
+  expect(await db.run((q) => livePreviewSteps(q, itemId, runId, now))).toBeNull();
+  expect(await db.run((q) => previewApprovalsSteps(q, itemId, "task"))).toMatchObject([
+    { checkId: "look", commit: head, approvedBy: "ada", url },
+  ]);
+}, 30000);
 
 const ADA: StartActor = { workspaceId: "workspace", userId: "ada" };
 const BO: StartActor = { workspaceId: "workspace", userId: "bo" };

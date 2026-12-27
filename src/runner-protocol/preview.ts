@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export const PREVIEW_PORT_RANGE = { first: 20000, last: 20999 } as const;
 export const LIVE_PREVIEW_TIME_LIMIT_MINUTES = 60;
 
 export function livePreviewSecretName(name: string): boolean {
@@ -16,6 +17,17 @@ const oneLine = z
 
 export const RunnerLivePreviewSchema = z.strictObject({
   command: oneLine,
+  checks: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1).max(200),
+        paths: z.array(z.string()).optional(),
+        except: z.array(z.string()).optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
+  expose: z.enum(["node_port", "service"]).default("node_port"),
   port: z.number().int().min(1024).max(65_535),
   path: z
     .string()
@@ -51,7 +63,7 @@ export const RunnerPreviewEventSchema = z
       .string()
       .max(2048)
       .regex(
-        /^https:\/\/paws-preview-[a-z0-9]{1,40}-[1-9][0-9]{0,2}\.[A-Za-z0-9.-]+\/[\x21-\x7e]*$/,
+        /^https:\/\/(?:[a-z0-9-]{1,63}\.[A-Za-z0-9.-]+\.ts\.net:20\d{3}|paws-preview-[a-z0-9]{1,40}-[1-9][0-9]{0,2}\.[A-Za-z0-9.-]+)\/[\x21-\x7e]*$/,
       )
       .optional(),
     reason: z.enum(LIVE_PREVIEW_STOP_REASONS).optional(),
@@ -64,6 +76,6 @@ export const RunnerPreviewEventSchema = z
       (event.state === "stopped" && !!event.reason && !event.url),
   );
 
-export type RunnerLivePreview = z.infer<typeof RunnerLivePreviewSchema>;
+export type RunnerLivePreview = z.input<typeof RunnerLivePreviewSchema>;
 export type RunnerPreviewEvent = z.infer<typeof RunnerPreviewEventSchema>;
 export type LivePreviewStopReason = (typeof LIVE_PREVIEW_STOP_REASONS)[number];

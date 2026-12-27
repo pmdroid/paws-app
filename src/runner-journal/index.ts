@@ -164,6 +164,7 @@ const ANSWERED_TYPES = [
   "remember",
   "recall",
   "tool",
+  "preview_review",
 ] as const;
 const awaitsAnswer = inArray(sql`json_extract(${delivery.payload},'$.type')`, [...ANSWERED_TYPES]);
 const one = { one: sql`1` };
@@ -690,6 +691,15 @@ export function openExecutionJournal(root: string) {
                 throw new Error("Invalid runner Closeout output");
               event = parsed;
             }
+          } else if (
+            raw &&
+            typeof raw === "object" &&
+            "type" in raw &&
+            raw.type === "preview_review" &&
+            "requestId" in raw
+          ) {
+            requestId = z.uuid().parse(raw.requestId);
+            event = RunnerEventSchema.parse(raw);
           } else if (tool.success) {
             event = { type: "tool", name: tool.data.name, arguments: tool.data.arguments };
             requestId = tool.data.requestId;

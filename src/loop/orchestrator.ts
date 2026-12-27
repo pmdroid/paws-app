@@ -1,3 +1,4 @@
+import { livePreviewFor } from "../repository-config";
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
 import {
   itemAgentSteps,
@@ -391,6 +392,7 @@ import {
   ciPattern,
   trustedMergeResultPolicyError,
   mainTestChecks,
+  mainPreviewChecks,
   POLICY_SCHEMA_SUMMARY,
   STALE_POLICY_EVIDENCE,
 } from "../closeout-spec";
@@ -12784,6 +12786,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       | "githubRead"
       | "ciRerun"
       | "hostTools"
+      | "livePreview"
       | "addRepositories"
       | "suggestedFindings"
       | "reviewFindings"
@@ -12826,6 +12829,9 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
     );
+    const livePreview = working && file?.mainCommit ? livePreviewFor(file) : undefined;
+    if (livePreview && file?.mainCommit)
+      livePreview.checks = await mainPreviewChecks(repo, file.mainCommit);
     const pull = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     const github = pull ? this.githubForRepository(repository) : null;
     const suggested = input.readOnly ? [] : await waitingSuggestions(this.store, item.id);
@@ -12839,6 +12845,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         ? { closeoutCheckResults: "notify" }
         : {}),
       ...(hostTools ? { hostTools } : {}),
+      ...(livePreview ? { livePreview } : {}),
       ...(repositories ? { addRepositories: true as const } : {}),
       ...(suggested.length ? { suggestedFindings: suggested } : {}),
       ...(failed.length ? { reviewFindings: failed } : {}),

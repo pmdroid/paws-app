@@ -1,3 +1,4 @@
+export { anyPathMatches } from "./policy/paths";
 export { SPEC_COMMIT, SPEC_VERSION, STALE_POLICY_EVIDENCE } from "./types";
 
 export type {
@@ -97,6 +98,7 @@ export {
   mainNarrowAfterLines,
   mainRerun,
   mainTestChecks,
+  mainPreviewChecks,
   type RerunCommand,
   DEFAULT_NARROW_AFTER_LINES,
   FETCH_TIMEOUT_MS,

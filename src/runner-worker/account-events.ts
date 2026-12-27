@@ -86,6 +86,8 @@ export function accountSafeEvent(
     case "preview":
       if (event.url) guard(event.url);
       return { ...event, ...(event.message ? { message: text(event.message) } : {}) };
+    case "preview_review":
+      return guard(event.checks);
     case "tool":
       return guard(event.name, event.arguments);
     case "artifact":

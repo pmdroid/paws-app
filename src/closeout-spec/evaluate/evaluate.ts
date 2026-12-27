@@ -512,7 +512,7 @@ export const PREVIEW_WAITING =
   "waiting for a person to accept the live preview of this head in Paws";
 
 export function previewRequest(item: ResolvedPreview): string {
-  const ask = "Call show_preview so a person can try the change, then a person accepts it in Paws.";
+  const ask = "A person must open the live preview and approve this commit in Paws.";
   return item.hint === undefined ? ask : `${item.hint} ${ask}`;
 }
 
@@ -524,7 +524,13 @@ export function previewAcceptFor(
 ): EvidenceApproval | undefined {
   let latest: EvidenceApproval | undefined;
   for (const approval of approvals) {
-    if (approval.task !== task || approval.checkId !== item.id || approval.commit !== head)
+    if (
+      approval.task !== task ||
+      approval.checkId !== item.id ||
+      approval.commit !== head ||
+      !approval.url ||
+      approval.evidenceIds.length
+    )
       continue;
     if (latest === undefined || approval.approvedAt > latest.approvedAt) latest = approval;
   }
