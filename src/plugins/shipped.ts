@@ -122,7 +122,6 @@ export const BUNDLED_PLUGINS: readonly {
   label: string;
 }[] = [
   { id: "github", kind: "code-host", label: "GitHub" },
-  { id: "linear", kind: "issue-provider", label: "Linear" },
   { id: "hoot", kind: "connected-app", label: "Hoot" },
   { id: "jira", kind: "issue-provider", label: "Jira" },
   { id: "github-issues", kind: "issue-provider", label: "GitHub Issues" },

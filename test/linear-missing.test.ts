@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { revokeIssueSourceInstallSteps, type Db } from "../src/db";
 import { linearSignInInstallSteps, useLinearEngine } from "../src/linear";
 import { githubSignIn } from "./github-sign-in";
+import { linearFromSource } from "./linear-engine";
 import { migratedHome, withHomeStore } from "./helpers";
 import {
-  INSTALLED_AUTHORIZE,
   installLinear,
   linearAnswers,
   linearInstallation,
@@ -14,9 +14,8 @@ import {
 } from "./linear-installation";
 import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 
-afterAll(() => useLinearEngine(null));
+afterAll(() => useLinearEngine(linearFromSource));
 
-const WITHOUT = { bundledLinear: false } as const;
 const PLUGIN = "@pmdroid/paws-plugin-linear";
 type Opened = Awaited<ReturnType<typeof openInstallation>>;
 
@@ -37,9 +36,9 @@ const delivery = (paws: Opened, path: string) =>
   paws.server.fetch(new Request(ORIGIN + path, { method: "POST", body: "{}" }));
 
 test("without a Linear plugin, people signed in stay in and an admin link still works", async () => {
-  const { home, cookies } = await linearInstallation();
+  const { home, cookies } = await linearInstallation({ linear: null });
   linearAnswers(503);
-  const paws = await openInstallation(home, WITHOUT);
+  const paws = await openInstallation(home);
   expect(await paws.session(cookies.ada)).toMatchObject({ userId: "ada", role: "admin" });
   expect(await paws.session(cookies.cy)).toMatchObject({ userId: "cy" });
   expect(await paws.adminLink()).toMatchObject({ userId: "ada" });
@@ -65,18 +64,18 @@ test("once Linear removed the app, a Paws without the plugin lets only admins in
       const now = Date.now();
       yield* revokeIssueSourceInstallSteps(q, install!.id, { revokedAt: now, now });
     });
-  const { home, cookies } = await linearInstallation({ change });
-  const paws = await openInstallation(home, WITHOUT);
+  const { home, cookies } = await linearInstallation({ change, linear: null });
+  const paws = await openInstallation(home);
   expect(await paws.session(cookies.ada)).toMatchObject({ userId: "ada" });
   expect(await paws.session(cookies.cy)).toMatchObject({ linearMissing: true });
 });
 
-test("an installed Linear signs people in without the bundled copy, and can't be removed while it does", async () => {
-  const { home, cookies } = await linearInstallation({ change: (db) => installLinear(db) });
+test("an installed Linear signs people in and can't be removed while it does", async () => {
+  const { home, cookies } = await linearInstallation();
   linearAnswers(400, { error: "invalid_grant" });
-  const paws = await openInstallation(home, WITHOUT);
+  const paws = await openInstallation(home);
   const signIn = await paws.get("/auth/linear", cookies.ada);
-  expect(signIn.headers.get("location")).toContain(INSTALLED_AUTHORIZE);
+  expect(signIn.headers.get("location")).toContain("https://linear.app/oauth/authorize");
   expect(await trackers(paws, cookies.ada)).toContain("linear");
   const { csrfToken } = (await paws.session(cookies.ada)) as { csrfToken: string };
   const removed = await paws.server.fetch(
@@ -94,10 +93,10 @@ test("an installed Linear signs people in without the bundled copy, and can't be
   expect(await removed.json()).toMatchObject({ error: expect.stringContaining("still connected") });
 });
 
-test("when the only copy of Linear can't start, Paws opens without it", async () => {
-  const change = (db: Db) => installLinear(db, () => 'throw new Error("broken");');
-  const { home, cookies } = await linearInstallation({ change });
-  const paws = await openInstallation(home, WITHOUT);
+test("when the installed Linear can't start, Paws opens without it", async () => {
+  const linear = () => 'throw new Error("broken");';
+  const { home, cookies } = await linearInstallation({ linear });
+  const paws = await openInstallation(home);
   expect(await paws.session(cookies.cy)).toMatchObject({ userId: "cy" });
   const { plugins } = await read(paws, "/api/settings/plugin-packages", cookies.ada);
   expect(plugins).toMatchObject([{ package: PLUGIN, state: "failed" }]);
@@ -105,7 +104,7 @@ test("when the only copy of Linear can't start, Paws opens without it", async ()
 
 test("Paws says how to get the plugin when Linear sign-in is chosen for a new installation", async () => {
   const home = await migratedHome();
-  const start = openInstallation(home, WITHOUT, { PAWS_SIGN_IN: "linear" });
+  const start = openInstallation(home, { PAWS_SIGN_IN: "linear" });
   expect(start).rejects.toThrow("paws plugin install");
   await start.catch(() => null);
 });
@@ -119,7 +118,7 @@ test("a new installation has no Linear route or setting until the plugin is inst
     return `${WORKSPACE_COOKIE}=${token}`;
   });
   const env = { PAWS_SIGN_IN: "github", LINEAR_CLIENT_ID: "", LINEAR_CLIENT_SECRET: "" };
-  const paws = await openInstallation(home, WITHOUT, env);
+  const paws = await openInstallation(home, env);
   expect(await paws.session(cookie)).toMatchObject({ signIn: "github", linearMissing: true });
   await linearSettings(paws, cookie);
   expect(await trackers(paws, cookie)).not.toContain("linear");
@@ -130,6 +129,6 @@ test("a new installation has no Linear route or setting until the plugin is inst
   expect({ moved, plugins }).toEqual({ moved: [], plugins: [] });
   await installLinear(paws.store);
   await paws.stop();
-  const again = await openInstallation(home, WITHOUT, env);
+  const again = await openInstallation(home, env);
   expect(await trackers(again, cookie)).toContain("linear");
 });

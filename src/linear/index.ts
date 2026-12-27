@@ -36,7 +36,7 @@ export {
 } from "./install-token";
 export { isLinearSourceInstance } from "./plugin-gate";
 export { LinearIntakeRefusedError } from "../core";
-// Invariant: These names hide the ones above, so all of Paws calls the copy of Linear that runs.
+// Invariant: These names hide the ones above, so all of Paws calls the installed Linear package.
 export {
   cacheLinearMemberships,
   callerClient,
@@ -58,6 +58,7 @@ export {
   linearClientSettings,
   readLinearInstallation,
   refreshLinearToken,
+  hasLinearEngine,
   linearEngineOf,
   useLinearEngine,
 } from "./engine";

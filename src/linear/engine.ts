@@ -1,30 +1,29 @@
-import {
-  LINEAR_ENGINE_VERSION,
-  linearEngine,
-  type LinearEngine,
-} from "../../packages/plugin-linear/src/linear";
+import type { LinearEngine } from "../../packages/plugin-linear/src/linear/engine";
+import { LINEAR_ENGINE_VERSION } from "../../packages/plugin-linear/src/linear/engine-version";
 
-let current: LinearEngine | null = linearEngine;
+let current: LinearEngine | null = null;
+const parts = new Set<string>();
 
-/* Invariant: Set once when Paws starts. Without an installed copy, Paws uses its own if it ships one. Says whether this Paws has Linear at all. */
-export function useLinearEngine(installed: object | null, bundled = true): boolean {
-  current = (installed && linearEngineOf(installed)) ?? (bundled ? linearEngine : null);
-  return current !== null;
+/* Invariant: Set once when Paws starts, to the installed Linear package or to null without one. Paws ships none of its own. */
+export function useLinearEngine(installed: object | null): void {
+  current = installed && linearEngineOf(installed);
 }
+export const hasLinearEngine = (): boolean => current !== null;
 
-/* Security: A copy that lacks a part or was made for another Paws never runs, so sign-in can't fail halfway. */
+/* Security: A package that lacks a part or was made for another Paws never runs, so sign-in can't fail halfway. */
 export function linearEngineOf(plugin: object): LinearEngine | null {
   const { engine, engineVersion } = plugin as {
     engine?: Record<string, unknown>;
     engineVersion?: unknown;
   };
   if (engineVersion !== LINEAR_ENGINE_VERSION) return null;
-  return Object.keys(linearEngine).every((name) => typeof engine?.[name] === "function")
+  return [...parts].every((name) => typeof engine?.[name] === "function")
     ? (engine as LinearEngine)
     : null;
 }
 
 function use<K extends keyof LinearEngine>(name: K): LinearEngine[K] {
+  parts.add(name);
   const call = (...args: unknown[]) => {
     if (current === null) throw new Error("This Paws has no Linear plugin.");
     return (current[name] as (...args: unknown[]) => unknown)(...args);

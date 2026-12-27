@@ -341,6 +341,7 @@ import {
   linearItem,
   openLinear,
   openLinearConnection,
+  hasLinearEngine,
   linearEngineOf,
   useLinearEngine,
   createLinearLedger,
@@ -645,8 +646,6 @@ export type StartOptions = {
   >;
   /* Invariant: The agents that ship with Paws. An empty list is a Paws whose admin installs the first one. */
   bundledAgents?: readonly AgentProvider[];
-  /* Invariant: Whether Paws may use its own copy of Linear. Without it, only an installed package brings Linear. */
-  bundledLinear?: boolean;
   /* Why: Lets a test start work from installed agent packages before the minimum runner version allows it. */
   startAgentPackages?: boolean;
   issueProviders?: readonly IssueProviderInstance[];
@@ -654,6 +653,7 @@ export type StartOptions = {
   codeHosts?: readonly CodeHostPlugin[];
   issueSources?: readonly IssueSource[];
   verifyStages?: OrchestratorOptions["verifyStages"];
+  /* Invariant: Run Linear from its installed package, and without Linear when there is none. Paws always starts this way; a test without it keeps the engine that it set. */
   linearPlugin?: boolean;
   pluginChecks?: import("./settings").PluginAdministration["checks"];
   pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
@@ -896,14 +896,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close().catch(() => undefined);
       throw error;
     });
-  const { BUNDLED_PLUGINS, createBoat, createExeDev } = await import("./plugins");
-  const bundledPlugins = BUNDLED_PLUGINS.filter(
-    ({ id }) => id !== "linear" || options?.bundledLinear !== false,
-  );
-  const hasLinear = useLinearEngine(
-    startedPlugins.linear ?? null,
-    bundledPlugins.some(({ id }) => id === "linear"),
-  );
+  const { createBoat, createExeDev } = await import("./plugins");
+  if (options?.linearPlugin) useLinearEngine(startedPlugins.linear ?? null);
+  const hasLinear = hasLinearEngine();
   const bundledAgents =
     options?.bundledAgents ?? (await import("./plugins")).builtinAgentProviders();
   const {
@@ -1417,7 +1412,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const pluginPackages = createPluginPackages({
     store,
     registry: createNpmRegistry(),
-    bundled: bundledPlugins,
     savedVmKeys: () => savedVmProviderKeys(paths.home),
     usedExporters: async () => {
       const used = [];

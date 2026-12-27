@@ -1,4 +1,5 @@
-import { LINEAR_ENGINE_VERSION, linearEngine } from "./linear/engine";
+import { linearEngine } from "./linear/engine";
+import { LINEAR_ENGINE_VERSION } from "./linear/engine-version";
 import { createLinearSource } from "./linear/source";
 
 export default function plugin() {

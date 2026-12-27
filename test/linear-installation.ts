@@ -31,7 +31,12 @@ const PEOPLE = [
 
 /* Why: A Paws that already signs in with Linear: an admin, a member and the session of each. */
 export async function linearInstallation(
-  options: { change?: (db: Db) => Promise<unknown>; expiresAtMs?: number } = {},
+  options: {
+    change?: (db: Db) => Promise<unknown>;
+    expiresAtMs?: number;
+    /* Why: Edits the built code of the installed package. Null installs none. */
+    linear?: ((code: string) => string) | null;
+  } = {},
 ) {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
@@ -63,6 +68,7 @@ export async function linearInstallation(
         now: 1,
       });
     });
+    if (options.linear !== null) await installLinear(db, options.linear);
     await options.change?.(db);
     const session = async (userId: string) => {
       const { token } = await issueWorkspaceSession(db, { workspaceId: "ws", userId, now });
@@ -79,14 +85,7 @@ export function linearAnswers(status: number, body: unknown = {}) {
   });
 }
 
-export const LINEAR_AUTHORIZE = "https://linear.app/oauth/authorize";
-export const INSTALLED_AUTHORIZE = "https://linear.example/oauth/authorize";
-
-/* Why: The installed copy sends people to another address, so a test can tell whose sign-in ran. */
-export async function installLinear(
-  db: Db,
-  change = (code: string) => code.replaceAll(LINEAR_AUTHORIZE, INSTALLED_AUTHORIZE),
-) {
+export async function installLinear(db: Db, change = (code: string) => code) {
   await packagedPlugin("linear");
   const dist = join(import.meta.dir, "../packages/plugin-linear/dist");
   const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
@@ -97,8 +96,8 @@ export async function installLinear(
 
 export async function openInstallation(
   home: string,
-  options: StartOptions = {},
   env: Record<string, string> = {},
+  options: StartOptions = {},
 ) {
   const paws: PawsProcess = await startPaws(
     {
