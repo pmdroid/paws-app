@@ -115,7 +115,6 @@ import {
   resolveAgentProfiles,
   loadEnv,
   loadSettings,
-  issueVmSettings,
   linearSessionDetail,
   readSettingSections,
   ignoredAgentDefaults,
@@ -245,6 +244,7 @@ import {
   observeDb,
   onCommittedTransition,
   standaloneWorkspace,
+  storedLinearWorkspace,
   ISSUE_SOURCE_TARGET,
 } from "./db";
 import {
@@ -267,6 +267,7 @@ import {
   type IssueSource,
   type PluginInstallation,
 } from "./plugins";
+import { movePluginSettingsSteps, startupPluginSettingsSteps } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -286,6 +287,9 @@ import {
   githubIssueCredentials,
   createSourceWiring,
   linearAdoptionChecks,
+  linearOffMembers,
+  linearOutageAlert,
+  opensWithoutLinear,
   linearCredentialAuth,
 } from "./source-wiring";
 import {
@@ -342,6 +346,8 @@ import {
   type LinearAuth,
   linearNeedsReconnect,
   linearSignInSaved,
+  linearSignInSavedAtSteps,
+  linearSignInRemovedSteps,
   parseLinearUserChange,
   cacheLinearMemberships,
   type LinearSource,
@@ -424,7 +430,6 @@ import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-cont
 import { sessionPageActs } from "./session-mirror";
 import {
   createIssueVmDrivers,
-  DEFAULT_MONTHLY_LIMIT_USD,
   enabledIssueVmProviders,
   issueVmProviderVmId,
   pluginVmId,
@@ -517,6 +522,7 @@ import {
   type TlsRenewal,
 } from "./deployment";
 import {
+  ADMIN_LINK_PATH,
   ADMIN_LINK_MINUTES,
   canAct,
   createAdminLink,
@@ -992,17 +998,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     journal(
       `Member ${duplicate.ownerUserId} has ${duplicate.count} ${duplicate.agent} accounts in workspace ${duplicate.workspaceId}. Remove all but one.`,
     );
-  let linearReconnect = false;
+  /* Invariant: Set while Linear refuses the saved sign-in: when that sign-in was saved. */
+  let linearRefused: Promise<number | null> | null = null;
   const reconnectNeeded = Promise.withResolvers<void>();
   const needsReconnect = (error: unknown) => {
     if (!linearNeedsReconnect(error)) return false;
-    if (!linearReconnect)
+    if (linearRefused === null)
       journalCaught(error, "index.startPaws.linear", null, "Linear needs reconnecting");
-    linearReconnect = true;
+    linearRefused ??= store.run(linearSignInSavedAtSteps).catch(() => null);
     reconnectNeeded.resolve();
     return true;
   };
   const linearClient = () => resolveLinearClient(store, paths.secretsDir, envSource);
+  const linearReconnect = async () => {
+    // Why: Another Paws process may have reconnected Linear since, and only the database shows it.
+    const refused = linearRefused;
+    if (refused !== null) {
+      const [before, now] = [await refused, await store.run(linearSignInSavedAtSteps)];
+      if (now !== null && now !== before && linearRefused === refused) linearRefused = null;
+    }
+    return linearRefused !== null;
+  };
   const linearInstallAuth = (auth: LinearAuth) =>
     linearCredentialAuth(
       {
@@ -1015,7 +1031,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         env: envSource,
         client: linearClient,
         now: Date.now,
-        isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
         onReconnect: needsReconnect,
       },
       auth,
@@ -1025,14 +1041,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const { clientId, reconnect } = await linearClient();
     if (reconnect) return true;
     const identity = { oauthClientId: clientId, organizationId: runtime.linearOrganizationId };
-    return store.run((q) => isLinearAppRevokedSteps(q, identity));
+    return store.run(function* (q) {
+      return (yield* linearSignInRemovedSteps(q)) || (yield* isLinearAppRevokedSteps(q, identity));
+    });
   };
   if (
     publicDashboard &&
     !githubSignIn &&
     (browserSetup.pending ||
       runtime.linearClientId === null ||
-      (await linearRevoked()) ||
+      // Why: With a stored workspace, Paws opens without Linear, so its admins get in and reconnect it from there.
+      ((await linearRevoked()) &&
+        (await storedLinearWorkspace(store, runtime.linearOrganizationId)) === null) ||
       (runtime.linearAccessToken === null && !(await linearSignInSaved(store, paths.secretsDir))))
   ) {
     const reconnect = await linearRevoked();
@@ -1062,15 +1082,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   bindInstance(store, instance.id);
   let ignoredDefaults: string | undefined;
   try {
-    await store.transaction((q) =>
-      convertConfigSettingsSteps(q, {
+    await store.transaction(function* (q) {
+      yield* convertConfigSettingsSteps(q, {
         ...SETTINGS_CONVERSION,
         upgrade: (sections) => {
           ignoredDefaults = ignoredAgentDefaults(sections["agents"]);
           return SETTINGS_CONVERSION.upgrade(sections);
         },
-      }),
-    );
+      });
+      yield* movePluginSettingsSteps(q);
+    });
   } catch (error) {
     await database.close();
     throw error;
@@ -1163,7 +1184,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           expectedOrganizationId: runtime.linearOrganizationId,
           reconnect: true,
           installed() {
-            linearReconnect = false;
+            linearRefused = null;
           },
         })
       : null;
@@ -1483,6 +1504,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
   }
 
+  let linearOutSince: number | null = null;
+  const linearAlerts = async () => {
+    const out = reconnectLinear !== null && ((await linearReconnect()) || (await linearRevoked()));
+    linearOutSince = out ? (linearOutSince ?? Date.now()) : null;
+    return linearOutSince === null ? [] : [linearOutageAlert(runtime.publicUrl, linearOutSince)];
+  };
   const linear = await openLinear({
     db: store,
     countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
@@ -1490,7 +1517,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     client: linearClient,
     wrapAuth: linearInstallAuth,
-    isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
     onReconnect: needsReconnect,
     env: linearEnv(runtime, envSource),
   });
@@ -1500,7 +1527,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     env: linearEnv(runtime, envSource),
     client: linearClient,
     wrapAuth: linearInstallAuth,
-    isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
     onReconnect: needsReconnect,
     ledger: createLinearLedger({
       countItem: async (itemId) => await countLinearRequest(store, itemId),
@@ -1593,15 +1620,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   } else if (publicDashboard) {
-    if (linearConnection === null || linear === null) {
+    const signsIn =
+      linear?.issueLifecycle && linear.tracker && linearTaskAccess ? linearConnection : null;
+    if (
+      signsIn === null &&
+      (await storedLinearWorkspace(store, runtime.linearOrganizationId)) === null
+    ) {
       releaseSettings();
       await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
       await database.close();
       throw new Error("Public dashboard requires a connected Linear app installation.");
     }
     try {
-      if (!linear.issueLifecycle || !linearTaskAccess || !linear.tracker)
-        throw new Error("Public workspace assignments require verified Linear task access.");
       workspace = startWorkspaceAccess({
         pluginsEnabled: () =>
           vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
@@ -1617,12 +1647,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         store,
         publicUrl: runtime.publicUrl!,
         clientId: linearClientId,
-        memberships: linearConnection.memberships,
-        signIn: linearSignIn!,
-        verifyTeam: (id, signal) => linearConnection.access.team(id, { signal }),
-        readTeams: (signal) => linearConnection.access.teams!({ signal }),
+        organizationId: runtime.linearOrganizationId,
+        ...(signsIn === null
+          ? { memberships: linearOffMembers }
+          : {
+              memberships: signsIn.memberships,
+              signIn: linearSignIn!,
+              verifyTeam: (id, signal) => signsIn.access.team(id, { signal }),
+              readTeams: (signal) => signsIn.access.teams!({ signal }),
+            }),
         onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
-        retryable: (error) => needsReconnect(error) || linearReconnect || isTransient(error),
+        retryable: (error) => needsReconnect(error) || linearRefused !== null || isTransient(error),
         refreshIntervalMs: null,
         onError: () => console.error("Paws workspace access refresh failed."),
       });
@@ -1634,6 +1669,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       throw error;
     }
   }
+  // Invariant: Set once people can open the workspace, so the reconnect page never waits for it.
+  let openWorkspace: Awaited<NonNullable<typeof workspace>["access"]> | undefined;
+  void workspace?.access.then(
+    (value) => (openWorkspace = value),
+    () => undefined,
+  );
   const commitPolicyForItem = async (
     item: WorkItemRecord,
     chosen?: RepositoryBinding | null,
@@ -1872,11 +1913,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     enabled: (id) => !!vmProviderInfo(id) || experimentalSettings(paths.home).pluginSystem,
   });
   const installedVms = vmPlugins.experimental ? installedPlugins.vmProviders : [];
-  const startupVmOptions = readSettingSections(paths.home).vm_options;
+  const startupPlugins = await store.run(startupPluginSettingsSteps);
   for (const plugin of [boatVm, ...installedVms]) {
     const id = plugin.definition.name;
     const job = createVmSnapshots({
-      startupVmOptions,
+      startupSettings: startupPlugins,
       store,
       plugin,
       bootstrap: () => issueVmBootstrap(id),
@@ -1885,9 +1926,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         return agentRequestFile(agentPrograms(), [...names, ...packageTargets.keys()]);
       },
       readToken: () => readVmProviderToken(paths.home, id),
-      enabled: () =>
-        issueVmProviders().includes(id) &&
-        (id !== "boat" || issueVmSettings(loadSettings(paths.home).issueVm).boatPrepareSnapshot),
+      enabled: () => issueVmProviders().includes(id),
       controlPlaneUrl: runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? null,
     });
     if (job && !snapshotJobs.has(id)) snapshotJobs.set(id, job);
@@ -1899,7 +1938,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     bootstrap: (provider) => issueVmBootstrap(provider),
     installed: {
       providers: installedVms,
-      startupVmOptions,
+      startupSettings: startupPlugins,
       bootstrap: (plugin) => issueVmBootstrap(plugin.definition.name),
       runnerVersion: installedRunnerVersion() ?? undefined,
     },
@@ -2199,7 +2238,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     signal: AbortSignal,
     install?: Pick<LinearSourceInstall, "member">,
   ) => {
-    if (!workspace || linearReconnect || (await linearRevoked())) return null;
+    if (!workspace || (await linearReconnect()) || (await linearRevoked())) return null;
     const current = await workspace.access;
     if (current.organizationId !== scope.organizationId) return null;
     const load = () =>
@@ -2274,6 +2313,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     githubSignIn: withoutLinear,
     linearPlugin: options?.linearPlugin,
     ...(linearSignIn && !withoutLinear ? { linearSignIn } : {}),
+    linearReconnectUrl: reconnectLinear && new URL("/auth/linear", runtime.publicUrl!).href,
     linearWebhooks: true,
     linearClient,
   });
@@ -2289,9 +2329,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           issueTracker,
         )
       : undefined;
-  await githubIssues?.start(
-    async (id) => (await forWorkspace(id).current()).values["issue-provider:github-issues"],
-  );
+  await githubIssues?.start((id) => forWorkspace(id).stored("issue-provider:github-issues"));
   linearSourcePlugin = linearSource;
   if (components.web) await retireHootSignIns(store, paths.secretsDir);
   let server: TlsServer;
@@ -2329,7 +2367,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               store,
               enabled: async () =>
                 hootConfig.linear === null ||
-                (!!workspace && !linearReconnect && !(await linearRevoked())),
+                (!!workspace && !(await linearReconnect()) && !(await linearRevoked())),
               member: verifyDelegatingMember,
             }),
           }
@@ -2338,6 +2376,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       storageUsage,
       telemetry,
       deployLag,
+      linearAlerts,
       costs: createCostsHandler(store),
       costExportStorage: s3,
       costExporter: exporter,
@@ -2397,6 +2436,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             detail,
           })),
           ...linearAdoptionChecks(linearAdoption),
+          ...(await linearAlerts()).map(({ title, detail }) => ({
+            name: title,
+            ok: false,
+            detail,
+          })),
           ...(await hootChecks(store, hootConfig)),
           ...(await vmAllocationChecks(
             store,
@@ -2482,9 +2526,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               label: key.label,
               help: key.help ?? "Connect this VM provider.",
             },
-            configuration: vm?.settings
-              ? vmProviderSettings(store, paths.home, id, vm.settings, DEFAULT_MONTHLY_LIMIT_USD)
-              : undefined,
+            configuration: vmProviderSettings(store, definition),
           });
         }
         return entries;
@@ -2501,11 +2543,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
       async onboarding(request, client) {
-        if (!reconnectLinear || new URL(request.url).pathname.startsWith("/webhooks/")) return null;
+        const { pathname } = new URL(request.url);
+        // Why: Programs call these without a session, and they don't need Linear.
+        const open = ["/health", "/api/runner-enrollments", ADMIN_LINK_PATH].includes(pathname);
+        if (!reconnectLinear || pathname.startsWith("/webhooks/") || open) return null;
         try {
-          return linearReconnect || (await linearRevoked())
-            ? await reconnectLinear(request, client)
-            : null;
+          const revoked = await linearRevoked();
+          if (!revoked && !(await linearReconnect())) return null;
+          const opens = await opensWithoutLinear(request, {
+            authenticate: openWorkspace?.authenticate,
+            adminsOnly: revoked,
+          });
+          return opens ? null : await reconnectLinear(request, client);
         } catch (error) {
           journalCaught(error, "index.startPaws.linearOnboarding", null);
           return new Response("Linear onboarding unavailable.", { status: 503 });
@@ -2737,7 +2786,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const managed = workspaceAdmitsStarts({
     workspace: workspace !== undefined,
     githubSignIn: withoutLinear,
-    linear: linear.tracker ? { issueLifecycle: linear.issueLifecycle !== null } : null,
+    linear: linear?.tracker ? { issueLifecycle: linear.issueLifecycle !== null } : null,
   });
   if (!managed && !withoutLinear) journal(LINEAR_WORKSPACE_REQUIRED);
   const admission = createAdmission({ db: store, workspace: managed });
@@ -3147,6 +3196,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ? await store.run((q) => workspaceForOrganizationSteps(q, organizationId))
               : null;
             const actorId = await store.run((q) => delegatedLinearUserIdSteps(q, item.id));
+            // Why: A denial cancels the work, so a Paws that signs in with Linear and runs without it holds the work instead.
+            if (!members && !githubSignIn)
+              throw new Error("Paws can't check Linear memberships right now.");
             if (!currentWorkspace?.organizationId || !actorId || !session?.teamId || !members)
               return deny(false);
             const currentOrganizationId = currentWorkspace.organizationId;
@@ -3929,6 +3981,8 @@ Commands:
   paws storage backfill         copy this host's Linear files to shared storage
   paws plugin build <folder>    build a plugin package from its source folder
   paws plugin check <folder>    load a built plugin package and run its contract
+  paws plugin pack <folder>     build a plugin and pack it into one file
+  paws plugin install <file>    install a packed plugin, or build and install a folder
 
 GitHub access uses the GitHub App only. See docs/github-app.md.`;
 
@@ -4153,7 +4207,16 @@ if (import.meta.main || compiled()) {
     );
   if (command === "storage" && argv[1] === "backfill")
     process.exit(await storageBackfillMain(argv.slice(2), process.env));
-  if (command === "plugin") process.exit(await runPluginCli(argv.slice(1)));
+  if (command === "plugin")
+    process.exit(
+      await runPluginCli(argv.slice(1), console.log, console.error, async () => {
+        const url = databaseUrlOf(process.env);
+        const { pgliteDir } = pawsPaths(loadEnv(process.env).home);
+        // Why: A new empty database would take the plugin, and the real Paws would never see it.
+        if (url === null && !existsSync(pgliteDir)) return null;
+        return openPawsStore({ url, pgliteDir });
+      }),
+    );
   if (command === "admin-link") process.exit(await adminLinkMain(argv.slice(1), process.env));
   if (command === "setup-link") process.exit(await setupLinkMain(argv.slice(1), process.env));
   const unknown = argv.find((arg) => arg !== "--no-tunnel");

@@ -4,6 +4,7 @@ import {
   definePlugin,
   isVmProviderError,
   type PluginHost,
+  type PluginSettingsDeclaration,
   PLUGIN_API_VERSION,
   type ProviderVmRef,
   type ProviderVmState,
@@ -59,24 +60,43 @@ export type BoatVmBootstrap = Omit<
   withBootstrapFirewall<T>(name: string, action: () => Promise<T>): Promise<T>;
 };
 
-export const boatVmSettings = {
+export const boatSettings = {
+  schemaVersion: 2,
   scope: "workspace",
-  restartRequired: false,
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      snapshot: {
+        type: "string",
+        maxLength: 68,
+        pattern: "^(?:bsh_[A-Za-z0-9]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$",
+      },
+      prepareSnapshot: { type: "boolean" },
+    },
+  },
+  defaults: { prepareSnapshot: true },
+  secrets: [
+    {
+      id: "token",
+      credentialKind: "api-token",
+      label: "Boat API token",
+      help: "Connect a Boat workspace for runner VMs.",
+    },
+  ],
   fields: [
     {
       id: "snapshot",
-      type: "text",
       label: "Issue VM snapshot",
       help: "Leave blank to use the snapshot Paws prepares, or the default image without one.",
-      pattern: "^(?:bsh_[A-Za-z0-9]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$",
     },
     {
       id: "prepareSnapshot",
-      type: "boolean",
       label: "Prepare a snapshot for each Paws version, so new VMs start faster",
+      scope: "installation",
     },
   ],
-} as const satisfies import("../../../src/plugins/api").VmSettingsDescription;
+} as const satisfies PluginSettingsDeclaration;
 
 export const boatVmDefinition = definePlugin({
   kind: "vm-provider",
@@ -85,25 +105,13 @@ export const boatVmDefinition = definePlugin({
     recheckWake: true,
     reuseSleeping: true,
     label: "Boat",
-    secret: {
-      name: "boat",
-      label: "Boat API key",
-      help: "Connect a Boat workspace for runner VMs.",
-    },
-    settings: boatVmSettings,
     member: true,
   },
   name: "boat",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  configSchema: {
-    type: "object",
-    properties: {
-      snapshot: { type: "string", title: "boat snapshot", minLength: 1, maxLength: 68 },
-    },
-    additionalProperties: false,
-  },
+  settings: boatSettings,
 });
 
 export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unknown) => boolean) {
@@ -235,7 +243,6 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     catalogue: boatCatalogue,
     runnerBootstrap: bootstrap,
     definition: boatVmDefinition,
-    secret: boatVmDefinition.vm.secret,
     capabilities: {
       sleep: true,
       exec: true,

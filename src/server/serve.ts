@@ -58,7 +58,7 @@ import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
 import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
-import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
+import { ALERTS_PATH, readAlerts, type Alert, type DeployLagCheck } from "../alerts";
 import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
 import type { PublicTls } from "../deployment";
 import {
@@ -273,6 +273,8 @@ export type ServerOptions = {
   vmPluginCatalogue?: VmPluginCatalogue;
   doctor?: (scope?: { workspaceId: string | null }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
+  /* Invariant: What an admin must do before Linear works again. */
+  linearAlerts?: () => Promise<Alert[]>;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
   costExporter?: Exporter | null;
@@ -584,6 +586,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           costExportStorage: options.costExportStorage,
           costExporter: options.costExporter,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
+          linearAlerts: options.linearAlerts,
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
           ...(options.readRepositoryAccess
@@ -720,6 +723,7 @@ type Secrets = {
   vmPluginCatalogue?: ServerOptions["vmPluginCatalogue"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
+  linearAlerts?: ServerOptions["linearAlerts"];
   costs?: ServerOptions["costs"];
   costExportStorage?: ServerOptions["costExportStorage"];
   costExporter?: ServerOptions["costExporter"];
@@ -1372,15 +1376,16 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     const home = secrets.agentSettings?.home;
     const agents = home === undefined ? undefined : resolveAgentProfiles(loadSettings(home));
-    return Response.json(
-      await readAlerts(
+    return Response.json([
+      ...((await secrets.linearAlerts?.()) ?? []),
+      ...(await readAlerts(
         secrets.store,
         Date.now(),
         secrets.deployLag,
         agents,
         principal?.workspaceId,
-      ),
-    );
+      )),
+    ]);
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
     if (request.method !== "GET")

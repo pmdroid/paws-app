@@ -19,7 +19,7 @@ import {
   type Db,
 } from "../db";
 import { journal } from "../journal";
-import { promptMetadata, type AcceptedLinearEvent } from "./events";
+import { promptMetadata, type AcceptedLinearEvent } from "../../packages/plugin-linear/src/linear";
 
 export type CommitResult = {
   inserted: boolean;

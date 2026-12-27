@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { PLUGIN_API_VERSION } from "../plugins";
+import { readPluginArchive, writePluginArchive } from "./archive";
 import { bundledLicenses, PLUGIN_LICENSES } from "./licenses";
 import { startPlugin } from "./load";
 import {
@@ -134,4 +135,21 @@ export async function buildPluginPackage(folder: string) {
     }),
   );
   return { folder: output, manifest, bytes: code.byteLength };
+}
+
+/* Invariant: Packs the files that npm would publish from `dist`, and reads the archive back the way Paws does. */
+export async function packPluginPackage(folder: string) {
+  const dist = join(folder, "dist");
+  const { files } = z
+    .object({ files: z.array(z.string()) })
+    .parse(JSON.parse(await readFile(join(dist, "package.json"), "utf8")));
+  const contents = new Map<string, Uint8Array>();
+  for (const name of ["package.json", ...files])
+    contents.set(name, await readFile(join(dist, name)));
+  const archive = writePluginArchive(contents);
+  const { manifest } = readPluginArchive(archive);
+  const name = manifest.package.replace("@", "").replace("/", "-");
+  const path = join(dist, `${name}-${manifest.version}.tgz`);
+  await writeFile(path, archive);
+  return { path, archive, manifest };
 }

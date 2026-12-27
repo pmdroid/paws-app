@@ -23,6 +23,7 @@ const tracker = {
   kind: "issue-provider" as const,
   label: "Acme Tracker",
   needs: ["network"],
+  source: "npm" as const,
   installedAt: 1,
   state: "running" as const,
   problem: null,
@@ -46,13 +47,21 @@ beforeEach(() => {
     bundled: [{ id: "linear", kind: "issue-provider", label: "Linear", version: null }],
     plugins: [],
     moved: [],
+    outdatedRunners: [],
     available: [],
   };
   calls = [];
   answers = [];
-  globalThis.fetch = (async (_url: URL, init: RequestInit) => {
+  globalThis.fetch = (async (url: URL, init: RequestInit) => {
     if (init.method === "GET") return Response.json(listing);
-    calls.push({ method: init.method!, body: JSON.parse(String(init.body)) });
+    const { body } = init;
+    calls.push({
+      method: init.method!,
+      body:
+        body instanceof ArrayBuffer
+          ? `${url.search}${Buffer.from(body)}`
+          : JSON.parse(String(body)),
+    });
     return answers.shift()!();
   }) as unknown as typeof fetch;
 });
@@ -123,6 +132,30 @@ test("an admin checks a package, reads the warning and installs it once", async 
   expect(calls).toEqual([
     { method: "POST", body: { package: tracker.package, version: "1.0.0", preview: true } },
     { method: "POST", body: { package: tracker.package, version: "1.0.0" } },
+  ]);
+});
+
+test("an admin installs a file, and the page says that it came from one", async () => {
+  listing.plugins = [{ ...tracker, source: "file" }];
+  await open();
+  expect(text()).toContain("version 1.0.0 · installed from a file");
+  const { package: name, version, id, kind, label, needs } = tracker;
+  answers.push(() =>
+    Response.json({ preview: { package: name, version, id, kind, label, needs } }),
+  );
+  const input = root.querySelector<HTMLInputElement>("#plugin-package-file")!;
+  Object.defineProperty(input, "files", {
+    value: [new File(["a new build"], "acme-paws-tracker-1.0.0.tgz")],
+  });
+  input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  await shows("From a file. Paws can't check who made it");
+  expect(text()).toContain("It replaces the installed build of the same version.");
+  answers.push(() => Response.json({ installed: {} }));
+  button("Update plugin").click();
+  await shows("Acme Tracker 1.0.0 is installed. Restart Paws to start it.");
+  expect(calls).toEqual([
+    { method: "POST", body: "?preview=1a new build" },
+    { method: "POST", body: "a new build" },
   ]);
 });
 
@@ -251,6 +284,45 @@ test("an admin installs a plugin that leaves Paws with one button", async () => 
     { method: "POST", body: { package: "@acme/paws-orbit", version: "1.0.0" } },
   ]);
   expect(text()).not.toContain("Needs its own package");
+});
+
+test("one button installs the packages of all agents in use, also after one of them failed", async () => {
+  const agent = (id: string, label: string) => ({
+    ...orbit,
+    package: `@acme/paws-${id}`,
+    id,
+    kind: "agent-provider" as const,
+    label,
+  });
+  listing.moved = [agent("lantern", "Lantern"), orbit, agent("quill", "Quill")];
+  listing.outdatedRunners = ["den", "attic"];
+  await open();
+  expect(text()).toContain("These agents will no longer ship with Paws.");
+  expect(text()).toContain("These runners can't run packages yet: den, attic. Update them first.");
+  expect(button("Install Quill")).toBeUndefined();
+  answers.push(
+    () => Response.json({ error: "npm is down." }, { status: 400 }),
+    () => {
+      listing.moved = [{ ...agent("lantern", "Lantern"), bundled: false }, orbit];
+      return Response.json({ installed: {} });
+    },
+  );
+  button("Install Lantern, Quill").click();
+  await shows("Lantern: npm is down.");
+  await shows("Quill 1.0.0 is installed. Restart Paws to start it.");
+  expect(text()).toContain("Work for Lantern waits until the package is installed.");
+  answers.push(() => {
+    listing.moved = [orbit];
+    return Response.json({ installed: {} });
+  });
+  button("Install Lantern").click();
+  await shows("Lantern 1.0.0 is installed. Restart Paws to start it.");
+  expect(calls.map(({ body }) => (body as { package: string }).package)).toEqual([
+    "@acme/paws-lantern",
+    "@acme/paws-quill",
+    "@acme/paws-lantern",
+  ]);
+  expect(button("Install Orbit")).toBeDefined();
 });
 
 test("a new Paws offers its known plugins, and all of them need one restart", async () => {

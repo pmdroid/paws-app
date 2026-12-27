@@ -26,7 +26,7 @@ export default {
     "src/loop/issue-split.ts",
     "src/loop/dispatch.ts",
     "src/loop/question-effects.ts",
-    "src/linear/sub-issues.ts",
+    "packages/plugin-linear/src/linear/agent-issues.ts",
     "src/db/issue-splits.ts",
   ],
   summary:

@@ -10,6 +10,7 @@ const tracker = {
   kind: "issue-provider",
   label: "Acme Tracker",
   needs: ["Network access to acme.example"],
+  source: "npm",
   installedAt: 1,
   state: "running",
   problem: null,
@@ -26,7 +27,16 @@ const packages = {
       label: "Orbit",
       bundled: true,
     },
+    ...["Fern", "Meadow"].map((label) => ({
+      package: `@acme/paws-${label.toLowerCase()}`,
+      version: "1.1.0",
+      id: label.toLowerCase(),
+      kind: "agent-provider",
+      label,
+      bundled: true,
+    })),
   ],
+  outdatedRunners: ["attic"],
   bundled: [
     { id: "linear", kind: "issue-provider", label: "Linear" },
     { id: "jira", kind: "issue-provider", label: "Jira" },
@@ -52,6 +62,7 @@ const packages = {
       id: "harbor",
       kind: "vm-provider",
       label: "Harbor",
+      source: "file",
       state: "waiting_for_restart",
     },
     {
@@ -98,6 +109,18 @@ async function checkUpdate(page: Page) {
   await page.locator("[data-plugin-preview]").scrollIntoViewIfNeeded();
 }
 
+async function checkFile(page: Page) {
+  const { package: name, version, id, kind, label, needs } = tracker;
+  const preview = { package: name, version, id, kind, label, needs };
+  await page.route(`**${PACKAGES}?preview=1`, (route) => route.fulfill({ json: { preview } }));
+  await page.setInputFiles("#plugin-package-file", {
+    name: "acme-paws-tracker-1.4.0.tgz",
+    mimeType: "application/gzip",
+    buffer: Buffer.from("a new build"),
+  });
+  await page.locator("[data-plugin-preview]").scrollIntoViewIfNeeded();
+}
+
 export default [
   {
     name: "workspace-plugin-packages",
@@ -112,6 +135,14 @@ export default [
     api,
     ready: "#plugin-package-name",
     act: checkUpdate,
+  },
+  {
+    name: "workspace-plugin-file",
+    path,
+    widths: [1440, 390],
+    api,
+    ready: "#plugin-package-file",
+    act: checkFile,
   },
   {
     name: "workspace-plugins",

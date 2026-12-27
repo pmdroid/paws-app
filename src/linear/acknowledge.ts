@@ -1,49 +1,22 @@
 import { journal, journalCaught } from "../journal";
-import type { TrackerAdapter, TrackerRequestOptions } from "./adapter";
-import { isTransient, RunnerSlotsBusyError, RunnerUpgradeWait, UserFacingError } from "../core";
-import { LinearRateLimitError } from "./budget";
-import { LinearEntityNotFoundError } from "./graphql";
-import type { AcceptedLinearEvent } from "./events";
-
-// Why: Posted before intake so a slow Linear read still meets the 10 second first-activity rule.
-export const FIRST_ACTIVITY_BODY = "Picked up this issue.";
-
-export function sessionCreatedAt(event: Pick<AcceptedLinearEvent, "payload">): number | null {
-  const payload = JSON.parse(event.payload) as {
-    agentSession?: { createdAt?: string };
-    createdAtMs?: number;
-  } | null;
-  const at = payload?.createdAtMs ?? Date.parse(payload?.agentSession?.createdAt ?? "");
-  return Number.isFinite(at) && Math.abs(at) <= 8.64e15 ? at : null;
-}
-
-export function utcTime(at: number): string {
-  return `${new Date(at).toISOString().slice(11, 16)} UTC`;
-}
-
-export function acknowledgementBody(createdAt: number | null, now: number): string {
-  return createdAt !== null && now - createdAt > 10_000
-    ? `${FIRST_ACTIVITY_BODY} Paws got this at ${utcTime(createdAt)}. Linear was slow to answer, so this reply is late. Work continues; there's no need to stop or delegate again.`
-    : FIRST_ACTIVITY_BODY;
-}
+import {
+  acknowledgementBody,
+  sessionCreatedAt,
+  type TrackerAdapter,
+  type TrackerRequestOptions,
+  LinearRateLimitError,
+  LinearEntityNotFoundError,
+  type AcceptedLinearEvent,
+} from "../../packages/plugin-linear/src/linear";
+import {
+  isTransient,
+  LinearIntakeRefusedError,
+  RunnerSlotsBusyError,
+  RunnerUpgradeWait,
+  UserFacingError,
+} from "../core";
 
 export class LinearIntakePendingError extends Error {}
-
-export class LinearIntakeRefusedError extends Error {
-  /* Invariant: True when intake should stop without posting another activity. */
-  readonly quiet: boolean;
-  readonly response: boolean;
-  readonly journaled: boolean;
-  constructor(
-    message: string,
-    options: { quiet?: boolean; response?: boolean; journaled?: boolean } = {},
-  ) {
-    super(message);
-    this.quiet = options.quiet === true;
-    this.response = options.response === true;
-    this.journaled = options.journaled === true;
-  }
-}
 
 function journalRefusal(event: AcceptedLinearEvent, error: LinearIntakeRefusedError): void {
   if (!error.journaled)

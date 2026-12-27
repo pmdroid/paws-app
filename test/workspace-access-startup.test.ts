@@ -10,8 +10,17 @@ function timeoutError() {
 async function withRuntime(
   installation: () => Promise<{ id: string; name: string }>,
   run: (runtime: ReturnType<typeof startWorkspaceAccess>, errors: () => number) => Promise<void>,
+  stored: { organizations?: readonly string[]; organizationId?: string } = {},
 ) {
   const { db, close } = await tempStore();
+  for (const id of stored.organizations ?? [])
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .insert(q.t.workspace)
+          .values({ id: `ws-${id}`, linearOrganizationId: id, name: `Stored ${id}`, createdAt: 1 }),
+      ),
+    );
   let errors = 0;
   const runtime = startWorkspaceAccess({
     store: db,
@@ -19,6 +28,7 @@ async function withRuntime(
     clientId: "client",
     accessRetryBaseMs: 5,
     retryable: isTransient,
+    organizationId: stored.organizationId,
     onError: () => errors++,
     memberships: {
       installation,
@@ -87,5 +97,38 @@ test("stopping while startup retries ends the retry", async () => {
       await Bun.sleep(30);
       expect(calls).toBe(after);
     },
+  );
+});
+
+test.each([timeoutError, () => new Error("A verified Linear app installation is required.")])(
+  "a stored workspace opens at once when the installation can't be read",
+  async (failure) => {
+    let calls = 0;
+    await withRuntime(
+      async () => {
+        calls++;
+        throw failure();
+      },
+      async (runtime, errors) => {
+        expect((await runtime.access).organizationId).toBe("org");
+        expect({ calls, errors: errors() }).toEqual({ calls: 1, errors: 0 });
+      },
+      { organizations: ["org"], organizationId: "org" },
+    );
+  },
+);
+
+test.each([
+  { organizations: ["org"], organizationId: "another-org" },
+  { organizations: ["org", "org-2"] },
+])("a stored workspace that may not be the right one stays closed: %j", async (stored) => {
+  await withRuntime(
+    async () => {
+      throw new Error("A verified Linear app installation is required.");
+    },
+    async (runtime) => {
+      await expect(runtime.access).rejects.toThrow("installation is required");
+    },
+    stored,
   );
 });

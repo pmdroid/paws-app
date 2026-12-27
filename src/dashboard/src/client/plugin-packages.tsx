@@ -15,7 +15,9 @@ type Manifest = {
   label: string;
   needs: string[];
 };
+type Preview = Manifest & { file?: ArrayBuffer };
 type Installed = Manifest & {
+  source: "npm" | "file";
   installedAt: number;
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
@@ -27,6 +29,7 @@ export type PluginListing = {
   bundled: { id: string; kind: Kind; label: string; version: string | null }[];
   plugins: Installed[];
   moved: Moved[];
+  outdatedRunners: string[];
   available: Moved[];
 };
 
@@ -58,6 +61,7 @@ function detail([newest, ...older]: Installed[]): string {
   const copy = newest!.bundledCopy;
   const running = copy ? undefined : older.find((entry) => entry.state === "running");
   const parts = [kinds[newest!.kind], newest!.package, `version ${newest!.version}`];
+  if (newest!.source === "file") parts.push("installed from a file");
   const own = copy ? ` Work uses the copy that ships with Paws, version ${copy}.` : "";
   const kept = running ? ` Version ${running.version} is running until then.` : own;
   if (newest!.state === "waiting_for_restart")
@@ -80,11 +84,29 @@ function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean):
   return `${state} Install ${plugin.package} ${plugin.version} to keep using it.`;
 }
 
+type Offered = Moved & { version: string };
+
+const names = (plugins: readonly Moved[]) => plugins.map(({ label }) => label).join(", ");
+
+function agentsHint(agents: readonly Offered[], data: PluginListing): string {
+  const waiting = agents.filter(({ bundled }) => !bundled);
+  const [these, packages] =
+    agents.length === 1 ? ["This agent", "its package"] : ["These agents", "their packages"];
+  const state = waiting.length
+    ? `Work for ${names(waiting)} waits until the package is installed.`
+    : `${these} will no longer ship with Paws.`;
+  if (!data.canInstall) return `${state} An admin has to install ${packages}.`;
+  const update = data.outdatedRunners.length
+    ? ` These runners can't run packages yet: ${data.outdatedRunners.join(", ")}. Update them first. A VM made for an issue can't be updated. Paws deletes it some time after its work ends.`
+    : "";
+  return `${state}${update} Install ${packages}, then restart Paws once. Accounts, models and prices stay as they are.`;
+}
+
 function PluginPackages({ engine }: { engine: string }) {
   const [data, setData] = useState<PluginListing>();
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
-  const [preview, setPreview] = useState<Manifest>();
+  const [preview, setPreview] = useState<Preview>();
   const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
@@ -92,12 +114,16 @@ function PluginPackages({ engine }: { engine: string }) {
   const pending = useRef(false);
   const versionField = useRef<HTMLInputElement>(null);
 
-  const request = async (method: string, body?: unknown) => {
-    const response = await fetch(new URL("/api/settings/plugin-packages", engine), {
+  const request = async (method: string, body?: unknown, query = "") => {
+    const file = body instanceof ArrayBuffer;
+    const response = await fetch(new URL(`/api/settings/plugin-packages${query}`, engine), {
       method,
       cache: "no-store",
-      headers: { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: {
+        "content-type": file ? "application/gzip" : "application/json",
+        "x-paws-csrf": readCsrfToken(document),
+      },
+      body: file ? body : body ? JSON.stringify(body) : undefined,
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Paws could not load the plugins.");
@@ -129,15 +155,43 @@ function PluginPackages({ engine }: { engine: string }) {
       const wanted = { package: name.trim(), version: version.trim() };
       setPreview((await request("POST", { ...wanted, preview: true })).preview);
     });
-  const install = (wanted: Pick<Manifest, "package" | "version" | "label">) =>
-    run("Installing…", async () => {
-      await request("POST", { package: wanted.package, version: wanted.version });
+  // Security: Installs the bytes that were checked, even if the file on disk has changed since.
+  const lookAt = (chosen: File) =>
+    run("Checking the file…", async () => {
       setPreview(undefined);
-      setName("");
-      setVersion("");
+      const file = await chosen.arrayBuffer();
+      setPreview({ ...(await request("POST", file, "?preview=1")).preview, file });
+    });
+  const install = (
+    ...wanted: (Pick<Manifest, "package" | "version" | "label"> & Pick<Preview, "file">)[]
+  ) =>
+    run("Installing…", async () => {
+      const done: string[] = [];
+      const problems: string[] = [];
+      for (const plugin of wanted)
+        try {
+          await request(
+            "POST",
+            plugin.file ?? { package: plugin.package, version: plugin.version },
+          );
+          done.push(`${plugin.label} ${plugin.version}`);
+        } catch (caught) {
+          journalCaught(caught, "plugin-packages.install", null);
+          const problem = caught instanceof Error ? caught.message : "Try again.";
+          problems.push(wanted.length === 1 ? problem : `${plugin.label}: ${problem}`);
+        }
+      setError(problems.join(" "));
+      if (problems.length === 0) {
+        setPreview(undefined);
+        setName("");
+        setVersion("");
+      }
       await load();
+      if (done.length === 0) return;
+      const installed = done.join(", ");
+      const [are, them] = done.length === 1 ? ["is", "it"] : ["are", "them"];
       setNote(
-        `${wanted.label} ${wanted.version} is installed. Restart Paws to start it. You can install more before you restart.`,
+        `${installed} ${are} installed. Restart Paws to start ${them}. You can install more before you restart.`,
       );
     });
   const remove = (plugin: Installed) =>
@@ -152,6 +206,10 @@ function PluginPackages({ engine }: { engine: string }) {
       );
     });
 
+  const agents = (data?.moved ?? []).filter(
+    (plugin): plugin is Offered => plugin.kind === "agent-provider" && plugin.version !== null,
+  );
+  const agentNames = names(agents);
   const groups = byPackage(data?.plugins ?? []);
   const shipped =
     preview?.kind === "agent-provider" &&
@@ -176,8 +234,24 @@ function PluginPackages({ engine }: { engine: string }) {
       {data && (
         <>
           {data.moved.length > 0 && <SettingsSection>Needs its own package</SettingsSection>}
+          {agents.length > 0 && (
+            <SettingsRow label={agentNames} hint={agentsHint(agents, data)}>
+              {data.canInstall && (
+                <Button
+                  size="sm"
+                  type="button"
+                  disabled={!!busy}
+                  aria-label={`Install ${agentNames}`}
+                  onClick={() => void install(...agents)}
+                >
+                  {agents.length === 1 ? "Install" : "Install all"}
+                </Button>
+              )}
+            </SettingsRow>
+          )}
           {data.moved.map((plugin) => {
             const { version: offered } = plugin;
+            if (plugin.kind === "agent-provider" && offered !== null) return null;
             return (
               <SettingsRow
                 key={plugin.package}
@@ -344,6 +418,24 @@ function PluginPackages({ engine }: { engine: string }) {
                   )}
                 </SettingsRow>
               </form>
+              <SettingsRow
+                label="Or a file"
+                hint="For a plugin that you are building. Make the file with paws plugin pack."
+                controlId="plugin-package-file"
+              >
+                <input
+                  id="plugin-package-file"
+                  type="file"
+                  accept=".tgz"
+                  disabled={!!busy}
+                  onChange={(event) => {
+                    const chosen = event.target.files?.[0];
+                    // Why: Choosing the same file again after a new build has to count as a change.
+                    event.target.value = "";
+                    if (chosen) void lookAt(chosen);
+                  }}
+                />
+              </SettingsRow>
               {preview && (
                 <section aria-label={`Install ${preview.label}`} data-plugin-preview="">
                   <SettingsRow
@@ -355,6 +447,14 @@ function PluginPackages({ engine }: { engine: string }) {
                         ? `Version ${current.version} → ${preview.version}`
                         : `Version ${preview.version}`}
                     </p>
+                    {preview.file && (
+                      <p>
+                        From a file. Paws can't check who made it, even if it has the name of one of
+                        Paws' own plugins.
+                        {current?.version === preview.version &&
+                          " It replaces the installed build of the same version."}
+                      </p>
+                    )}
                     <p>
                       {preview.needs.length === 0
                         ? "It asks for nothing extra."

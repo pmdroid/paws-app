@@ -63,6 +63,7 @@ export type FailoverAttempt = (
 
 export type UsageLimitWait = {
   now(): number;
+  label?(agent: string): Promise<string>;
   pause(limit: UsageLimitPause, profilesChanged?: () => Promise<boolean>): Promise<void>;
 };
 
@@ -203,9 +204,10 @@ export async function runWithFailover(
       ) {
         spend(error);
         pendingUsage = undefined;
+        const label = async (agent: string) => (await usageLimits?.label?.(agent)) ?? agent;
         await input.onEvent?.({
           type: "progress",
-          text: `${error.agent} reached its usage limit on every runner. Reviewing with ${fallback.agent}${fallback.model ? ` ${fallback.model}` : ""} instead.`,
+          text: `${await label(error.agent)} reached its usage limit on every runner. Reviewing with ${await label(fallback.agent)}${fallback.model ? ` ${fallback.model}` : ""} instead.`,
         });
         journalCaught(
           error,

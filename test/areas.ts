@@ -25,6 +25,7 @@ export const AREAS: Record<string, readonly string[]> = {
     "plugin-opentelemetry-package",
     "plugin-packages",
     "plugin-package-install",
+    "plugin-file-install",
     "plugin-package-startup",
     "plugin-release",
     "plugin-sdk",

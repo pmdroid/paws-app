@@ -100,6 +100,12 @@ describe("plugin packages", () => {
     expect(await paws("build", folder)).toMatchObject({ code: 0 });
     expect(read(folder, `dist/${file}`)).toContain("@acme/colors 3.1.0\n\nLicense: MIT\n");
 
+    describeLibrary({ license: "MIT", version: undefined });
+    mkdirSync(join(library, "license"));
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(read(folder, `dist/${file}`)).toContain("@acme/colors\n\nLicense: MIT\n");
+    describeLibrary({ license: "MIT" });
+
     writeFileSync(join(library, "LICENSE.md"), "Copyright Acme\n");
     mkdirSync(join(library, "vendor"));
     writeFileSync(

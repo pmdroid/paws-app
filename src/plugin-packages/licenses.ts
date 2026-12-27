@@ -1,13 +1,13 @@
 import { readdir, readFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { PluginPackageError } from "./manifest";
 
 export const PLUGIN_LICENSES = "THIRD-PARTY-LICENSES.txt";
 
 const Library = z.object({
-  name: z.string(),
-  version: z.string(),
+  name: z.string().optional(),
+  version: z.string().optional(),
   license: z.unknown().optional(),
 });
 const LIBRARY = /^(.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/;
@@ -30,17 +30,21 @@ async function describe(library: string, files: readonly string[]) {
   const { name, version, license } = Library.parse(
     JSON.parse(await readFile(join(library, "package.json"), "utf8")),
   );
+  const label = [name ?? basename(library), version].filter(Boolean).join(" ");
   const folders = [...new Set(files.flatMap((file) => foldersOf(library, file)))].sort();
   const texts: string[] = [];
   for (const folder of folders)
-    for (const file of (await readdir(folder)).filter((entry) => LICENSE_FILE.test(entry)).sort())
+    for (const file of (await readdir(folder, { withFileTypes: true }))
+      .filter((entry) => !entry.isDirectory() && LICENSE_FILE.test(entry.name))
+      .map((entry) => entry.name)
+      .sort())
       if (!/\.(js|cjs|mjs|ts|json)$/i.test(file))
         texts.push((await readFile(join(folder, file), "utf8")).trim());
   if (!texts.length && typeof license === "string") texts.push(`License: ${license}`);
   if (!texts.length)
-    throw new PluginPackageError(`${name} ${version} has no license, so it can't be published.`);
+    throw new PluginPackageError(`${label} has no license, so it can't be published.`);
   for (const file of [...files].sort()) texts.push(...comments(await readFile(file, "utf8")));
-  return `${name} ${version}\n\n${[...new Set(texts)].join("\n\n")}\n`;
+  return `${label}\n\n${[...new Set(texts)].join("\n\n")}\n`;
 }
 
 /* Why: Minifying drops the license comments, and most licenses ask that their text goes along with the code. */
