@@ -17,7 +17,6 @@ import {
   readSettingsDefaults,
   readQueueSettings,
   writeAgentSettings,
-  type AgentProfiles,
   type ImplementerName,
   type QueueSettings,
   type AgentSettings,
@@ -26,7 +25,6 @@ import {
 } from "../config";
 import { isWorkspaceAdmin } from "../workspace";
 import { reviewerRunnerWarnings, type RunnerReadiness } from "./reviewer-runners";
-import { checkAgentDefaults, type AgentFleet } from "./agent-fleet";
 
 export type AgentSettingsOptions = {
   workspaceChoice?: { store: Db; workspaceId: string; userId: string };
@@ -38,8 +36,6 @@ export type AgentSettingsOptions = {
   applyToWaiting?: () => Promise<number>;
   audit?: (action: string, subject: string) => Promise<void>;
   runnerReadiness?: (agent: ImplementerName) => RunnerReadiness[] | Promise<RunnerReadiness[]>;
-  fleet?: () => Promise<AgentFleet>;
-  now?: () => number;
 };
 
 function settingsRevision(home: string): string {
@@ -54,19 +50,11 @@ function agentSettingsView(settings: AgentSettings, env: EnvSource) {
     source: { variable: ENV_SETTINGS[role].agent },
     sources: environmentSources(env, role),
   });
-
-  const environmentOnly = (role: "reviewerFallback") => {
-    const profile = settings.defaults[role];
-    return profile
-      ? { [role]: { ...profile, source: { variable: ENV_SETTINGS[role].agent } } }
-      : {};
-  };
   return {
     ...settings,
     defaults: {
       implementer: view("implementer"),
       reviewer: view("reviewer"),
-      ...environmentOnly("reviewerFallback"),
     },
   };
 }
@@ -174,7 +162,6 @@ export async function handleAgentSettingsRequest(
   let settings;
   let queueBody: unknown;
   let applyToWaiting = false;
-  let confirmed = false;
   let expectedRevision: string | undefined;
   let profileDefaults: Record<string, unknown> = {};
   try {
@@ -183,15 +170,11 @@ export async function handleAgentSettingsRequest(
       queue,
       applyToWaiting: apply,
       revision,
-      confirm,
       defaults = {},
       failoverContext: _failoverContext,
       allowed: _allowed,
       ...agents
     }: Record<string, unknown> = isRecord(body) ? body : {};
-    if (confirm !== undefined && typeof confirm !== "boolean")
-      throw new Error("confirm must be a boolean");
-    confirmed = confirm === true;
     if (apply !== undefined && typeof apply !== "boolean")
       throw new Error("applyToWaiting must be a boolean");
     if (revision !== undefined && typeof revision !== "string")
@@ -199,12 +182,6 @@ export async function handleAgentSettingsRequest(
     applyToWaiting = apply === true;
     expectedRevision = revision;
     if (!isRecord(body) || !isRecord(defaults)) throw new Error("Expected agent settings");
-    for (const [field, group] of [
-      ["reviewerFallback", "reviewerFallback"],
-      ["reviewer_fallback", "reviewerFallback"],
-    ] as const)
-      if (field in defaults || field in agents)
-        throw new Error(`Configure ${field} with ${Object.values(ENV_SETTINGS[group]).join(", ")}`);
     if (merge !== undefined) throw new Error(CI_FIX_ATTEMPTS_NOT_SAVED);
     profileDefaults = defaults;
     settings = parseAgentSettings({ ...agents, defaults: { ...defaults, ...deployment.profiles } });
@@ -246,43 +223,13 @@ export async function handleAgentSettingsRequest(
       },
       409,
     );
-  let fleetWarnings: string[] = [];
-  if (options.fleet && !sameDefaults(previousSettings?.defaults, settings.defaults)) {
-    let check;
-    try {
-      check = checkAgentDefaults(
-        settings.defaults,
-        await options.fleet(),
-        options.now?.() ?? Date.now(),
-        true,
-      );
-    } catch (caughtError6) {
-      journalCaught(caughtError6, "handler.handleAgentSettingsRequest.fleet", null);
-      return json({ error: "Runner model catalogs could not be read" }, 503);
-    }
-    if (check.refusals.length)
-      return json({ error: check.refusals.join(" "), refusals: check.refusals }, 400);
-    if (check.warnings.length && !confirmed)
-      return json(
-        {
-          error: "Confirm these warnings to save the agent defaults.",
-          warnings: check.warnings,
-          confirmRequired: true,
-        },
-        409,
-      );
-    fleetWarnings = check.warnings;
-  }
   let savedQueue: QueueSettings;
   let waitingRuns = 0;
   try {
     await writeAgentSettings(options.home, settings, queue);
     const config = loadSettings(options.home);
     savedQueue = queue ?? readQueueSettings(config);
-    if (
-      applyToWaiting &&
-      !Bun.deepEquals(profileSettings(previousSettings), profileSettings(settings))
-    )
+    if (applyToWaiting && !Bun.deepEquals(previousSettings?.presets ?? {}, settings.presets ?? {}))
       waitingRuns = (await options.applyToWaiting?.()) ?? 0;
   } catch (caughtError4) {
     journalCaught(caughtError4, "handler.handleAgentSettingsRequest.writeAgentSettings", null);
@@ -300,7 +247,7 @@ export async function handleAgentSettingsRequest(
       "settings.queue-owner-cap",
       `Running tasks per owner ${capBefore ?? "no cap"} → ${queue.maxRunningPerOwner ?? "no cap"}`,
     );
-  let warnings: string[] = [...fleetWarnings];
+  const warnings: string[] = [];
   try {
     if (options.runnerReadiness)
       warnings.push(...(await reviewerRunnerWarnings(settings, options.runnerReadiness)));
@@ -318,21 +265,6 @@ export async function handleAgentSettingsRequest(
     ...(applyToWaiting ? { waitingRuns } : {}),
     ...(warnings.length ? { warnings } : {}),
   });
-}
-
-function profileSettings(settings: AgentSettings | undefined) {
-  return [settings?.defaults.reviewerFallback, settings?.presets ?? {}];
-}
-
-function sameDefaults(previous: AgentProfiles | undefined, next: AgentProfiles): boolean {
-  if (!previous) return false;
-  const key = (defaults: AgentProfiles) =>
-    JSON.stringify(
-      [defaults.reviewerFallback].map((profile) =>
-        profile ? [profile.agent, profile.model] : null,
-      ),
-    );
-  return key(previous) === key(next);
 }
 
 export function localRequest(request: Request, trustedOrigin?: string): boolean {

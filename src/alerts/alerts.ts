@@ -333,14 +333,9 @@ export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): 
 type AgentRoles = {
   implementer?: { agent: string };
   reviewer: { agent: string };
-  reviewerFallback?: unknown;
 };
 
-export function agentQuotaExhausted(
-  facts: QuotaExhaustionFacts,
-  now: number,
-  agents?: AgentRoles,
-): Alert[] {
+export function agentQuotaExhausted(facts: QuotaExhaustionFacts, now: number): Alert[] {
   return facts.accounts.map((account) => {
     const waiting = [
       ...new Set([
@@ -360,10 +355,6 @@ export function agentQuotaExhausted(
       waiting.length === 0
         ? ""
         : `: ${waiting.slice(0, 5).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
-    const hint =
-      agents?.reviewer.agent === account.agent && agents.reviewerFallback === undefined
-        ? " To keep reviews running meanwhile, set a reviewer fallback in Workspace › Agents."
-        : "";
     return {
       id: `agent_quota_exhausted:${account.agent}:${account.accountId}`,
       severity:
@@ -371,7 +362,7 @@ export function agentQuotaExhausted(
           ? "critical"
           : "warning",
       title: `${name} usage limit reached${until}${waiting.length > 0 ? `, ${waiting.length} ${waiting.length === 1 ? "issue" : "issues"} waiting${listed}` : ""}`,
-      detail: `${waiting.length === 0 ? "No issue waits for it yet. " : ""}Paws continues on its own as soon as the quota is free again.${hint}`,
+      detail: `${waiting.length === 0 ? "No issue waits for it yet. " : ""}Paws continues on its own as soon as the quota is free again.`,
       since: account.since,
       ...(waiting.length > 0 ? { count: waiting.length } : {}),
     };
@@ -936,7 +927,7 @@ export async function readAlerts(
     ...deadOutbox(facts.deadOutbox),
     ...idleCapacity(facts, now),
     ...sessionAlerts.values(),
-    ...agentQuotaExhausted(quota, now, agents),
+    ...agentQuotaExhausted(quota, now),
     ...mergeStalled(merges, now),
     ...stuck
       .filter(({ since }) => since < stuckBefore)

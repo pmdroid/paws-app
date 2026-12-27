@@ -61,11 +61,11 @@ test("a repository file that still sets fast loads, and the value is dropped", (
   const file = parseRepositoryConfig(`version: 1
 agents:
   implementer: { agent: codex, model: gpt-6.2-sol, effort: high, fast: true }
-  reviewer_fallback: { agent: claude, fast: false }
+  reviewer: { agent: claude, fast: false }
 `);
   expect(file.error).toBeUndefined();
   expect(file.agents).toEqual({
     implementer: { agent: "codex", model: "gpt-6.2-sol", effort: "high" },
-    reviewer_fallback: { agent: "claude", model: null },
+    reviewer: { agent: "claude", model: null },
   });
 });

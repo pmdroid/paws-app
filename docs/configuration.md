@@ -71,7 +71,7 @@ Set these variables in the Paws service environment and restart Paws to apply th
 | `PAWS_DEFAULT_REVIEWER_EFFORT`    | The agent's default effort |
 | `PAWS_DEFAULT_CI_FIX_ATTEMPTS`    | `3`, from 1 to 10          |
 
-Set `PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT` to enable a fallback. Its optional settings are `PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL` and `PAWS_DEFAULT_REVIEWER_FALLBACK_EFFORT`. Paws ignores the retired `PAWS_DEFAULT_HELPER_*` variables. Set the corresponding `_AGENT` whenever you set a `_MODEL` or `_EFFORT`. The implementer and reviewer must differ in agent or model. The fallback must be Claude or Codex and use a different agent than the reviewer. Paws reports invalid values at startup. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override deployment defaults. On upgrade, Paws ignores saved reviewer fallback and helper settings, journals their previous agents and models, and removes them from the saved settings. Copy the reviewer fallback you want to keep into the service environment or `.agents/paws.yaml`.
+Paws ignores the retired `PAWS_DEFAULT_REVIEWER_FALLBACK_*` and `PAWS_DEFAULT_HELPER_*` variables. Set the corresponding `_AGENT` whenever you set a `_MODEL` or `_EFFORT`. The implementer and reviewer must differ in agent or model. When the reviewer reaches its usage limit, reviews wait until it is available again. Paws reports invalid values at startup. [Repository settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml) override deployment defaults. On upgrade, Paws ignores saved reviewer fallback and helper settings, journals their previous agents and models, and removes them from the saved settings.
 
 ## Settings
 
@@ -134,7 +134,6 @@ When implementation reaches its limit, Paws stops the agent and asks in the Line
 Workspace › Agents. Repositories inherit the [deployment defaults](#deployment-defaults) unless they specify their own profiles.
 
 - **Global defaults** shows the effective implementer and reviewer. They come only from the [service environment](#deployment-defaults), so the Settings API refuses a change to them with HTTP 409. Extra usage is a setting of each account under Settings › Agent accounts.
-- **Reviewer fallback** shows the read-only profile from the service environment or **None**.
 - **Presets**: each has a **Name** (1–40 letters, digits, spaces, dots, underscores or hyphens; matching ignores case) and its own implementer and reviewer. A routing rule in a repository's [`.agents/paws.yaml`](closeout-policy.md#configure-a-repository-in-agentspawsyaml) names a preset to run matching changes with its implementer. Linear labels don't choose a preset.
 - When work moves to another agent, for example after a runner failure or a usage limit, the new agent starts fresh with a short recovery note: why the last attempt stopped, the work-in-progress commit and the latest checks.
 - Only workspace admins can read and change these settings.

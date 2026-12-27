@@ -11,14 +11,12 @@ export class ReviewerNotInstalled extends RunnerCapacityWait {
 export function* assertReviewerInstalledSteps(
   q: Q,
   itemId: string,
-  { reviewer, reviewerFallback }: AgentProfiles,
+  { reviewer }: AgentProfiles,
 ): Steps<void> {
   const workspaceId = q.workspaceAgents && (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
   if (!workspaceId) return;
-  const agents = reviewerFallback ? [reviewer.agent, reviewerFallback.agent] : [reviewer.agent];
-  if (agents.some((agent) => workspaceAgent(q, workspaceId, agent))) return;
-  const names = agents.map(runnerAgentName).join(" or ");
+  if (workspaceAgent(q, workspaceId, reviewer.agent)) return;
   throw new ReviewerNotInstalled(
-    `the reviewer is set to ${names}, which this workspace can't start. Add it under Plugins, or choose another one: set PAWS_DEFAULT_REVIEWER_AGENT and restart Paws, or set the reviewer in .agents/paws.yaml.`,
+    `the reviewer is set to ${runnerAgentName(reviewer.agent)}, which this workspace can't start. Add it under Plugins, or choose another one: set PAWS_DEFAULT_REVIEWER_AGENT and restart Paws, or set the reviewer in .agents/paws.yaml.`,
   );
 }

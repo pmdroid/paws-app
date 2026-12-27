@@ -16,8 +16,7 @@ export function usageLimitWait(
   let shown: string | null = null;
   return {
     now,
-    label: (agent) => agentLabel(store, agent),
-    async pause(limit, profilesChanged) {
+    async pause(limit, profileChanged) {
       const run = await target();
       if (!run) throw limit;
       const { itemId, runId } = run;
@@ -42,7 +41,7 @@ export function usageLimitWait(
           const pause = await store.run((q) => usagePauseSteps(q, runId));
           const wait = (pause?.resumeAt ?? 0) - now();
           free = !pause || now() >= (pause.resetsAt ?? pause.resumeAt);
-          changed = (await profilesChanged?.()) ?? false;
+          changed = (await profileChanged?.()) ?? false;
           if (!pause || wait <= 0 || changed) break;
           const notice = usageLimitNotice(label, pause.resetsAt ?? pause.resumeAt);
           if (notice !== shown) {

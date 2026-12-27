@@ -14,7 +14,6 @@ export type AgentProfile = {
 export type AgentProfiles = {
   implementer: AgentProfile;
   reviewer: AgentProfile;
-  reviewerFallback?: AgentProfile;
 };
 export type AgentPreset = { implementer: AgentProfile; reviewer: AgentProfile };
 export type AgentSettings = {
@@ -49,21 +48,27 @@ export const BUNDLED_AGENT_EFFORTS = {
   codex: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
 };
 
-let noted = false;
-export function ignoredHelperProfile() {
-  if (noted) return;
-  journal("Ignoring PAWS_DEFAULT_HELPER_* and agents.helper. Helpers use the workspace key.");
-  noted = true;
+const RETIRED_PROFILES = {
+  helper: "Ignoring PAWS_DEFAULT_HELPER_* and agents.helper. Helpers use the workspace key.",
+  reviewer_fallback:
+    "Ignoring PAWS_DEFAULT_REVIEWER_FALLBACK_* and agents.reviewer_fallback. Reviews wait for the reviewer.",
+};
+const noted = new Set<string>();
+export function noteRetiredProfiles(agents: object) {
+  for (const [key, message] of Object.entries(RETIRED_PROFILES)) {
+    if (!Object.hasOwn(agents, key) || noted.has(key)) continue;
+    journal(message);
+    noted.add(key);
+  }
 }
 export function readDefaultProfiles(env: EnvSource): AgentProfiles {
-  if (Object.keys(env).some((key) => key.startsWith("PAWS_DEFAULT_HELPER_")))
-    ignoredHelperProfile();
-  function read(role: "implementer" | "reviewer", fallback: ImplementerName): AgentProfile;
-  function read(role: "reviewerFallback"): AgentProfile | undefined;
-  function read(role: keyof AgentProfiles, fallback?: ImplementerName): AgentProfile | undefined {
+  for (const key of Object.keys(RETIRED_PROFILES))
+    if (Object.keys(env).some((name) => name.startsWith(`PAWS_DEFAULT_${key.toUpperCase()}_`)))
+      noteRetiredProfiles({ [key]: true });
+  function read(role: keyof AgentProfiles, fallback: ImplementerName): AgentProfile {
     const variables = ENV_SETTINGS[role];
     const agent = envSetting(env, role, "agent");
-    if (agent === "grok") return fallback ? { agent: fallback, model: null } : undefined;
+    if (agent === "grok") return { agent: fallback, model: null };
     const model = envSetting(env, role, "model");
     const effort = envSetting(env, role, "effort");
     if (agent === undefined) {
@@ -71,7 +76,6 @@ export function readDefaultProfiles(env: EnvSource): AgentProfiles {
       for (const field of [sources.model, sources.effort])
         if (field.source === "environment")
           throw new Error(`${field.variable} requires ${variables.agent}`);
-      if (fallback === undefined) return undefined;
     }
     const result = profileSchema.safeParse({
       agent: agent ?? fallback,
@@ -109,17 +113,7 @@ export function readDefaultProfiles(env: EnvSource): AgentProfiles {
       { cause: error },
     );
   }
-  const reviewerFallback = read("reviewerFallback");
-  const agent = reviewerFallback?.agent;
-  if (agent && agent !== "claude" && agent !== "codex")
-    throw new Error(`${ENV_SETTINGS.reviewerFallback.agent} must be claude or codex`);
-  if (agent === profiles.reviewer.agent && envSetting(env, "reviewer", "agent") !== "grok")
-    throw new Error(`${ENV_SETTINGS.reviewerFallback.agent} must differ from the reviewer`);
-  return {
-    ...profiles,
-    ...(reviewerFallback &&
-      reviewerFallback.agent !== profiles.reviewer.agent && { reviewerFallback }),
-  };
+  return profiles;
 }
 
 export const repositoryAgentProfileSchema = profileSchema.extend({
@@ -143,7 +137,6 @@ const settingsSchema = z.strictObject({
   defaults: z.strictObject({
     implementer: profileSchema,
     reviewer: profileSchema,
-    reviewerFallback: profileSchema.optional(),
   }),
   presets: z
     .record(
@@ -174,8 +167,6 @@ export function parseAgentSettings(value: unknown): AgentSettings {
     }
   }
   validateIndependence(settings.defaults);
-  if (settings.defaults.reviewerFallback?.agent === settings.defaults.reviewer.agent)
-    throw new Error("The reviewer fallback must use a different agent than the reviewer");
   return settings;
 }
 
@@ -188,9 +179,9 @@ const REVIEW_PATHS: Partial<Record<ImplementerName, "review command" | "ACP revi
 export const reviewPath = (agent: ImplementerName) => REVIEW_PATHS[agent];
 
 function validateIndependence(profiles: AgentProfiles): void {
-  for (const reviewer of [profiles.reviewer, profiles.reviewerFallback])
-    if (reviewer && REVIEW_PATHS[reviewer.agent] === undefined)
-      throw new Error(`Paws has no review path for ${reviewer.agent}; choose another reviewer`);
+  const { reviewer } = profiles;
+  if (REVIEW_PATHS[reviewer.agent] === undefined)
+    throw new Error(`Paws has no review path for ${reviewer.agent}; choose another reviewer`);
   if (
     profiles.implementer.agent === profiles.reviewer.agent &&
     profiles.implementer.model === profiles.reviewer.model
@@ -204,14 +195,8 @@ export function readAgentSettings(config: PawsConfigFile): AgentSettings {
 }
 
 export function resolveAgentProfiles(config: PawsConfigFile): AgentProfiles {
-  const { defaults } = readAgentSettings(config);
-  const { implementer, reviewer, reviewerFallback: fallback } = defaults;
-  return {
-    implementer,
-    reviewer,
-
-    ...(fallback && fallback.agent !== reviewer.agent ? { reviewerFallback: fallback } : {}),
-  };
+  const { implementer, reviewer } = readAgentSettings(config).defaults;
+  return { implementer, reviewer };
 }
 
 export function parseAgentSettingsSection(

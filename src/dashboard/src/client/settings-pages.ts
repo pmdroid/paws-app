@@ -54,7 +54,6 @@ export const WORKSPACE_PAGES = [
       "Global defaults",
       "Implementer",
       "Reviewer",
-      "Reviewer fallback",
       "Helper",
       "Routing presets",
       "Model",

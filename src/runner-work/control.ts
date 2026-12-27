@@ -900,7 +900,6 @@ export function createRunnerWork(options: {
         agentImplementations?: boolean;
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
-        reviewFallback?: boolean;
         testRetries?: boolean;
       } = {},
     ): Promise<SignedRunnerCommand[]> {
@@ -983,14 +982,11 @@ export function createRunnerWork(options: {
               payload.profile = { ...profile, model: alias };
             const omitStopLimits =
               payload.type === "run" && payload.closeoutStopLimits && !supports.closeoutStopLimits;
-            const omitFallback =
-              payload.type === "review" && payload.fallback && !supports.reviewFallback;
             const omitTestRetries =
               payload.type === "checks" && payload.testRetries && !supports.testRetries;
-            if (alias || omitStopLimits || omitFallback || omitTestRetries) {
+            if (alias || omitStopLimits || omitTestRetries) {
               if (omitTestRetries) delete payload.testRetries;
               if (omitStopLimits) delete payload.closeoutStopLimits;
-              if (omitFallback) delete payload.fallback;
               signed.push(
                 signRunnerCommand({
                   keyId: options.keyId,

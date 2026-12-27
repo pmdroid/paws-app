@@ -325,7 +325,7 @@ test("model-only changes preserve candidate and do not announce an agent switch"
   });
 });
 
-test("an existing remote invocation resolves updated waiting profiles and role-specific fallback", async () => {
+test("an existing remote invocation resolves each role's updated waiting profile", async () => {
   const f = await fixture();
   await writeAgentSettings(f.root, { defaults: oldProfiles });
   const waiting = await f.seed("running");
@@ -341,20 +341,11 @@ test("an existing remote invocation resolves updated waiting profiles and role-s
       worktreePath: f.root,
       prompt: "Continue",
     });
-  expect((await f.calls[0]!.resolveProfiles!()).profile).toEqual(oldProfiles.implementer);
-  const reviewerFallback = { agent: "codex", model: "fallback-review" } as const;
-  await writeAgentSettings(f.root, {
-    defaults: { ...profiles, reviewerFallback },
-  });
+  expect(await f.calls[0]!.resolveProfile!()).toEqual(oldProfiles.implementer);
+  await writeAgentSettings(f.root, { defaults: profiles });
   expect(await f.orchestrator.applyAgentSettingsToWaiting()).toBe(1);
-  expect(await f.calls[0]!.resolveProfiles!()).toEqual({
-    profile: profiles.implementer,
-    fallbackProfile: undefined,
-  });
-  expect(await f.calls[1]!.resolveProfiles!()).toEqual({
-    profile: profiles.reviewer,
-    fallbackProfile: reviewerFallback,
-  });
+  expect(await f.calls[0]!.resolveProfile!()).toEqual(profiles.implementer);
+  expect(await f.calls[1]!.resolveProfile!()).toEqual(profiles.reviewer);
 });
 
 test.each([false, true])(

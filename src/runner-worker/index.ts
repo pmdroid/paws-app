@@ -3229,8 +3229,6 @@ export async function executeRunnerCommand(
       );
     }
     enterPhase("verify");
-    if (command.type === "review" && command.fallback === true && run.identity)
-      run.identity = { ...run.identity, fallback: true };
     const usage =
       command.type === "probe" || command.type === "login_check"
         ? undefined

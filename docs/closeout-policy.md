@@ -215,7 +215,7 @@ Every key in `limits` is optional and accepts a whole number, except `item_spend
 
 Set `rulecheck.mode` to `shadow` to report findings or `enforce` to let Rulecheck gate Closeout. Paws uses `shadow` when the file omits the mode or is invalid.
 
-Use the optional `agents` section to choose an `implementer`, a `reviewer`, or a `reviewer_fallback`. Each profile requires an `agent` of `claude`, `codex` or `opencode`. You can also set `model` and `effort`. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model. The fallback must be Claude or Codex and must differ from the effective reviewer. Paws accepts and ignores the retired `agents.helper` setting.
+Use the optional `agents` section to choose an `implementer` and a `reviewer`. Each profile requires an `agent` of `claude`, `codex` or `opencode`. You can also set `model` and `effort`. A `fast` key from older files is ignored: agents run with fast mode off. Omitting `model` uses the agent's default model. Paws accepts and ignores the retired `agents.reviewer_fallback` and `agents.helper` settings.
 
 Use `agents.routing` to send small, well-scoped tasks to a cheaper implementer. Each rule has a `name` (lowercase letters, digits and dashes), a workspace `preset` whose implementer the route uses, up to 50 `paths` globs, `max_files` (1–100) and `max_lines` (1–2000). A file may list up to 20 rules.
 

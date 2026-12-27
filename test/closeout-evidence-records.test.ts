@@ -68,6 +68,7 @@ function writeLocal(root: string, attempt: number, itemId = "quality/test") {
   const file = join(root, "evidence", HEX, HEAD, ...itemId.split("/"), `${attempt}.json`);
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, `${JSON.stringify(record(attempt, itemId), null, 2)}\n`);
+  return file;
 }
 
 describe.each(backends)("closeout evidence records in the %s object store", (_name, backend) => {
@@ -97,6 +98,14 @@ describe.each(backends)("closeout evidence records in the %s object store", (_na
     expect(existsSync(join(root, "evidence", HEX, HEAD, "quality", "test", "2.json"))).toBe(false);
     expect((await store.load()).records).toEqual([record(1), record(2)]);
   });
+});
+
+test("a stored record that still carries the retired reviewer fallback mark loads without it", async () => {
+  const { root, store } = await setup(() => createFakeRunFileObjects());
+  const file = writeLocal(root, 1);
+  const marked = { ...record(1), producer: { ...record(1).producer, fallback: true } };
+  writeFileSync(file, JSON.stringify(marked));
+  expect((await store.load()).records).toEqual([record(1)]);
 });
 
 test("a root outside the Closeout evidence directory stays on disk", async () => {

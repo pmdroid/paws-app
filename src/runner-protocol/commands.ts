@@ -413,7 +413,6 @@ export const RunnerCommandSchema = z
       type: z.literal("review"),
       ...agentWork,
       agentPackage,
-      fallback: z.literal(true).optional(),
       reviewCommand: z
         .strictObject({
           base: z.string().regex(/^[a-f0-9]{40}$/),
@@ -533,10 +532,7 @@ export const RunnerCommandSchema = z
           !command.resumeSessionId &&
           !command.restoreSession &&
           !command.profile.effort
-      : route.agent === "codex" &&
-          !!command.reviewCommand &&
-          !command.agentPackage &&
-          !command.fallback;
+      : route.agent === "codex" && !!command.reviewCommand && !command.agentPackage;
   })
   .refine((command) => {
     const pin = "agentPackage" in command ? command.agentPackage : undefined;
@@ -645,7 +641,8 @@ export const RunnerCommandSchema = z
     { path: ["repositories"], message: "only consult carries repositories" },
   );
 
-// Why: Paws and runners keep commands from before runners read code through Paws.
+// Why: Paws and runners keep commands from before runners read code through Paws, and reviews
+// from before the reviewer fallback was removed.
 export const StoredRunnerCommandSchema = z.preprocess(currentCommand, RunnerCommandSchema);
 
 const StoredRepositorySchema = z.object({ owner, repo, remoteUrl: z.string() }).loose();
@@ -658,6 +655,7 @@ const StoredPolicySchema = z.object({
 function currentCommand(value: unknown): unknown {
   if (typeof value !== "object" || value === null) return value;
   const command: Record<string, unknown> = { ...value };
+  if (command.type === "review") delete command.fallback;
   const repository = StoredRepositorySchema.safeParse(command.repository);
   if (repository.success) {
     const { owner: first, repo: second, remoteUrl: _host, ...rest } = repository.data;

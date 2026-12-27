@@ -402,7 +402,7 @@ import {
   startServer,
   type TlsServer,
 } from "./server";
-import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
+import { activeRunnerReadiness, linearWebhookSecret } from "./settings";
 import { createStorageUsage } from "./storage-usage";
 import {
   TRACES_EXPORT_EVERY_MS,
@@ -2509,7 +2509,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
         applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,
         runnerReadiness: (agent) => activeRunnerReadiness(store, agent),
-        fleet: () => activeAgentFleet(store),
         home: paths.home,
         repos: repositories.map((value) => repositoryIdOf(value)),
         readRepositoryConfig,

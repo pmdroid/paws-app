@@ -232,6 +232,16 @@ async function readStored(
   return parseRecord(path, text);
 }
 
+// Why: Reviews stored before the reviewer fallback was removed can carry its mark. Without it, their
+// model must differ from the implementer's like any other review's.
+function currentEvidence(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || !("producer" in value)) return value;
+  if (typeof value.producer !== "object" || value.producer === null) return value;
+  const producer: Record<string, unknown> = { ...value.producer };
+  delete producer.fallback;
+  return { ...value, producer };
+}
+
 function parseRecord(path: string, text: string | null): ReadRecord {
   if (text === null) return { ok: false, path, message: `evidence file ${path} is invalid` };
   let parsed: unknown;
@@ -241,7 +251,7 @@ function parseRecord(path: string, text: string | null): ReadRecord {
     journalCaught(caughtError3, "store.readRecord.parse", null);
     return { ok: false, path, message: `evidence file ${path} is invalid` };
   }
-  const checked = checkEvidence(parsed);
+  const checked = checkEvidence(currentEvidence(parsed));
   if (!checked.ok)
     return { ok: false, path, message: `evidence file ${path} is invalid: ${checked.message}` };
   return { ok: true, record: checked.record };
