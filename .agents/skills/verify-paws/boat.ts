@@ -2,8 +2,7 @@ import { listeners, guestConnection } from "./boat-bridge";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
 import { z } from "zod";
 import {
@@ -35,6 +34,31 @@ type Input = {
   nativeFetch: typeof fetch;
 };
 
+export async function boatArchive(root: string) {
+  const stage = join(root, "bundle");
+  mkdirSync(stage);
+  for (const [source, dest] of [
+    [join(import.meta.dir, "kvm-runner.ts"), "runner.js"],
+    [join(import.meta.dir, "boat-sleep.ts"), "sleep.js"],
+    ["src/acp/ask-team-mcp.ts", "ask-team-mcp.ts"],
+    ["src/process/process-anchor.ts", "process-anchor.ts"],
+  ] as const) {
+    const build = await Bun.build({ entrypoints: [source], target: "bun" });
+    assert(build.success, String(build.logs));
+    await Bun.write(join(stage, dest), build.outputs[0]!);
+  }
+  copyFileSync("package.json", join(stage, "package.json"));
+  for (const program of ["claude-program", "codex-program"]) {
+    mkdirSync(join(stage, program));
+    for (const file of ["package.json", "bun.lock"])
+      copyFileSync(join(root, program, file), join(stage, program, file));
+  }
+
+  const archive = join(root, "paws.tar.gz");
+  execFileSync("tar", ["--mode=u=rwX,go=rX", "-czf", archive, "-C", stage, "."]);
+  return archive;
+}
+
 export async function boatFlow({
   app,
   root,
@@ -59,7 +83,10 @@ export async function boatFlow({
     limit: 1,
     endsAt: Date.now() + 3600000,
   });
-  const label = randomUUID().replaceAll("-", "");
+  const label = z
+    .string()
+    .regex(/^[a-f0-9]{32}$/)
+    .parse(process.env.PAWS_VERIFY_BOAT_LABEL);
   let name = "",
     sandbox = "",
     vm = "",
@@ -70,9 +97,10 @@ export async function boatFlow({
     stages.push(phase);
     console.log("Boat", phase);
     writeFileSync(
-      join(evidence, "boat.json"),
+      join(evidence, "boat.tmp"),
       JSON.stringify({ label, name, sandbox, vm, runnerId, stages }, null, 2),
     );
+    renameSync(join(evidence, "boat.tmp"), join(evidence, "boat.json"));
   };
   const headers = { Authorization: "Bearer " + boatKey, "X-Boat-Org": "personal" };
   const get = async (path: string) => {
@@ -146,27 +174,7 @@ export async function boatFlow({
   ].map(Number);
   let cloud: Bun.Subprocess | undefined;
   let address = "";
-  const stage = join(root, "bundle");
-  mkdirSync(stage);
-  for (const [source, dest] of [
-    [join(import.meta.dir, "kvm-runner.ts"), "runner.js"],
-    [join(import.meta.dir, "boat-sleep.ts"), "sleep.js"],
-    ["src/acp/ask-team-mcp.ts", "ask-team-mcp.ts"],
-    ["src/process/process-anchor.ts", "process-anchor.ts"],
-  ] as const) {
-    const build = await Bun.build({ entrypoints: [source], target: "bun" });
-    assert(build.success, String(build.logs));
-    await Bun.write(join(stage, dest), build.outputs[0]!);
-  }
-  copyFileSync("package.json", join(stage, "package.json"));
-  for (const program of ["claude-program", "codex-program"]) {
-    mkdirSync(join(stage, program));
-    for (const file of ["package.json", "bun.lock"])
-      copyFileSync(join(root, program, file), join(stage, program, file));
-  }
-
-  const archive = join(root, "paws.tar.gz");
-  execFileSync("tar", ["--mode=u=rwX,go=rX", "-czf", archive, "-C", stage, "."]);
+  const archive = await boatArchive(root);
   note("bundle ready");
   const bridge = listeners(ports);
   let resumed = false;
@@ -501,7 +509,18 @@ export async function boatFlow({
     const bin = process.env.PAWS_CLOUDFLARED;
     assert(bin);
     const proc = Bun.spawn(
-      [bin, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", bridge.origin],
+      [
+        "/usr/bin/setpriv",
+        "--pdeathsig",
+        "KILL",
+        bin,
+        "tunnel",
+        "--no-autoupdate",
+        "--protocol",
+        "http2",
+        "--url",
+        bridge.origin,
+      ],
       { env: { HOME: root, PATH: "/usr/bin:/bin" }, stdout: "ignore", stderr: "pipe" },
     );
     cloud = proc;
