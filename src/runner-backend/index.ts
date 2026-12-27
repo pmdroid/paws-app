@@ -74,6 +74,8 @@ import {
   runnerOccupancySteps,
   runnerSlotsHeldBetweenCommandsSteps,
   latestItemIssueVmSteps,
+  dedicatedCheckRunnerSteps,
+  DEDICATED_CHECK_RUNNER_REQUIRED,
   workspaceKeyWaitLine,
   saveCheckpoint,
   saveCheckpointSteps,
@@ -983,6 +985,14 @@ export function createRemoteAgentRunner(options: {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
         const isChecks = input.checksCommand !== undefined;
+        const isolatedCheck = isChecks && (input.checkToolHead !== undefined || input.checksCommand?.tool?.stage !== undefined);
+        if (isolatedCheck) {
+          const dedicated = await store.run(function* (q) {
+            const vm = yield* latestItemIssueVmSteps(q, itemId);
+            return vm?.runnerId && (yield* dedicatedCheckRunnerSteps(q, itemId, vm.runnerId));
+          });
+          if (!dedicated) throw new Error(DEDICATED_CHECK_RUNNER_REQUIRED);
+        }
         if (!input.profile && !isChecks) throw new Error("Remote agent profile is required");
         const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
         const mode = await store.run((q) => getTaskModeSteps(q, itemId));
@@ -1246,7 +1256,8 @@ export function createRemoteAgentRunner(options: {
         function* assertOwner(q: Q) {
           if (
             claimLost ||
-            !(yield* lockRunnerReservationSteps(q, selected.runId, instanceId, now()))
+            !(yield* lockRunnerReservationSteps(q, selected.runId, instanceId, now())) ||
+            (isolatedCheck && !(yield* dedicatedCheckRunnerSteps(q, itemId, selected.id)))
           )
             throw lose();
         }
