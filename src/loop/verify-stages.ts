@@ -19,6 +19,7 @@ import {
 import type { EvidenceSink } from "./artifacts";
 import { worktreeBranch } from "./sources";
 import { installStage, type StageHost } from "./stage-context";
+import { stageReviewApprovedSteps } from "./stage-review";
 
 type Attempt = Omit<VerifyInput, "config">;
 
@@ -135,6 +136,13 @@ export function closeoutStages(
             brief.acceptanceCriteria,
           ]),
           target: digest([item.id, repository, branch]),
+        },
+        async reviewed(head, evidence) {
+          await host.assertCurrent();
+          if (head !== host.head) return false;
+          return host.store.run((q) =>
+            stageReviewApprovedSteps(q, item.id, checkId, head, evidence),
+          );
         },
         async run(candidate) {
           if (candidate.base !== host.base || candidate.head !== host.head)
