@@ -107,13 +107,14 @@ export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
       .orderBy(item.createdAt, item.id),
   );
   return rows.map(({ spec, runAgent, profiles, ...vm }) => {
-    const saved = profiles === null ? null : (JSON.parse(profiles) as RunProbeProfiles);
+    const saved = profiles === null ? {} : (JSON.parse(profiles) as RunProbeProfiles);
     return {
       runnerId: vm.runnerId,
       agent: spec?.probeAgent ?? runAgent,
-      profiles: saved
-        ? [saved.implementer, saved.reviewer].filter((profile) => profile !== undefined)
-        : (spec?.probeProfiles ?? []),
+      // Why: A restarted item keeps its old run's profiles until it starts, so its new VM's go first.
+      profiles: [...(spec?.probeProfiles ?? []), saved.implementer, saved.reviewer].filter(
+        (profile) => profile !== undefined,
+      ),
     };
   });
 }

@@ -272,7 +272,9 @@ export function createRunnerModels(
       .sort((a, b) => b.priority - a.priority || a.lastAt - b.lastAt)
       .map(({ source }) => source);
     return [...Map.groupBy(sources, (source) => source.runnerId)].map(([id, group]) => [
-      ...Map.groupBy(needs.get(id) ?? [], (need) => JSON.stringify(need))
+      ...Map.groupBy(needs.get(id) ?? [], ({ agent, model, effort }) =>
+        JSON.stringify([agent, model, effort]),
+      )
         .values()
         .flatMap(([need]) =>
           group.flatMap((source) => (source.agent === need!.agent ? [{ source, need }] : [])),
@@ -315,9 +317,9 @@ export function createRunnerModels(
     for (const model of ids) {
       if (!eligible.has(model)) continue;
       // Why: The default probe already lists every model. A model's own probe only adds its efforts.
-      const covered = catalog?.identity?.model === model ? catalog.efforts : [];
-      if (need && (!need.effort || covered?.some(({ id }) => id === need.effort))) continue;
       const row = rows.find((entry) => entry.model === model);
+      const covered = !row && catalog?.identity?.model === model ? catalog.efforts : [];
+      if (need && (!need.effort || covered?.some(({ id }) => id === need.effort))) continue;
       if (row && fresh(row, modelRefreshMs)) continue;
       if (yield* retryable(model)) return model;
     }
@@ -340,19 +342,20 @@ export function createRunnerModels(
       byWorkspace.set(workspaceId, models);
       return models;
     }
+    const runnerId = candidates[0]!.source.runnerId;
+    if (!(yield* availableRunnerIdentitySteps(q, runnerId, true))) return null;
+    const standing = yield* runnerStandingSteps(q, runnerId);
+    if (
+      standing?.status !== "active" ||
+      standing.lastSeenAt === null ||
+      standing.lastSeenAt <= now() - 60_000
+    )
+      return null;
+    const { capacity, occupied } = yield* runnerOccupancySteps(q, runnerId, now());
+    if (occupied >= capacity) return null;
+    if (yield* runnerHealthCommandOutstandingSteps(q, runnerId, now())) return null;
     for (const candidate of candidates) {
       const { source } = candidate;
-      if (!(yield* availableRunnerIdentitySteps(q, source.runnerId, true))) return null;
-      const standing = yield* runnerStandingSteps(q, source.runnerId);
-      if (
-        standing?.status !== "active" ||
-        standing.lastSeenAt === null ||
-        standing.lastSeenAt <= now() - 60_000
-      )
-        continue;
-      const { capacity, occupied } = yield* runnerOccupancySteps(q, source.runnerId, now());
-      if (occupied >= capacity) continue;
-      if (yield* runnerHealthCommandOutstandingSteps(q, source.runnerId, now())) continue;
       const due = yield* dueSteps(q, candidate, () => modelsInUse(source.workspaceId));
       if (due === undefined) continue;
       const fit = yield* resolveRunnerAccountSteps(q, { id: source.runnerId }, source.workspaceId, {

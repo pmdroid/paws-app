@@ -177,17 +177,24 @@ test("a failed needed probe doesn't hold back the next needed one", async () => 
   ]);
 });
 
-test("the oldest waiting item goes first, with its run's saved profiles", async () => {
+test("the oldest waiting item goes first, with its run's saved profiles last", async () => {
   const runner = await newRunner();
   await runner.waits("newer", [OPUS, SOL], NOW + 1);
   await runner.waits("older", [OPUS, SOL]);
   await runner.starts("older", { ...SOL, effort: "high" }, OPUS);
   expect(await runner.probes(9)).toEqual([
+    "claude default",
     "codex default",
     "codex gpt-6.2-sol",
-    "claude default",
     "claude opus",
   ]);
+});
+
+test("a restarted item's new VM ignores the order of the run before it", async () => {
+  const runner = await newRunner();
+  await runner.waits("one", [SOL, SOL]);
+  await runner.starts("one", { ...OPUS, model: "sonnet", effort: "high" }, OPUS);
+  expect((await runner.probes(9)).slice(0, 2)).toEqual(["codex default", "claude default"]);
 });
 
 test("a VM without saved profiles probes its agent's models first, as before", async () => {
@@ -201,7 +208,7 @@ test("a VM without saved profiles probes its agent's models first, as before", a
   ]);
 });
 
-test("a new VM is placed with what both roles need", async () => {
+test("a new VM is placed with what both roles need, the repository's choice first", async () => {
   const { db, close } = await tempStore();
   closers.push(close);
   const { queue } = await workspaceWithRunners(db);
@@ -210,10 +217,16 @@ test("a new VM is placed with what both roles need", async () => {
     implementer: { agent: "claude", model: "opus", effort: "high" },
     reviewer: { agent: "codex", model: "gpt-6.2-sol" },
   };
+  const asks = { agent: "claude", model: "sonnet", effort: "high" };
   const asked: unknown[] = [];
   const state = {
     now: () => NOW,
-    repositoryAdmissions: new Map(),
+    repositoryAdmissions: new Map([
+      [
+        "one",
+        { version: 1, repository: null, expires: 0, file: { agents: { implementer: asks } } },
+      ],
+    ]),
     admissionProfilesSteps: () => syncSteps(() => profiles),
     options: {
       issueVm: (_q: unknown, _id: string, _now: number, options: unknown) =>
@@ -225,6 +238,6 @@ test("a new VM is placed with what both roles need", async () => {
   } as unknown as IssueVmPlacementState;
   await db.transaction((q) => placeAndReportIssueVmSteps(state, q, "one"));
   expect(asked).toEqual([
-    { probeAgent: "claude", probeProfiles: [{ ...OPUS, effort: "high" }, SOL] },
+    { probeAgent: "claude", probeProfiles: [asks, { ...OPUS, effort: "high" }, SOL] },
   ]);
 });
