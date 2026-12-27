@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-accessibility",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Compare automatic accessibility findings on the base and candidate",
+  "type": "module",
+  "paws": {
+    "label": "Accessibility",
+    "entry": "src/index.ts"
+  }
+}
