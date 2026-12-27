@@ -36,6 +36,7 @@ These plugins have their own packages:
 | Jira          | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
 | GitHub Issues | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
 | 1Password     | `packages/plugin-1password`     | `@pmdroid/paws-plugin-1password`     |
+| MCP servers   | `packages/plugin-mcp`           | `@pmdroid/paws-plugin-mcp`           |
 | Hoot          | `packages/plugin-hoot`          | `@pmdroid/paws-plugin-hoot`          |
 | Cost export   | `packages/plugin-cost-export`   | `@pmdroid/paws-plugin-cost-export`   |
 | OpenTelemetry | `packages/plugin-opentelemetry` | `@pmdroid/paws-plugin-opentelemetry` |
@@ -149,6 +150,20 @@ secrets:
 ```
 
 The default target is `checks`. Each value the agent may read requires an explicit `agent` target. A [live preview](closeout-policy.md#review-a-live-preview) can restrict its list further with `preview.secrets`. On the plugin page, choose a repository to see names by target. A missing or unauthorized value stops the run. The service account token stays on the Paws host.
+
+## Connect a read-only MCP server
+
+In **Workspace › Plugins › mcp**, add an HTTPS Streamable HTTP endpoint. Choose an ID of 2 to 12 lowercase letters, the tools to allow in priority order, and the roles allowed to call them. Save, then set the server's API key. Paws sends a bearer token by default. For a service that expects a plain key, choose `X-Api-Key` and `plain`. You can also save an `op://` reference and set `test_repository` to a repository allowed to use its vault.
+
+Test and refresh the catalog. Paws accepts tools marked read-only. For tools without annotations, an admin can record the reviewed names in `read_only_confirmed`. A write or destructive annotation always excludes the tool. A failed connection keeps the server out of later turns until a successful refresh. Remove the key before deleting a server or changing its address.
+
+The following entry in `.agents/paws.yaml` selects only the server with ID `sentry`. An empty list turns external tools off. Without a list, only servers marked `default_for_repositories` are selected.
+
+```yaml
+tools: [agent-tool:mcp/sentry]
+```
+
+The host sends up to six MCP definitions within 12 KiB per turn. Select a repository on the plugin page to check the names and skipped entries. Tool results are untrusted. Unless you choose `data_may_leave_item`, Paws instructs the agent to keep results out of public comments and pull requests. This instruction cannot guarantee confidentiality.
 
 ## Security scan check
 

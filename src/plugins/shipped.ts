@@ -33,6 +33,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     release: null,
   },
   {
+    kind: "agent-tool",
+    id: "mcp",
+    label: "MCP servers",
+    package: "@pmdroid/paws-plugin-mcp",
+    release: null,
+  },
+  {
     kind: "exporter",
     id: "parquet",
     label: "Cost export",

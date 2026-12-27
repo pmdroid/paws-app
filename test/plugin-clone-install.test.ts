@@ -233,6 +233,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
   };
   expect(body.available.map(({ label }) => label)).toEqual([
     "1Password",
+    "MCP servers",
     "Cost export",
     "OpenTelemetry",
     "Hoot",

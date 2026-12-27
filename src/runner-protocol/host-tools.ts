@@ -32,7 +32,8 @@ const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 export const HostToolNameSchema = z
   .string()
-  .regex(/^[a-z][a-z_]{0,39}$/)
+  .max(40)
+  .regex(/^(?:[a-z][a-z_]{0,39}|[a-z][a-z0-9-]*__[a-z][a-z0-9_-]*)$/)
   .refine((name) => !builtIn.has(name), { message: "names a built-in tool" });
 
 export const HostToolDefinitionsSchema = z

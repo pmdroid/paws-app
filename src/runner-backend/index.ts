@@ -1965,6 +1965,8 @@ export function createRemoteAgentRunner(options: {
                   repository: scoped.repository ? repositoryIdOf(scoped.repository) : null,
                 }));
               if (githubRead) readCommand = commandId;
+              for (const note of input.extensionNotes ?? [])
+                await emit({ type: "progress", text: note + "\n", visible: true });
               const dedicated =
                 (input.livePreview || input.runSecrets) &&
                 (await store.run((q) => isIssueVmTargetSteps(q, selected.id)));
@@ -2323,7 +2325,8 @@ export function createRemoteAgentRunner(options: {
                         ...(turnNeeds(input).tools && input.recall && input.readOnly !== true
                           ? { recall: true as const }
                           : {}),
-                        ...(turnNeeds(input).tools && input.hostTools?.definitions.length
+                        ...((turnNeeds(input).tools || input.role === "reviewer") &&
+                        input.hostTools?.definitions.length
                           ? {
                               tools: [...input.hostTools.definitions] as HostToolDefinitions,
                             }

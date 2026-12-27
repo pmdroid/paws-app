@@ -421,6 +421,7 @@ export const RunnerCommandSchema = z
     z.strictObject({
       ...common,
       type: z.literal("review"),
+      tools: HostToolDefinitionsSchema.optional(),
       ...agentWork,
       agentPackage,
       fallback: z.literal(true).optional(),
