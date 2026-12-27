@@ -11,6 +11,8 @@ const Library = z.object({
   license: z.unknown().optional(),
 });
 const LIBRARY = /^(.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/;
+/* Why: The package that authors write plugins with holds only code of Paws itself. */
+const OWN = /[\\/]node_modules[\\/]@pmdroid[\\/]paws-plugin$/;
 const LICENSE_FILE = /^(licen[cs]e|notice|copying)([.-]|$)/i;
 
 const comments = (code: string) =>
@@ -46,7 +48,8 @@ export async function bundledLicenses(inputs: readonly string[]): Promise<string
   const libraries = new Map<string, string[]>();
   for (const file of inputs.map((input) => resolve(input))) {
     const library = LIBRARY.exec(file)?.[1];
-    if (library) libraries.set(library, [...(libraries.get(library) ?? []), file]);
+    if (library && !OWN.test(library))
+      libraries.set(library, [...(libraries.get(library) ?? []), file]);
   }
   if (!libraries.size) return null;
   const sections = await Promise.all(
