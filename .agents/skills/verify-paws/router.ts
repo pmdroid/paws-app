@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
+export const model = "recursive/flint-v1.1:free";
+
+export async function openRouter(key: string) {
+  const request = globalThis.fetch;
+  const api = "https://openrouter.ai/api/v1";
+  const headers = { Authorization: "Bearer " + key, "Content-Type": "application/json" };
+  async function usage() {
+    const result = await request(api + "/key", {
+      headers,
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!result.ok) throw Error("OpenRouter key check failed");
+    return z.object({ data: z.object({ usage: z.number() }) }).parse(await result.json()).data
+      .usage;
+  }
+  const initial = await usage();
+  const catalog = await request(api + "/models", {
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  const list = z.object({
+    data: z.array(
+      z.object({
+        id: z.string(),
+        supported_parameters: z.array(z.string()).nullish(),
+        pricing: z.record(z.string(), z.unknown()),
+      }),
+    ),
+  });
+  const entry = list.parse(await catalog.json()).data.find((m) => m.id === model);
+  assert(
+    entry?.supported_parameters?.includes("tools") &&
+      entry.pricing.prompt === "0" &&
+      entry.pricing.completion === "0" &&
+      Object.values(entry.pricing).every((v) => v === "0"),
+    "Free tool model unavailable",
+  );
+  const token = randomUUID();
+  const calls = { messages: 0, responses: 0, refused: 0, errors: [] as number[] };
+  let remaining = 45;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 120,
+    maxRequestBodySize: 2_000_000,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      const endpoint =
+        path === "/v1/messages" ? "messages" : path === "/v1/responses" ? "responses" : null;
+      if (
+        !endpoint ||
+        req.method !== "POST" ||
+        (req.headers.get("x-api-key") !== token &&
+          req.headers.get("authorization") !== "Bearer " + token)
+      )
+        return new Response(null, { status: 403 });
+      const data = z
+        .looseObject({
+          model: z.string(),
+          tools: z.array(z.looseObject({ type: z.string().optional() })).optional(),
+        })
+        .parse(await req.json());
+      if (
+        data.model !== model ||
+        ["models", "plugins", "provider", "transforms", "route", "preset"].some((k) => k in data) ||
+        data.tools?.some(
+          (t: { type?: string }) =>
+            t.type && !["function", "custom", "namespace", "tool_search"].includes(t.type),
+        ) ||
+        remaining-- <= 0
+      ) {
+        calls.refused++;
+        return new Response(null, { status: 403 });
+      }
+      const result = await request(api + "/" + endpoint, {
+        method: "POST",
+        headers: { ...headers, "anthropic-version": "2023-06-01" },
+        redirect: "error",
+        body: JSON.stringify(data),
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(110000)]),
+      });
+      if (result.ok) calls[endpoint]++;
+      else calls.errors.push(result.status);
+      return new Response(result.body, {
+        status: result.status,
+        headers: { "content-type": result.headers.get("content-type") ?? "application/json" },
+      });
+    },
+    error: () => new Response(null, { status: 502 }),
+  });
+  return {
+    token,
+    url: server.url.origin,
+    async close() {
+      await server.stop(true);
+      const spent = (await usage()) - initial;
+      console.log(JSON.stringify({ model, calls, spent }));
+      return { model, calls, spent };
+    },
+  };
+}
