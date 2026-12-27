@@ -52,7 +52,12 @@ import {
   type PluginInputs,
 } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
-import { StageToolBlocked, stageToolCommand, stageToolCommandsEnabled, stageToolResult } from "./stage-tool";
+import {
+  StageToolBlocked,
+  stageToolCommand,
+  stageToolCommandsEnabled,
+  stageToolResult,
+} from "./stage-tool";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
