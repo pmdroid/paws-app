@@ -723,6 +723,7 @@ import {
 } from "../git";
 import type { CiRerunTarget, RepositoryHost } from "./repository-host";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
+import { openStageReview } from "./stage-review";
 import {
   asksForFreshStart,
   blockingIssuesSteps,
@@ -6563,7 +6564,15 @@ export class Orchestrator {
         return;
       }
       if (pass < 2 && awaitsVisualReview(verdict.result)) {
-        if (await this.awaitVisualReview(after, worktree, base, verdict.result?.head || head))
+        if (
+          await this.awaitVisualReview(
+            after,
+            worktree,
+            base,
+            verdict.result?.head || head,
+            verdict.result?.decision?.items ?? [],
+          )
+        )
           return;
         decide = true;
         continue;
@@ -14951,7 +14960,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     const sessionId = this.questionSession(item);
     if (!evidence || sessionId === null) return false;
     const requirements = await this.visualReviewRequirements(item, worktree);
-    if (requirements.length === 0) return false;
     const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
     if (pending) {
       const reviewed = pending.review.headCommit;
@@ -14961,6 +14969,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         cancelVisualReviewQuestionSteps(q, pending.question.id, "head_moved", this.now()),
       );
     }
+    if (requirements.length === 0) return false;
     const approvals = await approvalsAtHead(
       worktree,
       head,
@@ -15043,9 +15052,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     worktree: string,
     base: string,
     head: string,
+    stageChecks: readonly import("../closeout-spec").DecisionItem[],
   ): Promise<boolean> {
-    if ((await this.store.run((q) => pendingVisualReviewSteps(q, item))) === null)
-      await this.openVisualReviewCheck(item, worktree, base, head);
+    if ((await this.store.run((q) => pendingVisualReviewSteps(q, item))) === null) {
+      const opened = await this.openVisualReviewCheck(item, worktree, base, head);
+      const sessionId = this.questionSession(item);
+      const evidence = this.options.evidence;
+      if (!opened && sessionId !== null && evidence)
+        await openStageReview(this.store, {
+          item,
+          checks: stageChecks,
+          sessionId,
+          publicUrl: evidence.publicUrl,
+          base,
+          head,
+          now: this.now(),
+        });
+    }
     const now = this.now();
     const waiting = await this.store.transaction(function* (q) {
       const current = yield* getWorkItemSteps(q, item.id);
