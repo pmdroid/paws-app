@@ -180,6 +180,7 @@ afterAll(async () => {
 
 function endpoint() {
   return createMcpEndpoint({
+    signInPath: "/auth/github",
     store: db,
     origin: () => ORIGIN,
     reader: fakeRuntimeReader({ items: [], now: () => NOW, repositoryOf }),

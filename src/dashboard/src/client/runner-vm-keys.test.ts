@@ -25,7 +25,7 @@ const settle = async () => {
 };
 
 type Check = { state: string; message: string; facts: unknown[]; checkedAt: number };
-type Entry = { set: boolean; off?: boolean; check: Check | null };
+type Entry = { set: boolean; off?: boolean; canCheck?: boolean; check: Check | null };
 type Status = Record<"acme-vm" | "harbor" | "tailscale", Entry> & {
   nextCheckAt: number | null;
 };
@@ -215,6 +215,37 @@ test("each provider row shows its check and links to its own page", async () => 
   expect(card("tailscale").textContent).toContain("tag:paws-runner");
   await click("#runner-vm-details-tailscale");
   expect(card("tailscale").textContent).not.toContain("tag:paws-runner");
+});
+
+test("a saved Tailscale OAuth client shows its setup facts and can be checked now", async () => {
+  const status = none();
+  status.tailscale = {
+    set: true,
+    canCheck: true,
+    check: {
+      state: "limited",
+      message: "The OAuth client works, with 1 thing to fix.",
+      facts: [
+        { name: "key", text: "Makes single-use keys.", level: "ok" },
+        { name: "magic_dns", text: "Off.", level: "warn" },
+      ],
+      checkedAt: Date.now() - 120_000,
+    },
+  };
+  const { card, click, calls } = await mount(status);
+  await click("#runner-vm-details-tailscale");
+  expect(card("tailscale").textContent).toContain("MagicDNS");
+  expect(card("tailscale").textContent).toContain("OAuth client");
+  await click("#runner-vm-check-tailscale");
+  expect(calls).toContainEqual(["POST", "/api/settings/vm-providers/check", { key: "tailscale" }]);
+});
+
+test("a pasted Tailscale auth key has no Check now button", async () => {
+  const status = none();
+  status.tailscale = { set: true, check: null };
+  const { root, click } = await mount(status);
+  await click("#runner-vm-details-tailscale");
+  expect(root.querySelector("#runner-vm-check-tailscale")).toBeNull();
 });
 
 test("a provider's own page shows only that provider, with its size and its facts", async () => {

@@ -1,10 +1,13 @@
 import { stringify } from "smol-toml";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { agents as pinned } from "../../../deploy/linux/agents.json";
 import type { AgentPrograms } from "../../../test/proofs/fixtures/standalone-vms";
 import { model } from "./router";
+
+export const guestBubblewrap =
+  "/opt/verification/codex-program/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap";
 
 export function agents() {
   const installed = (["claude", "codex"] as const).map((agent) => ({
@@ -28,13 +31,21 @@ export function installAgent(root: string, agent: "claude" | "codex") {
     { cwd: folder },
   );
   assert.equal(exitCode, 0, stderr.toString());
-  return join(folder, "node_modules", ".bin");
 }
 
-export function programs(root: string, node: string, url: string, token: string): AgentPrograms {
+export function programs(
+  root: string,
+  node: string,
+  url: string,
+  token: string,
+  bwrap = "/usr/bin/bwrap",
+): AgentPrograms {
   const env = { PATH: dirname(node) + ":/usr/bin:/bin" };
   const config = {
     model,
+    review_model: model,
+    agents: { default_subagent_model: model },
+    memories: { extract_model: model, consolidation_model: model },
     sandbox_mode: "read-only",
     model_provider: "openrouter",
     model_providers: {
@@ -50,8 +61,9 @@ export function programs(root: string, node: string, url: string, token: string)
     },
     web_search: "disabled",
   };
-  const claude = join(installAgent(root, "claude"), "claude-agent-acp");
-  const codexPrograms = installAgent(root, "codex");
+  const clients = bwrap === guestBubblewrap ? "/opt/verification" : root;
+  const claude = join(clients, "claude-program/node_modules/.bin/claude-agent-acp");
+  const codexPrograms = join(clients, "codex-program/node_modules/.bin");
   const codex = join(codexPrograms, "codex-acp");
   const cli = join(codexPrograms, "codex");
   const claudeEnv = {
@@ -61,6 +73,8 @@ export function programs(root: string, node: string, url: string, token: string)
     ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
     ANTHROPIC_DEFAULT_SONNET_MODEL: model,
     ANTHROPIC_DEFAULT_OPUS_MODEL: model,
+    ANTHROPIC_DEFAULT_FABLE_MODEL: model,
+    CLAUDE_CODE_SUBAGENT_MODEL: model,
     ENABLE_TOOL_SEARCH: "false",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     DISABLE_AUTOUPDATER: "1",
@@ -96,9 +110,15 @@ export function programs(root: string, node: string, url: string, token: string)
     "/etc/group",
     "/etc/hosts",
     "/etc/nsswitch.conf",
-    process.execPath,
-    node,
-    ...["package.json", "node_modules", "packages", "src"].map((part) => join(process.cwd(), part)),
+    ...(bwrap === guestBubblewrap
+      ? ["/opt/verification"]
+      : [
+          process.execPath,
+          node,
+          ...["package.json", "node_modules", "packages", "src"].map((part) =>
+            join(process.cwd(), part),
+          ),
+        ]),
   ];
   return (command, account) => {
     const agent = "profile" in command ? command.profile.agent : null;
@@ -109,7 +129,7 @@ export function programs(root: string, node: string, url: string, token: string)
         agent === "codex"
           ? { command: probe, args: [], env }
           : {
-              command: "/usr/bin/bwrap",
+              command: bwrap,
               args: [
                 "--die-with-parent",
                 "--unshare-pid",
@@ -139,4 +159,16 @@ export function programs(root: string, node: string, url: string, token: string)
       providerCli: () => review,
     };
   };
+}
+
+export function reviewReadFix(root: string) {
+  const cwd = join(root, "review", "sessions");
+  for (const file of new Bun.Glob("**/rollout*.jsonl").scanSync({ cwd })) {
+    for (const line of readFileSync(join(cwd, file), "utf8").trim().split("\n")) {
+      const { payload } = JSON.parse(line);
+      if (payload?.type === "function_call_output" && payload.output?.includes("return a + b"))
+        return true;
+    }
+  }
+  return false;
 }

@@ -71,7 +71,8 @@ export async function probeRunnerJournal(root: string, observe: Observe) {
       JSON.stringify({
         type: "question",
         requestId: "22222222-2222-4222-8222-222222222222",
-        question: "Next?",
+        question: "Approve the preview?",
+        previewReview: { head: "a".repeat(40), checks: ["look"] },
         options: [],
       }) + '\n{"type":"question"}\n',
     );
@@ -88,6 +89,12 @@ export async function probeRunnerJournal(root: string, observe: Observe) {
     assert.throws(() => journal.answered(id, 2), /delivered question/);
     await journal.ingest(id, Buffer.concat([prefix, next.subarray(0, next.indexOf(10) + 1)]));
     assert.equal(journal.pending(id).length, 2);
+    assert.deepEqual(journal.pending(id)[1]?.event, {
+      type: "question",
+      text: "Approve the preview?",
+      options: [],
+      previewReview: { head: "a".repeat(40), checks: ["look"] },
+    });
     journal.sent(id, 1);
     journal.sent(id, 2);
     assert.throws(() => journal.answered(id, 2), /earlier question/);

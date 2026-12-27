@@ -10,6 +10,21 @@ import {
 import { TASK_MODES, type TaskMode } from "./task";
 
 describe("isBlockerSatisfied", () => {
+  test("a no-change decision only releases completed local code", () => {
+    const blocker = {
+      mode: "code",
+      state: "completed",
+      mergeSha: null,
+      deliveredHead: null,
+      delivery: "local_branch",
+      completedWithoutChange: true,
+    } as const;
+    expect(isBlockerSatisfied(blocker)).toBe(true);
+    expect(isBlockerSatisfied({ ...blocker, completedWithoutChange: false })).toBe(false);
+    expect(isBlockerSatisfied({ ...blocker, delivery: "merge" })).toBe(false);
+    expect(isBlockerSatisfied({ ...blocker, state: "awaiting_input" })).toBe(false);
+    expect(isBlockerSatisfied({ ...blocker, state: "cancelled" })).toBe(false);
+  });
   const satisfied = new Set([
     "merged:code",
     "merged:answer",

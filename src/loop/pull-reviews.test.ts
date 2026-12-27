@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { StoredReviewFinding } from "../closeout";
-import { JOB_KIND, type RepositoryPermission } from "../core";
+import { JOB_KIND, memberGitHubCommit, type RepositoryPermission } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -43,7 +43,12 @@ import { knownThreads, THREADS_NOT_AVAILABLE } from "./review-threads";
 import { worktreeBranch } from "./sources";
 import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
-import { githubUserId, linkReviewers, reviewer } from "../../test/linked-reviewers";
+import {
+  githubUserId,
+  linkReviewers,
+  reviewer,
+  startWithReviewers,
+} from "../../test/linked-reviewers";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -72,11 +77,17 @@ const THREADS: FakeReviewThread[] = [
   },
 ];
 
-async function setup(threads = THREADS, options: { commentsPerPage?: number } = {}) {
+async function setup(
+  threads = THREADS,
+  options: { commentsPerPage?: number; start?: "dashboard" | "linear" } = {},
+) {
   const { db, close } = await tempStore();
   closeStores.push(close);
-  await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
-  await linkReviewers(db, "eng-1", ["rev", "member"]);
+  if (options.start) await startWithReviewers(db, "eng-1", ["member", "rev"], options.start);
+  else {
+    await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
+    await linkReviewers(db, "eng-1", ["member", "rev"]);
+  }
   await bindWorkItemRepository(db, "eng-1", {
     owner: "acme",
     repo: "one",
@@ -201,6 +212,66 @@ const feedbackActivities = async (db: Awaited<ReturnType<typeof setup>>["db"]) =
     });
 
 describe("changes-requested reviews", () => {
+  for (const start of ["dashboard", "linear"] as const) {
+    test(`a GitHub member with push access requests changes on work from ${start}`, async () => {
+      const { db, deliver, caps, permissionReads } = await setup([], { start });
+      await deliver({ id: 1, author: "visitor", state: "changes_requested" });
+      await deliver({ id: 2, author: "rev", state: "changes_requested", permission: "read" });
+      await deliver({
+        id: 3,
+        author: "rev",
+        state: "changes_requested",
+        body: "Keep the original order.",
+      });
+      expect(permissionReads).toEqual(["rev", "rev"]);
+      expect((await reviewJobs(db)).map((job) => job.jobKey)).toEqual(["pull-review:3"]);
+      expect(await handlePullReview(db, 3, caps)).toBe("restarted");
+      expect((await resumeJobs(db))[0]?.payload).toMatchObject({
+        handoff: expect.stringContaining("Keep the original order."),
+      });
+    });
+
+    test(`a member’s own commit is recognized on work from ${start}`, async () => {
+      const { db } = await setup([], { start });
+      const members = await itemWorkspaceGitHubMembers(db, "eng-1");
+      const rev = reviewer("rev");
+      expect(memberGitHubCommit(members, rev, rev, false)).toBe(true);
+    });
+
+    test(`credit links override sign-in and revocation or removal excludes feedback on work from ${start}`, async () => {
+      const { db, deliver, permissionReads } = await setup([], { start });
+      await seed(db, (q) =>
+        q.orm.insert(q.t.verifiedGithubAttribution).values({
+          workspaceId: "workspace",
+          userId: "rev",
+          githubId: githubUserId("work"),
+          login: "work",
+          name: "Work",
+          consentedAt: 1,
+          revision: 1,
+        }),
+      );
+      await deliver({ id: 1, author: "rev", state: "changes_requested" });
+      await deliver({ id: 2, author: "work", state: "changes_requested" });
+      await seed(
+        db,
+        (q) =>
+          q.orm
+            .update(q.t.verifiedGithubAttribution)
+            .set({ revokedAt: 2, consentedAt: null })
+            .where(eq(q.t.verifiedGithubAttribution.userId, "rev")),
+        (q) =>
+          q.orm
+            .update(q.t.workspaceMember)
+            .set({ revokedAt: 2 })
+            .where(eq(q.t.workspaceMember.userId, "member")),
+      );
+      for (const [i, author] of ["rev", "work", "member"].entries())
+        await deliver({ id: i + 3, author, state: "changes_requested" });
+      expect(permissionReads).toEqual(["work"]);
+      expect((await reviewJobs(db)).map((job) => job.jobKey)).toEqual(["pull-review:2"]);
+    });
+  }
   test("reads author ids and keeps only linked members who can push and listed review apps", async () => {
     const owner = { author: "owner", authorId: 1, body: "Owner comment", bot: false };
     const member = { author: "member", authorId: githubUserId("member"), body: "Member reply" };

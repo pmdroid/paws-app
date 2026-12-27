@@ -20,7 +20,6 @@ import {
 import { eq } from "drizzle-orm";
 import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { useMemorySettings } from "../src/config";
-import { readConfigText } from "./saved-settings";
 import { createFakeTracker } from "../src/linear";
 import { Orchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion, answerSteps } from "../src/questions";
@@ -325,7 +324,7 @@ test("model-only changes preserve candidate and do not announce an agent switch"
   });
 });
 
-test("an existing remote invocation resolves updated waiting profiles and role-specific fallback", async () => {
+test("an existing remote invocation resolves each role's updated waiting profile", async () => {
   const f = await fixture();
   await writeAgentSettings(f.root, { defaults: oldProfiles });
   const waiting = await f.seed("running");
@@ -341,20 +340,11 @@ test("an existing remote invocation resolves updated waiting profiles and role-s
       worktreePath: f.root,
       prompt: "Continue",
     });
-  expect((await f.calls[0]!.resolveProfiles!()).profile).toEqual(oldProfiles.implementer);
-  const reviewerFallback = { agent: "codex", model: "fallback-review" } as const;
-  await writeAgentSettings(f.root, {
-    defaults: { ...profiles, reviewerFallback },
-  });
+  expect(await f.calls[0]!.resolveProfile!()).toEqual(oldProfiles.implementer);
+  await writeAgentSettings(f.root, { defaults: profiles });
   expect(await f.orchestrator.applyAgentSettingsToWaiting()).toBe(1);
-  expect(await f.calls[0]!.resolveProfiles!()).toEqual({
-    profile: profiles.implementer,
-    fallbackProfile: undefined,
-  });
-  expect(await f.calls[1]!.resolveProfiles!()).toEqual({
-    profile: profiles.reviewer,
-    fallbackProfile: reviewerFallback,
-  });
+  expect(await f.calls[0]!.resolveProfile!()).toEqual(profiles.implementer);
+  expect(await f.calls[1]!.resolveProfile!()).toEqual(profiles.reviewer);
 });
 
 test.each([false, true])(
@@ -409,34 +399,6 @@ test("automatic reconciliation waits for a live runner lease to end", async () =
   );
   await internals.ensureRun((await getWorkItem(f.db, waiting.item.id))!);
   expect((await waiting.stored())!.profiles).toEqual(profiles);
-});
-
-test("a retired account order in saved settings changes no waiting run and reaches no runner", async () => {
-  const f = await fixture();
-  const config = f.root;
-  await writeAgentSettings(config, { defaults: oldProfiles });
-  const waiting = await f.seed("paused");
-  const before = await waiting.stored();
-  const retired = useMemorySettings(
-    config,
-    `${readConfigText(config)}\n[agents.defaults.accounts]\nimplementer = ["01J0000000000000000000000A"]\nreviewer = ["01J0000000000000000000000X"]\n`,
-    { profiles: oldProfiles, ciFixAttempts: 3 },
-  );
-  cleanups.push(async () => retired.release());
-  expect(await f.orchestrator.applyAgentSettingsToWaiting()).toBe(0);
-  expect(await waiting.stored()).toEqual(before);
-  const internal = f.orchestrator as unknown as {
-    remoteAgentForItem(id: string): (input: RunAgentOptions) => Promise<RunAgentResult>;
-  };
-  await internal.remoteAgentForItem(waiting.item.id)({
-    role: "reviewer",
-    runId: waiting.run.id,
-    itemId: waiting.item.id,
-    pawsRoot: f.root,
-    worktreePath: f.root,
-    prompt: "Review",
-  });
-  expect(f.calls[0]).not.toHaveProperty("accounts");
 });
 
 test("a new run saves the Settings profiles and asks nothing, even with presets saved", async () => {

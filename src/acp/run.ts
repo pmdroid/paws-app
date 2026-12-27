@@ -129,9 +129,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       options.resume ||
       options.requireProviderSession ||
       options.workspaceHooks?.length ||
-      options.role === "reviewer" ||
-      options.fallbackProfile ||
-      options.reviewFallback
+      options.role === "reviewer"
     )
       throw new Error("Incompatible OpenRouter turn.");
     checkRoutedWorkspace(route.agent, options.worktreePath);

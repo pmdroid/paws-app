@@ -1485,9 +1485,6 @@ export function createRemoteAgentRunner(options: {
                   ...run,
                   role: input.role,
                   transcriptPath: transcript,
-                  ...(input.reviewFallback && run.identity
-                    ? { identity: { ...run.identity, fallback: true } }
-                    : {}),
                 };
               }
               await delay(interval, undefined, { signal });
@@ -2234,9 +2231,6 @@ export function createRemoteAgentRunner(options: {
                           turnNeeds(input).workspace === "read-only"
                             ? ("review" as const)
                             : ("run" as const),
-                        ...(turnNeeds(input).workspace === "read-only" && input.reviewFallback
-                          ? { fallback: true as const }
-                          : {}),
                         ...(turnNeeds(input).workspace === "read-only" && input.reviewCommand
                           ? {
                               reviewCommand: reviewContext(input.reviewCommand),
@@ -2900,7 +2894,7 @@ export function createRemoteAgentRunner(options: {
                   event.type === "ci_rerun" ||
                   event.type === "remember" ||
                   event.type === "recall" ||
-                  event.type === "preview_review" ||
+                  (event.type === "question" && event.previewReview) ||
                   event.type === "tool") &&
                 (await results.answered(assigned.runId, assigned.generation, row.sequence)) !==
                   null;
@@ -2932,14 +2926,14 @@ export function createRemoteAgentRunner(options: {
                   origin,
                 );
               }
-              if (event.type === "preview_review" && !answered) {
+              if (event.type === "question" && event.previewReview && !answered) {
                 let approved = false;
                 while (!signal.aborted) {
                   await check();
                   const current = await store.run((q) =>
                     livePreviewSteps(q, itemId, assigned.runId, now()),
                   );
-                  if (!current || current.head !== event.head) break;
+                  if (!current || current.head !== event.previewReview.head) break;
                   if (current.approvedBy) {
                     approved = true;
                     break;
@@ -3194,6 +3188,7 @@ export function createRemoteAgentRunner(options: {
                 );
               if (
                 event.type === "question" &&
+                !event.previewReview &&
                 (await results.answered(assigned.runId, assigned.generation, row.sequence)) === null
               ) {
                 if (question) {

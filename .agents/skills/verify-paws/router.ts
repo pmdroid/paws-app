@@ -10,7 +10,7 @@ const implementationTools = new Set([
   "mcp__paws__run_check",
 ]);
 
-export async function openRouter(key: string) {
+export async function openRouter(key: string, socket?: string) {
   const request = globalThis.fetch;
   const api = "https://openrouter.ai/api/v1";
   const headers = { Authorization: "Bearer " + key, "Content-Type": "application/json" };
@@ -20,7 +20,7 @@ export async function openRouter(key: string) {
       redirect: "error",
       signal: AbortSignal.timeout(10000),
     });
-    if (!result.ok) throw Error("OpenRouter key check failed");
+    if (!result.ok) throw Error("OpenRouter key check failed, HTTP " + result.status);
     return z.object({ data: z.object({ usage: z.number() }) }).parse(await result.json()).data
       .usage;
   }
@@ -51,11 +51,10 @@ export async function openRouter(key: string) {
   let remaining = 45;
   let toolRounds = 8;
   const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    idleTimeout: 120,
+    ...(socket ? { unix: socket } : { hostname: "127.0.0.1", port: 0 }),
     maxRequestBodySize: 2_000_000,
-    async fetch(req) {
+    async fetch(req, listener) {
+      listener.timeout(req, 120);
       const path = new URL(req.url).pathname;
       const endpoint =
         path === "/v1/messages" ? "messages" : path === "/v1/responses" ? "responses" : null;
@@ -93,6 +92,12 @@ export async function openRouter(key: string) {
           delete data.tool_choice;
         }
       }
+      if (endpoint === "responses") {
+        data.max_output_tokens = Math.min(
+          typeof data.max_output_tokens === "number" ? data.max_output_tokens : 2048,
+          2048,
+        );
+      }
       const result = await request(api + "/" + endpoint, {
         method: "POST",
         headers: { ...headers, "anthropic-version": "2023-06-01" },
@@ -100,18 +105,23 @@ export async function openRouter(key: string) {
         body: JSON.stringify(data),
         signal: AbortSignal.any([req.signal, AbortSignal.timeout(110000)]),
       });
+      const body = socket && endpoint === "responses" ? await result.arrayBuffer() : result.body;
+      console.log("Relay", endpoint, result.status);
       if (result.ok) calls[endpoint]++;
       else calls.errors.push(result.status);
-      return new Response(result.body, {
+      return new Response(body, {
         status: result.status,
-        headers: { "content-type": result.headers.get("content-type") ?? "application/json" },
+        headers: {
+          ...(socket ? { connection: "close" } : {}),
+          "content-type": result.headers.get("content-type") ?? "application/json",
+        },
       });
     },
     error: () => new Response(null, { status: 502 }),
   });
   return {
     token,
-    url: server.url.origin,
+    url: socket ? "http://127.0.0.1:18080" : server.url.origin,
     async close() {
       await server.stop(true);
       const spent = (await usage()) - initial;

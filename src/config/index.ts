@@ -84,7 +84,7 @@ export {
   ignoredAgentDefaults,
   resolveAgentProfiles,
   reviewPath,
-  ignoredHelperProfile,
+  noteRetiredProfiles,
   repositoryAgentProfileSchema,
   withoutFast,
   versionedModel,

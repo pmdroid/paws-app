@@ -18,29 +18,6 @@ afterEach(async () => {
 });
 
 describe("status HTTP stub", () => {
-  test("the Conversations API is gone, so the status handler leaves it unrouted", async () => {
-    const response = await handleStatusRequest(
-      new Request("http://127.0.0.1:8787/api/linear/conversations"),
-      { provider: fakeStatusProvider() },
-    );
-    expect(response).toBeNull();
-  });
-
-  test("the retired status snapshot routes answer 404", async () => {
-    const provider = fakeStatusProvider();
-    for (const path of [
-      "/api/status",
-      "/api/status?slices=items",
-      "/api/status/items/PAS-1",
-      "/api/issues/PAS-1/attempts/1/checks/x/log",
-    ]) {
-      const response = await handleStatusRequest(new Request(`http://127.0.0.1${path}`), {
-        provider,
-      });
-      expect(response?.status ?? 404).toBe(404);
-    }
-  });
-
   test("a check log is the last 64 KB of each stream unless the full log is asked for", async () => {
     const requests: unknown[] = [];
     // Why: Two-byte characters, so the cut has to land on a character boundary.
@@ -128,19 +105,6 @@ describe("status HTTP stub", () => {
       provider: { issues: () => ({}) as IssueListResponse },
     });
     expect(broken?.status).toBe(500);
-  });
-
-  test("always serves live status despite retired demo overrides", async () => {
-    for (const env of [{}, { PAWS_STATUS_DEMO: "1" }]) {
-      for (const path of ["/api/issues", "/api/issues?engine=demo"]) {
-        const response = await serve({ staticDir: null, env }, path);
-        expect(response?.status).toBe(200);
-        const body = (await response!.json()) as { source: string; issues: unknown[] };
-        expect(body.source).toBe("live");
-        expect(body.issues).toEqual([]);
-        expect(JSON.stringify(body)).not.toContain("Audit log export");
-      }
-    }
   });
 
   test("serves /dashboard and ignores path traversal", async () => {

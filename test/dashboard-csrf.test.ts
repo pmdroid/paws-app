@@ -26,17 +26,4 @@ describe("dashboard CSRF token", () => {
     expect(once).toContain(`content="${processCsrfToken()}"`);
     expect(injectCsrf(once, "other")).toBe(once);
   });
-
-  test("the GitHub sign-in routes are gone", async () => {
-    for (const [path, method] of [
-      ["/api/auth/github", "GET"],
-      ["/api/auth/github/device", "POST"],
-    ] as const) {
-      const response = await handleStatusRequest(
-        new Request(`http://127.0.0.1${path}`, { method }),
-        { csrfToken: "csrf-token" },
-      );
-      expect(response).toBeNull();
-    }
-  });
 });

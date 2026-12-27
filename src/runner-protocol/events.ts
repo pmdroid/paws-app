@@ -6,7 +6,7 @@ import {
 } from "./commands";
 import { RunnerArtifactSchema } from "./artifacts";
 import { RunnerActivitySchema, RunnerPermissionSchema } from "./activity";
-import { RunnerPreviewEventSchema } from "./preview";
+import { RunnerPreviewEventSchema, RunnerPreviewReviewSchema } from "./preview";
 import { GITHUB_READ_FAILURES } from "./github-read";
 import { HostToolArgumentsSchema, HostToolNameSchema } from "./host-tools";
 
@@ -228,7 +228,6 @@ export const RUNNER_QUESTION_EVENT_TYPES: readonly string[] = [
   "remember",
   "recall",
   "tool",
-  "preview_review",
 ];
 
 export const RUNNER_WAKE_EVENT_TYPES: readonly string[] = [
@@ -290,6 +289,8 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("question"),
+    // Only a run with preview checks from the host can ask for commit approval.
+    previewReview: RunnerPreviewReviewSchema.optional(),
     text: z.string().min(1).max(16384),
     context: z.string().min(1).max(16384).optional(),
     options: z
@@ -335,11 +336,6 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ci_rerun"), reason: z.string().min(1).max(2000) }),
   z.object({ type: z.literal("remember"), operations: RunnerRememberOperationsSchema }),
   z.object({ type: z.literal("recall"), ...recallFields }).refine(...oneRecallTarget),
-  z.object({
-    type: z.literal("preview_review"),
-    head: z.string().regex(/^[a-f0-9]{40}$/),
-    checks: z.array(z.string().min(1).max(200)).min(1).max(200),
-  }),
   z.object({
     type: z.literal("tool"),
     name: HostToolNameSchema,

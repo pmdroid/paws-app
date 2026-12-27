@@ -54,6 +54,11 @@ export const LIVE_PREVIEW_STOP_REASONS = ["time_limit", "run_ended", "exited", "
 
 const service = z.string().regex(/^paws-preview-[a-z0-9]{1,40}-[1-9][0-9]{0,2}$/);
 
+export const RunnerPreviewReviewSchema = z.strictObject({
+  head: z.string().regex(/^[a-f0-9]{40}$/),
+  checks: z.array(z.string().min(1).max(200)).min(1).max(200),
+});
+
 export const RunnerPreviewEventSchema = z
   .object({
     type: z.literal("preview"),

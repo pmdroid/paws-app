@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
+import { RestartPaws } from "./restart-paws";
 import { routeHref } from "./route";
 import type { createRunnerVmKeys } from "./runner-vm-keys";
 import { settingsAreEditable } from "./settings-pages";
@@ -432,7 +433,15 @@ function PluginPage({
             <p className="ds-hint">The operator of this Paws manages these settings.</p>
           )}
           {admin && plugin.canEdit && plugin.restartRequired && (
-            <p className="ds-hint">Restart Paws after you save to apply changes.</p>
+            <RestartPaws
+              engine={engine}
+              hint={
+                dirty
+                  ? "Save your changes first. They apply after a restart."
+                  : "Saved changes apply after a restart."
+              }
+              disabled={dirty}
+            />
           )}
           {fields.length === 0 && !plugin.secrets?.length && (
             <p className="settings-empty">This plugin has no settings.</p>

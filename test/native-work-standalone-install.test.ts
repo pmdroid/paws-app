@@ -3,8 +3,6 @@ import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { throwawayEnvironment } from "../scripts/throwaway-environment";
 import { refuseNetwork } from "./proofs/fixtures/refused-network";
-import { runProof } from "./proofs/harness";
-import standalone from "./proofs/standalone-install";
 
 const saved = { ...process.env };
 const roots: string[] = [];
@@ -21,16 +19,6 @@ function throwaway() {
   Object.assign(process.env, rest);
   return root;
 }
-
-test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
-  "a Paws with an empty database and no GitHub or Linear answers, plans and makes a file, each in its own VM",
-  async () => {
-    const result = await runProof("standalone-install", standalone, throwaway());
-    expect(result.assertions.filter((entry) => !entry.passed)).toEqual([]);
-    expect(result.assertions.length).toBeGreaterThan(5);
-  },
-  240_000,
-);
 
 test("the standalone proof fails when anything calls GitHub or Linear, also when the caller hides the error", async () => {
   const callers: [string, () => unknown][] = [

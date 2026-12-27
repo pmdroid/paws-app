@@ -8,7 +8,6 @@ export type AgentRole = "implementer" | "reviewer";
 export type AccountLists = {
   implementer?: string[];
   reviewer?: string[];
-  reviewerFallback?: string[];
 };
 export type EnvironmentSource = { source: "environment"; variable: string };
 export type AgentSettings = {
@@ -25,7 +24,6 @@ export type AgentSettings = {
       sources?: Partial<Record<"agent" | "model" | "effort", EnvironmentSource>>;
     }
   > & {
-    reviewerFallback?: AgentProfile & { source?: { variable: string } };
     helper?: AgentProfile & { source?: { variable: string } };
     accounts?: AccountLists;
   };

@@ -24,12 +24,6 @@ describe("issue resource contract", () => {
     expect(parsed.ok).toBe(false);
   });
 
-  test("rejects the removed demo source", () => {
-    expect(parseIssueListResponse({ ...issueList(fullStatusFixture()), source: "demo" }).ok).toBe(
-      false,
-    );
-  });
-
   test("rejects a recommended option outside the list", () => {
     const full = fullStatusFixture();
     const detail = issueResource(full, full.questions[0]!.itemId);

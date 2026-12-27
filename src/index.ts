@@ -28,6 +28,13 @@ import {
   registerFindingGrouping,
   workspaceGroupingSources,
 } from "./finding-groups";
+import {
+  canStartAgain,
+  createShutdown,
+  handleRestart,
+  startAgain,
+  watchForRestart,
+} from "./restart";
 import { shutdownPaws, stopPawsComponents } from "./shutdown";
 import { journalCaught } from "./journal";
 import { workScheduleJobHandler } from "./work-start";
@@ -43,11 +50,13 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import {
   createVmProviderChecks,
+  tailnetSetupKeyCheck,
   vmPluginKeyChecks,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
 import { tailscaleAuthKeyReader, latestRunnerRelease } from "./provisioning";
+import { createTailnetKeys, type TailscaleFetch } from "./tailnet";
 import {
   envelopeSubkey,
   loadSecretKey,
@@ -276,6 +285,7 @@ import {
 import {
   createRepositoryReader,
   readyValue,
+  removeRepositoryCopies,
   useGitTempDirectory,
   usePublicationRepositories,
 } from "./git";
@@ -301,7 +311,6 @@ import {
   parseLinearUserChange,
   cacheLinearMemberships,
   type LinearSource,
-  type LinearSourceInstall,
   type AcceptedLinearEvent,
   type LinearProjectScope,
 } from "./linear";
@@ -405,7 +414,7 @@ import {
   startServer,
   type TlsServer,
 } from "./server";
-import { activeAgentFleet, activeRunnerReadiness, linearWebhookSecret } from "./settings";
+import { activeRunnerReadiness, linearWebhookSecret } from "./settings";
 import { createStorageUsage } from "./storage-usage";
 import {
   TRACES_EXPORT_EVERY_MS,
@@ -581,7 +590,10 @@ export type StartOptions = {
   refreshRepositories?: boolean;
   refreshAgentCatalog?: boolean;
   issueVmDrivers?: IssueVmDrivers;
+  tailscaleFetch?: TailscaleFetch;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
+  /* Why: Stops this Paws and starts it again. Without it the dashboard says how to restart by hand. */
+  restart?: () => void;
 };
 
 const LOOPBACK = "127.0.0.1";
@@ -792,6 +804,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     vmId: async (provider, name) =>
       snapshotJobs.get(provider)?.vmId(name) ?? (await pluginVmId(database.store, provider, name)),
   });
+  // Invariant: Read before the plugins load, so a restart asked for from here on is never missed.
+  const restartWhenAsked =
+    options?.restart &&
+    (await watchForRestart(database.store, options.restart).catch(async (error: unknown) => {
+      await database.close().catch(() => undefined);
+      throw error;
+    }));
   const startedPlugins = await startInstalledPlugins({
     store: database.store,
     folder: paths.tmpDir,
@@ -1710,15 +1729,21 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       journalCaught(caughtError1, "index.startPaws", null);
       return undefined;
     });
-  const tailscaleAuthKey = tailscaleAuthKeyReader(paths.home);
+  const tailnetKeys = createTailnetKeys({
+    read: tailscaleAuthKeyReader(paths.home),
+    ...(options?.tailscaleFetch ? { fetch: options.tailscaleFetch } : {}),
+  });
   const vmProviderChecks = createVmProviderChecks({
     db: store,
     home: paths.home,
-    checks: vmPluginKeyChecks(
-      paths.home,
-      [exeDevVm, boatVm].filter((plugin) => plugin !== null),
-      installedPlugins.vmProviders,
-    ),
+    checks: {
+      ...vmPluginKeyChecks(
+        paths.home,
+        [exeDevVm, boatVm].filter((plugin) => plugin !== null),
+        installedPlugins.vmProviders,
+      ),
+      tailscale: tailnetSetupKeyCheck(tailnetKeys),
+    },
   });
   const installedVms = installedPlugins.vmProviders;
   const startupPlugins = await store.run(startupPluginSettingsSteps);
@@ -1752,6 +1777,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     setupVms,
     preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
     onPhase: reportIssueVmPhaseSteps,
+    forgetTailnetDevice: (vmId) => tailnetKeys.forgetDevice(vmId),
   });
   const issueVmProviders = () =>
     options?.issueVmDrivers
@@ -1761,7 +1787,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...setupVms.filter((vm) => vm.canPlace()).map(({ definition }) => definition.name),
         ];
   const issueVmBootstrap = createIssueVmBootstrap({
-    tailscaleAuthKey,
+    tailnetKeys,
     previewTag: async (name) => {
       const id = /^paws-(?:iv-|vm-)?([a-z0-9]{26})$/.exec(name)?.[1];
       if (!id) return null;
@@ -2039,11 +2065,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : undefined,
       );
     });
-  const verifyDelegatingMember = async (
+  const verifyHootMember = async (
     scope: LinearProjectScope,
     principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
     signal: AbortSignal,
-    install?: Pick<LinearSourceInstall, "member">,
   ) => {
     if (!workspace || (await linearReconnect()) || (await linearRevoked())) return null;
     const current = await workspace.access;
@@ -2064,9 +2089,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       !canAct({ id: linearUserId, teamId: scope.teamId, member }, "delegate").allowed
     )
       return null;
-    const identity = install
-      ? await install.member(linearUserId, signal, { fresh: true })
-      : await linearConnection?.memberships.member(scope.organizationId, linearUserId, signal);
+    const identity = await linearConnection?.memberships.member(
+      scope.organizationId,
+      linearUserId,
+      signal,
+    );
     if (identity?.organizationId !== scope.organizationId) return null;
     const latest = await load();
     return latest?.linearUserId === linearUserId &&
@@ -2153,7 +2180,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               scope: issueVmDebugScope,
               install: (workspaceId) => linearSource.install(workspaceId),
               store,
-              member: verifyDelegatingMember,
             }),
           }
         : {}),
@@ -2178,7 +2204,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   !!workspace &&
                   !(await linearReconnect()) &&
                   !(await linearRevoked())),
-              member: verifyDelegatingMember,
+              member: verifyHootMember,
             }),
           }
         : {}),
@@ -2513,6 +2539,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             packages: pluginPackages,
             installed: installedPlugins,
           }),
+        restart: (request, context) =>
+          handleRestart(request, {
+            ...context,
+            store,
+            instanceId: instance.id,
+            mayRestart: pluginPackages.mayInstall,
+            restart: options?.restart,
+          }),
         plugins: {
           availableSources: issueSources.available,
           installations: vmPlugins.installations,
@@ -2535,7 +2569,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
         applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,
         runnerReadiness: (agent) => activeRunnerReadiness(store, agent),
-        fleet: () => activeAgentFleet(store),
         home: paths.home,
         repos: repositories.map((value) => repositoryIdOf(value)),
         readRepositoryConfig,
@@ -3176,6 +3209,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   const instanceTimer = setInterval(() => {
     const now = Date.now();
+    void restartWhenAsked?.().catch((error: unknown) =>
+      journalCaught(error, "index.startPaws.restartWhenAsked", null),
+    );
     void store
       .run((q) => heartbeatInstanceSteps(q, instance.id, now))
       .catch((error: unknown) => journalCaught(error, "index.startPaws.heartbeatInstance", null));
@@ -3627,16 +3663,20 @@ if (import.meta.main || compiled()) {
     refreshRepositories: true,
     refreshAgentCatalog: true,
     linearPlugin: true,
+    restart: canStartAgain() ? () => shutdown(0, true) : undefined,
   });
-  let exiting = false;
-  const shutdown = (exitCode = 0) => {
-    if (exiting) return;
-    exiting = true;
-    void starting.then(
-      (started) => shutdownPaws(started, exitCode),
-      () => undefined,
-    );
-  };
+  const { shutdown, stopping } = createShutdown({
+    stop: (exitCode, done) =>
+      starting.then(
+        (started) => shutdownPaws(started, exitCode, done),
+        () => undefined,
+      ),
+    exit: (code) => process.exit(code),
+    startAgain: () => {
+      removeRepositoryCopies();
+      startAgain();
+    },
+  });
   process.on("SIGINT", () => shutdown());
   process.on("SIGTERM", () => shutdown());
   let paws: PawsProcess | undefined;
@@ -3644,7 +3684,7 @@ if (import.meta.main || compiled()) {
   const reloadTls = (pairs: TlsRenewal) => {
     const operation = tlsReloads.then(async () => {
       const started = paws ?? (await starting);
-      if (exiting) return;
+      if (stopping()) return;
       if (!(await started.reloadTls(pairs))) return;
       const tls = pairs.publicTls ?? pairs.runnerTls;
       if (tls !== undefined)
@@ -3655,7 +3695,7 @@ if (import.meta.main || compiled()) {
   };
   if (process.env.PAWS_PUBLIC_DASHBOARD === "1" || process.env.PAWS_RUNNER_ENROLLMENT_HOST)
     process.on("SIGHUP", () => {
-      if (exiting) return;
+      if (stopping()) return;
       void reloadPublicTls(process.env, {
         reload: reloadTls,
         rejected: (error) => journalCaught(error, "public TLS certificate renewal rejected", null),
@@ -3670,11 +3710,9 @@ if (import.meta.main || compiled()) {
   try {
     await paws.ready;
   } catch (caughtError5) {
-    if (exiting) await new Promise<never>(() => {});
-    exiting = true;
-    journalCaught(caughtError5, "Paws startup failed.", null);
-    await shutdownPaws(paws, 1);
-    process.exit(1);
+    if (!stopping()) journalCaught(caughtError5, "Paws startup failed.", null);
+    shutdown(1);
+    await new Promise<never>(() => {});
   }
   const origin = `${paws.server.protocol}://${paws.server.hostname}:${paws.server.port}`;
   /* Why: One write so a piped reader cannot observe the ready line before the dashboard line

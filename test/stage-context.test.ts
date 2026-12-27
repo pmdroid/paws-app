@@ -202,9 +202,9 @@ for (const [label, implementer, reviewer, differentModel, independent] of [
     false,
   ],
   [
-    "an isolated verifier using the author's model as a fallback",
+    "an isolated verifier using the author's model",
     author,
-    { ...native, model: author.model, fallback: true },
+    { ...native, model: author.model },
     true,
     false,
   ],

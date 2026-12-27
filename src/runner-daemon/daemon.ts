@@ -1783,7 +1783,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     },
     pollCommands: () =>
       pollCommands(
-        "/v1/commands?closeoutStopLimits=1&reviewFallback=1&testRetries=1&providerLaunch=1&pluginPrograms=1&agentImplementations=1",
+        "/v1/commands?closeoutStopLimits=1&testRetries=1&providerLaunch=1&pluginPrograms=1&agentImplementations=1",
       ),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
     async helperLease(id: string) {
