@@ -103,3 +103,16 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 2. Run `paws plugin build <folder>`. It writes one file of at most 10 MB, its manifest and the licenses of the libraries in it to the `dist` folder. A library without a license stops the build.
 3. Run `paws plugin check <folder>` to check the result the way Paws does, and [install it from a file](#install-a-plugin-from-a-file) to try it.
 4. Publish the `dist` folder to npm with `npm publish ./dist --access public`. Paws installs public packages only.
+
+## Security scan check
+
+Build and check the bundled package separately before installing it:
+
+```sh
+bun test packages/plugin-security-scan/src
+bun run paws plugin build packages/plugin-security-scan
+bun run paws plugin check packages/plugin-security-scan
+bun run paws plugin pack packages/plugin-security-scan
+```
+
+Use the local plugin archive installation steps above, then configure the `security-scan` check in your trusted Closeout policy. It requires a compatible runner on a dedicated issue VM. Gitleaks 8.30.1 (MIT) scans the base and head snapshots and every new commit using checksum-pinned official releases; incomplete history blocks the check. Candidate-local ignore files cannot suppress findings, and secret values are excluded from reports. OSV-Scanner 2.8.1 (Apache-2.0) runs only if `osv: true` is configured; it sends dependency names and versions to api.osv.dev. Set `minimumSeverity` to critical, high (default), medium, or low, and `acceptedFindings` to approved SHA-256 fingerprints in the trusted policy. Only new findings are considered; an existing advisory for the same package and lockfile remains a baseline finding even if the package version changes. Unavailable or incomplete tools block rather than pass.
