@@ -236,6 +236,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
     body: { available: { label: string; source: string }[] };
   };
   expect(body.available.map(({ label }) => label)).toEqual([
+    "Tailscale",
     "1Password",
     "MCP servers",
     "Default branch CI",

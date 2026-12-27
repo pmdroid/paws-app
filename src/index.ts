@@ -2581,6 +2581,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           availableSources: issueSources.available,
           installations: vmPlugins.installations,
           vms: vmPlugins.vms,
+          networks: installedPlugins.networks,
           forWorkspace,
           githubIssues,
           ...(installedPlugins.extensions?.length

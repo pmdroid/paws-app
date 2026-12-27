@@ -1,6 +1,6 @@
 import { directPreviewUrl, isPrivateAddress } from "../network";
 import type { NetworkRunnerHost, NetworkPreview, NetworkAddresses } from "../plugins";
-import { runnerNetwork } from "./network";
+import { runnerNetwork, type NetworkLoader } from "./network";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,6 +75,7 @@ export async function startLivePreview(input: {
   path: string;
   system: LivePreviewSystem;
   network?: PreviewNetwork;
+  loadNetwork?: NetworkLoader;
   emit(event: RunnerPreviewEvent): void;
   readyTimeoutMs?: number;
   pollMs?: number;
@@ -111,7 +112,7 @@ export async function startLivePreview(input: {
   emit({ type: "preview", state: "starting", service });
   let url: string;
   try {
-    const network = input.network ?? (await runnerNetwork());
+    const network = input.network ?? (await runnerNetwork(input.loadNetwork));
     hook = network.preview?.({
       freePort: (slot, used) => system.freePort(slot, used),
       run: (binary, args) => {

@@ -6,6 +6,7 @@ import { installPackagedPlugin } from "./packaged-plugin";
 import { startPaws } from "../src/index";
 import { readTailscaleAuthKey, tailscaleAuthKeyPath } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
+import { putVmProviderCheckSteps, vmProviderCheckSteps } from "../src/db";
 import { networkFor } from "../src/network";
 
 test("a legacy key moves once into the installed network and an explicit switch back to Direct survives restart", async () => {
@@ -53,17 +54,28 @@ test("a legacy key moves once into the installed network and an explicit switch 
         scope: "installation",
         bindings: [{ id: "credential", version: 1 }],
       });
-      const updated = await request("/api/settings/plugins", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          id: entry.id,
-          slot: "credential",
-          version: 1,
-          secret: "tskey-auth-replacement-fixture",
-        }),
-      });
+      const rejected = {
+        name: entry.id,
+        state: "rejected" as const,
+        message: "Previous key refused",
+        facts: [],
+        checkedAt: 1000,
+        lastWorkingAt: null,
+      };
+      const record = () => instance.store.run((q) => putVmProviderCheckSteps(q, rejected));
+      const check = () => instance.store.run((q) => vmProviderCheckSteps(q, entry.id));
+      await record();
+      const bind = (version: number, secret?: string) =>
+        request("/api/settings/plugins", {
+          method: secret ? "POST" : "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id: entry.id, slot: "credential", version, secret }),
+        });
+      expect((await bind(1, "invalid")).status).toBe(400);
+      expect(await check()).toMatchObject(rejected);
+      const updated = await bind(1, "tskey-auth-replacement-fixture");
       expect(updated.status).toBe(200);
+      expect(await check()).toBeNull();
       expect(
         await networkFor(instance.store)?.plugin?.join?.credential({
           vmId: "test",
@@ -71,6 +83,11 @@ test("a legacy key moves once into the installed network and an explicit switch 
           provider: "exe-dev",
         }),
       ).toBe("tskey-auth-replacement-fixture");
+      expect((await bind(2, "tskey-client-kAbC1CNTRL-s3cr3t")).status).toBe(200);
+      await record();
+      expect((await bind(3)).status).toBe(200);
+      expect(await check()).toBeNull();
+      expect(await networkFor(instance.store)?.plugin?.join?.configured()).toBe(false);
       const put = (path: string, body: unknown) =>
         request("/api/settings/" + path, {
           method: "PUT",

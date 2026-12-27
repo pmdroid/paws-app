@@ -7,4 +7,4 @@ export {
 } from "./runtime";
 export { createLivePreviewSystem, listeningInodes } from "./system";
 export { createFakeLivePreviewSystem, type FakeLivePreviewSystem } from "./fake";
-export { previewNetworkFrom } from "./network";
+export { previewNetworkFrom, type NetworkLoader } from "./network";

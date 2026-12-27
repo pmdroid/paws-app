@@ -24,6 +24,7 @@ import {
   runSettingsOf,
   settingNames,
   VM_KEY_SLOT,
+  type NetworkPlugin,
   type PluginDefinition,
   type PluginInstallation,
 } from "../plugins";
@@ -48,6 +49,7 @@ export type PluginAdministration = {
   installations: readonly PluginInstallation[];
   /* Why: Our own VM plugins start through their own wiring, so they aren't in `installations`. */
   vms?: readonly VmFormPlugin[];
+  networks?: readonly NetworkPlugin[];
   forWorkspace(workspaceId: string): {
     current(): Promise<Record<string, { revision: number; values: Values }>>;
     update(
@@ -388,6 +390,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const { id, slot, version, secret } = parsed.data;
     const binding = slotsOf(id).find((s) => s.id === slot);
     if (!binding || (request.method === "DELETE") !== (secret === undefined)) return invalid();
+    const network = plugins.networks?.find((p) => pluginIdOf(p.definition) === id);
+    if (secret && network?.acceptsSecret?.(slot, secret) === false)
+      return json({ error: "Enter a valid " + binding.label + "." }, 400);
     const name = bindingName(workspaceId, id, slot, binding.credentialKind);
     const value = secret ? sealSecret(dir, name, secret) : null;
     if ((await store.run((q) => replaceSecretSteps(q, name, value, version))) === null)

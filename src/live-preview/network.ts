@@ -23,7 +23,7 @@ function routeAddress(url: URL): Promise<string> {
 }
 
 // Security: The root-owned file comes from VM provisioning. A repository cannot choose a plugin or widen the private ranges.
-export async function runnerNetwork(): Promise<PreviewNetwork> {
+export async function runnerNetwork(load?: NetworkLoader): Promise<PreviewNetwork> {
   let text;
   try {
     text = readFileSync("/etc/paws-runner/network.json", "utf8");
@@ -31,11 +31,13 @@ export async function runnerNetwork(): Promise<PreviewNetwork> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw error;
   }
-  return previewNetworkFrom(JSON.parse(text));
+  return previewNetworkFrom(JSON.parse(text), routeAddress, load);
 }
+export type NetworkLoader = (name: string) => Promise<NetworkPlugin>;
 export async function previewNetworkFrom(
   { runnerApiUrl, ...values }: { runnerApiUrl: string; network: string; direct?: unknown },
   route = routeAddress,
+  load?: NetworkLoader,
 ): Promise<PreviewNetwork> {
   const { network, direct } = networkSchema.parse(values);
   if (network === "direct")
@@ -43,12 +45,8 @@ export async function previewNetworkFrom(
       address: direct.preview_host ?? (await route(new URL(runnerApiUrl))),
       addresses: addressesOf(direct),
     };
-  const entry = new URL("../../packages/plugin-" + network + "/src/index.ts", import.meta.url);
-  const module = await import(entry.href);
-  const plugin: NetworkPlugin = await module.default({
-    apiVersion: 1,
-    network: { readSecret: async () => null, settings: async () => ({}) },
-  });
+  if (!load) throw new Error("Missing runner network loader.");
+  const plugin = await load(network);
   if (plugin.definition.kind !== "network" || plugin.definition.name !== network || !plugin.preview)
     throw new Error("Missing runner network plugin.");
   return { preview: plugin.preview, binary: network };

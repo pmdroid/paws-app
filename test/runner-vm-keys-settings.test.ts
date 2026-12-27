@@ -11,7 +11,7 @@ import { describePglite } from "./pglite-fixtures";
 
 const url = "http://127.0.0.1:8787/api/settings/runner-vm-keys";
 const homes: string[] = [];
-const none = { exeDev: false, tailscale: false, boat: false };
+const none = { exeDev: false, boat: false };
 afterEach(() => {
   for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
 });
@@ -41,30 +41,30 @@ const clear = (key: string) => new Request(`${url}?key=${key}`, { method: "DELET
 test("PUT then GET shows both keys set, and the readers see the saved values", async () => {
   const { home, audits, call } = instance();
   expect(await (await call(new Request(url))).json()).toEqual(none);
-  const saved = await call(put({ exeDev: " exe-token-1 ", tailscale: "tskey-auth-1" }));
+  const saved = await call(put({ exeDev: " exe-token-1 ", boat: "boat-key-123456" }));
   expect(saved.status).toBe(200);
   const text = await saved.text();
   expect(text).not.toContain("exe-token-1");
-  expect(text).not.toContain("tskey-auth-1");
+  expect(text).not.toContain("boat-key-123456");
   expect(await (await call(new Request(url))).json()).toEqual({
     ...none,
     exeDev: true,
-    tailscale: true,
+    boat: true,
   });
   expect(readVmProviderToken(home, "exe-dev")).toBe("exe-token-1");
-  expect(readTailscaleAuthKey(home)).toBe("tskey-auth-1");
+  expect(readVmProviderToken(home, "boat")).toBe("boat-key-123456");
   expect(audits).toEqual([
     "settings.runner_vm_keys: Saved the exe.dev API token",
-    "settings.runner_vm_keys: Saved the Tailscale key",
+    "settings.runner_vm_keys: Saved the Boat API token",
   ]);
 });
 
 test("DELETE clears one key and leaves the other", async () => {
   const { home, call } = instance();
-  await call(put({ exeDev: "exe-token-1", tailscale: "tskey-auth-1" }));
-  const cleared = await call(clear("tailscale"));
+  await call(put({ exeDev: "exe-token-1", boat: "boat-key-123456" }));
+  const cleared = await call(clear("boat"));
   expect(await cleared.json()).toEqual({ ...none, exeDev: true });
-  expect(readTailscaleAuthKey(home)).toBeNull();
+  expect(readVmProviderToken(home, "boat")).toBeNull();
   expect(readVmProviderToken(home, "exe-dev")).toBe("exe-token-1");
   expect((await call(clear("other"))).status).toBe(400);
 });
@@ -76,18 +76,15 @@ test("members, a missing CSRF token and a spaced key are refused", async () => {
   expect((await call(clear("exeDev"), "member")).status).toBe(403);
   const noCsrf = new Request(url, { method: "PUT", body: JSON.stringify({ exeDev: "a" }) });
   expect((await call(noCsrf)).status).toBe(403);
-  expect((await call(put({ tailscale: "two words" }))).status).toBe(400);
+  expect((await call(put({ exeDev: "two words" }))).status).toBe(400);
   expect(readVmProviderToken(home, "exe-dev")).toBeNull();
 });
 
-test("the Tailscale slot takes an OAuth client secret or an auth key, nothing else", async () => {
+test("VM key settings never create a legacy network key", async () => {
   const { home, call } = instance();
-  const wrong = await call(put({ tailscale: "not-a-tailscale-key" }));
-  expect(wrong.status).toBe(400);
-  expect(((await wrong.json()) as { error: string }).error).toContain("tskey-client-");
+  expect((await call(put({ tailscale: "tskey-auth-synthetic" }))).status).toBe(400);
+  expect((await call(clear("tailscale"))).status).toBe(400);
   expect(readTailscaleAuthKey(home)).toBeNull();
-  expect((await call(put({ tailscale: "tskey-client-kAbC1CNTRL-s3cr3t" }))).status).toBe(200);
-  expect(readTailscaleAuthKey(home)).toBe("tskey-client-kAbC1CNTRL-s3cr3t");
 });
 
 describePglite((connect) => {
@@ -117,24 +114,21 @@ describePglite((connect) => {
     }
   });
 
-  test("saving or clearing the Tailscale key forgets its last join", async () => {
+  test("clearing the Boat key forgets its last check", async () => {
     const handle = await connect();
     try {
       const { call } = instance(handle.db);
       const joined = {
-        name: "tailscale" as const,
+        name: "boat" as const,
         state: "rejected" as const,
-        message: "Tailscale refused the key: it is expired or revoked.",
+        message: "Boat refused the key.",
         facts: [],
         checkedAt: 1_000,
         lastWorkingAt: null,
       };
-      const row = () => handle.db.run((q) => vmProviderCheckSteps(q, "tailscale"));
+      const row = () => handle.db.run((q) => vmProviderCheckSteps(q, "boat"));
       await handle.db.run((q) => putVmProviderCheckSteps(q, joined));
-      await call(put({ tailscale: "tskey-auth-new" }));
-      expect(await row()).toBeNull();
-      await handle.db.run((q) => putVmProviderCheckSteps(q, joined));
-      await call(clear("tailscale"));
+      await call(clear("boat"));
       expect(await row()).toBeNull();
     } finally {
       await handle.close();

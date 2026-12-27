@@ -1,3 +1,4 @@
+import { loadRunnerNetwork } from "../src/runner-cli";
 import { testTailnet } from "../packages/plugin-tailscale/test-addresses";
 import { tailscalePreview } from "../packages/plugin-tailscale/src/preview";
 import { afterEach, expect, test } from "bun:test";
@@ -275,10 +276,14 @@ test("a runner refuses public preview exposure and an admin can select a listed 
 });
 
 test("a runner loads the selected network package with no host credential", async () => {
-  const network = await previewNetworkFrom({
-    network: "tailscale",
-    runnerApiUrl: "https://paws.example.com",
-  });
+  const network = await previewNetworkFrom(
+    {
+      network: "tailscale",
+      runnerApiUrl: "https://paws.example.com",
+    },
+    undefined,
+    loadRunnerNetwork,
+  );
   const system = createFakeLivePreviewSystem({ suffix: "preview.test" });
   const opened = await startLivePreview({
     runner: "vm1",

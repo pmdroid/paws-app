@@ -80,7 +80,7 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: pathname + search, body });
     if (pathname === "/api/settings/vm-providers")
-      return Response.json({ plugins: providers, tailscale: { set: false }, nextCheckAt: null });
+      return Response.json({ plugins: providers, nextCheckAt: null });
     if (pathname !== "/api/settings/plugins") return Response.json({});
     if (method === "PUT") {
       if (refusal) return Response.json({ error: refusal }, { status: 409 });

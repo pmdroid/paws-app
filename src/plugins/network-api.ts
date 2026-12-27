@@ -16,6 +16,7 @@ export type NetworkMachine = Readonly<{
 
 export type NetworkPlugin = Readonly<{
   definition: PluginDefinition & Readonly<{ kind: "network" }>;
+  acceptsSecret?(slot: string, value: string): boolean;
   check?(signal: AbortSignal): Promise<NetworkCheck | null>;
   join?: NetworkJoin;
   forgetMachine?(machine: NetworkMachine, signal?: AbortSignal): Promise<number>;

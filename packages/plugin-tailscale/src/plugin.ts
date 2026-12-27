@@ -5,7 +5,7 @@ import {
   type PluginHost,
   type PluginSettingsDeclaration,
 } from "../../../src/plugins/api";
-import { type TailscaleFetch } from "./api";
+import { tailscaleCredentialKind, type TailscaleFetch } from "./api";
 import { createTailnetKeys } from "./keys";
 import { checkTailnetSetup } from "./check";
 import { networkJoin } from "./join";
@@ -67,6 +67,8 @@ export function createTailscalePackage(
   }
   return {
     definition: tailscaleDefinition,
+    acceptsSecret: (slot, value) =>
+      slot === "credential" && tailscaleCredentialKind(value) !== "unknown",
     async check(signal) {
       const source = await keys();
       const client = source.api();

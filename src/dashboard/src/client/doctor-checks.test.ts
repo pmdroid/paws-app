@@ -12,7 +12,7 @@ const CHECKS = [
     detail: "no signed delivery",
     fix: "Enable the GitHub App webhook.",
   },
-  { name: "tailscale-authkey", ok: true, detail: "no key", note: true },
+  { name: "network", ok: true, detail: "Direct", note: true },
 ];
 
 const GLOBALS = ["window", "document", "HTMLElement", "Event"];
@@ -64,13 +64,13 @@ test("passing checks fold behind a count and keep their notes", () => {
   );
   expect([...passing.querySelectorAll(".ds-status")].map((status) => status.textContent)).toEqual([
     "OK · /usr/bin/git",
-    "Note · no key",
+    "Note · Direct",
   ]);
   expect(
     [...passing.querySelectorAll("[data-doctor-check] .ds-setting span")].map(
       (name) => name.textContent,
     ),
-  ).toContain("Tailscale key");
+  ).toContain("Network");
   expect(
     render(renderDoctorChecks([CHECKS[0]!, CHECKS[2]!])).querySelector("summary")?.textContent,
   ).toContain("All 2 checks pass, 1 with a note");
