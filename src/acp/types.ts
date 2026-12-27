@@ -118,7 +118,10 @@ export interface RunAgentOptions {
   readOnly?: boolean;
   sandbox?: { writable?: string };
   checkToolHead?: string;
-  checksCommand?: Pick<Extract<RunnerCommand, { type: "checks" }>, "rulecheckMode" | "testRetries" | "tool">;
+  checksCommand?: Pick<
+    Extract<RunnerCommand, { type: "checks" }>,
+    "rulecheckMode" | "testRetries" | "tool"
+  >;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];
