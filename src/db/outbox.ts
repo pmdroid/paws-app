@@ -72,6 +72,16 @@ export class OutboxQuestionHold extends Error {
   }
 }
 
+/* Invariant: The message waits and keeps its tries, because nothing is there yet to take it. */
+export class OutboxWait extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterMs: number,
+  ) {
+    super(message);
+  }
+}
+
 function jsonText(payload: string, key: string): string {
   return `(${payload}->>'${key}')`;
 }
@@ -682,7 +692,8 @@ export function* retryOutboxSteps(
     return { reasked: false };
   }
   const retryAfter =
-    row.target === "linear" && error instanceof Error && error.name === "LinearRateLimitError"
+    error instanceof OutboxWait ||
+    (row.target === "linear" && error instanceof Error && error.name === "LinearRateLimitError")
       ? (error as Error & { retryAfterMs?: number }).retryAfterMs
       : undefined;
   const rateLimited =

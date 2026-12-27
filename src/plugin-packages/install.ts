@@ -198,11 +198,13 @@ export function createPluginPackages(options: {
   savedVmKeys?: () => readonly string[];
   /* Why: The exports that a workspace switched on, by plugin ID. */
   usedExporters?: () => Promise<readonly string[]>;
+  /* Why: A tracker that can't start can't be disconnected either, so then its package can go. */
+  running?: (name: string) => boolean;
 }) {
   const { store, registry, now = Date.now, timeoutMs = 60_000 } = options;
   const request = options.fetch ?? ((url, init) => fetch(url, init));
   const { moved = MOVED_PLUGINS, bundled = BUNDLED_PLUGINS, savedVmKeys = () => [] } = options;
-  const { usedExporters = async () => [] } = options;
+  const { usedExporters = async () => [], running = () => true } = options;
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
 
   async function fetchPackage(
@@ -296,7 +298,7 @@ export function createPluginPackages(options: {
           const keyed = kind === "vm-provider" && keys.includes(id);
           const exporting = kind === "exporter" && exporters.includes(id);
           const used = keyed || exporting || (yield* pluginInUseSteps(q, kind, id));
-          if (!used && (ships || release === null)) continue;
+          if (!used && ships) continue;
           (used ? inUse : available).push({
             kind,
             id,
@@ -350,8 +352,10 @@ export function createPluginPackages(options: {
                 `Server ${open.name} still has an open billing record. Wait for confirmed deletion before removing the plugin.`,
               );
           }
-          // Why: While Paws ships its own copy, that one takes over again, so nothing in use loses its plugin.
+          // Why: Where Paws still ships a copy, that copy takes over again, so nothing in use loses its plugin.
           const ships = bundled.some((entry) => entry.kind === kind && entry.id === pluginId);
+          // Why: Its connection stays stored, and its work goes on once a package that starts is installed.
+          if (kind === "issue-provider" && !running(name)) continue;
           if (
             !(ships && replacesBundled(kind as PluginManifest["kind"], pluginId, name)) &&
             (yield* pluginInUseSteps(q, kind, pluginId))

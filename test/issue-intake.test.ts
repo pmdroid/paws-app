@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import {
+  commitIssueProviderEventsSteps,
   issueProviderEventKey,
   issueProviderEventSteps,
+  updateSettingSteps,
   type Db,
   type IssueProviderEventRecord,
   type Q,
@@ -23,6 +25,7 @@ import {
   type FakeIssueProvider,
   type IssueProviderEvent,
   type IssueProviderInstance,
+  type IssueSource,
 } from "../src/plugins";
 import { startServer } from "../src/server";
 import { tempStore } from "./pglite";
@@ -71,6 +74,7 @@ async function makeIntake(
     start?: (request: IssueStartRequest) => Promise<IssueStartOutcome>;
     owner?: string;
     providers?: IssueProviderInstance[];
+    issueSources?: IssueSource[];
   } = {},
 ) {
   const calls: Calls = { sequence: [], start: [], changed: [], closed: [] };
@@ -101,7 +105,7 @@ async function makeIntake(
   };
   const { intake } = await wireSources(store.db, {
     issueProviders: options.providers ?? [instanceOf(provider)],
-    issueSources: [createFakeIssueSource({ now })],
+    issueSources: options.issueSources ?? [createFakeIssueSource({ now })],
     handlers,
     now,
     owner: options.owner,
@@ -574,6 +578,120 @@ describe("issue intake authorisation", () => {
     await Promise.all([send([event, named]), send([event]), send([named])]);
     await intake.drain();
     expect(calls.start).toHaveLength(1);
+  });
+
+  const startOf = (instance: string, externalId = "iss-1") => ({
+    ...{ instance, externalId, eventId: "start", key: "FAKE-1", event: "start_requested" as const },
+    ...{ actorId: "actor-1", closeOutcome: null, occurredAtMs: START },
+  });
+  const commit = (events: Parameters<typeof commitIssueProviderEventsSteps>[1]) =>
+    store.db.transaction((q) =>
+      commitIssueProviderEventsSteps(q, events, {
+        ...{ source: "webhook", deliveryId: null, now: START },
+      }),
+    );
+  const connect = (instance: string, source: string, state: "connected" | "disconnected") =>
+    seed(store.db, (q) =>
+      q.orm.insert(q.t.issueSourceInstall).values({
+        ...{ id: instance, workspaceId: "workspace", source, instance, state },
+        ...{ accountId: "account", accountName: "Account", createdAt: START, updatedAt: START },
+      }),
+    );
+
+  test("a start waits while its connected source has no plugin, and goes on once it runs again", async () => {
+    await seedWorkspace();
+    provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
+    const github = `github-issues-${"a".repeat(32)}`;
+    await connect("fake", fakeIssueProviderDefinition.name, "connected");
+    await connect("github-issues-plus", "github-issues-plus", "connected");
+    await connect("gone", "gone", "disconnected");
+    const repositories = (names: string[]) =>
+      store.db.transaction((q) =>
+        updateSettingSteps(q, "github-issues.v1:workspace", () => JSON.stringify(names), START),
+      );
+    await repositories(["acme/web"]);
+    const waits = ["fake", "github-issues-plus", github];
+    await commit([...waits, "gone"].map((instance) => startOf(instance)));
+    const without = await makeIntake({ providers: [], issueSources: [] });
+    for (let times = 0; times < MAX_EVENT_ATTEMPTS + 1; times++) {
+      await without.intake.drain();
+      clock += 60_000;
+    }
+    for (const instance of waits)
+      expect(await storedEvent("start", instance)).toMatchObject({ outcome: null, attempts: 0 });
+    expect((await storedEvent("start", "gone"))?.outcome).toBe("refused");
+    await repositories([]);
+    await without.intake.drain();
+    expect((await storedEvent("start", github))?.outcome).toBe("refused");
+    await without.intake.stop();
+    clock += 60_000;
+    const { intake, calls } = await makeIntake();
+    await intake.drain();
+    expect(calls.start.map(({ issue }) => issue.externalId)).toEqual(["iss-1"]);
+    expect((await storedEvent("start"))?.outcome).toBe("handled");
+  });
+
+  test("a start waits for a connected source that isn't registered yet or can't be activated", async () => {
+    await seedWorkspace();
+    const source = createFakeIssueSource({ now });
+    const { name } = source.definition;
+    await connect(name, name, "connected");
+    await commit([startOf(name)]);
+    const broken = {
+      ...source,
+      provider: () => {
+        throw new Error("The tracker's site changed.");
+      },
+    };
+    const { issueSources: host, intake } = await wireSources(store.db, {
+      ...{ issueSources: [broken], now },
+    });
+    await intake.drain();
+    expect(await storedEvent("start", name)).toMatchObject({ outcome: null, attempts: 0 });
+    clock += 60_000;
+    await host?.start();
+    await intake.drain();
+    expect(await storedEvent("start", name)).toMatchObject({ outcome: null, attempts: 0 });
+    await intake.stop();
+  });
+
+  test("events that arrive during a wait keep their order", async () => {
+    await seedWorkspace();
+    provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
+    await connect("fake", fakeIssueProviderDefinition.name, "connected");
+    await commit([startOf("fake")]);
+    const without = await makeIntake({ providers: [], issueSources: [] });
+    await without.intake.drain();
+    await without.intake.stop();
+    const { intake, calls } = await makeIntake();
+    const change = { eventId: "change", event: "issue_changed" as const, actorId: null };
+    await commit([{ ...startOf("fake"), ...change, occurredAtMs: START + 1 }]);
+    await intake.drain();
+    expect(await storedEvent("change")).toMatchObject({ outcome: null, attempts: 0 });
+    clock += 60_000;
+    await intake.drain();
+    expect([calls.start.length, calls.changed.length]).toEqual([1, 1]);
+  });
+
+  test("events left when Paws stops stay stored", async () => {
+    await seedWorkspace();
+    const ids = ["iss-1", "iss-2", "iss-3"];
+    for (const id of ids) provider.addIssue({ externalId: id, key: id, title: id });
+    await commit(ids.map((id) => ({ ...startOf("fake", id), eventId: id })));
+    let stopping: Promise<void> | undefined;
+    const first = await makeIntake({
+      start: async () => {
+        first.intake.unregister("fake");
+        stopping = first.intake.stop();
+        return { kind: "started" };
+      },
+    });
+    await first.intake.drain();
+    await stopping;
+    expect(first.calls.start).toHaveLength(1);
+    const second = await makeIntake();
+    await second.intake.drain();
+    expect(second.calls.start).toHaveLength(2);
   });
 
   test("a waiting start survives a restart and holds up no later event of its issue", async () => {

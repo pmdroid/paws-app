@@ -52,6 +52,7 @@ export default defineRule({
     "examples/paws-demo/README.md",
     "examples/paws-demo/epic/EPIC.md",
     "examples/runtimes-demo/README.md",
+    "packages/plugin-hoot/README.md",
     "landing/public/fonts/bricolage-OFL.txt",
     "landing/public/fonts/dm-mono-OFL.txt",
     "landing/public/fonts/geist-mono-OFL.txt",

@@ -1,6 +1,12 @@
 # Workspace access
 
-A new Paws signs people in with GitHub ([Set up Paws with no issue source](setup-without-an-issue-source.md)). To sign in with Linear instead, set `PAWS_SIGN_IN=linear`. A Paws where people already sign in with Linear keeps that without the setting: Paws finds its Linear workspace or saved Linear setup at the start and remembers it.
+A new Paws signs people in with GitHub ([Set up Paws with no issue source](setup-without-an-issue-source.md)). To sign in with Linear instead, install the Linear plugin first, then set `PAWS_SIGN_IN=linear`. A Paws where people already sign in with Linear keeps that without the setting: Paws finds its Linear workspace or saved Linear setup at the start and remembers it.
+
+Linear doesn't ship with Paws, so a new Paws with `PAWS_SIGN_IN=linear` creates its database, says that the Linear plugin is missing and stops. Then install the plugin from [a file or the source](plugins.md#install-a-plugin-from-a-file) and start Paws again:
+
+```sh
+paws plugin install pmdroid-paws-plugin-linear-<version>.tgz
+```
 
 Configure a Linear OAuth app with these callback URLs for your Paws HTTPS origin:
 

@@ -237,7 +237,7 @@ test("a file that isn't a sound plugin installs nothing", async () => {
   const missing = join(scratch(), "missing.tgz");
   const tried = await paws(["install", reserved, missing], db);
   expect(tried.code).toBe(1);
-  expect(tried.text).toContain('The ID "jira" belongs to a plugin that ships with Paws.');
+  expect(tried.text).toContain(`The ID "jira" belongs to one of Paws' own plugins.`);
   expect(tried.text).toContain(`${missing}: There is no such file or folder.`);
   expect(await packages.list()).toHaveLength(1);
 });

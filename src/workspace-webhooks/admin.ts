@@ -63,6 +63,7 @@ export async function manageWorkspaceWebhooks(
     principal: WorkspacePrincipal;
     secretsDir: string;
     transport?: DeliveryTransport;
+    hoot?: boolean;
   },
 ) {
   const { store, principal, secretsDir } = options;
@@ -84,6 +85,7 @@ export async function manageWorkspaceWebhooks(
           setup: yield* webhookSetupViewSteps(q, workspaceId, Date.now()),
           projects: yield* webhookProjectOptionsSteps(q, workspaceId),
           eventTypes: WEBHOOK_EVENT_TYPES,
+          hoot: options.hoot ?? false,
         };
       }),
     );

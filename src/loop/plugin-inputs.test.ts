@@ -208,6 +208,43 @@ const agent = definePlugin({
 });
 const agentId = "agent-provider:sample";
 
+test("a run goes on after the package of a tracker with settings is gone or updated", async () => {
+  const { db, close } = await tempStore();
+  const home = "/fake/settings-tracker";
+  const snapshot = await useSettingsStore(home, {
+    async read() {
+      return { experimental: { plugin_system: true } };
+    },
+    async update() {
+      throw new Error("unused");
+    },
+  });
+  const tracker = (implementationVersion: string) => ({
+    definition: definePlugin({
+      ...{ kind: "issue-provider", name: "tracker", apiVersion: 1, implementationVersion },
+      ...{
+        needs: [],
+        configuration: { schemaVersion: 1, defaults: { label: "paws" }, repoOverrideKeys: [] },
+      },
+      configSchema: { type: "object", properties: { label: { type: "string" } } },
+    }),
+  });
+  const settings = (trackers: { definition: PluginDefinition }[]) =>
+    pluginSettings(db, home, async () => "team", {
+      installations: [...installations, ...trackers],
+      granted: async () => true,
+    });
+  try {
+    const inputs = await settings([tracker("1")]).prepare();
+    expect(inputs?.map(({ pluginId }) => pluginId)).toEqual([id, "issue-provider:tracker"]);
+    for (const trackers of [[], [tracker("2")]])
+      expect(await settings(trackers).launch("task", inputs)).toEqual(inputs);
+  } finally {
+    snapshot.release();
+    await close();
+  }
+});
+
 test("without the switch an installed agent keeps its settings and every other plugin stays off", async () => {
   const { db, close } = await tempStore();
   const home = "/fake/settings-agents-only";

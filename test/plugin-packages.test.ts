@@ -160,7 +160,7 @@ describe("plugin packages", () => {
         (folder) => edit(folder, "dist/paws-plugin.json", (m) => (m.format = 2)),
       ],
       [
-        "belongs to a plugin that ships with Paws",
+        "belongs to one of Paws' own plugins",
         (folder) => edit(folder, "dist/paws-plugin.json", (m) => (m.id = "jira")),
       ],
       [
@@ -209,7 +209,7 @@ describe("plugin packages", () => {
       ', label: "Linear", start() {}, callback() {}, disconnect() {}, provider() {}',
     );
     expect((await paws("build", reserved)).text).toContain(
-      'The ID "linear" belongs to a plugin that ships with Paws.',
+      `The ID "linear" belongs to one of Paws' own plugins.`,
     );
 
     const incomplete = sample();

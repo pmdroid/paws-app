@@ -192,8 +192,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "webhooks",
     name: "Webhooks",
-    description: "Connect Hoot and manage existing webhook subscriptions.",
-    sections: ["Connect Hoot", "Subscriptions", "Recent deliveries"],
+    description: "Connect a receiver and manage existing webhook subscriptions.",
+    sections: ["Connect a receiver", "Subscriptions", "Recent deliveries"],
   },
   {
     id: "performance",

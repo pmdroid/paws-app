@@ -278,6 +278,7 @@ import {
   keepBundledAgents,
   missingStage,
   movedPluginChecks,
+  pluginsOffChecks,
   pluginSetup,
   runPluginCli,
   startInstalledPlugins,
@@ -484,7 +485,7 @@ import {
   hootChecks,
   retireHootSignIns,
   createIssueVmDebug,
-  loadHootIntegration,
+  hootSetup,
   parseIssueVmDebugScope,
   startServer,
   type TlsServer,
@@ -783,7 +784,6 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
   const envSource = source ?? process.env;
-  const hootConfig = loadHootIntegration(envSource);
   const issueVmDebugScope = parseIssueVmDebugScope(envSource.PAWS_ISSUE_VM_DEBUG);
   const ignoredVmSizes = Object.keys(envSource).filter((key) => key.startsWith("PAWS_MEMBER_VM_"));
   if (ignoredVmSizes.length)
@@ -939,6 +939,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }),
     };
   };
+  const hootApp = installedPlugins.connectedApps?.find(
+    (entry) => entry.id === "hoot" && entry.package === "@pmdroid/paws-plugin-hoot",
+  );
+  const hoot = hootSetup(envSource, hootApp !== undefined);
+  if (hoot.problem !== null) journal(hoot.problem);
+  const { config: hootConfig } = hoot;
   const exporter = costExporter(installedPlugins);
   const monitoring = monitoringExporter(installedPlugins);
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
@@ -1114,8 +1120,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     settingSectionsStore(store, SETTINGS_SECTIONS),
     startup.settings.env.defaults,
   );
-  const issueTracker =
-    installedPlugins.repositoryTracker ?? (await import("./plugins")).githubIssuesTracker;
+  const issueTracker = installedPlugins.repositoryTracker;
   const vmPlugins = await Promise.try(async () => {
     const pluginModule = await import("./plugins");
     const vms = [
@@ -1144,7 +1149,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : [{ definition: provider.definition }];
       }) ?? []),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
-      ...(githubSignIn ? [{ definition: issueTracker.definition }] : []),
+      ...(githubSignIn && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
     const experimental = experimentalSettings(paths.home).pluginSystem
       ? pluginModule.createPluginRegistry(installations)
@@ -1413,6 +1418,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     registry: createNpmRegistry(),
     savedVmKeys: () => savedVmProviderKeys(paths.home),
+    running: (name) =>
+      installedPlugins.starts.get(name)?.some(({ problem }) => problem === null) ?? false,
     usedExporters: async () => {
       const used = [];
       if (
@@ -1428,6 +1435,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return used;
     },
   });
+  for (const { detail } of movedPluginChecks((await pluginPackages.moved()).inUse)) journal(detail);
   const agentCatalog = options?.refreshAgentCatalog
     ? createAgentCatalog({ store, registry: createNpmRegistry() })
     : null;
@@ -2350,6 +2358,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueProviders: options?.issueProviders,
     issueSources: options?.issueSources,
     installedIssueSources: installedPlugins.issueSources,
+    repositoryTracker: issueTracker,
     githubSignIn: withoutLinear,
     linearMissing: !hasLinear,
     linearPlugin: options?.linearPlugin,
@@ -2361,7 +2370,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const forWorkspace = (id: string) =>
     pluginSettings(store, paths.home, async () => id, { installations: vmPlugins.installations });
   const githubIssues =
-    githubSignIn && issueIntake && bundled
+    githubSignIn && bundled && issueTracker
       ? createGitHubIssueRoutes(
           store,
           issueIntake,
@@ -2377,8 +2386,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   try {
     server = startServer({
       ...(linearPath ? { linearPath } : {}),
-      ...(intakeWebhooks ? { issueIntake: intakeWebhooks } : {}),
-      ...(issueSources ? { issueSources } : {}),
+      issueIntake: intakeWebhooks,
+      issueSources,
       healthOnly: !components.web,
       ...(issueVmDebugScope && linearSource
         ? {
@@ -2396,14 +2405,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         envSource,
         paths.secretsDir,
       ),
-      ...(hootConfig
+      hootInstalled: hootApp !== undefined,
+      ...(hootConfig && hootApp
         ? {
             hootIntegration: createHootIntegration({
               config: hootConfig,
               secretsDir: paths.secretsDir,
-              app: installedPlugins.connectedApps?.find(
-                (entry) => entry.id === "hoot" && entry.package === "@pmdroid/paws-plugin-hoot",
-              ),
+              app: hootApp,
               tracker: linearConnection?.hootIssues ?? null,
               store,
               enabled: async () =>
@@ -2440,14 +2448,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       doctor: async (scope) => {
         let sourceChecks: { name: string; ok: boolean; detail: string; fix?: string }[] = [];
         try {
-          sourceChecks = ((await issueSources?.health(scope?.workspaceId ?? null)) ?? []).map(
-            (row) => ({
-              name: row.label,
-              ok: row.ok,
-              detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
-              ...(row.fix === null ? {} : { fix: row.fix }),
-            }),
-          );
+          sourceChecks = (await issueSources.health(scope?.workspaceId ?? null)).map((row) => ({
+            name: row.label,
+            ok: row.ok,
+            detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
+            ...(row.fix === null ? {} : { fix: row.fix }),
+          }));
         } catch (error) {
           journalCaught(error, "index.doctor.issueSources", null);
         }
@@ -2485,13 +2491,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ok: false,
             detail,
           })),
-          ...(await hootChecks(store, hootConfig)),
+          ...(await hootChecks(store, hoot)),
           ...(await vmAllocationChecks(
             store,
             Object.keys(issueVmDrivers),
             scope?.workspaceId ?? undefined,
           )),
           ...movedChecks,
+          ...pluginsOffChecks(installedPlugins, await pluginPackages.list()),
         ];
         const codeHostHealth = (chosen: readonly string[]) =>
           codeHostChecks(codeHost && { plugin: codeHost, context: hostContext }, {
@@ -2804,18 +2811,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   storageUsage.start();
   const startedServer = [
-    { name: "issue sources", stop: async () => issueSources?.stop() },
+    { name: "issue sources", stop: async () => issueSources.stop() },
     { name: "blocker holds", stop: () => blockerHolds.stop() },
-    { name: "issue intake", stop: async () => issueIntake?.stop() },
+    { name: "issue intake", stop: async () => issueIntake.stop() },
     { name: "session mirror", stop: () => sessionMirror.stop() },
     { name: "server", stop: () => server.stop(true) },
     { name: "storage usage", stop: () => storageUsage.stop() },
     { name: "telemetry", stop: stopTelemetry },
   ];
   // Invariant: Connected installs register with intake before it starts, so their first poll runs.
-  if (issueSources)
-    await issueSources.start().catch((error: unknown) => startFailed(error, startedServer));
-  issueIntake?.start();
+  await issueSources.start().catch((error: unknown) => startFailed(error, startedServer));
+  issueIntake.start();
   if (roleRunsJobs(runtime.role)) blockerHolds.start();
   void sessionMirror
     .start()
@@ -3340,7 +3346,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         closeoutLogs,
         workFiles,
         issueFiles: async (sourceInstance) => {
-          const provider = issueIntake?.provider(sourceInstance);
+          const provider = issueIntake.provider(sourceInstance);
           return provider?.files && (await provider.connection()).connected
             ? provider.files
             : undefined;

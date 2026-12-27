@@ -373,6 +373,7 @@ export type ServerOptions = {
   ) => Promise<StartLinearSession | undefined>;
   connectedApp?: (request: Request) => Promise<Response> | undefined;
   hootIntegration?: (request: Request) => Promise<Response>;
+  hootInstalled?: boolean;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
     readIssue?: BriefSettingsOptions["readIssue"];
     readRunValues?: (
@@ -592,6 +593,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.costs ? { costs: options.costs } : {}),
           costExportStorage: options.costExportStorage,
           costExporter: options.costExporter,
+          hootInstalled: options.hootInstalled,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
           linearAlerts: options.linearAlerts,
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
@@ -735,6 +737,7 @@ type Secrets = {
   costs?: ServerOptions["costs"];
   costExportStorage?: ServerOptions["costExportStorage"];
   costExporter?: ServerOptions["costExporter"];
+  hootInstalled?: ServerOptions["hootInstalled"];
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   mcpWrites?: McpWorkControl | null;
@@ -926,6 +929,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           store,
           principal: access.principal,
           secretsDir: pawsPaths(runtime.env.home).secretsDir,
+          hoot: secrets.hootInstalled ?? false,
         });
       }
       if (path === "/api/workspaces/github-integration" && secrets.db) {
