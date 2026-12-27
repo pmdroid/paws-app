@@ -1,3 +1,11 @@
+import { join } from "node:path";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
+import { scratchDirectory } from "./local/scratch";
+import { createRunnerInputStore } from "../src/runner-inputs";
+import type { RunnerWork } from "../src/runner-work";
+import { AccountRedaction } from "../src/acp";
+import { accountSafeEvent } from "../src/runner-worker/account-events";
+import { checkoutInputs, targetEnvironments } from "../src/runner-worker/secrets";
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -32,6 +40,103 @@ const command: Extract<RunnerCommand, { type: "run" }> = {
   prompt: "Inspect attachment",
   inputFiles: [file],
 };
+test("sealed inputs survive an exact retry and authorized download without plaintext on disk", async () => {
+  const root = scratchDirectory("sealed-run-input-");
+  try {
+    const inputs = join(root, "inputs");
+    const live = { ...command };
+    const work = { authorizeAsync: async () => ({ command: live }) } as unknown as RunnerWork;
+    const store = createRunnerInputStore({ root: inputs, work, secretsDir: join(root, "keys") });
+    const source = {
+      mimeType: "application/vnd.paws.secrets+json",
+      bytes: Buffer.from('{"EXAMPLE":"synthetic-run-secret"}'),
+      path: "private.json",
+    };
+    live.inputFiles = await store.stage(command.id, [source]);
+    live.secrets = { fileId: 0, targets: { EXAMPLE: ["agent"] } };
+    expect(await store.stage(command.id, [source])).toEqual(live.inputFiles);
+    const folder = join(inputs, readdirSync(inputs)[0]!);
+    for (const path of readdirSync(folder))
+      expect(readFileSync(join(folder, path), "utf8")).not.toContain("synthetic-run-secret");
+    const chunk = await store.read(
+      { runnerId: command.runnerId, runId: command.runId, token: "test" },
+      { commandId: command.id, generation: 1, fileId: 0, offset: 0 },
+    );
+    expect(Buffer.from(chunk.data, "base64")).toEqual(source.bytes);
+    await expect(
+      store.stage(command.id, [{ ...source, bytes: Buffer.from("{}") }]),
+    ).rejects.toThrow();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+test("run secrets stay out of agent progress, check output and tracker messages", () => {
+  const value = "example-run-secret-string";
+  const keys = new AccountRedaction();
+  keys.remember([value]);
+  for (const event of [
+    { type: "progress", text: value },
+    { type: "reply", text: value },
+    {
+      type: "closeout",
+      progress: {
+        type: "output",
+        command: "test",
+        tail: value,
+        id: "test",
+        head: "a".repeat(40),
+        kind: "command",
+        attempt: 1,
+        maxAttempts: null,
+        bytes: 40,
+        elapsedMs: 20,
+      },
+    },
+    { type: "acp", event: { type: "progress", text: value } },
+  ] as const)
+    expect(JSON.stringify(accountSafeEvent(event, keys))).not.toContain(value);
+  expect(() =>
+    accountSafeEvent(
+      { type: "tool", name: "docs__search", arguments: { query: value }, requestId: "req" },
+      keys,
+    ),
+  ).toThrow();
+});
+test("a signed run contains only secret metadata and the worker isolates targets", () => {
+  const mimeType = "application/vnd.paws.secrets+json";
+  const bytes = Buffer.from(
+    JSON.stringify({ TEST_DB: "value-for-preview", TEST_AGENT: "value-for-agent" }),
+  );
+  const input = {
+    ...command,
+    inputFiles: [{ ...file, mimeType }],
+    secrets: { fileId: 0, targets: { TEST_DB: ["preview"], TEST_AGENT: ["agent"] } },
+  };
+  const run = RunnerCommandSchema.parse(input);
+  expect(JSON.stringify(run)).not.toContain("value-for-preview");
+  expect(targetEnvironments(run, [{ mimeType, bytes }])).toEqual({
+    checks: {},
+    preview: { TEST_DB: "value-for-preview" },
+    agent: { TEST_AGENT: "value-for-agent" },
+  });
+  expect(
+    RunnerCommandSchema.safeParse({ ...input, secrets: { ...input.secrets, fileId: 1 } }).success,
+  ).toBe(false);
+  expect(RunnerCommandSchema.safeParse({ ...input, secrets: undefined }).success).toBe(false);
+  expect(RunnerCommandSchema.safeParse({ ...input, inputFiles: undefined }).success).toBe(false);
+  const both = RunnerCommandSchema.parse({
+    ...input,
+    skillsInputId: 1,
+    inputFiles: [
+      file,
+      { ...file, id: 1, path: "skills.json", mimeType: "application/vnd.paws.skills+json" },
+      { ...file, id: 2, path: "secret.json", mimeType },
+    ],
+    secrets: { ...input.secrets, fileId: 2 },
+  });
+  if (both.type !== "run") throw new Error("Expected run");
+  expect(checkoutInputs(both, ["photo", "skills", "secret"])).toEqual(["photo"]);
+});
 test("input metadata is signed with the exact run and repository authority", () => {
   const keys = generateKeyPairSync("ed25519");
   const envelope = signRunnerCommand({ keyId: "key", privateKey: keys.privateKey, command });
@@ -134,7 +239,7 @@ test("skill bundle purpose and digest are bound to a signed implementation comma
   expect(RunnerCommandSchema.safeParse({ ...command, skillsInputId: 0 }).success).toBe(false);
 });
 
-test("only a signed skill bundle reserves a twenty-first transfer slot", () => {
+test("ordinary attachments cannot use the reserved transfer slots", () => {
   const inputFiles = Array.from({ length: 21 }, (_, id) => ({ ...file, id, path: `file-${id}` }));
   expect(RunnerCommandSchema.safeParse({ ...command, inputFiles }).success).toBe(false);
   expect(RunnerCommandSchema.safeParse({ ...command, type: "review", inputFiles }).success).toBe(

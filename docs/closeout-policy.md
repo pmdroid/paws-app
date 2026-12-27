@@ -174,7 +174,7 @@ preview:
   fixtures: { NODE_ENV: development }
 ```
 
-Use fixtures for non-sensitive settings. The app must listen on the configured loopback port. The runner checks that the app owns the port before serving it. The preview ends when the app exits, the run ends or its time limit expires. Choose 1 to 240 minutes.
+Use fixtures for non-sensitive settings. For [test credentials](plugins.md#give-a-run-test-credentials), declare a `preview` target and optionally list the permitted names in `preview.secrets`. The app must listen on the configured loopback port. The runner checks that the app owns the port before serving it. The preview ends when the app exits, the run ends or its time limit expires. Choose 1 to 240 minutes.
 
 Enable MagicDNS and HTTPS certificates in Tailscale. Create a reusable, ephemeral, preauthorized key allowed to advertise `tag:paws-vm` and save it in **Workspace › Runner VMs**. Preview VMs need the key even if Paws has a public address. To choose another tag, set `PAWS_PREVIEW_VM_TAG` on the Paws host and update the policy and key. The runner worker needs permission to use Tailscale Serve. Keep Funnel off.
 

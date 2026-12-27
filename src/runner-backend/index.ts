@@ -1,3 +1,4 @@
+import { RUN_SECRET_MIME } from "../runner-protocol";
 import { recoveryPrompt } from "./recovery-note";
 import { clearPlacementRace, recordPlacementRace } from "../scheduler";
 import { journal, journalCaught, startPhaseClock } from "../journal";
@@ -1965,7 +1966,17 @@ export function createRemoteAgentRunner(options: {
                 }));
               if (githubRead) readCommand = commandId;
               const dedicated =
-                input.livePreview && (await store.run((q) => isIssueVmTargetSteps(q, selected.id)));
+                (input.livePreview || input.runSecrets) &&
+                (await store.run((q) => isIssueVmTargetSteps(q, selected.id)));
+              if (input.runSecrets && !dedicated)
+                throw new Error("Run secrets require an isolated issue VM.");
+              const secretFile = input.runSecrets
+                ? {
+                    path: ".paws-secrets-" + randomUUID() + ".json",
+                    mimeType: RUN_SECRET_MIME,
+                    bytes: Buffer.from(JSON.stringify(input.runSecrets.values)),
+                  }
+                : undefined;
               const promptInputs = isChecks
                 ? undefined
                 : await (async () => {
@@ -2023,6 +2034,11 @@ export function createRemoteAgentRunner(options: {
                         mimeType: "application/vnd.paws.skills+json",
                         bytes: skillBundle,
                       });
+                    if (secretFile)
+                      files.push({
+                        ...secretFile,
+                        path: input.worktreePath + "/" + secretFile.path,
+                      });
                     if (files.length && !options.inputs)
                       throw new Error("Remote agent input transfer is unavailable");
                     if (prepared.prompt.length > 65_536 && !options.inputs)
@@ -2049,7 +2065,15 @@ export function createRemoteAgentRunner(options: {
                   })();
               const prepared = promptInputs?.prepared ?? { prompt: "", inputFiles: [] };
               const skillsInputId = promptInputs?.skillsInputId;
-              const inputFiles = promptInputs?.inputFiles;
+              const inputFiles =
+                isChecks && secretFile
+                  ? await options.inputs?.stage(commandId, [secretFile], selected.runId)
+                  : promptInputs?.inputFiles;
+              const secrets =
+                input.runSecrets && inputFiles
+                  ? { fileId: inputFiles.length - 1, targets: input.runSecrets.targets }
+                  : undefined;
+              if (secretFile && !secrets) throw new Error("Sealed runner inputs unavailable.");
               const promptContext = promptInputs?.promptContext;
               phase("prompt");
               const generation =
@@ -2128,6 +2152,7 @@ export function createRemoteAgentRunner(options: {
                   issuedAt,
                   expiresAt: deadline + STOP_CHECKPOINT_WINDOW_MS,
                   type: "checks",
+                  ...(secrets ? { inputFiles, secrets } : {}),
                   runId: selected.runId,
                   itemId,
                   generation,
@@ -2215,6 +2240,7 @@ export function createRemoteAgentRunner(options: {
                               reviewCommand: reviewContext(input.reviewCommand),
                             }
                           : {}),
+                        ...(secrets ? { secrets } : {}),
                         ...(dedicated && input.livePreview
                           ? {
                               livePreview: {

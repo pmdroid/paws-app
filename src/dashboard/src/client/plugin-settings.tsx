@@ -44,7 +44,74 @@ type Entry = {
   bindings: { id: string; label: string; help?: string; version: number }[];
   canCheck: boolean;
 };
-type Listing = { admin: boolean; entries: Entry[] };
+type Listing = { admin: boolean; entries: Entry[]; repositories?: string[] };
+type Access = {
+  commit: string;
+  agent: string[];
+  checks: string[];
+  preview: string[];
+};
+function RepositoryAccess({ repositories, engine }: { repositories: string[]; engine: string }) {
+  const [repository, setRepository] = useState("");
+  const [view, setView] = useState<Access | null>();
+  useEffect(() => {
+    setView(undefined);
+    if (!repository) return;
+    let active = true;
+    const url = new URL("/api/settings/plugins", engine);
+    url.searchParams.set("repository", repository);
+    void fetch(url, { cache: "no-store" })
+      .then(async (r) => (r.ok ? (await r.json()).access : null))
+      .then((value) => {
+        if (active) setView(value ?? null);
+      })
+      .catch((error) => {
+        journalCaught(error, "plugin-settings.repository", null);
+        if (active) setView(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [engine, repository]);
+  if (!repositories.length) return null;
+  return (
+    <>
+      <SettingsSection>Repository access</SettingsSection>
+      <SettingsRow label="Repository" hint="From .agents/paws.yaml on the default branch.">
+        <select
+          aria-label="Repository"
+          value={repository}
+          onChange={(e) => setRepository(e.target.value)}
+        >
+          <option value="">Choose a repository</option>
+          {repositories.map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+      </SettingsRow>
+      {repository && view === null && (
+        <p role="status">Could not read the default branch settings.</p>
+      )}
+      {view && (
+        <>
+          <SettingsRow
+            label="Secrets visible to the agent"
+            hint={
+              view.agent.length
+                ? "These values are available to the coding agent and its commands."
+                : "No agent access requested."
+            }
+          >
+            <strong>{view.agent.join(", ") || "None"}</strong>
+          </SettingsRow>
+          <SettingsRow label="Check secrets">{view.checks.join(", ") || "None"}</SettingsRow>
+          <SettingsRow label="Preview secrets">{view.preview.join(", ") || "None"}</SettingsRow>
+          <p className="ds-hint">Based on {view.commit.slice(0, 8)}.</p>
+        </>
+      )}
+    </>
+  );
+}
 type Health = {
   state: "working" | "limited" | "rejected" | "unreachable";
   facts: { name: string; text: string }[];
@@ -74,7 +141,7 @@ function Field({
   label: string;
   level?: number;
 }) {
-  if (level > 3 || !s || typeof s !== "object") return <p>{unsupported}</p>;
+  if (level > 5 || !s || typeof s !== "object") return <p>{unsupported}</p>;
   const choices = s.oneOf ?? s.enum?.map((choice) => ({ const: choice, title: undefined }));
   if (
     choices?.length &&
@@ -332,6 +399,13 @@ function PluginPage({
       )}
       {data && plugin && (
         <div data-plugin-settings="">
+          {kind === "secrets-provider" && (
+            <RepositoryAccess
+              key={plugin.revision}
+              engine={engine}
+              repositories={data.repositories ?? []}
+            />
+          )}
           <SettingsSection>Settings</SettingsSection>
           {plugin.problem && (
             <p role={admin ? "alert" : undefined}>

@@ -133,6 +133,7 @@ export type CloseoutSessionOptions = {
    */
   runtimeBinPaths?: readonly string[];
   basePath?: string;
+  checkEnv?: Record<string, string>;
   rulecheckFallbackPath?: string;
   allowCommand?: (argv: readonly string[]) => void;
   onProgress?: (event: CloseoutSessionEvent) => void;
@@ -1556,7 +1557,7 @@ async function executePrepared({
   const timeoutSeconds = item.timeoutSeconds ?? 30;
   const draft = await options.pullRequest?.();
   const spawnIn = (cwd: string, args: readonly string[], seconds: number) =>
-    withPullRequestDraft({}, draft, (env) =>
+    withPullRequestDraft({ ...options.checkEnv }, draft, (env) =>
       runCommand(cwd, args, seconds, signal, {
         runtimeBinPaths: options.runtimeBinPaths,
         basePath: options.basePath,

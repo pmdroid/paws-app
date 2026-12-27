@@ -5,6 +5,7 @@ import {
   fchmodSync,
   fchownSync,
   fstatSync,
+  statfsSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -19,7 +20,7 @@ import {
 } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { RunnerRepositoryNameSchema } from "../runner-protocol";
+import { RUN_SECRET_MIME, RunnerRepositoryNameSchema } from "../runner-protocol";
 import { ExecutionIdSchema, RunnerJobSchema, type RunnerJob } from "./jobs";
 
 export interface RunnerSpool {
@@ -304,15 +305,30 @@ export type RunnerJobInputs = {
 function inputDescriptors(job: RunnerJob) {
   return job.command.type === "run" || job.command.type === "review" || job.command.type === "task"
     ? { files: job.command.inputFiles ?? [], context: job.command.promptContext }
-    : { files: [], context: undefined };
+    : {
+        files: job.command.type === "checks" ? (job.command.inputFiles ?? []) : [],
+        context: undefined,
+      };
 }
 function inputHash(bytes: Uint8Array) {
   return createHash("sha256").update(bytes).digest("hex");
 }
-function readInputContents(directory: number, spool: RunnerSpool, job: RunnerJob): RunnerJobInputs {
+export function secretPath(executionId: string) {
+  ExecutionIdSchema.parse(executionId);
+  if (statfsSync("/run/paws-runner/agent").type !== 0x01021994)
+    throw new Error("Run secrets require tmpfs");
+  return "/run/paws-runner/agent/" + executionId + ".secrets/values";
+}
+function readInputContents(
+  directory: number,
+  spool: RunnerSpool,
+  job: RunnerJob,
+  consume = false,
+): RunnerJobInputs {
   function read(name: string, descriptor: { sizeBytes: number; sha256: string }) {
+    if (name === "secrets" && !consume) return Buffer.alloc(0);
     const fd = openSync(
-      `/proc/self/fd/${directory}/${name}`,
+      name === "secrets" ? secretPath(job.executionId) : `/proc/self/fd/${directory}/${name}`,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     try {
@@ -329,6 +345,7 @@ function readInputContents(directory: number, spool: RunnerSpool, job: RunnerJob
       const bytes = readBounded(fd, descriptor.sizeBytes);
       if (bytes.length !== descriptor.sizeBytes || inputHash(bytes) !== descriptor.sha256)
         throw new Error("Runner input content integrity failed");
+      if (name === "secrets") rmSync(secretPath(job.executionId));
       return bytes;
     } finally {
       closeSync(fd);
@@ -338,7 +355,7 @@ function readInputContents(directory: number, spool: RunnerSpool, job: RunnerJob
   const inputFiles = files.map((file) => ({
     path: file.path,
     mimeType: file.mimeType,
-    bytes: read(`input-${file.id}.bytes`, file),
+    bytes: read(file.mimeType === RUN_SECRET_MIME ? "secrets" : `input-${file.id}.bytes`, file),
   }));
   let prompt = "prompt" in job.command ? job.command.prompt : undefined;
   if (context) {
@@ -415,7 +432,7 @@ export function readRunnerJobInputs(spool: RunnerSpool, executionId: string): Ru
     directory = openDirectory(`/proc/self/fd/${root}/${executionId}`);
     validateDirectory(directory, spool);
     const job = readJob(directory, spool, executionId);
-    return readInputContents(directory, spool, job);
+    return readInputContents(directory, spool, job, true);
   } finally {
     if (directory !== undefined) closeSync(directory);
     closeSync(root);
@@ -662,6 +679,7 @@ export function publishRunnerJob(
   const root = openRoot(spool);
   let directory: number | undefined;
   let staging: string | undefined;
+  let stagedSecrets: string | undefined;
   try {
     const path = `/proc/self/fd/${root}/${job.executionId}`;
     let existingDirectory: number | undefined;
@@ -789,9 +807,15 @@ export function publishRunnerJob(
     }
     const blobs = inputFiles.map((bytes, id) => ({ name: `input-${id}.bytes`, bytes }));
     if (promptContext !== undefined) blobs.push({ name: "prompt.bytes", bytes: promptContext });
-    for (const blob of blobs) {
+    for (const [index, blob] of blobs.entries()) {
+      const secret = descriptors.files[index]?.mimeType === RUN_SECRET_MIME;
+      if (secret) {
+        const folder = dirname(secretPath(job.executionId));
+        mkdirSync(folder, { mode: 0o700 });
+        stagedSecrets = folder;
+      }
       const fd = openSync(
-        `/proc/self/fd/${directory}/${blob.name}`,
+        secret ? secretPath(job.executionId) : `/proc/self/fd/${directory}/${blob.name}`,
         constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
         0o600,
       );
@@ -799,6 +823,15 @@ export function publishRunnerJob(
         fchownSync(fd, spool.runnerUid, spool.agentGid);
         fchmodSync(fd, 0o640);
         writeFileSync(fd, blob.bytes);
+        if (secret) {
+          const folder = openDirectory(dirname(secretPath(job.executionId)));
+          try {
+            fchownSync(folder, spool.runnerUid, spool.agentGid);
+            fchmodSync(folder, 0o730);
+          } finally {
+            closeSync(folder);
+          }
+        }
         fsyncSync(fd);
       } finally {
         closeSync(fd);
@@ -827,6 +860,7 @@ export function publishRunnerJob(
     return job;
   } finally {
     if (directory !== undefined) closeSync(directory);
+    if (staging && stagedSecrets) rmSync(stagedSecrets, { recursive: true, force: true });
     if (staging !== undefined) rmSync(staging, { recursive: true, force: true });
     closeSync(root);
   }

@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-1password",
+  "version": "0.1.0",
+  "private": true,
+  "description": "1Password for Paws",
+  "type": "module",
+  "paws": {
+    "label": "1Password",
+    "entry": "src/index.ts"
+  }
+}

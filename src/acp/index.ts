@@ -1,3 +1,4 @@
+export type { HostTools } from "./types";
 export { installCodexRunHome } from "./closeout-hook";
 export { AccountRedaction } from "./account-redaction";
 export {
@@ -48,6 +49,7 @@ export {
 export { agentAccessProfile } from "./access-profiles";
 export { checkRoutedWorkspace, routedBaseEnv } from "./routed-turn";
 export {
+  ALLOWED_AGENT_ENV,
   nativeAccountValues,
   accountSecretValues,
   accountAgentEnv,

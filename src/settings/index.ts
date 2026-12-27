@@ -9,6 +9,7 @@ export {
   PLUGINS_SETTINGS_PATH,
   PLUGIN_PACKAGES_PATH,
   handlePluginSettings,
+  bindingName,
   type PluginAdministration,
 } from "./plugin-administration";
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";

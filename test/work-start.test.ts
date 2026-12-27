@@ -1,6 +1,14 @@
+import { rmSync } from "node:fs";
+import { scratchDirectory } from "./local/scratch";
+import { bindingName } from "../src/settings";
+import { sealSecret } from "../src/credentials";
+import { createProvider } from "../packages/plugin-1password/src/plugin";
+import { createExtensions } from "../src/extensions";
+import { pluginSettings } from "../src/loop";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  replaceSecretSteps,
   recordPreviewSteps,
   livePreviewSteps,
   previewApprovalsSteps,
@@ -42,6 +50,61 @@ const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of openStores.splice(0)) await close();
 });
+
+test("repository access lists names without resolving them and requests secrets only for selected targets", async () => {
+  const db = await openStore();
+  const dir = scratchDirectory("paws-provider-");
+  try {
+    const calls: string[] = [];
+    const provider = createProvider(async (_, args) => {
+      calls.push(args.at(-1)!);
+      return "synthetic-value";
+    });
+    const settings = pluginSettings(db, async () => "workspace", { installations: [provider] });
+    const id = "secrets-provider:1password" as const;
+    await settings.update("admin", id, 0, {
+      vaults: [{ name: "ci", repositories: ["acme/widgets"] }],
+    });
+    const name = bindingName("workspace", id, "service-account-token", "1password-service-account");
+    await db.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, "synthetic-account"), 0));
+    const host = createExtensions(db, dir, [provider]);
+    const file = {
+      mainCommit: "a".repeat(40),
+      vm: { packages: [] },
+      secrets: {
+        provider: id,
+        values: {
+          EXAMPLE: "op://ci/demo/key",
+          OPT_IN: { ref: "op://ci/demo/user", for: ["agent" as const] },
+        },
+      },
+    };
+    const input = {
+      workspaceId: "workspace",
+      role: "implementer" as const,
+      repository: "acme/widgets",
+      itemId: "test",
+      runId: "test",
+      file,
+      checks: false,
+    };
+    const view = await host.inspectRepository(input.workspaceId, input.repository, file);
+    expect(view?.agent).toEqual(["OPT_IN"]);
+    expect(JSON.stringify(view)).not.toContain("op://");
+    expect(calls).toHaveLength(0);
+    expect((await host.forRun(input)).runSecrets?.values).toEqual({ OPT_IN: "synthetic-value" });
+    expect((await host.forRun({ ...input, checks: true })).runSecrets?.values).toEqual({
+      EXAMPLE: "synthetic-value",
+    });
+    expect((await host.forRun({ ...input, role: "reviewer" })).runSecrets).toBeUndefined();
+    expect(calls).toEqual(["op://ci/demo/user", "op://ci/demo/key"]);
+    await expect(host.forRun({ ...input, repository: "acme/gadgets" })).rejects.toThrow(
+      "Unable to resolve OPT_IN",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
 
 test("preview approval needs a live URL, the current head and workspace access", async () => {
   const db = await openStore();

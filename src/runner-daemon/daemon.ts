@@ -1622,7 +1622,12 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     async readInputs(command: RunnerCommand, getGrant: () => Promise<string>, signal: AbortSignal) {
       ensureOpen();
       const input = RunnerCommandSchema.parse(command);
-      if (input.type !== "run" && input.type !== "review" && input.type !== "task")
+      if (
+        input.type !== "run" &&
+        input.type !== "review" &&
+        input.type !== "task" &&
+        input.type !== "checks"
+      )
         throw new Error("Runner input command is invalid");
       const stored = storedCommand(input.id);
       if (

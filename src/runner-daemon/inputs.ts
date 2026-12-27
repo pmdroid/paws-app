@@ -3,14 +3,14 @@ import { z } from "zod";
 import { RUNNER_INPUT_CHUNK_BYTES, type RunnerCommand } from "../runner-protocol";
 
 export type RunnerDownloadedInputs = { inputFiles: Uint8Array[]; promptContext?: Uint8Array };
-type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" }>;
+type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }>;
 const chunk = z.strictObject({
   commandId: z.string(),
   offset: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   data: z.string().max(699052),
 });
-const fileChunk = chunk.extend({ fileId: z.number().int().min(0).max(20) });
+const fileChunk = chunk.extend({ fileId: z.number().int().min(0).max(21) });
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 export async function downloadRunnerInputs(
   command: WorkCommand,
@@ -58,7 +58,10 @@ export async function downloadRunnerInputs(
   }
   const inputFiles: Uint8Array[] = [];
   for (const file of command.inputFiles ?? []) inputFiles.push(await download(file, file.id));
-  const promptContext = command.promptContext ? await download(command.promptContext) : undefined;
+  const promptContext =
+    command.type !== "checks" && command.promptContext
+      ? await download(command.promptContext)
+      : undefined;
   if (promptContext && !Buffer.from(promptContext.toString("utf8"), "utf8").equals(promptContext))
     throw new Error("Runner prompt context is not UTF-8");
   signal.throwIfAborted();
