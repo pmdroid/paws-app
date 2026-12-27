@@ -1,1 +1,1 @@
-export default ["assets", "journal"];
+export default ["assets", "core", "journal"];

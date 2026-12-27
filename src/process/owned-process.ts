@@ -1,4 +1,5 @@
 import { childArgs } from "../assets";
+import { sharedWithPlugins } from "../core";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import type { Readable, Writable } from "node:stream";
@@ -9,6 +10,10 @@ import { fileURLToPath } from "node:url";
  */
 export const EXECUTION_TAG_ENV = "PAWS_RUNNER_EXECUTION_TAG";
 
+/* Why: An installed plugin brings this file but not the program next to it, so its copy starts the one of Paws. */
+const ANCHOR = sharedWithPlugins("process-anchor", () =>
+  fileURLToPath(new URL("./process-anchor.ts", import.meta.url)),
+);
 const KILL_CONFIRMATION_MS = 5_000;
 
 export class OwnedProcess extends EventEmitter {
@@ -36,10 +41,7 @@ export class OwnedProcess extends EventEmitter {
     this.anchor = spawn(
       process.execPath,
       [
-        ...childArgs(
-          "process-anchor",
-          fileURLToPath(new URL("./process-anchor.ts", import.meta.url)),
-        ),
+        ...childArgs("process-anchor", ANCHOR),
         JSON.stringify([command, args, cwd ?? process.cwd()]),
       ],
       {

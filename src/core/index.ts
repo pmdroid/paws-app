@@ -229,6 +229,7 @@ export {
 } from "./hooks";
 
 export { journal, journalCaught, journalItemId, journalRejection, setJournalSink } from "./journal";
+export { sharedInstance, sharedWithPlugins } from "./shared";
 export { errorSummary, isTransientDatabaseError, withPostgresReason } from "./error-summary";
 export { startPhaseClock } from "./start-phases";
 export {

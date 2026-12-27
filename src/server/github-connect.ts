@@ -36,7 +36,7 @@ import {
   githubAppAuthorization,
   hash,
   newGitHubOAuthSecret,
-  verifyHostedGitHubApp,
+  authorizeHostedGitHubUser,
   GitHubSetupRefusedError,
   type ActiveGitHubApp,
 } from "../auth";
@@ -627,13 +627,21 @@ export function createHostedGitHubConnect(options: {
     if (!pending) return denied();
     try {
       const intent = activation.read<Intent>(pending.secret_id);
-      const human = await verifyHostedGitHubApp({
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30000)]);
+      const human = await authorizeHostedGitHubUser({
         ...intent,
         code,
         redirectUri: origin + CALLBACK,
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
+        signal,
         ...(options.fetch ? { fetch: options.fetch } : {}),
       });
+      const refused = await options.github.verify(
+        { ...intent.app, installationId: intent.installationId },
+        intent.repositories,
+        human.token,
+        signal,
+      );
+      if (refused) throw new GitHubSetupRefusedError(refused.reason, refused.repository);
       const secretId = randomUUID();
       await activation.save(secretId, { ...intent.app, installationId: intent.installationId });
       const response = await store.transaction(function* (q) {
