@@ -7,6 +7,9 @@ export const PLUGIN_KINDS = [
   "code-host",
   "connected-app",
   "exporter",
+  "agent-tool",
+  "event-source",
+  "secrets-provider",
 ] as const;
 
 export type JsonValue =
@@ -671,3 +674,5 @@ export type * from "./stage-api";
 
 export type * from "./exporter-api";
 export type * from "./repository-tracker";
+
+export type * from "./extensions";

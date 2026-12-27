@@ -23,7 +23,7 @@ export class PluginPackageError extends Error {
 export const pluginId = z
   .string()
   .max(64)
-  .regex(/^[a-z][a-z0-9-]*$/);
+  .regex(/^(?:1password|[a-z][a-z0-9-]*)$/);
 export const pluginLabel = z.string().trim().min(1).max(80);
 export const packageName = z
   .string()

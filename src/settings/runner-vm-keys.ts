@@ -59,7 +59,7 @@ export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
   tailscale: {
     path: tailscaleAuthKeyPath,
     status: tailscaleAuthKeyStatus,
-    label: "Tailscale auth key",
+    label: "Tailscale key",
     check: "tailscale",
   },
 };
@@ -127,6 +127,14 @@ export async function handleRunnerVmKeysSettingsRequest(
   );
   if (values.length === 0 || values.some(([, value]) => !/^\S{1,4096}$/.test(value)))
     return json({ error: "Enter a key without spaces." }, 400);
+  if (values.some(([name, value]) => name === "tailscale" && !value.startsWith("tskey-")))
+    return json(
+      {
+        error:
+          "Enter a Tailscale OAuth client secret (tskey-client-…) or an auth key (tskey-auth-…).",
+      },
+      400,
+    );
   for (const [name, value] of values) {
     await saveSecret(keysByName[name]!.path(options.home), value);
     if (name === "tailscale") {
