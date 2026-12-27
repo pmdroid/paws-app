@@ -1201,10 +1201,6 @@ test.each([
   ["can't write the start-up data", "p.runnerBootstrap={...p.runnerBootstrap,render:undefined}"],
   ["offers no size", "p.catalogue={...p.catalogue,sizes:()=>[]}"],
   ["bills only while awake", 'p.catalogue={...p.catalogue,billedWhile:"awake"}'],
-  [
-    "has no form",
-    'p.definition={...p.definition,settings:undefined,vm:{...p.definition.vm,secret:{name:"hetzner",label:"Token"}}}',
-  ],
   ["can't use the saved settings", "p.setup={...p.setup,ready:false}"],
 ])("Paws keeps its own copy when the installed one %s", async (_name, statement) => {
   const w = await switching();

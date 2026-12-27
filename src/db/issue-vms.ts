@@ -524,7 +524,7 @@ export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ id: v.id, state: v.state, want: v.want, spec: v.spec })
+      .select({ id: v.id, state: v.state, want: v.want, spec: v.spec, operation: v.operation })
       .from(v)
       .where(and(eq(v.hostRunnerId, hostRunnerId), notInArray(v.state, ENDED_STATES)))
       .orderBy(v.id),
@@ -533,7 +533,9 @@ export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
     id: row.id,
     spec: row.spec,
     state: row.state as IssueVmState,
-    want: row.want as IssueVm["want"],
+    want: (row.state === "awake" && row.operation === "sleep"
+      ? "asleep"
+      : row.want) as IssueVm["want"],
   }));
 }
 

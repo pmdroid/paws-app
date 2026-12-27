@@ -73,7 +73,7 @@ test("installed VM sizes and rates appear in settings and price two awake hours"
   const installed = buildIssueVmProviders([
     {
       ...plugin,
-      definition: { ...plugin.definition, vm: { label: fake.label, secret: plugin.secret } },
+      definition: { ...plugin.definition, vm: { label: fake.label } },
       catalogue: fake.catalogue,
     },
   ]);

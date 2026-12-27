@@ -11,7 +11,6 @@ import {
   checkPluginInputs,
   createPluginRegistry,
   PluginConfigError,
-  pluginSettingsOf,
   resolvePluginInputs,
   runSettingsOf,
   settingNames,
@@ -33,12 +32,10 @@ export type PluginHost = {
 
 export type SavedPluginSettings = { revision: number; values: PluginValues };
 
-/* Why: One row holds all of a plugin's settings. What it declares only for its VMs isn't part of a run. Neither is a VM provider's value that it no longer declares, so an old VM setting can't hold up work. */
+/* Why: A saved value that a VM provider no longer declares stays out of runs, so an old VM setting can't hold up work. */
 function splitValues(definition: PluginDefinition, values: PluginValues) {
-  const all = settingNames(pluginSettingsOf(definition));
-  const own = settingNames(runSettingsOf(definition));
-  const forRuns = (key: string) =>
-    own.includes(key) || (definition.kind !== "vm-provider" && !all.includes(key));
+  const names = settingNames(runSettingsOf(definition));
+  const forRuns = (key: string) => definition.kind !== "vm-provider" || names.includes(key);
   const pick = (runs: boolean) =>
     Object.fromEntries(Object.entries(values).filter(([key]) => forRuns(key) === runs));
   return { run: pick(true), rest: pick(false) };

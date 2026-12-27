@@ -141,7 +141,6 @@ export function isHetznerVmPlugin(plugin: VmProviderPlugin): plugin is SetupVmPl
   const { definition, setup, billing, adapter, runnerBootstrap, canPlace } = plugin;
   return (
     definition.name === "hetzner" &&
-    (definition.settings !== undefined || Array.isArray(setup?.description?.fields)) &&
     [setup?.note, setup?.values, setup?.save, canPlace].every(
       (part) => typeof part === "function",
     ) &&

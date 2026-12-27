@@ -16,20 +16,10 @@ import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
 import { hetznerCatalogue } from "../../packages/plugin-hetzner/src/catalogue";
 import { createHetznerPackage, isHetznerVmPlugin } from "../../packages/plugin-hetzner/src/package";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
-import { VM_KEY_SLOT, vmKeyOf } from "./settings";
+import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
-export {
-  pluginSettingsOf,
-  runSettingsOf,
-  setupSettingsOf,
-  VM_KEY_SLOT,
-  settingNames,
-  settingScope,
-  usesOldSettings,
-  vmPluginKey,
-  vmKeyOf,
-} from "./settings";
+export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
 export { vmSettingsOf, vmSettingValues } from "./vm-settings";
 
 export {
@@ -106,35 +96,6 @@ const metadata = z.object({
 
 const NO_SETTINGS = { type: "object", additionalProperties: false };
 
-// Security: Provider keys use the credential store. Never accept password fields for ordinary settings.
-const vmSettings = z.object({
-  scope: z.enum(["installation", "workspace"]),
-  restartRequired: z.boolean(),
-  fields: z
-    .array(
-      z.object({
-        id: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/),
-        label: z.string().trim().min(1),
-        type: z.enum(["boolean", "text"]),
-        help: z.string().optional(),
-        required: z.boolean().optional(),
-        pattern: z
-          .string()
-          .refine((value) => {
-            try {
-              return !!new RegExp(value);
-            } catch {
-              return false;
-            }
-          })
-          .optional(),
-        choices: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
-      }),
-    )
-    .min(1)
-    .refine((fields) => new Set(fields.map((f) => f.id)).size === fields.length),
-});
-
 export type PluginInstallation = Readonly<{ definition: PluginDefinition; config?: JsonValue }>;
 
 export function createPluginRegistry(installations: readonly PluginInstallation[]) {
@@ -149,34 +110,37 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       const fields = parsed.error.issues.map(({ path }) => path.join(".") || "registration");
       throw new Error(`Plugin "${name}" has invalid metadata: ${fields.join(", ")}.`);
     }
+    const old = oldSettingsField(definition);
+    if (old)
+      throw new Error(
+        `Plugin "${name}" declares its settings in "${old}", which this Paws doesn't read. Declare them in "settings" and build the plugin again.`,
+      );
     if (definition.settings !== undefined && !validSettings(definition.settings))
       throw new Error(`Plugin "${name}" has invalid settings.`);
-    if (definition.kind === "vm-provider" && definition.settings && !vmKeyOf(definition))
+    if (definition.kind === "vm-provider" && !vmKeyOf(definition))
       throw new Error(`VM provider "${name}" needs a secret with the ID "${VM_KEY_SLOT}".`);
     if (
       definition.kind === "vm-provider" &&
       (name.length > 64 ||
         ["host", "tailscale", "constructor", "plugins", "nextCheckAt"].includes(name) ||
-        (definition.vm &&
-          ((definition.vm.secret && definition.vm.secret.name !== name) ||
-            !vmKeyOf(definition)?.label?.trim() ||
-            !definition.vm.label?.trim())))
+        (definition.vm && !definition.vm.label?.trim()))
     )
       throw new Error(`Invalid VM provider identity "${name}".`);
-    if (
-      definition.kind === "vm-provider" &&
-      definition.vm?.settings !== undefined &&
-      !vmSettings.safeParse(definition.vm.settings).success
-    )
-      throw new Error(`Invalid VM settings for "${name}".`);
     const key = `${definition.kind}:${name}`;
     if (plugins.has(key)) throw new Error(`Duplicate plugin "${name}" (${definition.kind}).`);
     const schema = definition.settings?.schema ?? definition.configSchema ?? NO_SETTINGS;
     let validate;
+    let validateInput;
     try {
-      ajv ??= new Ajv2020({ addUsedSchema: false, strictTypes: false });
-      validate = ajv.compile(schema);
-      if ("$async" in validate) throw new Error("Async config schemas aren't supported.");
+      const validator = (ajv ??= new Ajv2020({ addUsedSchema: false, strictTypes: false }));
+      const compile = (from: typeof schema) => {
+        const compiled = validator.compile(from);
+        if ("$async" in compiled) throw new Error("Async config schemas aren't supported.");
+        return compiled;
+      };
+      validate = compile(schema);
+      // Why: Beside its settings, an issue source describes its connection and a check its input. Paws would stop later on a broken one.
+      validateInput = definition.settings ? compile(definition.configSchema ?? schema) : validate;
     } catch (error) {
       throw new Error(`Plugin "${name}" has an invalid config schema.`, { cause: error });
     }
@@ -184,7 +148,7 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
     const { defaults } = definition.settings ?? {};
     if (defaults && !ajv.validate({ ...(schema as object), required: [] }, defaults))
       throw new Error(`Plugin "${name}" has invalid settings.`);
-    if (config !== undefined && !validate(config)) {
+    if (config !== undefined && !validateInput(config)) {
       throw new Error(`Plugin "${name}" has invalid startup config.`);
     }
     validators.set(key, validate);
@@ -292,7 +256,6 @@ export { createFakeCodeHost, fakeCodeHostContext, type FakeHostCheck } from "./f
 
 export type * from "./agent-api";
 export type * from "./code-host-api";
-export type { PluginSettingsSpec } from "./api";
 export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";

@@ -186,7 +186,7 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
   await member(db);
   const { plugin } = fakeVmProvider();
   const adapter = { ...plugin.adapter, async verifyInbound() {} };
-  const vm = { label: "Test", secret: plugin.secret, namePrefix: "demo-" };
+  const vm = { label: "Test", namePrefix: "demo-" };
   const provider = {
     ...plugin,
     definition: { ...plugin.definition, vm },
@@ -289,6 +289,37 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   await setState(db, "running");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+});
+
+test("Stop keeps the guest available for checkpoint and confirmed teardown", async () => {
+  const db = await world();
+  await vmHost(db);
+  const drivers = { host: createFakeIssueVmDriver() };
+  const sweep = createIssueVmSweep(db, { drivers });
+  await tick(db, drivers);
+  await sweep();
+  const [vm] = await vms(db);
+  await db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "runner" }));
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runnerWork).values({
+      runId: "run",
+      runnerId: "runner",
+      workspaceId: "ws",
+      generation: 1,
+      runnerFence: 1,
+      commandId: "command",
+      leaseUntil: Date.now() + 60_000,
+    }),
+  );
+  await setState(db, "cancelled");
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: Date.now() }));
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ teardownConfirmedAt: Date.now() }));
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "asleep", want: "asleep" });
 });
 
 const member = (db: Db) =>
@@ -1180,11 +1211,15 @@ test("an intake VM accounts for each candidate's test needs within Boat limits",
 
 async function installFake(db: Db, folder: string, small = false) {
   const settings = {
+    schemaVersion: 1,
     scope: "workspace",
-    restartRequired: false,
-    fields: [{ id: "zone", type: "text", label: "Zone", required: true, pattern: "^zone-[0-9]+$" }],
-  } as const;
-
+    schema: {
+      type: "object",
+      properties: small ? { zone: { type: "string", pattern: "^zone-[0-9]+$" } } : {},
+      required: small ? ["zone"] : [],
+    },
+    secrets: [{ id: "token", credentialKind: "api-token", label: "Test key" }],
+  };
   const code = `
     import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
     import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
@@ -1192,7 +1227,7 @@ async function installFake(db: Db, folder: string, small = false) {
       const { plugin } = fakeVmProvider();
       return {
         ...plugin,
-        definition: { ...plugin.definition, vm: { label: "Test",secret:plugin.secret,settings:${JSON.stringify(small ? settings : null)} ?? undefined } },
+        definition: { ...plugin.definition, vm: { label: "Test" }, settings: ${JSON.stringify(settings)} },
         catalogue: !${small} ? boatCatalogue : {
           ...boatCatalogue,
           sizes: () => boatCatalogue.sizes().slice(0,1),
@@ -1472,13 +1507,13 @@ test("first boot receives only options from the workspace that claimed the VM", 
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
   const [provider] = await installFake(original, home, true);
-  const settings = provider!.definition.vm!.settings!;
+  const settings = provider!.definition.settings;
   const configurations: unknown[] = [];
   const plugin: VmProviderPlugin = {
     ...provider!,
     definition: {
       ...provider!.definition,
-      vm: { ...provider!.definition.vm!, settings: { ...settings, restartRequired: true } },
+      settings: { ...settings, restartRequired: true },
     },
     runnerBootstrap: {
       kind: "first-boot",

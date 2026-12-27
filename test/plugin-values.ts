@@ -1,6 +1,14 @@
 import type { Db } from "../src/db";
 import { savePluginSettingsSteps, type PluginValues } from "../src/plugin-settings";
-import type { PluginDefinition } from "../src/plugins";
+import type { PluginDefinition, PluginSettingsDeclaration } from "../src/plugins";
+
+export const workspaceSettings = (
+  properties: PluginSettingsDeclaration["schema"] = {},
+): PluginSettingsDeclaration => ({
+  schemaVersion: 1,
+  scope: "workspace",
+  schema: { type: "object", properties },
+});
 
 /* Why: Saves a plugin's settings the way its form does, with everything else it already had. */
 export function savePluginValues(

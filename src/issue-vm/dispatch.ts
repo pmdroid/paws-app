@@ -19,6 +19,7 @@ import {
   reusableIssueVmSteps,
   reuseIssueVmSteps,
   runnerStandingSteps,
+  runnerOccupancySteps,
   taskNeedsNoRepositorySteps,
   undeletedFailedIssueVmsSteps,
   workPayerSteps,
@@ -519,6 +520,17 @@ function* followIssueVmItemsSteps(
     if (onPhase) yield* onPhase(q, vm.itemId, now);
     const drain = itemState === "queued" && canPlace?.(vm.provider) === false;
     if (drain || !ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
+      if (itemState === "cancelled" && vm.runnerId && vm.want === "awake") {
+        const runner = yield* runnerStandingSteps(q, vm.runnerId);
+        if (
+          runner?.status === "active" &&
+          runner.revokedAt === null &&
+          runner.lastSeenAt !== null &&
+          runner.lastSeenAt > now - RUNNER_ONLINE_MS &&
+          (yield* runnerOccupancySteps(q, vm.runnerId, now)).occupied > 0
+        )
+          continue;
+      }
       if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId }))
         journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
     } else if (itemState !== "queued" && vm.want === "asleep")

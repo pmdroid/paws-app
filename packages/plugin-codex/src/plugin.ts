@@ -1,6 +1,7 @@
 import {
   PLUGIN_API_VERSION,
   defineApiKeySignIn,
+  openRouterSignIn,
   type AgentApiKeySignIn,
   type AgentProvider,
   type AgentDeviceSignIn,
@@ -39,7 +40,7 @@ export function createCodexProvider(
   now = Date.now,
   request?: (url: string, init?: RequestInit) => Promise<Response>,
   usageOrigin?: string,
-): AgentProvider & { signIns: readonly [AgentDeviceSignIn, AgentApiKeySignIn] } {
+): AgentProvider & { signIns: readonly [AgentDeviceSignIn, AgentApiKeySignIn, AgentApiKeySignIn] } {
   async function post(url: string, body: Record<string, string>, form = false) {
     return fetch(url, {
       method: "POST",
@@ -175,7 +176,6 @@ export function createCodexProvider(
     },
     label: "Codex",
     runnerIntegrationId: "codex",
-    settings: { scope: "workspace", restartRequired: false, fields: [] },
     restoresSessions: true,
     usage: (saved) => codexUsage(saved, now, usageOrigin),
     models: () =>
@@ -195,6 +195,7 @@ export function createCodexProvider(
         (key) => ({ Authorization: `Bearer ${key}` }),
         request,
       ),
+      openRouterSignIn(request),
     ],
     defaultSignIn: { subscription: "device", api_key: "api-key" },
   };

@@ -1,9 +1,9 @@
 import type {
   PluginDefinition,
+  PluginSettingsDeclaration,
   VmAdapter,
   VmRunnerBootstrap,
   VmCreateSpec,
-  PluginSettingsSpec,
 } from "./api";
 
 import type { VmCatalogue, VmCapacity, VmProviderCatalogue } from "../core";
@@ -23,8 +23,6 @@ export interface VmSnapshots {
 
 /* Why: A plugin whose one form serves the whole installation. The plugin keeps and checks the settings, and Paws decides who may open the form. */
 export type VmPluginSetup = Readonly<{
-  // Why: Old way, read until the next plugin API version. Declare the form in the definition's `settings`.
-  description?: PluginSettingsSpec;
   // Why: The operator manages the settings, so the form only takes the first key.
   firstKeyOnly: boolean;
   // Invariant: False without usable settings. Paws then starts no driver, and an open bill stays open.
@@ -56,15 +54,16 @@ export interface VmProviderPlugin {
     // Invariant: Return the original IDs only after verifying every resource is gone, including on a retry.
     deleteOwned(name: string, ids: readonly string[]): Promise<readonly string[]>;
   };
-  definition: PluginDefinition & { readonly kind: "vm-provider" };
+  definition: PluginDefinition & {
+    readonly kind: "vm-provider";
+    readonly settings: PluginSettingsDeclaration;
+  };
   checkKey?(
     key: string,
     signal: AbortSignal,
   ): Promise<{
     state: "working" | "limited" | "rejected" | "unreachable";
   }>;
-  // Why: Old way, read until the next plugin API version. Declare a "token" slot in the definition's `settings.secrets`.
-  secret?: Readonly<{ name: string; label: string }>;
   capabilities: Readonly<{ sleep: boolean; exec: boolean; snapshot: boolean }>;
   adapter: VmAdapter & {
     verifyInbound?(name: string): Promise<void>;

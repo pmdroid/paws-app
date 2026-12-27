@@ -38,6 +38,7 @@ import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { workspaceSettings } from "./plugin-values";
 
 const AGENT = "sample-agent";
 const LABEL = "Sample agent";
@@ -65,8 +66,7 @@ async function fixture() {
   };
   provider.definition = {
     ...provider.definition,
-    configSchema: { type: "object", properties: {} },
-    configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    settings: workspaceSettings(),
   };
   provider.program = {
     agent: AGENT,

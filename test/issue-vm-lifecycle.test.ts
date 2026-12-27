@@ -103,8 +103,13 @@ describePglite((connect) => {
           name: "fixture",
           apiVersion: PLUGIN_API_VERSION,
           implementationVersion: "1",
-          configSchema: { type: "object" },
           needs: [],
+          settings: {
+            schemaVersion: 1,
+            scope: "workspace",
+            schema: { type: "object" },
+            secrets: [{ id: "token", credentialKind: "api-token", label: "Key" }],
+          },
         },
       },
     ]);

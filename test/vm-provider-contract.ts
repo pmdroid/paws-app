@@ -3,7 +3,7 @@ import {
   createPluginRegistry,
   runVmProviderContract,
   settingNames,
-  vmPluginKey,
+  vmKeyOf,
   vmSettingsOf,
   type VmProviderContractFixture,
 } from "../src/plugins";
@@ -21,7 +21,7 @@ export function vmContract(
       const { plugin, check } = fixture();
       const registry = createPluginRegistry([{ definition: plugin.definition }]);
       expect(registry.resolveInstalled("vm-provider", provider)).toEqual(plugin.definition);
-      expect(vmPluginKey(plugin)?.label.trim()).toBeTruthy();
+      expect(vmKeyOf(plugin.definition)?.label.trim()).toBeTruthy();
       expect(settingNames(vmSettingsOf(plugin.definition)).length).toBeGreaterThan(0);
       const result = await check();
       expect(result.state).toBe("working");
