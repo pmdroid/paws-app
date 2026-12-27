@@ -1,0 +1,86 @@
+import type {
+  PluginDefinition,
+  JsonValue,
+  IssueWebhookRequest,
+  IssueWebhookResult,
+  CodeHostEvent,
+  HostCheck,
+} from "./api";
+
+export type ExtensionContext = Readonly<{
+  settings(): Promise<JsonValue>;
+  secret(slot: string): Promise<string | null>;
+  signal: AbortSignal;
+  now(): number;
+}>;
+export type SecretRequest = Readonly<{
+  repository: string;
+  itemId: string;
+  runId: string;
+  refs: readonly { name: string; ref: string }[];
+}>;
+export type SecretResolution = Readonly<{
+  values: Readonly<Record<string, string>>;
+  missing: readonly { name: string; reason: "not_found" | "not_allowed" | "unavailable" }[];
+}>;
+export interface SecretsProvider {
+  readonly definition: PluginDefinition & { kind: "secrets-provider" };
+  resolve(context: ExtensionContext, request: SecretRequest): Promise<SecretResolution>;
+  check?(context: ExtensionContext): Promise<readonly { label: string; ok: boolean }[]>;
+}
+export type AgentToolDefinition = Readonly<{
+  name: string;
+  description: string;
+  inputSchema: Readonly<Record<string, JsonValue>>;
+  access: "read" | "write";
+}>;
+export type AgentToolCall = Readonly<{
+  tool: string;
+  args: Readonly<Record<string, JsonValue>>;
+  itemId: string;
+  repository: string;
+  role: "implementer" | "reviewer";
+}>;
+export interface AgentToolPlugin {
+  readonly definition: PluginDefinition & { kind: "agent-tool" };
+  tools(
+    context: ExtensionContext,
+    scope: Pick<AgentToolCall, "repository" | "role">,
+  ): Promise<readonly AgentToolDefinition[]>;
+  call(
+    context: ExtensionContext,
+    call: AgentToolCall,
+  ): Promise<{ text: string; isError?: boolean }>;
+  catalog?(context: ExtensionContext): Promise<readonly AgentToolDefinition[]>;
+}
+export type WorkSignal = Readonly<{
+  source: string;
+  fingerprint: string;
+  occurredAtMs: number;
+  title: string;
+  brief: string;
+  repository?: string;
+  severity?: "low" | "medium" | "high";
+  links: readonly { label: string; url: string }[];
+}>;
+export type EventWebhookResult =
+  | Extract<IssueWebhookResult, { verified: false }>
+  | { verified: true; deliveryId: string | null; signals: readonly WorkSignal[] };
+export interface EventSource {
+  readonly definition: PluginDefinition & { kind: "event-source" };
+  webhook?(context: ExtensionContext, request: IssueWebhookRequest): Promise<EventWebhookResult>;
+  poll?(
+    context: ExtensionContext,
+    cursor: string | null,
+  ): Promise<{ cursor: string | null; signals: readonly WorkSignal[] }>;
+  details?(context: ExtensionContext, fingerprint: string): Promise<string | null>;
+  codeHostEvent?(
+    context: ExtensionContext,
+    event: CodeHostEvent,
+    facts: {
+      defaultBranch: string;
+      defaultBranchHead: string | null;
+      checks?: readonly HostCheck[];
+    },
+  ): Promise<readonly WorkSignal[]>;
+}

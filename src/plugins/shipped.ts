@@ -2,6 +2,9 @@ import type { PluginDefinition } from "./api";
 
 /* Security: IDs of Paws' own plugins, whether they still ship with Paws or not. No other package may use one. */
 export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
+  "secrets-provider": ["1password"],
+  "agent-tool": ["mcp"],
+  "event-source": ["ci-main", "sentry"],
   "agent-provider": ["claude", "codex", "grok", "opencode"],
   "code-host": ["github"],
   "connected-app": ["hoot"],
