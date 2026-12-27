@@ -1,10 +1,11 @@
-import { mkdirSync, existsSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createHmac, randomBytes } from "node:crypto";
-import { refreshStoredSecrets, useDatabaseSecrets, readSecretFile } from "../src/credentials";
+import { refreshStoredSecrets, useDatabaseSecrets } from "../src/credentials";
 import { secretRowsSteps, secretVersionsSteps, writeSecretSteps } from "../src/db";
 import {
   gitHubWebhookSecrets,
   loadGitHubAppCredentials,
+  saveGitHubAppFields,
   saveGitHubWebhookSecrets,
 } from "../src/config";
 import { expect, test } from "bun:test";
@@ -96,9 +97,19 @@ const secretWrites = async (db: Db, refused: boolean) => {
 };
 const clearRepositories = (db: Db) => write(db, (q) => q.orm.delete(q.t.workspaceRepository));
 
-async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
+async function fixture({
+  onDisk = false,
+  configured = true,
+}: { onDisk?: boolean; configured?: boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), "paws-hosted-app-"));
-  writeFileSync(join(home, "key.pem"), key, { mode: 0o600 });
+  if (configured)
+    await saveGitHubAppFields(home, {
+      appId: "99",
+      clientId: "Iv1.fake",
+      clientSecret: "scripted-client-secret",
+      privateKeyPem: key,
+      webhookSecret: "hook",
+    });
   const pgliteDir = join(home, "pglite");
   let database: { close(): Promise<void> };
   let db: Db;
@@ -149,13 +160,6 @@ async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
     repositories: [{ repository: "acme/widgets", teamId: "team" }],
     now,
   });
-  const env = {
-    GITHUB_AUTH: "app",
-    GITHUB_APP_ID: "99",
-    PAWS_GITHUB_CLIENT_ID: "Iv1.fake",
-    PAWS_GITHUB_CLIENT_SECRET: "scripted-client-secret",
-    GITHUB_APP_PRIVATE_KEY_PATH: join(home, "key.pem"),
-  };
   const sessions: Record<string, Awaited<ReturnType<typeof issueWorkspaceSession>>> = {};
   for (const role of ["owner", "admin", "member"])
     sessions[role] = await issueWorkspaceSession(db, {
@@ -328,7 +332,6 @@ async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
     createCodeHostContext({
       db,
       home,
-      env: { ...env, GITHUB_WEBHOOK_SECRET: "hook" },
       now: () => now,
     });
   const installations = () =>
@@ -340,7 +343,6 @@ async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
     createHostedGitHubConnect({
       store: db,
       home,
-      env,
       origin: "https://paws.example",
       now: () => now,
       fetch: scriptedFetch,
@@ -377,7 +379,6 @@ async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
   }
   return {
     home,
-    env,
     plugin,
     context,
     calls,
@@ -394,7 +395,6 @@ async function fixture({ onDisk = false }: { onDisk?: boolean } = {}) {
         github: createGitHubSetupCalls(scriptedFetch),
         store: db,
         home,
-        env,
         origin: "https://paws.example",
         now: () => now,
         fetch: scriptedFetch,
@@ -458,9 +458,7 @@ test("hosted App OAuth survives restart, verifies real scripted HTTP, encrypts a
     await f.restart();
     const callback = await f.handler()(f.request("admin", flow.callback.href));
     expect(callback?.status).toBe(303);
-    const active = await createWorkspaceGitHubActivation(f.db, f.home, f.env).resolve(
-      "acme/widgets",
-    );
+    const active = await createWorkspaceGitHubActivation(f.db, f.home).resolve("acme/widgets");
     expect(active.installationId).toBe("22");
     expect(active.generation).toBe(1);
     await write(f.db, (q) =>
@@ -470,8 +468,7 @@ test("hosted App OAuth survives restart, verifies real scripted HTTP, encrypts a
       q.orm.update(q.t.workspaceGithubConnection).set({ repositories: '["Acme/Widgets"]' }),
     );
     expect(
-      (await createWorkspaceGitHubActivation(f.db, f.home, f.env).resolve("acme/widgets"))
-        .generation,
+      (await createWorkspaceGitHubActivation(f.db, f.home).resolve("acme/widgets")).generation,
     ).toBe(1);
     expect((await f.handler()(f.request("admin", flow.callback.href)))?.status).toBe(403);
     const row = (await connection(f.db))!;
@@ -541,12 +538,11 @@ for (const invalidation of ["logout", "demotion", "repositories", "session"] as 
   });
 
 test("hosted connection reports missing server credentials as JSON without changing connection state", async () => {
-  const f = await fixture();
+  const f = await fixture({ configured: false });
   try {
     const handler = createHostedGitHubConnect({
       store: f.db,
       home: f.home,
-      env: {},
       github: createGitHubSetupCalls(),
       origin: "https://paws.example",
     });
@@ -562,7 +558,7 @@ test("hosted connection reports missing server credentials as JSON without chang
     );
     expect(response?.status).toBe(503);
     expect(await response?.json()).toEqual({
-      error: "Ask the Paws operator to configure the GitHub App on the server, then restart Paws.",
+      error: "Save the GitHub App in Workspace > Integrations first.",
     });
     expect(await oauthCount(f.db)).toBe(0);
     expect(await connectionCount(f.db)).toBe(0);
@@ -753,7 +749,7 @@ for (const change of ["logout", "demotion", "repositories", "credentials", "expi
           repositories: [],
           now: Date.now(),
         });
-      if (change === "credentials") f.env.PAWS_GITHUB_CLIENT_ID = "Iv1.changed";
+      if (change === "credentials") await saveGitHubAppFields(f.home, { clientId: "Iv1.changed" });
       if (change === "expiry") f.advance(31 * 24 * 60 * 60_000);
       released.resolve();
       const response = await pending;
@@ -924,8 +920,7 @@ test("GitHub sign-in precedes repository approval and activates selected matches
       ),
     ).toEqual([{ repository: "acme/widgets", teamId: "team" }]);
     expect(
-      (await createWorkspaceGitHubActivation(f.db, f.home, f.env).resolve("acme/widgets"))
-        .installationId,
+      (await createWorkspaceGitHubActivation(f.db, f.home).resolve("acme/widgets")).installationId,
     ).toBe("22");
     expect(
       (await f.setup()(f.request("owner", "https://paws.example/api/workspaces/github-setup")))
@@ -956,7 +951,8 @@ for (const scenario of [
       if (scenario === "expired") f.advance(600_001);
       if (scenario === "demoted") await demote(f.db, "owner");
       if (scenario === "scope") await clearRepositories(f.db);
-      if (scenario === "credentials") f.env.PAWS_GITHUB_CLIENT_SECRET = "rotated-scripted-secret";
+      if (scenario === "credentials")
+        await saveGitHubAppFields(f.home, { clientSecret: "rotated-scripted-secret" });
       if (scenario === "rollback") await refuseActivation(f.db);
       let response: Response | null;
       if (scenario === "member")
@@ -1333,16 +1329,13 @@ test("a signed installation webhook and the ten-minute sweep refresh the cached 
   }
 });
 
-test("browser App setup encrypts all five fields and continues without restarting", async () => {
-  const f = await fixture();
+test("browser App setup requires admin confirmation before any credentials become active", async () => {
+  const f = await fixture({ configured: false });
   const dir = join(f.home, "secrets");
   mkdirSync(dir);
   writeFileSync(join(dir, ".envelope-key"), randomBytes(32), { mode: 0o600 });
   const secrets = await useDatabaseSecrets(f.db, dir);
   try {
-    for (const name of Object.keys(f.env)) delete (f.env as Record<string, string>)[name];
-    (f.env as Record<string, string>).GITHUB_WEBHOOK_SECRET = "env-webhook-marker";
-    (f.env as Record<string, string>).GITHUB_APP_ID = "99";
     const handler = f.handler();
     const url = "https://paws.example/api/workspaces/github-app";
     const payload = {
@@ -1381,50 +1374,21 @@ test("browser App setup encrypts all five fields and continues without restartin
     });
     expect(await f.db.run(secretRowsSteps)).toEqual([]);
     f.setAppStatus(200);
-    const partial = await post("admin");
-    expect(partial!.status).toBe(409);
-    expect(await partial!.json()).toEqual({
-      error:
-        "Set by environment variable GITHUB_APP_ID; remove it from the service environment to edit here",
-    });
-    expect(f.calls.some((call) => call.path === "/app")).toBe(true);
-    const saved = await f.db.run(secretRowsSteps);
-    expect(saved).toHaveLength(1);
-    for (const value of Object.values(payload).filter((entry) => entry.length > 5))
-      expect(saved[0]!.ciphertext).not.toContain(value);
-    expect(existsSync(join(dir, "github-browser-app.json"))).toBe(false);
-    const { webhookSecret: _, appId: __, ...stored } = payload;
-    const file = JSON.parse(readSecretFile(join(dir, "github-browser-app.json"))!);
-    expect(file).toMatchObject(stored);
-    expect(file.webhookSecret).toBeUndefined();
-    expect(loadGitHubAppCredentials(f.home, f.env)!.webhookSecret).toBe("env-webhook-marker");
-    const read = (await (await handler(f.request("admin", url)))!.json()) as {
-      sources: Record<string, unknown>;
-    };
-    expect(read.sources).toMatchObject({
-      appId: { source: "environment", variable: "GITHUB_APP_ID" },
-      clientId: { source: "settings" },
-      webhookSecret: { source: "environment", variable: "GITHUB_WEBHOOK_SECRET" },
-    });
-    expect(JSON.stringify(read)).not.toMatch(/oauth-secret|webhook-marker|PRIVATE KEY/);
-    expect(createWorkspaceGitHubActivation(f.db, f.home, f.env).template().privateKeyPem).toBe(key);
-    expect(loadGitHubAppCredentials(f.home, { ...f.env, GITHUB_APP_ID: "123" })!.appId).toBe("123");
-    f.setInstallationStatus(404);
-    const status = await handler(
-      f.request("admin", "https://paws.example/api/workspaces/github-connect"),
-    );
-    expect(await status!.json()).toMatchObject({
-      status: "needs_installation",
-      installationUrl: "https://github.com/apps/fixture-paws/installations/new",
-    });
-    expect((await post("admin"))!.status).toBe(409);
+    const proposed = await post("admin");
+    expect(proposed!.status).toBe(200);
+    expect(proposed!.headers.get("set-cookie")).toContain("__Host-paws-login=");
+    const text = await proposed!.text();
+    expect(text).toContain("https://github.com/login/oauth/authorize");
+    expect(text).not.toMatch(/oauth-secret|webhook-secret|PRIVATE KEY/);
+    expect(await f.db.run(secretRowsSteps)).toEqual([]);
+    expect(loadGitHubAppCredentials(f.home)).toBeNull();
   } finally {
     await secrets.close();
     await f.close();
   }
 });
 
-test("environment App ID skips browser App setup", async () => {
+test("the App form shows saved IDs without the stored secrets", async () => {
   const f = await fixture();
   try {
     const response = await f.handler()(
@@ -1434,13 +1398,13 @@ test("environment App ID skips browser App setup", async () => {
     expect(body).toMatchObject({
       configured: true,
       sources: {
-        appId: { source: "environment", variable: "GITHUB_APP_ID" },
-        clientSecret: { source: "environment", variable: "PAWS_GITHUB_CLIENT_SECRET" },
-        webhookSecret: { source: "unset" },
+        appId: { source: "settings" },
+        clientSecret: { source: "settings" },
+        webhookSecret: { source: "settings" },
       },
     });
     expect(JSON.stringify(body)).not.toContain("scripted-client-secret");
-    expect(loadGitHubAppCredentials(f.home, f.env)!.clientSecret).toBe("scripted-client-secret");
+    expect(loadGitHubAppCredentials(f.home)!.clientSecret).toBe("scripted-client-secret");
   } finally {
     await f.close();
   }
@@ -1449,8 +1413,6 @@ test("environment App ID skips browser App setup", async () => {
 async function rotation() {
   const f = await fixture();
   const dir = join(f.home, "secrets");
-  mkdirSync(dir);
-  writeFileSync(join(dir, ".envelope-key"), randomBytes(32), { mode: 0o600 });
   const stage = async (webhookSecret: string, pendingWebhookSecret?: string) => {
     await saveGitHubWebhookSecrets(f.home, { webhookSecret, pendingWebhookSecret });
     return readFileSync(join(dir, "github-browser-app.json"), "utf8");
@@ -1515,13 +1477,10 @@ test("webhook secret rotation sends a pending secret to GitHub, then makes it th
     expect(await r.rotate()).toEqual({ status: 200, body: { rotated: true } });
     const [next] = r.f.hook.secrets;
     expect(next).toMatch(/^[a-f0-9]{64}$/);
-    expect(gitHubWebhookSecrets(r.f.home, r.f.env)).toEqual([next!]);
+    expect(gitHubWebhookSecrets(r.f.home)).toEqual([next!]);
     expect(await r.delivered(next!)).toBe(true);
     expect(await r.delivered("old-webhook-marker")).toBe(false);
     for (const row of await r.f.db.run(secretRowsSteps)) expect(row.ciphertext).not.toContain(next);
-    (r.f.env as Record<string, string>).GITHUB_WEBHOOK_SECRET = "env-webhook-marker";
-    expect((await r.rotate()).status).toBe(409);
-    expect(r.f.hook.secrets).toHaveLength(1);
   } finally {
     await r.close();
   }
@@ -1544,7 +1503,7 @@ test("a rotation GitHub accepted but Paws could not promote keeps verifying and 
     expect(r.f.hook.secrets.slice(0, 2)).toEqual([pending!, pending!]);
     const latest = r.f.hook.secrets.at(-1)!;
     expect(latest).not.toBe(pending);
-    expect(gitHubWebhookSecrets(r.f.home, r.f.env)).toEqual([latest]);
+    expect(gitHubWebhookSecrets(r.f.home)).toEqual([latest]);
     expect(await r.delivered(pending!)).toBe(false);
   } finally {
     await r.close();

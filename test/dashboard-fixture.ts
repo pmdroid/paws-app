@@ -17,7 +17,8 @@ import {
   syncWorkspaceMember,
 } from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
-import type { LinearUsage } from "../src/linear";
+import { createLinearSource, type LinearUsage } from "../src/linear";
+import { wireSourceHost } from "./wire-sources";
 
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";
 import { createRunnerModelCatalog } from "../src/runner-models";
@@ -34,6 +35,7 @@ export type DashboardFixture = Awaited<ReturnType<typeof startDashboardFixture>>
 export async function startDashboardFixture(
   options: {
     agentSettings?: boolean;
+    trackerSettings?: boolean;
     workspaceId?: string;
     initialSettings?: string;
     plugins?: (store: Db, home: string) => import("../src/settings").PluginAdministration;
@@ -179,7 +181,21 @@ export async function startDashboardFixture(
       }),
     },
   });
+  const tracker = options.trackerSettings
+    ? await wireSourceHost(db, {
+        issueSources: [
+          createLinearSource({
+            fetch: async () => {
+              throw new Error("Unexpected tracker request.");
+            },
+          }),
+        ],
+        paths: { home, secretsDir: join(home, "secrets") },
+        publicUrl: origin,
+      })
+    : undefined;
   const server = startServer({
+    issueSources: tracker?.host,
     port,
     hostname: "127.0.0.1",
     db,
@@ -252,6 +268,7 @@ export async function startDashboardFixture(
     },
     async close() {
       await server.stop(true);
+      await tracker?.intake.stop();
       settings?.release();
       await pg.$client.close();
       rmSync(home, { recursive: true, force: true });

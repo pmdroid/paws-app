@@ -1,27 +1,16 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createGitHubInstallationCheck, environmentApp } from "./github-host";
+import { createGitHubInstallationCheck, scriptedApp } from "./github-host";
 
 const key = generateKeyPairSync("rsa", {
   modulusLength: 2048,
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
   publicKeyEncoding: { type: "spki", format: "pem" },
 }).privateKey;
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
 
 const DNS = "getaddrinfo ENOTFOUND api.github.com";
 
 function scene() {
-  const home = mkdtempSync(join(tmpdir(), "paws-github-outage-"));
-  roots.push(home);
-  const privateKeyPath = join(home, "app.pem");
-  writeFileSync(privateKeyPath, key, { mode: 0o600 });
   const github = { mode: "ok" as "ok" | "dns" | "missing" | "5xx" | "429" | "refused" };
   const fetch = async (input: string, init?: RequestInit): Promise<Response> => {
     const path = new URL(input).pathname;
@@ -50,14 +39,7 @@ function scene() {
     throw new Error(`Unexpected fake GitHub request ${input}`);
   };
   const installation = createGitHubInstallationCheck({
-    resolve: environmentApp(home, {
-      PAWS_HOME: home,
-      GITHUB_APP_ID: "99",
-      GITHUB_APP_INSTALLATION_ID: "22",
-      PAWS_GITHUB_CLIENT_ID: "Iv1.acme",
-      PAWS_GITHUB_CLIENT_SECRET: "fake-secret",
-      GITHUB_APP_PRIVATE_KEY_PATH: privateKeyPath,
-    }),
+    resolve: scriptedApp(key, "22", "Iv1.acme"),
     fetch,
   });
   return { github, installation };

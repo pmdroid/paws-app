@@ -6,7 +6,8 @@ import { checkGitHubSignature } from "../packages/plugin-github/src/github";
 import { startPaws } from "../src/index";
 import { setJournalSink } from "../src/journal";
 import { migratedHome } from "./helpers";
-import { localEnv, ownPage } from "./local-paws";
+import { saveGitHubAppFields } from "../src/config";
+import { ownPage } from "./local-paws";
 import { githubDeliveryRows } from "./pglite-fixtures";
 import { gitHub } from "./plugin-sources";
 import { postGitHubWebhook } from "./github-host";
@@ -100,7 +101,16 @@ test("GitHub webhook does not acknowledge a verified event until its inbox accep
 
 test("the running GitHub endpoint persists verified deliveries and deduplicates them across restart", async () => {
   const home = await migratedHome();
-  const env = { ...localEnv(home), GITHUB_WEBHOOK_SECRET: secret };
+  await saveGitHubAppFields(home, { webhookSecret: secret });
+  const env = {
+    PAWS_HOME: home,
+    PAWS_PUBLIC_DASHBOARD: "1",
+    PAWS_PORT: "0",
+    PAWS_HOST: "127.0.0.1",
+    PAWS_PUBLIC_URL: "https://paws.example",
+    PAWS_PUBLIC_TLS: "proxy",
+    PAWS_SIGN_IN: "github",
+  };
   let paws = await startPaws(env, { gitHub });
   const payload = JSON.stringify({ action: "opened", pull_request: { number: 1 } });
   const parse = spyOn(JSON, "parse");

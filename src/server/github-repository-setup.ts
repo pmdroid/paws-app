@@ -60,7 +60,6 @@ type Secret = {
 export function createGitHubRepositorySetup(options: {
   store: Db;
   home: string;
-  env: Record<string, string | undefined>;
   origin: string;
   github: GitHubSetupCalls;
   teams: (
@@ -75,7 +74,7 @@ export function createGitHubRepositorySetup(options: {
   const { store } = options;
   const now = options.now ?? Date.now;
   const http = options.fetch ?? fetch;
-  const activation = createWorkspaceGitHubActivation(store, options.home, options.env);
+  const activation = createWorkspaceGitHubActivation(store, options.home);
   const origin = new URL(options.origin).origin;
   if (!origin.startsWith("https://")) throw new Error("GitHub setup requires HTTPS.");
   return async (request: Request): Promise<Response | null> => {

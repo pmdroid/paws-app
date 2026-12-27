@@ -60,8 +60,6 @@ const { privateKey } = generateKeyPairSync("rsa", {
 
 async function start(home: string, env: Record<string, string> = {}) {
   const options: StartOptions = { linearPlugin: true };
-  const key = join(home, "app.pem");
-  await Bun.write(key, privateKey, { mode: 0o600 });
   const paws = await startPaws(
     {
       PAWS_HOME: home,
@@ -70,10 +68,6 @@ async function start(home: string, env: Record<string, string> = {}) {
       PAWS_PUBLIC_DASHBOARD: "1",
       PAWS_PUBLIC_TLS: "proxy",
       PAWS_PUBLIC_URL: ORIGIN,
-      GITHUB_APP_ID: "1",
-      GITHUB_APP_PRIVATE_KEY_PATH: key,
-      PAWS_GITHUB_CLIENT_ID: "app-client",
-      PAWS_GITHUB_CLIENT_SECRET: "fixture-secret",
       ...env,
     },
     options,
@@ -99,7 +93,20 @@ async function start(home: string, env: Record<string, string> = {}) {
     json,
     session: (cookie = "") => json("/api/auth/session", cookie),
     async signIn(path = "/auth/github") {
-      const begun = await send(path);
+      const begun = path.startsWith("/setup?")
+        ? await send("/setup", "", {
+            method: "POST",
+            headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              token: new URL(path, ORIGIN).searchParams.get("token")!,
+              appId: "1",
+              clientId: "app-client",
+              clientSecret: "fixture-secret",
+              privateKeyPem: privateKey,
+              webhookSecret: "fixture-webhook",
+            }).toString(),
+          })
+        : await send(path);
       const state = new URL(begun.headers.get("location")!).searchParams.get("state");
       const cookie = begun.headers.getSetCookie()[0]!.split(";")[0]!;
       return cookieOf(await send(`/auth/github/callback?state=${state}&code=fixture`, cookie));

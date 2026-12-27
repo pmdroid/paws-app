@@ -28,7 +28,7 @@ import {
   storedSecrets,
   useSecretTable,
 } from "./files";
-import { isOwnedSecretName, isPrunedSecretFolder } from "./names";
+import { GITHUB_APP_RECORD, isOwnedSecretName, isPrunedSecretFolder } from "./names";
 
 const MAX_SECRET_BYTES = 1_048_576;
 const REFRESH_MS = 10_000;
@@ -151,12 +151,12 @@ function ownedSecretFiles(dir: string): { name: string; path: string }[] {
 }
 
 export function secretFiles(dir: string): SecretRow[] {
-  return ownedSecretFiles(dir).map(({ name, path }) => {
+  return ownedSecretFiles(dir).flatMap(({ name, path }) => {
     const text = readFileSync(path, "utf8");
-    const ciphertext = text.startsWith(SECRET_PREFIX)
-      ? text
-      : sealSecret(dirname(path), basename(path), text);
-    return { name, ciphertext };
+    if (text.startsWith(SECRET_PREFIX)) return [{ name, ciphertext: text }];
+    // Security: Only encrypted GitHub App settings can be copied into a workspace.
+    if (name === GITHUB_APP_RECORD) return [];
+    return [{ name, ciphertext: sealSecret(dirname(path), basename(path), text) }];
   });
 }
 
@@ -186,6 +186,7 @@ function retireSecretFiles(dir: string, rows: ReadonlyMap<string, string>): void
         continue;
       }
       const text = readFileSync(path, "utf8");
+      if (name === GITHUB_APP_RECORD && !text.startsWith(SECRET_PREFIX)) continue;
       const value = text.startsWith(SECRET_PREFIX) ? openSecretAt(path, text) : text;
       if (value !== openSecretAt(path, row)) {
         journal(`secret file kept, it differs from the secret table: ${name}`);

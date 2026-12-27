@@ -10,7 +10,6 @@ export type SecretRotation = {
   label: string;
   path: string;
   fields: { name: string; label: string; optional?: boolean; plain?: boolean }[];
-  variables?: string[];
   pendable?: boolean;
   note?: string;
 };
@@ -24,7 +23,6 @@ export function mountSecretRotations(
   parent?.append(container);
   const rows = list.map((rotation) => ({
     ...rotation,
-    variables: rotation.variables ?? [],
     open: false,
     busy: false,
     result: null as { kind: string; text: string } | null,
@@ -41,9 +39,7 @@ export function mountSecretRotations(
         `<input id="${id}" name="${field.name}" type="${field.plain ? "text" : "password"}" autocomplete="off"${field.optional ? "" : " required"}>`,
       );
     };
-    const stored = row.variables.length
-      ? `<p class="ds-hint" data-env-source>Set by ${row.variables.map((name) => `<code>${esc(name)}</code>`).join(" and ")} in the service environment</p>`
-      : `<p class="ds-hint" data-rotation-current>Set</p>${row.open ? "" : settingsButtons(`<button class="btn" type="button" data-rotate${off}>Rotate</button>`)}`;
+    const stored = `<p class="ds-hint" data-rotation-current>Set</p>${row.open ? "" : settingsButtons(`<button class="btn" type="button" data-rotate${off}>Rotate</button>`)}`;
     const pending =
       row.since === null
         ? ""
@@ -57,7 +53,7 @@ export function mountSecretRotations(
     return `<div data-rotation="${row.id}">${settingsRow(
       {
         label: row.label,
-        ...(row.variables.length ? {} : { hint: "Stored encrypted in Settings." }),
+        hint: "Stored encrypted in Settings.",
       },
       stored + pending + form + result,
     )}</div>`;
@@ -87,8 +83,6 @@ export function mountSecretRotations(
           result: { kind: "success", text: `Rotated. ${said("message")}`.trim() },
         });
       const reason = said("error") || `Request failed (${response.status}).`;
-      const variable = /^Set by environment variable (\w+)/.exec(reason)?.[1];
-      if (variable) Object.assign(row, { variables: [variable], open: false });
       if (row.pendable && /\bpending\b|\bRetry\b/.test(reason))
         Object.assign(row, { since: row.since ?? Date.now(), open: false });
       const refused = [403, 409].includes(response.status);
@@ -127,13 +121,5 @@ export function mountSecretRotations(
     if (row) void submit(row, event.target as HTMLFormElement);
   });
   paint();
-  return {
-    container,
-    setVariables(id: string, variables: string[]) {
-      const row = rows.find((entry) => entry.id === id);
-      if (!row || row.variables.join() === variables.join()) return;
-      Object.assign(row, { variables, open: false });
-      paint();
-    },
-  };
+  return container;
 }

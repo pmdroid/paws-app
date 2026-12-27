@@ -1,9 +1,20 @@
+import { generateKeyPairSync } from "node:crypto";
+import { mockGitHubSignInFetch, seedGitHubWorkspace } from "./fixtures/github-sign-in";
+import { useDatabaseSecrets, sealSecret } from "../src/credentials";
+import {
+  GITHUB_APP_RECORD,
+  loadGitHubAppCredentials,
+  saveGitHubAppFields,
+  sealGitHubAppFields,
+} from "../src/config";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import {
+  readSecretSteps,
+  writeSecretSteps,
   insertQueuedItem,
   sourcelessItemDeciderSteps,
   standaloneTeamId,
@@ -11,7 +22,13 @@ import {
   workspaceMember,
   type Db,
 } from "../src/db";
-import { createWorkspaceAccess, WORKSPACE_COOKIE } from "../src/workspace";
+import {
+  beginGitHubAppRotation,
+  createAdminLink,
+  workspaceTokenHash,
+  createWorkspaceAccess,
+  WORKSPACE_COOKIE,
+} from "../src/workspace";
 import { tempStore } from "./pglite";
 
 const ORIGIN = "http://127.0.0.1:8787";
@@ -257,4 +274,221 @@ test("an admin without Linear chooses repositories for the workspace's one team"
       AbortSignal.timeout(5_000),
     ),
   ).rejects.toThrow("Workspace team access is unavailable.");
+});
+
+async function setupFixture(verify?: () => Promise<boolean>) {
+  const home = mkdtempSync(join(tmpdir(), "paws-ui-setup-"));
+  const secretsDir = join(home, "secrets");
+  const { db, close } = await tempStore();
+  const secrets = await useDatabaseSecrets(db, secretsDir);
+  cleanups.push(async () => {
+    await secrets.close();
+    await close();
+    rmSync(home, { force: true, recursive: true });
+  });
+  const fields = {
+    appId: "10",
+    clientId: "client-id",
+    clientSecret: "client-secret",
+    webhookSecret: "webhook-secret",
+    privateKeyPem: generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    }).privateKey,
+  };
+  let token: string | null = SETUP_TOKEN;
+  const app = () => loadGitHubAppCredentials(home);
+  const record = () => db.run((q) => readSecretSteps(q, GITHUB_APP_RECORD));
+  const access = () =>
+    createWorkspaceAccess({
+      store: db,
+      publicUrl: ORIGIN,
+      clientId: "",
+      installedOrganization: null,
+      secretsDir,
+      githubAttributionClient: () => app() ?? undefined,
+      setup: {
+        token: async () => token,
+        verify,
+        forget: async () => {
+          token = null;
+        },
+        configure: (input) => sealGitHubAppFields(home, input),
+      },
+      fetch: Object.assign(
+        async (input: string | URL | Request, init?: RequestInit) => {
+          if (new URLSearchParams(String(init?.body)).get("client_secret") === "invalid")
+            return Response.json({ error: "incorrect_client_credentials" });
+          return mockGitHubSignInFetch(input, init);
+        },
+        { preconnect: () => undefined },
+      ),
+    });
+  const first = access();
+  const get = (path = "/setup?token=" + SETUP_TOKEN) => first.handle(new Request(ORIGIN + path));
+  const post = async (overrides: Record<string, string> = {}, origin = ORIGIN) => {
+    const response = await first.handle(
+      new Request(ORIGIN + "/setup", {
+        method: "POST",
+        headers: { origin },
+        body: new URLSearchParams({ ...fields, token: SETUP_TOKEN, ...overrides }),
+      }),
+    );
+    return response!;
+  };
+  const callback = async (start: Response, account = "owner", cookie = "") => {
+    expect(start.status).toBe(303);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const login = start.headers.get("set-cookie")!.split(";")[0]!;
+    const response = await access().handle(
+      new Request(ORIGIN + "/auth/github/callback?state=" + state + "&code=" + account, {
+        headers: { cookie: [login, cookie].filter(Boolean).join("; ") },
+      }),
+    );
+    return response!;
+  };
+  return { db, home, secretsDir, fields, app, record, get, post, callback, first };
+}
+
+test("GitHub App setup requires the private link, matching origin and valid fields before OAuth", async () => {
+  const { get, post, record } = await setupFixture(async () => {
+    throw new Error("client-secret webhook-secret");
+  });
+  expect((await get("/auth/github"))?.status).toBe(503);
+  expect((await get("/setup?token=wrong"))?.status).toBe(403);
+  const form = await get();
+  expect(form?.status).toBe(200);
+  expect(form?.headers.get("cache-control")).toBe("no-store");
+  const html = await form!.text();
+  for (const field of ["appId", "clientId", "clientSecret", "webhookSecret", "privateKeyPem"])
+    expect(html).toContain('name="' + field + '"');
+  expect((await post({ token: "wrong" })).status).toBe(403);
+  expect((await post({}, "https://somewhere.invalid")).status).toBe(403);
+  const invalid = await post({ privateKeyPem: "bad-key" });
+  expect(invalid.status).toBe(400);
+  expect(await invalid.text()).not.toMatch(/bad-key|client-secret|webhook-secret/);
+  expect((await post({ webhookSecret: "" })).status).toBe(400);
+  expect((await post({ appId: "x" })).status).toBe(400);
+  expect((await post({ unexpected: "x" })).status).toBe(400);
+  const mismatch = await post();
+  expect(mismatch.status).toBe(400);
+  expect(await mismatch.text()).not.toMatch(/client-secret|webhook-secret/);
+  expect(await record()).toBeNull();
+});
+
+test("only a successful first GitHub sign-in saves the App and enables subsequent sign-ins without restart", async () => {
+  const { get, post, record, db, callback, app, first } = await setupFixture();
+  expect((await callback(await post({ clientSecret: "invalid" }))).status).toBe(400);
+  expect(await standaloneWorkspace(db)).toBeNull();
+  expect(await record()).toBeNull();
+  expect((await get())?.status).toBe(200);
+  const start = await post();
+  const late = await post({ clientSecret: "too-late" });
+  const pending = await db.run((q) => q.all(q.orm.select().from(q.t.workspaceOauthRequest)));
+  expect(pending.length).toBe(2);
+  expect(JSON.stringify([...pending, ...start.headers])).not.toMatch(
+    /too-late|client-secret|webhook-secret|PRIVATE KEY|fixture-setup-token/,
+  );
+  expect(await record()).toBeNull();
+  const success = await callback(start);
+  expect(success.status).toBe(303);
+  const cookie = success.headers
+    .getSetCookie()
+    .find((v) => v.startsWith(WORKSPACE_COOKIE + "="))!
+    .split(";")[0]!;
+  expect((await callback(late, "outsider")).status).toBe(400);
+  expect(await memberOf(db, (await standaloneWorkspace(db))!.id, 1234)).toMatchObject({
+    role: "admin",
+  });
+  expect((await record())?.value).not.toMatch(/client-secret|webhook-secret|PRIVATE KEY/);
+  expect(app()?.clientSecret).toBe("client-secret");
+  expect((await get())?.status).toBe(410);
+  expect((await post()).status).toBe(410);
+  expect((await get("/auth/github"))?.status).toBe(303);
+  const attribution = await first.handle(
+    new Request(ORIGIN + "/api/workspaces/github-attribution", { headers: { cookie } }),
+  );
+  expect(await attribution?.json()).toMatchObject({ configured: true });
+});
+
+test("a competing App write rolls back the first admin claim and keeps the setup link", async () => {
+  const { post, get, db, record, callback, secretsDir, app } = await setupFixture();
+  const start = await post();
+  const existing = sealSecret(
+    secretsDir,
+    GITHUB_APP_RECORD,
+    JSON.stringify({ installationId: "123" }),
+  );
+  await db.run((q) => writeSecretSteps(q, GITHUB_APP_RECORD, existing, null));
+  expect((await callback(start)).status).toBe(400);
+  expect(await standaloneWorkspace(db)).toBeNull();
+  expect((await record())?.value).toBe(existing);
+  expect((await get())?.status).toBe(200);
+  expect((await callback(await post())).status).toBe(303);
+  expect(app()).toMatchObject({ clientId: "client-id", installationId: "123" });
+  expect((await get())?.status).toBe(410);
+});
+
+test("GitHub App rotation requires the same administrator, session and version and preserves the installation", async () => {
+  const { db, post, callback, fields, home, secretsDir, app, record } = await setupFixture();
+  const signedIn = await callback(await post());
+  const cookie = signedIn.headers
+    .getSetCookie()
+    .find((v) => v.startsWith(WORKSPACE_COOKIE + "="))!
+    .split(";")[0]!;
+  const sessionHash = workspaceTokenHash(cookie.split("=")[1]!);
+  const begin = async () =>
+    beginGitHubAppRotation(db, {
+      fields: { ...fields, clientSecret: "rotated" },
+      sessionHash,
+      version: (await record())!.version,
+      origin: ORIGIN,
+      secretsDir,
+      now: Date.now(),
+    });
+  expect((await callback(await begin(), "outsider", cookie)).status).toBe(400);
+  expect((await callback(await begin(), "owner")).status).toBe(400);
+  const stale = await begin();
+  await saveGitHubAppFields(home, { installationId: "123", pendingWebhookSecret: "pending" });
+  expect((await callback(stale, "owner", cookie)).status).toBe(400);
+  expect((await callback(await begin(), "owner", cookie)).status).toBe(400);
+  expect(app()?.clientSecret).toBe("client-secret");
+  await saveGitHubAppFields(home, { pendingWebhookSecret: null });
+  const updated = await callback(await begin(), "owner", cookie);
+  expect(updated.status).toBe(303);
+  expect(updated.headers.get("location")).toBe("/dashboard/workspace/integrations");
+  expect(app()).toMatchObject({ clientSecret: "rotated", installationId: "123" });
+});
+
+test("an existing admin can restore a missing GitHub App through their admin link without reopening setup", async () => {
+  const { db, post, get, first, callback, fields, secretsDir, app } = await setupFixture();
+  await seedGitHubWorkspace(db);
+  expect((await get())?.status).toBe(410);
+  expect((await post()).status).toBe(410);
+  expect((await get("/auth/github"))?.status).toBe(503);
+  const result = await createAdminLink(db, { publicUrl: ORIGIN, person: null });
+  if ("error" in result) throw new Error(result.error);
+  const signedIn = await first.handle(new Request(result.link));
+  expect(signedIn?.status).toBe(303);
+  const cookie = signedIn!.headers
+    .getSetCookie()
+    .find((v) => v.startsWith(WORKSPACE_COOKIE + "="))!
+    .split(";")[0]!;
+  const sessionHash = workspaceTokenHash(cookie.split("=")[1]!);
+  const start = await beginGitHubAppRotation(db, {
+    fields,
+    sessionHash,
+    version: null,
+    origin: ORIGIN,
+    secretsDir,
+    now: Date.now(),
+  });
+  expect((await callback(start, "owner", cookie)).status).toBe(303);
+  expect(app()?.clientId).toBe(fields.clientId);
+  const restored = await callback((await get("/auth/github"))!);
+  expect(restored.status).toBe(303);
+  expect(restored.headers.getSetCookie().some((v) => v.startsWith(WORKSPACE_COOKIE + "="))).toBe(
+    true,
+  );
 });

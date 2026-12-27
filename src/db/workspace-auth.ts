@@ -14,6 +14,7 @@ export type WorkspaceOAuthRequest = {
   browserHash: string;
   bootstrapHash: string | null;
   assignmentHash?: string | null;
+  sealedSetup?: string;
   expiresAt: number;
 };
 
@@ -29,7 +30,8 @@ export function* saveWorkspaceOAuthRequestSteps(
     q.orm.insert(request).values({
       stateHash: input.stateHash,
       browserHash: input.browserHash,
-      verifier: "",
+      // Security: GitHub PKCE uses a browser secret. Only the one-time encrypted App setup uses this slot.
+      verifier: input.sealedSetup ?? "",
       bootstrapHash: input.bootstrapHash,
       expiresAt: input.expiresAt,
       assignmentHash: input.assignmentHash ?? null,
@@ -62,6 +64,7 @@ export function* consumeWorkspaceOAuthRequestSteps(
         browserHash: request.browserHash,
         bootstrapHash: request.bootstrapHash,
         assignmentHash: request.assignmentHash,
+        sealedSetup: request.verifier,
         expiresAt: request.expiresAt,
       }),
   );
@@ -338,6 +341,27 @@ export function* workspaceMemberNamesSteps(q: Q, workspaceId: string | null) {
       .innerJoin(u, eq(u.id, m.userId))
       .where(eq(m.workspaceId, workspaceId)),
   );
+}
+
+export function* holdGitHubAdminSteps(q: Q, workspaceId: string, userId: string, githubId: number) {
+  const { workspaceUser: user, workspaceMember: member } = q.t;
+  const admin = yield* q.one(
+    q.orm
+      .select({ id: user.id })
+      .from(user)
+      .innerJoin(member, eq(member.userId, user.id))
+      .where(
+        and(
+          eq(user.id, userId),
+          eq(user.githubId, githubId),
+          eq(member.workspaceId, workspaceId),
+          eq(member.role, "admin"),
+          workspaceMemberUsableWhere(member),
+        ),
+      )
+      .for("update"),
+  );
+  if (!admin) throw new Error("The same active GitHub administrator is required.");
 }
 
 export function* githubIssueMemberSteps(

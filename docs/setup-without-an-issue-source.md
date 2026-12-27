@@ -14,8 +14,6 @@ An App you already use with Paws needs only the sign-in callback added.
 
 ## Configure Paws
 
-Set the App on the server before you start Paws: `GITHUB_APP_ID`, `PAWS_GITHUB_CLIENT_ID`, `PAWS_GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY_PATH` ([Configure Paws](github-app.md#configure-paws)). Sign-in uses the App's client ID and secret, and Paws reads them when it starts, so the first person can't sign in before they are set. Saving the App in Workspace › Integrations needs a signed-in admin, so it can't replace these values for the first sign-in.
-
 Start Paws with the public dashboard. You can omit `PAWS_SIGN_IN=github` because GitHub is the default.
 
 ```sh
@@ -41,7 +39,7 @@ GitHub's servers send webhooks to `/webhooks/github`. They need a public address
 
 ## First sign-in
 
-Until a workspace exists, Paws prints `Paws is ready for its first admin. Run "paws setup-link" for the setup link.` Run `paws setup-link` on the server and open the link it prints. Select **Sign in with GitHub**. Paws creates the workspace with that GitHub account as its first admin, and the setup link stops working.
+Until a workspace exists, Paws prints `Paws is ready for its first admin. Run "paws setup-link" for the setup link.` Run `paws setup-link` on the server and open the private link it prints. [Enter the GitHub App credentials](github-app.md#configure-paws) in the browser and select **Sign in with GitHub**. Paws creates the workspace with that GitHub account as its first admin, and the setup link stops working.
 
 ## Invites
 
@@ -93,8 +91,8 @@ Paws credits work to the GitHub account you sign in with unless you link another
 
 ## Start work from GitHub Issues
 
-An admin first [installs the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-github-issues`. Then opt in each connected repository under **Workspace › Integrations › GitHub Issues**. The GitHub App needs read and write access to Issues and a subscription to Issues events. Check Doctor for missing access. Use the same App for sign-in, installation and webhook delivery. If you configure the App ID through the environment, configure its webhook secret there too.
+An admin first [installs the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-github-issues`. Then opt in each connected repository under **Workspace › Integrations › GitHub Issues**. The GitHub App needs read and write access to Issues and a subscription to Issues events. Check Doctor for missing access. Use the same App for sign-in, installation and webhook delivery. Save the App credentials and webhook secret in **Workspace › Integrations › GitHub**.
 
-Change the trigger and status labels under **Workspace › Plugins**. Then select [**Restart Paws**](plugins.md#restart-paws) there after enabling a repository or changing labels. After you change the webhook secret in the environment, stop Paws and start it again. Reconnects that change the installation require turning the switch off and on again. Turning off a repository stops intake and status updates immediately.
+Change the trigger and status labels under **Workspace › Plugins**. Then select [**Restart Paws**](plugins.md#restart-paws) there after enabling a repository or changing labels. Rotate the webhook secret in Integrations. Reconnects that change the installation require turning the switch off and on again. Turning off a repository stops intake and status updates immediately.
 
 An active workspace member with write access can add the `paws:start` label to an open issue. Paws posts one session link, applies `paws:started` and later `paws:in-review`, and closes the issue on merge. Cancellation leaves the issue open. Ask and answer questions in Paws. Linear label presets, blocker labels, project merge lanes, planning sessions and Linear updates do not apply.

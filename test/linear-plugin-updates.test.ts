@@ -48,7 +48,7 @@ async function delegatedIssue() {
       }),
   );
   const wiring = await wireSourceHost(db, {
-    env: { LINEAR_WEBHOOK_SECRET: FINEAR.webhookSecret },
+    env: {},
     linearPlugin: true,
     linearWebhooks: true,
     linearFetch: finear.fetch,
@@ -59,7 +59,11 @@ async function delegatedIssue() {
   });
   finear.deliverTo((request) => wiring.linearPath!.route(request));
   const { clientId, clientSecret, callbackUrl } = FINEAR;
-  await wiring.host.saveSettings("workspace", "linear", { clientId, clientSecret });
+  await wiring.host.saveSettings("workspace", "linear", {
+    clientId,
+    clientSecret,
+    webhookSecret: FINEAR.webhookSecret,
+  });
   const signIn = await wiring.host.connect("workspace", "linear", { userId: "ada", callbackUrl });
   if (!signIn.ok || signIn.kind !== "redirect") throw new Error("Expected a Linear sign-in.");
   const code = await finear.approve(signIn.url);

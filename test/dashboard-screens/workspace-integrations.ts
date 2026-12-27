@@ -15,7 +15,7 @@ const WEBHOOK_MISSING = {
   name: "github-webhook",
   ok: false,
   detail: "no signed GitHub webhook delivery has arrived",
-  fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
+  fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the webhook secret saved in Integrations and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
 };
 
 const jira = {
@@ -71,7 +71,15 @@ const api = {
   ...statusApi(),
   "/api/settings/doctor": { checks: [...PASSING, WEBHOOK_MISSING] },
   "/api/settings/issue-sources": { sources: [] },
-  "/api/workspaces/github-app": { configured: true, canManage: true },
+  "/api/workspaces/github-app": {
+    configured: true,
+    canManage: true,
+    appId: "123456",
+    clientId: "Iv1.fixture",
+    webhookUrl: "https://paws.example.com/webhooks/github",
+    permissions: {},
+    events: [],
+  },
   "/api/workspaces/github-connect": null,
 };
 

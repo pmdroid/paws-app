@@ -56,16 +56,19 @@ export {
 } from "./runtime";
 export type { PawsRole, RuntimeConfig, SignInSetting } from "./runtime";
 export {
+  GITHUB_APP_RECORD,
   gitHubAppSources,
   gitHubWebhookSecret,
   gitHubWebhookSecrets,
-  importLegacyGitHubApp,
+  sealGitHubAppFields,
+  validateGitHubAppFields,
+  type GitHubAppFields,
   loadGitHubAppCredentials,
   saveGitHubAppFields,
   saveGitHubWebhookSecrets,
   savedGitHubWebhookSecrets,
 } from "./github-app";
-export { linearOrGitHubCredential } from "./saved-sign-in";
+export { integrationEnvironment, linearOrGitHubCredential } from "./saved-sign-in";
 export {
   ENV_SETTINGS,
   envSetting,

@@ -87,7 +87,10 @@ import {
   databaseUrlOf,
   roleOf,
   installedPluginsOff,
-  importLegacyGitHubApp,
+  sealGitHubAppFields,
+  loadGitHubAppCredentials,
+  gitHubWebhookSecret,
+  integrationEnvironment,
   linearOrGitHubCredential,
   loadRuntime,
   startupSettings,
@@ -721,8 +724,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     true,
     storageMode === "shared" ? () => verifySharedKey(paths.secretsDir) : undefined,
   );
-  let runtime = await importLegacyGitHubApp(paths.home, envSource)
-    .then(() => loadSecretRuntime(envSource, paths))
+  let runtime = await loadSecretRuntime(envSource, paths)
     .then(async (loaded) => {
       // Invariant: Capture existing workspaces before local mode can create the first one.
       const previous = startup.settings.env.defaults.profiles.implementer;
@@ -923,9 +925,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearRefused ??= store.run(linearSignInSavedAtSteps).catch(() => null);
     return true;
   };
+  const sourceEnv = integrationEnvironment(envSource);
   const linearClient = async () => {
     const install = await store.run(linearSignInInstallSteps);
-    return linearClientSettings(install?.config, envSource);
+    return linearClientSettings(install?.config, sourceEnv);
   };
   const linearReconnect = async () => {
     // Why: Another Paws process may have reconnected Linear since, and only the database shows it.
@@ -939,7 +942,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const linearAuth = createLinearSignInAuth({
     db: store,
     secrets: linearSignInSecrets(paths.secretsDir),
-    env: envSource,
+    env: sourceEnv,
     now: Date.now,
     isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
     onReconnect: needsReconnect,
@@ -1039,18 +1042,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } catch (error) {
     journalCaught(error, "index.startPaws.ignoredMergeOverrides", null);
   }
-  const appActivation = createWorkspaceGitHubActivation(store, runtime.env.home, envSource);
+  const appActivation = createWorkspaceGitHubActivation(store, runtime.env.home);
   const hostContext = createCodeHostContext({
     db: store,
     home: runtime.env.home,
-    env: envSource,
   });
   const setupPages =
     codeHostEngine &&
     createGitHubSetupPages({
       store,
       home: runtime.env.home,
-      env: envSource,
       github: codeHostEngine.setup(),
       repositories: (connection, call) =>
         codeHost!.host(hostContext, connection).repositories(call),
@@ -1080,7 +1081,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const githubAppClient = () => {
     try {
-      const { clientId, clientSecret } = appActivation.template();
+      const app = loadGitHubAppCredentials(paths.home);
+      if (!app) return undefined;
+      const { clientId, clientSecret } = app;
       return { clientId, clientSecret };
     } catch (error) {
       journalCaught(error, "index.startPaws.template", null);
@@ -1341,8 +1344,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         publicUrl: runtime.publicUrl!,
         clientId: "",
         secretsDir,
-        githubAttributionClient: githubAppClient(),
+        githubAttributionClient: githubAppClient,
         setup: {
+          configure: (fields) => sealGitHubAppFields(paths.home, fields),
+          verify: codeHostEngine
+            ? async (fields, signal) => {
+                const app = await codeHostEngine
+                  .setup()
+                  .registration(
+                    { appId: fields.appId, privateKeyPem: fields.privateKeyPem },
+                    signal,
+                  );
+                return app.appId === fields.appId && app.clientId === fields.clientId;
+              }
+            : undefined,
           token: async () => ((await claimed()) ? null : await setupToken(secretsDir)),
           forget: () => forgetSetupToken(secretsDir),
         },
@@ -1943,7 +1958,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } = await createSourceWiring({
     store,
     paths,
-    env: envSource,
+    env: sourceEnv,
     publicUrl: runtime.publicUrl,
     runsJobs: roleRunsJobs(runtime.role),
     activityDetail,
@@ -1973,7 +1988,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? createGitHubIssueRoutes(
           store,
           issueIntake,
-          githubIssueCredentials(store, paths.home, envSource, resolveApp),
+          githubIssueCredentials(store, paths.home, resolveApp),
           codeHostEngine.issues(),
           issueTracker,
         )
@@ -2239,7 +2254,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             },
           }
         : {}),
-      webhooks: webhooks || env.githubWebhookSecret !== null,
+      webhooks: () => webhooks || gitHubWebhookSecret(paths.home) !== null,
       db: store,
       store,
       jobLoop: roleRunsJobs(runtime.role) ? () => jobLoop?.liveness() ?? null : undefined,

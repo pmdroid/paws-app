@@ -327,7 +327,7 @@ export type ServerOptions = {
   linearUsage?: () => Promise<LinearUsage>;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   riskSettingsChanged?: () => void;
-  webhooks?: boolean;
+  webhooks?: boolean | (() => boolean);
   db?: Db;
   store?: Db;
   healthNow?: () => number;
@@ -426,13 +426,14 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   const linearWebhookSecret =
     typeof linearSecret === "function" ? linearSecret : async () => linearSecret;
   const codeHost = options.codeHost;
-  const webhooks = options.webhooks ?? webhookChecksNeeded();
+  const enabled = options.webhooks ?? webhookChecksNeeded();
+  const webhooks = typeof enabled === "function" ? enabled : () => enabled;
   const db = options.db;
   const store = serverStore(options);
   const health = createHealthReport({
     ...(store ? { store } : {}),
     linearWebhook: async () =>
-      webhooks &&
+      webhooks() &&
       Boolean(
         await linearWebhookSecret().catch((error: unknown) => {
           journalCaught(error, "serve.health.linearWebhookSecret", null);
@@ -440,7 +441,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         }),
       ),
     githubWebhook: async () =>
-      webhooks &&
+      webhooks() &&
       Boolean(
         await codeHost?.context.shared.secret("webhook-secret").catch((error: unknown) => {
           journalCaught(error, "serve.health.codeHostWebhookSecret", null);
@@ -747,7 +748,7 @@ type Secrets = {
   pluginSetup?: ServerOptions["pluginSetup"];
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
-  webhooks: boolean;
+  webhooks: () => boolean;
   csrfToken: string;
   readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
@@ -1731,7 +1732,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === "/webhooks" || path.startsWith("/webhooks/")) {
     if (request.method === "POST" && path === "/webhooks/github") {
       if (!secrets.codeHost) return new Response("not found", { status: 404 });
-      return handleCodeHostWebhook(request, secrets.codeHost, { enabled: secrets.webhooks });
+      return handleCodeHostWebhook(request, secrets.codeHost, { enabled: secrets.webhooks() });
     }
     const issueInstance = issueWebhookInstance(path);
     if (request.method === "POST" && issueInstance !== null && secrets.issueIntake) {
@@ -1742,7 +1743,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         return Response.json({ ok: false, reason: "unavailable" }, { status: 503 });
       }
     }
-    if (!secrets.webhooks) return new Response("not found", { status: 404 });
+    if (!secrets.webhooks()) return new Response("not found", { status: 404 });
     if (request.method === "POST" && path === "/webhooks/linear" && secrets.linearPath) {
       try {
         return await secrets.linearPath.route(request);

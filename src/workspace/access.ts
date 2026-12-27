@@ -1,7 +1,9 @@
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
-  claimStandaloneWorkspace,
+  claimStandaloneWorkspaceSteps,
+  anyWorkspace,
+  readSecretSteps,
   signInWithGitHub,
   standaloneWorkspaceSteps,
   countWorkspaceRepositoriesSteps,
@@ -15,13 +17,24 @@ import {
   type Q,
   type Steps,
 } from "../db";
+import { refreshStoredSecrets } from "../credentials";
+import { GITHUB_APP_RECORD, type GitHubAppFields } from "../config";
+import { githubSetupPage, githubSetupFields, githubSetupForm } from "../onboarding";
+import type { GitHubAppClient } from "./github-identity";
 import { journalCaught } from "../journal";
 import { ADMIN_LINK_PATH } from "./admin-link";
 import { handleDecisions } from "./decisions";
 import { createGitHubAttributionLink } from "./github-attribution";
 import type { AcceptedLinearEvent } from "../linear";
 import type { IssueSourceMembers } from "../plugins";
-import { beginGitHubSignIn, completeGitHubSignIn, GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
+import {
+  type FirstSetup,
+  saveGitHubAppSteps,
+  finishGitHubAppRotation,
+  beginGitHubSignIn,
+  completeGitHubSignIn,
+  GITHUB_SIGN_IN_CALLBACK,
+} from "./github-sign-in";
 import { handleWorkspaceInvites } from "./invites";
 import { createWorkspaceLinearActions } from "./linear-actions";
 import { createRateLimiter, ONBOARDING_RATE_LIMITS, type RateLimiter } from "./rate-limit";
@@ -45,8 +58,7 @@ import {
 import { dashboardPath } from "../dashboard-links";
 
 const GITHUB_SIGN_IN_PATHS = ["/setup", "/auth/github", GITHUB_SIGN_IN_CALLBACK];
-const GITHUB_NOT_CONFIGURED =
-  "Ask the Paws operator to configure the GitHub App on the server, then restart Paws.";
+const GITHUB_NOT_CONFIGURED = "Open the private setup link to configure the GitHub App.";
 const CLEAR_LOGIN_COOKIE = "__Host-paws-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
 
 export type WorkspaceAccessOptions = {
@@ -61,10 +73,16 @@ export type WorkspaceAccessOptions = {
   local?: boolean;
   installedOrganization: { id: string; name: string } | null;
   memberships?: IssueSourceMembers;
-  setup?: { token: () => Promise<string | null>; forget: () => Promise<void>; name?: string };
+  setup?: {
+    token: () => Promise<string | null>;
+    forget: () => Promise<void>;
+    name?: string;
+    verify?: (fields: GitHubAppFields, signal: AbortSignal) => Promise<boolean>;
+    configure?: (fields: GitHubAppFields) => { name: string; ciphertext: string };
+  };
   fetch?: typeof fetch;
   now?: () => number;
-  githubAttributionClient?: { clientId: string; clientSecret: string };
+  githubAttributionClient?: GitHubAppClient | (() => GitHubAppClient | undefined);
   secretsDir?: string;
   interruptItem?: (itemId: string) => Promise<void>;
   onMemberRevoked?: () => Promise<void>;
@@ -140,10 +158,20 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     if (workspace === null || workspace.organizationId !== (installed?.id ?? null))
       throw new Error("This workspace is not installed.");
   }
+  const githubClient = () => {
+    const client =
+      typeof options.githubAttributionClient === "function"
+        ? options.githubAttributionClient()
+        : options.githubAttributionClient;
+    if (client && (!client.clientId || !client.clientSecret))
+      throw new Error("Configured GitHub App client metadata is required.");
+    return client;
+  };
+  if (typeof options.githubAttributionClient !== "function") githubClient();
   const attribution = createGitHubAttributionLink({
     store: options.store,
     origin,
-    client: options.githubAttributionClient,
+    client: githubClient,
     secretsDir: options.secretsDir,
     refresh: async (workspaceKey, userId) => {
       requireInstalled(await store.run((q) => getWorkspaceSteps(q, workspaceKey)));
@@ -243,26 +271,72 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     path: string,
     ip: string,
   ): Promise<Response | null> {
-    const client = options.githubAttributionClient;
+    if (!GITHUB_SIGN_IN_PATHS.includes(path)) return null;
+    let client = githubClient();
     if (path === "/setup" || path === "/auth/github") {
-      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+      const posting = path === "/setup" && request.method === "POST";
+      if (request.method !== "GET" && !posting) return json({ error: "Method not allowed" }, 405);
       const perIp = limits.startsPerIp.take(ip);
       if (!perIp.allowed) return limited(limits.startsPerIp, perIp.retryAfterSeconds);
-      if (client === undefined) return json({ error: GITHUB_NOT_CONFIGURED }, 503);
+      if (posting && request.headers.get("origin") !== origin)
+        return page("Use the private setup link.", 403);
+      let setup: (FirstSetup & { secretsDir: string }) | undefined;
       let bootstrap: string | null = null;
       if (path === "/setup") {
-        if ((await store.run(standaloneWorkspaceSteps)) !== null)
+        if (options.setup && (await anyWorkspace(store)))
           return page("Paws is already set up. Sign in with GitHub to open your workspace.", 410);
         const expected = (await options.setup?.token()) ?? null;
-        if (expected === null || !sameSecret(url.searchParams.get("token"), expected))
+        const form = posting && expected ? await githubSetupForm(request) : url.searchParams;
+        if (form instanceof Response) return form;
+        if (
+          !expected ||
+          form.getAll("token").length !== 1 ||
+          !sameSecret(form.get("token"), expected)
+        )
           return page(
             'This setup link is not valid. Run "paws setup-link" on the server for the current link.',
             403,
           );
+        if (client === undefined) {
+          if (!options.setup?.configure || !options.secretsDir)
+            return json({ error: GITHUB_NOT_CONFIGURED }, 503);
+          if (!posting) return githubSetupPage(origin, expected);
+          let fields: GitHubAppFields;
+          try {
+            fields = githubSetupFields(form);
+          } catch {
+            return githubSetupPage(
+              origin,
+              expected,
+              "Enter the numeric App ID, client ID, client secret, webhook secret and an RSA private key in PEM format.",
+            );
+          }
+          const stored = await store.run((q) => readSecretSteps(q, GITHUB_APP_RECORD));
+          if (options.setup.verify) {
+            const verified = await options.setup
+              .verify(fields, AbortSignal.any([request.signal, AbortSignal.timeout(30000)]))
+              .catch(() => false);
+            if (!verified)
+              return githubSetupPage(
+                origin,
+                expected,
+                "GitHub could not verify this App. Check the App ID, client ID and private key, then try again.",
+              );
+          }
+          setup = {
+            fields,
+            version: stored?.version ?? null,
+            tokenHash: workspaceTokenHash(expected),
+            secretsDir: options.secretsDir,
+          };
+          client = fields;
+        } else if (posting) return page("The GitHub App is already configured.", 409);
         bootstrap = await issueWorkspaceBootstrap(options.store, null, now());
       }
+      if (client === undefined) return json({ error: GITHUB_NOT_CONFIGURED }, 503);
       return beginGitHubSignIn(options.store, {
         client,
+        setup,
         origin,
         now: now(),
         bootstrap,
@@ -274,7 +348,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     const failures = limits.failedCallbacksPerIp.check(ip);
     if (!failures.allowed) return limited(limits.failedCallbacksPerIp, failures.retryAfterSeconds);
     const response =
-      client === undefined
+      client === undefined && !options.setup?.configure
         ? json({ error: GITHUB_NOT_CONFIGURED }, 503)
         : await githubCallback(request, client);
     if (response.status !== 303) limits.failedCallbacksPerIp.record(ip);
@@ -282,7 +356,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   }
   async function githubCallback(
     request: Request,
-    client: { clientId: string; clientSecret: string },
+    client: GitHubAppClient | undefined,
   ): Promise<Response> {
     const refuse = (message: string) => {
       const refusal = page(message, 403);
@@ -291,23 +365,64 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     };
     try {
       const result = await completeGitHubSignIn(options.store, request, {
+        secretsDir: options.secretsDir,
         client,
         origin,
         now: now(),
         fetch: options.fetch ?? fetch,
       });
+      if (result.setup && "sessionHash" in result.setup) {
+        if (!options.secretsDir) return refuse("GitHub App changes are unavailable.");
+        await finishGitHubAppRotation(store, request, result.setup, {
+          githubId: result.user.id,
+          now: now(),
+          secretsDir: options.secretsDir,
+        });
+        return new Response(null, {
+          status: 303,
+          headers: {
+            location: dashboardPath("/workspace/integrations"),
+            "set-cookie": CLEAR_LOGIN_COOKIE,
+            "cache-control": "no-store",
+            "referrer-policy": "no-referrer",
+          },
+        });
+      }
       let workspace: { id: string } | null;
       let userId: string;
       if (result.bootstrapHash !== null) {
-        const claimed = await claimStandaloneWorkspace(options.store, {
+        const setup = result.setup;
+        const { secretsDir } = options;
+        const configure = options.setup?.configure;
+        if (setup) {
+          const token = await options.setup?.token();
+          if (
+            !token ||
+            !secretsDir ||
+            !configure ||
+            githubClient() ||
+            !sameSecret(workspaceTokenHash(token), setup.tokenHash)
+          )
+            return refuse("The GitHub App setup is no longer valid.");
+        }
+        const input = {
           tokenHash: result.bootstrapHash,
           workspaceId: workspaceId(now()),
           name: options.setup?.name ?? "Paws",
           github: result.user,
           newUserId: workspaceId(now()),
           now: now(),
+        };
+        // Security: A losing claim or failed credential write must leave both the admin and App unchanged.
+        const claimed = await store.transaction(function* (q) {
+          const owner = yield* claimStandaloneWorkspaceSteps(q, input);
+          if (setup) yield* saveGitHubAppSteps(q, setup, secretsDir!, input.now, configure);
+          return owner;
         });
-        await options.setup?.forget();
+        if (setup) await refreshStoredSecrets();
+        await options.setup
+          ?.forget()
+          .catch((error) => journalCaught(error, "access.forgetSetup", null));
         workspace = claimed.workspace;
         userId = claimed.userId;
       } else {
@@ -336,8 +451,16 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         refusal.headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
         return refusal;
       }
-      journalCaught(error, "access.githubCallback", null);
-      return json({ error: "GitHub sign-in could not be completed. Start sign-in again." }, 400);
+      journalCaught(new Error("GitHub sign-in failed."), "access.githubCallback", null);
+      const response = json(
+        {
+          error:
+            "GitHub sign-in could not be completed. Start sign-in again or reopen the private setup link.",
+        },
+        400,
+      );
+      response.headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
+      return response;
     }
   }
   async function sessionRoutes(request: Request, url: URL, path: string): Promise<Response> {
@@ -357,7 +480,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           ? {
               error: "Sign in to Paws.",
               signIn,
-              configured: options.githubAttributionClient !== undefined,
+              configured: githubClient() !== undefined,
             }
           : { error: "Sign in to Paws." },
         401,

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INSTALLATION_PERMISSIONS } from "../../packages/plugin-github/src/github";
-import { useMemorySettings } from "../../src/config";
+import { saveGitHubAppFields, useMemorySettings } from "../../src/config";
 import { replaceWorkspaceRepositories, standaloneTeamId } from "../../src/db";
 import { startServer } from "../../src/server";
 import { createWorkspaceAccess, type WorkspaceAccess } from "../../src/workspace";
@@ -42,6 +42,13 @@ const generated = Bun.spawnSync([
   "subjectAltName=IP:127.0.0.1",
 ]);
 if (generated.exitCode !== 0) throw new Error("Could not create the disposable HTTPS identity.");
+await saveGitHubAppFields(home, {
+  appId: "99",
+  clientId: "Iv1.fixture",
+  clientSecret: "synthetic-client-secret",
+  privateKeyPem: readFileSync(key, "utf8"),
+  webhookSecret: "synthetic-webhook-secret",
+});
 let installed = false;
 let unavailable = false;
 let hiddenRepository: string | null = null;
@@ -161,14 +168,7 @@ const server = startServer({
   db,
   webhooks: false,
   tls: { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") },
-  statusEnv: {
-    PAWS_HOME: home,
-    GITHUB_AUTH: "app",
-    GITHUB_APP_ID: "99",
-    PAWS_GITHUB_CLIENT_ID: "Iv1.fixture",
-    PAWS_GITHUB_CLIENT_SECRET: "synthetic-client-secret",
-    GITHUB_APP_PRIVATE_KEY_PATH: key,
-  },
+  statusEnv: { PAWS_HOME: home },
   workspaceAccess: ready.promise,
   agentSettings: {
     home: root,

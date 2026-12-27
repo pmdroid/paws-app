@@ -389,7 +389,7 @@ describe("a start that is refused", () => {
     const secrets = join(home, "secrets");
     mkdirSync(secrets, { recursive: true, mode: 0o700 });
     writeSecretFile(join(secrets, "github-app.json"), "{}");
-    expect(await startError(localEnv(home))).toContain("github-browser-app.json is set or saved");
+    expect(await startError(localEnv(home))).toContain("github-app.json is set or saved");
     await withHomeStore(home, async (db) => expect(await modes(db)).toEqual([]));
   }, 60_000);
 

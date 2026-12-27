@@ -32,7 +32,7 @@ export { decideWorkspaceMode } from "./mode";
 export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 
 export { handleWorkspaceGitHubIntegration } from "./github-integration";
-export { GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
+export { beginGitHubAppRotation, GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
 export { delegatorCommitCredit, delegatorPullRequestToken } from "./commit-attribution";
 
 export { readWorkspaceJson } from "./administration";

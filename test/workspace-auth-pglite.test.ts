@@ -104,6 +104,7 @@ describePglite((open) => {
     expect(await db.run((q) => consumeWorkspaceOAuthRequestSteps(q, "s", "b", 0))).toEqual({
       ...request,
       assignmentHash: null,
+      sealedSetup: "",
     });
     expect(await db.run((q) => consumeWorkspaceOAuthRequestSteps(q, "s", "b", 0))).toBeNull();
 

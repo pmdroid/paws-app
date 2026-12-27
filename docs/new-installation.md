@@ -53,14 +53,9 @@ PAWS_TLS_KEY_PATH=/home/you/paws-tls/tls.key
 PAWS_TLS_CERT_PATH=/home/you/paws-tls/tls.crt
 PAWS_RUNNER_HOST=0.0.0.0
 PAWS_RUNNER_PORT=8788
-GITHUB_APP_ID=123456
-PAWS_GITHUB_CLIENT_ID=<client ID>
-PAWS_GITHUB_CLIENT_SECRET=<client secret>
-GITHUB_APP_PRIVATE_KEY_PATH=/home/you/paws-tls/github-app.pem
-GITHUB_WEBHOOK_SECRET=<webhook secret>
 ```
 
-- Run `chmod 600` on this file and on both keys. Paws doesn't start when other users can read the TLS key, and the GitHub check fails when they can read the App's key.
+- Run `chmod 600` on this file and the TLS key. Paws refuses to start when other users can read the TLS key.
 - Paws keeps its data in `~/.paws`. If an earlier Paws used that folder, set `PAWS_HOME` to the full path of a new one, such as `/home/you/.paws-new`. For a database of your own, set `PAWS_DATABASE_URL` as in [Postgres](postgres.md).
 - Behind a proxy that ends HTTPS, see [Behind a proxy](workspace-access.md#behind-a-proxy).
 - If only your tailnet reaches Paws, see [Paws reachable only on Tailscale](create-vm.md#paws-reachable-only-on-tailscale).
@@ -96,7 +91,7 @@ While Paws runs, open a second terminal in the repository folder:
 bun --env-file="$HOME/paws.env" run paws setup-link
 ```
 
-Open the link and sign in with GitHub. The first person who does is the admin, and the link stops working. If you ever can't sign in, [make an admin link](workspace-access.md#when-nobody-can-sign-in).
+Open the private link, [enter the GitHub App credentials](github-app.md#configure-paws) in the browser and sign in with GitHub. The first person who does is the admin, and the link stops working. If you ever can't sign in, [make an admin link](workspace-access.md#when-nobody-can-sign-in).
 
 Then set up the rest in the dashboard:
 

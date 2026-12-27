@@ -56,6 +56,10 @@ export const OTHER_ROUTES: RouteEntry[] = [
     publicReason: "redirects to the dashboard evidence page",
   }),
   api("*", "/api/*", "preserved", "src/server", { sample: "/api/unknown" }),
+  api("POST", "/setup", "delegated", "src/workspace", {
+    anonymous: 403,
+    publicReason: "the first admin needs a private setup token and matching origin",
+  }),
   api("GET", "/setup", "delegated", "src/workspace", {
     anonymous: 403,
     publicReason: "first-run setup before any session exists",

@@ -20,7 +20,6 @@ type Workspace = {
 export function createGitHubSetupPages(options: {
   store: Db;
   home: string;
-  env: Record<string, string | undefined>;
   github: GitHubSetupCalls;
   repositories: Parameters<typeof createInstallationRepositoryCache>[0]["read"];
   workspace: () => Promise<Workspace>;
@@ -33,7 +32,6 @@ export function createGitHubSetupPages(options: {
       const shared = {
         store: options.store,
         home: options.home,
-        env: options.env,
         github: options.github,
         origin: workspace.origin,
         cache,

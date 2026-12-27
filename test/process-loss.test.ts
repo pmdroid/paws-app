@@ -1,6 +1,7 @@
+import { sealGitHubAppFields } from "../src/config";
 import { afterEach, expect, test } from "bun:test";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { JOB_KIND, type Checkpoint } from "../src/core";
@@ -17,6 +18,7 @@ import {
   saveArtifact,
   stopInstance,
   storeArtifactObjectSteps,
+  writeSecretSteps,
   type Db,
 } from "../src/db";
 import { worktreeBranch } from "../src/loop";
@@ -32,7 +34,6 @@ import { waitFor } from "./wait-for";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const KEY = randomBytes(32).toString("base64");
-const LINEAR_SECRET = "acme-linear-webhook-secret";
 const GITHUB_SECRET = "acme-github-webhook-secret";
 const HEAD = "a".repeat(40);
 const checkpoint: Checkpoint = { phase: "running", wipCommit: "wip", turn: 1, baseSha: "base" };
@@ -63,8 +64,6 @@ async function spawnPaws(role: "web" | "worker", shared: Record<string, string>)
     PAWS_PUBLIC_DASHBOARD: "1",
     PAWS_PUBLIC_URL: "https://paws.test",
     PAWS_PUBLIC_TLS: "proxy",
-    LINEAR_WEBHOOK_SECRET: LINEAR_SECRET,
-    GITHUB_WEBHOOK_SECRET: GITHUB_SECRET,
   });
   const proc = Bun.spawn(
     ["bun", "--no-env-file", "--preload", "./test/fixtures/external-fetch.ts", "src/index.ts"],
@@ -228,17 +227,23 @@ function startFakeExternal(branch: () => string) {
   return { calls, url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
 }
 
-function githubApp(dir: string) {
+async function saveApp(db: Db, home: string) {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const keyPath = join(dir, "github-app.pem");
-  writeFileSync(keyPath, privateKey.export({ type: "pkcs1", format: "pem" }), { mode: 0o600 });
-  return {
-    GITHUB_APP_ID: "4242",
-    GITHUB_APP_INSTALLATION_ID: "77",
-    GITHUB_APP_PRIVATE_KEY_PATH: keyPath,
-    PAWS_GITHUB_CLIENT_ID: "Iv1.acme",
-    PAWS_GITHUB_CLIENT_SECRET: "acme-client-secret",
-  };
+  const original = process.env.PAWS_SECRET_KEY;
+  process.env.PAWS_SECRET_KEY = KEY;
+  try {
+    const { name, ciphertext } = sealGitHubAppFields(home, {
+      appId: "4242",
+      clientId: "Iv1.acme",
+      clientSecret: "acme-client-secret",
+      privateKeyPem: privateKey.export({ type: "pkcs1", format: "pem" }).toString(),
+      webhookSecret: GITHUB_SECRET,
+    });
+    await db.run((q) => writeSecretSteps(q, name, ciphertext, null));
+  } finally {
+    if (original === undefined) delete process.env.PAWS_SECRET_KEY;
+    else process.env.PAWS_SECRET_KEY = original;
+  }
 }
 
 const jobsOf = async (db: Db, queue: string) =>
@@ -257,11 +262,11 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   cleanups.push(() => rmSync(keys, { recursive: true, force: true }));
   const shared = {
     ...s3.env,
-    ...githubApp(keys),
     PAWS_DATABASE_URL: server.url,
     PAWS_TEST_EXTERNAL_URL: external.url,
   };
 
+  await saveApp(db, keys);
   await installPackagedPlugin(db, "github");
   const now = Date.now();
   await insertQueuedItem(db, { id: "acme-1", sessionKey: "acme-session", now });

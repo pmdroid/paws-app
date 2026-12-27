@@ -1,8 +1,7 @@
-import { readSecretFile, saveSecret, secretFileExists } from "../credentials";
+import { GITHUB_APP_RECORD, sealSecret, readSecretFile, saveSecret } from "../credentials";
 import { createPrivateKey } from "node:crypto";
 import { join } from "node:path";
-import type { EnvSource } from "./env";
-import { envSetting, settingSources } from "./env-settings";
+import { z } from "zod";
 import { pawsPaths } from "./paths";
 
 export type GitHubAppCredentials = {
@@ -14,21 +13,21 @@ export type GitHubAppCredentials = {
   webhookSecret: string | null;
 };
 
-const APP_RECORD = "github-browser-app.json";
+export { GITHUB_APP_RECORD };
 
-function readRecord(path: string, label: string): Record<string, unknown> | null {
-  if (!secretFileExists(path)) return null;
+function readSavedGitHubApp(home: string): Record<string, unknown> {
+  const path = join(pawsPaths(home).secretsDir, GITHUB_APP_RECORD);
   try {
-    const parsed: unknown = JSON.parse(readSecretFile(path, false)!);
+    const contents = readSecretFile(path, false);
+    if (contents === null) return {};
+    const parsed: unknown = JSON.parse(contents);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error();
     return parsed as Record<string, unknown>;
   } catch {
-    throw new Error(`Could not read secrets/${label}. Save the GitHub App again in Settings.`);
+    throw new Error(
+      `Could not read secrets/${GITHUB_APP_RECORD}. Save the GitHub App again in Settings.`,
+    );
   }
-}
-
-function readSavedGitHubApp(home: string): Record<string, unknown> {
-  return readRecord(join(pawsPaths(home).secretsDir, APP_RECORD), APP_RECORD) ?? {};
 }
 
 function text(value: unknown): string | null {
@@ -38,42 +37,67 @@ function text(value: unknown): string | null {
 function usableKey(pem: string | null): string | null {
   if (pem === null) return null;
   try {
-    createPrivateKey(pem);
+    if (createPrivateKey(pem).asymmetricKeyType !== "rsa") return null;
     return pem;
   } catch {
     return null;
   }
 }
 
-function privateKey(env: EnvSource, saved: Record<string, unknown>): string | null {
-  const path = envSetting(env, "github", "privateKeyPath");
-  if (path === undefined) return usableKey(text(saved.privateKeyPem));
-  try {
-    return usableKey(text(readSecretFile(path, false)));
-  } catch {
-    return null;
-  }
+const value = z.string().trim().min(1).max(4096).regex(/^\S+$/);
+const appSchema = z.strictObject({
+  appId: z
+    .string()
+    .trim()
+    .regex(/^[1-9][0-9]{0,19}$/),
+  clientId: value,
+  clientSecret: value,
+  privateKeyPem: z
+    .string()
+    .max(8192)
+    .refine((pem) => usableKey(pem) !== null),
+  webhookSecret: z
+    .string()
+    .max(4096)
+    .refine((secret) => secret.trim().length > 0),
+});
+export type GitHubAppFields = z.infer<typeof appSchema>;
+
+export function validateGitHubAppFields(input: unknown): GitHubAppFields {
+  const parsed = appSchema.safeParse(input);
+  if (!parsed.success)
+    throw new Error(
+      "Enter a numeric App ID, an RSA private key in PEM format, a webhook secret, an OAuth client ID and an OAuth client secret.",
+    );
+  return parsed.data;
 }
 
-export function gitHubAppSources(home: string, env: EnvSource) {
+export function sealGitHubAppFields(home: string, input: GitHubAppFields) {
+  return {
+    name: GITHUB_APP_RECORD,
+    ciphertext: sealSecret(pawsPaths(home).secretsDir, GITHUB_APP_RECORD, JSON.stringify(input)),
+  };
+}
+
+export function gitHubAppSources(home: string) {
   const saved = readSavedGitHubApp(home);
-  return settingSources(env, "github", { ...saved, privateKeyPath: saved.privateKeyPem });
-}
-
-export function gitHubWebhookSecret(home: string, env: EnvSource): string | null {
-  return (
-    envSetting(env, "github", "webhookSecret") ??
-    text(readSavedGitHubApp(home).webhookSecret) ??
-    null
+  return Object.fromEntries(
+    Object.keys(appSchema.shape).map((field) => [
+      field,
+      { source: text(saved[field]) ? "settings" : "unset" },
+    ]),
   );
 }
 
-export function gitHubWebhookSecrets(home: string, env: EnvSource): string[] {
+export function gitHubWebhookSecret(home: string): string | null {
+  return text(readSavedGitHubApp(home).webhookSecret);
+}
+
+export function gitHubWebhookSecrets(home: string): string[] {
   const saved = savedGitHubWebhookSecrets(home);
-  const fromEnv = envSetting(env, "github", "webhookSecret");
-  const secrets =
-    fromEnv === undefined ? [saved.webhookSecret, saved.pendingWebhookSecret] : [fromEnv];
-  return secrets.filter((secret): secret is string => !!secret);
+  return [saved.webhookSecret, saved.pendingWebhookSecret].filter(
+    (secret): secret is string => !!secret,
+  );
 }
 
 export function savedGitHubWebhookSecrets(home: string) {
@@ -96,54 +120,24 @@ export async function saveGitHubWebhookSecrets(home: string, secrets: Record<str
 
 export async function saveGitHubAppFields(home: string, fields: Record<string, unknown>) {
   await saveSecret(
-    join(pawsPaths(home).secretsDir, APP_RECORD),
+    join(pawsPaths(home).secretsDir, GITHUB_APP_RECORD),
     JSON.stringify({ ...readSavedGitHubApp(home), ...fields }),
   );
 }
 
-export function loadGitHubAppCredentials(
-  home: string,
-  env: EnvSource,
-): GitHubAppCredentials | null {
+export function loadGitHubAppCredentials(home: string): GitHubAppCredentials | null {
   const saved = readSavedGitHubApp(home);
-  const field = (name: "appId" | "clientId" | "clientSecret") =>
-    text(envSetting(env, "github", name)) ?? text(saved[name]);
-  const appId = field("appId");
-  const clientId = field("clientId");
-  const clientSecret = field("clientSecret");
-  const keyConfigured =
-    envSetting(env, "github", "privateKeyPath") !== undefined || text(saved.privateKeyPem) !== null;
-  if (appId === null || clientId === null || clientSecret === null || !keyConfigured) return null;
+  const appId = text(saved.appId);
+  const clientId = text(saved.clientId);
+  const clientSecret = text(saved.clientSecret);
+  const key = text(saved.privateKeyPem);
+  if (!appId || !clientId || !clientSecret || !key) return null;
   return {
     appId,
     clientId,
     clientSecret,
-    privateKeyPem: privateKey(env, saved),
-    installationId: env.GITHUB_APP_INSTALLATION_ID ?? text(saved.installationId),
-    webhookSecret: gitHubWebhookSecret(home, env),
+    privateKeyPem: usableKey(key),
+    installationId: text(saved.installationId),
+    webhookSecret: text(saved.webhookSecret),
   };
-}
-
-export async function importLegacyGitHubApp(home: string, env: EnvSource): Promise<void> {
-  const dir = pawsPaths(home).secretsDir;
-  if (secretFileExists(join(dir, APP_RECORD))) return;
-  const legacy = readRecord(join(dir, "github-app.json"), "github-app.json");
-  const webhookSecret = text(readSecretFile(join(dir, "github-webhook"), false)?.trim());
-  if (legacy === null && (webhookSecret === null || !loadGitHubAppCredentials(home, env))) return;
-  const keyPath = text(legacy?.privateKeyPath);
-  let privateKeyPem = text(legacy?.privateKeyPem);
-  try {
-    privateKeyPem ??= keyPath === null ? null : text(readSecretFile(keyPath, false));
-  } catch {
-    privateKeyPem = null;
-  }
-  const { privateKeyPath: _, ...record } = legacy ?? {};
-  await saveSecret(
-    join(dir, APP_RECORD),
-    JSON.stringify({
-      ...record,
-      ...(privateKeyPem === null ? {} : { privateKeyPem }),
-      ...(text(record.webhookSecret) || webhookSecret === null ? {} : { webhookSecret }),
-    }),
-  );
 }

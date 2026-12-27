@@ -30,8 +30,7 @@ import type { DoctorCheck } from "./doctor";
 
 export type GitHubDoctorFacts = {
   appId: string | null;
-  privateKeyPath: string | null;
-  privateKeyReadable?: boolean;
+  privateKeyReadable: boolean;
 };
 
 export type ProbeFacts = {
@@ -40,7 +39,6 @@ export type ProbeFacts = {
     where: string;
     count: number;
     failed: string[];
-    stored: string[] | null;
     files?: { kept: number; retired: string[] };
   };
   githubDoctor: GitHubDoctorFacts;
@@ -91,12 +89,11 @@ export async function realProbeFacts(
     configError: runtime.configError,
     githubDoctor: {
       appId: runtime.env.githubAppId,
-      privateKeyPath: runtime.env.githubAppPrivateKeyPath,
-      privateKeyReadable: Boolean(loadGitHubAppCredentials(runtime.env.home, env)?.privateKeyPem),
+      privateKeyReadable: Boolean(loadGitHubAppCredentials(runtime.env.home)?.privateKeyPem),
     },
     codeHost: codeHostRows,
     webhooks: runtime.webhooks,
-    githubWebhookSecret: gitHubWebhookSecret(runtime.env.home, env) !== null,
+    githubWebhookSecret: gitHubWebhookSecret(runtime.env.home) !== null,
     githubDelivery: await readPawsDb(store, (db) => db.run(latestGitHubDeliverySteps)),
     workspace: await readPawsDb(store, (db) => db.run(oldestWorkspaceNameSteps)),
     publicUrl: runtime.publicUrl,

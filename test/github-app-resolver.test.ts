@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createCodeHostContext, createWorkspaceGitHubActivation } from "../src/auth";
 import {
   gitHubWebhookSecret,
-  importLegacyGitHubApp,
+  validateGitHubAppFields,
   loadGitHubAppCredentials,
   loadRuntime,
 } from "../src/config";
@@ -43,48 +43,61 @@ const savedApp = (key: string, webhookSecret: string) => ({
   clientId: "settings-client",
   clientSecret: "settings-secret-marker",
   privateKeyPem: key,
-  privateKeyPath: "/nowhere/github-app.pem",
   webhookSecret,
   installationId: null,
 });
 
-test("the environment wins per field and its key is read from its path", async () => {
+test("GitHub App settings are read only from Paws, including the webhook secret", async () => {
   const dir = tempHome();
-  const envKey = pem();
-  writeFileSync(join(dir, "env.pem"), envKey, { mode: 0o600 });
-  await record(dir, savedApp(pem(), "settings-webhook-marker"));
+  writeFileSync(join(dir, "env.pem"), pem(), { mode: 0o600 });
   const env = {
     PAWS_HOME: dir,
     GITHUB_APP_ID: "22",
+    PAWS_GITHUB_CLIENT_ID: "env-client",
     PAWS_GITHUB_CLIENT_SECRET: "env-secret-marker",
+    GITHUB_APP_INSTALLATION_ID: "42",
     GITHUB_APP_PRIVATE_KEY_PATH: join(dir, "env.pem"),
     GITHUB_WEBHOOK_SECRET: "env-webhook-marker",
   };
-  expect(loadGitHubAppCredentials(dir, env)).toEqual({
-    appId: "22",
-    clientId: "settings-client",
-    clientSecret: "env-secret-marker",
-    privateKeyPem: envKey,
-    installationId: null,
-    webhookSecret: "env-webhook-marker",
+  expect(loadRuntime(env).env).toMatchObject({ githubAppId: null, githubWebhookSecret: null });
+  const app = savedApp(pem(), "settings-webhook-marker");
+  await record(dir, app);
+  expect(loadRuntime(env).env).toMatchObject({
+    githubAppId: "11",
+    githubWebhookSecret: app.webhookSecret,
   });
-  expect(loadRuntime(env).env.githubWebhookSecret).toBe("env-webhook-marker");
+  expect(loadGitHubAppCredentials(dir)).toEqual(app);
 });
 
-test("a missing or unusable key fails closed instead of falling back to the saved one", async () => {
+test("the setup form requires all five App fields and never echoes invalid credentials", () => {
+  const { installationId: _, ...app } = savedApp(pem(), "settings-webhook-marker");
+  expect(validateGitHubAppFields(app)).toEqual(app);
+  for (const patch of [
+    { appId: "-1" },
+    { clientId: "" },
+    { clientSecret: " " },
+    { privateKeyPem: "not a key" },
+    { webhookSecret: "" },
+    { privateKeyPath: "/tmp/key" },
+  ]) {
+    expect(() => validateGitHubAppFields({ ...app, ...patch })).toThrow(
+      /^Enter a numeric App ID, an RSA private key in PEM format, a webhook secret, an OAuth client ID and an OAuth client secret\.$/,
+    );
+  }
+});
+
+test("an invalid stored key is unavailable and a key path is ignored", async () => {
   const dir = tempHome();
-  await record(dir, savedApp(pem(), "settings-webhook-marker"));
-  const env = { GITHUB_APP_PRIVATE_KEY_PATH: join(dir, "missing.pem") };
-  expect(loadGitHubAppCredentials(dir, env)?.privateKeyPem).toBeNull();
-  expect(() => createWorkspaceGitHubActivation({} as Db, dir, env).template()).toThrow(
+  const privateKeyPath = join(dir, "key.pem");
+  writeFileSync(privateKeyPath, pem(), { mode: 0o600 });
+  await record(dir, { ...savedApp("bad", "settings-webhook-marker"), privateKeyPath });
+  expect(loadGitHubAppCredentials(dir)?.privateKeyPem).toBeNull();
+  expect(() => createWorkspaceGitHubActivation({} as Db, dir).template()).toThrow(
     "GitHub App key unavailable.",
   );
-  writeFileSync(join(dir, "bad.pem"), "not a key", { mode: 0o600 });
-  const bad = { GITHUB_APP_PRIVATE_KEY_PATH: join(dir, "bad.pem") };
-  expect(loadGitHubAppCredentials(dir, bad)?.privateKeyPem).toBeNull();
 });
 
-test("the legacy names are read only by the import", async () => {
+test("the legacy names are ignored and left intact", async () => {
   const dir = tempHome();
   const key = pem();
   writeFileSync(join(dir, "secrets", "legacy.pem"), key, { mode: 0o600 });
@@ -98,17 +111,10 @@ test("the legacy names are read only by the import", async () => {
     }),
   );
   await saveSecret(join(dir, "secrets", "github-webhook"), "legacy-webhook-marker");
-  expect(loadGitHubAppCredentials(dir, {})).toBeNull();
-  expect(gitHubWebhookSecret(dir, {})).toBeNull();
-  await importLegacyGitHubApp(dir, {});
-  expect(loadGitHubAppCredentials(dir, {})).toMatchObject({
-    appId: "33",
-    privateKeyPem: key,
-    webhookSecret: "legacy-webhook-marker",
-  });
+  expect(loadGitHubAppCredentials(dir)).toBeNull();
+  expect(gitHubWebhookSecret(dir)).toBeNull();
   await record(dir, savedApp(key, "rotated-webhook-marker"));
-  await importLegacyGitHubApp(dir, {});
-  expect(gitHubWebhookSecret(dir, {})).toBe("rotated-webhook-marker");
+  expect(gitHubWebhookSecret(dir)).toBe("rotated-webhook-marker");
   expect(readSecretFile(join(dir, "secrets", "github-webhook"))).toBe("legacy-webhook-marker");
 });
 
@@ -155,15 +161,14 @@ async function rotatedConnection(server: Record<string, string> = {}) {
     generation: 0,
   };
   const current = pem();
-  writeFileSync(join(dir, "current.pem"), current, { mode: 0o600 });
-  const env = {
-    GITHUB_APP_ID: "11",
-    PAWS_GITHUB_CLIENT_ID: "app-client",
-    PAWS_GITHUB_CLIENT_SECRET: "server-secret-marker",
-    GITHUB_APP_PRIVATE_KEY_PATH: join(dir, "current.pem"),
+  await record(dir, {
+    appId: "11",
+    clientId: "app-client",
+    clientSecret: "server-secret-marker",
+    privateKeyPem: current,
     ...server,
-  };
-  const activation = createWorkspaceGitHubActivation(db, dir, env);
+  });
+  const activation = createWorkspaceGitHubActivation(db, dir);
   await activation.save("secret-1", stored);
   await seed(
     db,
@@ -188,8 +193,8 @@ async function rotatedConnection(server: Record<string, string> = {}) {
     await activation.resolve("acme/widgets"),
     activation.connection("secret-1", 5),
   ];
-  const listed = () => createCodeHostContext({ db, home: dir, env }).connections.list();
-  return { close, dir, env, stored, current, activation, reads, listed };
+  const listed = () => createCodeHostContext({ db, home: dir }).connections.list();
+  return { close, dir, stored, current, activation, reads, listed };
 }
 
 test("stored connections use the server's current key and client secret for the same App", async () => {
@@ -213,9 +218,9 @@ test("stored connections use the server's current key and client secret for the 
 
 test("stored connections keep their copy when the server names another App or has no key", async () => {
   for (const server of [
-    { GITHUB_APP_ID: "12" },
-    { PAWS_GITHUB_CLIENT_ID: "other-client" },
-    { GITHUB_APP_PRIVATE_KEY_PATH: "/nowhere/missing.pem" },
+    { appId: "12" },
+    { clientId: "other-client" },
+    { privateKeyPem: "bad" },
   ] as Record<string, string>[]) {
     const f = await rotatedConnection(server);
     try {

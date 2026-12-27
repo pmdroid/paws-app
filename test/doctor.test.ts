@@ -74,7 +74,7 @@ test("doctor reports the local prerequisites and skips webhook checks", () => {
 
 test("doctor reports where secrets are read from and fails when the key does not decrypt them", () => {
   const ready = probe(true);
-  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [], stored: [] };
+  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [] };
   expect(doctorChecks(ready).find((item) => item.name === "secrets")).toMatchObject({
     ok: true,
     detail: expect.stringContaining("3 read from the database secret table"),
@@ -102,7 +102,7 @@ test("doctor reports where secrets are read from and fails when the key does not
 
 test("doctor warns about secret files still on disk and names the retired copies", () => {
   const ready = probe(true);
-  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [], stored: [] };
+  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [] };
   expect(doctorChecks(ready).some((item) => item.name.startsWith("secret-files"))).toBe(false);
   ready.facts.secrets.files = { kept: 2, retired: [".retired-20261128T101500Z"] };
   const checks = doctorChecks(ready);
@@ -237,7 +237,6 @@ test("doctor names what is missing and does not print secret values", () => {
 
 test("doctor reads the GitHub App key and webhook secret the resolver picks", () => {
   const saved = probe(true);
-  saved.facts.githubDoctor = { ...githubReady(), privateKeyPath: null, privateKeyReadable: true };
   saved.facts.githubWebhookSecret = true;
   const checks = doctorChecks(saved);
   expect(checks.find((item) => item.name === "github-app")).toMatchObject({
@@ -251,13 +250,11 @@ test("doctor reads the GitHub App key and webhook secret the resolver picks", ()
     ok: false,
     detail: "GitHub App private key is not a usable key",
   });
-  saved.facts.githubDoctor = { ...githubReady(), privateKeyPath: null, privateKeyReadable: false };
-  expect(doctorChecks(saved).find((item) => item.name === "github-app")?.ok).toBe(false);
 });
 
 test("doctor shows whether GitHub webhook deliveries arrive", () => {
   const waiting = probe(true);
-  waiting.env.GITHUB_WEBHOOK_SECRET = "github-secret";
+  waiting.facts.githubWebhookSecret = true;
   const missing = doctorChecks(waiting).find((item) => item.name === "github-webhook");
   expect(missing).toMatchObject({
     ok: false,
@@ -417,7 +414,7 @@ test("Doctor shows the code host's own rows, and names the plugin that is missin
   ready.facts = {
     ...ready.facts,
     codeHost: null,
-    githubDoctor: { appId: null, privateKeyPath: null },
+    githubDoctor: { appId: null, privateKeyReadable: false },
   };
   const checks = doctorChecks(ready);
   expect(checks.every((item) => item.ok)).toBe(true);
@@ -516,9 +513,6 @@ function probe(
     which(bin) {
       return ok ? `/usr/bin/${bin}` : null;
     },
-    stat() {
-      return ok ? { mode: 0o100600 } : null;
-    },
     canWrite() {
       return ok;
     },
@@ -528,7 +522,7 @@ function probe(
 function githubReady(): GitHubDoctorFacts {
   return {
     appId: "99",
-    privateKeyPath: "/tmp/paws-home/.paws/secrets/github-app.pem",
+    privateKeyReadable: true,
   };
 }
 
@@ -558,7 +552,7 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
     configError: null,
     githubDoctor: {
       appId: null,
-      privateKeyPath: "/tmp/missing.pem",
+      privateKeyReadable: false,
     },
     codeHost: [],
     webhooks: false,
@@ -582,7 +576,7 @@ test("an empty local Paws passes, and a broken one still fails", () => {
       facts: {
         ...site.facts,
         repos: [],
-        githubDoctor: { ...redFacts({}).githubDoctor, privateKeyPath: null },
+        githubDoctor: redFacts({}).githubDoctor,
         pawsConfig: { ok: false, detail: "no repository is chosen" },
         workspace: "Local Paws",
         local: true,

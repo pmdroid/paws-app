@@ -60,9 +60,6 @@ import {
 } from "./session-mirror";
 
 export const LINEAR_SOURCE_ENV = {
-  clientId: "LINEAR_CLIENT_ID",
-  clientSecret: "LINEAR_CLIENT_SECRET",
-  webhookSecret: "LINEAR_WEBHOOK_SECRET",
   webhooks: "PAWS_WEBHOOKS",
   team: ["LINEAR_TEAM_ID", "LINEAR_TEAM"],
   appUserId: "LINEAR_APP_USER_ID",
@@ -85,19 +82,19 @@ export const linearSourceDefinition = definePlugin({
       clientId: {
         ...TEXT,
         title: "OAuth client ID",
-        description: `From the Paws app in Linear. ${LINEAR_SOURCE_ENV.clientId} wins when it is set.`,
+        description: "From the Paws app in Linear.",
       },
       clientSecret: {
         ...TEXT,
         writeOnly: true,
         title: "OAuth client secret",
-        description: `Saving a new one rotates it. ${LINEAR_SOURCE_ENV.clientSecret} wins when it is set.`,
+        description: "From your Linear OAuth app.",
       },
       webhookSecret: {
         ...TEXT,
         writeOnly: true,
         title: "Webhook signing secret",
-        description: `Saving a new one rotates it. ${LINEAR_SOURCE_ENV.webhookSecret} wins when it is set.`,
+        description: "From the webhook settings in Linear.",
       },
       webhooks: {
         type: "boolean",
@@ -124,11 +121,9 @@ export const linearSourceDefinition = definePlugin({
 export type LinearSourceSettings = {
   clientId: string | null;
   clientSecret: string | null;
-  client: "environment" | "settings" | "unset";
-  /* Security: Set when the client id and secret come from different places. */
-  clientError: string | null;
+  client: "settings" | "unset";
   webhookSecret: string | null;
-  webhook: "environment" | "settings" | "unset";
+  webhook: "settings" | "unset";
   webhooks: boolean;
   team: string | null;
   appUserId: string | null;
@@ -142,40 +137,16 @@ export function linearSourceSettings(config: unknown, env: EnvSource): LinearSou
     const value = saved[name];
     return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
   };
-  const envId = fromEnv(LINEAR_SOURCE_ENV.clientId);
-  const envSecret = fromEnv(LINEAR_SOURCE_ENV.clientSecret);
-  const savedId = fromSaved("clientId");
-  const savedSecret = fromSaved("clientSecret");
-  let client: Pick<LinearSourceSettings, "clientId" | "clientSecret" | "client" | "clientError">;
-  if (envId !== null && envSecret !== null)
-    client = { clientId: envId, clientSecret: envSecret, client: "environment", clientError: null };
-  else if (envId !== null || envSecret !== null) {
-    const [set, other] =
-      envId !== null
-        ? [LINEAR_SOURCE_ENV.clientId, "client secret"]
-        : [LINEAR_SOURCE_ENV.clientSecret, "client id"];
-    const stored = savedId !== null || savedSecret !== null;
-    client = {
-      clientId: null,
-      clientSecret: null,
-      client: "unset",
-      clientError: `The Linear client id and secret must come from one source: ${set} is set in the environment, but the ${other} ${stored ? "comes from Settings" : "is not set"}. Set ${LINEAR_SOURCE_ENV.clientId} and ${LINEAR_SOURCE_ENV.clientSecret} together, or remove ${set} to use Settings.`,
-    };
-  } else if (savedId !== null && savedSecret !== null)
-    client = {
-      clientId: savedId,
-      clientSecret: savedSecret,
-      client: "settings",
-      clientError: null,
-    };
-  else client = { clientId: null, clientSecret: null, client: "unset", clientError: null };
-  const envWebhook = fromEnv(LINEAR_SOURCE_ENV.webhookSecret);
-  const savedWebhook = fromSaved("webhookSecret");
+  const clientId = fromSaved("clientId");
+  const clientSecret = fromSaved("clientSecret");
+  const webhookSecret = fromSaved("webhookSecret");
   const webhooksFlag = env[LINEAR_SOURCE_ENV.webhooks];
   return {
-    ...client,
-    webhookSecret: envWebhook ?? savedWebhook,
-    webhook: envWebhook !== null ? "environment" : savedWebhook !== null ? "settings" : "unset",
+    clientId,
+    clientSecret,
+    client: clientId && clientSecret ? "settings" : "unset",
+    webhookSecret,
+    webhook: webhookSecret ? "settings" : "unset",
     webhooks:
       webhooksFlag !== undefined && webhooksFlag !== ""
         ? webhooksFlag === "1" || webhooksFlag === "true"
@@ -271,12 +242,10 @@ const COMMENT_THREAD_QUERY = `query PawsSourceCommentThread($id: String!) { view
 const USER_QUERY = `query PawsSourceUser($id: String!) { user(id: $id) { id name email active app } }`;
 
 const FIX = {
-  client:
-    "Set LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET together in the service environment, or remove both and save the client in the Linear settings on the Integrations page.",
+  client: "Save the Linear OAuth client ID and secret in Integrations.",
   linear: "Disconnect Linear on the Integrations page and connect it again.",
   team: "Check the Linear team setting, LINEAR_TEAM or LINEAR_TEAM_ID, or clear them to poll every team.",
-  webhook:
-    "Set LINEAR_WEBHOOK_SECRET to the Linear webhook signing secret, or save it in the Linear settings on the Integrations page.",
+  webhook: "Save the Linear webhook signing secret in Integrations.",
   delivery:
     "In Linear, open Settings > API > Applications > Paws, re-enable its webhook at the address the Integrations page shows, and check its recent deliveries.",
 } as const;
@@ -489,7 +458,7 @@ export function createLinearInstallAuth(input: {
   };
 }
 
-/* Security: Linear as a source plugin. It connects a workspace through the source connect flow: the Linear app install with actor=app and PKCE, or the token from the environment. The token, its refresh and the OAuth client stay inside the install; the client and webhook secret are the plugin's settings, so saving new ones rotates them, and the Linear environment variables win over them. */
+/* Security: Linear as a source plugin. It connects a workspace through the source connect flow: the Linear app install with actor=app and PKCE, or the token from the environment. The token, its refresh and the OAuth client stay inside the install; the client and webhook signing secret come only from the plugin's settings. */
 export function createLinearSource(options: LinearSourceOptions = {}): LinearSource {
   const env = options.env ?? {};
   const fetchImpl = options.fetch ?? fetch;
@@ -556,7 +525,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     if (isRecord(flagged) && typeof flagged["reason"] === "string")
       return { connected: false, reason: flagged["reason"] };
     const settings = await clientSettingsOf(context);
-    if (settings.clientError !== null) return { connected: false, reason: settings.clientError };
     if (
       token.clientId !== null &&
       settings.clientId !== null &&
@@ -578,11 +546,9 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     const row = (id: string, ok: boolean, detail: string, fix?: string): IssueProviderHealthRow =>
       ok || fix === undefined ? { id, label: id, ok, detail } : { id, label: id, ok, detail, fix };
     const rows: IssueProviderHealthRow[] = [
-      settings.clientError !== null
-        ? row("linear-client", false, settings.clientError, FIX.client)
-        : settings.client === "unset"
-          ? row("linear-client", false, "no Linear OAuth client", FIX.client)
-          : row("linear-client", true, `OAuth client from ${settings.client}`),
+      settings.client === "unset"
+        ? row("linear-client", false, "no Linear OAuth client", FIX.client)
+        : row("linear-client", true, `OAuth client from ${settings.client}`),
     ];
     const link = await connection(context);
     let reachable = false;
@@ -636,12 +602,8 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     if (settings.webhooks) {
       rows.push(
         (await webhookSecretOf(context)) === null
-          ? row("linear-webhook", false, "LINEAR_WEBHOOK_SECRET is empty", FIX.webhook)
-          : row(
-              "linear-webhook",
-              true,
-              `secret configured (${settings.webhook === "unset" ? "settings" : settings.webhook})`,
-            ),
+          ? row("linear-webhook", false, "no webhook signing secret saved", FIX.webhook)
+          : row("linear-webhook", true, "secret configured (settings)"),
       );
       const session = await context.state.get(WEBHOOK_SESSION);
       const missed = await context.state.get(WEBHOOK_MISSED);
@@ -985,7 +947,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
 
     async start(context, request) {
       const settings = await clientSettingsOf(context);
-      if (settings.clientError !== null) throw new Error(settings.clientError);
       const accessToken = env[LINEAR_SOURCE_ENV.accessToken]?.trim() || null;
       if (accessToken !== null) {
         const refreshToken = env[LINEAR_SOURCE_ENV.refreshToken]?.trim() || null;
@@ -1002,9 +963,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
         };
       }
       if (settings.clientId === null || settings.clientSecret === null)
-        throw new Error(
-          "Save the Linear OAuth client ID and secret first, or set LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET.",
-        );
+        throw new Error("Save the Linear OAuth client ID and secret in Integrations first.");
       const verifier = randomBytes(32).toString("base64url");
       await context.state.setSecret(PKCE, verifier);
       return {

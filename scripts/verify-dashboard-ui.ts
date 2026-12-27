@@ -32,7 +32,7 @@ const out =
   args.find((arg) => !arg.startsWith("--")) ??
   join(process.env.TMPDIR ?? "/tmp", `paws-dashboard-ui-${Date.now()}`);
 mkdirSync(out, { recursive: true });
-const f = await startDashboardFixture({});
+const f = await startDashboardFixture({ trackerSettings: args.includes("--workspace-access") });
 
 const browser = await chromium.launch({
   headless: true,
@@ -99,7 +99,15 @@ async function open(width: number, cookie = f.cookie, timezoneId?: string) {
   const page = await context.newPage();
   await page.route("**/api/workspaces/github-app", (route) =>
     route.fulfill({
-      json: { configured: true, canManage: true, webhookUrl: "", permissions: {}, events: [] },
+      json: {
+        configured: true,
+        canManage: cookie === f.adminCookie,
+        appId: "123",
+        clientId: "Iv1.fixture",
+        webhookUrl: "https://paws.example.com/webhooks/github",
+        permissions: { contents: "write", pull_requests: "write" },
+        events: ["pull_request", "check_run"],
+      },
     }),
   );
   await page.route(/\/api\/workspaces\/github-connect$/, (route) =>
@@ -419,6 +427,8 @@ try {
     for (const width of [1440, 390]) {
       const admin = await open(width, f.adminCookie);
       await verifyIntegrations(admin, width);
+      await verifyTrackerSettings(admin, width);
+      await verifyGitHubAppSettings(admin, width);
       await admin.context().close();
     }
     expect(errors).toEqual([]);
@@ -1361,6 +1371,70 @@ async function captureDesignScreens() {
   }
   expect(errors).toEqual([]);
   console.log(`Captured dashboard screenshots in ${out}`);
+}
+
+async function verifyGitHubAppSettings(admin: Page, width: number) {
+  await admin.getByRole("button", { name: "Edit GitHub App" }).click();
+  const panel = admin.locator("#workspace-github-app-setup");
+  await expect(panel.getByLabel("App ID")).toHaveValue("123");
+  await expect(panel.getByLabel("OAuth client ID")).toHaveValue("Iv1.fixture");
+  const secret = panel.getByLabel("OAuth client secret");
+  await expect(secret).toHaveAttribute("type", "password");
+  await expect(panel.getByLabel("Private key PEM")).toHaveValue("");
+  await panel.screenshot({ path: join(out, `github-app-settings-${width}.png`) });
+  await secret.fill("fixture-new-secret");
+  const redirect = "https://github.com/login/oauth/authorize?client_id=Iv1.fixture";
+  await admin.route(
+    "**/api/workspaces/github-app",
+    (route) => route.fulfill({ json: { redirect } }),
+    { times: 1 },
+  );
+  await admin.route("https://github.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Mock GitHub</title>" }),
+  );
+  const [request] = await Promise.all([
+    admin.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/github-app")),
+    admin.waitForURL(redirect),
+    panel.getByRole("button", { name: "Verify and save with GitHub" }).click(),
+  ]);
+  expect(request.postDataJSON()).toEqual({
+    appId: "123",
+    clientId: "Iv1.fixture",
+    clientSecret: "fixture-new-secret",
+  });
+  await expect(admin).toHaveTitle("Mock GitHub");
+}
+
+async function verifyTrackerSettings(admin: Page, width: number) {
+  const section = admin.locator("[data-issue-source]");
+  const form = section.getByRole("form");
+  const id = form.locator('input[name="clientId"]');
+  const client = form.locator('input[name="clientSecret"]');
+  const webhook = form.locator('input[name="webhookSecret"]');
+  const clientId = `fixture-app-${width}`;
+  const clientSecret = `fixture-client-secret-${width}`;
+  const signingSecret = `fixture-signing-secret-${width}`;
+  await id.fill(clientId);
+  await expect(client).toHaveAttribute("type", "password");
+  await expect(webhook).toHaveAttribute("type", "password");
+  await client.fill(clientSecret);
+  await webhook.fill(signingSecret);
+  const [saved] = await Promise.all([
+    admin.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/settings")),
+    form.getByRole("button", { name: "Save settings" }).click(),
+  ]);
+  expect(saved.ok()).toBe(true);
+  const response = await saved.text();
+  expect(response).not.toContain(clientSecret);
+  expect(response).not.toContain(signingSecret);
+  await expect(section.locator("[data-source-notice]")).toContainText("Saved");
+  await admin.reload();
+  await expect(id).toHaveValue(clientId);
+  for (const field of [client, webhook]) {
+    await expect(field).toHaveValue("");
+    await expect(field).toHaveAttribute("placeholder", "Saved");
+  }
+  await section.screenshot({ path: join(out, `tracker-settings-${width}.png`) });
 }
 
 async function verifyIntegrations(admin: Page, width: number) {

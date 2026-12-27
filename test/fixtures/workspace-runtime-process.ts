@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { get } from "node:https";
+import { request } from "node:https";
 import { join } from "node:path";
 import { setupLink } from "../../src/onboarding";
 import type { HealthReport } from "../../src/server";
@@ -49,18 +49,6 @@ if (mode === "public") {
 }
 const runtimeNativeFetch = fetch;
 globalThis.fetch = mockGitHubSignInFetch;
-if (mode === "public") {
-  source.GITHUB_APP_ID = "1";
-  source.PAWS_GITHUB_CLIENT_ID = "test-client";
-  source.PAWS_GITHUB_CLIENT_SECRET = "fixture-secret";
-  source.GITHUB_APP_PRIVATE_KEY_PATH = join(source.PAWS_HOME!, "fixture.pem");
-  const { privateKey } = generateKeyPairSync("rsa", {
-    modulusLength: 2048,
-    privateKeyEncoding: { type: "pkcs8", format: "pem" },
-    publicKeyEncoding: { type: "spki", format: "pem" },
-  });
-  await Bun.write(source.GITHUB_APP_PRIVATE_KEY_PATH, privateKey, { mode: 0o600 });
-}
 const paws = await startPaws(source, {
   healthStatfs: () => ({ bavail: 100 * 1024 ** 3, blocks: 200 * 1024 ** 3, bsize: 1 }),
 });
@@ -70,7 +58,7 @@ const observations: { name: string; passed: boolean; observed: unknown }[] = [];
 const observe = (name: string, passed: boolean, observed: unknown) =>
   observations.push({ name, passed, observed });
 
-async function read(path: string, cookie?: string) {
+async function read(path: string, cookie?: string, form?: URLSearchParams) {
   if (!tls) {
     const response = await runtimeNativeFetch(`${origin}${path}`);
     return { status: response.status, body: await response.text(), cookie: null, location: null };
@@ -87,7 +75,12 @@ async function read(path: string, cookie?: string) {
       path,
       ca: readFileSync(source.PAWS_TLS_CERT_PATH!),
       rejectUnauthorized: true,
-      headers: { accept: "text/html", ...(cookie ? { cookie } : {}) },
+      method: form ? "POST" : "GET",
+      headers: {
+        accept: "text/html",
+        ...(form ? { origin, "content-type": "application/x-www-form-urlencoded" } : {}),
+        ...(cookie ? { cookie } : {}),
+      },
     };
     const receive = (response: import("node:http").IncomingMessage) => {
       let text = "";
@@ -108,9 +101,10 @@ async function read(path: string, cookie?: string) {
       );
       response.on("error", reject);
     };
-    const req = get(options, receive);
+    const req = request(options, receive);
     req.setTimeout(5000, () => req.destroy(new Error("Local HTTPS timed out")));
     req.on("error", reject);
+    req.end(form?.toString());
   });
 }
 
@@ -135,7 +129,25 @@ try {
     },
   );
   if (mode === "public") {
-    const begin = await read(setupLink(paws.paths.secretsDir, null));
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    });
+    const path = setupLink(paws.paths.secretsDir, null);
+    const page = await read(path);
+    const begin = await read(
+      "/setup",
+      undefined,
+      new URLSearchParams({
+        token: new URL(path, origin).searchParams.get("token")!,
+        appId: "1",
+        clientId: "test-client",
+        clientSecret: "fixture-secret",
+        webhookSecret: "fixture-webhook",
+        privateKeyPem: privateKey,
+      }),
+    );
     const redirect = new URL(begin.location!);
     const callback = await read(
       `/auth/github/callback?state=${encodeURIComponent(redirect.searchParams.get("state")!)}&code=owner`,
@@ -149,13 +161,16 @@ try {
     };
     observe(
       "production HTTPS composition completes GitHub sign-in and serves the verified workspace identity",
-      begin.status === 303 &&
+      page.status === 200 &&
+        page.body.includes('name="privateKeyPem"') &&
+        begin.status === 303 &&
         callback.status === 303 &&
         signedIn.status === 200 &&
         identity.role === "admin" &&
         !!identity.workspaceId &&
         !!identity.userId,
       {
+        page: page.status,
         begin: begin.status,
         callback: callback.status,
         session: signedIn.status,

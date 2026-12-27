@@ -6,7 +6,7 @@ To use Paws on your own without a GitHub account, [open Paws on your own compute
 
 ## Set up GitHub sign-in
 
-[Create a GitHub App](github-app.md#create-the-app) and [set its credentials on the server](github-app.md#configure-paws). Register `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in. This works before you install the GitHub plugin for repository access.
+[Create a GitHub App](github-app.md#create-the-app). Register `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in. This works before you install the GitHub plugin for repository access.
 
 Give Paws a valid TLS certificate and its matching private key. The key must be readable by the Paws process and have mode `0400` or `0600`.
 
@@ -23,7 +23,7 @@ bun run paws
 
 GitHub is the default for the public dashboard, so you can omit `PAWS_SIGN_IN=github`. Paws accepts only `github` and `local` for this setting.
 
-When Paws says it is ready for the first admin, run `paws setup-link` on the server. Keep the link private. Open it and select **Sign in with GitHub**. Once Paws creates the workspace, the link stops working.
+When Paws says it is ready for the first admin, run `paws setup-link` on the server. Keep the link private. Open it, [enter the GitHub App credentials](github-app.md#configure-paws) in your browser and select **Sign in with GitHub**. Once Paws creates the workspace, the link stops working.
 
 ### Behind a proxy
 
@@ -48,6 +48,8 @@ paws admin-link 12345+ada@users.noreply.github.com
 ```
 
 The link signs in an active admin once, within 15 minutes. **Workspace › Audit history** records its use.
+
+If you previously supplied GitHub App credentials through the environment, use this link to open **Workspace › Integrations**. Install the GitHub plugin if it is missing. Enter the existing App ID, client ID, client secret, private key and webhook secret, then confirm with the same admin’s GitHub account. Paws uses only the credentials saved in the UI. Existing credentials saved in the UI continue to work.
 
 ## Link your Linear account
 

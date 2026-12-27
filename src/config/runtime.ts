@@ -47,12 +47,9 @@ export function databaseUrlOf(source: EnvSource = process.env): string | null {
 
 export function loadRuntime(source: EnvSource = process.env): RuntimeConfig {
   const env = loadEnv(source);
-  const app = loadGitHubAppCredentials(env.home, source);
-  env.githubWebhookSecret = gitHubWebhookSecret(env.home, source);
-  if (app !== null) {
-    env.githubAppId = app.appId;
-    env.githubAppInstallationId = app.installationId;
-  }
+  const app = loadGitHubAppCredentials(env.home);
+  env.githubWebhookSecret = gitHubWebhookSecret(env.home);
+  env.githubAppId = app?.appId ?? null;
   let file = emptyConfigFile(env.defaults);
   let configError: string | null = null;
   try {

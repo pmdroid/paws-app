@@ -95,7 +95,7 @@ test("sign-in waits for GitHub credentials", async () => {
   expect(panel.querySelector("a")).toBeNull();
 });
 
-function respondConfigured(response: Response) {
+function respondConfigured(response: Response, incomplete = false) {
   const requested: string[] = [];
   globalThis.fetch = (async (url: URL | string) => {
     requested.push(String(url));
@@ -103,6 +103,10 @@ function respondConfigured(response: Response) {
     if (String(url) === "/api/workspaces/github-app")
       return Response.json({
         configured: true,
+        appId: "123",
+        clientId: "Iv1.fixture",
+        needsPrivateKey: incomplete,
+        needsWebhookSecret: incomplete,
         canManage: true,
         webhookUrl: "",
         permissions: {},
@@ -121,6 +125,28 @@ test("a configured GitHub App loads repository setup on the setup screen", async
   await settle();
   expect(requested).toContain("/api/workspaces/github-connect");
 });
+
+for (const incomplete of [false, true]) {
+  test(`an admin can repair the GitHub App before selecting repositories (missing credentials: ${incomplete})`, async () => {
+    respondConfigured(session("admin", false), incomplete);
+    expect(await initializeWorkspaceAccess(() => null)).toBe(false);
+    await settle();
+    const setup = document.querySelector("[data-setup-github]")!;
+    const edit = setup.querySelector<HTMLButtonElement>("[data-github-app-setup-toggle]");
+    expect(edit?.textContent).toBe("Edit GitHub App");
+    edit!.click();
+    const panel = setup.querySelector<HTMLElement>("#workspace-github-app-setup")!;
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector<HTMLInputElement>('[name="appId"]')!.readOnly).toBe(false);
+    expect(panel.querySelector<HTMLInputElement>('[name="clientId"]')!.readOnly).toBe(true);
+    expect(panel.querySelector<HTMLTextAreaElement>('[name="privateKeyPem"]')!.required).toBe(
+      incomplete,
+    );
+    expect(panel.querySelector<HTMLInputElement>('[name="webhookSecret"]')?.required).toBe(
+      incomplete ? true : undefined,
+    );
+  });
+}
 
 test("a configured GitHub App checks GitHub only once Integrations is shown", async () => {
   const requested = respondConfigured(session("admin", true));

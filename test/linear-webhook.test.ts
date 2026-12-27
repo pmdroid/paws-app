@@ -43,6 +43,26 @@ describe("linear webhooks", () => {
     expect(calls).toEqual([]);
   });
 
+  test("a verified delivery waits for its workspace to be connected", async () => {
+    const now = Date.now();
+    const request = new Request(
+      "https://paws.example/webhooks/linear",
+      signedInit(agentBody(now, "session", "issue"), SECRET, "del-wait"),
+    );
+    const route = createLinearWebhookRoute({
+      webhookSecrets: async () => [SECRET],
+      workspaceFor: async () => null,
+      plugin: async () => {
+        throw new Error("No workspace is connected");
+      },
+      setCursor: async () => {
+        throw new Error("No delivery was accepted");
+      },
+      now: () => now,
+    });
+    expect((await route(request)).status).toBe(503);
+  });
+
   test("a prompted /paws stop reply arrives as a stop signal", () => {
     const signal = (body: string) =>
       parseAgentEvent(
@@ -82,7 +102,7 @@ describe("linear webhooks", () => {
     }
   });
 
-  test("startPaws answers a signed webhook with 503 until the Linear plugin is connected", async () => {
+  test("an environment secret cannot authorize a delivery before configuration", async () => {
     const home = await migratedHome();
     const paws = await startPaws({
       ...localEnv(home),
@@ -94,7 +114,7 @@ describe("linear webhooks", () => {
       const body = agentBody(now, "ses_http", "iss_http");
       const base = `http://${paws.server.hostname}:${paws.server.port}`;
       const waiting = await send(base, signedInit(body, SECRET, "del-http"));
-      expect(waiting.status).toBe(503);
+      expect(waiting.status).toBe(401);
       const bad = await send(base, signedInit(body, "other-secret", "del-bad"));
       expect(bad.status).toBe(401);
       expect(await paws.store.run((q) => q.all(q.orm.select().from(q.t.inboxEvent)))).toEqual([]);

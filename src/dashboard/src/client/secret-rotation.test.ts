@@ -44,10 +44,9 @@ const text = (selector: string) => window.document.querySelector(selector)?.text
 
 function mount(fields: { name: string; label: string; optional?: boolean }[], pendable = false) {
   const rotation = { id: "x", label: "Secret", path: "/x", fields, pendable };
-  const handle = mountSecretRotations(window.document.body as never, "t", [rotation]);
-  const container = handle.container;
+  const container = mountSecretRotations(window.document.body as never, "t", [rotation]);
   fire(container.querySelector("[data-rotate]"));
-  return { container, handle, submit: () => fire(container.querySelector("form"), "submit") };
+  return { container, submit: () => fire(container.querySelector("form"), "submit") };
 }
 
 test("only an admin sees Rotate for the GitHub webhook secret", async () => {
@@ -79,17 +78,14 @@ test("a failed rotation shows its reason and keeps the stored value shown as cur
   expect(text("[data-rotation-current]")).toBe("Set");
 });
 
-test("an environment-set value names its variable and has no Rotate action", async () => {
-  const error = "Set by environment variable LINEAR_WEBHOOK_SECRET; remove it to edit here";
+test("a refused rotation keeps the current secret", async () => {
+  const error = "Another admin is rotating the secret.";
   serve("admin", [Response.json({ error }, { status: 409 })]);
-  const { container, handle, submit } = mount([]);
+  const { submit } = mount([]);
   submit();
   await settleReactWork();
   expect(text("[data-rotation-result]")).toBe(`Refused: ${error}`);
-  expect(text("[data-env-source]")).toBe("Set by LINEAR_WEBHOOK_SECRET in the service environment");
-  handle.setVariables("x", ["LINEAR_CLIENT_ID", "LINEAR_CLIENT_SECRET"]);
-  expect(text("[data-env-source]")).toContain("LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET");
-  expect(container.querySelector("[data-rotate], form")).toBeNull();
+  expect(text("[data-rotation-current]")).toBe("Set");
 });
 
 test("a pending GitHub rotation shows since when and retries", async () => {

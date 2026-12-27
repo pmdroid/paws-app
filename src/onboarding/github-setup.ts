@@ -1,0 +1,83 @@
+import { validateGitHubAppFields, type GitHubAppFields } from "../config";
+import { createBodyReader } from "../webhook-body";
+
+const readForm = createBodyReader({ slots: 4 });
+const policy =
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' https://github.com";
+const escape = (text: string) =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+export function githubSetupPage(origin: string, token: string, error?: string): Response {
+  const host = escape(origin);
+  const body = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up GitHub · Paws</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f8f9;color:#202326;font:15px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:32px 20px 56px}
+h1{font-size:26px;letter-spacing:-.03em;line-height:1.2;margin:8px 0}
+p{margin:8px 0 20px;color:#4e5865}
+form,details{background:white;border:1px solid #dadee3;border-radius:12px;padding:18px 22px;margin-top:16px}
+summary{cursor:pointer;font-weight:600}
+code{display:block;overflow-wrap:anywhere;font-size:13px;margin:4px 0}
+label{display:block;font-weight:600;margin-bottom:14px}
+input,textarea,button{width:100%;border:1px solid #b6bfc9;font:inherit;padding:9px 12px;border-radius:7px;margin-top:5px}
+textarea{font:13px/1.4 monospace;resize:vertical}
+button{background:#202326;color:white;cursor:pointer;font-weight:600}
+[role=alert]{color:#a23420}
+</style></head><body><main>
+<strong>Paws</strong>
+<h1>Set up your GitHub App</h1>
+<p>Enter the credentials from your GitHub App, then sign in with the GitHub account that should be the first Paws admin.</p>
+<details><summary>URLs to register in GitHub</summary>
+<p>Callback URLs</p>
+<code>${host}/auth/github/callback</code>
+<code>${host}/auth/github-app/callback</code>
+<code>${host}/auth/github-attribution/callback</code>
+<p>Webhook URL</p><code>${host}/webhooks/github</code>
+</details>
+<form action="/setup" method="post" autocomplete="off">
+${error ? `<p role="alert">${escape(error)}</p>` : ""}
+<input type="hidden" name="token" value="${escape(token)}">
+<label>App ID<input name="appId" inputmode="numeric" pattern="[1-9][0-9]{0,19}" required></label>
+<label>Client ID<input name="clientId" spellcheck="false" required></label>
+<label>Client secret<input name="clientSecret" type="password" required></label>
+<label>Webhook secret<input name="webhookSecret" type="password" required></label>
+<label>Private key (PEM)<textarea name="privateKeyPem" rows="4" spellcheck="false" required></textarea></label>
+<button>Sign in with GitHub</button>
+</form></main></body></html>`;
+  return new Response(body, {
+    status: error ? 400 : 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": policy,
+      "cache-control": "no-store",
+      "referrer-policy": "strict-origin",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+export async function githubSetupForm(request: Request): Promise<URLSearchParams | Response> {
+  if (
+    request.headers.get("content-type")?.split(";")[0]?.trim() !==
+    "application/x-www-form-urlencoded"
+  )
+    return new Response("Expected a form.", { status: 415 });
+  const body = await readForm(request, 16 * 1024);
+  if (body instanceof Response)
+    return new Response("Could not read the setup form.", { status: body.status });
+  return new URLSearchParams(body.toString());
+}
+
+export function githubSetupFields(form: URLSearchParams): GitHubAppFields {
+  form.delete("token");
+  if (form.size !== 5) throw new Error("Enter all five GitHub App fields.");
+  return validateGitHubAppFields(Object.fromEntries(form));
+}
