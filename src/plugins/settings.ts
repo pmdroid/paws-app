@@ -39,7 +39,7 @@ function oldConfiguration(definition: PluginDefinition): PluginSettingsDeclarati
   };
 }
 
-function oldVmSettings({ vm }: PluginDefinition): PluginSettingsDeclaration | null {
+export function oldVmSettings({ vm }: PluginDefinition): PluginSettingsDeclaration | null {
   const form = vm?.settings;
   const key = vm?.secret;
   if (!form && !key) return null;
@@ -112,6 +112,15 @@ export function usesOldSettings(definition: PluginDefinition): boolean {
 
 export function vmKeyOf(definition: PluginDefinition): PluginSecretSlot | null {
   return pluginSettingsOf(definition)?.secrets?.find(({ id }) => id === VM_KEY_SLOT) ?? null;
+}
+
+export function settingNames(settings: PluginSettingsDeclaration | null): readonly string[] {
+  return settings ? Object.keys(properties(settings.schema)) : [];
+}
+
+/* Why: A setting without a field of its own has the scope of the whole declaration. */
+export function settingScope(settings: PluginSettingsDeclaration, key: string) {
+  return settings.fields?.find(({ id }) => id === key)?.scope ?? settings.scope;
 }
 
 /* Why: The key slot, also for an older plugin that names its key only beside its definition. */

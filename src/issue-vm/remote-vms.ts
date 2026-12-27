@@ -1,4 +1,3 @@
-import type { IssueVmSettings } from "../config";
 import { journal } from "../journal";
 import type { VmLifecycleReporter, VmRunnerBootstrap } from "../plugins";
 import {
@@ -67,7 +66,7 @@ export function createRemoteIssueVms({
 }: {
   adapter: RemoteVmAdapter;
   loadBootstrap: () => Promise<RunnerBootstrap>;
-  loadSettings: () => Promise<Pick<IssueVmSettings, "exeDevImage" | "exeDevStandalone">>;
+  loadSettings: () => Promise<{ exeDevImage: boolean; exeDevStandalone: boolean }>;
   remember: (name: string, id: string, imageFallback?: boolean) => void | Promise<void>;
   clock?: BootstrapClock;
 }): ProviderIssueVms {

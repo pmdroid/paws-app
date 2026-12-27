@@ -1,5 +1,5 @@
 import { journalCaught, journalRejection } from "../journal";
-import { MEMBERSHIP_BACKSTOP_MS, type Db } from "../db";
+import { MEMBERSHIP_BACKSTOP_MS, storedLinearWorkspace, type Db } from "../db";
 import type { IssueSourceMembers } from "../plugins";
 import { createWorkspaceAccess, type WorkspaceAccessOptions, type WorkspaceClient } from "./access";
 
@@ -40,14 +40,18 @@ export function startWorkspaceAccess(
     refreshIntervalMs?: number | null;
     accessRetryBaseMs?: number;
     retryable?: (error: unknown) => boolean;
+    /* Invariant: The Linear organization this Paws is set up for, when its settings name one. */
+    organizationId?: string | null;
     onError: () => void;
   },
 ) {
   let stopping = false;
   const stopped = new AbortController();
-  /* Invariant: A slow or failing Linear read at startup must not exit Paws: the server answers
-   * 503 until access resolves, so a retryable failure retries with backoff until it succeeds or
-   * Paws stops. Any other failure, such as a missing app installation, still rejects.
+  /* Invariant: A slow or failing Linear read at startup must not lock anyone out. A workspace
+   * that Paws already stored opens at once, so people signed in stay signed in and an admin link
+   * works. Before there is one, the server answers 503 until access resolves: a retryable failure
+   * retries with backoff until it succeeds or Paws stops, and any other failure, such as a missing
+   * app installation, rejects.
    */
   async function resolveAccess() {
     for (let attempt = 1; ; attempt++) {
@@ -55,7 +59,13 @@ export function startWorkspaceAccess(
         return await createWorkspaceAccessFromLinear({ ...options, signal: stopped.signal });
       } catch (error) {
         if (stopping) throw new Error("Workspace access is stopping.", { cause: error });
-        if (!options.retryable?.(error)) throw error;
+        const retry = options.retryable?.(error) ?? false;
+        const stored = await storedLinearWorkspace(options.store, options.organizationId);
+        if (stored !== null) {
+          journalCaught(error, "workspace/runtime.startWorkspaceAccess.stored", null, "continuing");
+          return createWorkspaceAccess({ ...options, installedOrganization: stored });
+        }
+        if (!retry) throw error;
         journalCaught(error, "workspace/runtime.startWorkspaceAccess.retry", null, "retrying");
         const delay = Math.min(
           ACCESS_RETRY_CAP_MS,

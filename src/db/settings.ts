@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, like, lt, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { enqueueJobSteps } from "./jobs";
@@ -11,6 +11,17 @@ export function* readSettingSteps(q: Q, key: string) {
     q.orm.select({ value: setting.value }).from(setting).where(eq(setting.key, key)),
   );
   return row?.value ?? null;
+}
+
+export function* readSettingsByPrefixSteps(q: Q, prefix: string) {
+  const { setting } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ key: setting.key, value: setting.value })
+      .from(setting)
+      .where(like(setting.key, prefix.replace(/[\\%_]/g, "\\$&") + "%")),
+  );
+  return new Map(rows.map(({ key, value }) => [key, value]));
 }
 
 /* Invariant: Holds the row until the transaction ends, so a reader and a writer of one setting take turns. */

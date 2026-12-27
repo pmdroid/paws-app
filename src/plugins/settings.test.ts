@@ -166,10 +166,10 @@ test("a VM provider's own key and settings stay out of runs", () => {
   expect(() =>
     createPluginRegistry([{ definition: { ...own, settings: { ...own.settings!, secrets: [] } } }]),
   ).toThrow('VM provider "sample" needs a secret with the ID "token".');
-  // Invariant: Values that an older version of the plugin saved must not stop a run.
   const saved = { "vm-provider:sample": { model: "large" } };
-  expect(resolvePluginInputs(createPluginRegistry([{ definition: own }]), saved)).toEqual([]);
-  expect(() => resolvePluginInputs(createPluginRegistry([]), saved)).toThrow("Unknown plugin");
+  expect(() => resolvePluginInputs(createPluginRegistry([{ definition: own }]), saved)).toThrow(
+    "Unknown plugin",
+  );
 });
 
 test("a declaration that doesn't fit its own schema is refused", () => {

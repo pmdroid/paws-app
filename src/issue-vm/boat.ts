@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { journal } from "../journal";
+import type { JsonValue } from "../plugins";
 import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
   enableIssueSwap,
@@ -36,7 +37,7 @@ import { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
 export type IssueBoatVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
 
 export type PreparedSnapshots = {
-  find(options?: Readonly<Record<string, string | boolean>>): Promise<string | null>;
+  find(options?: Readonly<Record<string, JsonValue>>): Promise<string | null>;
   reject(snapshot: string, reason: string): Promise<void>;
 };
 
@@ -97,7 +98,7 @@ const SYSTEM_CLOCK: BootstrapClock = {
 
 type RemoteVmOptions = Omit<BoatIssueVmOptions, "adapter"> & {
   provider: string;
-  imageOptions?: Readonly<Record<string, string | boolean>>;
+  imageOptions?: Readonly<Record<string, JsonValue>>;
   adapter: VmProviderPlugin["adapter"];
   strategy: Extract<VmRunnerBootstrap, { kind: "remote-exec" }>;
   sleep: boolean;

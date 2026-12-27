@@ -1,11 +1,9 @@
-import { configFromSections, issueVmSettings } from "../config";
 import {
   createRunnerEnrollmentSteps,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
   lockIssueVmSteps,
   markIssueVmTokenMintedSteps,
-  readSettingSectionsSteps,
   setIssueVmProviderIdSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -30,8 +28,14 @@ import {
 import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
-import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
-import { exeDevCatalogue, exeDevVmDefinition, type SetupVmPlugin } from "../plugins";
+import type { PricedIssueVmProvider } from "./spend";
+import { vmPluginValuesSteps } from "../plugin-settings";
+import {
+  boatVmDefinition,
+  exeDevCatalogue,
+  exeDevVmDefinition,
+  type SetupVmPlugin,
+} from "../plugins";
 import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
 import { pluginBilling } from "./plugin-billing";
 import { createStartQueue } from "./start-queue";
@@ -143,7 +147,10 @@ export function createCloudIssueVmDrivers(
     return store.run(function* (q) {
       const vm = yield* issueVmByIdSteps(q, id);
       if (vm === null) return null;
-      return (yield* issueVmSpendLimitSteps(q, vm.workspaceId)).snapshots[provider] ?? null;
+      const { workspaceId: owner } = vm;
+      const target = { definition: boatVmDefinition, workspaceId: owner };
+      const { snapshot: chosen } = (yield* vmPluginValuesSteps(q, target)).values;
+      return typeof chosen === "string" ? chosen : null;
     });
   }
 
@@ -211,8 +218,12 @@ export function createCloudIssueVmDrivers(
         loadBootstrap: () => options.bootstrap("exe-dev"),
         loadSettings: () =>
           store.run(function* (q) {
-            const sections = yield* readSettingSectionsSteps(q, ["issue_vm", "vm_options"]);
-            return issueVmSettings(configFromSections(sections).issueVm);
+            const target = { definition: exeDevVmDefinition, workspaceId: null };
+            const { values } = yield* vmPluginValuesSteps(q, target);
+            return {
+              exeDevImage: values.exeDevImage === true,
+              exeDevStandalone: values.exeDevStandalone === true,
+            };
           }),
       }),
       {
@@ -254,7 +265,7 @@ export function createCloudIssueVmDrivers(
     try {
       const billing = pluginBilling(plugin, store, now, own);
       const driver = installedVmDriver(plugin, {
-        startupVmOptions: installed?.startupVmOptions,
+        startupSettings: installed?.startupSettings,
         billing,
         store,
         now,

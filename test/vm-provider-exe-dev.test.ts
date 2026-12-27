@@ -1,8 +1,7 @@
 import { vmContract } from "./vm-provider-contract";
-import { exeDevVmSettings } from "../packages/plugin-exe-dev/src/plugin";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { expect, test } from "bun:test";
-import { createExeDevVmPlugin, createPluginRegistry } from "../src/plugins";
+import { createExeDevVmPlugin, createPluginRegistry, vmPluginKey } from "../src/plugins";
 import {
   createExeDev,
   createFakeExeDev,
@@ -108,12 +107,12 @@ test("the adapter uses the existing exe.dev HTTP client without making a network
 
 test("exe.dev settings accept booleans, not inline API tokens", () => {
   const { plugin } = fixture();
-  expect(plugin.secret.name).toBe("exe-dev");
+  expect(vmPluginKey(plugin)?.label).toBe("exe.dev API token");
   expect(() =>
     createPluginRegistry([
       {
         definition: plugin.definition,
-        config: { exe_dev_image: true, exe_dev_standalone: true },
+        config: { exeDevImage: true, exeDevStandalone: true },
       },
     ]),
   ).not.toThrow();
@@ -218,7 +217,6 @@ vmContract("exe-dev", (failure) => {
   return {
     plugin,
     name,
-    settings: exeDevVmSettings,
     check: () => bundledKeyCheck(plugin)(new AbortController().signal),
   };
 });

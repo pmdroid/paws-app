@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { savePluginValues } from "../../test/plugin-values";
 import { tempStore } from "../../test/pglite";
 import { createFakeGitReader } from "../closeout-spec";
 import { useSettingsStore } from "../config";
@@ -146,14 +147,16 @@ test("admin revision races, trusted main admission and live credential checks", 
       }),
     );
     expect(await host.prepare(file)).toBeUndefined();
-    await expect(host.update("admin", 0, {})).rejects.toThrow("unavailable");
+    await expect(host.update("admin", id, 0, {})).rejects.toThrow("unavailable");
     enabled = true;
     await snapshot.refresh();
-    await expect(host.update("member", 0, {})).rejects.toThrow("unavailable");
+    await expect(host.update("member", id, 0, {})).rejects.toThrow("unavailable");
     await expect(host.read("member")).rejects.toThrow("unavailable");
     const race = (revision: number) =>
       Promise.allSettled(
-        [2, 3].map((count) => host.update("admin", revision, { [id]: { count } })),
+        [2, 3]
+          .map((n) => n + 2 * revision)
+          .map((count) => host.update("admin", id, revision, { count })),
       );
     for (const revision of [0, 1]) {
       const results = await race(revision);
@@ -163,12 +166,12 @@ test("admin revision races, trusted main admission and live credential checks", 
       );
     }
     const other = pluginSettings(db, home, async () => "another", { installations });
-    expect(await other.read("admin")).toEqual({ revision: 0, values: {} });
+    expect(await other.read("admin")).toEqual({ [id]: { revision: 0, values: {} } });
     expect((await other.prepare())?.[0]?.values.count).toBe(1);
     const saved = await host.prepare(file);
     expect(saved?.[0]?.values.count).toBe(4);
     expect(saved?.[0]?.mainCommit).toBe(file.mainCommit);
-    await host.update("admin", 2, { [id]: { count: 8 } });
+    await host.update("admin", id, 2, { count: 8 });
     expect((await host.prepare(parseRepositoryConfig("version: 1")))?.[0]?.values.count).toBe(8);
     await host.launch("task", saved);
     grant = false;
@@ -225,7 +228,9 @@ test("without the switch an installed agent keeps its settings and every other p
     });
   try {
     const host = settings();
-    await host.update("admin", 0, { [id]: { count: 2 }, [agentId]: { mode: "saved" } });
+    // Why: Each plugin has its own revision, so saving one never makes another's form stale.
+    await host.update("admin", id, 0, { count: 2 });
+    await host.update("admin", agentId, 0, { mode: "saved" });
     const both = await host.prepare(undefined, "sample");
     expect(both?.map((i) => i.pluginId)).toEqual([id, agentId]);
     const file = await readMirrorRepositoryConfig(
@@ -308,7 +313,7 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     const builtin = await host.prepare(undefined, "claude");
     expect(builtin?.map((i) => i.pluginId)).toEqual([id]);
     await expect(host.prepare(undefined, "sample")).rejects.toThrow("invalid workspace");
-    await host.update("admin", 0, { [agentId]: { mode: "saved" } });
+    await host.update("admin", agentId, 0, { mode: "saved" });
     const allowed = await file("mode");
     const selected = await host.prepare(allowed, "sample");
     expect(selected?.find((i) => i.pluginId === agentId)).toMatchObject({
@@ -357,6 +362,55 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
       expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
     }
     await expect(removed.prepare(allowed, null)).rejects.toThrow("Unknown plugin");
+  } finally {
+    snapshot.release();
+    await close();
+  }
+});
+
+test("what a plugin declares only for its VMs stays out of runs and survives a save of the rest", async () => {
+  const { db, close } = await tempStore();
+  const home = "/fake/settings-vm-values";
+  const snapshot = await useSettingsStore(home, {
+    async read() {
+      return { experimental: { plugin_system: true } };
+    },
+    async update() {
+      throw new Error("unused");
+    },
+  });
+  const cloud = definePlugin({
+    ...agent,
+    kind: "vm-provider",
+    name: "cloud",
+    configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    configSchema: { type: "object", properties: { mode: { type: "string" } } },
+    vm: {
+      label: "Cloud",
+      secret: { name: "cloud", label: "Key" },
+      settings: {
+        scope: "workspace",
+        restartRequired: false,
+        fields: [{ id: "zone", type: "text", label: "Zone" }],
+      },
+    },
+  });
+  const own = "vm-provider:cloud";
+  const host = pluginSettings(db, home, async () => "team", {
+    installations: [{ definition: cloud }],
+  });
+  try {
+    // Why: `retired` is a VM setting that an update of the plugin dropped.
+    await savePluginValues(db, cloud, "team", { zone: "north", retired: "x" });
+    const { revision, values } = (await host.read("admin"))[own]!;
+    expect(values).toEqual({});
+    expect((await host.prepare())?.[0]?.values).toEqual({});
+    await expect(host.update("admin", own, revision, { zone: "south" })).rejects.toThrow(
+      "unknown setting",
+    );
+    await host.update("admin", own, revision, { mode: "fast" });
+    expect((await host.prepare())?.[0]?.values).toEqual({ mode: "fast" });
+    expect(await host.stored(own)).toEqual({ zone: "north", retired: "x", mode: "fast" });
   } finally {
     snapshot.release();
     await close();
