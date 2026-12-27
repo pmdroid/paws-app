@@ -113,7 +113,7 @@ export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
       agent: spec?.probeAgent ?? runAgent,
       // Why: A restarted item keeps its old run's profiles until it starts, so its new VM's go first.
       profiles: [...(spec?.probeProfiles ?? []), saved.implementer, saved.reviewer].filter(
-        (profile) => profile !== undefined,
+        (profile) => profile != null,
       ),
     };
   });
