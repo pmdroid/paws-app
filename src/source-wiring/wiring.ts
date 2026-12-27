@@ -79,6 +79,7 @@ export type SourceWiringOptions = {
   githubSignIn?: boolean;
   linearPlugin?: boolean;
   linearSignIn?: IssueSourceSignIn;
+  linearReconnectUrl?: string | null;
   linearWebhooks: boolean;
   linearClient: Parameters<typeof createLinearAuth>[0]["client"];
   linearFetch?: typeof fetch;
@@ -294,6 +295,9 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           mirror: sessionMirror,
           secrets: installSecrets,
           publicUrl: options.publicUrl,
+          ...(options.linearReconnectUrl
+            ? { signIn: { source: "linear", reconnectUrl: options.linearReconnectUrl } }
+            : {}),
           now,
         })
       : null;

@@ -356,17 +356,17 @@ export function* issueSourceValueSteps(
   installId: string,
   area: IssueSourceStateArea,
   key: string,
-): Steps<{ value: unknown } | undefined> {
+): Steps<{ value: unknown; updatedAt: number } | undefined> {
   const table = q.t.issueSourceState;
   const row = yield* q.one(
     q.orm
-      .select({ value: table.value })
+      .select({ value: table.value, updatedAt: table.updatedAt })
       .from(table)
       .where(and(eq(table.installId, installId), eq(table.area, area), eq(table.key, key))),
   );
   if (row === undefined) return undefined;
   const boxed = row.value as { v?: unknown } | null;
-  return { value: boxed?.v ?? null };
+  return { value: boxed?.v ?? null, updatedAt: row.updatedAt };
 }
 
 /* Why: Store a value. A disconnected install stores nothing, so a late write can't outlive it. */
