@@ -118,9 +118,9 @@ try {
           if (sameOrigin) await route.continue();
           else await route.abort("blockedbyclient");
         });
-        await context.routeWebSocket("**/*", (route) => {
+        await context.routeWebSocket("**/*", async (route) => {
           if (route.url().startsWith(origin.replace("http:", "ws:") + "/")) route.connectToServer();
-          else route.close();
+          else await route.close();
         });
         const page = await context.newPage();
         if (request.fixedTime) await page.clock.setFixedTime(new Date(request.fixedTime));
