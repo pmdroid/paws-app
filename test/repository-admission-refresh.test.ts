@@ -17,7 +17,6 @@ import {
   type WorkItemRecord,
 } from "../src/db";
 import { loadSettings, useMemorySettings, type AgentProfiles } from "../src/config";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { parseRepositoryConfig } from "../src/repository-config";
 
@@ -44,7 +43,6 @@ async function fixture() {
   const clock = new FakeClock(1000);
   let reads = 0;
   const orchestrator = new Orchestrator({
-    tracker: createFakeTracker(),
     store: db,
     pawsRoot: root,
     jobs: new JobLoop(db, clock),

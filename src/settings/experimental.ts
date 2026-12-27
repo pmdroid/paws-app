@@ -20,9 +20,7 @@ export type ExperimentalSettingsOptions = {
 
 const NAMES: Record<keyof ExperimentalSettings, string> = {
   prLabelTool: "the pull request label tool",
-  linkedPullRequests: "linked pull requests",
   pullRequestArtifacts: "pull request artifacts",
-  pluginSystem: "the plugin system",
 };
 
 export async function handleExperimentalSettingsRequest(

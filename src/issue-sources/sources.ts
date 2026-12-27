@@ -3,6 +3,9 @@ import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import { createHash, randomBytes } from "node:crypto";
 import {
   activeMemberOfWorkspaceByEmailSteps,
+  lockWorkspacePluginSwitchesSteps,
+  workspacePluginOffSteps,
+  workspacePluginSwitchesSteps,
   beginIssueSourceConnectSteps,
   completeIssueSourceConnectSteps,
   disconnectIssueSourceSteps,
@@ -487,13 +490,24 @@ export function createIssueSources(options: IssueSourcesOptions) {
       for (const instance of [...active.keys()]) deactivate(instance);
     },
 
+    available: () =>
+      [...sources.values()].map((source) => ({
+        id: "issue-provider:" + source.definition.name,
+        label: source.label,
+      })),
+
     async list(workspaceId: string): Promise<IssueSourceListing[]> {
-      const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId));
+      const { installs, off } = await db.run(function* (q) {
+        return {
+          installs: yield* issueSourceInstallsSteps(q, workspaceId),
+          off: (yield* workspacePluginSwitchesSteps(q, workspaceId)).off,
+        };
+      });
       const bySource = new Map(installs.map((install) => [install.source, install]));
       const listings = await Promise.all(
-        [...sources.values()].map((source) =>
-          listingOf(source, bySource.get(source.definition.name) ?? null),
-        ),
+        [...sources.values()]
+          .filter((source) => !off.includes("issue-provider:" + source.definition.name))
+          .map((source) => listingOf(source, bySource.get(source.definition.name) ?? null)),
       );
       return listings.sort((a, b) => a.label.localeCompare(b.label));
     },
@@ -554,6 +568,8 @@ export function createIssueSources(options: IssueSourcesOptions) {
     ): Promise<IssueSourceConnectOutcome> {
       const source = sources.get(name);
       if (source === undefined) return failure("unknown_source", `Paws has no source "${name}".`);
+      if (await db.run((q) => workspacePluginOffSteps(q, workspaceId, "issue-provider:" + name)))
+        return failure("in_use", source.label + " is off for this workspace.");
       const install = await db.transaction((q) =>
         ensureIssueSourceInstallSteps(q, { workspaceId, source: name, now: now() }),
       );
@@ -573,14 +589,17 @@ export function createIssueSources(options: IssueSourcesOptions) {
         return failure("invalid_settings", `Save the ${source.label} settings first: ${problem}`);
       const state = randomBytes(32).toString("base64url");
       const stateHash = hashState(state);
-      const began = await db.run((q) =>
-        beginIssueSourceConnectSteps(q, install.id, {
+      const began = await db.transaction(function* (q) {
+        yield* lockWorkspacePluginSwitchesSteps(q, workspaceId);
+        if (yield* workspacePluginOffSteps(q, workspaceId, "issue-provider:" + name)) return "off";
+        return yield* beginIssueSourceConnectSteps(q, install.id, {
           stateHash,
           expiresAt: now() + CONNECT_STATE_TTL_MS,
           userId: request.userId,
           now: now(),
-        }),
-      );
+        });
+      });
+      if (began === "off") return failure("in_use", source.label + " is off for this workspace.");
       if (!began) return failure("already_connected", `${source.label} is already connected.`);
       connectFailures.delete(install.id);
       const connecting = { ...install, state: "connecting" as const, connectedBy: request.userId };

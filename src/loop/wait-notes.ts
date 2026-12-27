@@ -24,7 +24,6 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import type { TrackerAdapter } from "../linear";
 import { overlapLine, type ItemWait } from "../scheduler";
 import { queuedNoticeSteps } from "./fix-round-notice";
 import { questionSession } from "./item-reads";
@@ -35,7 +34,6 @@ export type WaitNoteState = {
   readonly store: Db;
   readonly waitFaces: () => Map<string, string>;
   readonly now: () => number;
-  readonly tracker: () => TrackerAdapter | null;
   readonly jobCurrentSteps: (q: Q, itemId: string) => Steps<boolean>;
   readonly askMissingModelSteps: (
     q: Q,
@@ -71,7 +69,7 @@ function* noteWaitSteps(
   const face = JSON.stringify([wait, round]);
   if (state.waitFaces().get(wait.itemId) === face) return;
   const item = yield* getWorkItemSteps(q, wait.itemId, wait.kind === "runner" && !!verdicts?.model);
-  if (!item || item.version !== wait.version || item.sessionKey !== wait.sessionId) return;
+  if (!item || item.version !== wait.version) return;
   if (wait.kind === "runner" && verdicts?.model) {
     if (verdicts.awaitingModelAnswer) return;
     const options = missingModelOptions(verdicts.runners);
@@ -86,9 +84,7 @@ function* noteWaitSteps(
       return;
   }
   if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
-    yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey, {
-      deduplicateThought: false,
-    });
+    yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey);
     state.waitFaces().set(wait.itemId, face);
     return;
   }
@@ -169,7 +165,6 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
     }
     await state.store.transaction((q) => queuedNoticeSteps(q, item.id, now));
     const sessionId = questionSession(item);
-    if (sessionId === null) continue;
     const position = await getQueuePosition(state.store, item.id);
     const reason = position?.waitingFor?.kind === "slots" ? null : (position?.waitingFor ?? null);
     await state.store.transaction((q) =>
@@ -180,7 +175,7 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
         idempotencyKey: `queued:${item.id}:${item.version}${reason ? `:${reason.kind}:${reason.text}` : ""}`,
         payload: {
           sessionId,
-          ...(item.sessionKey === null ? { itemId: item.id } : {}),
+          itemId: item.id,
           kind: "thought",
           body: reason
             ? reason.kind === "quota"

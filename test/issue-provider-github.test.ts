@@ -257,7 +257,6 @@ test("a replay with a new delivery header starts once, with the bound repository
       },
       async changed() {},
       async closed() {},
-      async connectionChanged() {},
     },
   });
   try {

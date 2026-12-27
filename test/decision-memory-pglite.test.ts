@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
-  acceptDecisionSuggestionSteps,
   answeredDecisionQuestionSteps,
   correctDecisionMemorySteps,
   decisionRowSteps,
@@ -9,7 +8,6 @@ import {
   insertDecisionMemorySteps,
   itemPathHintsSteps,
   listDecisionRowsSteps,
-  openDecisionSuggestionSteps,
   recordDecisionSuggestionSteps,
   retireDecisionMemorySteps,
   unsavedDecisionAnswersSteps,
@@ -163,7 +161,12 @@ describePglite((connect) => {
         statement: content.statement,
       }),
     );
-    await db.run((q) => acceptDecisionSuggestionSteps(q, "s2", "linear-ada", 9));
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.decisionSuggestion)
+        .set({ acceptedBy: "ada", acceptedAt: 9 })
+        .where(eq(q.t.decisionSuggestion.id, "s2")),
+    );
     const rows = await db.run((q) => listDecisionRowsSteps(q, "w"));
     expect(rows.map((row) => [row.id, row.shown, row.accepted])).toEqual([
       ["newer", 0, 0],
@@ -249,7 +252,7 @@ describePglite((connect) => {
     expect(await db.run((q) => answeredDecisionQuestionSteps(q, "cancelled"))).toBeNull();
   });
 
-  test("a suggestion records once, keeps its first id, and closes when accepted", async () => {
+  test("a suggestion records once and keeps its first id", async () => {
     const db = await connected(connect);
     const offer = (id: string) =>
       db.run((q) =>
@@ -263,25 +266,30 @@ describePglite((connect) => {
       );
     expect(await offer("first")).toBe("first");
     expect(await offer("second")).toBe("first");
-    expect(await db.run((q) => openDecisionSuggestionSteps(q, "first", "asked"))).toEqual({
-      decisionId: "d",
-      revision: 1,
-      statement: "Use cursors.",
-    });
-    expect(await db.run((q) => openDecisionSuggestionSteps(q, "first", "other"))).toBeNull();
-    await db.run((q) => acceptDecisionSuggestionSteps(q, "first", "linear-ada", 7));
-    expect(await db.run((q) => openDecisionSuggestionSteps(q, "first", "asked"))).toBeNull();
     const stored = await db.run((q) =>
-      q.one(
+      q.all(
         q.orm
           .select({
-            acceptedBy: q.t.decisionSuggestion.acceptedBy,
+            id: q.t.decisionSuggestion.id,
+            questionId: q.t.decisionSuggestion.questionId,
+            decisionId: q.t.decisionSuggestion.decisionId,
+            revision: q.t.decisionSuggestion.revision,
+            statement: q.t.decisionSuggestion.statement,
             acceptedAt: q.t.decisionSuggestion.acceptedAt,
           })
           .from(q.t.decisionSuggestion),
       ),
     );
-    expect(stored).toEqual({ acceptedBy: "linear-ada", acceptedAt: 7 });
+    expect(stored).toEqual([
+      {
+        id: "first",
+        questionId: "asked",
+        decisionId: "d",
+        revision: 1,
+        statement: "Use cursors.",
+        acceptedAt: null,
+      },
+    ]);
   });
 
   test("path hints read the brief with and without a scheduling row", async () => {

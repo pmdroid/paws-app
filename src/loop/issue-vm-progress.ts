@@ -3,13 +3,12 @@ import { findOpenQuestionSteps } from "../questions";
 import { OUTBOX_ACTIVITY } from "../core";
 import {
   enqueueOutboxOnceSteps,
-  getLinearSessionGenerationSteps,
   getWorkItemSteps,
+  pullRequestOpenPostedSteps,
   type Q,
   type Steps,
 } from "../db";
 import { itemIssueVmStatusSteps, type IssueVmPhase } from "../issue-vm";
-import { canReportProgressSteps } from "./activity-policy";
 import { questionSession } from "./item-reads";
 
 function thought({ phase, provider, detail }: IssueVmPhase): string | null {
@@ -59,17 +58,16 @@ export function* reportIssueVmPhaseSteps(
     !["queued", "running", "recovering", "verifying"].includes(item.state)
   )
     return;
-  const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
   if (
     (yield* findOpenQuestionSteps(q, sessionId)) !== null ||
-    !(yield* canReportProgressSteps(q, sessionId, generation))
+    (yield* pullRequestOpenPostedSteps(q, itemId))
   )
     return;
   yield* enqueueOutboxOnceSteps(q, {
     ...OUTBOX_ACTIVITY,
     orderingKey: sessionId,
     idempotencyKey: `issue-vm:${vm && (phase.phase === "online" || phase.detail === "Reused issue VM") ? `${vm.id}:${itemId}` : (vm?.id ?? itemId)}:${phase.phase}${phase.phase === "online" ? `:${createHash("sha256").update(body).digest("hex").slice(0, 16)}` : ""}`,
-    payload: { sessionId, itemId, issueId: item.linearIssueId, kind: "thought", body },
+    payload: { sessionId, itemId, issueId: null, kind: "thought", body },
     now,
   });
 }

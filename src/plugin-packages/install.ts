@@ -8,6 +8,7 @@ import {
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
   openVmAllocationsSteps,
+  liveIssueVmIdsSteps,
   pluginInUseSteps,
   pluginPackagesSteps,
   pluginPackageSteps,
@@ -17,8 +18,10 @@ import {
   type Db,
   type Q,
 } from "../db";
+import { issueVmName } from "../issue-vm";
 import { BUNDLED_PLUGINS, MOVED_PLUGINS, type MovedPlugin } from "../plugins";
 import { readPluginArchive } from "./archive";
+import { createPluginClone, type PluginClone } from "./clone";
 import {
   exactVersion,
   MAX_PLUGIN_BYTES,
@@ -35,7 +38,8 @@ export class PluginInstallDenied extends PluginPackageError {
 }
 
 export type PluginActor = Readonly<{ workspaceId: string; userId: string }>;
-export type PluginSource = "npm" | "file";
+/* Why: `clone` is one of Paws' own plugins, built from the source that this Paws runs from. */
+export type PluginSource = "npm" | "file" | "clone";
 export type InstalledPlugin = Readonly<{
   manifest: PluginManifest;
   source: PluginSource;
@@ -51,8 +55,12 @@ export type MovedPluginInUse = Readonly<{
   label: string;
   package: string;
   version: string | null;
+  /* Why: Where the Install button gets it. Null while only a file can bring it. */
+  source: "npm" | "clone" | null;
   /* Why: While true, the copy inside Paws still runs. When false, the plugin's work waits for the package. */
   bundled: boolean;
+  /* Why: These VMs still exist at their provider. Without its plugin, Paws can't wake or delete them. */
+  vms?: readonly string[];
 }>;
 
 function* requireInstallerSteps(q: Q, { workspaceId, userId }: PluginActor) {
@@ -87,7 +95,7 @@ function readPluginFile(file: Uint8Array) {
   return { ...installable(file), integrity: integrityOf(file), source: "file" as const };
 }
 
-/* Security: A version from npm never changes. Only a file may be rebuilt, and npm may take a file's place. */
+/* Security: A version from npm never changes. Only a file or a build from the clone may be rebuilt, and npm may take their place. */
 function refuseChanged(
   stored: { source: PluginSource; integrity: string } | null | undefined,
   integrity: string,
@@ -112,7 +120,7 @@ function* storePluginSteps(
   const same = prior.find((row) => row.version === version);
   if (source === "npm") refuseChanged(same, integrity);
   if (same && same === prior.at(-1) && same.source === source && same.integrity === integrity)
-    return { manifest, replaced: null };
+    return { manifest, replaced: null, unchanged: true };
   // Invariant: Startup retains one version per package. Changing identity would silently remove a connected plugin.
   if (prior.some((row) => row.kind !== kind || row.pluginId !== id))
     throw new PluginPackageError(
@@ -143,10 +151,10 @@ function* storePluginSteps(
     subject:
       source === "npm"
         ? `${name}@${version}`
-        : `${name}@${version} from a file${actor ? "" : " on the command line"}, SHA-256 ${manifest.sha256}`,
+        : `${name}@${version} from ${source === "clone" ? "this Paws' own source" : "a file"}${actor ? "" : " on the command line"}, SHA-256 ${manifest.sha256}`,
     now,
   });
-  return { manifest, replaced: same?.source ?? null };
+  return { manifest, replaced: same?.source ?? null, unchanged: false };
 }
 
 /* Security: For the command line only. Whoever can open this Paws' database already stands above its admins. */
@@ -200,11 +208,15 @@ export function createPluginPackages(options: {
   usedExporters?: () => Promise<readonly string[]>;
   /* Why: A tracker that can't start can't be disconnected either, so then its package can go. */
   running?: (name: string) => boolean;
+  clone?: PluginClone;
+  /* Why: What this Paws can't use, so it isn't offered. */
+  refused?: (plugin: Readonly<{ kind: string; id: string }>) => boolean;
 }) {
   const { store, registry, now = Date.now, timeoutMs = 60_000 } = options;
   const request = options.fetch ?? ((url, init) => fetch(url, init));
   const { moved = MOVED_PLUGINS, bundled = BUNDLED_PLUGINS, savedVmKeys = () => [] } = options;
   const { usedExporters = async () => [], running = () => true } = options;
+  const { clone = createPluginClone(), refused = () => false } = options;
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
 
   async function fetchPackage(
@@ -245,7 +257,29 @@ export function createPluginPackages(options: {
     return integrity;
   }
 
+  /* Invariant: npm takes over once a version is on it. Until then the source beside this Paws has the plugin. */
+  async function offered(plugin: MovedPlugin) {
+    const { package: name, release } = plugin;
+    if (release !== null) return { version: release.version, source: "npm" as const };
+    const version = refused(plugin) ? null : await clone.version(name);
+    return version === null
+      ? { version: null, source: null }
+      : { version, source: "clone" as const };
+  }
+
   return {
+    included<Plugin extends Readonly<{ kind: string; id: string }>>(shipped: readonly Plugin[]) {
+      return shipped.filter((plugin) => !refused(plugin));
+    },
+
+    /* Why: The packages that a new build from the clone can update, by name. */
+    async rebuildable(): Promise<ReadonlySet<string>> {
+      const found = await Promise.all(
+        moved.map(async (plugin) => [plugin.package, (await offered(plugin)).source] as const),
+      );
+      return new Set(found.flatMap(([name, source]) => (source === "clone" ? [name] : [])));
+    },
+
     async mayInstall(actor: PluginActor): Promise<boolean> {
       try {
         await store.run((q) => requireInstallerSteps(q, actor));
@@ -285,30 +319,47 @@ export function createPluginPackages(options: {
     },
 
     /* Invariant: `inUse` needs its package to go on. `available` is what a new Paws can add from the fixed list. */
-    async moved(): Promise<{ inUse: MovedPluginInUse[]; available: MovedPluginInUse[] }> {
+    async moved(workspaceId?: string | null): Promise<{
+      inUse: MovedPluginInUse[];
+      available: MovedPluginInUse[];
+      /* Why: These have their package, but it didn't start, so Paws can't reach their VMs. */
+      stopped: { label: string; vms: readonly string[] }[];
+    }> {
       const keys = savedVmKeys();
       const exporters = await usedExporters();
+      const offers = new Map(
+        await Promise.all(
+          moved.map(async (plugin) => [plugin.package, await offered(plugin)] as const),
+        ),
+      );
       return store.run(function* (q) {
         const installed = new Set((yield* pluginPackagesSteps(q)).map((row) => row.package));
         const inUse: MovedPluginInUse[] = [];
         const available: MovedPluginInUse[] = [];
-        for (const { kind, id, label, package: name, release } of moved) {
+        const stopped: { label: string; vms: readonly string[] }[] = [];
+        for (const plugin of moved) {
+          const { kind, id, label, package: name, release } = plugin;
           const ships = bundled.some((entry) => entry.kind === kind && entry.id === id);
+          const vms = kind === "vm-provider" ? yield* liveIssueVmIdsSteps(q, id, workspaceId) : [];
+          const vmNames = vms.map((vm) => issueVmName(vm, id));
+          if (installed.has(name) && !ships && !running(name) && vms.length)
+            stopped.push({ label, vms: vmNames });
           if (installed.has(name) || (ships && release === null)) continue;
           const keyed = kind === "vm-provider" && keys.includes(id);
           const exporting = kind === "exporter" && exporters.includes(id);
           const used = keyed || exporting || (yield* pluginInUseSteps(q, kind, id));
-          if (!used && ships) continue;
+          if (!used && (ships || refused(plugin))) continue;
           (used ? inUse : available).push({
             kind,
             id,
             label,
             package: name,
-            version: release?.version ?? null,
+            ...offers.get(name)!,
             bundled: ships,
+            ...(vms.length ? { vms: vmNames } : {}),
           });
         }
-        return { inUse, available };
+        return { inUse, available, stopped };
       });
     },
 
@@ -336,6 +387,22 @@ export function createPluginPackages(options: {
       await store.run((q) => requireInstallerSteps(q, actor));
       const plugin = readPluginFile(file);
       return (await store.transaction((q) => storePluginSteps(q, plugin, actor, now()))).manifest;
+    },
+
+    /* Security: Only for the fixed names of Paws' own plugins, and only from the source beside the running Paws, which is trusted as much as Paws itself. */
+    async installClone(actor: PluginActor, name: string) {
+      await store.run((q) => requireInstallerSteps(q, actor));
+      const own = moved.find((plugin) => plugin.package === name);
+      if (own === undefined || own.kind === "code-host" || (await offered(own)).source !== "clone")
+        throw new PluginPackageError("Paws can't build this plugin from its own source here.");
+      const plugin = { ...readPluginFile(await clone.pack(name)), source: "clone" as const };
+      const { manifest } = plugin;
+      if (manifest.package !== name || manifest.kind !== own.kind || manifest.id !== own.id)
+        throw new PluginPackageError("The build gave another plugin, so it wasn't installed.");
+      const { unchanged } = await store.transaction((q) =>
+        storePluginSteps(q, plugin, actor, now()),
+      );
+      return { manifest, unchanged };
     },
 
     async remove(actor: PluginActor, name: string): Promise<boolean> {

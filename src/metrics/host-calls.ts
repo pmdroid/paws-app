@@ -1,9 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { sharedWithPlugins } from "../core";
 import { incrementCounter } from "./recorder";
 
 type ReadinessRead = (head: string) => "wake" | "backstop" | "reread";
-const callers = new AsyncLocalStorage<string>();
-const readinessReads = new AsyncLocalStorage<ReadinessRead>();
+const callers = sharedWithPlugins("github.callers", () => new AsyncLocalStorage<string>());
+const readinessReads = sharedWithPlugins(
+  "github.readiness-reads",
+  () => new AsyncLocalStorage<ReadinessRead>(),
+);
 
 export function githubCaller<T>(caller: string, run: () => T): T {
   return callers.getStore() === undefined ? callers.run(caller, run) : run();

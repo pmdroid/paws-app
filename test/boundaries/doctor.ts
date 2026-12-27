@@ -6,6 +6,7 @@ export default [
   "db",
   "acp",
   "linear",
+  "plugins",
   "closeout-spec",
   "repository-config",
 ];

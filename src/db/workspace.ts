@@ -1,17 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  exists,
-  gt,
-  isNotNull,
-  isNull,
-  lt,
-  notExists,
-  notInArray,
-  sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { endRevokedRunnerAuthoritySteps } from "./runner-lease";
 import type { workspaceSession } from "./schema-pg";
@@ -251,10 +238,6 @@ export async function workspaceMember(
 export function* workspaceLinearMemberSteps(q: Q, workspaceId: string, linearUserId: string) {
   const userId = yield* workspaceUserIdForLinearUserSteps(q, linearUserId);
   return userId === null ? null : yield* workspaceMemberSteps(q, workspaceId, userId);
-}
-
-export async function workspaceLinearMember(store: Db, workspaceId: string, linearUserId: string) {
-  return store.run((q) => workspaceLinearMemberSteps(q, workspaceId, linearUserId));
 }
 
 type WorkspaceMemberSync = {
@@ -686,34 +669,4 @@ export function* listWorkspaceIdsSteps(q: Q) {
 
 export async function listWorkspaceIds(store: Db): Promise<string[]> {
   return store.run((q) => listWorkspaceIdsSteps(q));
-}
-
-export function* openDelegationWorkspaceIdSteps(
-  q: Q,
-  organizationId: string,
-  delegationId: string,
-) {
-  const { workspace: w, workItem: i } = q.t;
-  const openWork = q.orm
-    .select({ one: sql`1` })
-    .from(i)
-    .where(
-      and(
-        eq(i.delegationId, delegationId),
-        notInArray(i.state, ["completed", "merged", "cancelled"]),
-      ),
-    );
-  const row = yield* q.one(
-    q.orm
-      .select({ id: w.id })
-      .from(w)
-      .where(and(eq(w.linearOrganizationId, organizationId), exists(openWork))),
-  );
-  return row?.id ?? null;
-}
-
-export function* workspaceUserLinearIdSteps(q: Q, userId: string) {
-  const { workspaceUser: u } = q.t;
-  const row = yield* q.one(q.orm.select({ id: u.linearUserId }).from(u).where(eq(u.id, userId)));
-  return row?.id ?? null;
 }

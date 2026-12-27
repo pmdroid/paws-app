@@ -12,25 +12,19 @@ import {
 import {
   beginGitHubAttribution,
   beginImplementRun,
-  bindLinearSessionTask,
   consumeGitHubAttributionRequest,
   getItemRunCommitPolicy,
   getWorkItem,
-  insertQueuedItem,
   listJobs,
   openPawsStore,
-  putWorkspaceUser,
-  recordLinearInstallation,
   revokeGitHubAttribution,
   saveGitHubAttribution,
   saveRunCommitPolicy,
-  syncWorkspaceMember,
-  syncSteps,
 } from "../../src/db";
-import { GitHubInstallationCheck } from "../../src/loop";
 import { signRunnerCommand, verifyRunnerCommand } from "../../src/runner-protocol";
 import { delegatorCommitCredit, issueWorkspaceSession } from "../../src/workspace";
 import { copyMigratedPglite } from "../pglite";
+import { startTestWork, TEST_STARTER, TEST_WORKSPACE, testIssue } from "../start-work";
 
 export async function probeStandaloneAttribution(root: string) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -40,38 +34,17 @@ export async function probeStandaloneAttribution(root: string) {
   await copyMigratedPglite(pgliteDir);
   let opened = await openPawsStore({ url: null, pgliteDir });
   const db = opened.store;
-  await db.run((q) =>
-    q.exec(
-      q.orm.insert(q.t.workspace).values({
-        id: "workspace",
-        linearOrganizationId: "org",
-        name: "Workspace",
-        createdAt: now,
-      }),
-    ),
-  );
-  await putWorkspaceUser(db, {
-    id: "steerer",
-    linearUserId: "steerer",
-    name: "Task Steerer",
-    email: "steerer@example.invalid",
-  });
-  await syncWorkspaceMember(db, {
-    workspaceId: "workspace",
-    userId: "steerer",
-    role: "member",
-    active: true,
-    teamIds: ["team"],
-    now,
-  });
+  const item = await startTestWork(db, testIssue("ENG-1"), [
+    { owner: "acme", repo: "app", remoteUrl: "https://github.com/acme/app" },
+  ]);
   const session = await issueWorkspaceSession(db, {
-    workspaceId: "workspace",
-    userId: "steerer",
+    workspaceId: TEST_WORKSPACE,
+    userId: TEST_STARTER,
     now,
   });
   const binding = {
-    workspaceId: "workspace",
-    userId: "steerer",
+    workspaceId: TEST_WORKSPACE,
+    userId: TEST_STARTER,
     sessionHash: session.session.tokenHash,
   };
   const consent = async () => {
@@ -95,16 +68,6 @@ export async function probeStandaloneAttribution(root: string) {
       now,
     );
   };
-  const item = await insertQueuedItem(db, { id: "item", sessionKey: "session", now });
-  await recordLinearInstallation(db, {
-    organizationId: "org",
-    oauthClientId: "client",
-    appUserId: "app",
-    sessionId: "session",
-    teamId: "team",
-    observedAtMs: now,
-  });
-  await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "steerer" });
   const { run } = await beginImplementRun(db, item.id, now);
   const bot = {
     login: "paws-test[bot]",
@@ -124,29 +87,13 @@ export async function probeStandaloneAttribution(root: string) {
     },
     { preconnect: realFetch.preconnect },
   ) as typeof fetch;
-  const auth = new GitHubInstallationCheck(
-    db,
-    {
-      check: async () => true,
-      identity: () => syncSteps(() => "workspace-repository"),
-      administrators: () => syncSteps(() => []),
-      recoveryUrl: "https://paws.example/status/#/settings/account",
-    },
-    () => now,
-  );
   try {
     const policy = await policyForItem();
     assert.deepEqual(policy, { bot, credit: null });
     assert.equal(policyCoauthors(policy).length, 0);
-    assert.equal(
-      await auth.ensure((await getWorkItem(db, item.id))!, "initial", new AbortController().signal),
-      true,
-    );
     assert.equal((await getWorkItem(db, item.id))!.state, "running");
     assert.equal((await listJobs(db)).filter((job) => job.queue === "run.resume").length, 0);
-    observations.push(
-      "an unlinked delegator gets a bot-only policy and the App gate starts work without waiting",
-    );
+    observations.push("an unlinked starter gets a bot-only policy and the work keeps running");
     await consent();
     assert.deepEqual(policyCoauthors(await policyForItem()), [
       {
@@ -162,14 +109,10 @@ export async function probeStandaloneAttribution(root: string) {
     );
     await revokeGitHubAttribution(db, binding, now);
     assert.equal((await policyForItem()).credit, null);
-    assert.equal(
-      await auth.ensure((await getWorkItem(db, item.id))!, "initial", new AbortController().signal),
-      true,
-    );
     assert.equal((await getWorkItem(db, item.id))!.state, "running");
     assert.deepEqual(requests, []);
     observations.push(
-      "linking credits exactly the delegator from a local lookup, and revoking credit creates no hold",
+      "linking credits exactly the starter from a local lookup, and revoking credit creates no hold",
     );
     await saveRunCommitPolicy(db, run.id, policy);
     await opened.close();
@@ -276,7 +219,6 @@ export async function probeStandaloneAttribution(root: string) {
     );
     return observations;
   } finally {
-    auth.close();
     globalThis.fetch = realFetch;
     await opened.close();
   }

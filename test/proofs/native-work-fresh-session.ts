@@ -22,7 +22,6 @@ export default {
   ],
   summary:
     "Start fresh on a finished work item with no issue starts a new Paws work item once, with a fresh key, branch and session, linked to the earlier work and keeping the earlier session and its response.",
-  linearTaskModes: true,
   agent(input) {
     if (input.purpose !== "answer") return [];
     return [
@@ -96,7 +95,7 @@ export default {
           .json()
           .catch(() => null)),
     });
-    proof.expect("Start fresh does not use the Linear message path", sent === 0, sent);
+    proof.expect("Start fresh does not use the message path", sent === 0, sent);
 
     const itemsAfter = await listWorkItems(proof.store);
     proof.expect("one new work item was saved", itemsAfter.length === 2, itemsAfter.length);
@@ -168,11 +167,11 @@ export default {
       late?.status,
     );
     proof.expect("no pull request opened", proof.github.opened.length === 0, proof.github.opened);
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
       "nothing was posted to Linear",
-      proof.linear.progress.length === 0 && proof.linear.questions.length === 0,
-      { progress: proof.linear.progress, questions: proof.linear.questions },
+      (await proof.rowsForLinear()).length === 0,
+      await proof.rowsForLinear(),
     );
   },
 } satisfies Proof;

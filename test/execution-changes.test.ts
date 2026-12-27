@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "bun:test";
 import { probeExecutionChanges } from "./local/execution-changes";
 
-test("Linear execution changes fence stale publication and join selected remote work", async () => {
+test("pause joins the selected remote agent, and resume starts it again from its checkpoint", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-execution-changes-"));
   const names: string[] = [];
   try {
@@ -13,7 +13,7 @@ test("Linear execution changes fence stale publication and join selected remote 
       assert(passed, name);
       names.push(name);
     });
-    assert.equal(names.length, 12);
+    assert.equal(names.length, 3);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

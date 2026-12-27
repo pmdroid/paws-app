@@ -1,7 +1,5 @@
 import { journalCaught } from "../../../../src/plugins/bundled-host";
 import type { LinearClient } from "./graphql";
-import type { AcceptedLinearEvent } from "./events";
-import { sessionCreatedKey } from "./events";
 import { isRecord, readString } from "./read";
 
 export type LinearSessionTarget = { kind: "issue" | "comment"; id: string };
@@ -19,30 +17,16 @@ export type CreatedLinearSession = {
   createdAtMs: number;
 };
 
-export function createSessionStarter(
-  options: {
-    client: LinearClient;
-    appUserId: string | null;
-  } & (
-    | {
-        store: {
-          commit(event: AcceptedLinearEvent): Promise<{ handled: boolean }>;
-          get(dedupeKey: string): Promise<AcceptedLinearEvent | null>;
-          markHandled(dedupeKey: string): Promise<void>;
-        };
-        onEvent?: (event: AcceptedLinearEvent) => Promise<void | boolean>;
-      }
-    | {
-        organizationId: string;
-        receive: (session: CreatedLinearSession) => Promise<void>;
-      }
-  ),
-) {
+export function createSessionStarter(options: {
+  client: LinearClient;
+  appUserId: string | null;
+  organizationId: string;
+  receive: (session: CreatedLinearSession) => Promise<void>;
+}) {
   return async (
     target: LinearSessionTarget,
     dashboardUrl: string,
     signal?: AbortSignal,
-    acceptSession?: (event: AcceptedLinearEvent) => Promise<void>,
   ): Promise<StartedLinearSession> => {
     const operation =
       target.kind === "issue" ? "agentSessionCreateOnIssue" : "agentSessionCreateOnComment";
@@ -74,8 +58,8 @@ export function createSessionStarter(
       id === null ||
       appUserId === null ||
       issueId === null ||
-      ("organizationId" in options &&
-        (organization === null || readString(organization, "id") !== options.organizationId)) ||
+      organization === null ||
+      readString(organization, "id") !== options.organizationId ||
       (options.appUserId !== null && appUserId !== options.appUserId)
     ) {
       throw new Error("Linear did not return an authorized issue session");
@@ -88,7 +72,6 @@ export function createSessionStarter(
     if (target.kind === "comment" && selectedComment === undefined)
       throw new Error("Linear returned a different comment thread");
     if (
-      "receive" in options &&
       target.kind === "issue" &&
       ![issueId, readString(issue!, "identifier")].some(
         (value) => value?.toLowerCase() === target.id.toLowerCase(),
@@ -120,62 +103,17 @@ export function createSessionStarter(
         journalCaught(caughtError1, "start-session.createSessionStarter.query", null);
         return undefined;
       });
-    const promptContext = [
-      `${readString(issue!, "identifier") ?? issueId}: ${readString(issue!, "title") ?? ""}`,
-      readString(issue!, "description"),
-      selectedComment === undefined || selectedComment === null
-        ? null
-        : readString(selectedComment, "body"),
-    ]
-      .filter((value) => value !== null)
-      .join("\n\n");
     const updatedAtMs = Date.parse(readString(session!, "updatedAt") ?? "");
     if (!Number.isFinite(updatedAtMs))
       throw new Error("Linear returned an invalid session timestamp");
-    const result = { id, url: readString(session!, "url") ?? readString(issue!, "url") };
-    if ("receive" in options) {
-      const created = Date.parse(readString(session!, "createdAt") ?? "");
-      await options.receive({
-        sessionId: id,
-        issueId,
-        key: readString(issue!, "identifier"),
-        actorId: isRecord(session?.["creator"]) ? readString(session["creator"], "id") : null,
-        createdAtMs: Number.isFinite(created) ? created : updatedAtMs,
-      });
-      return result;
-    }
-    const event: AcceptedLinearEvent = {
-      dedupeKey: sessionCreatedKey(id),
-      deliveryId: null,
-      source: "poll",
-      action: "created",
+    const created = Date.parse(readString(session!, "createdAt") ?? "");
+    await options.receive({
       sessionId: id,
       issueId,
-      activityId: null,
-      body: null,
-      signal: null,
-      updatedAtMs,
-      payload: JSON.stringify({
-        type: "AgentSessionEvent",
-        action: "created",
-        appUserId,
-        organizationId: organization === null ? null : readString(organization, "id"),
-        agentSession: session,
-        promptContext,
-      }),
-    };
-    await acceptSession?.(event);
-    const stored = await options.store.commit(event);
-    const onEvent = options.onEvent;
-    if (onEvent !== undefined && (!stored.handled || acceptSession !== undefined)) {
-      const saved = await options.store.get(event.dedupeKey);
-      void onEvent(saved ?? event)
-        .then(() => options.store.markHandled(event.dedupeKey))
-        .catch((caughtError2) => {
-          journalCaught(caughtError2, "start-session.createSessionStarter.then", null);
-          return undefined;
-        });
-    }
-    return result;
+      key: readString(issue!, "identifier"),
+      actorId: isRecord(session?.["creator"]) ? readString(session["creator"], "id") : null,
+      createdAtMs: Number.isFinite(created) ? created : updatedAtMs,
+    });
+    return { id, url: readString(session!, "url") ?? readString(issue!, "url") };
   };
 }

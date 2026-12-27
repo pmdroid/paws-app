@@ -1,8 +1,6 @@
 import {
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
-  emitJobReady,
-  enqueueJobSteps,
   listWorkspaceRepositoriesSteps,
   workspaceMemberSteps,
   type Q,
@@ -82,35 +80,23 @@ export async function handleWorkspaceGitHubIntegration(
     journalCaught(caughtError1, "github-integration.handleWorkspaceGitHubIntegration.map", null);
     ready = false;
   }
-  const { response, queued } = await store.transaction(function* (q): Steps<{
-    response: Response;
-    queued: boolean;
-  }> {
+  return await store.transaction(function* (q): Steps<Response> {
     if (
       !(yield* authorizedSteps(q)) ||
       JSON.stringify(yield* listWorkspaceRepositoriesSteps(q, principal.workspaceId)) !== snapshot
     )
-      return { response: yield* denySteps(q), queued: false };
+      return yield* denySteps(q);
     if (!ready || signal.aborted) {
       yield* auditSteps(q, "github.integration.unavailable");
-      return {
-        response: Response.json(
-          {
-            error:
-              "Restore the configured GitHub App installation and approved repository permissions, then retry.",
-          },
-          { status: 409 },
-        ),
-        queued: false,
-      };
+      return Response.json(
+        {
+          error:
+            "Restore the configured GitHub App installation and approved repository permissions, then retry.",
+        },
+        { status: 409 },
+      );
     }
     yield* auditSteps(q, "github.integration.revalidated");
-    yield* enqueueJobSteps(q, { queue: "github.auth.recover", priority: 0, now: options.now() });
-    return {
-      response: Response.json({ ok: true }, { headers: { "cache-control": "no-store" } }),
-      queued: true,
-    };
+    return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
   });
-  if (queued) emitJobReady(store);
-  return response;
 }

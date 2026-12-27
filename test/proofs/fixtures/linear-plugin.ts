@@ -85,9 +85,8 @@ export function linearPluginProof(mirrorOn: boolean, file: string): Proof {
       "test/proofs/fixtures/linear-plugin.ts",
       `test/proofs/${file}.ts`,
     ],
-    summary: `A delegated Linear issue runs through the plugin to a merge with the session mirror ${mirrorOn ? "on" : "off"}. The built-in Linear path is never called.`,
-    forbidLinear: true,
-    startupGates: nativeWork.startupGates,
+    summary: `A delegated Linear issue runs through the plugin to a merge with the session mirror ${mirrorOn ? "on" : "off"}.`,
+    admission: nativeWork.admission,
     agent(input) {
       if (input.purpose === "implement" && !input.prompt.includes(ANSWER))
         return [{ type: "ask_team", question: QUESTION }];

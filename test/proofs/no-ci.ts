@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ACME, type Proof } from "./harness";
+import { type Proof } from "./harness";
 
 export default {
   covers: [
@@ -22,7 +22,7 @@ export default {
         ]
       : [],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the fresh published head waits",
       async () => (await proof.itemState()) === "merge_queue",
@@ -41,7 +41,7 @@ export default {
         ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
       120_000,
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     const turns = proof.launches.filter((launch) => launch.purpose === "implement");
     proof.expect("the implement turn ran once", turns.length === 1, {
       purposes: proof.launches.map((launch) => launch.purpose),
@@ -80,13 +80,15 @@ export default {
       merged && (await proof.itemState()) === "merged",
       await proof.itemState(),
     );
-    const final = proof.linear.progress.at(-1);
+    const final = (await proof.posts()).at(-1);
     proof.expect(
-      "the Linear issue moved to its completed state, and the session got a final activity",
-      proof.linear.issueStateTypes.get(ACME.issueId) === "completed" &&
+      "the issue is marked done, and the session got a final response",
+      proof.issueUpdates.some(
+        ({ update }) => update.kind === "status" && update.status === "done",
+      ) &&
         final?.kind === "response" &&
         final.body.startsWith("Merged #1"),
-      { issue: proof.linear.issueStateTypes.get(ACME.issueId), final },
+      { issue: proof.issueUpdates, final },
     );
     const held = await proof.heldWork();
     proof.expect(

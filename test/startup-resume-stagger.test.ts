@@ -1,4 +1,4 @@
-import { attachWithScriptedIntake as attachOrchestrator } from "./scripted-intake";
+import { attachTestWork, type TestIssue } from "./start-work";
 import { EMPTY_CLOSEOUT_POLICY } from "./helpers";
 import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -15,103 +15,46 @@ import {
   listWorkItems,
   prepareShutdown,
   recoverOnStartup,
-  syncSteps,
   type Db,
 } from "../src/db";
-import {
-  createFakeLinearAccessReads,
-  createFakeLinearIssueLifecycle,
-  createFakeTracker,
-  parseAgentEvent,
-} from "../src/linear";
-import { LinearTaskAccess } from "../src/loop";
+import { createAdmission } from "../src/scheduler";
 import { copySeededRepo } from "./e2e-harness";
-import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const ISSUES = ["one", "two", "three", "four"];
-const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
+const RESUME_SPACING_MS = 5_000;
 
 test("a restart with four recovering tasks resumes them one at a time, oldest first", async () => {
   const layout = await repoLayout();
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker(
-    ISSUES.map((id, index) => ({
-      linearIssueId: id,
-      identifier: `ENG-${index + 1}`,
-      title: `Write ${id}.txt`,
-      description: null,
-      subIssues: [],
-    })),
-  );
-  const access = createFakeLinearAccessReads({
-    installation: scope,
-    sessions: ISSUES.map((id) => ({
-      ...scope,
-      sessionId: `ses_${id}`,
-      issueId: id,
-      teamId: "team",
-    })),
-    teams: ["team"],
-  });
-  const ownership = (id: string) => ({
-    id,
-    teamId: "team",
-    assigneeId: "pascal",
-    delegateId: null,
-    stateType: "unstarted" as const,
-  });
-  const lifecycle = createFakeLinearIssueLifecycle(ownership(ISSUES[0]!));
-  for (const id of ISSUES.slice(1)) lifecycle.issues.set(id, ownership(id));
-  const implementations: string[] = [];
+  const issues: TestIssue[] = ISSUES.map((id, index) => ({
+    id: id,
+    identifier: `ENG-${index + 1}`,
+    title: `Write ${id}.txt`,
+    description: null,
+  }));
+  const launches: { key: string; at: number }[] = [];
   const attach = (clock: Clock) => {
     const jobs = new JobLoop(db, clock, { concurrency: 4 });
-    let orchestrator: ReturnType<typeof attachOrchestrator>;
-    const gate = new LinearTaskAccess(db, {
-      access: access.adapter,
-      lifecycle,
-      oauthClientId: scope.oauthClientId,
-      appUserId: scope.appUserId,
-      stopSession: () => syncSteps(() => {}),
-      interruptSession: (sessionId) => orchestrator.interruptLinearSession(sessionId),
-    });
-    orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
-      admission: workspaceAdmission(db),
+      admission: createAdmission({ db }),
       jobs,
       outbox: new OutboxDispatcher(db, systemClock),
-      tracker,
+      issues,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-      linearTaskModes: true,
-      linearAccess: gate,
-      scheduling: async () => ({}),
       launch(input) {
-        if (input.purpose === "implement") implementations.push(input.itemId);
-        const steps: FakeScript["steps"] =
-          input.purpose === "classify"
-            ? [
-                {
-                  type: "update",
-                  update: {
-                    sessionUpdate: "agent_message_chunk",
-                    content: { type: "text", text: '{"mode":"code"}' },
-                  },
-                },
-                { type: "end" },
-              ]
-            : [{ type: "hang" }];
-        const script = path.join(
-          layout.root,
-          `stagger-${implementations.length}-${Math.random()}.json`,
-        );
+        if (input.purpose === "implement") launches.push({ key: input.itemId, at: clock.now() });
+        const steps: FakeScript["steps"] = [{ type: "hang" }];
+        const script = path.join(layout.root, `stagger-${launches.length}-${Math.random()}.json`);
         writeFileSync(script, JSON.stringify({ model: "test-claude-model", steps }));
         return { command: process.execPath, args: [fakeAgent, "", script], env: process.env };
       },
     });
-    return { jobs, gate, orchestrator };
+    return { jobs, orchestrator };
   };
 
   const first = attach(systemClock);
@@ -121,27 +64,10 @@ test("a restart with four recovering tasks resumes them one at a time, oldest fi
   const secondStop = new AbortController();
   let secondLoop: Promise<void> | undefined;
   try {
-    for (const [index, id] of ISSUES.entries()) {
-      const event = parseAgentEvent(
-        JSON.stringify({
-          type: "AgentSessionEvent",
-          action: "created",
-          ...scope,
-          agentSession: {
-            id: `ses_${id}`,
-            creatorId: "pascal",
-            issue: { id, team: { id: "team" } },
-          },
-        }),
-        `delivery:${id}`,
-        Date.now() + index,
-      )!;
-      expect(await first.gate.accept(event)).toBe(true);
-      await first.orchestrator.onLinearEvent(event);
-      await Bun.sleep(5);
-    }
+    const started: string[] = [];
+    for (const id of ISSUES) started.push((await first.orchestrator.startIssue(id)).key);
     await until(
-      () => implementations.length === 4,
+      () => launches.length === 4,
       async () => await detail(db),
     );
     firstStop.abort();
@@ -153,39 +79,32 @@ test("a restart with four recovering tasks resumes them one at a time, oldest fi
       await detail(db),
     ).toEqual(ISSUES.map(() => "recovering"));
 
-    implementations.length = 0;
-    const reads: string[] = [];
-    let inFlight = 0;
-    const inspect = lifecycle.inspect;
-    lifecycle.inspect = async (id, options) => {
-      inFlight += 1;
-      reads.push(`start:${id}`);
-      try {
-        await Bun.sleep(10);
-        return await inspect(id, options);
-      } finally {
-        inFlight -= 1;
-        reads.push(`end:${id}`);
-      }
-    };
+    launches.length = 0;
     const clock = new FakeClock(Date.now());
+    const restartedAt = clock.now();
     await recoverOnStartup(db, clock.now());
     second = attach(clock);
     secondLoop = second.jobs.run(secondStop.signal, () => Bun.sleep(5));
-    const claimed = async () =>
-      (await listJobs(db)).filter(
-        (job) => job.queue === JOB_KIND.resume && job.status !== "pending",
-      ).length;
+    let mostAtOnce = 0;
     await until(
       async () => {
-        if (implementations.length === 4) return true;
-        if (inFlight === 0 && implementations.length >= (await claimed())) clock.advance(1_000);
+        // Why: One read of the jobs, so a job claimed in between is neither missed nor taken as due.
+        const resumes = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
+        const resuming = resumes.filter((job) => job.status !== "pending").length - launches.length;
+        mostAtOnce = Math.max(mostAtOnce, resuming);
+        if (launches.length === 4) return true;
+        const due = resumes.some((job) => job.status === "pending" && job.runAt <= clock.now());
+        if (resuming <= 0 && !due) clock.advance(1_000);
         return false;
       },
       async () => await detail(db),
     );
 
-    expect(reads).toEqual(ISSUES.flatMap((id) => [`start:${id}`, `end:${id}`]));
+    expect(launches.map((launch) => launch.key)).toEqual(started);
+    expect(launches.map((launch) => launch.at - restartedAt)).toEqual(
+      ISSUES.map((_, index) => index * RESUME_SPACING_MS),
+    );
+    expect(mostAtOnce).toBeLessThanOrEqual(1);
     expect(
       await Promise.all(
         (await listWorkItems(db)).map(async (item) => (await getWorkItem(db, item.id))?.state),
@@ -215,7 +134,7 @@ async function until(
 
 async function detail(db: Db): Promise<string> {
   return JSON.stringify({
-    items: (await listWorkItems(db)).map((item) => `${item.linearIdentifier}:${item.state}`),
+    items: (await listWorkItems(db)).map((item) => `${item.key}:${item.state}`),
     jobs: (await listJobs(db)).map(
       (job) => `${job.queue}:${job.status}:${job.runAt}:${job.lastError ?? ""}`,
     ),

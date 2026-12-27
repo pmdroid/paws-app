@@ -15,9 +15,7 @@ import {
   recordItemPullRequest,
   type Db,
 } from "../db";
-import { createFakeTracker } from "../linear";
 import { REBASE_CONFLICT_INSTRUCTION } from "../merge";
-import { deliverLinearOutbox } from "./dispatch";
 import {
   deliverGitHubOutbox,
   fixRoundFinishedSteps,
@@ -31,6 +29,7 @@ import { worktreeBranch } from "./sources";
 import { createFeedbackHost } from "../../test/feedback-host";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, reviewer } from "../../test/linked-reviewers";
+import { postedTexts } from "../../test/start-work";
 
 async function setup() {
   const db = (await tempStore()).db;
@@ -56,22 +55,21 @@ async function setup() {
   });
   const github = createFeedbackHost();
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker();
   const lost = { records: 0 };
   const lose = () => {
     if (lost.records === 0) return;
     lost.records -= 1;
     throw new Error("the database went away before the send was recorded");
   };
-  outbox.setHandler((row) =>
-    row.target === "linear"
-      ? deliverLinearOutbox(row, tracker, async () => {}, undefined, db)
-      : deliverGitHubOutbox(row, {
-          changes: github.host.changes,
-          repository: "acme/one",
-          reactToComment: github.reactToComment,
-        }).then(lose),
-  );
+  outbox.setHandler(async (row) => {
+    if (row.target !== "github") return;
+    await deliverGitHubOutbox(row, {
+      changes: github.host.changes,
+      repository: "acme/one",
+      reactToComment: github.reactToComment,
+    });
+    lose();
+  });
   const startRestart = async (reason: RestartReason, body: string, jobKey: string) => {
     await restart(db, (await getWorkItem(db, "eng-1"))!, {
       reason,
@@ -88,7 +86,7 @@ async function setup() {
   const drain = async () => {
     while ((await outbox.tick()).length > 0) await outbox.idle();
   };
-  return { db, github, tracker, clock, startRestart, turnStarts, drain, lost };
+  return { db, github, clock, startRestart, turnStarts, drain, lost };
 }
 
 const target = (number: number, kind: "thread" | "conversation", commentId: number) => ({
@@ -281,8 +279,8 @@ test("an inline comment gets 👀 when it arrives, and the fix round adds no sec
   expect(github.reactions).toHaveLength(1);
 });
 
-test("comments Paws ignores get no 👀 and no Linear thought", async () => {
-  const { db, github, tracker, clock, drain } = await setup();
+test("comments Paws ignores get no 👀 and no session note", async () => {
+  const { db, github, clock, drain } = await setup();
   await inlineComment(db, clock.now(), { id: 1, author: "someone", body: "Mine.", app: 42 });
   await inlineComment(db, clock.now(), { id: 2, author: "paws-test[bot]", body: "Mine." });
   await inlineComment(db, clock.now(), { id: 3, author: "linter[bot]", body: "Lint." });
@@ -291,35 +289,35 @@ test("comments Paws ignores get no 👀 and no Linear thought", async () => {
 
   expect(await pendingPullComments(db, "eng-1")).toEqual([]);
   expect(github.reactions).toEqual([]);
-  expect(tracker.progress).toEqual([]);
+  expect(await postedTexts(db)).toEqual([]);
 });
 
 const SEEN =
   "Received review feedback on the pull request (1 comment from @pascal); Paws will address it when the current step finishes.";
 
-test("an inline comment tells the Linear session before the fix round starts", async () => {
-  const { db, tracker, clock, drain } = await setup();
+test("an inline comment tells the session before the fix round starts", async () => {
+  const { db, clock, drain } = await setup();
   await inlineComment(db, clock.now(), { id: 9001, author: "pascal", body: "Fix." });
   await drain();
 
-  expect(tracker.progress).toMatchObject([{ sessionId: "s-1", kind: "thought", body: SEEN }]);
+  expect(await postedTexts(db)).toMatchObject([{ itemId: "eng-1", kind: "thought", body: SEEN }]);
   expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.resume)).toBe(false);
 });
 
 test("three comments in one collection window post one thought, the next window another", async () => {
-  const { db, tracker, clock, startRestart, drain } = await setup();
+  const { db, clock, startRestart, drain } = await setup();
   for (const id of [1, 2, 3]) {
     await inlineComment(db, clock.now(), { id, author: "pascal", body: `Fix ${id}.` });
     clock.advance(10_000);
     await drain();
   }
-  expect(tracker.progress.map((update) => update.body)).toEqual([SEEN]);
+  expect((await postedTexts(db)).map(({ body }) => body)).toEqual([SEEN]);
 
   await startRestart("review", "Fix the review.", "review:eng-1:601");
   await settlePullComments(db, await pendingPullComments(db, "eng-1"), "restarted", clock.now());
   await inlineComment(db, clock.now(), { id: 4, author: "kyoto", body: "One more." });
   await drain();
-  expect(tracker.progress.map((update) => update.body)).toEqual([
+  expect((await postedTexts(db)).map(({ body }) => body)).toEqual([
     SEEN,
     SEEN.replace("@pascal", "@kyoto"),
   ]);

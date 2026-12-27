@@ -69,7 +69,6 @@ async function strandedItem({
       itemId: item,
       jobId,
       repositoryKey: "pmdroid/paws-app",
-      sessionId: `session-${item}`,
       now: NOW - 60_000,
     }),
   );

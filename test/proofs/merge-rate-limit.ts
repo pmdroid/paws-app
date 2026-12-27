@@ -47,7 +47,7 @@ export default {
       }
       return fake(request);
     };
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor("the head waits", async () => (await proof.itemState()) === "merge_queue");
     const clock = new Date(resetAt).toISOString().slice(11, 16);
     for (let wait = 1; wait <= 3; wait++) {
@@ -125,10 +125,10 @@ export default {
     );
     proof.expect(
       "nobody was asked and nothing failed",
-      proof.linear.progress.every(
+      (await proof.posts()).every(
         (update) => update.kind !== "error" && update.kind !== "elicitation",
       ),
-      proof.linear.progress,
+      await proof.posts(),
     );
   },
 } satisfies Proof;

@@ -66,7 +66,7 @@ export default {
       return fake(request);
     };
     ci.failed = true;
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the lane reads failed and running CI",
       async () => (await proof.itemState()) === "merge_queue" && readinessReads() >= 2,
@@ -91,7 +91,7 @@ export default {
       parked !== undefined &&
         (await proof.itemState()) === "verifying" &&
         (await proof.transitions()).every(({ to }) => to !== "failed") &&
-        proof.linear.questions.length === 0,
+        (await proof.questions()).length === 0,
       parked,
     );
     if (!parked) return;

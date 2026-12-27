@@ -5,7 +5,6 @@ import { createWorkspaceAccess, type WorkspaceAccessOptions, type WorkspaceClien
 
 export async function createWorkspaceAccessFromLinear(options: {
   store: Db;
-  pluginsEnabled?: () => boolean;
   linearMissing?: boolean;
   publicUrl: string;
   clientId: string | (() => Promise<string>);

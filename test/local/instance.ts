@@ -2,9 +2,12 @@ import "../linear-engine";
 import { useFixtureSettings } from "../fixture-agent-defaults";
 import { writeAgentSettings } from "../fixture-agent-defaults";
 import assert from "node:assert/strict";
+import { eq } from "drizzle-orm";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { systemClock, WORK_ITEM_STATES } from "../../src/core";
+import { createCloseoutGate } from "../../src/closeout";
+import { useGitReader } from "../../src/closeout-spec";
 import { type AgentSettings } from "../../src/config";
 import {
   JobLoop,
@@ -13,15 +16,9 @@ import {
   listWorkItemsByStates,
   submitCommand,
 } from "../../src/db";
-import { createFakeTracker } from "../../src/linear";
-import {
-  createFakeGitHub,
-  fakeMergeReadiness,
-  fakeRequiredChecks,
-  type GitHubClient,
-} from "../../packages/plugin-github/src/github";
+import { createFakeGitHub, type GitHubClient } from "../../packages/plugin-github/src/github";
 import { startPaws } from "../../src/index";
-import { attachOrchestrator, type AgentLaunch } from "../../src/loop";
+import type { AgentLaunch } from "../../src/loop";
 import { handleStatusRequest, parseIssueListResponse } from "../../src/dashboard";
 import { parseQuestionListResponse } from "../../src/dashboard/src/contract";
 import type { FakeScript, FakeStep } from "../../src/acp/testing/script";
@@ -30,8 +27,11 @@ import { probeRunnerProtocol } from "./runner-protocol";
 import { probeRunnerDaemon } from "./runner-daemon";
 import { probeRunnerRepositoryAccess } from "./runner-repository-access";
 import { localEnv, openLocalPaws, ownPage } from "../local-paws";
+import { githubClient } from "../e2e-harness";
 import { tempStore } from "../pglite";
+import { seed as seedRows } from "../pglite-fixtures";
 import { forGitHub } from "../github-repository";
+import { askedQuestions, attachTestWork, postedTexts, testIssue } from "../start-work";
 
 const root = process.env.PAWS_VERIFY_ROOT;
 assert(root && realpathSync(root) === root && basename(root).startsWith("paws-verify-"));
@@ -120,56 +120,19 @@ async function scenario(
   const pulls = createFakeGitHub();
   const requests: unknown[] = [];
   const json = (body: unknown, status = 200) => Response.json(body, { status });
-  const linear = createFakeTracker([
-    {
-      linearIssueId: "issue-1",
-      identifier: "LOCAL-1",
-      title: "Local epic",
+  const work = [
+    testIssue("LOCAL-2", { title: "Implement local item 2", description: issueBody }),
+    testIssue("LOCAL-3", {
+      title: "Implement local item 3",
       description: issueBody,
-      subIssues: [2, 3].map((number) => ({
-        linearIssueId: `issue-${number}`,
-        identifier: `LOCAL-${number}`,
-        title: `Implement local item ${number}`,
-        description: issueBody,
-      })),
-    },
-  ]);
-  linear.deps.set("issue-3", [
-    { blockerLinearIssueId: "issue-2", blockedLinearIssueId: "issue-3" },
-  ]);
+      blockedBy: ["issue-LOCAL-2"],
+    }),
+  ];
+  const host = githubClient(bare, pulls, [], { owner: "local", repo: "fixture" });
   const client: GitHubClient = {
-    async request(request) {
+    request(request) {
       requests.push(request);
-      if (request.path === "/graphql") {
-        const { head } = (request.body as { variables: { head: string } }).variables;
-        return { status: 200, body: fakeMergeReadiness(head) };
-      }
-      const required = fakeRequiredChecks(request);
-      if (required) return required;
-      if (request.method === "POST" && request.path.endsWith("/pulls")) {
-        const body = request.body as { title: string; head: string; base: string; body: string };
-        const pull = await pulls.open({ repository: "local/fixture", ...body });
-        return { status: 201, body: { number: pull.number, html_url: pull.url, body: body.body } };
-      }
-      if (request.method === "PUT" && request.path.endsWith("/merge")) {
-        const body = request.body as { sha: string; commit_message?: string };
-        const number = Number(request.path.split("/").at(-2));
-        const branch = pulls.opened[number - 1]?.head;
-        assert(branch);
-        assert.equal(await git("--git-dir", bare, "rev-parse", branch), body.sha);
-        await git("-C", seed, "fetch", "origin");
-        await git("-C", seed, "merge", "--squash", body.sha);
-        await git("-C", seed, "commit", "-m", body.commit_message ?? "Local squash");
-        await git("-C", seed, "push", "origin", "HEAD:main");
-        await pulls.merge({ repository: "local/fixture", number, expectedHeadSha: body.sha });
-        return {
-          status: 200,
-          body: { merged: true, sha: await git("-C", seed, "rev-parse", "HEAD") },
-        };
-      }
-      if (request.method === "POST" && request.path.endsWith("/labels"))
-        return { status: 201, body: { name: "paws" } };
-      throw new Error(`Unexpected fake GitHub request: ${request.method} ${request.path}`);
+      return host.request(request);
     },
   };
   const { db, close } = await tempStore();
@@ -199,7 +162,8 @@ async function scenario(
                 type: "update",
                 update: { sessionUpdate: "tool_call", toolCallId: "check", title: "Check locally" },
               },
-              ...(secondItem(input.itemId)
+              ...(input.itemId === "LOCAL-2" &&
+              launches.filter((run) => run.purpose === "implement").length === 1
                 ? [
                     {
                       type: "ask_team" as const,
@@ -210,7 +174,7 @@ async function scenario(
                 : []),
               write(
                 "result.txt",
-                name === "happy" && secondItem(input.itemId) ? "broken\n" : "yes\n",
+                name === "happy" && input.itemId === "LOCAL-2" ? "broken\n" : "yes\n",
               ),
               write(`${input.itemId}.txt`, "done\n"),
               ...["Verified", " locally."].map(chunk),
@@ -248,14 +212,15 @@ async function scenario(
       },
     };
   };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
     jobs,
     outbox,
     pawsRoot,
     home: process.env.HOME,
-    tracker: linear,
     repositories: [{ owner: "local", repo: "fixture", remoteUrl: bare }],
+    issues: work,
+    closeoutGate: (gate) => createCloseoutGate({ ...gate, reviewRetryDelaysMs: [0, 0, 0] }),
     githubForRepository: forGitHub(() => ({
       appId: "",
       installationId: "",
@@ -273,34 +238,31 @@ async function scenario(
       await submitCommand(db, orchestrator.bus, {
         type: "stop",
         itemId: item.id,
-        source: "linear",
+        source: "dashboard",
         requestedAt: Date.now(),
       });
     }
   };
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
-  await orchestrator.onLinearEvent({
-    dedupeKey: "local-created",
-    deliveryId: null,
-    source: "poll",
-    action: "created",
-    sessionId: "issue-1",
-    issueId: "issue-1",
-    activityId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: Date.now(),
-    payload: "{}",
-  });
+  for (const { identifier } of work) {
+    const { id, key, brief } = await orchestrator.startIssue(identifier);
+    // Why: Intake saves the source's closing line, and a directly started test issue has none.
+    await seedRows(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ brief: { ...brief!, closingLine: `Fixes ${key}` } })
+        .where(eq(q.t.workItem.id, id)),
+    );
+  }
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       if (new URL(request.url).pathname === "/__fixture")
         return json({
-          progress: linear.progress,
-          questions: linear.questions,
+          progress: await postedTexts(db),
+          questions: await askedQuestions(db),
           pulls: pulls.opened,
           merged: pulls.merged,
         });
@@ -317,8 +279,7 @@ async function scenario(
   const answerer = (async () => {
     for (;;) {
       if (stopped) return;
-      const question = linear.questions.at(-1);
-      if (question && !answered) {
+      if (!answered && (await askedQuestions(db)).length > 0) {
         answered = true;
         parked = (await listWorkItemsByStates(db, WORK_ITEM_STATES)).map((item) => item.state);
         const parkedQuestions = await (await fetch(`${origin}/api/questions`)).json();
@@ -326,26 +287,15 @@ async function scenario(
         const parsed = parseQuestionListResponse(parkedQuestions);
         if (name === "happy")
           observe(
-            "live question exposes its source-thread handoff",
-            parsed.ok && parsed.response.questions.some((entry) => entry.links.length > 0),
-            parsed.ok
-              ? parsed.response.questions.map(({ id, links }) => ({ id, links }))
-              : parsed.error,
+            "a live question can be answered in the dashboard",
+            parsed.ok &&
+              parsed.response.questions.length === 1 &&
+              parsed.response.questions[0]!.title === "Include archived rows?" &&
+              parsed.response.questions[0]!.answerable &&
+              parsed.response.questions[0]!.options.join() === "yes,no",
+            parsed.ok ? parsed.response.questions : parsed.error,
           );
-        await orchestrator.onLinearEvent({
-          dedupeKey: "local-answer",
-          deliveryId: null,
-          source: "webhook",
-          action: "prompted",
-          sessionId: question.sessionId,
-          issueId: null,
-          activityId: "local-answer",
-          actorId: "teammate",
-          body: "yes",
-          signal: null,
-          updatedAtMs: Date.now(),
-          payload: "{}",
-        });
+        assert.equal(await orchestrator.answerQuestion("yes"), "answered");
       }
       await Bun.sleep(10);
     }
@@ -366,7 +316,7 @@ async function scenario(
         items.every((item) => item.state === "merged")
       )
         break;
-      await jobs.tick();
+      if ((await jobs.tick()) === null) await orchestrator.reconcileExecution();
       await Bun.sleep(20);
     }
     stopped = true;
@@ -383,7 +333,7 @@ async function scenario(
       initialHead,
       finalHead,
       launches,
-      progress: linear.progress,
+      progress: await postedTexts(db),
       pulls: pulls.opened,
       merged: pulls.merged,
       requests,
@@ -393,7 +343,7 @@ async function scenario(
     save(`${name}.json`, result);
     if (mode === "serve" && !interrupted) {
       console.log(
-        `Throwaway dashboard: ${origin}/dashboard\nFake issue thread: ${origin}/__fixture\nPID ${process.pid}; HOME ${process.env.HOME}; root ${process.env.KYOTOAGENT_ROOT}; expires in 300 seconds.`,
+        `Throwaway dashboard: ${origin}/dashboard\nPosts, questions and pull requests: ${origin}/__fixture\nPID ${process.pid}; HOME ${process.env.HOME}; root ${process.env.KYOTOAGENT_ROOT}; expires in 300 seconds.`,
       );
       await new Promise<void>((done) => {
         const timer = setTimeout(finish, 300_000);
@@ -492,6 +442,8 @@ try {
     );
   } finally {
     await fresh.stop();
+    // Why: The server reads Git from the host. The scenarios below use a bare repository on disk.
+    useGitReader(null);
   }
   const happy = await scenario("happy");
   observe(
@@ -514,7 +466,7 @@ try {
       request.path === "/repos/local/fixture/pulls",
   );
   observe(
-    "Linear work publishes GitHub pull requests with issue references and evidence",
+    "work from an issue publishes GitHub pull requests with issue references and evidence",
     publications.length === 2 &&
       happy.pulls.length === 2 &&
       happy.pulls.every(
@@ -526,13 +478,13 @@ try {
     { publications, pulls: happy.pulls },
   );
   observe(
-    "completion does not post an epic summary or a raw turn",
-    !happy.progress.some((update) => update.body.includes("Epic complete.")) &&
-      !happy.progress.some((update) => update.body.includes("Epic abandoned.")) &&
-      !happy.progress.some((update) => /^(I will|Verified locally)/.test(update.body)),
-    happy.progress
-      .filter((update) => update.body.includes("Verified") || update.body.includes("Epic"))
-      .map((update) => update.body),
+    "completion does not post a raw turn as progress",
+    !happy.progress.some(
+      ({ kind, body }) =>
+        body.includes("I will check locally") ||
+        (kind !== "response" && body.includes("Verified locally")),
+    ),
+    happy.progress.map(({ kind, body }) => ({ kind, body })),
   );
   observe(
     "implementation receives issue acceptance criteria",
@@ -541,12 +493,14 @@ try {
       .every((run) => run.prompt.includes(issueBody)),
     happy.launches.find((run) => run.purpose === "implement")?.prompt,
   );
+  const reviews = happy.launches.filter((run) => run.purpose === "review");
   observe(
-    "review receives the configured skill instructions",
-    happy.launches
-      .filter((run) => run.purpose === "review")
-      .every((run) => run.prompt.includes(reviewInstruction)),
-    happy.launches.find((run) => run.purpose === "review")?.prompt,
+    "the review command receives the issue acceptance criteria",
+    reviews.length > 0 &&
+      reviews.every(
+        (run) => run.prompt.includes("agent's review command") && run.prompt.includes(issueBody),
+      ),
+    reviews[0]?.prompt,
   );
   if (mode !== "serve") {
     await probeBoundaries(evidenceRoot, observe);
@@ -598,7 +552,3 @@ try {
   globalThis.fetch = nativeFetch;
 }
 process.exitCode = observations.some((observation) => !observation.passed) ? 1 : 0;
-
-function secondItem(itemId: string): boolean {
-  return /^LOCAL-2(-|$)/.test(itemId);
-}

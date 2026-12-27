@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { FakeClock } from "../core";
-import { JobLoop, OutboxDispatcher, type Db, type Q, type Steps } from "../db";
+import { JobLoop, listWorkItems, OutboxDispatcher, type Db, type Q, type Steps } from "../db";
 import { Orchestrator } from "./index";
 import { recoverStalledCloseout } from "./closeout-stall";
 import { tempHome } from "../../test/helpers";
@@ -125,7 +125,7 @@ async function measure(
 }
 
 test("listing items costs the same statements for 2 and 20 stored items", async () => {
-  const read = (orchestrator: Orchestrator) => orchestrator.interruptLinearSession("none");
+  const read = (_: Orchestrator, db: Db) => listWorkItems(db);
   const few = await measure(2, read);
   expect((await measure(20, read)).statements).toBe(few.statements);
 });

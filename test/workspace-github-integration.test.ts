@@ -122,7 +122,6 @@ test("signed-in admins, including the one who connected the workspace, can reval
     expect((await f.request("admin", { stale: true })).status).toBe(200);
     expect((await f.request("admin", { csrf: false })).status).toBe(403);
     expect((await f.request("admin", { origin: "https://other.example" })).status).toBe(403);
-    expect(await listJobs(f.db)).toHaveLength(3);
     expect(await audits(f.db, "github.integration.revalidated")).toHaveLength(3);
     expect((await workspaceMember(f.db, "workspace", "admin"))?.role).toBe("admin");
   } finally {

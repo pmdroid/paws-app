@@ -5,7 +5,7 @@ import { pluginSettingsRequest } from "./plugin-settings";
 import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
 import { Button } from "./ui/button";
-import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
+import { SettingsChoice, SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 
 type Kind = keyof typeof kinds;
@@ -19,13 +19,19 @@ type Manifest = {
 };
 type Preview = Manifest & { file?: ArrayBuffer };
 type Installed = Manifest & {
-  source: "npm" | "file";
+  source: "npm" | "file" | "clone";
+  /* Why: Paws can build this plugin again from the source that it runs from. */
+  rebuildable: boolean;
   installedAt: number;
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
   runnerCopy: boolean;
 };
-type Moved = Omit<Manifest, "needs" | "version"> & { version: string | null; bundled: boolean };
+type Moved = Omit<Manifest, "needs" | "version"> & {
+  version: string | null;
+  source: "npm" | "clone" | null;
+  bundled: boolean;
+};
 export type PluginListing = {
   canInstall: boolean;
   bundled: { id: string; kind: Kind; label: string }[];
@@ -43,6 +49,11 @@ const kinds = {
   exporter: "Export",
   stage: "Check",
 };
+type WorkspaceSwitches = {
+  revision: number;
+  entries: { id: string; label: string; enabled: boolean }[];
+};
+
 const states = {
   running: ["completed", "Running"],
   waiting_for_restart: ["queued", "Waiting for restart"],
@@ -62,6 +73,7 @@ function detail([newest, ...older]: Installed[]): string {
   const running = older.find((entry) => entry.state === "running");
   const parts = [kinds[newest!.kind], newest!.package, `version ${newest!.version}`];
   if (newest!.source === "file") parts.push("installed from a file");
+  if (newest!.source === "clone") parts.push("built from this Paws’ source");
   const copy = newest!.runnerCopy ? " Runners use their own copy of this agent for now." : "";
   const kept = running ? ` Version ${running.version} is running until then.` : "";
   if (newest!.state === "waiting_for_restart")
@@ -82,10 +94,17 @@ function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean):
   if (!canInstall) return `${state} An admin has to install its package.`;
   if (plugin.version === null)
     return `${state} Install ${plugin.package} from a file, then restart Paws.`;
-  return `${state} Install ${plugin.package} ${plugin.version} to keep using it.`;
+  return `${state} Install ${plugin.package} ${plugin.version}${plugin.source === "clone" ? ", built from this Paws’ source," : ""} to keep using it.`;
 }
 
 type Offered = Moved & { version: string };
+type Wanted = Pick<Manifest, "package" | "version" | "label"> &
+  Pick<Preview, "file"> & { source?: Moved["source"] };
+
+function offer({ version, source }: Moved): string {
+  if (version === null) return "install it from a file";
+  return `version ${version}${source === "clone" ? " · built from this Paws’ source" : ""}`;
+}
 
 const names = (plugins: readonly Moved[]) => plugins.map(({ label }) => label).join(", ");
 
@@ -99,6 +118,9 @@ function agentsHint(agents: readonly Offered[], canInstall: boolean): string {
 function PluginPackages({ engine }: { engine: string }) {
   const [data, setData] = useState<PluginListing>();
   const [pagesFailed, setPagesFailed] = useState(false);
+  const [switches, setSwitches] = useState<WorkspaceSwitches>();
+  const [switchAdmin, setSwitchAdmin] = useState(false);
+  const [switchError, setSwitchError] = useState<{ id: string; message: string }>();
   const [pages, setPages] = useState<{ id: string; label: string }[]>([]);
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
@@ -151,6 +173,8 @@ function PluginPackages({ engine }: { engine: string }) {
       }),
     ]);
     setPages(settings?.entries ?? []);
+    setSwitches(settings?.switches);
+    setSwitchAdmin(settings?.admin === true);
     setPagesFailed(settings === null);
     setData(listing);
   };
@@ -170,19 +194,23 @@ function PluginPackages({ engine }: { engine: string }) {
       const file = await chosen.arrayBuffer();
       setPreview({ ...(await request("POST", file, "?preview=1")).preview, file });
     });
-  const install = (
-    ...wanted: (Pick<Manifest, "package" | "version" | "label"> & Pick<Preview, "file">)[]
-  ) =>
+  const install = (...wanted: Wanted[]) =>
     run("Installing…", async () => {
       const done: string[] = [];
+      const unchanged: string[] = [];
       const problems: string[] = [];
       for (const plugin of wanted)
         try {
-          await request(
+          const answer = await request(
             "POST",
-            plugin.file ?? { package: plugin.package, version: plugin.version },
+            plugin.file ??
+              (plugin.source === "clone"
+                ? { package: plugin.package, source: "clone" }
+                : { package: plugin.package, version: plugin.version }),
           );
-          done.push(`${plugin.label} ${plugin.version}`);
+          // Why: The source can have a newer version than the one the page showed.
+          const label = `${plugin.label} ${answer.installed?.version ?? plugin.version}`;
+          (answer.unchanged ? unchanged : done).push(label);
         } catch (caught) {
           journalCaught(caught, "plugin-packages.install", null);
           const problem = caught instanceof Error ? caught.message : "Try again.";
@@ -195,6 +223,7 @@ function PluginPackages({ engine }: { engine: string }) {
         setVersion("");
       }
       await load();
+      if (unchanged.length > 0) setNote(`${unchanged.join(", ")} is up to date.`);
       if (done.length === 0) return;
       const installed = done.join(", ");
       const [are, them] = done.length === 1 ? ["is", "it"] : ["are", "them"];
@@ -229,10 +258,59 @@ function PluginPackages({ engine }: { engine: string }) {
         Settings
       </a>
     );
+  const toggle = (id: string, enabled: boolean) =>
+    run("Saving workspace settings…", async () => {
+      if (!switches) return;
+      setSwitchError(undefined);
+      try {
+        await pluginSettingsRequest(engine, "PUT", {
+          id,
+          enabled,
+          expectedRevision: switches.revision,
+        });
+        await load();
+      } catch (caught) {
+        journalCaught(caught, "plugin-packages.switch", null);
+        setSwitchError({ id, message: caught instanceof Error ? caught.message : "Try again." });
+        await load();
+      }
+    });
+  const workspaceSwitch = (id: string) => {
+    const entry = switches?.entries.find((row) => row.id === id);
+    if (!entry)
+      return (
+        id.startsWith("vm-provider:") && (
+          <a className="btn compact" href={routeHref({ view: "workspace", page: "runner-vms" })}>
+            Runner VMs
+          </a>
+        )
+      );
+    return (
+      <div>
+        {switchAdmin ? (
+          <SettingsChoice
+            kind="toggle"
+            label={entry.enabled ? "On" : "Off"}
+            aria-label={"Use " + entry.label + " in this workspace"}
+            checked={entry.enabled}
+            disabled={!!busy}
+            onChange={(event) => void toggle(id, event.currentTarget.checked)}
+          />
+        ) : (
+          <span className="settings-tag">
+            {entry.enabled ? "On for this workspace" : "Off for this workspace"}
+          </span>
+        )}
+        {switchError?.id === id && <p role="alert">{switchError.message}</p>}
+      </div>
+    );
+  };
   const rows = new Set(
     [...(data?.plugins ?? []), ...(data?.bundled ?? [])].map(({ kind, id }) => `${kind}:${id}`),
   );
-  const others = pages.filter(({ id }) => !rows.has(id));
+  const others = [
+    ...new Map([...pages, ...(switches?.entries ?? [])].map((entry) => [entry.id, entry])).values(),
+  ].filter(({ id }) => !rows.has(id));
   const current = preview && groups.find(([entry]) => entry!.package === preview.package)?.[0];
   const added = preview?.needs.filter((need) => !current?.needs.includes(need)) ?? [];
   return (
@@ -305,6 +383,7 @@ function PluginPackages({ engine }: { engine: string }) {
                 <div className="settings-panel-actions">
                   <StatusGlyph state={glyph} label={label} />
                   {settingsLink(`${plugin.kind}:${plugin.id}`, plugin.label)}
+                  {workspaceSwitch(`${plugin.kind}:${plugin.id}`)}
                   {data.canInstall && removing !== plugin.package && (
                     <>
                       <Button
@@ -314,6 +393,10 @@ function PluginPackages({ engine }: { engine: string }) {
                         disabled={!!busy}
                         aria-label={`Update ${plugin.label}`}
                         onClick={() => {
+                          if (plugin.rebuildable) {
+                            void install({ ...plugin, source: "clone" });
+                            return;
+                          }
                           setPreview(undefined);
                           setName(plugin.package);
                           setVersion("");
@@ -363,7 +446,7 @@ function PluginPackages({ engine }: { engine: string }) {
             <SettingsRow
               key={plugin.package}
               label={plugin.label}
-              hint={`${kinds[plugin.kind]} · ${plugin.package} · ${plugin.version === null ? "install it from a file" : `version ${plugin.version}`}`}
+              hint={`${kinds[plugin.kind]} · ${plugin.package} · ${offer(plugin)}`}
             >
               {data.canInstall && plugin.version !== null && (
                 <Button
@@ -510,7 +593,7 @@ function PluginPackages({ engine }: { engine: string }) {
               )}
             </>
           )}
-          <SettingsSection>Included with Paws</SettingsSection>
+          {data.bundled.length > 0 && <SettingsSection>Included with Paws</SettingsSection>}
           {data.bundled.map((plugin) => (
             <SettingsRow
               key={`${plugin.kind}:${plugin.id}`}
@@ -520,13 +603,17 @@ function PluginPackages({ engine }: { engine: string }) {
               <div className="settings-panel-actions">
                 <span className="settings-tag">Included</span>
                 {settingsLink(`${plugin.kind}:${plugin.id}`, plugin.label)}
+                {workspaceSwitch(`${plugin.kind}:${plugin.id}`)}
               </div>
             </SettingsRow>
           ))}
           {others.length > 0 && <SettingsSection>Other plugins</SettingsSection>}
           {others.map(({ id, label }) => (
             <SettingsRow key={id} label={label} hint={kinds[id.split(":")[0] as Kind]}>
-              {settingsLink(id, label)}
+              <div className="settings-panel-actions">
+                {settingsLink(id, label)}
+                {workspaceSwitch(id)}
+              </div>
             </SettingsRow>
           ))}
         </>

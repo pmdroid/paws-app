@@ -122,7 +122,42 @@ items:
 
 This is the only place to list a plugin check. Leave out `paths` to run it on every change, and use `config: {}` for a plugin without settings. `config` is stored in the repository, so keep credentials out of it. A `pipeline` list in `.agents/paws.yaml` makes that file invalid, and Paws holds the repository's work until someone removes it on main.
 
-Work whose changed files match `paths` never merges without this check. If the plugin isn't installed, didn't start or is turned off, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or turn it on, restart Paws if you installed it, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
+Work whose changed files match `paths` never merges without this check. If the plugin isn't installed, didn't start or Paws runs with `PAWS_PLUGINS=off`, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or remove that setting, restart Paws, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
+
+### Page speed
+
+Page speed is an optional Paws check plugin. Build the package with `bun src/index.ts plugin build packages/plugin-page-speed` from the Paws checkout and install it through Workspace › Plugins. A runner with the browser check capability is required.
+
+Set the app's start command and port in `.agents/paws.yaml` on main:
+
+```yaml
+browser_check:
+  command: bun run start
+  port: 3000
+```
+
+Add a check in `.agents/closeout.yaml` on main:
+
+```yaml
+items:
+  - id: page-speed
+    kind: page-speed
+    gate: beforePR
+    config:
+      paths: ["/", "/reports"]
+      scriptGrowthPercent: 10
+      scriptGrowthBytes: 50000
+```
+
+Its configuration accepts:
+
+- `paths`: one to sixteen internal page paths. The plugin visits every page five times on the base and five times on the change.
+- `scriptGrowthPercent`: permitted percentage growth in script bytes (default 10).
+- `scriptGrowthBytes`: permitted absolute growth in script bytes (default 50,000).
+
+Use a start command that serves a production build. Development-server sizes are not representative. Use pages that do not require a sign-in. The browser measures encoded external resource body bytes and resource requests, largest contentful paint and main-thread blocking time. Inline scripts or dynamically loaded resources outside the measurement window are not measured. Cross-origin measurements with inaccessible sizes and incomplete visits block the check rather than reporting zero.
+
+Only when script bytes exceed both thresholds does the check send work back. Timing results are informational, marked not reliable if they vary substantially. A newly added page has no base comparison. The report includes the median values, affected paths and the files that grew most. A person can accept an intentional increase using Closeout's existing bypass.
 
 ## Configure a repository in `.agents/paws.yaml`
 

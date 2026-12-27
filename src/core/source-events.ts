@@ -24,7 +24,3 @@ export type ConnectionChangedEvent = Readonly<{
   source: string;
   change: ConnectionChange;
 }>;
-
-export function connectionChangeResetsAccess(event: ConnectionChangedEvent): boolean {
-  return event.change !== "notification";
-}

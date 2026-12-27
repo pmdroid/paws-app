@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ACME, type Proof } from "./harness";
+import { type Proof } from "./harness";
 
 const turns = new Map<string, number>();
 
@@ -19,7 +19,7 @@ export default {
       : [],
   async run(proof) {
     proof.github.ci.failed = true;
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the pull request is open and waits on CI",
       async () => (await proof.itemState()) === "merge_queue" && proof.github.opened.length === 1,
@@ -31,7 +31,7 @@ export default {
       async () => (await proof.itemState()) === "awaiting_input",
       120_000,
     );
-    const question = proof.linear.questions.at(-1);
+    const question = (await proof.questions()).at(-1);
     proof.expect(
       "the question names the closed pull request",
       asked && question?.body.includes("PR #1 was closed without merging") === true,
@@ -45,7 +45,7 @@ export default {
       "the closed pull request was looked up at the head",
       proof.github.calls.some((call) => call.path.includes("state=all") && call.outcome === "200"),
     );
-    await proof.answerInLinear("Complete without a pull request");
+    await proof.answer("Complete without a pull request");
     const done = await proof.waitFor(
       "the item completes",
       async () => (await proof.itemState()) === "completed",
@@ -64,7 +64,7 @@ export default {
     proof.expect("the Paws branch is deleted although the PR was already closed", deleted);
     proof.expect(
       "the issue moved to completed",
-      proof.linear.issueStateTypes.get(ACME.issueId) === "completed",
+      proof.issueUpdates.some(({ update }) => update.kind === "status" && update.status === "done"),
     );
   },
 } satisfies Proof;

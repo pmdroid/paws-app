@@ -1,10 +1,12 @@
-import type { HostAnswer } from "../core";
+import { sharedInstance, type HostAnswer } from "../core";
 
 export class RepositoryRefusedError extends Error {
+  static override [Symbol.hasInstance] = sharedInstance("RepositoryRefusedError");
   override readonly name = "RepositoryRefusedError";
 }
 
 export class RepositoryUnavailableError extends Error {
+  static override [Symbol.hasInstance] = sharedInstance("RepositoryUnavailableError");
   override readonly name = "RepositoryUnavailableError";
   constructor(
     message: string,

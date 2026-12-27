@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-screenshots",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Compare screenshots of the base and candidate in Paws",
+  "type": "module",
+  "paws": {
+    "label": "Screenshot comparison",
+    "entry": "src/index.ts"
+  }
+}

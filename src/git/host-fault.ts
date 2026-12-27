@@ -1,4 +1,4 @@
-import { isTransient, isTransientGitError } from "../core";
+import { sharedInstance, isTransient, isTransientGitError } from "../core";
 import { RepositoryUnavailableError } from "./host-answer";
 
 export const UPSTREAM_MAIN_REF = "refs/paws/upstream-main";
@@ -14,6 +14,7 @@ export type GitHubResponse = {
 
 /* Why: Stored failures and the journal hold these names, so they stay as they are. */
 export class GitHubTokenError extends Error {
+  static override [Symbol.hasInstance] = sharedInstance("GitHubTokenError");
   readonly body?: unknown;
   readonly status?: number;
   readonly retryAfterMs?: number;
@@ -27,6 +28,7 @@ export class GitHubTokenError extends Error {
 }
 
 export class GitHubNetworkError extends Error {
+  static override [Symbol.hasInstance] = sharedInstance("GitHubNetworkError");
   override readonly name = "GitHubNetworkError";
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });
@@ -34,6 +36,7 @@ export class GitHubNetworkError extends Error {
 }
 
 export class GitHubHttpError extends Error {
+  static override [Symbol.hasInstance] = sharedInstance("GitHubHttpError");
   override readonly name = "GitHubHttpError";
   readonly status: number;
   readonly body: unknown;
@@ -56,6 +59,7 @@ export class GitHubHttpError extends Error {
 export const GITHUB_WORKSPACE_RETRY_MS = 5 * 60_000;
 
 export class GitHubWorkspaceFault extends Error {
+  static override [Symbol.hasInstance] = sharedInstance("GitHubWorkspaceFault");
   override readonly name = "GitHubWorkspaceFault";
   constructor(cause: unknown) {
     super(cause instanceof Error ? cause.message : String(cause), { cause });

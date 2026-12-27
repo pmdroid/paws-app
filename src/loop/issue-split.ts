@@ -39,16 +39,14 @@ import {
 import { dashboardIssuePath } from "../dashboard-links";
 import { followUpSummary } from "./left-for-later";
 import { followUpActorSteps, saveAndStartSplitChildrenSteps } from "../follow-ups";
-import type { TrackerAdapter } from "../linear";
-import { pawsOnlySession, type StoredQuestion } from "../questions";
+import { type StoredQuestion } from "../questions";
 import { questionSession } from "./item-reads";
-import { delegatorSteps, type HostTools } from "./linear-tools";
+import { type HostTools } from "./host-tools";
 import { askSteps, restartSteps } from "./operations";
 
 export const SPLIT_TOOL = "propose_split";
 
-const nativeSplitItem = (item: WorkItemRecord) =>
-  pawsOnlySession(item) && (item.issue === null || !!item.issueInstance);
+const nativeSplitItem = (item: WorkItemRecord) => item.issue === null || !!item.issueInstance;
 
 const text = (description: string) => ({ type: "string", description });
 
@@ -121,29 +119,17 @@ function definition(settings: SplitSettings) {
   };
 }
 
-export async function isSubIssue(
-  store: Db,
-  tracker: TrackerAdapter | null,
-  item: WorkItemRecord,
-): Promise<boolean> {
-  if (await store.run((q) => splitPartIdForWorkSteps(q, item))) return true;
-  const issueId = item.linearIssueId;
-  if (issueId === null) return false;
-  if (!tracker?.readBriefIssue) return false;
-  return tracker.readBriefIssue(item.key).then(
-    (read) => read?.parent != null,
-    () => true,
-  );
+export async function isSubIssue(store: Db, item: WorkItemRecord): Promise<boolean> {
+  return Boolean(await store.run((q) => splitPartIdForWorkSteps(q, item)));
 }
 
 export async function splitLimit(
   store: Db,
-  tracker: TrackerAdapter | null,
   item: WorkItemRecord,
   settings: SplitSettings,
 ): Promise<number> {
-  if (!settings.enabled || (await isSubIssue(store, tracker, item))) return 0;
-  return nativeSplitItem(item) || item.linearIssueId !== null ? settings.maxSubIssues : 0;
+  if (!settings.enabled || (await isSubIssue(store, item))) return 0;
+  return nativeSplitItem(item) ? settings.maxSubIssues : 0;
 }
 
 export function splitDrafts(args: Record<string, unknown>, max: number): SubIssueDraft[] {
@@ -186,7 +172,6 @@ export function splitQuestionBody(identifier: string, drafts: readonly SubIssueD
 
 export type SplitToolsInput = {
   store: Db;
-  tracker: TrackerAdapter | null;
   item: WorkItemRecord;
   runId: string;
   repository: string | null;
@@ -196,16 +181,14 @@ export type SplitToolsInput = {
 };
 
 export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools | undefined> {
-  const { store, tracker, item, runId, settings } = input;
+  const { store, item, runId, settings } = input;
   if (!settings.enabled) return undefined;
-  const native = nativeSplitItem(item);
-  const sessionId = native ? questionSession(item) : item.sessionKey;
-  const parentIssueId = item.linearIssueId ?? item.id;
-  if (sessionId === null || (!native && !item.linearIssueId)) return undefined;
+  if (!nativeSplitItem(item)) return undefined;
+  const sessionId = questionSession(item);
   let proposed = false;
   const propose = async (args: Record<string, unknown>): Promise<string> => {
     if (proposed) throw new Error("This turn already proposed a split.");
-    if (await isSubIssue(store, tracker, item))
+    if (await isSubIssue(store, item))
       throw new Error("This issue is a sub-issue, and a sub-issue cannot be split.");
     const drafts = splitDrafts(args, settings.maxSubIssues);
     if (drafts.some((draft) => draft.title.length > 200))
@@ -215,12 +198,10 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
       if (
         current?.state !== "running" ||
         current.currentRunId !== runId ||
-        nativeSplitItem(current) !== native
+        !nativeSplitItem(current)
       )
         throw new Error("This turn is no longer current.");
-      const workspaceId =
-        (yield* delegatorSteps(q, current))?.workspaceId ??
-        (native ? yield* ownerWorkspaceSteps(q, current.id) : null);
+      const workspaceId = yield* ownerWorkspaceSteps(q, current.id);
       const automatic =
         (yield* approvedSplitCountSteps(q, workspaceId)) >= settings.approvalsBeforeAuto;
       const asked = automatic
@@ -240,7 +221,7 @@ export async function splitToolsFor(input: SplitToolsInput): Promise<HostTools |
         id: ulid(input.now()),
         itemId: item.id,
         workspaceId,
-        parentIssueId: current.linearIssueId ?? parentIssueId,
+        parentIssueId: item.id,
         parentIdentifier: current.key,
         repository: input.repository,
         drafts,
@@ -291,15 +272,14 @@ function* resolveNativeSplitActorSteps(
   return { workspaceId, userId };
 }
 
-export function* startSplitSteps(
+function* startSplitSteps(
   q: Q,
   split: IssueSplit,
   item: WorkItemRecord,
   now: number,
   earlier: (FiledSubIssue | null)[] = [],
 ) {
-  if (!nativeSplitItem(item) && item.linearIssueId === null)
-    throw new Error("This issue source cannot file splits.");
+  if (!nativeSplitItem(item)) throw new Error("This issue source cannot file splits.");
   if (item.state === "awaiting_input" || item.state === "running" || item.state === "verifying")
     yield* applyWorkItemEventSteps(q, item.id, "answer_completed", { now });
   if (item.currentRunId) yield* markRunSteps(q, item.currentRunId, "ended", now);
@@ -312,12 +292,12 @@ export function* startSplitSteps(
     (yield* splitPartsSteps(q, current.id)).length === current.drafts.length
   )
     return;
-  const native = nativeSplitItem(item) && !item.issue;
+  const native = !item.issue;
   const actor = native
     ? yield* resolveNativeSplitActorSteps(q, item, current.decidedBy)
     : yield* followUpActorSteps(q, item, current.decidedBy);
   const drafts = current.drafts.filter((_, i) => !earlier[i]);
-  const sessionId = item.sessionKey ?? item.sessionId;
+  const sessionId = item.sessionId;
   const reply = (body: string) =>
     enqueueOutboxOnceSteps(q, {
       target: "linear",
@@ -369,7 +349,7 @@ export function* startSplitSteps(
     return { id, identifier, url: dashboardIssuePath(identifier) };
   });
   yield* recordSplitFiledSteps(q, current.id, parts, now);
-  if (item.sessionKey || item.issueInstance)
+  if (item.issueInstance)
     yield* reply(
       `Split ${item.key} into work in Paws. It waits for every part to merge.\n` +
         followUpSummary(saved, drafts),

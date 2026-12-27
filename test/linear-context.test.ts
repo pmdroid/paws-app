@@ -5,15 +5,6 @@ import {
   renderLinearSessionContext,
   type LinearClient,
 } from "../src/linear";
-import {
-  getLinearSessionContext,
-  saveLinearSessionContext,
-  saveLinearSessionSnapshotContext,
-  hasLinearSessionSnapshotContext,
-  saveLinearActivitySnapshot,
-  listLinearActivitySnapshots,
-} from "../src/db";
-import { tempStore } from "./pglite";
 
 const date = "2026-10-11T00:00:00.000Z";
 const activity = (id: string, type = "prompt", body = "Request") => ({
@@ -53,42 +44,6 @@ test("preserves initiating comment, earlier thread and guidance provenance with 
   ])
     expect(rendered).toContain(body);
   expect(renderLinearSessionContext(parseLinearSessionContext("{}"))).toBe("");
-});
-
-test("thin polling context cannot erase richer webhook context and activity snapshots are immutable", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await saveLinearSessionContext(db, "session", "poll issue", 0);
-    await saveLinearSessionContext(db, "session", "rich mention", 2);
-    await saveLinearSessionContext(db, "session", "later thin poll", 0);
-    expect(await hasLinearSessionSnapshotContext(db, "session")).toBe(false);
-    await saveLinearSessionSnapshotContext(db, "session", "API source thread and issue details");
-    expect(await hasLinearSessionSnapshotContext(db, "session")).toBe(true);
-    expect(await getLinearSessionContext(db, "session")).toBe(
-      "rich mention\n\nAPI source thread and issue details",
-    );
-    await saveLinearSessionContext(db, "session", "sparse webhook", 1);
-    expect(await getLinearSessionContext(db, "session")).toContain(
-      "API source thread and issue details",
-    );
-    await saveLinearActivitySnapshot(db, {
-      id: "a",
-      sessionId: "session",
-      createdAt: date,
-      snapshot: JSON.stringify(activity("a")),
-    });
-    await saveLinearActivitySnapshot(db, {
-      id: "a",
-      sessionId: "session",
-      createdAt: date,
-      snapshot: JSON.stringify(activity("a", "prompt", "Edited comment")),
-    });
-    expect(JSON.parse((await listLinearActivitySnapshots(db, "session"))[0]!)).toEqual(
-      activity("a"),
-    );
-  } finally {
-    await close();
-  }
 });
 
 test("reads nullable session context, source thread, all public statuses and links", async () => {

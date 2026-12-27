@@ -31,7 +31,6 @@ export default {
   ],
   summary:
     "A question with no repository, in a workspace with one connected repository and no free runner, gets one default issue VM and is answered on it. A restart asks for no second VM, and no repository is attached.",
-  forbidLinear: true,
   runnerSetup: () => ({
     eligibleRunner: async () => null,
     issueVm: function* (q, itemId, now, options) {

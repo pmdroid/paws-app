@@ -147,7 +147,7 @@ export function* itemForBranchSteps(
 }
 
 /* Why: What the code host said about taking a change out of its merge queue. */
-export type LeftMergeQueue = "left" | "not_queued" | "merged" | "closed";
+type LeftMergeQueue = "left" | "not_queued" | "merged" | "closed";
 
 export type PullReviewCapabilities = {
   now(): number;
@@ -383,7 +383,7 @@ function pullFeedbackRow(sessionId: string, input: PullFeedback): NewOutbox {
       id: randomUUID(),
       sessionId,
       itemId: input.item.id,
-      issueId: input.item.linearIssueId,
+      issueId: null,
       kind: "thought",
       body: input.body,
     },

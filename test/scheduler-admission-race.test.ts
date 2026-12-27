@@ -30,8 +30,7 @@ test.skipIf(!base).each([{ items: ["first", "second"] }, { items: ["first"] }])(
       const { pair, queue } = await workspaceWithRunners(first);
       const runnerId = await pair("owner", 1, null);
       for (const id of items) await queue(id);
-      const admission = workspaceAdmission(first);
-      await first.transaction((q) => admission.steps.readiness!(q, items));
+      for (const id of items) await workspaceAdmission(first).canStart(id);
 
       const verdicts: ItemRunnerVerdicts = {
         repository: REPOSITORY,

@@ -19,7 +19,7 @@ export default {
     });
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const settled = await proof.waitFor("the item settles after the runner runs test", async () =>
       ["merged", "failed", "awaiting_input"].includes((await proof.itemState()) ?? ""),
     );

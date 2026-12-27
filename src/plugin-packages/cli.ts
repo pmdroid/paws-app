@@ -9,14 +9,15 @@ import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./man
 export const PLUGIN_USAGE = `usage: paws plugin build <folder>
        paws plugin check <folder>
        paws plugin pack <folder>...
+       paws plugin pack --out <output folder> <folder>
        paws plugin install <file or folder>...`;
 
 type OpenStore = () => Promise<Readonly<{ store: Db; close(): Promise<void> }> | null>;
 const named = ({ label, id, version }: PluginManifest) => `${label} (${id}) ${version}`;
 
-async function pack(folder: string) {
-  await buildPluginPackage(folder);
-  return packPluginPackage(folder);
+async function pack(folder: string, out?: string) {
+  await buildPluginPackage(folder, out);
+  return packPluginPackage(folder, out);
 }
 
 async function archiveAt(path: string): Promise<Uint8Array> {
@@ -33,9 +34,17 @@ export async function runPluginCli(
   fail: (text: string) => void = console.error,
   openStore?: OpenStore,
 ): Promise<number> {
-  const [command, folder, ...rest] = argv;
+  const [command, ...given] = argv;
+  // Why: With one folder for the result, a second plugin would overwrite the first one's files.
+  const out = command === "pack" && given[0] === "--out" ? resolve(given[1] ?? "") : undefined;
+  const [folder, ...rest] = out === undefined ? given : given.slice(2);
   const many = command === "pack" || (command === "install" && openStore !== undefined);
-  if ((!many && command !== "build" && command !== "check") || !folder || (!many && rest.length)) {
+  if (
+    (out !== undefined && (!given[1] || rest.length)) ||
+    (!many && command !== "build" && command !== "check") ||
+    !folder ||
+    (!many && rest.length)
+  ) {
     fail(PLUGIN_USAGE);
     return 2;
   }
@@ -49,7 +58,7 @@ export async function runPluginCli(
     let code = 0;
     for (const path of paths)
       try {
-        const { manifest, archive, path: file } = await pack(resolve(path));
+        const { manifest, archive, path: file } = await pack(resolve(path), out);
         print(`Packed ${named(manifest)}, ${Math.ceil(archive.byteLength / 1024)} KB: ${file}`);
       } catch (error) {
         failed(error, path);

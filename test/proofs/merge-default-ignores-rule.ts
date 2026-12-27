@@ -1,7 +1,7 @@
 import { useMemorySettings } from "../../src/config";
 import { readConfigText } from "../saved-settings";
 import { join } from "node:path";
-import { ACME, type Proof } from "./harness";
+import { type Proof } from "./harness";
 
 const OURS = "Count widgets per shelf";
 const THEIRS = "Document the acme widget shelves";
@@ -9,7 +9,7 @@ const THEIRS = "Document the acme widget shelves";
 export default {
   covers: ["src/config/merge.ts", "src/settings/merging.ts", "src/loop/orchestrator.ts"],
   summary:
-    "A config.toml issue rule for the Hotfix label asks for Closeout after a rebase; the Acme issue carries that label, and it merges with the [merge] default instead: the rebased head waits for CI and Closeout does not run again.",
+    "A saved merge rule for the Hotfix label asks for Closeout after a rebase. Paws ignores such rules, so the item merges with the [merge] default instead: the rebased head waits for CI and Closeout does not run again.",
   ciPending: true,
   agent: (input) =>
     input.purpose === "implement"
@@ -39,8 +39,7 @@ export default {
       configPath,
       `${readConfigText(configPath)}\n[merge]\nmain_moved = "ci"\n\n[[merge.rules]]\nlabel = "Hotfix"\nmain_moved = "closeout"\n`,
     );
-    proof.linear.mergeContexts.set(ACME.issueId, { projectId: null, labels: ["Hotfix"] });
-    await proof.delegate();
+    await proof.start();
     const queued = await proof.waitFor(
       "Closeout accepts and the item waits in the merge queue on CI",
       async () =>

@@ -111,7 +111,6 @@ async function paws(options: { works?: boolean; acts?: SessionMirrorActs } = {})
     jobs: new JobLoop(db, fake),
     outbox: new OutboxDispatcher(db, fake),
     pawsRoot: "/tmp/paws-session-mirror",
-    tracker: null,
     clock: fake,
     remoteFollowUp: (itemId, body) => {
       followUps.push({ itemId, body });

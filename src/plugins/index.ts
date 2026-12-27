@@ -9,13 +9,6 @@ import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
-import { boatCatalogue } from "../../packages/plugin-boat/src/catalogue";
-import { type createBoatVmPlugin, boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
-import { exeDevCatalogue } from "../../packages/plugin-exe-dev/src/catalogue";
-import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
-import { hetznerCatalogue } from "../../packages/plugin-hetzner/src/catalogue";
-import { createHetznerPackage, isHetznerVmPlugin } from "../../packages/plugin-hetzner/src/package";
-import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
 import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
@@ -183,42 +176,6 @@ export {
   POST_UPDATE_PROMPT,
 } from "./builtins/implement/prompt";
 export { reviewStage } from "./builtins/review";
-export {
-  createExeDev,
-  createExeDevVmPlugin,
-  type ExeDev,
-  type ExeDevVmPlugin,
-  exeDevSettings,
-  exeDevVmDefinition,
-  isExeDevVmPlugin,
-} from "../../packages/plugin-exe-dev/src/plugin";
-export {
-  BOAT_ENDPOINT,
-  createBoat,
-  createBoatVmPlugin,
-  hasBoatCode,
-  isBoatVmPlugin,
-  type BoatOptions,
-  type BoatTransport,
-  type BoatVmPlugin,
-  boatVmDefinition,
-  boatSettings,
-  type BoatVmBootstrap,
-} from "../../packages/plugin-boat/src/plugin";
-
-/* Why: These VM providers keep their own settings for the whole installation, so Paws starts them with access to those. */
-export const SETUP_VM_PACKAGES = [
-  { id: "hetzner", create: createHetznerPackage, complete: isHetznerVmPlugin },
-] as const;
-
-export {
-  createHetznerVmPlugin,
-  hetznerVmDefinition,
-  hetznerVmSettings,
-  hetznerVmTokenDefinition,
-  inspectHetznerServerType,
-  type HetznerServerTypeFacts,
-} from "../../packages/plugin-hetzner/src/plugin";
 
 export {
   createFakeIssueProvider,
@@ -278,14 +235,10 @@ export function sessionFor(agent: string) {
 export function createAgentProviderRegistry(options: {
   integrations: Readonly<Record<string, unknown>>;
   builtins: readonly AgentProvider[];
-  pluginSystem: boolean;
-  experimental?: () => readonly AgentProvider[];
+  installed?: () => readonly AgentProvider[];
   allowed: ReadonlySet<string>;
 }) {
-  const providers = [
-    ...options.builtins,
-    ...(options.pluginSystem ? (options.experimental?.() ?? []) : []),
-  ];
+  const providers = [...options.builtins, ...(options.installed?.() ?? [])];
   const registry = createPluginRegistry(providers);
   const available = new Map<string, AgentProvider>();
   for (const provider of providers) {
@@ -316,7 +269,6 @@ export function createAgentProviderRegistry(options: {
 /* Why: Only the runner uses it, to renew a Codex sign-in. */
 export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
 export { defineApiKeySignIn } from "./key-check";
-export { boatCatalogue, exeDevCatalogue, hetznerCatalogue };
 
 export {
   runVmProviderContract,
@@ -327,6 +279,7 @@ export {
 export { BUNDLED_PLUGINS, MOVED_PLUGINS, SHIPPED_PLUGIN_IDS } from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
+export { KNOWN_VMS, knownVm } from "./known-vms";
 export { missingStageNeeds } from "./stage-needs";
 export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";
 export {
@@ -339,68 +292,3 @@ export {
 } from "./configuration";
 
 export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";
-
-export type PreparedVmAdapter = ReturnType<typeof createBoatVmPlugin>["adapter"];
-
-export function shippedVmProviders() {
-  return [
-    {
-      id: exeDevVmDefinition.name,
-      ...exeDevVmDefinition.vm,
-      key: vmKeyOf(exeDevVmDefinition),
-      catalogue: exeDevCatalogue,
-    },
-    {
-      id: boatVmDefinition.name,
-      ...boatVmDefinition.vm,
-      key: vmKeyOf(boatVmDefinition),
-      catalogue: boatCatalogue,
-    },
-    {
-      id: hetznerVmDefinition.name,
-      ...hetznerVmDefinition.vm,
-      key: vmKeyOf(hetznerVmDefinition),
-      catalogue: hetznerCatalogue(),
-      allocationLedger: true,
-    },
-  ] as const;
-}
-
-type VmProviderExceptions = Readonly<{
-  keyName?: string;
-  bareSnapshotScope?: true;
-  deletedOnStop?: string;
-}>;
-
-/* Security: Names that stored keys and account-wide snapshots already use must stay, or Paws loses track of them. New providers need no entry. */
-const EXCEPTIONS: Readonly<Record<string, VmProviderExceptions>> = {
-  [exeDevVmDefinition.name]: { keyName: "exeDev" },
-  [boatVmDefinition.name]: {
-    bareSnapshotScope: true,
-    deletedOnStop: "Turn zero data retention off for the boat account, then try again.",
-  },
-};
-
-export function vmProviderExceptions(id: string): VmProviderExceptions {
-  return Object.hasOwn(EXCEPTIONS, id) ? EXCEPTIONS[id]! : {};
-}
-
-/* Why: Their drivers use more of the adapter than an installed plugin has to offer, so they get the adapters the caller made. */
-export function builtInVms<Remote>(adapters: { exeDev: Remote; boat: PreparedVmAdapter }) {
-  return {
-    remoteVms: [
-      {
-        definition: exeDevVmDefinition,
-        catalogue: exeDevCatalogue,
-        adapter: adapters.exeDev,
-        createWith: (values: Readonly<Record<string, unknown>>) => ({
-          runnerImage: values.exeDevImage === true,
-          standalone: values.exeDevStandalone === true,
-        }),
-      },
-    ],
-    preparedVms: [
-      { definition: boatVmDefinition, catalogue: boatCatalogue, adapter: adapters.boat },
-    ],
-  };
-}

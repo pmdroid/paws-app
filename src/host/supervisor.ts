@@ -1,19 +1,11 @@
 import {
   accrueAwakeSteps,
   emitJobReady,
-  enqueueJobOnceSteps,
   listAwakeAccrualItemsSteps,
   recordWakeSteps,
   type Db,
 } from "../db";
-import {
-  awakeCapReached,
-  countsAwakeTime,
-  JOB_KIND,
-  journalCaught,
-  sleep,
-  type Clock,
-} from "../core";
+import { awakeCapReached, countsAwakeTime, journalCaught, sleep, type Clock } from "../core";
 import { WakeDetector, type WakeSample } from "./wake";
 
 const AWAKE_ACCRUAL_INTERVAL_MS = 5_000;
@@ -102,26 +94,17 @@ export class HostSupervisor {
    * that a candidate went stale, or that a person's hold or a parked wait ended. Each item keeps
    * its owner, accepted head, checkpoint and jobs; leases, generation fences, startup recovery
    * and the merge lane's own checks of head, verdict and policy decide what happens next. The gap
-   * is recorded once and Linear is caught up.
+   * is recorded once.
    */
   private async handleWake(sample: WakeSample): Promise<void> {
     const now = this.clock.now();
-    const enqueued = await this.store.transaction(function* (q) {
-      const inserted = yield* recordWakeSteps(q, {
+    await this.store.run((q) =>
+      recordWakeSteps(q, {
         fromWall: sample.fromWall,
         toWall: sample.toWall,
         sleptMs: sample.gapMs,
         now,
-      });
-      if (!inserted) return false;
-      const job = yield* enqueueJobOnceSteps(q, {
-        queue: JOB_KIND.catchup,
-        jobKey: `catchup:${sample.fromWall}`,
-        payload: { reason: "wake", sleptMs: sample.gapMs, at: sample.toWall },
-        now,
-      });
-      return job.inserted;
-    });
-    if (enqueued) emitJobReady(this.store);
+      }),
+    );
   }
 }

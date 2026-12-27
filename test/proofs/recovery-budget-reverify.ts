@@ -8,7 +8,7 @@ let exhausting = false;
 
 export default {
   covers: ["src/loop/orchestrator.ts"],
-  summary: "Recovery exhaustion during reverification asks in Linear and ends the job.",
+  summary: "Recovery exhaustion during reverification asks and ends the job.",
   ciPending: true,
   agent: widgetAgent,
   closeoutGate(options) {
@@ -31,7 +31,7 @@ export default {
     };
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const waiting = await proof.waitFor(
       "the first verification passes and the pull request waits on CI",
       async () => (await proof.itemState()) === "merge_queue" && proof.github.opened.length === 1,
@@ -46,14 +46,14 @@ export default {
       payload: { itemId: item!.id },
     });
     const asked = await proof.waitFor(
-      "the reverify job ends and Linear receives the recovery question",
+      "the reverify job ends and the session gets the recovery question",
       async () =>
         (await proof.itemState()) === "awaiting_input" &&
-        proof.linear.questions.length === 1 &&
+        (await proof.questions()).length === 1 &&
         (await listJobs(proof.store)).some((job) => job.id === id && job.status === "done"),
     );
     const job = (await listJobs(proof.store)).find((candidate) => candidate.id === id);
-    const body = proof.linear.questions[0]?.body ?? "";
+    const body = (await proof.questions())[0]?.body ?? "";
     const commit = item!.checkpoint?.wipCommit;
     proof.expect(
       "reverify ends on the first attempt and asks about both failed runs and the saved commit",
@@ -61,7 +61,7 @@ export default {
         job?.attempts === 1 &&
         body.includes("2. runner-2: Worker exited") &&
         Boolean(commit && body.includes(`WIP commit ${commit}`)),
-      { job, questions: proof.linear.questions },
+      { job, questions: await proof.questions() },
     );
   },
 } satisfies Proof;

@@ -1,11 +1,9 @@
 import { journalCaught } from "../journal";
 import type { EnvSource, PawsPaths } from "../config";
-import type { ConnectionChangedEvent, IssueClosedEvent } from "../core";
+import type { IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
-  claimLinearDeliverySteps,
   commitDashboardStartSteps,
-  copyLinearStateToPluginSteps,
   issueProviderEventSteps,
   issueProviderEventKey,
   sourceIssueHistorySteps,
@@ -13,12 +11,7 @@ import {
   issueSourceInstallsSteps,
   linearTrackerWorkspaceSteps,
   linearQuestionMirrorSteps,
-  clearLinearPluginPathSteps,
-  linearPathDefaultSteps,
-  linearWorkspaceIdsSteps,
-  setLinearPathDefaultSteps,
   releaseClosedIssueBlockerSteps,
-  effectiveLinearPluginPathSteps,
   setSyncCursor,
   connectedIssueSourceSteps,
   pluginInUseSteps,
@@ -36,7 +29,6 @@ import {
 import { createIssueSources, type IssueSourceSecrets } from "../issue-sources";
 import type { RunnerReleases, RunningDeploy } from "../intake";
 import {
-  createLinearAuth,
   sessionCreatedKey,
   type LinearSessionTarget,
   type StartedLinearSession,
@@ -44,9 +36,8 @@ import {
   createLinearWebhookRoute,
   isLinearSource,
   isLinearSourceInstance,
-  readStoredToken,
   type LinearActivityDetail,
-  type LinearAuth,
+  type LinearClientRead,
   type AcceptedLinearEvent,
 } from "../linear";
 import { dashboardUrl } from "../dashboard-links";
@@ -58,7 +49,6 @@ import type {
 } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { linearWebhookSecret } from "../settings";
-import { adoptLinearCredential, type LinearAdoption } from "./adopt-linear";
 import { createBlockerHolds } from "./blocker-holds";
 import { issueUpdateDeliverer } from "./issue-updates";
 import { projectOverviewReader } from "./project-overview";
@@ -79,7 +69,6 @@ export type SourceWiringOptions = {
   runsJobs: boolean;
   acts: SessionMirrorActs;
   closeIssue: (closed: IssueClosedEvent) => Promise<void>;
-  connectionChanged: (changed: ConnectionChangedEvent) => Promise<void>;
   linearMembersChanged?: (event: AcceptedLinearEvent) => Promise<unknown>;
   issueProviders?: readonly IssueProviderInstance[];
   issueSources?: readonly IssueSource[];
@@ -92,7 +81,7 @@ export type SourceWiringOptions = {
   linearSignIn?: IssueSourceSignIn;
   linearReconnectUrl?: string | null;
   linearWebhooks: boolean;
-  linearClient: Parameters<typeof createLinearAuth>[0]["client"];
+  linearClient: LinearClientRead;
   linearFetch?: typeof fetch;
   activityDetail: LinearActivityDetail;
   releases?: RunnerReleases;
@@ -119,22 +108,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     seal: (name, value) => sealSecret(paths.secretsDir, name, value),
     open: (name, text) => openSecret(paths.secretsDir, name, text),
   };
-  let sharedLinearAuth: Promise<LinearAuth> | null = null;
-  const oldLinearAuth = () =>
-    (sharedLinearAuth ??= createLinearAuth({
-      db: store,
-      secretsDir: paths.secretsDir,
-      clientId: null,
-      clientSecret: null,
-      client: options.linearClient,
-      fetch: options.linearFetch,
-      now,
-    }));
-  const linearAuthFacade: LinearAuth = {
-    hasToken: async () => (await readStoredToken(store, paths.secretsDir)) !== null,
-    ensureFresh: async () => (await oldLinearAuth()).ensureFresh(),
-    forceRefresh: async () => (await oldLinearAuth()).forceRefresh(),
-  };
   const linearSource =
     !options.linearMissing && (options.githubSignIn || options.linearPlugin)
       ? createLinearSource({
@@ -149,12 +122,8 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           },
           issueHistory: (instance, issueId) =>
             store.run((q) => sourceIssueHistorySteps(q, instance, issueId)),
-          sharedAuth: () => (options.githubSignIn ? null : linearAuthFacade),
           sharedClient: async () => {
-            const client = options.linearClient;
-            const { clientId, clientSecret } = await (typeof client === "function"
-              ? client()
-              : { clientId: null, clientSecret: null });
+            const { clientId, clientSecret } = await options.linearClient();
             return { clientId, clientSecret };
           },
           sharedWebhookSecret: () => linearWebhookSecret(store, paths.home, env),
@@ -181,43 +150,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           },
         })
       : null;
-  let linearAdoption: LinearAdoption | null = null;
-  if (!options.githubSignIn && linearSource && (await linearAuthFacade.hasToken())) {
-    await adoptNewLinearWorkspaces();
-    linearAdoption = await adoptLinearCredential({
-      db: store,
-      secretsDir: paths.secretsDir,
-      secrets: installSecrets,
-      env,
-      client: options.linearClient,
-      fetch: options.linearFetch,
-      now: now ?? Date.now,
-      old: await oldLinearAuth(),
-    });
-  }
-
-  async function adoptNewLinearWorkspaces() {
-    await store.transaction(function* (q) {
-      const at = (now ?? Date.now)();
-      // Why: An installation that never chose a default moves to the plugin once. Migration 0172 already copied its state, which is old by now, so it is copied again.
-      const fallback = yield* linearPathDefaultSteps(q);
-      const moves = fallback.changedAt === null;
-      for (const id of yield* linearWorkspaceIdsSteps(q)) {
-        const path = yield* effectiveLinearPluginPathSteps(q, id);
-        // Why: The old path is gone, so a workspace that chose it moves too, with its Linear state copied first.
-        if (path.mode !== "plugin") {
-          yield* copyLinearStateToPluginSteps(q, id, at);
-          yield* clearLinearPluginPathSteps(q, id);
-          continue;
-        }
-        const installed = (yield* issueSourceInstallSteps(q, id, "linear")) !== null;
-        if (installed && !(moves && path.override === null)) continue;
-        yield* copyLinearStateToPluginSteps(q, id, at);
-      }
-      if (moves || fallback.mode !== "plugin")
-        yield* setLinearPathDefaultSteps(q, { mode: "plugin", changedBy: null, now: at });
-    });
-  }
   const installedIssueSources = options.installedIssueSources ?? [];
   const installedNames = new Set(installedIssueSources.map(({ definition }) => definition.name));
   const allIssueSources = [
@@ -252,26 +184,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       return source !== "github-issues" || !runningTrackers.has(source);
     },
     handlers: {
-      start: async (request) => {
-        if (
-          isLinearSourceInstance(request.instance) &&
-          (await store.transaction((q) =>
-            claimLinearDeliverySteps(q, {
-              dedupeKey: request.eventKey,
-              sessionId: null,
-              sessionStartKey: request.eventKey,
-              workspaceId: request.owner.workspaceId,
-              path: "plugin",
-              now: (now ?? Date.now)(),
-            }),
-          )) !== "plugin"
-        )
-          return {
-            kind: "refused" as const,
-            reason: "The built-in Linear path already took this start.",
-          };
-        return startWorkFromIssue(store, request);
-      },
+      start: (request) => startWorkFromIssue(store, request),
       changed: (changed) => refreshWorkFromIssue(store, changed),
       closed: async ({ instance, issue, install, outcome, closedAtMs }) => {
         await options.closeIssue({
@@ -295,12 +208,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           releaseClosedIssueBlockerSteps(q, blocker, install?.workspaceId ?? null, completed),
         );
       },
-      connectionChanged: ({ source, change }) =>
-        options.connectionChanged({
-          kind: "connection_changed",
-          source,
-          change: change.change,
-        }),
       ...options.handlers,
     },
     now,
@@ -363,15 +270,6 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           const at = (now ?? Date.now)();
           return store.transaction(function* (q) {
             yield* assertCurrent(q, true);
-            const path = yield* claimLinearDeliverySteps(q, {
-              dedupeKey: eventId,
-              sessionId: session.sessionId,
-              sessionStartKey: eventId,
-              workspaceId,
-              path: "plugin",
-              now: at,
-            });
-            if (path !== "plugin") return false;
             return yield* commitDashboardStartSteps(
               q,
               {
@@ -462,6 +360,5 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       issueIntake.provider(instance),
     ),
     linearSource: allIssueSources.find(isLinearSource) ?? null,
-    linearAdoption,
   };
 }

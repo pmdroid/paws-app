@@ -101,7 +101,6 @@ async function makeIntake(
         closedAtMs: input.closedAtMs,
       });
     },
-    async connectionChanged() {},
   };
   const { intake } = await wireSources(store.db, {
     issueProviders: options.providers ?? [instanceOf(provider)],

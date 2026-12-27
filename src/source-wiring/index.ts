@@ -1,11 +1,5 @@
 export { createSourceWiring } from "./wiring";
-export {
-  adoptLinearCredential,
-  linearAdoptionChecks,
-  linearCredentialAuth,
-  type LinearAdoption,
-  type LinearAdoptionInput,
-} from "./adopt-linear";
+export { createLinearSignInAuth } from "./linear-sign-in-auth";
 export {
   linearMissingAlert,
   linearOffMembers,

@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-accessibility",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Compare automatic accessibility findings on the base and candidate. Includes axe-core 4.14.1 (MPL-2.0); corresponding source: https://github.com/dequelabs/axe-core/tree/v4.14.1",
+  "type": "module",
+  "paws": {
+    "label": "Accessibility",
+    "entry": "src/index.ts"
+  }
+}

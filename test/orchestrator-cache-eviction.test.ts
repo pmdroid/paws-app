@@ -4,14 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { FakeClock, type WorkItemState } from "../src/core";
-import {
-  JobLoop,
-  OutboxDispatcher,
-  ensureLinearSession,
-  insertQueuedItem,
-  type Db,
-} from "../src/db";
-import { createFakeTracker } from "../src/linear";
+import { JobLoop, OutboxDispatcher, insertQueuedItem, type Db } from "../src/db";
 import { Orchestrator } from "../src/loop";
 import { tempStore } from "./pglite";
 
@@ -38,15 +31,6 @@ beforeEach(async () => {
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: root,
-    tracker: createFakeTracker([
-      {
-        linearIssueId: "issue",
-        identifier: "ENG-1",
-        title: "Export rows",
-        description: null,
-        subIssues: [],
-      },
-    ]),
   });
 });
 
@@ -59,7 +43,7 @@ afterEach(async () => {
 const internals = () => orchestrator as unknown as Internals;
 
 async function itemIn(id: string, state: WorkItemState): Promise<void> {
-  await insertQueuedItem(db, { id, sessionKey: `session-${id}`, now: 1_000 });
+  await insertQueuedItem(db, { id, now: 1_000 });
   await db.run((q) =>
     q.exec(q.orm.update(q.t.workItem).set({ state }).where(eq(q.t.workItem.id, id))),
   );
@@ -109,17 +93,4 @@ test("the execution pass forgets what it kept for items that ended and keeps the
     expect(remembered(id)).toEqual([]);
   expect(remembered("running")).toEqual(kept);
   expect(remembered("waiting")).toEqual(kept);
-});
-
-test("an intake outside a created event keeps no Linear reads for the caller to take", async () => {
-  await ensureLinearSession(db, {
-    sessionId: "session",
-    issueId: "issue",
-    organizationId: "org",
-    creatorId: "lead",
-    now: 1_000,
-  });
-  const admitted = await orchestrator.intakeLinearTask("issue", "session", "task");
-  expect(admitted).toMatchObject({ ok: true, alreadyExisted: false });
-  expect(orchestrator.takeIntakeReads("session")).toBeUndefined();
 });

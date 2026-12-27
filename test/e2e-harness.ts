@@ -1,3 +1,4 @@
+import { testWorkItem } from "./start-work";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -21,7 +22,6 @@ import {
   getRun,
   getWorkItem,
   listJobs,
-  listWorkItems,
   recordItemCandidate,
   type Db,
   type Job,
@@ -198,8 +198,7 @@ export async function gitIdentity(dir: string): Promise<void> {
 }
 
 export async function stateOfPg(db: Db, identifier: string): Promise<string | null> {
-  const items = await listWorkItems(db);
-  return items.find((item) => item.linearIdentifier === identifier)?.state ?? null;
+  return (await testWorkItem(db, identifier))?.state ?? null;
 }
 
 const RESTART_REASONS = new Set(["findings", "ci", "review", "conflict"]);

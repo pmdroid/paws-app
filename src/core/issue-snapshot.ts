@@ -34,12 +34,3 @@ export type DependencyEdge = {
   blockerStateType?: string;
   blockerLabels?: readonly string[];
 };
-
-export type IntakeDecision =
-  | { outcome: "accepted" }
-  | {
-      outcome: "refused" | "retry";
-      reason: string;
-      quiet?: boolean;
-      response?: boolean;
-    };

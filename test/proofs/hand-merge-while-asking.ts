@@ -7,7 +7,7 @@ export default {
   summary:
     "A merge fails three times and Paws asks with Retry merge; a person merges the pull request on GitHub, and the next sweep finishes the item as merged and closes the question.",
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the item asks after repeated merge failures",
       async () => (await proof.itemState()) === "awaiting_input",
@@ -24,8 +24,8 @@ export default {
       async () => (await proof.itemState()) === "merged",
       60_000,
     );
-    await proof.flushLinear();
-    const response = proof.linear.progress.find((activity) =>
+    await proof.flushPosts();
+    const response = (await proof.posts()).find((activity) =>
       activity.body.startsWith("Merged #1"),
     );
     proof.expect(

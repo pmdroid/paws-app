@@ -63,7 +63,7 @@ function bumpVersion(db: Db, itemId: string): Promise<void> {
 }
 
 async function park(db: Db, now: number, wait: Wait, withCheckpoint: boolean): Promise<number> {
-  await insertQueuedItem(db, { id: "eng-9", sessionKey: "linear-session", now });
+  await insertQueuedItem(db, { id: "eng-9", now });
   const saved = withCheckpoint ? checkpoint : undefined;
   const { item } = await beginImplementRun(db, "eng-9", now, saved);
   if (wait === "transient backoff") {
@@ -259,6 +259,8 @@ describe("ownership a clock gap does not invent", () => {
       );
     if (how === "another item's job") {
       await insertQueuedItem(db, { id: "eng-10", now: clock.now() });
+      await beginImplementRun(db, "eng-10", clock.now());
+      await applyWorkItemEvent(db, "eng-10", "blocking_question");
       const job = (await listJobs(db)).find((row) => row.id === owner)!;
       const payload = { ...(job.payload as object), itemId: "eng-10" };
       await seed(db, (q) =>
@@ -346,7 +348,7 @@ describe("repeated clock gaps with holds and parked waits side by side", () => {
     const { db, close, host } = await boot(clock);
     try {
       await park(db, clock.now(), "transient backoff", true);
-      await insertQueuedItem(db, { id: "eng-10", sessionKey: "session-10", now: clock.now() });
+      await insertQueuedItem(db, { id: "eng-10", now: clock.now() });
       await beginImplementRun(db, "eng-10", clock.now());
       await enqueueJob(db, {
         queue: JOB_KIND.start,
@@ -357,14 +359,14 @@ describe("repeated clock gaps with holds and parked waits side by side", () => {
         },
         now: clock.now(),
       });
-      await insertQueuedItem(db, { id: "eng-11", sessionKey: "session-11", now: clock.now() });
+      await insertQueuedItem(db, { id: "eng-11", now: clock.now() });
       await holdForRunnerSetup(db, {
         itemId: "eng-11",
         ownerUserId: null,
         reason: "no-runner",
         now: clock.now(),
       });
-      await insertQueuedItem(db, { id: "eng-12", sessionKey: "session-12", now: clock.now() });
+      await insertQueuedItem(db, { id: "eng-12", now: clock.now() });
       await beginImplementRun(db, "eng-12", clock.now(), checkpoint);
       await applyWorkItemEvent(db, "eng-12", "blocking_question");
       await seed(db, (q) =>
@@ -380,6 +382,7 @@ describe("repeated clock gaps with holds and parked waits side by side", () => {
       for (const id of ids) before.push(await snapshot(db, id));
       const hold = await getRunnerSetupHold(db, "eng-11");
       const outbox = (await listOutbox(db)).length;
+      const jobs = (await listJobs(db)).length;
 
       for (const gapMs of [5 * 60_000, TWO_HOURS, TWO_HOURS + 1]) {
         clock.sleep(gapMs);
@@ -395,7 +398,7 @@ describe("repeated clock gaps with holds and parked waits side by side", () => {
       expect((await getWorkItem(db, "eng-12"))?.state).toBe("awaiting_input");
       expect(await listOutbox(db)).toHaveLength(outbox);
       expect(await sleeps(db)).toHaveLength(3);
-      expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.catchup)).toHaveLength(3);
+      expect(await listJobs(db)).toHaveLength(jobs);
       expect(await executions(db, "eng-11")).toEqual([]);
       expect(await executions(db, "eng-12")).toEqual([]);
       const claimed: string[] = [];

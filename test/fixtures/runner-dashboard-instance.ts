@@ -4,17 +4,12 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { consumeWorkspaceBootstrap, putWorkspaceUser, syncWorkspaceMember } from "../../src/db";
+import { putWorkspaceUser, syncWorkspaceMember } from "../../src/db";
 import { startPaws } from "../../src/index";
 import { initializeRunnerCoordinator } from "../../src/runner-coordinator";
 import { createRunnerKey } from "../../src/runner-identity";
-import {
-  issueWorkspaceBootstrap,
-  issueWorkspaceSession,
-  workspaceId,
-  workspaceTokenHash,
-  WORKSPACE_COOKIE,
-} from "../../src/workspace";
+import { issueWorkspaceSession, workspaceId, WORKSPACE_COOKIE } from "../../src/workspace";
+import { addLinearAdministrator, signedInLinearHome } from "./linear-sign-in";
 import "./workspace-runtime-linear";
 
 const root = process.env.PAWS_VERIFY_ROOT;
@@ -61,6 +56,7 @@ const port = await reserve(),
 mkdirSync(join(home, "secrets"), { recursive: true, mode: 0o700 });
 await initializeRunnerCoordinator(join(home, "secrets", "runner-identity"));
 const origin = `https://127.0.0.1:${port}`;
+await signedInLinearHome(home);
 const paws = await startPaws({
   ...process.env,
   PAWS_HOME: home,
@@ -77,26 +73,12 @@ const paws = await startPaws({
   PAWS_RUNNER_PORT: String(runnerPort),
   LINEAR_MODE: "agent-session",
   LINEAR_CLIENT_ID: "client",
-  LINEAR_ACCESS_TOKEN: "fixture-access",
   LINEAR_APP_USER_ID: "app",
   PAWS_WEBHOOKS: "false",
 });
 await paws.ready;
 const now = Date.now();
-const owner = await putWorkspaceUser(paws.store, {
-  id: workspaceId(),
-  linearUserId: "owner",
-  name: "Owner",
-  email: "owner@example.invalid",
-});
-const workspace = await consumeWorkspaceBootstrap(paws.store, {
-  id: workspaceId(),
-  organizationId: "org",
-  name: "Runner proof",
-  userId: owner,
-  tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(paws.store, "org", now)),
-  now,
-});
+const { userId: owner, workspace } = await addLinearAdministrator(paws.store, now);
 const member = await putWorkspaceUser(paws.store, {
   id: workspaceId(),
   linearUserId: "member",

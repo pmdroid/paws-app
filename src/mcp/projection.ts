@@ -146,8 +146,6 @@ export function executionOf(item: WorkFacts, now: number): Execution {
 const HELD_WAIT: Record<NonNullable<WorkFacts["held"]>["reason"], Wait["kind"]> = {
   blocked: "blocked",
   project: "project",
-  reconciling: "other",
-  snapshot: "other",
   cap: "cap",
   slot: "slot",
   workspace: "other",
@@ -158,8 +156,6 @@ const HELD_WAIT: Record<NonNullable<WorkFacts["held"]>["reason"], Wait["kind"]> 
 const HELD_TEXT: Record<NonNullable<WorkFacts["held"]>["reason"], string> = {
   blocked: "Waits for its blocking work to finish.",
   project: "Waits for its project's earlier work.",
-  reconciling: "Waits while Paws reconciles it with the tracker.",
-  snapshot: "Waits for its repository snapshot.",
   cap: "Waits for the owner's cap of running work.",
   slot: "Waits for a free runner slot.",
   workspace: "Waits for the workspace to be ready.",

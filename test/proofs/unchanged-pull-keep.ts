@@ -9,7 +9,7 @@ export default {
   agent: close.agent,
   async run(proof) {
     proof.github.ci.failed = true;
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "the pull request is open and waits on CI",
       async () => (await proof.itemState()) === "merge_queue" && proof.github.opened.length === 1,
@@ -22,7 +22,7 @@ export default {
     );
     proof.expect("Paws asks before merging", asked, await proof.transitions());
     proof.github.ci.failed = false;
-    await proof.answerInLinear("Keep the pull request and merge");
+    await proof.answer("Keep the pull request and merge");
     const merged = await proof.waitFor(
       "the kept pull request merges",
       async () => (await proof.itemState()) === "merged",

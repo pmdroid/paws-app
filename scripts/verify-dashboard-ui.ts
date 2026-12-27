@@ -1525,9 +1525,7 @@ async function verifyDashboard() {
     await admin.unroute("**/api/runners", vmRunners);
     let experimental = {
       prLabelTool: false,
-      linkedPullRequests: false,
       pullRequestArtifacts: false,
-      pluginSystem: false,
     };
     const experimentalRoute = async (route: Route) => {
       if (route.request().method() === "PUT")
@@ -1537,13 +1535,13 @@ async function verifyDashboard() {
     await admin.route("**/api/settings/experimental", experimentalRoute);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(4);
+    await expect(switches).toHaveCount(2);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
     const labelTool = admin.locator("#experimental-pr-label-tool");
     await labelTool.check();
     await expect(admin.locator("#experimental-settings").getByRole("status")).toHaveText("Saved");
     await expect(labelTool).toBeChecked();
-    expect(experimental).toMatchObject({ prLabelTool: true, linkedPullRequests: false });
+    expect(experimental).toMatchObject({ prLabelTool: true, pullRequestArtifacts: false });
     await admin.screenshot({ path: join(out, `experimental-saved-${width}.png`), fullPage: true });
     const experimentalMember = await open(width);
     await experimentalMember.route("**/api/settings/experimental", experimentalRoute);
@@ -1555,8 +1553,8 @@ async function verifyDashboard() {
       "Experimental",
     );
     const memberSwitches = experimentalMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(4);
-    await expect(memberSwitches.and(experimentalMember.locator(":disabled"))).toHaveCount(4);
+    await expect(memberSwitches).toHaveCount(2);
+    await expect(memberSwitches.and(experimentalMember.locator(":disabled"))).toHaveCount(2);
     await expect(experimentalMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );
