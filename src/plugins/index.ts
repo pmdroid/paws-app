@@ -226,9 +226,13 @@ export {
 } from "./builtins/implement/prompt";
 export { reviewStage } from "./builtins/review";
 export {
+  createExeDev,
   createExeDevVmPlugin,
+  type ExeDev,
+  type ExeDevVmPlugin,
   exeDevSettings,
   exeDevVmDefinition,
+  isExeDevVmPlugin,
 } from "../../packages/plugin-exe-dev/src/plugin";
 export {
   BOAT_ENDPOINT,

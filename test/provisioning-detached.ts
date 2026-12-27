@@ -1,4 +1,6 @@
-import { BOOTSTRAP_LOG_DIR, type ExeDev, type FakeExeDev } from "../src/provisioning";
+import { BOOTSTRAP_LOG_DIR } from "../src/provisioning";
+import { type FakeExeDev } from "./fake-exe-dev";
+import { type ExeDev } from "../packages/plugin-exe-dev/src/types";
 
 export type OuterCall = {
   kind: "exec" | "start" | "poll" | "stop";

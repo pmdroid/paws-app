@@ -5,12 +5,12 @@ import { loadEnv, loadRunnerControl } from "../src/config";
 import {
   createFakeBoat,
   createFakeBootstrap,
-  createFakeExeDev,
   isBootstrapError,
   latestRunnerRelease,
   PINNED_MISE,
   PINNED_TAILSCALE,
 } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import { setJournalSink } from "../src/journal";
 import { createBoatVmPlugin } from "../src/plugins";
 

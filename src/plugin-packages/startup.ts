@@ -13,12 +13,14 @@ import {
   createAgentProviderRegistry,
   createOpenTelemetryExporter,
   isBoatVmPlugin,
+  isExeDevVmPlugin,
   MOVED_PLUGINS,
   SHIPPED_PLUGIN_IDS,
   parquetExporter,
   type AgentProvider,
   type BoatVmPlugin,
   type ConnectedApp,
+  type ExeDevVmPlugin,
   type Exporter,
   type IssueSource,
   type RepositoryTracker,
@@ -211,17 +213,28 @@ export async function startInstalledPlugins(options: {
   return result;
 }
 
-/* Invariant: An installed Boat takes the bundled copy's place, so it isn't also a provider of its own. */
-export function takeInstalledBoat<T extends Pick<InstalledPlugins, "vmProviders">>(
+/* Invariant: An installed Boat or exe.dev takes the bundled copy's place, so it isn't also a provider of its own. */
+export function takeInstalledVms<T extends Pick<InstalledPlugins, "vmProviders">>(
   installed: T,
-): T & { boat: BoatVmPlugin | null } {
-  const found = installed.vmProviders.find(({ definition }) => definition.name === "boat");
-  const boat = found && isBoatVmPlugin(found) ? found : null;
-  if (found && !boat) journal("The installed Boat plugin is incomplete. Paws uses its own copy.");
+): T & { boat: BoatVmPlugin | null; exeDev: ExeDevVmPlugin | null } {
+  function take<P extends VmProviderPlugin>(
+    name: string,
+    label: string,
+    complete: (plugin: VmProviderPlugin) => plugin is P,
+  ): P | null {
+    const found = installed.vmProviders.find(({ definition }) => definition.name === name);
+    if (!found) return null;
+    if (complete(found)) return found;
+    journal(`The installed ${label} plugin is incomplete. Paws uses its own copy.`);
+    return null;
+  }
   return {
     ...installed,
-    boat,
-    vmProviders: installed.vmProviders.filter((plugin) => plugin !== found),
+    boat: take("boat", "Boat", isBoatVmPlugin),
+    exeDev: take("exe-dev", "exe.dev", isExeDevVmPlugin),
+    vmProviders: installed.vmProviders.filter(
+      ({ definition }) => definition.name !== "boat" && definition.name !== "exe-dev",
+    ),
   };
 }
 

@@ -9,16 +9,7 @@ export type {
   VmOperation as ProvisioningOperation,
 } from "../plugins";
 
-export type ExeDevCreatedVm = {
-  name: string;
-  sshDest: string;
-  httpsUrl: string;
-};
-
-export type ExeDevVm = ExeDevCreatedVm & {
-  status: string;
-  region: string | null;
-};
+export type VmTokenReader = () => string | null | Promise<string | null>;
 
 export type VmExecOptions = {
   timeoutMs?: number;
@@ -33,12 +24,6 @@ export type RequestedVmSize = {
   image?: string;
   pool?: string;
   standalone?: true;
-};
-
-export type ExeDevPool = {
-  name: string;
-  region: string | null;
-  status: string | null;
 };
 
 export type VmProviderId = "exe-dev" | "boat";
@@ -73,24 +58,3 @@ export type BoatProvider = VmProvider & {
   closeInbound(name: string): Promise<void>;
   verifyInbound?(name: string): Promise<void>;
 };
-
-export type ExeDev = Omit<VmProvider, "createVm" | "getVm"> & {
-  createVm(
-    name: string,
-    size?: RequestedVmSize,
-    request?: Partial<VmCreateRequest> & { image?: string },
-  ): Promise<ExeDevCreatedVm & CreatedVm>;
-  getVm(name: string): Promise<ExeDevVm & ProviderVm>;
-  verifyInbound?(name: string): Promise<void>;
-  pauseVm(name: string): Promise<void>;
-  resumeVm(name: string): Promise<void>;
-  listVms(): Promise<ExeDevVm[]>;
-  listPools(): Promise<ExeDevPool[]>;
-  adoptVm(name: string, pool: string): Promise<void>;
-};
-
-export function exeDevVmState(status: string): VmState {
-  if (status === "running") return "running";
-  if (status === "paused" || status === "stopped") return status;
-  return "unknown";
-}

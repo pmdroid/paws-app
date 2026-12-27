@@ -1,16 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { setJournalSink } from "../src/journal";
 import {
-  createExeDev,
-  createFakeExeDev,
-  DEFAULT_TIMEOUT_MS,
-  EXE_DEV_ENDPOINT,
-  EXE_DEV_EXEC_LIMIT_MS,
   ProvisioningError,
-  type ExeDevFetch,
   type ProvisioningErrorCode,
   type ProvisioningOperation,
 } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
+import {
+  createExeDev,
+  DEFAULT_TIMEOUT_MS,
+  EXE_DEV_ENDPOINT,
+  EXE_DEV_EXEC_LIMIT_MS,
+  type ExeDevFetch,
+} from "../packages/plugin-exe-dev/src/client";
 
 const TOKEN = "exe1.fake-test-token";
 
@@ -18,7 +19,12 @@ type Sent = { url: string; init: RequestInit; body: string; headers: Headers };
 
 function client(
   respond: (sent: Sent) => Response | Promise<Response>,
-  options: { token?: () => string | null; timeoutMs?: number; maxBytes?: number } = {},
+  options: {
+    token?: () => string | null;
+    timeoutMs?: number;
+    maxBytes?: number;
+    log?: (line: string) => void;
+  } = {},
 ) {
   const sent: Sent[] = [];
   let reads = 0;
@@ -34,6 +40,7 @@ function client(
   };
   const exe = createExeDev({
     fetch,
+    log: options.log,
     readToken: () => {
       reads += 1;
       return options.token ? options.token() : TOKEN;
@@ -665,15 +672,10 @@ describe("execVm", () => {
     ];
     for (const [response, message, shape] of cases) {
       const lines: string[] = [];
-      const restore = setJournalSink((line) => lines.push(line));
-      try {
-        const { exe } = client(() => response);
-        const error = await failure(exe.execVm("ada-paws", "true"));
-        expectCode(error, "execVm", "invalid_response");
-        expect(error.message).toMatch(message);
-      } finally {
-        restore();
-      }
+      const { exe } = client(() => response, { log: (line) => lines.push(line) });
+      const error = await failure(exe.execVm("ada-paws", "true"));
+      expectCode(error, "execVm", "invalid_response");
+      expect(error.message).toMatch(message);
       const journaled = lines.filter((line) => line.startsWith("exe.dev execVm unexpected"));
       expect(journaled).toHaveLength(1);
       expect(journaled[0]).toMatch(shape);

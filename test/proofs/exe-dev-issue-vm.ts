@@ -24,8 +24,8 @@ import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
   createFakeBoat,
   createFakeBootstrap,
-  createFakeExeDev,
 } from "../../src/provisioning";
+import { createFakeExeDev } from "../fake-exe-dev";
 import { setJournalSink } from "../../src/journal";
 import { reportIssueVmPhaseSteps } from "../../src/loop";
 import { dispatch } from "../../src/scheduler";
@@ -42,6 +42,7 @@ export default {
     "src/loop/issue-vm-progress.ts",
     "src/db/issue-vms.ts",
     "src/provisioning/names.ts",
+    "packages/plugin-exe-dev/src/**/*.ts",
     "src/provisioning/bootstrap.ts",
   ],
   summary:

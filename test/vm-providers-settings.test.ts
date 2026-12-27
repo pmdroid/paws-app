@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { readVmProviderToken, loadSettings, useSettingsStore } from "../src/config";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
-import { createFakeExeDev } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import {
   handleRunnerVmKeysSettingsRequest,
   handleVmProvidersSettingsRequest,

@@ -64,7 +64,7 @@ export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
 export function verifyRemoteWake(adapter: Pick<RemoteVmAdapter, "verifyInbound" | "exec">) {
   return async (name: string) => {
     try {
-      // Security: Only the built-in exe.dev client has no check. Its VMs' web proxy is private by default, and Paws never makes it public. issueVmDriverProblem refuses an installed plugin without one.
+      // Security: Only the exe.dev copy that ships with Paws has no check. Its VMs' web proxy is private by default, and Paws never makes it public. issueVmDriverProblem refuses an installed plugin without one.
       await adapter.verifyInbound?.(name);
       const result = await adapter.exec(name, ACCOUNT_HOMES_TMPFS_COMMAND, { timeoutMs: 60_000 });
       if (result.exitCode !== 0) throw new Error("Account homes are not in memory.");
