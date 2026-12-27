@@ -1,0 +1,9 @@
+# Security scan
+
+Gitleaks [8.30.1](https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1) (MIT)
+and OSV-Scanner [2.8.1](https://github.com/google/osv-scanner/releases/tag/v2.8.1)
+(Apache-2.0) are pinned to official Linux release asset SHA-256 digests on x64 and ARM64.
+OSV only runs when explicitly enabled: it sends package names and versions to osv.dev.
+A network failure, missing tool, archive or scan incompatibility blocks the check.
+Gitleaks must produce only the fixed template report and never persist stderr.
+Candidate-local .gitleaksignore is refused instead of allowing the candidate to suppress findings.
