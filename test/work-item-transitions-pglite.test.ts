@@ -457,7 +457,7 @@ describe("postgres", () => {
           generation: 0,
           delivery: "ordered",
           idempotencyKey: "pull-request-ready:pr",
-          payload: {},
+          payload: { sessionId: "pr-s", kind: "action", body: "Opened pull request #1." },
           now: 1,
         }),
       );

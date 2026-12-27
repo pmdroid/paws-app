@@ -42,7 +42,12 @@ export async function retryPolicyBlocks(
         op: "activity",
         orderingKey: question.sessionId,
         idempotencyKey: `policy-block:retried:${question.id}`,
-        payload: { sessionId: question.sessionId, kind: "thought", body: answer },
+        payload: {
+          sessionId: question.sessionId,
+          itemId: block.itemId,
+          kind: "thought",
+          body: answer,
+        },
         now: input.now,
       });
       retried.push(question.id);

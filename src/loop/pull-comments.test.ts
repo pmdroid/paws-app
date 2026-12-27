@@ -524,7 +524,7 @@ describe("comments that do not restart", () => {
     expect(await pendingPullComments(db, "eng-1")).toEqual([]);
     expect(await listJobs(db)).toEqual(jobs);
     expect(
-      (await listOutbox(db)).filter((row) => row.op !== "linear.untrusted_feedback_comment"),
+      (await listOutbox(db)).filter((row) => !row.idempotencyKey.startsWith("untrusted-feedback:")),
     ).toEqual(outbox);
   });
 

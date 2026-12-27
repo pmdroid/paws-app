@@ -200,5 +200,5 @@ function* completeResultTaskSteps(
       sourceKey: `${mode}-completed:${itemId}`,
       now,
     });
-  if (mode === "artifact") if (finish.announce) yield* finish.announce(q);
+  if (finish.announce) yield* finish.announce(q);
 }

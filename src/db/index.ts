@@ -113,7 +113,6 @@ export * from "./linear-session-url";
 export * from "./acp-conversations";
 export * from "./remote-merges";
 export * from "./linear-access";
-export * from "./session-cleanup";
 export * from "./workspace";
 export * from "./workspace-mode";
 export * from "./workspace-admin-link";

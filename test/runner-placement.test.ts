@@ -189,7 +189,7 @@ async function networkRequests(run: () => Promise<unknown>) {
   return requests;
 }
 
-/* Work a member started in Paws, under a fixed id the tests can name. */
+/* Why: Work a member started in Paws, under a fixed id the tests can name. */
 async function insertStartedItem(
   db: Db,
   input: { id: string; workspaceId: string; ownerUserId: string; now: number },

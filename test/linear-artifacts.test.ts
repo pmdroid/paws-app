@@ -22,7 +22,7 @@ const SIGNED = "https://storage.example/upload?signature=private-secret";
 const bytes = new TextEncoder().encode("snapshot bytes");
 const ID = "2f0c1b4e-6d1a-4c55-9a59-1c7a3f0f9e21";
 
-/* An artifact an older Paws published, with its snapshot on this host or in shared storage. */
+/* Why: An artifact an older Paws published, with its snapshot on this host or in shared storage. */
 async function setup(objects?: RunFileObjects, content: Uint8Array = bytes) {
   const { db, close } = await tempStore();
   await insertQueuedItem(db, { id: "item" });

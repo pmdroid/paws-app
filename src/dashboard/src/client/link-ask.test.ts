@@ -43,7 +43,7 @@ test("the item page shows the card with a decision form and no Linear answer", (
   expect(html).toContain('value="approve"');
   expect(html).toContain('value="changes"');
   expect(html).toContain("7f65200");
-  expect(html).toContain("A reply in Linear only sends the agent guidance.");
+  expect(html).toContain("A reply on the issue only sends the agent guidance.");
 });
 
 test("work with no Linear issue names the starter and admins and no Linear reply", () => {
@@ -54,7 +54,7 @@ test("work with no Linear issue names the starter and admins and no Linear reply
   const html = render(model({ snapshot, route: { view: "issues", id: "ENG-103" } })).content;
   expect(html).toContain('data-link-ask="Q-41"');
   expect(html).toContain("Only the person who started this work or a workspace admin can decide.");
-  expect(html).not.toContain("A reply in Linear");
+  expect(html).not.toContain("A reply on the issue");
 });
 
 test("a question kind is answered in words, not approved", () => {
@@ -117,7 +117,7 @@ test("the bypass card replaces the blocking banner and preselects a single faile
   expect(html).toContain('data-link-ask-stop="ENG-103"');
   expect(html).toContain('title="install, lint, test">3 other checks passed');
   expect(html).toContain("sha256:0eadf4c</span> only. A new commit runs every check again.");
-  expect(html).toContain("A reply in Linear only sends the agent guidance.");
+  expect(html).toContain("A reply on the issue only sends the agent guidance.");
 });
 
 test("several failed checks start unselected and share one reason", () => {
@@ -209,7 +209,7 @@ test("the item page shows each round, the open findings and the three choices", 
   expect(page).toContain('value="stop"');
   expect(page).not.toContain('value="approve"');
   expect(page).toContain("Allow 4 more rounds lets the agent keep fixing the open findings.");
-  expect(page).toContain("A reply in Linear counts as Rethink the approach");
+  expect(page).toContain("A reply on the issue counts as Rethink the approach");
 });
 
 function withSpend(head: string, split: boolean, stepUsd = 60) {
@@ -349,7 +349,7 @@ test("the rule card shows the finding, a reason field, Approve and Send back", (
   expect(html).toContain(">Send back</button>");
   expect(html).toContain("sha256:0eadf4c");
   expect(html).toContain(
-    "A reply in Linear sends the finding back to the agent and never approves the break.",
+    "A reply on the issue sends the finding back to the agent and never approves the break.",
   );
   expect(html).not.toContain('data-bypass="');
 });

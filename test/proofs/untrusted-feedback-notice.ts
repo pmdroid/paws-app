@@ -1,6 +1,5 @@
 import { listOutbox } from "../../src/db";
 import { acceptGitHubDelivery } from "../../src/loop";
-import { untrustedFeedbackCommentBody } from "../../src/loop/untrusted-feedback";
 import { reviewer } from "../linked-reviewers";
 import { type Proof } from "./harness";
 import mainMoved from "./main-moved";
@@ -46,32 +45,17 @@ export default {
     await review(31);
     await review(32);
     const notices = async () =>
-      (await listOutbox(proof.store)).filter(
-        (row) => row.op === "linear.untrusted_feedback_comment",
-      );
+      (await listOutbox(proof.store))
+        .filter((row) => row.idempotencyKey.startsWith("untrusted-feedback:"))
+        .map((row) => (row.payload as { body: string }).body);
     await proof.waitFor("the notice is recorded", async () => (await notices()).length > 0);
-    const feedback = await proof.store.run((q) =>
-      q.all(q.orm.select().from(q.t.untrustedPullFeedback)),
-    );
-    const comments = (await notices()).map((row) => {
-      const { feedbackId, reason } = row.payload as {
-        feedbackId: string;
-        reason: Parameters<typeof untrustedFeedbackCommentBody>[1];
-      };
-      return untrustedFeedbackCommentBody(
-        feedback.find(({ id }) => id === feedbackId)! as Parameters<
-          typeof untrustedFeedbackCommentBody
-        >[0],
-        reason,
-        "https://paws.example",
-      );
-    });
+    const comments = await notices();
     proof.expect(
-      "One notice names the author, quotes the request and links Settings › Account",
+      "One notice names the author, quotes the request and points to Settings › Account",
       comments.length === 1 &&
         comments[0]!.includes("**outsider** reviewed acme/widgets#1") &&
         comments[0]!.includes(`> ${asked}`) &&
-        comments[0]!.includes("/dashboard/settings/account)"),
+        comments[0]!.includes("Settings › Account"),
       comments,
     );
     proof.expect(

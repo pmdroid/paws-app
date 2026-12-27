@@ -15,7 +15,7 @@ import { runnerCheckout } from "../../helpers";
 import candidateCi, { checks } from "../candidate-ci-shards";
 import { ACME, type LaunchInput, type Proof } from "../harness";
 
-/* Commits the change, then publishes the screenshot the visual review asks about. */
+/* Why: Commits the change, then publishes the screenshot the visual review asks about. */
 function publishScreenshot(input: LaunchInput): FakeStep[] {
   return [
     {

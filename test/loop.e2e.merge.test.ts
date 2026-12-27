@@ -228,8 +228,8 @@ test("with the GitHub merge queue order, Paws queues the accepted pull request a
     implementRuns: 1,
     enqueued: 1,
     selfMerges: 0,
-    added: true,
-    moved: true,
+    added: false,
+    moved: false,
     rebaseOrRecheck: false,
     queueResponses: [],
     dashboard: [
@@ -979,11 +979,7 @@ test("open findings at the accepted head are in the PR body, the PR response and
   expect(
     result.activities.slice(result.activities.indexOf(responses[0]!) + 1),
     result.detail,
-  ).toEqual([
-    { kind: "thought", body: "Fixing CI for ENG-94, fix attempt 1 of 3." },
-    { kind: "thought", body: "Worked for less than a minute." },
-    responses[1]!,
-  ]);
+  ).toEqual([responses[1]!]);
 }, 120_000);
 
 test("without a public URL the open findings say where to check them, with no link", async () => {
@@ -1021,9 +1017,5 @@ test("after the PR response a CI fix and a rebase re-verification post no second
   expect(
     result.activities.slice(result.activities.indexOf(responses[0]!) + 1),
     result.detail,
-  ).toEqual([
-    { kind: "thought", body: "Fixing CI for ENG-94, fix attempt 1 of 3." },
-    { kind: "thought", body: "Worked for less than a minute." },
-    responses[1]!,
-  ]);
+  ).toEqual([responses[1]!]);
 }, 120_000);

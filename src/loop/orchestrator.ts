@@ -1090,7 +1090,7 @@ export type OrchestratorOptions = {
     now: number,
     repository?: RepositoryBinding,
   ) => Steps<ItemRunnerVerdictsOutcome | null>;
-  /** Where the task could run instead, so waiting checks can move to a runner they fit on. */
+  /* Why: Waiting checks can move to another runner they fit on. */
   runnerPlacement?: Pick<RunnerPlacement, "previewSteps">;
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
   issueVm?: (
@@ -12492,13 +12492,12 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     if (!item?.currentRunId) return;
     const saved = await this.readProfileSnapshot(item.currentRunId);
     if (!saved?.settingsSwitch || saved.profiles.implementer.agent !== profile.agent) return;
-    const posted = await this.post(
+    await this.post(
       item,
       "thought",
       `Switched to ${profile.agent} ${model ?? profile.model ?? "agent default"} as set in Settings.`,
       `settings-agent-switch:${saved.settingsSwitch.id}`,
     );
-    if (posted === undefined) return;
     delete saved.settingsSwitch;
     await this.saveProfileSnapshot(item.currentRunId, saved);
   }

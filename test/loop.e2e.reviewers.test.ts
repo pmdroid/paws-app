@@ -562,10 +562,9 @@ for (const movedHead of [false, true]) {
       expect([...movedTurns]).toEqual(movedHead ? [1, 2] : []);
       expect(await titleWrites()).toEqual([
         "ENG-31: publishing",
-        "ENG-31: merging",
-        ...(movedHead ? ["The pull request head changed before the merge. Reading it again."] : []),
-        "Merging",
-        "ENG-31: completed",
+        "ENG-31: waiting to merge",
+        ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting to merge"] : []),
+        "ENG-31: merged",
       ]);
       expect(github.opened).toHaveLength(1);
       expect(
@@ -598,12 +597,10 @@ test("by default a rebased head merges on green CI without running Closeout agai
   expect(result.rounds, result.detail).toEqual([]);
   expect(result.reviews, result.detail).toBe(result.reviewsBeforeUpdate);
   expect(afterPullRequest(result.summaries), result.detail).toEqual([
-    "ENG-73: merging",
-    `Branch updated onto main ${result.movedMain.slice(0, 7)}, waiting for CI. Closeout does not run again, because "When main moved before the merge" for this task is set to wait for CI in Workspace → Merging.`,
-    "ENG-73: publishing",
-    "ENG-73: merging",
-    "Merging",
-    "ENG-73: completed",
+    "ENG-73: waiting to merge",
+    "ENG-73: waiting for GitHub CI",
+    "ENG-73: waiting to merge",
+    "ENG-73: merged",
   ]);
 }, 120_000);
 
@@ -617,7 +614,7 @@ test("with main_moved set to closeout a rebased head is verified again before it
   expect(result.rounds, result.detail).toHaveLength(1);
   expect(result.reviews, result.detail).toBeGreaterThan(result.reviewsBeforeUpdate);
   const rebased = `Rebased onto main ${result.movedMain.slice(0, 7)}, re-verifying.`;
-  expect(result.summaries, result.detail).toContain(rebased);
+  expect(result.summaries, result.detail).not.toContain(rebased);
   expect(result.thoughts, result.detail).not.toContain(rebased);
 }, 120_000);
 
@@ -1125,10 +1122,10 @@ test.each([false, true])(
       expect((await postedTexts(db)).map((update) => update.body)).not.toContain(
         "CI: `test` failed. Sent back to the agent, fix 1 of 3.",
       );
-      expect(await queuedSummary()).toContain(
+      expect(await queuedSummary()).not.toContain(
         "CI: `test` failed. Sent back to the agent, fix 1 of 3.",
       );
-      expect(await queuedSummary()).toContain("ENG-91: fixing CI (1 of 3)");
+      expect(await queuedSummary()).toContain("ENG-91: fixing CI");
       expect((await postedTexts(db)).filter((update) => update.kind === "response")).toHaveLength(
         2,
       );

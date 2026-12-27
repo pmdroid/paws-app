@@ -243,9 +243,7 @@ export function* postSteps(
         key.startsWith(`${item.id}:policy-read:`),
       closeout,
     )) &&
-    (kind === "thought" ||
-      kind === "action" ||
-      (yield* pullRequestOpenPostedSteps(q, sessionId))) &&
+    (kind === "thought" || kind === "action" || (yield* pullRequestOpenPostedSteps(q, item.id))) &&
     !(kind === "response" && AFTER_PULL_REQUEST_RESPONSE.test(key)) &&
     !(kind === "thought" && key.startsWith("pull-request-opened:"))
   )
@@ -280,7 +278,7 @@ export function* canReportProgressSteps(
   return (
     sessionId === null ||
     ((yield* findOpenQuestionSteps(q, sessionId)) === null &&
-      (closeoutKeepalive || !(yield* pullRequestOpenPostedSteps(q, sessionId))))
+      (closeoutKeepalive || !(yield* pullRequestOpenPostedSteps(q, item.id))))
   );
 }
 

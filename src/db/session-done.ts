@@ -65,6 +65,7 @@ export type OpenedSession = {
 };
 
 const PULL_REQUEST_OPEN = ["pull-request-ready:", "pull-request-opened:"] as const;
+const ENDED = ["merged:", "closed:", "fail:", "cap:", "command:stop:"] as const;
 
 /* Why: A post is recorded as `post:<key>`, and one that also went through the outbox as `outbox:<key>`. */
 const postKeyed = (q: Q, prefix: string) =>
@@ -99,8 +100,8 @@ export function* pullRequestPostedSteps(q: Q, sessionId: string): Steps<boolean>
   return yield* sessionPostedSteps(q, sessionId, PULL_REQUEST_OPEN);
 }
 
-/* Why: Posts of an open pull request keep progress quiet; once it merged or closed, progress speaks again. */
-export function* pullRequestOpenPostedSteps(q: Q, sessionId: string): Steps<boolean> {
+/* Why: Posts of an open pull request keep progress quiet; once the work ended, a retry speaks again. */
+export function* pullRequestOpenPostedSteps(q: Q, itemId: string): Steps<boolean> {
   const { sessionActivity } = q.t;
   const latest = (prefixes: readonly string[]) =>
     q.one(
@@ -109,14 +110,14 @@ export function* pullRequestOpenPostedSteps(q: Q, sessionId: string): Steps<bool
         .from(sessionActivity)
         .where(
           and(
-            eq(sessionActivity.sessionId, sessionId),
+            eq(sessionActivity.itemId, itemId),
             or(...prefixes.map((prefix) => postKeyed(q, prefix))),
           ),
         ),
     );
   const opened = (yield* latest(PULL_REQUEST_OPEN))?.id ?? null;
   if (opened === null) return false;
-  const ended = (yield* latest(["merged:", "closed:"]))?.id ?? null;
+  const ended = (yield* latest(ENDED))?.id ?? null;
   return ended === null || ended < opened;
 }
 

@@ -15,7 +15,9 @@ import {
 import { Orchestrator } from "../src/loop";
 import { mergeHarnessPg } from "./merge/advance-harness";
 import { findOpenQuestion, getQuestion } from "../src/questions";
+import { eq } from "drizzle-orm";
 import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 import { forGitHub } from "./github-repository";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -54,6 +56,18 @@ async function handMergeSetup(pulls: Record<number, () => GitHubResponse>) {
   });
   const ask = async (id: string) => {
     const item = await h.addItem(id);
+    await seed(h.db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({
+          linearIssueId: null,
+          issueProvider: "tracker",
+          issueInstance: "main",
+          issueExternalId: `issue-${id}`,
+          issueKey: id,
+        })
+        .where(eq(q.t.workItem.id, id)),
+    );
     await bindWorkItemRepository(h.db, id, { owner: "acme", repo: "app", remoteUrl: "unused" });
     expect(await h.pass(id)).toEqual({ kind: "asked" });
     return { item, question: (await findOpenQuestion(h.db, `ses-${id}`))! };
@@ -100,9 +114,10 @@ test("the sweep finishes a hand-merged item, skips a failed read and leaves a cl
     answer: "The pull request was merged on GitHub.",
   });
   const outbox = await listOutbox(h.db);
-  const payload = (row: (typeof outbox)[0]) => row.payload as { body?: string; stateType?: string };
+  const payload = (row: (typeof outbox)[0]) =>
+    row.payload as { body?: string; update?: { status?: string } };
   expect(outbox.some((row) => String(payload(row).body).startsWith("Merged #"))).toBe(true);
-  expect(outbox.some((row) => row.op === "status" && payload(row).stateType === "completed")).toBe(
+  expect(outbox.some((row) => row.op === "status" && payload(row).update?.status === "done")).toBe(
     true,
   );
   expect(h.github.merged).toEqual([]);

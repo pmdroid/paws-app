@@ -251,12 +251,7 @@ export const WORKSPACE_PAGES = [
     name: "Experimental",
     description: "Features that are still being tried out. Each is off until an admin turns it on.",
 
-    sections: [
-      "Pull request label tool",
-      "Continue linked pull requests",
-      "Pull request artifacts",
-      "Plugin system",
-    ],
+    sections: ["Pull request label tool", "Pull request artifacts", "Plugin system"],
   },
 ] as const;
 

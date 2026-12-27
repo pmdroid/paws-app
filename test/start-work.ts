@@ -15,7 +15,7 @@ import { seed } from "./pglite-fixtures";
 export const TEST_WORKSPACE = "ws";
 export const TEST_STARTER = "starter";
 
-/* What the New work form would hold, with the key a tracker plugin gives an issue. */
+/* Why: What the New work form would hold, with the key a tracker plugin gives an issue. */
 export type TestIssue = {
   id: string;
   identifier: string;
@@ -23,7 +23,7 @@ export type TestIssue = {
   description?: string | null;
   acceptanceCriteria?: string | null;
   mode?: TaskMode;
-  /* Null leaves the repository open, so Paws asks for it. Left out, it is the only repository there is. */
+  /* Why: Null leaves the repository open, so Paws asks for it. Left out, it is the only repository there is. */
   repository?: string | null;
   blockedBy?: readonly string[];
 };
@@ -116,7 +116,7 @@ export async function startTestWork(
   return started.item;
 }
 
-/* The work started from the test issue with this key, such as "ENG-7". */
+/* Why: The work started from the test issue with this key, such as "ENG-7". */
 export async function testWorkItem(db: Db, key: string): Promise<WorkItemRecord | undefined> {
   return (await listWorkItems(db)).find((item) => item.key === key);
 }
@@ -152,7 +152,7 @@ export async function answerOpenQuestion(
   });
 }
 
-/* What Paws posted on the session pages, oldest first. */
+/* Why: What Paws posted on the session pages, oldest first. */
 export function postedTexts(
   db: Db,
   kind?: SessionActivityKind,
@@ -173,7 +173,7 @@ export function postedTexts(
   });
 }
 
-/* Every question Paws asked, answered or not, oldest first. */
+/* Why: Every question Paws asked, answered or not, oldest first. */
 export function askedQuestions(db: Db): Promise<(typeof pgSchema.question.$inferSelect)[]> {
   return db.run((q) =>
     q.all(q.orm.select().from(q.t.question).orderBy(asc(q.t.question.createdAt))),
@@ -181,9 +181,9 @@ export function askedQuestions(db: Db): Promise<(typeof pgSchema.question.$infer
 }
 
 export type TestWorkOrchestrator = ReturnType<typeof attachOrchestrator> & {
-  /* Starts one of `issues`: the one with this id or identifier, or the only one. */
+  /* Why: Starts one of `issues`: the one with this id or identifier, or the only one. */
   startIssue(issue?: string): Promise<WorkItemRecord>;
-  /* Answers the oldest open question, or the one of this session. */
+  /* Why: Answers the oldest open question, or the one of this session. */
   answerQuestion(answer: string, sessionId?: string): Promise<"answered" | "rejected">;
 };
 

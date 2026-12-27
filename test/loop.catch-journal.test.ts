@@ -19,7 +19,6 @@ import {
   type WorkItemRecord,
 } from "../src/db";
 import { sectionSettings } from "./saved-settings";
-import { createFakeTracker } from "../src/linear";
 import { attachOrchestrator, itemPathId } from "../src/loop";
 import { handleMergeSettingsRequest } from "../src/settings";
 import { tempStore } from "./pglite";
@@ -34,7 +33,6 @@ async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "paws-catch-journal-"));
   const { db, close } = await tempStore();
   const clock = new FakeClock(1_000);
-  const tracker = createFakeTracker();
   const lines: string[] = [];
   const orchestrator = attachOrchestrator({
     store: db,
@@ -48,7 +46,6 @@ async function fixture() {
   return {
     root,
     db,
-    tracker,
     lines,
     item,
     operations: orchestrator as unknown as Operations,
@@ -76,26 +73,6 @@ test("startCloseoutRound journals a failed retry baseline and preserves the fall
   }
 });
 
-test("mergeSettingsFor journals the read failure once and leaves settings retryable", async () => {
-  const f = await fixture();
-  try {
-    f.tracker.issueMergeContext = async () => {
-      throw new Error("Linear context unavailable");
-    };
-    await f.operations.mergeSettingsFor(f.item);
-    expect(await getTaskMergeSettings(f.db, f.item.id)).toBeNull();
-    expect(f.lines).toEqual([
-      "catch item=item-715 operation=orchestrator.mergeSettingsFor.issueMergeContext error=Linear context unavailable",
-    ]);
-    f.tracker.issueMergeContext = async () => ({ projectId: null, labels: [] });
-    await f.operations.mergeSettingsFor(f.item);
-    expect(await getTaskMergeSettings(f.db, f.item.id)).not.toBeNull();
-    expect(f.lines).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-});
-
 test("mergeSettingsFor names a refused value and continues on the workspace default", async () => {
   const f = await fixture();
   try {
@@ -110,7 +87,6 @@ test("mergeSettingsFor names a refused value and continues on the workspace defa
         "CREATE TRIGGER refuse BEFORE INSERT ON work_item_merge_settings FOR EACH ROW EXECUTE FUNCTION refuse()",
       ),
     );
-    f.tracker.issueMergeContext = async () => ({ projectId: null, labels: [] });
     expect(await f.operations.mergeSettingsFor(f.item)).toEqual({
       order: "queue",
       mainMoved: "overlap",
@@ -135,7 +111,6 @@ test("a Workspace › Merging save reaches the next item without a restart", asy
   const store = f.db;
   const settings = await useSettingsStore(configPath, sectionSettings(store));
   try {
-    f.tracker.issueMergeContext = async () => ({ projectId: null, labels: [] });
     const save = async (mainMoved: string) => {
       const response = await handleMergeSettingsRequest(
         new Request("http://127.0.0.1:8787/api/settings/merging", {

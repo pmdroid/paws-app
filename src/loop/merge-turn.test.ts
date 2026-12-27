@@ -14,7 +14,6 @@ import {
   OutboxDispatcher,
   type Db,
 } from "../db";
-import { createFakeTracker } from "../linear";
 import { mergeAcceptedWork } from "./accepted-work";
 import { MERGE_OWNER_POLL_MS } from "./merge-jobs";
 import { attachOrchestrator } from "./orchestrator";
@@ -33,9 +32,12 @@ async function hungTurn() {
   const root = await mkdtemp(join(tmpdir(), "paws-merge-turn-"));
   const { db, close } = await tempStore();
   const clock = new FakeClock(1_000_000);
-  const tracker = createFakeTracker();
   const lines: string[] = [];
   const jobs = new JobLoop(db, clock);
+  let entered!: () => void;
+  const reached = new Promise<void>((resolve) => (entered = resolve));
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
   const orchestrator = attachOrchestrator({
     store: db,
     jobs,
@@ -44,22 +46,13 @@ async function hungTurn() {
     clock,
     journal: (line) => lines.push(line),
   });
+  orchestrator["executeRetried"] = async () => {
+    entered();
+    await released;
+  };
   await insertQueuedItem(db, { id: ITEM, sessionKey: "", now: clock.now() });
   await beginImplementRun(db, ITEM, clock.now());
   await markCloseoutAccepted(db, ITEM, HEAD);
-  const read = tracker.issueMergeContext.bind(tracker);
-  let entered!: () => void;
-  const reached = new Promise<void>((resolve) => (entered = resolve));
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  let hung = false;
-  tracker.issueMergeContext = async (issueId, options) => {
-    if (hung) return read(issueId, options);
-    hung = true;
-    entered();
-    await released;
-    return read(issueId);
-  };
   const resumeId = await enqueueJob(db, {
     queue: JOB_KIND.resume,
     payload: { itemId: ITEM, reason: "answer" },

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
+import type { TaskMode } from "../src/core";
 import {
   bindAgentAccount,
   createAgentAccount,
@@ -58,6 +59,26 @@ export function* insertWorkItemSteps(q: Q, id: string, now = 0) {
       branchName: `paws/${id}`,
       position: 0,
       createdAt: now,
+    }),
+  );
+}
+
+/* Why: Says who started the item, the way the New work form does. */
+export function* insertWorkStartSteps(
+  q: Q,
+  itemId: string,
+  input: { workspaceId: string; userId: string; mode?: TaskMode },
+) {
+  yield* q.exec(
+    q.orm.insert(q.t.workStart).values({
+      itemId,
+      workspaceId: input.workspaceId,
+      idempotencyKey: `start:${itemId}`,
+      mode: input.mode ?? "code",
+      proposedBy: input.userId,
+      proposedAt: 0,
+      startedBy: input.userId,
+      startedAt: 0,
     }),
   );
 }

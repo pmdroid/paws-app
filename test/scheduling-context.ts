@@ -1,6 +1,6 @@
 import { saveItemSchedulingSteps, type Db } from "../src/db";
 
-/* What the scheduler knows about an item beyond its row. */
+/* Why: What the scheduler knows about an item beyond its row. */
 export function saveSchedulingContext(
   db: Db,
   input: {

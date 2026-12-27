@@ -13,7 +13,6 @@ import {
 } from "../db";
 import { acceptGitHubDelivery } from "./merge-jobs";
 import { worktreeBranch } from "./sources";
-import { untrustedFeedbackCommentBody } from "./untrusted-feedback";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, reviewer } from "../../test/linked-reviewers";
 
@@ -69,22 +68,10 @@ async function setup(permission: RepositoryPermission = "read") {
   return { db, review };
 }
 
-type Feedback = Parameters<typeof untrustedFeedbackCommentBody>[0];
-
-/* Why: The notices stored for dropped feedback, in the words a tracker would show. */
 async function notices(db: Db): Promise<string[]> {
-  const rows = new Map((await feedbackRows(db)).map((row) => [row.id, row]));
-  return (await listOutbox(db)).map((row) => {
-    const { feedbackId, reason } = row.payload as {
-      feedbackId: string;
-      reason: Parameters<typeof untrustedFeedbackCommentBody>[1];
-    };
-    return untrustedFeedbackCommentBody(
-      rows.get(feedbackId)! as Feedback,
-      reason,
-      "https://paws.example",
-    );
-  });
+  return (await listOutbox(db))
+    .filter((row) => row.idempotencyKey.startsWith("untrusted-feedback:"))
+    .map((row) => (row.payload as { body: string }).body);
 }
 
 async function feedbackRows(db: Db) {
@@ -120,13 +107,11 @@ test("an unlinked author's change request is stored once with one notice", async
   expect(comments[0]!).toContain("**outsider** reviewed acme/one#7");
   expect(comments[0]!).toContain("> Please rename this.\n> And add a test.");
   expect(comments[0]!).toContain("isn't a Paws member with a linked GitHub account");
-  expect(comments[0]!).toContain("(https://paws.example/dashboard/settings/account)");
+  expect(comments[0]!).toContain("Settings › Account");
   expect(comments[0]!).toContain(
     "[Full comment on GitHub](https://github.com/acme/one/pull/7#pullrequestreview-91)",
   );
-  expect(comments[0]!).toEndWith(
-    "To send it to the agent, reply in this issue's Paws session.\n\n<!-- paws-untrusted-feedback -->",
-  );
+  expect(comments[0]!).toEndWith("To send it to the agent, reply in this issue's Paws session.");
   expect(item.state).toBe("merge_queue");
   expect((await listJobs(db)).length).toBe(before);
 });

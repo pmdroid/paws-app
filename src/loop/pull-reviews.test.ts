@@ -455,7 +455,7 @@ describe("other reviews", () => {
     expect(await handlePullReview(db, 2, caps)).toBe("done");
     expect(await listJobs(db)).toEqual(jobs);
     expect(
-      (await listOutbox(db)).filter((row) => row.op !== "linear.untrusted_feedback_comment"),
+      (await listOutbox(db)).filter((row) => !row.idempotencyKey.startsWith("untrusted-feedback:")),
     ).toEqual(outbox);
     expect((await getWorkItem(db, "eng-1"))?.state).toBe("merge_queue");
     expect(await fixRounds(db, "eng-1")).toBe(0);

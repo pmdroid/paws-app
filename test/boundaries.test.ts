@@ -527,10 +527,7 @@ describe("Linear package", () => {
 const LINEAR_IMPORTERS = [
   "index.ts",
   "loop/orchestrator.ts",
-  "loop/progress-posts.ts",
   "loop/session-activity.ts",
-  "loop/untrusted-feedback.ts",
-  "loop/wait-notes.ts",
   "onboarding/reconnect.ts",
   "onboarding/route.ts",
   "server/hoot-integration.ts",

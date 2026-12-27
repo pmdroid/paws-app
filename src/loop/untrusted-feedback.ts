@@ -1,5 +1,4 @@
 import {
-  ATTRIBUTION_SETTINGS_PATH,
   enqueueOutboxOnceSteps,
   getWorkItemSteps,
   recordUntrustedFeedbackSteps,
@@ -10,9 +9,8 @@ import {
   type UntrustedFeedback,
   type UntrustedFeedbackKind,
 } from "../db";
-import { NOTICE_FOOTER, NOTICE_MARKER, noticeCommentId } from "../linear";
 
-const UNTRUSTED_FEEDBACK_COMMENT_OP = "linear.untrusted_feedback_comment";
+const NOTICE_FOOTER = "To send it to the agent, reply in this issue's Paws session.";
 const COMMENT_WINDOW_MS = 60 * 60_000;
 const QUOTE_LIMIT = 1_000;
 
@@ -60,17 +58,18 @@ export function* recordDroppedFeedbackSteps(
   if (row === null || author.ignoredBot) return;
   if (yield* untrustedFeedbackPostedSinceSteps(q, row, drop.now - COMMENT_WINDOW_MS)) return;
   const item = yield* getWorkItemSteps(q, at.itemId);
-  if (item === null) return;
+  if (item?.sessionId == null) return;
   const reason: Reason = author.bot ? "bot" : author.linked ? "push" : "unlinked";
   yield* enqueueOutboxOnceSteps(q, {
     target: "linear",
-    op: UNTRUSTED_FEEDBACK_COMMENT_OP,
+    op: "activity",
+    orderingKey: item.sessionId,
     idempotencyKey: untrustedFeedbackOutboxKey(row.id),
     payload: {
-      id: noticeCommentId(row.id),
-      issueId: null,
-      feedbackId: row.id,
-      reason,
+      sessionId: item.sessionId,
+      itemId: item.id,
+      kind: "thought",
+      body: untrustedFeedbackCommentBody(row, reason),
     },
     now: drop.now,
   });
@@ -83,18 +82,11 @@ const WROTE: Record<UntrustedFeedbackKind, string> = {
   review_reply: "replied to a review thread on",
 };
 
-export function untrustedFeedbackCommentBody(
-  row: UntrustedFeedback,
-  reason: Reason,
-  publicUrl?: string,
-): string {
+export function untrustedFeedbackCommentBody(row: UntrustedFeedback, reason: Reason): string {
   const author = row.authorLogin ? `**${row.authorLogin}**` : "Someone";
   const pull = `${row.repository}#${row.pullNumber}`;
-  const settings = publicUrl
-    ? `${publicUrl.replace(/\/+$/, "")}${ATTRIBUTION_SETTINGS_PATH}`
-    : ATTRIBUTION_SETTINGS_PATH;
   const why = {
-    unlinked: `isn't a Paws member with a linked GitHub account. A member can link theirs in [Settings › Account](${settings}).`,
+    unlinked: `isn't a Paws member with a linked GitHub account. A member can link theirs in Settings › Account.`,
     push: `can't push to ${row.repository}.`,
     bot: "is a bot this repository's paws.yaml doesn't follow.",
   }[reason];
@@ -108,6 +100,5 @@ export function untrustedFeedbackCommentBody(
     quote,
     ...(row.url ? [`[Full comment on GitHub](${row.url})`] : []),
     NOTICE_FOOTER,
-    NOTICE_MARKER,
   ].join("\n\n");
 }

@@ -453,16 +453,16 @@ function afterQuestion(worktree: string) {
   };
 }
 
-function leaseActiveRun(db: Db): Promise<string> {
-  return (async () => {
-    for (let attempt = 0; attempt < 2000; attempt += 1) {
+async function leaseActiveRun(db: Db): Promise<string> {
+  const run = await waitFor(
+    async () => {
       const item = (await listWorkItems(db))[0];
-      const run = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
-      if (run?.status === "active") return await attachLease(db, run.id);
-      await Bun.sleep(10);
-    }
-    throw new Error("implement run did not become active");
-  })();
+      const current = item?.currentRunId ? await getRun(db, item.currentRunId) : null;
+      return current?.status === "active" ? current : null;
+    },
+    { timeoutMs: 20_000, what: "the implement run to become active" },
+  );
+  return await attachLease(db, run!.id);
 }
 
 async function attachLease(db: Db, runId: string): Promise<string> {

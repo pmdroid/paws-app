@@ -33,7 +33,7 @@ import {
 import { createExecutionControlsFixturePg } from "./local/execution-controls";
 import { pgliteServer, tempStore } from "./pglite";
 import { openQuestionPg } from "./questions";
-import { seed } from "./pglite-fixtures";
+import { insertWorkStartSteps, seed } from "./pglite-fixtures";
 
 const LEASE_EXPIRED_MS = 10 * 60_000;
 
@@ -225,12 +225,14 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
           .set({
             ownerUserId: "user-1",
             linearIssueId: null,
+            sessionKey: null,
             issueProvider: null,
             issueExternalId: null,
             issueKey: null,
           })
           .where(eq(q.t.workItem.id, item.id)),
     );
+    await db.run((q) => insertWorkStartSteps(q, item.id, { workspaceId: "ws", userId: "user-1" }));
     let checkedAt = now;
     const member = (userId: string, active: boolean, role: "admin" | "member" = "member") =>
       syncWorkspaceMember(db, {
@@ -310,7 +312,7 @@ test("an answer accepted on a web replica is applied once by a worker that re-ch
     expect(await status()).toBe("pending");
 
     await member("user-1", false);
-    expect(await work()).toBe("rejected");
+    expect(await work()).toBe("refused");
     expect(await status()).toBe("cancelled");
     expect(submitted).toEqual([]);
 

@@ -68,12 +68,11 @@ test("artifact completion requires uploaded deliverables and survives database r
         kind: "response",
         body: "Here is the complete report.",
       },
-      { itemId: item.id, linearIssueId: item.linearIssueId, stateType: "completed" },
     ]);
     await expect(
       restored.transaction((q) => completeArtifactTaskSteps(q, item.id, "Duplicate")),
     ).rejects.toThrow("no longer running");
-    expect(await listOutbox(restored, "session")).toHaveLength(2);
+    expect(await listOutbox(restored, "session")).toHaveLength(1);
   } finally {
     await reopened.close();
   }

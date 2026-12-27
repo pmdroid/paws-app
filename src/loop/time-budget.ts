@@ -51,6 +51,7 @@ export function* startFreshBudgetSteps(q: Q, input: FreshBudget): Steps<void> {
     idempotencyKey: `fresh-budget:${input.key}`,
     payload: {
       sessionId: input.sessionId,
+      itemId: input.itemId,
       kind: "thought",
       body: freshBudgetLine(limitMs, input.stage),
     },

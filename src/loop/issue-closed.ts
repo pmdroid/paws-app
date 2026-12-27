@@ -119,7 +119,7 @@ function* cancelWithPullSteps(
   const item = yield* getWorkItemSteps(q, command.itemId);
   const pull = yield* getItemPullRequestSteps(q, command.itemId);
   if (item === null) return { applied: false };
-  const key = item.issue?.key ?? null;
+  const key = item.issue?.key ?? "the issue";
   const comment = `Closed because ${key} was canceled in ${sourceName}. The branch \`${worktreeBranch(item)}\` is kept.`;
   return pull === null
     ? yield* applyWorkCommandSteps(

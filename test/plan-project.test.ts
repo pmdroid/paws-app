@@ -48,7 +48,7 @@ const block = (entries: unknown[]) =>
 
 const PROJECT = { name: "Team board", description: "A board for the team.", mocks: [MOCK] };
 
-/* Work whose saved plan proposes a project and waits for its answer. */
+/* Why: Work whose saved plan proposes a project and waits for its answer. */
 async function setup() {
   const clock = new FakeClock(20_000);
   const { db, close } = await tempStore();

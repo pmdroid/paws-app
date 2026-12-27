@@ -14,7 +14,7 @@ const HOST = {
 };
 const PENDING = Object.values(HOST).map((content) => ({ content, status: "pending" as const }));
 
-/* Work from a tracker that shows the session: what the plan and the title read there, in order. */
+/* Why: Work from a tracker that shows the session: what the plan and the title read there, in order. */
 async function shown(key = "ENG-1") {
   const { db, close } = await tempStore();
   await seed(db, (q) =>

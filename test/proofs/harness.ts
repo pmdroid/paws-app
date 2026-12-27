@@ -521,15 +521,15 @@ type SessionUpdate = {
 export type Assertion = { name: string; passed: boolean; observed: unknown };
 
 type StartOptions = {
-  /* Who starts the work, when it isn't the starter of the test workspace. */
+  /* Why: A proof can start work as someone other than the starter of the test workspace. */
   actor?: { workspaceId: string; userId: string };
-  /* How big the change is, which picks the preset of a routing rule. Saved by hand: no start of work in Paws saves an estimate. */
+  /* Why: How big the change is picks the preset of a routing rule. Saved by hand: no start of work in Paws saves an estimate. */
   estimate?: TaskScopeEstimate;
 };
 
 type LinkAskInput = Parameters<ReturnType<typeof attachOrchestrator>["decideLinkAsk"]>[0];
 
-/* The person who starts the work in a scenario. */
+/* Why: The person who starts the work in a scenario. */
 export const STARTER = { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" };
 
 export type ProofContext = {
@@ -560,17 +560,17 @@ export type ProofContext = {
   heldWork(): Promise<{ activeRuns: number; reservations: number; runningJobs: number }>;
   ageCandidate(): Promise<boolean>;
   start(issue?: TestIssue, options?: StartOptions): Promise<WorkItemRecord>;
-  /* Answers the open question of this work on its Paws session page. */
+  /* Why: Answers the open question of this work on its Paws session page. */
   answer(answer: string, issue?: TestIssue): Promise<"answered" | "rejected">;
   openQuestion(issue?: TestIssue): ReturnType<typeof findOpenQuestion>;
   questions(issue?: TestIssue): ReturnType<typeof askedQuestions>;
   posts(kind?: SessionActivityKind): ReturnType<typeof postedTexts>;
   sessionUpdates(): Promise<SessionUpdate[]>;
-  /* Rows that still wait for a delivery to Linear. Paws has no such delivery, so there are none. */
+  /* Why: Rows that still wait for a delivery to Linear. Paws has no such delivery, so there are none. */
   rowsForLinear(): Promise<{ op: string; status: string }[]>;
   issueUpdates: IssueSourceDelivery[];
   decideLinkAsk: ReturnType<typeof attachOrchestrator>["decideLinkAsk"];
-  /* Decides the open ask of this work as the person who started it. */
+  /* Why: Decides the open ask of this work as the person who started it. */
   decide(
     decision: LinkAskInput["decision"],
     input?: Partial<Pick<LinkAskInput, "actor" | "bypasses" | "note">> & { issue?: TestIssue },
@@ -738,7 +738,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       tokenProvider: { mode: "token", tokenFor: async () => "proof-fake-token" },
     }),
   };
-  /* Starts the work as another person, who may be in another workspace. */
+  /* Why: Starts the work as another person, who may be in another workspace. */
   const startAs = async (actor: { workspaceId: string; userId: string }, issue: TestIssue) => {
     await seedTestWorkspace(db, repositories);
     const started = await saveAndStartWork(db, {

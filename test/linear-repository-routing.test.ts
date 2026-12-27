@@ -83,7 +83,7 @@ async function asksForRepository(db: Db): Promise<boolean> {
   return row !== undefined;
 }
 
-/* The states Paws moved the issue to in its tracker. */
+/* Why: The states Paws moved the issue to in its tracker. */
 const trackerUpdates = async (db: Db) =>
   (await listOutbox(db))
     .filter((row) => row.target === "issue_source" && row.op === "status")
@@ -117,7 +117,7 @@ async function fixture(
     hints: null as RepositoryHints | null,
     hintReads: 0,
     suggestions: [suggestion("acme/two", options.confidence ?? 0.5)] as Suggestions,
-    /* The repositories each read offered. */
+    /* Why: The repositories each read offered. */
     suggestionReads: [] as string[][],
     onSuggest: null as ((read: number) => Suggestions | null) | null,
   };
@@ -196,7 +196,7 @@ async function fixture(
     options: async () => (await findOpenQuestion(db, item.sessionId))?.options,
     bound: () => getWorkItemRepository(db, item.id),
     state: async () => (await getWorkItem(db, item.id))?.state,
-    /* Lets Paws look for the repository, as far as it gets without a person. */
+    /* Why: Lets Paws look for the repository, as far as it gets without a person. */
     async route() {
       await orchestrator.reconcileExecution();
       await workspaceDispatchPg(db, { now: clock.now() });
