@@ -5,9 +5,6 @@ import { eq } from "drizzle-orm";
 import {
   createMcpGrantSteps,
   insertMcpTokenSteps,
-  linearSessionClientIdSteps,
-  putWorkspaceUser,
-  syncWorkspaceMember,
   upsertMcpClientSteps,
   type Db,
 } from "../../src/db";
@@ -32,11 +29,12 @@ import {
   requestWorkspaceSession,
   workspaceSessionCookie,
 } from "../../src/workspace";
+import { TEST_STARTER, TEST_WORKSPACE, testWorkItem } from "../start-work";
 import { ACME, type Proof } from "./harness";
 
 const ORIGIN = "https://paws.proof";
 const CLIENT_ID = "https://proof-client.example/meta.json";
-const OWNER = "owner-ada";
+const OWNER = TEST_STARTER;
 const SCOPES = [RUNTIME_READ_SCOPE, WORK_CONTROL_SCOPE];
 // Why: A tool that would decide for a person: approve a start or merge, set advance approval, answer.
 const DECIDING = /approv|answer|merge|start|decide|question|elicit|consent/i;
@@ -63,7 +61,7 @@ export default {
       recorded.push(observed);
       proof.expect(name, passed, observed);
     };
-    await proof.delegate();
+    await proof.start();
     const queued = await proof.waitFor(
       "the pull request is open and the item waits in the merge queue",
       async () =>
@@ -76,7 +74,7 @@ export default {
     const control = createMcpWorkControl({
       store,
       controls: () => proof.executionControls(),
-      linearClientId: () => facts.clientId,
+      linearClientId: () => null,
     });
     const access = randomBytes(32).toString("base64url");
     const refresh = randomBytes(32).toString("base64url");
@@ -85,7 +83,7 @@ export default {
       store,
       origin: () => ORIGIN,
       control,
-      reader: createLiveRuntimeReader({ store, linearClientId: () => facts.clientId }),
+      reader: createLiveRuntimeReader({ store, linearClientId: () => null }),
       registrationKey: randomBytes(32),
     });
     const send = async (request: Request) =>
@@ -224,66 +222,15 @@ export default {
 } satisfies Proof;
 
 async function ownerFacts(store: Db) {
-  const row = await store.run((q) =>
-    q.one(
-      q.orm
-        .select({
-          id: q.t.workItem.id,
-          sessionId: q.t.workItem.sessionKey,
-          teamId: q.t.linearSession.teamId,
-          workspaceId: q.t.workspace.id,
-        })
-        .from(q.t.workItem)
-        .innerJoin(q.t.linearSession, eq(q.t.linearSession.sessionId, q.t.workItem.sessionKey))
-        .innerJoin(
-          q.t.workspace,
-          eq(q.t.workspace.linearOrganizationId, q.t.linearSession.organizationId),
-        )
-        .where(eq(q.t.workItem.linearIssueId, ACME.issueId)),
-    ),
-  );
-  if (!row?.sessionId || !row.teamId) throw new Error("The delegated item has no session.");
-  const { id, sessionId, teamId, workspaceId } = row;
-  const clientId = await store.run((q) => linearSessionClientIdSteps(q, sessionId));
-  const now = Date.now();
-  await putWorkspaceUser(store, {
-    id: OWNER,
-    linearUserId: OWNER,
-    name: "Ada",
-    email: "ada@example.invalid",
-  });
-  await syncWorkspaceMember(store, {
-    workspaceId,
-    userId: OWNER,
-    role: "member",
-    active: true,
-    teamIds: [teamId],
-    now,
-  });
-  await store.run(function* (q) {
-    yield* q.exec(
+  const { id } = (await testWorkItem(store, ACME.identifier))!;
+  await store.run((q) =>
+    q.exec(
       q.orm
         .insert(q.t.workspaceRepository)
-        .values({ workspaceId, repository: ACME.repository, teamId })
+        .values({ workspaceId: TEST_WORKSPACE, repository: ACME.repository, teamId: "team" })
         .onConflictDoNothing(),
-    );
-    yield* q.exec(
-      q.orm
-        .insert(q.t.workStart)
-        .values({
-          itemId: id,
-          workspaceId,
-          idempotencyKey: "proof-start",
-          mode: "code",
-          repository: ACME.repository,
-          proposedBy: OWNER,
-          proposedAt: now,
-          startedBy: OWNER,
-          startedAt: now,
-        })
-        .onConflictDoNothing(),
-    );
-  });
+    ),
+  );
   const item = async () => {
     const found = await store.run((q) =>
       q.one(
@@ -296,7 +243,7 @@ async function ownerFacts(store: Db) {
     if (!found) throw new Error("The item disappeared.");
     return found;
   };
-  return { workspaceId, clientId, item };
+  return { workspaceId: TEST_WORKSPACE, item };
 }
 
 async function connect(store: Db, workspaceId: string, access: string, refresh: string) {

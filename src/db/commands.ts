@@ -5,9 +5,9 @@ import {
   JOB_KIND,
   isTerminalWorkItemState,
   OUTBOX_ACTIVITY,
-  parseLinearCommand,
+  parseWorkCommand,
   transition,
-  type LinearCommand,
+  type WorkCommand,
 } from "../core";
 import { commandInstance, forwardCommandSteps } from "./command-delivery";
 import { applyWorkItemEventSteps, getWorkItemSteps, type WorkItemRecord } from "./items";
@@ -34,9 +34,9 @@ import {
 import { mergeCallInFlightSteps, getConfirmedRemoteMergeSteps } from "./remote-merges";
 import { type Q, type Db, type Steps } from "./db";
 
-export function* enqueueCommandSteps(
+function* enqueueCommandSteps(
   q: Q,
-  command: LinearCommand,
+  command: WorkCommand,
   now = command.requestedAt,
   options?: CommandOptions,
 ) {
@@ -52,7 +52,7 @@ export function* enqueueCommandSteps(
 
 export async function enqueueCommand(
   store: Db,
-  command: LinearCommand,
+  command: WorkCommand,
   now = command.requestedAt,
 ): Promise<number> {
   const { id, inserted } = await store.run((q) => enqueueCommandSteps(q, command, now));
@@ -60,9 +60,9 @@ export async function enqueueCommand(
   return id;
 }
 
-export async function applyLinearCommand(
+export async function applyWorkCommand(
   store: Db,
-  command: LinearCommand,
+  command: WorkCommand,
   now = command.requestedAt,
   response?: string,
   options: CommandOptions = {},
@@ -70,15 +70,15 @@ export async function applyLinearCommand(
   const notifications = { ready: false };
   const self = commandInstance(store);
   const result = await store.transaction((q) =>
-    applyLinearCommandSteps(q, command, now, response, options, self, notifications),
+    applyWorkCommandSteps(q, command, now, response, options, self, notifications),
   );
   if (notifications.ready) emitJobReady(store);
   return result;
 }
 
-export function* applyLinearCommandSteps(
+export function* applyWorkCommandSteps(
   q: Q,
-  command: LinearCommand,
+  command: WorkCommand,
   now = command.requestedAt,
   response?: string,
   options: CommandOptions = {},
@@ -95,7 +95,7 @@ export function* applyLinearCommandSteps(
 
 export function* applyCommandRowsSteps(
   q: Q,
-  command: LinearCommand,
+  command: WorkCommand,
   now: number,
   response: string | undefined,
   options: CommandOptions,
@@ -131,7 +131,7 @@ export function* applyCommandRowsSteps(
           payload: {
             sessionId: item.sessionKey ?? item.id,
             kind: "response",
-            body: `Pull request #${fact.pullNumber} was already merged. ${item.linearIdentifier} is Done.`,
+            body: `Pull request #${fact.pullNumber} was already merged. ${item.key} is Done.`,
           },
           now,
         });
@@ -157,7 +157,7 @@ export function* applyCommandRowsSteps(
         });
       });
     } catch (caughtError1) {
-      journalCaught(caughtError1, "commands.applyLinearCommand.applyWorkItemEvent", command.itemId);
+      journalCaught(caughtError1, "commands.applyWorkCommand.applyWorkItemEvent", command.itemId);
       return { applied: false };
     }
     yield* tx0.exec(
@@ -300,7 +300,7 @@ export function* pauseFromLinearSteps(
 
 export function* drainCommandsSteps(
   q: Q,
-  delivered: (command: LinearCommand) => void,
+  delivered: (command: WorkCommand) => void,
   now = Date.now(),
   self?: string,
   ready: () => void = () => {},
@@ -313,7 +313,7 @@ export function* drainCommandsSteps(
       queues: [JOB_KIND.command],
     });
     if (job === null) break;
-    const command = parseLinearCommand(job.payload);
+    const command = parseWorkCommand(job.payload);
     const saved = job.payload as {
       response?: string;
       options?: CommandOptions;
@@ -322,7 +322,7 @@ export function* drainCommandsSteps(
     const result =
       command !== null
         ? yield* q.transaction((tx) =>
-            applyLinearCommandSteps(
+            applyWorkCommandSteps(
               tx,
               command,
               now,
@@ -378,8 +378,8 @@ export async function drainCommands(
 
 export function* submitCommandSteps(
   q: Q,
-  command: LinearCommand,
-  delivered: (command: LinearCommand) => void,
+  command: WorkCommand,
+  delivered: (command: WorkCommand) => void,
   ready: () => void,
   self?: string,
   options?: CommandOptions,
@@ -398,7 +398,7 @@ export function* submitCommandSteps(
 export async function submitCommand(
   store: Db,
   bus: CommandBus,
-  command: LinearCommand,
+  command: WorkCommand,
   self = commandInstance(store),
 ): Promise<{ applied: boolean }> {
   return await store.run((q) =>

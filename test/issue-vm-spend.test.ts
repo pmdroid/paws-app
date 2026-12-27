@@ -1,4 +1,4 @@
-import { vmProviders } from "../src/config";
+import { TEST_VMS } from "./vm-providers";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Db, IssueVmProvider, WorkspaceRole } from "../src/db";
@@ -88,7 +88,7 @@ function spent(db: Db, at: number) {
 }
 
 test("the issue VM catalog has no duplicate size for any provider", () => {
-  for (const sizes of Object.values(issueVmSizes(vmProviders())))
+  for (const sizes of Object.values(issueVmSizes(TEST_VMS)))
     expect(
       new Set(sizes.map(({ vcpus, memoryGb, diskGb }) => `${vcpus}/${memoryGb}/${diskGb}`)).size,
     ).toBe(sizes.length);

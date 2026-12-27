@@ -25,45 +25,9 @@ export type LinearInstallationScope = {
 
 export type LinearSessionAccess = "allowed" | "revoked" | "team_removed" | "unknown";
 
-type LinearNotification = LinearInstallationScope & { notificationId: string; createdAtMs: number };
-
-export function* hasLinearNotificationSteps(q: Q, input: LinearNotification): Steps<boolean> {
-  const { linearAccessEvent } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(linearAccessEvent)
-      .where(eq(linearAccessEvent.eventKey, notificationKey(input))),
-  );
-  return row !== undefined;
-}
-
-export async function hasLinearNotification(
-  store: Db,
-  input: LinearNotification,
-): Promise<boolean> {
-  return store.run((q) => hasLinearNotificationSteps(q, input));
-}
-
-export function* recordLinearNotificationSteps(q: Q, input: LinearNotification): Steps<boolean> {
-  return yield* recordEventSteps(q, notificationKey(input), input.createdAtMs);
-}
-
-function notificationKey(input: LinearNotification): string {
-  validate(input.organizationId, input.oauthClientId, input.appUserId, input.notificationId);
-  validateTime(input.createdAtMs);
-  return JSON.stringify([
-    "notification",
-    input.organizationId,
-    input.oauthClientId,
-    input.appUserId,
-    input.notificationId,
-  ]);
-}
-
 const ACCESS_REVOKED = "Linear installation access was revoked.";
 
-export function* dropLinearSessionDeliveriesSteps(
+function* dropLinearSessionDeliveriesSteps(
   q: Q,
   sessionId: string,
   restoring = false,
@@ -122,10 +86,7 @@ type LinearInstallationObservation = LinearInstallationScope & {
   observedAtMs: number;
 };
 
-export function* recordLinearInstallationSteps(
-  q: Q,
-  input: LinearInstallationObservation,
-): Steps<void> {
+function* recordLinearInstallationSteps(q: Q, input: LinearInstallationObservation): Steps<void> {
   validate(input.organizationId, input.oauthClientId, input.appUserId, input.sessionId);
   validateTime(input.observedAtMs);
   if (input.teamId !== null) validate(input.teamId);
@@ -177,10 +138,7 @@ type LinearRevocationEvent = {
   createdAtMs: number;
 };
 
-export function* revokeLinearInstallationSteps(
-  q: Q,
-  input: LinearRevocationEvent,
-): Steps<string[]> {
+function* revokeLinearInstallationSteps(q: Q, input: LinearRevocationEvent): Steps<string[]> {
   validate(input.eventKey, input.organizationId, input.oauthClientId);
   validateTime(input.createdAtMs);
   const { linearAppRevocation, linearSession } = q.t;
@@ -232,7 +190,7 @@ type LinearTeamAccessChange = LinearInstallationScope & {
   removedTeamIds: readonly string[];
 };
 
-export function* changeLinearTeamAccessSteps(q: Q, input: LinearTeamAccessChange): Steps<string[]> {
+function* changeLinearTeamAccessSteps(q: Q, input: LinearTeamAccessChange): Steps<string[]> {
   validate(input.eventKey, input.organizationId, input.oauthClientId, input.appUserId);
   validateTime(input.createdAtMs);
   validate(...input.addedTeamIds, ...input.removedTeamIds);
@@ -321,29 +279,9 @@ export async function changeLinearTeamAccess(
   return store.transaction((q) => changeLinearTeamAccessSteps(q, input));
 }
 
-type LinearInstallationSessionsScope = Pick<
-  LinearInstallationScope,
-  "organizationId" | "oauthClientId"
-> & { appUserId?: string };
-
-export function* listLinearInstallationSessionsSteps(
-  q: Q,
-  scope: LinearInstallationSessionsScope,
-): Steps<string[]> {
-  const { linearSession } = q.t;
-  return yield* sessionsSteps(
-    q,
-    and(
-      eq(linearSession.organizationId, scope.organizationId),
-      eq(linearSession.oauthClientId, scope.oauthClientId),
-      scope.appUserId === undefined ? undefined : eq(linearSession.appUserId, scope.appUserId),
-    ),
-  );
-}
-
 type LinearInstallationPermissions = { canAccessAllPublicTeams: boolean; observedAtMs: number };
 
-export function* getLinearInstallationPermissionsSteps(
+function* getLinearInstallationPermissionsSteps(
   q: Q,
   scope: LinearInstallationScope,
 ): Steps<LinearInstallationPermissions | null> {
@@ -363,13 +301,6 @@ export function* getLinearInstallationPermissionsSteps(
   return row
     ? { canAccessAllPublicTeams: row.allPublicTeams === 1, observedAtMs: row.observedAt }
     : null;
-}
-
-export async function getLinearInstallationPermissions(
-  store: Db,
-  scope: LinearInstallationScope,
-): Promise<LinearInstallationPermissions | null> {
-  return store.run((q) => getLinearInstallationPermissionsSteps(q, scope));
 }
 
 type LinearSessionInstallation = LinearInstallationScope & {
@@ -403,13 +334,6 @@ export function* getLinearSessionInstallationSteps(
     teamId: row.teamId,
     observedAtMs: row.observedAtMs,
   };
-}
-
-export async function getLinearSessionInstallation(
-  store: Db,
-  sessionId: string,
-): Promise<LinearSessionInstallation | null> {
-  return store.run((q) => getLinearSessionInstallationSteps(q, sessionId));
 }
 
 function linearSessionAccessParts(q: Q) {
@@ -481,29 +405,6 @@ export async function getLinearSessionAccess(
   sessionId: string,
 ): Promise<LinearSessionAccess> {
   return store.run((q) => getLinearSessionAccessSteps(q, sessionId));
-}
-
-type LinearTeamAccess = "allowed" | "removed" | "unknown";
-
-export function* getLinearTeamAccessSteps(
-  q: Q,
-  input: LinearInstallationScope & { teamId: string },
-): Steps<LinearTeamAccess> {
-  const { linearTeamAccess } = q.t;
-  const team = yield* q.one(
-    q.orm
-      .select({ allowed: linearTeamAccess.allowed })
-      .from(linearTeamAccess)
-      .where(
-        and(
-          eq(linearTeamAccess.organizationId, input.organizationId),
-          eq(linearTeamAccess.oauthClientId, input.oauthClientId),
-          eq(linearTeamAccess.appUserId, input.appUserId),
-          eq(linearTeamAccess.teamId, input.teamId),
-        ),
-      ),
-  );
-  return team === undefined ? "unknown" : team.allowed === 0 ? "removed" : "allowed";
 }
 
 type LinearAppIdentity = { oauthClientId: string | null; organizationId: string | null };

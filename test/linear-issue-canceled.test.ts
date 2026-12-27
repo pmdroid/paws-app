@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { JOB_KIND, type WorkItemState } from "../src/core";
 import {
-  applyLinearCommand,
+  applyWorkCommand,
   applyWorkItemEvent,
   beginImplementRun,
   getRun,
@@ -15,6 +16,7 @@ import {
 import { linearIssueClosedEvent, parseAgentEvent, parseLinearIssueClosed } from "../src/linear";
 import { closeClosedIssueTasks } from "../src/loop";
 import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 
 const ITEM = "ACME-12";
 
@@ -27,6 +29,17 @@ async function itemIn(state: WorkItemState) {
   const { db, close } = await tempStore();
   open.push(close);
   await insertQueuedItem(db, { id: ITEM, sessionKey: "session", now: 0 });
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({
+        issueProvider: "linear",
+        issueInstance: "org",
+        issueExternalId: `lin-item-${ITEM}`,
+        issueKey: ITEM,
+      })
+      .where(eq(q.t.workItem.id, ITEM)),
+  );
   const { run } = await beginImplementRun(db, ITEM, 0);
   if (state !== "running") await applyWorkItemEvent(db, ITEM, "turn_ended");
   if (state === "awaiting_input") await applyWorkItemEvent(db, ITEM, "blocking_question");
@@ -120,7 +133,7 @@ test("a Duplicate issue arrives as canceled and closes the PR the same way", asy
 test("a Linear session stop of the same item still pauses it and keeps the PR", async () => {
   const { db } = await itemIn("running");
   const stop = { type: "stop", itemId: ITEM, source: "linear", requestedAt: 10 } as const;
-  expect((await applyLinearCommand(db, stop)).applied).toBe(true);
+  expect((await applyWorkCommand(db, stop)).applied).toBe(true);
   expect((await getWorkItem(db, ITEM))?.state).toBe("paused");
   expect(await closeJobs(db)).toEqual([]);
 });

@@ -8,7 +8,7 @@ function sessionUrl(q: Q, payload: SQL): { url: SQL<string | null>; present: SQL
   return { url, present: sql`jsonb_typeof(${json}) = 'string' AND length(${url}) > 0` };
 }
 
-export function* hasTableSteps(q: Q, name: string) {
+function* hasTableSteps(q: Q, name: string) {
   const row = yield* q.one(
     q.orm
       .select({ one: sql`1` })

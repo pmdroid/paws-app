@@ -19,7 +19,7 @@ import type { StatusFiledFrom, StatusFollowUp } from "../contract";
 import { pullFactsFor, type PullFacts } from "./pull-facts";
 import {
   itemState,
-  latestByLinearIssue,
+  latestByIssue,
   publicId,
   WORK_ITEM_STATES,
   type LiveStatusOptions,
@@ -40,7 +40,7 @@ export async function followUpsFor(
     new Map((await store.run(listWorkItemFactsSteps)).map((fact) => [fact.itemId, fact]));
   const visible = (record: WorkItemRecord) =>
     options.sessionIds === undefined || itemVisibleWith(record, options.sessionIds);
-  const byIssue = latestByLinearIssue(all, facts);
+  const byIssue = latestByIssue(all, facts);
   const own = new Set(records.map((record) => record.id));
   const rows: ItemFiledIssue[] = [];
   for (const record of records)

@@ -1,33 +1,24 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
   getLinkAsk,
   getWorkItem,
-  insertQueuedItem,
   listCloseoutBypassChecks,
   listCloseoutRecoveries,
   listJobs,
-  listOutbox,
   saveCheckpoint,
   type Db,
 } from "../db";
 import { bypassSummary } from "../closeout";
-import { findOpenQuestion, getQuestion } from "../questions";
-import { saveSchedulingContextSteps } from "../scheduler";
+import { findOpenQuestion, getQuestion, pawsAnswererId } from "../questions";
 import { askCloseoutHelp } from "./closeout-help";
 import { recoveryOptions } from "./closeout-recovery";
-import {
-  BYPASS_REPLY_NOTE,
-  decideLinkAsk,
-  guideLinkAsk,
-  reverifyBypassedSteps,
-  type LinkAskEffects,
-} from "./link-ask";
-import { seed } from "../../test/pglite-fixtures";
+import { decideLinkAsk, reverifyBypassedSteps, type LinkAskEffects } from "./link-ask";
 import { tempStore } from "../../test/pglite";
+import { addTestMember, insertSavedWork } from "../../test/saved-work-item";
+import { TEST_STARTER, TEST_WORKSPACE } from "../../test/start-work";
 
 const NOW = 1_700_000_000_000;
 const HEAD = "7f65200aa1b2c3d4e5f6";
@@ -55,11 +46,8 @@ function audit(db: Db) {
 async function blocked(publicUrl: string | null = "https://paws.example") {
   const { db, close } = await tempStore();
   open.push(close);
-  const item = await insertQueuedItem(db, {
-    id: "PAS-633",
-    sessionKey: "ses_1",
-    title: "Signed URLs",
-  });
+  const item = await insertSavedWork(db, { id: "PAS-633", title: "Signed URLs", now: NOW - 20 });
+  await addTestMember(db, "colleague", NOW);
   await beginImplementRun(db, item.id, NOW - 10);
   await applyWorkItemEvent(db, item.id, "turn_ended");
   await saveCheckpoint(db, item.id, {
@@ -67,31 +55,9 @@ async function blocked(publicUrl: string | null = "https://paws.example") {
     baseSha: "base",
     wipCommit: HEAD,
   });
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ delegatedBy: "delegator" })
-        .where(eq(q.t.workItem.id, item.id)),
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: NOW }),
-    (q) =>
-      q.orm.insert(q.t.workspaceUser).values({
-        id: "user-lead",
-        linearUserId: "lead",
-        name: "Lea Lead",
-        email: "lea@example.com",
-      }),
-  );
-  await db.run((q) =>
-    saveSchedulingContextSteps(q, { itemId: item.id, projectId: "project", projectLeadId: "lead" }),
-  );
   await askCloseoutHelp(
     db,
-    "ses_1",
+    item.sessionId,
     {
       itemId: item.id,
       taskId: "PAS-633",
@@ -118,11 +84,12 @@ async function blocked(publicUrl: string | null = "https://paws.example") {
       ],
     },
   );
-  const question = (await findOpenQuestion(db, "ses_1"))!;
+  const question = (await findOpenQuestion(db, item.sessionId))!;
   return { db, itemId: item.id, question };
 }
 
-const actor = { workspaceId: "ws", userId: "user-lead", name: "Lea Lead" };
+const actor = { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" };
+const starter = pawsAnswererId(TEST_STARTER);
 const effects: LinkAskEffects = { bypass: reverifyBypassedSteps };
 
 test("Closeout help is a bypass link ask with the failed checks of the head", async () => {
@@ -132,7 +99,6 @@ test("Closeout help is a bypass link ask with the failed checks of the head", as
     kind: "bypass",
     headCommit: HEAD,
     link: LINK,
-    answerers: ["delegator", "lead"],
   });
   expect(question.body).toContain(`Decide in Paws: ${LINK}`);
   expect(question.body).toContain("2 checks failed (independent-review, test)");
@@ -162,7 +128,7 @@ test("bypassing from the page writes the rows and verifies the same head again",
         decision: "approve",
         note: null,
         bypasses: [{ checkId: "independent-review", reason: " Smoke run moved to PAS-744. " }],
-        answeredBy: "lead",
+        answeredBy: starter,
         actor,
         now: NOW + 100,
       },
@@ -181,8 +147,8 @@ test("bypassing from the page writes the rows and verifies the same head again",
   expect((await listCloseoutBypassChecks(db, question.id))[0]).toMatchObject({
     checkId: "independent-review",
     reason: "Smoke run moved to PAS-744.",
-    approvedBy: "lead",
-    approvedByName: "Lea Lead",
+    approvedBy: starter,
+    approvedByName: "Ada",
     approvedAt: NOW + 100,
   });
   expect((await listCloseoutBypassChecks(db, question.id))[1]?.approvedAt).toBeNull();
@@ -195,14 +161,14 @@ test("bypassing from the page writes the rows and verifies the same head again",
       head: HEAD,
       policyDigest: "sha256:0eadf4c",
       checkIds: ["independent-review"],
-      actor: "lead",
-      actorName: "Lea Lead",
+      actor: starter,
+      actorName: "Ada",
       reason: "Smoke run moved to PAS-744.",
     },
   ]);
   expect(await audit(db)).toEqual([
     {
-      userId: "user-lead",
+      userId: TEST_STARTER,
       action: "decision.bypass.approve",
       subject: "PAS-633 · 7f65200 · independent-review: Smoke run moved to PAS-744.",
     },
@@ -210,7 +176,7 @@ test("bypassing from the page writes the rows and verifies the same head again",
   expect(bypassSummary(bypasses)).toBe(
     [
       "Bypassed checks:",
-      `- independent-review: Smoke run moved to PAS-744. — approved by Lea Lead in Paws for head ${HEAD} and policy sha256:0eadf4c (question ${question.id}).`,
+      `- independent-review: Smoke run moved to PAS-744. — approved by Ada in Paws for head ${HEAD} and policy sha256:0eadf4c (question ${question.id}).`,
     ].join("\n"),
   );
 });
@@ -234,7 +200,7 @@ test("a bypass needs offered checks, each once, each with a reason", async () =>
           decision: "approve",
           note: "Bypass it",
           bypasses,
-          answeredBy: "delegator",
+          answeredBy: starter,
           actor,
           now: NOW + 100,
         },
@@ -246,7 +212,7 @@ test("a bypass needs offered checks, each once, each with a reason", async () =>
   expect((await recoveryOptions(db, itemId)).bypasses).toEqual([]);
 });
 
-test("someone who did not delegate and does not lead the project cannot bypass", async () => {
+test("a member who neither started the work nor is an admin cannot bypass", async () => {
   const { db, itemId, question } = await blocked();
   expect(
     await decideLinkAsk(
@@ -256,8 +222,8 @@ test("someone who did not delegate and does not lead the project cannot bypass",
         decision: "approve",
         note: null,
         bypasses: [{ checkId: "test", reason: "Looks fine to me" }],
-        answeredBy: "agent-bot",
-        actor,
+        answeredBy: pawsAnswererId("colleague"),
+        actor: { ...actor, userId: "colleague", name: "colleague" },
         now: NOW + 100,
       },
       effects,
@@ -270,35 +236,6 @@ test("someone who did not delegate and does not lead the project cannot bypass",
   expect((await recoveryOptions(db, itemId)).bypasses).toEqual([]);
 });
 
-test("a /paws bypass reply in Linear is guidance and gets the link back once", async () => {
-  const { db, itemId, question } = await blocked();
-  expect(
-    await guideLinkAsk(db, {
-      questionId: question.id,
-      eventKey: "activity:bypass",
-      body: "/paws bypass test -- Known fixture failure",
-      answeredBy: "lead",
-      now: NOW + 100,
-    }),
-  ).toBe(true);
-  expect(await getLinkAsk(db, question.id)).toMatchObject({
-    decision: null,
-    closedReason: "guidance",
-  });
-  expect((await getWorkItem(db, itemId))?.state).toBe("queued");
-  expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.reverify)).toBe(false);
-  expect(await recoveryOptions(db, itemId)).toEqual({
-    retryBaseline: ["test:1"],
-    bypasses: [],
-  });
-  const notes = (await listOutbox(db)).filter((row) =>
-    row.idempotencyKey.startsWith("link-ask-guidance:"),
-  );
-  expect(notes.map((row) => (row.payload as { body: string }).body)).toEqual([
-    `${BYPASS_REPLY_NOTE} ${LINK}`,
-  ]);
-});
-
 test("guidance from the page restarts the agent and authorizes a new round", async () => {
   const { db, itemId, question } = await blocked();
   expect(
@@ -308,7 +245,7 @@ test("guidance from the page restarts the agent and authorizes a new round", asy
         questionId: question.id,
         decision: "changes",
         note: "Record the smoke run instead.",
-        answeredBy: "delegator",
+        answeredBy: starter,
         actor,
         now: NOW + 100,
       },
@@ -326,7 +263,7 @@ test("guidance from the page restarts the agent and authorizes a new round", asy
   });
 });
 
-test("without a public link, Closeout help is a Linear question that cannot bypass", async () => {
+test("without a public link, Closeout help is a question that cannot bypass", async () => {
   const { db, question } = await blocked(null);
   expect(question.kind).toBe("closeout-help");
   expect(await getLinkAsk(db, question.id)).toBeNull();

@@ -9,7 +9,7 @@ import {
   beginImplementRun,
   getWorkItem,
   insertQueuedItem,
-  listOutbox,
+  sessionActivitySteps,
   type Db,
 } from "../db";
 import { Orchestrator } from "./orchestrator";
@@ -37,17 +37,20 @@ async function fixture() {
     pawsRoot: root,
     journal: (line) => journal.push(line),
   });
-  await insertQueuedItem(db, { id: "ENG-7", sessionKey: "ses_1", now: clock.now() });
+  await insertQueuedItem(db, { id: "ENG-7", now: clock.now() });
   await beginImplementRun(db, "ENG-7", clock.now());
   const item = (await getWorkItem(db, "ENG-7"))!;
   const post = (key: string) => orchestrator["post"](item, "response", `Body ${key}.`, key);
-  const keys = async () => (await listOutbox(db, "ses_1")).map((row) => row.idempotencyKey);
+  const texts = async () =>
+    (await db.run((q) => sessionActivitySteps(q, { itemId: "ENG-7", sessionIds: [] }))).map(
+      (row) => row.body,
+    );
   return {
     orchestrator,
     gate,
     journal,
     post,
-    keys,
+    texts,
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
 }
@@ -60,10 +63,10 @@ test("posts issued back to back land in call order", async () => {
     void f.post("first");
     void f.post("second");
     void f.post("third");
-    expect(await f.keys()).toEqual([]);
+    expect(await f.texts()).toEqual([]);
     release();
     await f.orchestrator.flushPosts();
-    expect(await f.keys()).toEqual(["first", "second", "third"]);
+    expect(await f.texts()).toEqual(["Body first.", "Body second.", "Body third."]);
   } finally {
     await f.cleanup();
   }
@@ -79,7 +82,7 @@ test("a failing post is journalled and the next post still lands", async () => {
     void f.post("after");
     await f.orchestrator.flushPosts();
     expect(await failed).toBeUndefined();
-    expect(await f.keys()).toEqual(["after"]);
+    expect(await f.texts()).toEqual(["Body after."]);
     expect(f.journal.some((line) => line.includes("post broke"))).toBe(true);
   } finally {
     await f.cleanup();
@@ -92,7 +95,7 @@ test("shutdown waits for queued posts", async () => {
     f.gate.held = new Promise<void>((resolve) => setTimeout(resolve, 20));
     void f.post("queued");
     await f.orchestrator.shutdown();
-    expect(await f.keys()).toEqual(["queued"]);
+    expect(await f.texts()).toEqual(["Body queued."]);
   } finally {
     await f.cleanup();
   }

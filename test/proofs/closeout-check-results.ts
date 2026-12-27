@@ -11,7 +11,6 @@ export default {
   covers: ["src/repository-config/**", "src/loop/orchestrator.ts", "src/runner-backend/index.ts"],
   summary: "Trusted main opts the implementer into Closeout notifications and back out to polling.",
   files: { [configPath]: config("notify") },
-  secondIssue: true,
   readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror),
   remoteExecution: (db) => ({
     agentForSession: () => runAgent,
@@ -28,7 +27,7 @@ export default {
   }),
   agent: () => [],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const notified = await proof.waitFor(
       "first implementer is dispatched",
       () => !!implementerInputs[0],
@@ -39,7 +38,7 @@ export default {
       { closeoutCheckResults: implementerInputs[0]?.closeoutCheckResults },
     );
     await proof.pushToMain(configPath, config("poll"), "Use polling for Closeout checks");
-    await proof.delegate(ACME_B);
+    await proof.start(ACME_B);
     const second = await proof.waitFor(
       "second implementer is dispatched",
       () => !!implementerInputs[1],

@@ -2,11 +2,11 @@ import {
   isTerminalWorkItemState,
   type IssueClosedEvent,
   type IssueClosedOutcome,
-  type LinearCommand,
+  type WorkCommand,
   type WorkItemState,
 } from "../core";
 import {
-  applyLinearCommandSteps,
+  applyWorkCommandSteps,
   commandInstance,
   completeMergedItemSteps,
   emitJobReady,
@@ -22,7 +22,8 @@ import {
 } from "../db";
 import { keepLeftForLaterSteps } from "./left-for-later";
 import { worktreeBranch } from "./sources";
-import { deliverStopCommands, type CommandContext } from "./stop-delivery";
+
+type CommandContext = { self: string | undefined; notifications: { ready: boolean } };
 
 export function issueClosedResponse(outcome: IssueClosedOutcome, sourceName: string): string {
   if (outcome === "withdrawn") return `Stopped: Paws was removed from the issue in ${sourceName}.`;
@@ -31,7 +32,7 @@ export function issueClosedResponse(outcome: IssueClosedOutcome, sourceName: str
     : `Closed: the issue was canceled in ${sourceName}.`;
 }
 
-export type ClosedIssueTask = {
+type ClosedIssueTask = {
   itemId: string;
   outcome: "merged" | "cancelled";
 };
@@ -41,8 +42,7 @@ export async function closeClosedIssueTasks(
   store: Db,
   closed: IssueClosedEvent,
   options: {
-    notify: (command: LinearCommand) => void;
-    interrupt?: (sessionId: string) => Promise<void>;
+    notify: (command: WorkCommand) => void;
     now?: () => number;
   },
 ): Promise<ClosedIssueTask[]> {
@@ -57,8 +57,7 @@ export async function closeClosedIssueTasks(
     closed.outcome === "withdrawn"
       ? `Paws was removed from its ${sourceName} issue`
       : `its ${sourceName} issue moved to ${closed.outcome === "completed" ? "Done" : "Canceled"}`;
-  const commands: LinearCommand[] = [];
-  const sessions = new Set<string>();
+  const commands: WorkCommand[] = [];
   const results = await store.transaction(function* (q) {
     const outcomes: ClosedIssueTask[] = [];
     for (const row of yield* openIssueTasksSteps(q, closed)) {
@@ -79,7 +78,7 @@ export async function closeClosedIssueTasks(
           continue;
         }
       }
-      const command: LinearCommand = {
+      const command: WorkCommand = {
         type: "cancel",
         itemId: row.id,
         source: "linear",
@@ -88,7 +87,7 @@ export async function closeClosedIssueTasks(
       const result =
         closed.outcome === "cancelled"
           ? yield* cancelWithPullSteps(q, command, now, context, sourceName)
-          : yield* applyLinearCommandSteps(
+          : yield* applyWorkCommandSteps(
               q,
               command,
               now,
@@ -101,19 +100,18 @@ export async function closeClosedIssueTasks(
       if (!result.applied) throw new Error(`Could not close ${sourceName} task ${row.id}`);
       journal(`${label} cancelled: ${why} outside this task`);
       commands.push(command);
-      if (row.sessionKey !== null) sessions.add(row.sessionKey);
       outcomes.push({ itemId: row.id, outcome: "cancelled" });
     }
     return outcomes;
   });
   if (context.notifications.ready) emitJobReady(store);
-  await deliverStopCommands(store, commands, sessions, options);
+  for (const command of commands) options.notify(command);
   return results;
 }
 
 function* cancelWithPullSteps(
   q: Q,
-  command: LinearCommand,
+  command: WorkCommand,
   now: number,
   context: CommandContext,
   sourceName: string,
@@ -121,10 +119,10 @@ function* cancelWithPullSteps(
   const item = yield* getWorkItemSteps(q, command.itemId);
   const pull = yield* getItemPullRequestSteps(q, command.itemId);
   if (item === null) return { applied: false };
-  const key = item.issue?.key ?? item.linearIdentifier;
+  const key = item.issue?.key ?? "the issue";
   const comment = `Closed because ${key} was canceled in ${sourceName}. The branch \`${worktreeBranch(item)}\` is kept.`;
   return pull === null
-    ? yield* applyLinearCommandSteps(
+    ? yield* applyWorkCommandSteps(
         q,
         command,
         now,
@@ -133,7 +131,7 @@ function* cancelWithPullSteps(
         context.self,
         context.notifications,
       )
-    : yield* applyLinearCommandSteps(
+    : yield* applyWorkCommandSteps(
         q,
         command,
         now,
@@ -165,7 +163,6 @@ function* openIssueTasksSteps(
   if (issue.workspaceId === undefined) return open;
   const own = [];
   for (const row of open)
-    if (row.sessionKey !== null || (yield* pawsWorkInWorkspaceSteps(q, row.id, issue.workspaceId)))
-      own.push(row);
+    if (yield* pawsWorkInWorkspaceSteps(q, row.id, issue.workspaceId)) own.push(row);
   return own;
 }

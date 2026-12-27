@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
-  copyLinearStateToPluginSteps,
+  disconnectIssueSourceSteps,
   issueSourceInstallSteps,
   getLinearSessionAccess,
   isLinearAppRevoked,
@@ -10,22 +10,19 @@ import {
   recordLinearInstallation,
   revokeIssueSourceInstallSteps,
   revokeLinearInstallation,
-  type Db,
 } from "../src/db";
 import { installState } from "../src/issue-sources";
 import { createLinearReconnect } from "../src/onboarding";
 import {
   createLinearInstallAuth,
-  currentLinearSignInSteps,
   linearSignInInstallSteps,
   linearSignInSecrets,
-  writeStoredToken,
   type StoredLinearToken,
 } from "../src/linear";
 import { sql } from "drizzle-orm";
 import { seed } from "./pglite-fixtures";
-import { tempHome } from "./helpers";
-import { copyMigratedPglite, sqlRun } from "./pglite";
+import { readLinearSignIn, saveLinearSignIn, tempHome } from "./helpers";
+import { copyMigratedPglite } from "./pglite";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -65,20 +62,8 @@ async function fixture(known = true) {
     actor: "app",
   };
   const next = { ...previous, accessToken: "fake-new-access", refreshToken: "fake-new-refresh" };
-  await writeStoredToken(db, secretsDir, previous);
-  await sqlRun(
-    db,
-    `INSERT INTO workspace (id, linear_organization_id, name, created_at) VALUES ('ws', 'org', 'Org', 1)`,
-  );
-  await db.transaction((q) => copyLinearStateToPluginSteps(q, "ws", 1));
+  await saveLinearSignIn(db, secretsDir, previous);
   return { home, secretsDir, pgliteDir, db, close, previous, next };
-}
-
-async function readStoredToken(db: Db, secretsDir: string) {
-  const token = await db.run((q) => currentLinearSignInSteps(q, secretsDir));
-  if (token === null) return null;
-  const { clientId: _, ...rest } = token as StoredLinearToken & { clientId?: unknown };
-  return rest;
 }
 
 test("verified host reconnection persists a new credential and restores the same installation across reopen", async () => {
@@ -92,7 +77,7 @@ test("verified host reconnection persists a new credential and restores the same
     },
   })(f.db, f.home);
   expect(await reconnect.complete({ clientId: "client", token: f.next })).toBe(true);
-  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.next);
+  expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(f.next);
   await f.close();
   const reopened = await openPawsStore({ url: null, pgliteDir: f.pgliteDir });
   try {
@@ -128,10 +113,25 @@ test("reconnecting also restores the plugin install that the revocation marked",
 
   expect(await reconnect.complete({ clientId: "client", token: f.next })).toBe(true);
   expect(await installed()).toMatchObject({ state: "connected", revokedAt: null });
-  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.next);
+  expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(f.next);
 
   await revoke(10);
   expect((await installed())?.revokedAt).toBeNull();
+});
+
+test("reconnecting connects a disconnected plugin install again", async () => {
+  const f = await fixture();
+  const installed = () => f.db.run((q) => issueSourceInstallSteps(q, "ws", "linear"));
+  const { id } = (await installed())!;
+  await f.db.transaction((q) => disconnectIssueSourceSteps(q, id, 11));
+  const reconnect = await createLinearReconnect({ now: () => 20, fetch: async () => verified() })(
+    f.db,
+    f.home,
+  );
+
+  expect(await reconnect.complete({ clientId: "client", token: f.next })).toBe(true);
+  expect(await installed()).toMatchObject({ id, state: "connected", account: { id: "org" } });
+  expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(f.next);
 });
 
 test("a plugin install revoked after the new grant started stays revoked", async () => {
@@ -160,7 +160,7 @@ test("reconnect refuses a grant for another organization and keeps this revocati
   await expect(reconnect.complete({ clientId: "client", token: f.next })).rejects.toThrow(
     "not connected to a Paws workspace",
   );
-  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.previous);
+  expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(f.previous);
   expect(await listLinearInstallationRevocations(f.db)).toEqual(before);
 });
 
@@ -190,7 +190,7 @@ test("a claimed OAuth client without a verified app user cannot restore a revoke
   await expect(reconnect.complete({ clientId: "client", token: f.next })).rejects.toThrow(
     "verified installation",
   );
-  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.previous);
+  expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(f.previous);
   expect(await isLinearAppRevoked(f.db, { oauthClientId: "client", organizationId: null })).toBe(
     true,
   );
@@ -218,7 +218,7 @@ test.each(["human", "other-app", "unauthorized", "errors", "missing"])(
       },
     })(f.db, f.home);
     await expect(reconnect.complete({ clientId: "client", token: f.next })).rejects.toThrow();
-    expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.previous);
+    expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(f.previous);
     expect(await getLinearSessionAccess(f.db, "session")).toBe("revoked");
   },
 );
@@ -240,7 +240,7 @@ test.each(["revocation", "credential"])(
     await started.promise;
     const expected =
       kind === "credential" ? { ...f.previous, accessToken: "fake-operator-access" } : f.previous;
-    if (kind === "credential") await writeStoredToken(f.db, f.secretsDir, expected);
+    if (kind === "credential") await saveLinearSignIn(f.db, f.secretsDir, expected);
     else
       await revokeLinearInstallation(f.db, {
         ...scope,
@@ -249,7 +249,7 @@ test.each(["revocation", "credential"])(
       });
     released.resolve(verified());
     await expect(pending).rejects.toThrow();
-    expect(await readStoredToken(f.db, f.secretsDir)).toEqual(expected);
+    expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(expected);
     expect(await getLinearSessionAccess(f.db, "session")).toBe("revoked");
   },
 );
@@ -315,7 +315,7 @@ test("a failed restoration write leaves both the credential and fence unchanged"
     .complete({ clientId: "client", token: f.next })
     .catch((e: unknown) => e)) as Error;
   expect(String(error.cause)).toContain("restore failed");
-  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.previous);
+  expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(f.previous);
   expect(await getLinearSessionAccess(f.db, "session")).toBe("revoked");
 });
 
@@ -368,6 +368,6 @@ test("a refresh started before revocation cannot overwrite the verified host rec
     }),
   );
   expect(await pending).toBe(latest.accessToken);
-  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(latest);
+  expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(latest);
   expect(await getLinearSessionAccess(f.db, "session")).toBe("allowed");
 });

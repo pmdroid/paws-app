@@ -11,7 +11,7 @@ const preset = {
 
 const stored = {
   time_limits: { implementation_minutes: 90, fixes_minutes: 60, closeout_minutes: 30 },
-  experimental: { pr_label_tool: true, move_stored_sessions: true },
+  experimental: { pr_label_tool: true, move_stored_sessions: true, plugin_system: true },
   agents: {
     failover_context: "full",
     allowed: { agents: ["claude", "codex"], models: { claude: ["opus"] } },
@@ -19,7 +19,7 @@ const stored = {
   },
 };
 
-test("saved fix and Closeout limits, fast mode, the allowed list, the handover context and the free-runner switch still load", () => {
+test("saved fix and Closeout limits, fast mode, the allowed list, the handover context, the free-runner switch and the plugin switch still load", () => {
   const config = configFromSections(stored);
   expect(resolveTimeLimits(config, 1)).toEqual({
     implementation: 90 * 60_000,
@@ -53,7 +53,7 @@ test("the startup upgrade drops them once and keeps everything else", () => {
   });
   expect(upgrade(upgraded)).toEqual(upgraded);
   expect(
-    upgrade({ time_limits: { fixes_minutes: 60 }, experimental: { move_stored_sessions: false } }),
+    upgrade({ time_limits: { fixes_minutes: 60 }, experimental: { plugin_system: false } }),
   ).toEqual({});
 });
 

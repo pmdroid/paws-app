@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { LinearCommand } from "../src/core";
+import type { WorkCommand } from "../src/core";
 import {
   commandDeliveryQueue,
   drainInstanceCommands,
@@ -18,7 +18,7 @@ afterEach(async () => {
   for (const handle of handles.splice(0)) await handle.close();
 });
 
-const stop: LinearCommand = { type: "stop", source: "linear", itemId: "item", requestedAt: 50 };
+const stop: WorkCommand = { type: "stop", source: "linear", itemId: "item", requestedAt: 50 };
 
 async function owned(db: Db) {
   await insertWorkItem(db, "item");

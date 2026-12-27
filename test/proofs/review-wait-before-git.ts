@@ -25,8 +25,9 @@ export default {
         },
         Date.now(),
       );
-    const notices = () => proof.linear.progress.filter((update) => update.body.includes(NOTICE));
-    await proof.delegate();
+    const notices = async () =>
+      (await proof.posts()).filter((update) => update.body.includes(NOTICE));
+    await proof.start();
     const opened = await proof.waitFor(
       "the pull request opens and waits for CI",
       async () =>
@@ -41,7 +42,7 @@ export default {
     await deliver("review-dismissed", "dismissed", "dismissed");
     const posted = await proof.waitFor(
       "the review wait is posted",
-      () => notices().length > 0,
+      async () => (await notices()).length > 0,
       60_000,
     );
     await deliver("review-dismissed-again", "dismissed", "dismissed");
@@ -53,10 +54,14 @@ export default {
       "the review wait is posted once without any remote git call, and the item keeps waiting",
       opened &&
         posted &&
-        notices().length === 1 &&
+        (await notices()).length === 1 &&
         remote.length === 0 &&
         (await proof.itemState()) === "merge_queue",
-      { notices: notices().map((update) => update.body), remote, state: await proof.itemState() },
+      {
+        notices: (await notices()).map((update) => update.body),
+        remote,
+        state: await proof.itemState(),
+      },
     );
     proof.github.git.failRemote = false;
     proof.github.ci.review = "APPROVED";

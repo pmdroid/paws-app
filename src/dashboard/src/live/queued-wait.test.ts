@@ -5,10 +5,9 @@ import {
   itemWaitSince,
   recordConfirmedRemoteMerge,
   saveQueuePositions,
-  saveTaskBlocks,
   type Db,
 } from "../../../db";
-import { seed } from "../../../../test/pglite-fixtures";
+import { blockIssues, seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import { waitReason } from "../client/format";
 import { createLiveStatusProvider } from "./provider";
@@ -46,15 +45,8 @@ async function agentbox(): Promise<Db> {
     ["PAS-2339", "PAS-2340"],
     ["PAS-2338", "PAS-2341"],
     ["PAS-2339", "PAS-2341"],
-  ].map(([blocker, blocked]) => ({
-    blockerLinearIssueId: `lin-item-${blocker}`,
-    blockedLinearIssueId: `lin-item-${blocked}`,
-  }));
-  await saveTaskBlocks(
-    db,
-    ["PAS-2317", "PAS-2340", "PAS-2341"].map((id) => `lin-item-${id}`),
-    edges,
-  );
+  ].map(([blocker, blocked]) => [`lin-item-${blocker}`, `lin-item-${blocked}`] as const);
+  await blockIssues(db, ...edges);
   return db;
 }
 

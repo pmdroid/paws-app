@@ -43,23 +43,23 @@ export default {
   }),
   agent: widgetAgent,
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "Paws asks how to continue",
       async () =>
-        (await proof.itemState()) === "awaiting_input" && proof.linear.questions.length > 0,
+        (await proof.itemState()) === "awaiting_input" && (await proof.questions()).length > 0,
       60_000,
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     proof.expect(
       "one question offers Continue from the branch tip and Stop",
-      proof.linear.questions.length === 1 &&
-        JSON.stringify(proof.linear.questions[0]!.options) ===
+      (await proof.questions()).length === 1 &&
+        JSON.stringify((await proof.questions())[0]!.options) ===
           JSON.stringify(["Continue from the branch tip", "Stop"]),
-      proof.linear.questions,
+      await proof.questions(),
     );
     proof.expect("the start was not retried", starts === 1, { starts });
-    await proof.answerInLinear("Continue from the branch tip");
+    await proof.answer("Continue from the branch tip");
     const turned = await proof.waitFor(
       "the item is dispatched and its turn ends",
       async () => (await proof.transitions()).some((row) => row.event === "turn_ended"),
@@ -72,7 +72,7 @@ export default {
         transitions
           .map((row) => row.event)
           .join(",")
-          .startsWith("restart,dispatched,turn_ended") &&
+          .startsWith("work_started,restart,dispatched,turn_ended") &&
         proof.launches.some((launch) => launch.purpose === "implement") &&
         !transitions.some((row) => row.event === "start_timed_out"),
       { transitions, launches: proof.launches.map((launch) => launch.purpose) },

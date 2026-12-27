@@ -54,7 +54,6 @@ describePglite((open) => {
           itemId: "item",
           jobId,
           repositoryKey: "unbound",
-          sessionId: null,
           now: 0,
         });
       });
@@ -111,10 +110,12 @@ describePglite((open) => {
       }
 
       const admitted = await dispatch(db, { now });
-      expect(admitted).toEqual([]);
+      expect(admitted).toEqual(expected === "lost" ? ["item"] : []);
       expect((await getRun(db, run.id))?.status).toBe(expected);
       if (expected === "lost" && scenario !== "runner setup") {
-        expect(await db.run(listSchedulerAdmissionsSteps)).toEqual([]);
+        const [admission, ...rest] = await db.run(listSchedulerAdmissionsSteps);
+        expect(rest).toEqual([]);
+        expect(admission!.jobId).not.toBe(old[0]!.jobId);
       } else if (scenario === "runner setup") {
         expect(await db.run((q) => takeRunnerSetupResumeSteps(q, "item", run.id))).toBe(true);
       } else {

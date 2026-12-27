@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { inflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 
 export const SCREENSHOT_COLOUR_THRESHOLD = 24;
 
@@ -11,16 +11,22 @@ export type ScreenshotComparison = {
   same: boolean;
   changed: number;
   total: number;
+  difference?: Blob;
 };
 
 export async function compareScreenshots(
   before: Uint8Array,
   after: Uint8Array,
+  mark = false,
 ): Promise<ScreenshotComparison | null> {
   const [a, b] = await Promise.all([decode(before), decode(after)]);
   if (a === null || b === null) return null;
   const total = Math.max(a.width * a.height, b.width * b.height);
-  if (a.width !== b.width || a.height !== b.height) return { same: false, changed: total, total };
+  if (a.width !== b.width || a.height !== b.height) {
+    const difference = mark ? markedPng(b, () => true) : undefined;
+    return { same: false, changed: total, total, ...(difference && { difference }) };
+  }
+  const mask = mark ? new Uint8Array(total) : undefined;
   let changed = 0;
   for (let at = 0; at < a.rgba.length; at += 4) {
     if (
@@ -28,10 +34,14 @@ export async function compareScreenshots(
       Math.abs(a.rgba[at + 1]! - b.rgba[at + 1]!) > SCREENSHOT_COLOUR_THRESHOLD ||
       Math.abs(a.rgba[at + 2]! - b.rgba[at + 2]!) > SCREENSHOT_COLOUR_THRESHOLD ||
       Math.abs(a.rgba[at + 3]! - b.rgba[at + 3]!) > SCREENSHOT_COLOUR_THRESHOLD
-    )
+    ) {
       changed += 1;
+      if (mask) mask[at / 4] = 1;
+    }
   }
-  return { same: changed < total * SCREENSHOT_CHANGED_SHARE, changed, total };
+  const same = changed < total * SCREENSHOT_CHANGED_SHARE;
+  const difference = mask && !same ? markedPng(b, (pixel) => mask[pixel] === 1) : undefined;
+  return { same, changed, total, ...(difference && { difference }) };
 }
 
 type Pixels = { width: number; height: number; rgba: Uint8Array };
@@ -112,4 +122,39 @@ function paeth(left: number, up: number, corner: number): number {
   const toCorner = Math.abs(estimate - corner);
   if (toLeft <= toUp && toLeft <= toCorner) return left;
   return toUp <= toCorner ? up : corner;
+}
+
+function markedPng(image: Pixels, changed: (pixel: number) => boolean): Blob {
+  const { width, height, rgba } = image;
+  const stride = width * 3 + 1;
+  const scanlines = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const pixel = y * width + x;
+      const at = y * stride + 1 + x * 3;
+      const shade = Math.round(
+        (rgba[pixel * 4]! + rgba[pixel * 4 + 1]! + rgba[pixel * 4 + 2]!) / 6 + 127,
+      );
+      scanlines.set(changed(pixel) ? [255, 0, 96] : [shade, shade, shade], at);
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const chunk = (kind: string, data: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(kind, 4, "ascii");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(Bun.hash.crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const png = Buffer.concat([
+    Buffer.from(SIGNATURE),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(scanlines)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  return new Blob([new Uint8Array(png)], { type: "image/png" });
 }

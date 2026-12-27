@@ -1,4 +1,3 @@
-import { hasPublishedPullRequestSteps } from "./activity-policy";
 import type { TaskMode, SessionPlanStep, SessionUpdate } from "../core";
 import { randomUUID } from "node:crypto";
 import {
@@ -16,6 +15,7 @@ import {
   type CloseoutTestSelection,
   type Q,
   type Steps,
+  pullRequestPostedSteps,
 } from "../db";
 import type { MergeWait } from "../merge";
 
@@ -175,7 +175,7 @@ export function* linearSessionProgressSteps(
   let restartVersion = saved?.restartVersion;
   let waits: SessionPlanStep[] = saved?.waits ?? [];
   let started = false;
-  const afterPr = (q: Q) => hasPublishedPullRequestSteps(q, sessionId, generation);
+  const afterPr = (q: Q) => pullRequestPostedSteps(q, sessionId);
 
   function* preserveHostProgress(q: Q): Steps<void> {
     const latest = (yield* latestPlan(q))?.payload as typeof saved;

@@ -196,8 +196,7 @@ export function* stoppedResponseSteps(
       : options.pullClosing
         ? `PR #${pull.pullNumber} will be closed`
         : `PR #${pull.pullNumber} stays open`;
-  const text = `${lead} Branch ${item.branchName} ${branch}; ${pr}.`;
-  return options.reason ? text : `${text} Re-delegate to continue.`;
+  return `${lead} Branch ${item.branchName} ${branch}; ${pr}.`;
 }
 
 type EndedSession = {
@@ -216,7 +215,7 @@ function payloadField(q: Q, key: "plan" | "identifier") {
 
 export function* enqueueEndedSessionFaceSteps(q: Q, input: EndedSession): Steps<void> {
   const { outbox } = q.t;
-  const identifier = input.item.linearIdentifier;
+  const identifier = input.item.key;
   const plan = payloadField(q, "plan");
   const previous = yield* q.one(
     q.orm
@@ -251,8 +250,8 @@ export function* enqueueEndedSessionFaceSteps(q: Q, input: EndedSession): Steps<
     payload: {
       sessionId: input.sessionId,
       ...(planned.length ? { plan: planned } : {}),
-      summary: `${input.item.linearIdentifier}: ${input.outcome}`,
-      identifier: input.item.linearIdentifier,
+      summary: `${input.item.key}: ${input.outcome}`,
+      identifier: input.item.key,
       itemId: input.item.id,
     },
     now: input.now,

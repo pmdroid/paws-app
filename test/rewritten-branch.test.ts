@@ -1,3 +1,4 @@
+import { askedQuestions, attachTestWork, type TestIssue } from "./start-work";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -6,8 +7,7 @@ import { expect, test } from "bun:test";
 import { candidateRef, mirrorPath, runAgent, type RunAgentOptions } from "../src/acp";
 import { SavedWorkNotOnBranch, SavedWorkRewritten, systemClock } from "../src/core";
 import { JobLoop, OutboxDispatcher, getWorkItem, saveCheckpoint } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, createRepositoryGit } from "../src/loop";
+import { createRepositoryGit } from "../src/loop";
 import { restartCandidateFrom } from "../src/runner-backend";
 import { emptyReview, repoLayout, stateOfPg, tickWithRestartsPg, writeOk } from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
@@ -15,7 +15,7 @@ import { tempStore } from "./pglite";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const tip = "b".repeat(40);
-const issue = { linearIssueId: "issue", identifier: "ENG-7", title: "Ok", description: null };
+const issue: TestIssue = { id: "issue", identifier: "ENG-7", title: "Ok" };
 
 const rewrittenCase = {
   name: "a rewritten work branch",
@@ -38,18 +38,17 @@ for (const [answer, restartFrom, kind] of [
   test(`${kind.name} asks once instead of failing, and ${answer} answers it`, async () => {
     const layout = await repoLayout("paws-rewritten-");
     const { db, close } = await tempStore();
-    const tracker = createFakeTracker([{ ...issue, subIssues: [] }]);
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
     let restarted: unknown;
     let sequence = 0;
     let starts = 0;
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
+      issues: [issue],
       admission: workspaceAdmission(db),
       jobs,
       outbox,
-      tracker,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
       repositories: [{ owner: "acme", repo: "widgets", remoteUrl: layout.bare }],
@@ -92,14 +91,14 @@ for (const [answer, restartFrom, kind] of [
       }
     };
     try {
-      await orchestrator.onLinearEvent(event("created", null));
-      await until(async () => tracker.questions.length > 0);
+      await orchestrator.startIssue();
+      await until(async () => (await askedQuestions(db)).length > 0);
       expect(await stateOfPg(db, "ENG-7")).toBe("awaiting_input");
-      expect(tracker.questions).toHaveLength(1);
+      expect(await askedQuestions(db)).toHaveLength(1);
       expect(starts).toBe(1);
-      expect(tracker.questions[0]!.body).toStartWith(kind.body);
-      expect(tracker.questions[0]!.options).toEqual([...kind.options]);
-      await orchestrator.onLinearEvent(event("prompted", answer));
+      expect((await askedQuestions(db))[0]!.body).toStartWith(kind.body);
+      expect((await askedQuestions(db))[0]!.options).toEqual([...kind.options]);
+      expect(await orchestrator.answerQuestion(answer)).toBe("answered");
       if (restartFrom === null) {
         await until(async () => (await stateOfPg(db, "ENG-7")) === "failed");
         expect(await stateOfPg(db, "ENG-7")).toBe("failed");
@@ -176,13 +175,3 @@ test("each answer restores the matching tree", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-function event(action: "created" | "prompted", body: string | null): AcceptedLinearEvent {
-  return {
-    ...{ dedupeKey: `${action}:issue`, deliveryId: null, source: "webhook", action },
-    ...{ sessionId: "ses_1", issueId: "issue", signal: null, body, payload: "{}" },
-    activityId: action === "prompted" ? "answer" : null,
-    actorId: action === "prompted" ? "human" : null,
-    updatedAtMs: Date.now(),
-  };
-}

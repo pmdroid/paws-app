@@ -34,7 +34,7 @@ import {
   type VmHostRow,
 } from "../db";
 import type { RepositoryBinding, VmProviderCatalogue } from "../core";
-import { readVmProviderToken, vmProviders, type VmSizes } from "../config";
+import { readVmProviderToken, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
 import { MICROVM_SIZES, vmHostFits } from "../vm-hosts";
 import type { RepositoryVm } from "../repository-config";
@@ -175,7 +175,7 @@ function* configuredProvidersSteps(
   const configuredHosts = providers.includes("host")
     ? yield* workspaceVmHostsSteps(q, workspaceId)
     : [];
-  const catalogues: readonly VmProviderCatalogue[] = q.vmProviders ?? vmProviders();
+  const catalogues: readonly VmProviderCatalogue[] = q.vmProviders ?? [];
   const cloudProviders = catalogues.filter(
     ({ id, verifiesInbound, catalogue, allocationLedger }) =>
       verifiesInbound !== false &&
@@ -354,7 +354,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     latest &&
     latest.deletedAt === null &&
     latest.provider !== "host" &&
-    !(q.vmProviders ?? vmProviders()).some((p) => p.id === latest?.provider)
+    !q.vmProviders?.some((p) => p.id === latest?.provider)
   )
     return { wait: "The plugin for this VM is missing" };
   if (
@@ -424,8 +424,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       ? yield* fixWorkPayerSteps(q, workspaceId, itemId)
       : yield* workPayerSteps(q, workspaceId, itemId);
     const candidate =
-      (q.vmProviders ?? vmProviders()).find((p) => p.id === chosen.provider)?.reuseSleeping ===
-      false
+      (q.vmProviders ?? []).find((p) => p.id === chosen.provider)?.reuseSleeping === false
         ? null
         : yield* reusableIssueVmSteps(q, {
             ...request,

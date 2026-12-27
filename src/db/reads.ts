@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { jsonText } from "./json-text";
 
@@ -71,36 +71,6 @@ export function* listOpenQuestionsSteps(q: Q) {
 
 export async function listOpenQuestions(store: Db): Promise<OpenQuestionRecord[]> {
   return store.run((q) => listOpenQuestionsSteps(q));
-}
-
-export type DeliveredLinearIssueState = {
-  stateType: string | null;
-  identifier: string | null;
-};
-
-function payloadText(q: Q, path: string[]) {
-  const { payload } = q.t.inboxEvent;
-  return sql<string | null>`(${payload} #>> ${sql.raw(`'{${path.join(",")}}'`)})`;
-}
-
-export function* deliveredLinearIssueStateSteps(q: Q, organizationId: string, issueId: string) {
-  const { inboxEvent } = q.t;
-  const at = (...path: string[]) => payloadText(q, path);
-  const row = yield* q.one(
-    q.orm
-      .select({ stateType: at("data", "state", "type"), identifier: at("data", "identifier") })
-      .from(inboxEvent)
-      .where(
-        and(
-          eq(at("type"), "Issue"),
-          eq(at("data", "id"), issueId),
-          eq(at("organizationId"), organizationId),
-        ),
-      )
-      .orderBy(desc(inboxEvent.updatedAtMs), desc(inboxEvent.receivedAt))
-      .limit(1),
-  );
-  return (row ?? null) satisfies DeliveredLinearIssueState | null;
 }
 
 function stringList(value: string): string[] {

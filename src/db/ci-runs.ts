@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q } from "./db";
 import { itemKeySql } from "./item-key";
-import { linkedPullOf } from "./items";
+import { issueRefOf, linkedPullOf } from "./items";
 import type { itemCiRun } from "./schema-pg";
 
 export type CiRun = typeof itemCiRun.$inferSelect;
@@ -21,6 +21,11 @@ export function* ciRunItemsSteps(q: Q, owner: string, repo: string) {
         linearIdentifier: item.linearIdentifier,
         key: itemKeySql(item),
         taskKey: item.taskKey,
+        branchName: item.branchName,
+        issueProvider: item.issueProvider,
+        issueExternalId: item.issueExternalId,
+        issueKey: item.issueKey,
+        issueUrl: item.issueUrl,
         continuesBranch: itemContinuation.branch,
         linkedNumber: linked.number,
         linkedBranch: linked.headBranch,
@@ -41,6 +46,7 @@ export function* ciRunItemsSteps(q: Q, owner: string, repo: string) {
   );
   return rows.map(({ linkedNumber, linkedBranch, linkedSha, ...row }) => ({
     ...row,
+    issue: issueRefOf(row),
     linkedPull: linkedPullOf({ linkedNumber, linkedBranch, linkedSha }),
   }));
 }

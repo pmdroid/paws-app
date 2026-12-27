@@ -23,9 +23,8 @@ import {
   type RunnerCapacityWaitState,
 } from "../db";
 import { capacityWaitReadySteps } from "../runner-placement";
-import { waitForMergeTurn, waitForRunnerSlot } from "./merge-jobs";
+import { waitForRunnerSlot } from "./merge-jobs";
 import type { OrchestratorOptions } from "./orchestrator";
-import { PULL_REVIEW_POLL_MS } from "./pull-reviews";
 
 export type RunnerWaitState = {
   readonly store: Db;
@@ -82,20 +81,6 @@ export function runnerWaitMs(
 ): number {
   const baseMs = placementWaitMs(wait.attempt, state.options.placementPollMs);
   return recoveringResume ? baseMs - resumeRetrySpreadMs(baseMs, state.options.random) : baseMs;
-}
-
-export async function waitingForConversation(
-  state: RunnerWaitState,
-
-  job: Job,
-  context: { isCurrent(): Promise<boolean> },
-): Promise<boolean> {
-  const itemId = readString(job.payload, "itemId");
-  const talk = itemId === null ? null : await state.options.conversations?.();
-  if (!talk || (await talk.open(itemId!)).length === 0 || !(await context.isCurrent()))
-    return false;
-  await waitForMergeTurn(state.store, job, state.now(), PULL_REVIEW_POLL_MS);
-  return true;
 }
 
 export async function waitingForRunnerSlot(

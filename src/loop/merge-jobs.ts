@@ -48,7 +48,6 @@ import { itemForBranchSteps, recordReviewDeliverySteps } from "./pull-reviews";
 import { worktreeBranch } from "./sources";
 import { outsidePushDelivery, outsidePushFollowUp, outsidePushSteps } from "./outside-push";
 import { resumeToolchainWaitsSteps, toolchainMerge } from "./toolchain-merged";
-import { questionSession } from "./item-reads";
 import { completeWithoutPullSteps } from "./nothing-to-publish";
 
 export const MERGE_OWNER_POLL_MS = 5_000;
@@ -495,7 +494,6 @@ export async function askAboutSlowCi(
   return await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || item.cancelRequested || item.state !== "merge_queue") return false;
-    if (questionSession(item) === null) return false;
     const hours = Math.round(MERGE_CI_ASK_AFTER_MS / (60 * 60_000));
     yield* askSteps(
       q,

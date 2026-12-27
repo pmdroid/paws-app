@@ -1,3 +1,4 @@
+import { attachTestWork, testIssue } from "./start-work";
 import { tickWithRestartsPg } from "./e2e-harness";
 import { execFileSync } from "node:child_process";
 import {
@@ -17,16 +18,14 @@ import { JobLoop, OutboxDispatcher, getWorkItem, listWorkItems, openPawsStore } 
 import { systemClock, defaultBriefTemplate } from "../src/core";
 import { useMemorySettings, writeBriefTemplates } from "../src/config";
 import { readConfigText } from "./saved-settings";
-import { createFakeTracker, createLinearTracker, type LinearClient } from "../src/linear";
-import type { EpicSnapshot } from "../src/core";
-import { attachOrchestrator, itemPathId } from "../src/loop";
+import { itemPathId } from "../src/loop";
 import { workspaceAdmission } from "./fake-workspace";
 import { copyMigratedPglite } from "./pglite";
 
 const agent = new URL("./fixtures/brief-agent.ts", import.meta.url).pathname;
 const childDescription =
   "Keep this entire description.\n\n## Acceptance criteria\nRequired output: `BODY_ONLY_37_雪`\n- Preserve unicode and trailing context.\n\nEnd of child description.";
-const parentDescription =
+const projectOverview =
   "Epic context: export must preserve user data.\n\n## Acceptance criteria\nKeep every row.";
 const policy = `specVersion: "0.1"
 retry:
@@ -81,49 +80,8 @@ test.each([
     git("-C", seed, "add", ".");
     git("-C", seed, "commit", "-m", "Seed policy");
     git("-C", seed, "push", "origin", "main");
-    const snapshot = await linearSnapshot();
-    const tracker = createFakeTracker([snapshot]);
-    tracker.listSessionActivities = async () => [
-      {
-        id: "immutable-request",
-        sessionId: "brief-session",
-        createdAt: "2026-10-11T00:00:00Z",
-        updatedAt: "2026-10-11T00:00:00Z",
-        userId: "human",
-        content: { type: "prompt", body: "Immutable user followup" },
-        signal: null,
-        signalMetadata: null,
-        sourceCommentId: "mention",
-        ephemeral: false,
-      },
-    ];
-    tracker.getSession = async () => ({
-      id: "brief-session",
-      status: "active",
-      createdAt: "2026-10-11T00:00:00Z",
-      updatedAt: "2026-10-11T00:00:00Z",
-      endedAt: null,
-      dismissedAt: null,
-      appUserId: "app",
-      creatorId: "human",
-      issue: {
-        id: "parent",
-        identifier: "ENG-1",
-        title: "Export epic",
-        description: "API issue snapshot",
-      },
-      comment: null,
-      sourceComment: {
-        id: "source",
-        body: "API source thread request",
-        createdAt: "2026-10-11T00:00:00Z",
-      },
-      summary: null,
-      plan: null,
-      context: null,
-      externalLinks: [],
-      pullRequest: null,
-    });
+    const issues = [testIssue("ENG-2", { title: "Export child", description: childDescription })];
+    const sourceProjectOverview = async () => projectOverview;
     const pgliteDir = join(root, "pglite");
     await copyMigratedPglite(pgliteDir);
     let open = await openPawsStore({ url: null, pgliteDir });
@@ -136,50 +94,34 @@ test.each([
     const repository = { owner: "acme", repo: "widgets", remoteUrl: bare };
     let jobs = new JobLoop(db, systemClock);
     let outbox = new OutboxDispatcher(db, systemClock);
-    let orchestrator = attachOrchestrator({
+    let orchestrator = attachTestWork({
       store: db,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
-      tracker,
+      issues,
+      sourceProjectOverview,
       repositories: [repository],
       pawsRoot,
       home: process.env.HOME,
       launch,
     });
     try {
-      await orchestrator.onLinearEvent({
-        dedupeKey: "brief-created",
-        deliveryId: null,
-        source: "poll",
-        action: "created",
-        sessionId: "brief-session",
-        issueId: snapshot.linearIssueId,
-        activityId: null,
-        body: null,
-        signal: null,
-        updatedAtMs: 1,
-        payload: JSON.stringify({
-          promptContext: "Initial mention request",
-          agentSession: { comment: { id: "mention", body: "Comment instruction" } },
-          previousComments: [{ body: "Earlier discussion" }],
-          guidance: [{ body: "Team instruction", origin: { type: "team", id: "team" } }],
-        }),
-      });
+      await orchestrator.startIssue();
       const itemId = (await listWorkItems(db))[0]?.id;
       expect(itemId).toBeDefined();
       await open.close();
-      tracker.epics.clear();
       open = await openPawsStore({ url: null, pgliteDir });
       db = open.store;
       jobs = new JobLoop(db, systemClock);
       outbox = new OutboxDispatcher(db, systemClock);
-      orchestrator = attachOrchestrator({
+      orchestrator = attachTestWork({
         store: db,
         admission: workspaceAdmission(db),
         jobs,
         outbox,
-        tracker,
+        issues,
+        sourceProjectOverview,
         repositories: [repository],
         pawsRoot,
         home: process.env.HOME,
@@ -204,25 +146,15 @@ test.each([
       if (process.env.PAWS_BRIEF_EVIDENCE)
         appendFileSync(
           process.env.PAWS_BRIEF_EVIDENCE,
-          `${JSON.stringify({ source: "linear", state: item?.state, prompts })}\n`,
+          `${JSON.stringify({ source: "tracker", state: item?.state, prompts })}\n`,
         );
       for (const { prompt } of prompts.filter((entry) => entry.purpose !== "review")) {
         expect(prompt).toContain(expected);
         if (override) expect(prompt).not.toContain(override);
-        for (const requirement of [
-          "Initial mention request",
-          "Comment instruction",
-          "Earlier discussion",
-          "Team instruction",
-          "Immutable user followup",
-          "API source thread request",
-          "API issue snapshot",
-        ])
-          expect(prompt).toContain(requirement);
         expect(prompt).toContain(childDescription);
-        expect(prompt).toContain(parentDescription);
-        expect(prompt).toContain(snapshot.linearIssueId);
-        expect(prompt).toContain(snapshot.subIssues[0]!.linearIssueId);
+        expect(prompt).toContain(projectOverview);
+        expect(prompt).toContain("ENG-2");
+        expect(prompt).toContain("Export child");
       }
       for (const { prompt } of prompts.filter((entry) => entry.purpose === "review")) {
         expect(prompt).toMatch(
@@ -230,11 +162,10 @@ test.each([
         );
         for (const required of [
           expected,
-          "Initial mention request",
           childDescription,
-          parentDescription,
-          snapshot.linearIssueId,
-          snapshot.subIssues[0]!.linearIssueId,
+          projectOverview,
+          "ENG-2",
+          "Export child",
           REVIEW_COMMAND_RULE,
         ])
           expect(prompt).toContain(required);
@@ -262,30 +193,3 @@ test.each([
   },
   60_000,
 );
-
-async function linearSnapshot(): Promise<EpicSnapshot> {
-  const client: LinearClient = {
-    async query() {
-      return {
-        issue: {
-          id: "parent",
-          identifier: "ENG-1",
-          title: "Export epic",
-          description: parentDescription,
-          children: {
-            nodes: [
-              {
-                id: "child",
-                identifier: "ENG-2",
-                title: "Export child",
-                description: childDescription,
-              },
-            ],
-            pageInfo: { hasNextPage: false, endCursor: null },
-          },
-        },
-      };
-    },
-  };
-  return createLinearTracker(client).loadEpic("parent");
-}

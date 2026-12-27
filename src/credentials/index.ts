@@ -20,24 +20,7 @@ export {
   useDatabaseSecrets,
 } from "./secret-table";
 export { isOwnedSecretName } from "./names";
-export {
-  clearCredentialRefreshSteps,
-  closeCredentialRefreshSteps,
-  CredentialUnusableError,
-  refreshCredential,
-} from "./refresh";
 export { loadSecretKey, storeSecretKeys } from "./key";
-export {
-  importCredentialFile,
-  moveCredentialGrants,
-  readScopedCredentialSteps,
-  replaceScopedCredentialSteps,
-  readCredential,
-  readCredentialSteps,
-  writeCredential,
-  writeCredentialSteps,
-  type CredentialKind,
-} from "./store";
 export {
   API_KEY_FILE,
   GOOGLE_AI_PLAN_FILE,

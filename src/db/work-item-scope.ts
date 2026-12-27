@@ -57,7 +57,7 @@ export function* getWorkItemScopeSteps(q: Q, itemId: string) {
   return scope;
 }
 
-export function* saveWorkItemProjectSteps(q: Q, itemId: string, project: WorkItemProject | null) {
+function* saveWorkItemProjectSteps(q: Q, itemId: string, project: WorkItemProject | null) {
   const { workItem } = q.t;
   yield* q.exec(q.orm.update(workItem).set(projectSet(q, project)).where(eq(workItem.id, itemId)));
 }
@@ -68,54 +68,4 @@ export async function saveWorkItemProject(
   project: WorkItemProject | null,
 ): Promise<void> {
   await store.run((q) => saveWorkItemProjectSteps(q, itemId, project));
-}
-
-export function* saveWorkItemLabelsSteps(q: Q, itemId: string, labels: readonly string[]) {
-  const { workItem } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(workItem)
-      .set({ labels: workItemLabels(labels) })
-      .where(eq(workItem.id, itemId)),
-  );
-}
-
-export function* applyLinearIssueProjectSteps(
-  q: Q,
-  linearIssueId: string,
-  project: WorkItemProject | null,
-) {
-  const { workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(workItem)
-      .set(projectSet(q, project))
-      .where(eq(workItem.linearIssueId, linearIssueId))
-      .returning({ id: workItem.id }),
-  );
-  return rows.length;
-}
-
-export async function applyLinearIssueProject(
-  store: Db,
-  linearIssueId: string,
-  project: WorkItemProject | null,
-): Promise<number> {
-  return store.run((q) => applyLinearIssueProjectSteps(q, linearIssueId, project));
-}
-
-export function* applyLinearIssueLabelsSteps(
-  q: Q,
-  linearIssueId: string,
-  labels: readonly string[],
-) {
-  const { workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .update(workItem)
-      .set({ labels: workItemLabels(labels) })
-      .where(eq(workItem.linearIssueId, linearIssueId))
-      .returning({ id: workItem.id }),
-  );
-  return rows.length;
 }

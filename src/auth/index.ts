@@ -4,8 +4,6 @@ export {
   githubAppAuthorization,
   hash,
   newGitHubOAuthSecret,
-  verifyHostedGitHubApp,
   authorizeHostedGitHubUser,
-  verifyHostedGitHubRepositories,
   GitHubSetupRefusedError,
 } from "./hosted-app";

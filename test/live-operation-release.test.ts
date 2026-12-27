@@ -13,7 +13,6 @@ import {
   type Db,
   type JobContext,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
 import { Orchestrator } from "../src/loop";
 import { tempStore } from "./pglite";
 
@@ -41,7 +40,6 @@ beforeEach(async () => {
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: root,
-    tracker: createFakeTracker(),
     journal: (line) => lines.push(line),
   });
 });

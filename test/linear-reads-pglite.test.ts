@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
 import {
-  ensureLinearSession,
+  getTaskLinearReadEntrySteps,
   getTaskLinearReadSteps,
   keepTaskLinearReadSteps,
-  linearActivitiesListedAtSteps,
-  markLinearActivitiesListedSteps,
+  linearProjectTeamsSteps,
 } from "../src/db";
-import { describePglite, insertWorkItem } from "./pglite-fixtures";
+import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
 
 describePglite((open) => {
   test("a task's Linear read keeps its latest value, parsed", async () => {
@@ -20,6 +19,9 @@ describePglite((open) => {
       );
       await db.run((q) => keepTaskLinearReadSteps(q, "item", "project_overview", "later", 2));
       expect(await read()).toBe("later");
+      expect(
+        await db.run((q) => getTaskLinearReadEntrySteps(q, "item", "project_overview")),
+      ).toEqual({ value: "later", readAt: 2 });
       await db.run((q) => keepTaskLinearReadSteps(q, "item", "repository_hints", null, 3));
       expect(await db.run((q) => getTaskLinearReadSteps(q, "item", "repository_hints"))).toBeNull();
     } finally {
@@ -27,14 +29,36 @@ describePglite((open) => {
     }
   });
 
-  test("a session's activity listing keeps its latest generation", async () => {
+  test("a project lists only its own saved teams, in order", async () => {
     const { db, close } = await open();
     try {
-      await ensureLinearSession(db, { sessionId: "session", now: 1 });
-      expect(await db.run((q) => linearActivitiesListedAtSteps(q, "session"))).toBeNull();
-      await db.run((q) => markLinearActivitiesListedSteps(q, "session", 1));
-      await db.run((q) => markLinearActivitiesListedSteps(q, "session", 3));
-      expect(await db.run((q) => linearActivitiesListedAtSteps(q, "session"))).toBe(3);
+      await seed(
+        db,
+        (q) =>
+          q.orm.insert(q.t.workspace).values({
+            id: "w",
+            linearOrganizationId: "o",
+            name: "W",
+            createdAt: 0,
+          }),
+        (q) =>
+          q.orm.insert(q.t.linearProjectTeam).values(
+            [
+              ["p", "b"],
+              ["p", "a"],
+              ["other", "c"],
+            ].map(([projectId, teamId]) => ({
+              workspaceId: "w",
+              projectId: projectId!,
+              teamId: teamId!,
+              seenAt: 1,
+            })),
+          ),
+      );
+      const teams = (workspaceId: string) =>
+        db.run((q) => linearProjectTeamsSteps(q, workspaceId, "p"));
+      expect(await teams("w")).toEqual(["a", "b"]);
+      expect(await teams("elsewhere")).toEqual([]);
     } finally {
       await close();
     }

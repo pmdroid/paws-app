@@ -1,15 +1,10 @@
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import {
-  createLinearAuth,
-  createLinearLedger,
-  openLinearConnection,
-  writeStoredToken,
-  type FetchLike,
-} from "../src/linear";
-import { tempHome } from "./helpers";
+import { createLinearLedger, openLinearConnection, type FetchLike } from "../src/linear";
+import { linearSignInAuth, saveLinearSignIn, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
+const client = async () => ({ clientId: "client-1", clientSecret: "secret-1" });
 const scope = { organizationId: "org-1", teamId: "team-1", projectId: "project-1" };
 const app = { id: "app-1", app: true, organization: { id: "org-1", name: "Acme" } };
 
@@ -78,7 +73,7 @@ function fakeLinear(refreshes: string[] = []) {
 async function stored(expiresAtMs = Date.now() + 3_600_000) {
   const db = (await tempStore()).db;
   const secretsDir = join(tempHome(), "secrets");
-  await writeStoredToken(db, secretsDir, {
+  await saveLinearSignIn(db, secretsDir, {
     accessToken: "access-1",
     refreshToken: "refresh-1",
     expiresAtMs,
@@ -92,7 +87,7 @@ test("opens no connection without a stored Linear token", async () => {
   const db = (await tempStore()).db;
   const secretsDir = join(tempHome(), "secrets");
   const linear = fakeLinear();
-  expect(await openLinearConnection({ db, secretsDir, env: {}, fetch: linear.fetch })).toBeNull();
+  expect(await openLinearConnection({ auth: linearSignInAuth(db, secretsDir), client })).toBeNull();
   expect(linear.operations).toEqual([]);
 });
 
@@ -101,9 +96,8 @@ test("serves members, teams, Hoot and no finding writers on the stored token", a
   const linear = fakeLinear();
   const ledger = createLinearLedger();
   const connection = await openLinearConnection({
-    db,
-    secretsDir,
-    env: { LINEAR_CLIENT_ID: "client-1" },
+    auth: linearSignInAuth(db, secretsDir, { fetch: linear.fetch }),
+    client,
     fetch: linear.fetch,
     ledger,
   });
@@ -130,23 +124,17 @@ test("serves members, teams, Hoot and no finding writers on the stored token", a
   expect(Object.keys(ledger.usage().callers).sort()).toEqual(["auth", "hoot", "task-access"]);
 });
 
-test("a refresh shared with the old auth spends the refresh token once", async () => {
+test("two readers of the saved sign-in spend the refresh token once", async () => {
   const { db, secretsDir } = await stored(0);
   const refreshes: string[] = [];
   const linear = fakeLinear(refreshes);
-  const env = { LINEAR_CLIENT_ID: "client-1", LINEAR_CLIENT_SECRET: "secret-1" };
-  const connection = await openLinearConnection({ db, secretsDir, env, fetch: linear.fetch });
-  const old = await createLinearAuth({
-    db,
-    secretsDir,
-    clientId: "client-1",
-    clientSecret: "secret-1",
-    fetch: linear.fetch,
-  });
+  const auth = linearSignInAuth(db, secretsDir, { fetch: linear.fetch });
+  const connection = await openLinearConnection({ auth, client, fetch: linear.fetch });
+  const other = linearSignInAuth(db, secretsDir, { fetch: linear.fetch });
   const signal = new AbortController().signal;
   const [installation, token] = await Promise.all([
     connection!.memberships.installation(signal),
-    old.ensureFresh(),
+    other.ensureFresh(),
   ]);
   expect(installation.name).toBe("Acme");
   expect(token).toBe("access-2");

@@ -10,6 +10,7 @@ import {
   exactVersion,
   MAX_PLUGIN_BYTES,
   packageName,
+  parsePluginManifest,
   PLUGIN_MANIFEST,
   pluginLabel,
   PluginPackageError,
@@ -88,7 +89,7 @@ async function bundle(entry: string) {
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 /* Invariant: Writes a package to `dist` that can be published as it is: no scripts, no dependencies. The same source gives the same bytes. */
-export async function buildPluginPackage(folder: string) {
+export async function buildPluginPackage(folder: string, output = join(folder, "dist")) {
   const source = await readPluginSource(folder);
   const { code, licenses } = await bundle(source.entry);
   const scratch = await mkdtemp(join(tmpdir(), "paws-plugin-build-"));
@@ -102,22 +103,26 @@ export async function buildPluginPackage(folder: string) {
       throw new PluginPackageError(
         `package.json has version ${source.version}, but the plugin says ${definition.implementationVersion}.`,
       );
-    manifest = {
-      format: 1,
-      package: source.name,
-      version: source.version,
-      id: definition.name,
-      kind: definition.kind,
-      label: source.label,
-      apiVersion: PLUGIN_API_VERSION,
-      needs: [...definition.needs].sort(),
-      entry: "plugin.js",
-      sha256: sha256(code),
-    };
+    manifest = parsePluginManifest(
+      Buffer.from(
+        json({
+          format: 1,
+          package: source.name,
+          version: source.version,
+          id: definition.name,
+          kind: definition.kind,
+          label: source.label,
+          apiVersion: PLUGIN_API_VERSION,
+          needs: [...definition.needs].sort(),
+          ...(definition.tools ? { tools: definition.tools } : {}),
+          entry: "plugin.js",
+          sha256: sha256(code),
+        }),
+      ),
+    );
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
-  const output = join(folder, "dist");
   await mkdir(output, { recursive: true });
   await writeFile(join(output, "plugin.js"), code);
   await writeFile(join(output, PLUGIN_MANIFEST), json(manifest));
@@ -138,8 +143,7 @@ export async function buildPluginPackage(folder: string) {
 }
 
 /* Invariant: Packs the files that npm would publish from `dist`, and reads the archive back the way Paws does. */
-export async function packPluginPackage(folder: string) {
-  const dist = join(folder, "dist");
+export async function packPluginPackage(folder: string, dist = join(folder, "dist")) {
   const { files } = z
     .object({ files: z.array(z.string()) })
     .parse(JSON.parse(await readFile(join(dist, "package.json"), "utf8")));

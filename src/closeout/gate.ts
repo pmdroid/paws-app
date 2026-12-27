@@ -71,6 +71,10 @@ export function awaitsVisualReview(result: GateResult | undefined): boolean {
     (item) => item.state !== "passed" && item.state !== "failed" && item.state !== "skipped",
   );
   return (
-    open.length > 0 && open.every((item) => item.kind === "evidence" && item.state === "missing")
+    open.length > 0 &&
+    open.every(
+      (item) =>
+        item.state === "missing" && (item.kind === "evidence" || item.stage?.visualReview === true),
+    )
   );
 }

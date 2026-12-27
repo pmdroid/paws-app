@@ -1,9 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  connectionChangeResetsAccess,
-  type IssueClosedEvent,
-  type LinearCommand,
-} from "../src/core";
+import type { IssueClosedEvent, WorkCommand } from "../src/core";
 import { getWorkItemSteps, listOutbox, type Db } from "../src/db";
 import {
   linearConnectionChangedEvent,
@@ -96,7 +92,7 @@ test("an issue closed in another source cancels the work started for it, and onl
     source: { provider: "github", externalId: "acme/widgets#7", key: "widgets#7" },
   });
   const native = await started(db, { idempotencyKey: "key-2", title: "No issue" });
-  const commands: LinearCommand[] = [];
+  const commands: WorkCommand[] = [];
 
   const outcomes = await closeClosedIssueTasks(db, githubIssueClosed("cancelled"), {
     notify: (command) => commands.push(command),
@@ -182,7 +178,7 @@ test("a Linear closed issue maps to the core event, with a duplicate already rea
   });
 });
 
-test("a revoked app or changed teams reset access, and a notification does not", () => {
+test("a revoked app, changed teams and a notification each map to their core change", () => {
   const installation = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
   const changes: LinearAdministration[] = [
     { ...installation, kind: "revoked", createdAtMs: 1 },
@@ -212,5 +208,4 @@ test("a revoked app or changed teams reset access, and a notification does not",
     "access_changed",
     "notification",
   ]);
-  expect(events.map(connectionChangeResetsAccess)).toEqual([true, true, false]);
 });

@@ -5,22 +5,18 @@ import { FakeClock, JOB_KIND } from "../../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
-  activateLinearItem,
   applyWorkItemEvent,
-  bindLinearSessionTask,
   bindWorkItemRepository,
-  ensureLinearSession,
   getJob,
-  getLinearSession,
   getWorkItem,
-  insertQueuedItem,
   openPawsStore,
   type Db,
 } from "../../src/db";
 import { Orchestrator } from "../../src/loop";
-import { registerScheduler, saveSchedulingContextSteps } from "../../src/scheduler";
-import { workspaceAdmission, workspaceDispatchPg } from "../fake-workspace";
+import { createAdmission, dispatch, registerScheduler } from "../../src/scheduler";
 import { copyMigratedPglite, tempStore } from "../pglite";
+import { insertSavedWork } from "../saved-work-item";
+import { saveSchedulingContext } from "../scheduling-context";
 
 export async function probeSchedulerRuntime(
   root: string,
@@ -41,44 +37,20 @@ export async function probeSchedulerRuntime(
     ["original", "merge_queue", 0],
     ["blocker", "queued", 1],
   ] as const) {
-    await db.run((q) =>
-      q.exec(
-        q.orm.insert(q.t.workItem).values({
-          id,
-          delegationId: "epic",
-          linearIssueId: id,
-          linearIdentifier: id,
-          title: id,
-          state,
-          branchName: `paws/${id}`,
-          position,
-          createdAt: 1000,
-          sessionKey: "session",
-        }),
-      ),
-    );
+    await insertSavedWork(db, { id, issueKey: id, now: 1000, set: { state, position } });
     await bindWorkItemRepository(db, id, repository);
-    await db.run((q) =>
-      saveSchedulingContextSteps(q, { itemId: id, projectId: "project", paths: ["src/shared"] }),
-    );
+    await saveSchedulingContext(db, { itemId: id, projectId: "project", paths: ["src/shared"] });
   }
   await db.run((q) =>
     q.exec(
       q.orm.insert(q.t.workDependency).values({
-        blockerKind: "linear",
+        blockerKind: "item",
         blockerRef: "blocker",
-        blockedKind: "linear",
+        blockedKind: "item",
         blockedRef: "original",
       }),
     ),
   );
-  await ensureLinearSession(db, {
-    sessionId: "session",
-    issueId: "parent",
-    now: clock.now(),
-  });
-  await bindLinearSessionTask(db, "session", "epic");
-  await activateLinearItem(db, "session", "original");
   const heldLoop = new JobLoop(db, clock);
   let heldTicks = 0;
   await registerScheduler(
@@ -92,15 +64,8 @@ export async function probeSchedulerRuntime(
   assert(firstTick);
   observe(
     "the durable custom hook replaces standalone admission while reconciliation is held",
-    firstTick.queue === "scheduler.tick" &&
-      heldTicks === 1 &&
-      (await getLinearSession(db, "session"))?.activeItemId === "original" &&
-      (await admissions(db)).length === 0,
-    {
-      queue: firstTick.queue,
-      heldTicks,
-      activeItemId: (await getLinearSession(db, "session"))?.activeItemId,
-    },
+    firstTick.queue === "scheduler.tick" && heldTicks === 1 && (await admissions(db)).length === 0,
+    { queue: firstTick.queue, heldTicks },
   );
   await open.close();
   clock.advance(30000);
@@ -110,7 +75,6 @@ export async function probeSchedulerRuntime(
   const events: string[] = [];
   const orchestrator = new Orchestrator({
     store: db,
-    admission: workspaceAdmission(db),
     jobs,
     clock,
     outbox: new OutboxDispatcher(db, clock),
@@ -121,7 +85,7 @@ export async function probeSchedulerRuntime(
     await registerScheduler(
       jobs,
       async () => {
-        events.push(`reconcile:${(await getLinearSession(db, "session"))?.activeItemId}`);
+        events.push(`reconcile:${(await admissions(db)).length}`);
         await orchestrator.reconcileExecution();
       },
       clock.now(),
@@ -129,12 +93,13 @@ export async function probeSchedulerRuntime(
     const tick = await jobs.tick();
     const [admission] = await admissions(db);
     observe(
-      "after restart the same recurring tick yields the merge session and admits the blocker in one dispatch",
+      "after restart the same recurring tick admits the blocker of waiting merge work in one dispatch",
       tick?.id === firstTick.id &&
         (await getJob(db, firstTick.id))?.fireCount === 2 &&
-        JSON.stringify(events) === JSON.stringify(["reconcile:original"]) &&
+        JSON.stringify(events) === JSON.stringify(["reconcile:0"]) &&
         admission?.itemId === "blocker" &&
-        (await getLinearSession(db, "session"))?.activeItemId === null,
+        (await admissions(db)).length === 1 &&
+        (await getWorkItem(db, "original"))?.state === "merge_queue",
       {
         tick: tick?.id,
         fireCount: (await getJob(db, firstTick.id))?.fireCount,
@@ -144,20 +109,18 @@ export async function probeSchedulerRuntime(
     );
     jobs.register(JOB_KIND.start, async (job) => {
       const itemId = (job.payload as { itemId: string }).itemId;
-      await activateLinearItem(db, "session", itemId);
       await applyWorkItemEvent(db, itemId, "dispatched");
     });
     const start = await jobs.tick();
     observe(
-      "the admitted blocker claims and activates the yielded canonical session",
+      "the admitted blocker starts while the merge that waits for it stays queued",
       start?.queue === JOB_KIND.start &&
         (await getWorkItem(db, "blocker"))?.state === "running" &&
-        (await getLinearSession(db, "session"))?.activeItemId === "blocker" &&
         (await getWorkItem(db, "original"))?.state === "merge_queue",
       {
         queue: start?.queue,
         state: (await getWorkItem(db, "blocker"))?.state,
-        activeItemId: (await getLinearSession(db, "session"))?.activeItemId,
+        waiting: (await getWorkItem(db, "original"))?.state,
       },
     );
   } finally {
@@ -166,17 +129,16 @@ export async function probeSchedulerRuntime(
   }
   const { db: defaults, close } = await tempStore();
   try {
-    await insertQueuedItem(defaults, { id: "default", now: clock.now() });
+    await insertSavedWork(defaults, { id: "default", now: clock.now() });
     await bindWorkItemRepository(defaults, "default", repository);
-    await defaults.run((q) =>
-      saveSchedulingContextSteps(q, {
-        itemId: "default",
-        projectId: "project",
-        paths: ["src/default"],
-      }),
-    );
+    await saveSchedulingContext(defaults, {
+      itemId: "default",
+      projectId: "project",
+      paths: ["src/default"],
+    });
     const loop = new JobLoop(defaults, clock);
-    const run = () => workspaceDispatchPg(defaults, { now: clock.now() });
+    const run = () =>
+      dispatch(defaults, { now: clock.now(), admission: createAdmission({ db: defaults }) });
     await registerScheduler(
       loop,
       async () => {

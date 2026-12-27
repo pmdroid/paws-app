@@ -5,13 +5,7 @@ import {
   publishedPullRequestBody,
   pullRequestTitleFor,
 } from "../src/core";
-import {
-  getWorkItemSteps,
-  insertIntakeItemSteps,
-  mintPawsKeySteps,
-  nativeWorkItemKeySteps,
-  type Db,
-} from "../src/db";
+import { getWorkItemSteps, mintPawsKeySteps, nativeWorkItemKeySteps, type Db } from "../src/db";
 import { itemPathId, worktreeBranch } from "../src/loop";
 import { dashboardIssuePath } from "../src/dashboard-links";
 import { tempStore } from "./pglite";
@@ -72,19 +66,19 @@ test("a native work item gets a Paws key, a branch and a pull request with no cl
   );
 });
 
-test("a Linear work item keeps its identifier as its key, branch and closing line", async () => {
+test("a saved Linear work item keeps its identifier as its key, branch and closing line", async () => {
   const db = await openStore();
-  await db.transaction((q) =>
-    insertIntakeItemSteps(q, {
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workItem).values({
       id: "linear-1",
       delegationId: "delegation-1",
       linearIssueId: "issue-uuid-1",
       linearIdentifier: "PAS-123",
       title: "Fix the widget",
+      state: "queued",
       branchName: "paws/pas-123",
       position: 0,
       createdAt: 1,
-      brief: undefined,
       taskKey: "initial:session-1",
       sessionKey: "session-1",
     }),

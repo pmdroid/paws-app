@@ -1,6 +1,6 @@
 import { type RunnerRepositoryRefusal } from "../core";
 import {
-  applyLinearCommandSteps,
+  applyWorkCommandSteps,
   getWorkItemSteps,
   pendingRestartHandoffSteps,
   type Q,
@@ -46,7 +46,7 @@ export function* answerRunnerRepositorySteps(
   if (!item || (item.state !== "awaiting_input" && item.state !== "queued") || item.cancelRequested)
     return;
   if (/^\s*stop\b/i.test(question.answer ?? "")) {
-    yield* applyLinearCommandSteps(
+    yield* applyWorkCommandSteps(
       q,
       { type: "cancel", itemId: item.id, source: "linear", requestedAt: now },
       now,

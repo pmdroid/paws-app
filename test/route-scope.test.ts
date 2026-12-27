@@ -22,12 +22,8 @@ async function routed(write: string) {
   const launches: { prompt: string; pulls: number }[] = [];
   const result = await runCiFix({
     failRounds: 0,
-    linearTaskModes: true,
     agentSettings: settings,
-    classification: JSON.stringify({
-      mode: "code",
-      estimate: { paths: ["ok.txt"], files: 1, lines: 1, confident: true },
-    }),
+    estimate: { paths: ["ok.txt"], files: 1, lines: 1, confident: true },
     profiles: {
       readRepositoryConfig: async () =>
         parseRepositoryConfig(

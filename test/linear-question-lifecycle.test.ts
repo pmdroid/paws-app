@@ -4,22 +4,14 @@ import { FakeClock, JOB_KIND } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
+  applyWorkCommand,
   applyWorkItemEvent,
   beginImplementRun,
-  enqueueOutboxOnce,
   getWorkItem,
-  insertQueuedItem,
   listJobs,
-  listOutbox,
+  type Db,
 } from "../src/db";
-import {
-  createInboxStore,
-  createIntakePollSource,
-  createLinearClient,
-  createFakeTracker,
-  parseAgentEvent,
-  type TrackerAdapter,
-} from "../src/linear";
+import { createIntakePollSource, createLinearClient } from "../src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { MERGE_REVIEW_REASON } from "../src/merge";
 import {
@@ -32,6 +24,7 @@ import {
 import { openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { startTestWork, testIssue } from "./start-work";
 
 const NOW = 1_700_000_000_000;
 
@@ -47,187 +40,72 @@ test("question handoff preserves selection labels and their values for freeform 
   expect(handoff).toContain("The library, please");
 });
 
-async function setup(tracker: TrackerAdapter | null = null) {
-  const { db, close } = await tempStore();
-  const item = await insertQueuedItem(db, {
-    id: "ENG-2",
-    sessionKey: "ses_1",
-    title: "Export rows",
+function attach(db: Db) {
+  const clock = new FakeClock(NOW + 1_000);
+  return attachOrchestrator({
+    store: db,
+    jobs: new JobLoop(db, clock),
+    outbox: new OutboxDispatcher(db, clock),
+    pawsRoot: "/tmp/paws-question-lifecycle",
+    clock,
   });
+}
+
+async function setup() {
+  const { db, close } = await tempStore();
+  const item = await startTestWork(db, testIssue("ENG-2", { title: "Export rows" }));
   await beginImplementRun(db, item.id, NOW - 10);
   await applyWorkItemEvent(db, item.id, "blocking_question");
   const question = await openQuestionPg(db, {
     itemId: item.id,
-    sessionId: "ses_1",
+    sessionId: item.sessionId,
     body: "Include archived rows?",
     now: NOW,
   });
-  const clock = new FakeClock(NOW + 1_000);
-  const outbox = new OutboxDispatcher(db, clock);
-  const orchestrator = attachOrchestrator({
-    store: db,
-    jobs: new JobLoop(db, clock),
-    outbox,
-    pawsRoot: "/tmp/paws-question-lifecycle",
-    tracker,
-    clock,
-  });
-  return { db, close, item, question, orchestrator, outbox };
+  const orchestrator = attach(db);
+  const answer = (questionId = question.id, text = "Yes, include the archived rows") =>
+    orchestrator.answerFromPaws({
+      questionId,
+      answer: text,
+      answeredBy: "human-1",
+      answeredByName: "Ada",
+    });
+  return { db, close, item, question, orchestrator, answer };
 }
 
-function prompt(createdAt = NOW + 1, id = "answer-1", userId: string | null = "human-1") {
-  return parseAgentEvent(
-    JSON.stringify({
-      type: "AgentSessionEvent",
-      action: "prompted",
-      webhookTimestamp: NOW + 100,
-      agentSession: { id: "ses_1", issue: { id: "iss_1" } },
-      agentActivity: {
-        id,
-        createdAt: new Date(createdAt).toISOString(),
-        userId,
-        content: { type: "prompt", body: "Yes, include the archived rows" },
-      },
-    }),
-    `delivery:${id}`,
-    NOW + 100,
-  )!;
-}
+const resumes = async (db: Db) =>
+  (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
 
-test("Linear answers preserve their human author through persisted inbox replay", async () => {
-  const { db, close, question, orchestrator } = await setup();
+test("an answer keeps its human author and resumes the work once, also when sent again", async () => {
+  const { db, close, question, answer } = await setup();
   try {
-    const inbox = createInboxStore(db);
-    const event = prompt();
-    expect(event.actorId).toBe("human-1");
-    await inbox.commit(event);
-    const replayed = (await createInboxStore(db).listUnhandled())[0]!;
-    expect(replayed.actorId).toBe("human-1");
-    expect(replayed.activityCreatedAtMs).toBe(NOW + 1);
-    await orchestrator.onLinearEvent(replayed);
-    expect((await getQuestion(db, question.id))?.answeredBy).toBe("human-1");
-    expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(1);
-    await orchestrator.onLinearEvent(replayed);
-    expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(1);
-  } finally {
-    await close();
-  }
-});
-
-test.each([NOW - 1, NOW])(
-  "an activity at %d cannot answer a question without later creation",
-  async (at) => {
-    const { db, close, question, orchestrator } = await setup();
-    try {
-      await orchestrator.onLinearEvent(prompt(at));
-      expect((await getQuestion(db, question.id))?.status).toBe("open");
-      expect(await listJobs(db)).toHaveLength(0);
-    } finally {
-      await close();
-    }
-  },
-);
-
-test("an answer racing delivery suppresses the unsent elicitation", async () => {
-  const { db, close, question, orchestrator } = await setup();
-  try {
-    await enqueueOutboxOnce(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses_1",
-      idempotencyKey: `ask:${question.id}`,
-      payload: {
-        sessionId: "ses_1",
-        questionId: question.id,
-        id: question.id,
-        body: question.body,
-      },
-      now: NOW,
+    expect(await answer()).toBe("answered");
+    expect(await getQuestion(db, question.id)).toMatchObject({
+      status: "answered",
+      answer: "Yes, include the archived rows",
+      answeredBy: "human-1",
     });
-    await orchestrator.onLinearEvent(prompt());
-    expect((await getQuestion(db, question.id))?.status).toBe("answered");
-    expect((await listOutbox(db))[0]?.status).toBe("dropped");
-    expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(1);
+    expect(await resumes(db)).toHaveLength(1);
+    expect(await answer()).toBe("rejected");
+    expect(await resumes(db)).toHaveLength(1);
   } finally {
     await close();
   }
 });
 
-test("an answer aborts an elicitation currently being delivered", async () => {
-  const tracker = createFakeTracker();
-  let aborted = false;
-  tracker.askQuestion = async (_question, options) =>
-    new Promise<void>((_resolve, reject) => {
-      options?.signal?.addEventListener(
-        "abort",
-        () => {
-          aborted = true;
-          reject(new Error("elicitation no longer needed"));
-        },
-        { once: true },
-      );
-    });
-  const { db, close, question, orchestrator, outbox } = await setup(tracker);
+test("an answer sent again cannot answer the next question in its session", async () => {
+  const { db, close, item, question, answer } = await setup();
   try {
-    await enqueueOutboxOnce(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses_1",
-      idempotencyKey: `ask:${question.id}`,
-      payload: {
-        sessionId: "ses_1",
-        questionId: question.id,
-        id: question.id,
-        body: question.body,
-      },
-      now: NOW,
-    });
-    await outbox.tick();
-    await orchestrator.onLinearEvent(prompt());
-    expect(aborted).toBe(true);
-    expect((await getQuestion(db, question.id))?.status).toBe("answered");
-    expect((await listOutbox(db))[0]?.status).toBe("dropped");
-  } finally {
-    await close();
-  }
-});
-
-test("an activity ID alone does not establish a human respondent", async () => {
-  const { db, close, question, orchestrator } = await setup();
-  try {
-    await orchestrator.onLinearEvent(prompt(NOW + 1, "anonymous-activity", null));
-    expect((await getQuestion(db, question.id))?.status).toBe("open");
-    expect(await listJobs(db)).toHaveLength(0);
-  } finally {
-    await close();
-  }
-});
-
-test("a webhook without an activity creation time cannot answer from delivery time", async () => {
-  const { db, close, question, orchestrator } = await setup();
-  try {
-    await orchestrator.onLinearEvent({ ...prompt(), activityCreatedAtMs: null });
-    expect((await getQuestion(db, question.id))?.status).toBe("open");
-    expect(await listJobs(db)).toHaveLength(0);
-  } finally {
-    await close();
-  }
-});
-
-test("a consumed activity cannot answer the next question in its session", async () => {
-  const { db, close, item, question, orchestrator } = await setup();
-  try {
-    const event = prompt(NOW + 100);
-    await orchestrator.onLinearEvent(event);
+    expect(await answer()).toBe("answered");
     await applyWorkItemEvent(db, item.id, "dispatched");
     await applyWorkItemEvent(db, item.id, "blocking_question");
     const next = await openQuestionPg(db, {
       itemId: item.id,
-      sessionId: "ses_1",
+      sessionId: item.sessionId,
       body: "Use CSV?",
       now: NOW + 50,
     });
-    await orchestrator.onLinearEvent(event);
+    expect(await answer()).toBe("rejected");
     expect((await getQuestion(db, question.id))?.status).toBe("answered");
     expect((await getQuestion(db, next.id))?.status).toBe("open");
   } finally {
@@ -241,19 +119,19 @@ test("only one blocking question may be open on a session", async () => {
     await expect(
       openQuestionPg(db, {
         itemId: item.id,
-        sessionId: "ses_1",
+        sessionId: item.sessionId,
         body: "Use CSV?",
         now: NOW + 1,
       }),
     ).rejects.toThrow("already has an unanswered question");
-    expect((await findOpenQuestion(db, "ses_1"))?.id).toBe(question.id);
+    expect((await findOpenQuestion(db, item.sessionId))?.id).toBe(question.id);
   } finally {
     await close();
   }
 });
 
 test("a continuation write failure rolls back the answer and state transition", async () => {
-  const { db, close, item, question, orchestrator } = await setup();
+  const { db, close, item, question, answer } = await setup();
   try {
     await seed(
       db,
@@ -266,38 +144,35 @@ test("a continuation write failure rolls back the answer and state transition", 
           sql`CREATE TRIGGER reject_resume BEFORE INSERT ON job FOR EACH ROW WHEN (NEW.queue = 'run.resume') EXECUTE FUNCTION reject_resume()`,
         ),
     );
-    const error = await orchestrator.onLinearEvent(prompt()).catch((e: unknown) => e);
+    const error = await answer().catch((e: unknown) => e);
     expect(String((error as Error).cause)).toContain("resume unavailable");
     expect((await getQuestion(db, question.id))?.status).toBe("open");
     expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
     await seed(db, (q) => q.orm.execute(sql`DROP TRIGGER reject_resume ON job`));
-    await orchestrator.onLinearEvent(prompt());
+    expect(await answer()).toBe("answered");
     expect((await getQuestion(db, question.id))?.status).toBe("answered");
   } finally {
     await close();
   }
 });
 
-test("a Linear Stop pauses the item with its question open, and a reply restarts it", async () => {
-  const { db, close, item, question, orchestrator } = await setup(createFakeTracker([]));
+test("Stop ends work that waits on a question, and a late answer restarts nothing", async () => {
+  const { db, close, item, question, orchestrator, answer } = await setup();
   try {
-    await orchestrator.onLinearEvent({ ...prompt(), body: null, signal: "stop" });
-    expect((await getWorkItem(db, item.id))?.state).toBe("paused");
-    expect((await getQuestion(db, question.id))?.status).toBe("open");
-    expect((await listOutbox(db)).map((row) => (row.payload as { body?: string }).body)).toContain(
-      "Paused. Reply here or re-delegate to continue.",
+    await applyWorkCommand(
+      db,
+      { type: "stop", source: "dashboard", itemId: item.id, requestedAt: NOW + 1 },
+      NOW + 1,
     );
+    await orchestrator.interruptItem(item.id);
+    expect((await getWorkItem(db, item.id))?.state).toBe("cancelled");
+    expect((await getQuestion(db, question.id))?.status).toBe("cancelled");
+    expect(await findOpenQuestion(db, item.sessionId)).toBeNull();
 
-    await orchestrator.onLinearEvent(prompt(NOW + 500, "reply-1"));
-    expect((await getWorkItem(db, item.id))?.state).toBe("queued");
+    expect(await answer()).toBe("rejected");
+    expect((await getWorkItem(db, item.id))?.state).toBe("cancelled");
     expect((await getQuestion(db, question.id))?.answer).toBeNull();
-    expect(await findOpenQuestion(db, "ses_1")).toBeNull();
-    const resume = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
-    expect(resume).toHaveLength(1);
-    expect(resume[0]!.payload).toMatchObject({
-      reason: "follow_up",
-      handoff: expect.stringContaining("Yes, include the archived rows"),
-    });
+    expect(await resumes(db)).toHaveLength(0);
   } finally {
     await close();
   }
@@ -342,7 +217,7 @@ test("polling keeps activity creation and human identity distinct from viewer an
 });
 
 test("a runner wait asked before a restart is answered by the next process without a resume", async () => {
-  const { db, close, item, question, orchestrator } = await setup();
+  const { db, close, item, question, answer } = await setup();
   try {
     await db.transaction((q) =>
       answerQuestionSteps(q, question.id, { answer: "No", answeredBy: "human-1", now: NOW }),
@@ -352,19 +227,19 @@ test("a runner wait asked before a restart is answered by the next process witho
     const wait = await db.transaction((q) =>
       askSteps(
         q,
-        { itemId: item.id, runId, sessionId: "ses_1" },
+        { itemId: item.id, runId, sessionId: item.sessionId },
         "runner-wait",
         "Move the task to another runner, or keep waiting?",
         { options: ["Move to another runner", "Keep waiting"], now: NOW },
       ),
     );
     expect(wait.status).toBe("asked");
-    await orchestrator.onLinearEvent(prompt(NOW + 1, "keep-waiting"));
+    expect(await answer(wait.question.id, "Keep waiting")).toBe("answered");
     expect(await getQuestion(db, wait.question.id)).toMatchObject({
       status: "answered",
       answeredBy: "human-1",
     });
-    expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(0);
+    expect(await resumes(db)).toHaveLength(0);
   } finally {
     await close();
   }
@@ -373,31 +248,29 @@ test("a runner wait asked before a restart is answered by the next process witho
 test("a reply to the review wait question restarts the item that waits in the merge queue", async () => {
   const { db, close } = await tempStore();
   try {
-    const item = await insertQueuedItem(db, { id: "ENG-3", sessionKey: "ses_1", title: "Rows" });
+    const item = await startTestWork(db, testIssue("ENG-3", { title: "Rows" }));
     const { run } = await beginImplementRun(db, item.id, NOW - 10);
     await applyWorkItemEvent(db, item.id, "closeout_accepted");
     const asked = await db.transaction((q) =>
       askSteps(
         q,
-        { itemId: item.id, runId: run.id, sessionId: "ses_1" },
+        { itemId: item.id, runId: run.id, sessionId: item.sessionId },
         "ci-help",
         "https://github.com/acme/app/pull/1 has waited 24 hours for a review.",
         { reason: MERGE_REVIEW_REASON, now: NOW },
       ),
     );
-    const clock = new FakeClock(NOW + 1_000);
-    const orchestrator = attachOrchestrator({
-      store: db,
-      jobs: new JobLoop(db, clock),
-      outbox: new OutboxDispatcher(db, clock),
-      pawsRoot: "/tmp/paws-question-lifecycle",
-      tracker: null,
-      clock,
-    });
-    await orchestrator.onLinearEvent(prompt(NOW + 1, "review-guidance"));
+    expect(
+      await attach(db).answerFromPaws({
+        questionId: asked.question.id,
+        answer: "Ada reviews it tomorrow, use shorter names until then",
+        answeredBy: "human-1",
+        answeredByName: "Ada",
+      }),
+    ).toBe("answered");
     expect((await getQuestion(db, asked.question.id))?.status).toBe("answered");
     expect((await getWorkItem(db, item.id))?.state).toBe("queued");
-    expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toHaveLength(1);
+    expect(await resumes(db)).toHaveLength(1);
   } finally {
     await close();
   }

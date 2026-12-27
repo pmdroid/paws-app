@@ -145,9 +145,9 @@ export default {
       'import { test, expect } from "bun:test";\nimport { readFileSync } from "node:fs";\ntest("widget count", () => expect(readFileSync("widgets.txt", "utf8")).toBe("12\\n"));\n',
   },
   async run(proof) {
-    const { workspace, pair } = await workspaceWithRunners(proof.store, ACME.repository);
+    const { workspace, userId, pair } = await workspaceWithRunners(proof.store, ACME.repository);
     paired = { workspaceId: workspace.id, runnerId: await pair("checks-proof", 1, null) };
-    await proof.delegate();
+    await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });
     const opened = await proof.waitFor(
       "Closeout accepts the candidate and opens the pull request while CI is pending",
       () => proof.github.opened.length === 1,

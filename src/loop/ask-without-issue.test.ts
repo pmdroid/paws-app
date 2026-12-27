@@ -22,7 +22,7 @@ import {
   handleQuestionAnswer,
 } from "../questions";
 import { askCloseoutHelp, type CloseoutHelp } from "./closeout-help";
-import { askWithLinkSteps, remindLinkAsk } from "./link-ask";
+import { askWithLinkSteps } from "./link-ask";
 import { attachOrchestrator } from "./orchestrator";
 import { holdAtSpendSteps, type SpendHold } from "./spend-budget";
 import { askForVisualReviewSteps } from "./visual-review";
@@ -101,7 +101,6 @@ function orchestratorFor(db: Db, extra: Partial<Parameters<typeof attachOrchestr
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: "/tmp/paws-ask-without-issue",
-    tracker: null,
     clock,
     ...extra,
   });
@@ -157,7 +156,6 @@ for (const kind of LINK_KINDS)
     expect(page).toMatchObject({ pawsOnly: true });
     expect(page.openQuestionId).toBe(question.id);
     expect(page.questions.map((entry) => entry.id)).toEqual([question.id]);
-    expect(await remindLinkAsk(db, question.id, NOW + 1)).toBe(false);
     await nothingForLinear(db);
   });
 

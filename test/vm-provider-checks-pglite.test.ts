@@ -6,7 +6,7 @@ import { vmProviderTokenPath } from "../src/config";
 import { removeSecret, saveSecret } from "../src/credentials";
 import { vmProviderChecksSteps, type Db } from "../src/db";
 import { setJournalSink } from "../src/journal";
-import { createExeDevVmPlugin } from "../src/plugins";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
 import { createFakeExeDev } from "./fake-exe-dev";
 import {
   createVmProviderChecks,
@@ -42,21 +42,19 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
 const rows = (db: Db) => db.run((q) => vmProviderChecksSteps(q));
 
 describePglite((connect) => {
-  test("a disabled plugin cannot check a saved key", async () => {
+  test("only a saved key of an installed plugin is checked", async () => {
     const { db, home } = await setup(connect);
     const { plugin, check } = fakeVmProvider("limited");
-    let enabled = false;
     const checks = createVmProviderChecks({
       db,
       home,
       checks: vmPluginKeyChecks(home, [], [{ ...plugin, checkKey: check }]),
-      enabled: () => enabled,
     });
-    await saveSecret(vmProviderTokenPath(home, "fake"), "synthetic");
-    expect(checks.canCheck("fake")).toBe(false);
+    expect(checks.canCheck("fake")).toBe(true);
+    expect(checks.canCheck("other")).toBe(false);
     await checks.runVmProviderChecks();
     expect(await rows(db)).toEqual([]);
-    enabled = true;
+    await saveSecret(vmProviderTokenPath(home, "fake"), "synthetic");
     await checks.runVmProviderChecks();
     expect(await rows(db)).toMatchObject([{ name: "fake", state: "limited" }]);
   });

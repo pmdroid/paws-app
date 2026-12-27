@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { inspectHetznerServerType } from "../src/plugins";
+import { inspectHetznerServerType } from "../packages/plugin-hetzner/src/plugin";
 import { runnerPackageSha256 } from "../src/provisioning";
 
 const serverType = {

@@ -1,10 +1,5 @@
 import { and, eq, gt, inArray, isNull, like, ne, notInArray, sql, type SQL } from "drizzle-orm";
-import {
-  JOB_KIND,
-  parseLinearCommand,
-  TERMINAL_WORK_ITEM_STATES,
-  type LinearCommand,
-} from "../core";
+import { JOB_KIND, parseWorkCommand, TERMINAL_WORK_ITEM_STATES, type WorkCommand } from "../core";
 import { journalCaught } from "../journal";
 import { type Db, type Q, type Steps } from "./db";
 import { INSTANCE_DEAD_MS } from "./instances";
@@ -66,12 +61,12 @@ export function bindInstance(store: Db, instanceId: string): void {
   boundInstances.set(store, instanceId);
 }
 
-type DeliveredCommand = { command: LinearCommand; stoppedAtVersion: number };
+type DeliveredCommand = { command: WorkCommand; stoppedAtVersion: number };
 
 export function* forwardCommandSteps(
   q: Q,
   self: string,
-  command: LinearCommand,
+  command: WorkCommand,
   now: number,
 ): Steps<{ owners: string[]; inserted: boolean }> {
   const stoppedAtVersion = (yield* getWorkItemSteps(q, command.itemId))?.version;
@@ -108,7 +103,7 @@ export function* forwardCommandSteps(
 export async function forwardCommandAsync(
   store: Db,
   self: string,
-  command: LinearCommand,
+  command: WorkCommand,
   now = Date.now(),
 ): Promise<string[]> {
   const { owners, inserted } = await store.transaction((q) =>
@@ -120,7 +115,7 @@ export async function forwardCommandAsync(
 
 function deliveryOf(job: Job): DeliveredCommand | null {
   const payload = job.payload as { command?: unknown; stoppedAtVersion?: unknown } | null;
-  const command = parseLinearCommand(payload?.command);
+  const command = parseWorkCommand(payload?.command);
   const stoppedAtVersion = payload?.stoppedAtVersion;
   if (command === null || typeof stoppedAtVersion !== "number") return null;
   return { command, stoppedAtVersion };

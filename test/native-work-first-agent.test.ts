@@ -21,7 +21,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     Object.assign(process.env, env);
     const result = await runProof("standalone-first-agent", firstAgent, root);
     expect(result.assertions.filter((entry) => !entry.passed)).toEqual([]);
-    expect(result.assertions.length).toBe(11);
+    expect(result.assertions.length).toBe(10);
   },
   240_000,
 );

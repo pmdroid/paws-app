@@ -119,7 +119,7 @@ async function conflictFix(variant: Variant = {}): Promise<Outcome> {
     },
     async run(run) {
       context = run;
-      await run.delegate();
+      await run.start();
       await run.waitFor(
         "Closeout accepts and the item waits in the merge queue on CI",
         async () =>

@@ -12,7 +12,7 @@ import {
 } from "../../../db";
 import { dashboardIssuePath } from "../../../dashboard-links";
 import type { StatusQuestion, StatusSplit, StatusSplitDraft, StatusSplitParent } from "../contract";
-import { itemState, latestByLinearIssue, publicId } from "./provider";
+import { itemState, latestByIssue, publicId } from "./provider";
 
 /* Invariant: The open questions of the given items, by public item id, as the viewer's own question list shows them: an item or question the viewer cannot see is never in it. */
 export type ChildQuestions = (
@@ -35,7 +35,7 @@ export async function splitFor(
         ? new Map<string, string>()
         : yield* openQuestionKindsSteps(q, [split.questionId]);
     const parts = yield* splitPartsSteps(q, split.id);
-    const items = latestByLinearIssue(visible, facts);
+    const items = latestByIssue(visible, facts);
     for (const item of visible) {
       if (!item.issue || !parts.some((part) => part.id === item.issue?.externalId)) continue;
       const id = yield* splitPartIdForWorkSteps(q, item);

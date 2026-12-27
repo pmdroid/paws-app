@@ -360,7 +360,6 @@ describe("shared Linear budget", () => {
       const response = await fetch(`http://127.0.0.1:${server.port}/api/overview`);
       expect(await response.json()).toMatchObject({
         source: "live",
-        intake: [],
         linearBudget: {
           requestsRemaining: 0,
           requestsLimit: 1500,

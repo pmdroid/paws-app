@@ -120,7 +120,6 @@ async function boot() {
 async function startRun(db: Db, clock: FakeClock, overrides: { maxAwakeMs?: number } = {}) {
   await insertQueuedItem(db, {
     id: "eng-9",
-    sessionKey: "linear-session",
     branchName: "paws/eng-9",
     maxAwakeMs: overrides.maxAwakeMs ?? DEFAULT_MAX_AWAKE_MS,
     now: clock.now(),
@@ -370,7 +369,7 @@ describe("host suspension and clock gaps", () => {
         version: item.version,
       },
       run: (await getRun(db, runId))?.status,
-      jobs: (await storedJobs(db)).filter((job) => job.queue !== JOB_KIND.catchup),
+      jobs: await storedJobs(db),
       mergeCall: await db.run((q) =>
         q.one(q.orm.select().from(q.t.mergeCall).where(eq(q.t.mergeCall.itemId, "eng-9"))),
       ),
@@ -392,9 +391,6 @@ describe("host suspension and clock gaps", () => {
 
           expect(await snapshot(db, run.id)).toEqual(before);
           expect(await activities(db)).toEqual([]);
-          expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.catchup)).toHaveLength(
-            1,
-          );
           expect(await wakes(db)).toEqual([gapMs]);
           if (held === "merge_queue" || held === "merge_call") {
             const merge = before.jobs.find((job) => job.queue === JOB_KIND.merge)!;
@@ -444,7 +440,6 @@ describe("host suspension and clock gaps", () => {
     next.stop();
     expect(await snapshot(db, run.id)).toEqual(before);
     expect(await wakes(db)).toEqual([]);
-    expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.catchup)).toEqual([]);
   });
 
   test("awake time does not include the sleep, and the cap still trips on awake time", async () => {
@@ -550,13 +545,14 @@ describe("host suspension and clock gaps", () => {
     expect((await getWorkItem(db, "eng-9"))?.awakeMs).toBe(100);
   });
 
-  test("a wake with nothing in flight still enqueues catch-up and no pause note", async () => {
+  test("a wake with nothing in flight is recorded once and adds no job and no pause note", async () => {
     const { clock, db, host } = await boot();
     await host.tick();
     clock.sleep(5 * 60_000);
     await host.tick();
     expect(await activities(db)).toHaveLength(0);
-    expect((await listJobs(db)).filter((job) => job.queue === "linear.catchup")).toHaveLength(1);
+    expect(await listJobs(db)).toEqual([]);
+    expect(await wakes(db)).toEqual([5 * 60_000]);
   });
 
   test("SIGTERM commits WIP on the item branch before the run is left recoverable", async () => {
@@ -595,7 +591,6 @@ test("the supervisor stops the live agent when the time limit asks instead of fa
   );
   await insertQueuedItem(db, {
     id: "eng-9",
-    sessionKey: "linear-session",
     maxAwakeMs: 1_000,
     now: 0,
   });

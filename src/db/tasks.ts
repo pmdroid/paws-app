@@ -6,8 +6,6 @@ import { applyWorkItemEventSteps, cancelAdvancingJobsSteps, getWorkItemSteps } f
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { markRunSteps } from "./runs";
 import { artifactPublicationReadySteps, listArtifactsSteps } from "./artifacts";
-import { getLinearSessionGenerationSteps } from "./linear-sessions";
-import { enqueueIssueStatusSteps } from "./linear-delegation";
 import { recordSessionActivitySteps } from "./session-activity";
 import { workItemFilesSteps } from "./work-item-files";
 
@@ -95,36 +93,6 @@ export function* taskNeedsNoRepositorySteps(q: Q, itemId: string) {
 
 export function* getTaskModeGenerationSteps(q: Q, itemId: string) {
   return (yield* taskColumnSteps(q, itemId, "generation")) ?? 0;
-}
-
-export function* selectTaskModeForTurnSteps(
-  q: Q,
-  itemId: string,
-  mode: TaskMode,
-  generation: number,
-  repository = false,
-) {
-  const item = yield* getWorkItemSteps(q, itemId);
-  if (
-    !item?.sessionKey ||
-    item.state !== "running" ||
-    item.cancelRequested ||
-    (yield* getLinearSessionGenerationSteps(q, item.sessionKey)) !== generation
-  )
-    throw new Error("The task changed before its requested outcome could be saved");
-  const saved = yield* getTaskModeSteps(q, itemId);
-  if (saved === null) throw new Error("Task mode has not been selected");
-  if (saved === "code") return saved;
-  if ((yield* getTaskModeGenerationSteps(q, itemId)) >= generation)
-    throw new Error("Task outcome changes require a newer accepted turn");
-  const { workItemTask: task } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(task)
-      .set({ mode, generation, repositoryContext: repository ? 1 : 0, response: null })
-      .where(eq(task.itemId, itemId)),
-  );
-  return mode;
 }
 
 export type ResultFinish = { runId?: string; announce?: (q: Q) => Steps<void> };
@@ -232,7 +200,5 @@ function* completeResultTaskSteps(
       sourceKey: `${mode}-completed:${itemId}`,
       now,
     });
-  if (mode === "artifact")
-    yield* enqueueIssueStatusSteps(q, (yield* getWorkItemSteps(q, itemId))!, "completed", now);
   if (finish.announce) yield* finish.announce(q);
 }

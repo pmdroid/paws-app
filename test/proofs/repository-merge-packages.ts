@@ -27,7 +27,7 @@ export default {
         ]
       : [],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const queued = await proof.waitFor(
       "the accepted pull request waits on CI",
       async () =>

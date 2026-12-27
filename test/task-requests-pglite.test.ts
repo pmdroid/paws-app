@@ -1,9 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  getTaskClassificationSteps,
-  resolveTaskClassificationSteps,
-  saveTaskClassificationSteps,
-} from "../src/db";
+import { getTaskClassificationSteps, saveTaskClassificationSteps } from "../src/db";
 import { describePglite, type PgliteTestDb } from "./pglite-fixtures";
 
 const open: PgliteTestDb[] = [];
@@ -12,7 +8,7 @@ afterEach(async () => {
 });
 
 describePglite((connect) => {
-  test("a classification is saved once, read back parsed and resolved to a redirect", async () => {
+  test("a classification is saved once and read back parsed", async () => {
     const handle = await connect();
     open.push(handle);
     const { db } = handle;
@@ -24,19 +20,6 @@ describePglite((connect) => {
     expect(await db.run((q) => getTaskClassificationSteps(q, "task"))).toEqual({
       mode: "clarify",
       question: "Which repo?",
-    });
-
-    await db.transaction((q) =>
-      resolveTaskClassificationSteps(q, { taskKey: "task", itemId: "item", context: "ctx" }),
-    );
-    expect(await db.run((q) => getTaskClassificationSteps(q, "task"))).toEqual({
-      mode: "code",
-      redirect: { taskKey: "resolved:task", itemId: "item" },
-    });
-    expect(await db.run((q) => getTaskClassificationSteps(q, "resolved:task"))).toEqual({
-      mode: "code",
-      context: "ctx",
-      sourceItemId: "item",
     });
   });
 });

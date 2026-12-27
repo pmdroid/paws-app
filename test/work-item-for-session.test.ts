@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { workItemForSession } from "../src/db";
+import { workItemForSessionSteps } from "../src/db";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
-test("workItemForSession prefers the in-flight item over a newer queued or failed sibling", async () => {
+test("a session's item is the in-flight item over a newer queued or failed sibling", async () => {
   const { db, close } = await tempStore();
   try {
     await seed(db, (q) =>
@@ -58,8 +58,12 @@ test("workItemForSession prefers the in-flight item over a newer queued or faile
         },
       ]),
     );
-    expect((await workItemForSession(db, "queue-session"))?.id).toBe("older-running");
-    expect((await workItemForSession(db, "fail-session"))?.id).toBe("older-live");
+    expect((await db.run((q) => workItemForSessionSteps(q, "queue-session")))?.id).toBe(
+      "older-running",
+    );
+    expect((await db.run((q) => workItemForSessionSteps(q, "fail-session")))?.id).toBe(
+      "older-live",
+    );
   } finally {
     await close();
   }

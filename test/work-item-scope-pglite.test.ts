@@ -1,15 +1,12 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
-  applyLinearIssueLabelsSteps,
-  applyLinearIssueProjectSteps,
   getWorkItemProjectIdSteps,
   getWorkItemScopeSteps,
-  saveWorkItemLabelsSteps,
-  saveWorkItemProjectSteps,
+  saveWorkItemProject,
   type Db,
 } from "../src/db";
-import { describePglite, insertWorkItem, type PgliteTestDb } from "./pglite-fixtures";
+import { describePglite, insertWorkItem, seed, type PgliteTestDb } from "./pglite-fixtures";
 
 async function withDb(open: () => Promise<PgliteTestDb>, body: (db: Db) => Promise<void>) {
   const { db, close } = await open();
@@ -37,7 +34,7 @@ describePglite((open) => {
     withDb(open, async (db) => {
       await insertWorkItem(db, "item");
       const save = (value: { id: string; name: string | null } | null) =>
-        db.run((q) => saveWorkItemProjectSteps(q, "item", value));
+        saveWorkItemProject(db, "item", value);
       expect(await db.run((q) => getWorkItemProjectIdSteps(q, "item"))).toBeNull();
       await save({ id: " p1 ", name: " Alpha " });
       expect(await project(db, "item")).toEqual({ id: "p1", name: "Alpha" });
@@ -50,45 +47,25 @@ describePglite((open) => {
       expect(await db.run((q) => getWorkItemProjectIdSteps(q, "missing"))).toBeNull();
     }));
 
-  test("an issue's project moves every item of that issue and counts them", async () =>
-    withDb(open, async (db) => {
-      await insertWorkItem(db, "a");
-      await insertWorkItem(db, "b");
-      expect(
-        await db.run((q) => applyLinearIssueProjectSteps(q, "issue-a", { id: "p", name: "P" })),
-      ).toBe(1);
-      expect(await db.run((q) => getWorkItemProjectIdSteps(q, "a"))).toBe("p");
-      expect(await db.run((q) => getWorkItemProjectIdSteps(q, "b"))).toBeNull();
-      expect(await db.run((q) => applyLinearIssueProjectSteps(q, "none", null))).toBe(0);
-    }));
-
   test("an item keeps its project and labels as plain fields", async () =>
     withDb(open, async (db) => {
       await insertWorkItem(db, "item");
+      const saveLabels = (labels: string[]) =>
+        seed(db, (q) =>
+          q.orm.update(q.t.workItem).set({ labels }).where(eq(q.t.workItem.id, "item")),
+        );
       expect(await db.run((q) => getWorkItemScopeSteps(q, "item"))).toEqual({
         project: null,
         labels: [],
       });
-      await db.run(function* (q) {
-        yield* saveWorkItemProjectSteps(q, "item", { id: "billing", name: "Billing" });
-        yield* saveWorkItemLabelsSteps(q, "item", [" needs deploy ", "", "Needs Deploy", "web"]);
-      });
+      await saveWorkItemProject(db, "item", { id: "billing", name: "Billing" });
+      await saveLabels([" needs deploy ", "", "Needs Deploy", "web"]);
       expect(await db.run((q) => getWorkItemScopeSteps(q, "item"))).toEqual({
         project: { id: "billing", name: "Billing" },
         labels: ["needs deploy", "web"],
       });
-      await db.run((q) => saveWorkItemLabelsSteps(q, "item", []));
+      await saveLabels([]);
       expect((await db.run((q) => getWorkItemScopeSteps(q, "item")))?.labels).toEqual([]);
       expect(await db.run((q) => getWorkItemScopeSteps(q, "missing"))).toBeNull();
-    }));
-
-  test("an issue's labels replace the labels of every item of that issue", async () =>
-    withDb(open, async (db) => {
-      await insertWorkItem(db, "a");
-      await insertWorkItem(db, "b");
-      expect(await db.run((q) => applyLinearIssueLabelsSteps(q, "issue-a", ["Backend"]))).toBe(1);
-      expect((await db.run((q) => getWorkItemScopeSteps(q, "a")))?.labels).toEqual(["Backend"]);
-      expect((await db.run((q) => getWorkItemScopeSteps(q, "b")))?.labels).toEqual([]);
-      expect(await db.run((q) => applyLinearIssueLabelsSteps(q, "none", ["x"]))).toBe(0);
     }));
 });

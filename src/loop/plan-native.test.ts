@@ -1,22 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { FakeClock } from "../core";
 import {
   beginImplementRun,
   getPlanProposalSteps,
   getWorkItem,
-  insertQueuedItem,
   itemFiledIssuesSteps,
   listOutbox,
   listWorkGroupChildrenSteps,
   saveTaskModeSteps,
 } from "../db";
-import { answerSteps, findOpenQuestion } from "../questions";
-import { parsePlanResult, pawsPlanPrompt, PLAN_PROMPT } from "./plan-proposal";
+import { answerSteps, findOpenQuestion, pawsAnswererId } from "../questions";
+import { parsePlanResult, pawsPlanPrompt } from "./plan-proposal";
 import { proposePlanSteps } from "./plan-steps";
 import { questionEffects } from "./question-effects";
-import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { insertSavedWork } from "../../test/saved-work-item";
+import { seedTestWorkspace, TEST_STARTER } from "../../test/start-work";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -41,56 +40,20 @@ const PLAN = `Two steps.\n\n\`\`\`json\n${JSON.stringify({
 async function nativePlanItem(clock: FakeClock) {
   const { db, close } = await tempStore();
   open.push(close);
-  const item = await insertQueuedItem(db, { id: "W-1", sessionKey: "ses", now: clock.now() });
-  await seed(
-    db,
-    (q) =>
-      q.orm.update(q.t.workItem).set({ linearIssueId: null }).where(eq(q.t.workItem.id, item.id)),
-    (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "Acme", createdAt: 1 }),
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: "ada", linearUserId: "linear-ada", name: "Ada", email: "ada@example.test" }),
-    (q) =>
-      q.orm.insert(q.t.workspaceMember).values({
-        workspaceId: "ws",
-        userId: "ada",
-        role: "admin",
-        source: "linear",
-        active: 1,
-        checkedAt: 1,
-      }),
-    (q) =>
-      q.orm.insert(q.t.repositoryCatalog).values({
-        repository: "acme/widgets",
-        owner: "acme",
-        repo: "widgets",
-        remoteUrl: "https://github.com/acme/widgets.git",
-        defaultBranch: "main",
-        refreshedAt: 1,
-      }),
-    (q) =>
-      q.orm.insert(q.t.workStart).values({
-        itemId: item.id,
-        workspaceId: "ws",
-        idempotencyKey: "origin",
-        mode: "plan",
-        repository: "acme/widgets",
-        proposedBy: "ada",
-        proposedAt: 1,
-        startedBy: "ada",
-        startedAt: 2,
-      }),
-  );
+  await seedTestWorkspace(db, [
+    { owner: "acme", repo: "widgets", remoteUrl: "https://github.com/acme/widgets.git" },
+  ]);
+  const item = await insertSavedWork(db, {
+    id: "W-1",
+    now: clock.now(),
+    start: { mode: "plan", repository: "acme/widgets" },
+  });
   await db.transaction((q) => saveTaskModeSteps(q, item.id, "plan"));
   const { run } = await beginImplementRun(db, item.id, clock.now());
   const current = (await getWorkItem(db, item.id))!;
   const plan = parsePlanResult(PLAN);
   await db.transaction((q) =>
-    proposePlanSteps(q, current, run.id, "ses", null, null, plan, () => clock.now()),
+    proposePlanSteps(q, current, run.id, item.sessionId, null, null, plan, () => clock.now()),
   );
   return { db, item: current };
 }
@@ -98,7 +61,7 @@ async function nativePlanItem(clock: FakeClock) {
 test("Create on a plan for work in Paws saves its steps as proposed work items in its group", async () => {
   const clock = new FakeClock(20_000);
   const { db, item } = await nativePlanItem(clock);
-  const asked = (await findOpenQuestion(db, "ses"))!;
+  const asked = (await findOpenQuestion(db, item.sessionId))!;
   expect(asked.body).toContain("Create saves the steps as work in Paws");
   const proposal = await db.run((q) => getPlanProposalSteps(q, asked.id));
   expect(proposal?.parentIssueId).toBeNull();
@@ -107,10 +70,10 @@ test("Create on a plan for work in Paws saves its steps as proposed work items i
       answerSteps(
         q,
         {
-          sessionId: "ses",
+          sessionId: item.sessionId,
           deliveryId: "reply",
           body: "Create",
-          answeredBy: "ada",
+          answeredBy: pawsAnswererId(TEST_STARTER),
           now: clock.now(),
         },
         questionEffects(db, { now: clock.now() }),
@@ -134,9 +97,8 @@ test("Create on a plan for work in Paws saves its steps as proposed work items i
 });
 
 test("a plan prompt reads the repository first only when the work has one", () => {
-  const [, ...rules] = PLAN_PROMPT.split("\n\n");
+  const [, ...rules] = pawsPlanPrompt(true).split("\n\n");
   expect(rules[0]).toStartWith("Read the repository first, including its Closeout policy");
-  expect(pawsPlanPrompt(true).split("\n\n").slice(1)).toEqual(rules);
   expect(pawsPlanPrompt(false)).not.toMatch(/repository|closeout/i);
   expect(pawsPlanPrompt(false)).toEndWith(rules.at(-1)!);
 });
