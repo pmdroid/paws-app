@@ -2648,6 +2648,7 @@ export async function executeRunnerCommand(
     const launch = options.runAgent ?? runAgent;
     const checkedLaunch = async (input: RunAgentOptions) => {
       if (!codexTurn) return launch(input);
+      if (route) checkRoutedWorkspace(route.agent, input.worktreePath);
       exitPending = true;
       const result = await launch(input);
       if (!result.agentExited) throw codexFailure;
