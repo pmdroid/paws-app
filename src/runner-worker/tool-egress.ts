@@ -16,9 +16,27 @@ type Transport = {
   connect?: (address: string, family: number) => Socket;
 };
 
+export function allowedConnectHost(
+  header: Buffer,
+  allowed: ReadonlySet<string>,
+): string | undefined {
+  if (header.length > HEADER_LIMIT) return undefined;
+  const end = header.indexOf("\r\n\r\n");
+  if (end < 0 || end + 4 !== header.length) return undefined;
+  const match = /^CONNECT ([a-z0-9.-]+):443 HTTP\/1\.[01]$/.exec(
+    header.toString("utf8").split("\r\n")[0] ?? "",
+  );
+  return match?.[1] && allowed.has(match[1]) ? match[1] : undefined;
+}
+export function publicTarget(addresses: Addresses) {
+  return addresses.length && addresses.every(publicAddress) ? addresses[0] : undefined;
+}
+
 /* Security: An unshared network namespace reaches only this private socket. The host accepts HTTPS
  * CONNECT for exact manifest hostnames on port 443 and pins the public DNS result. No credentials,
- * request bodies, headers, upstream errors or scanner data are written to logs. */
+ * request bodies, headers, upstream errors or scanner data are written to logs. TLS remains end-to-end
+ * with the pinned scanner, which validates the server certificate; an HTTP CONNECT relay cannot
+ * inspect an encrypted HTTP Host header or constrain TLS virtual hosts for a hostile tool. */
 export async function openToolEgress(
   hosts: readonly string[],
   signal: AbortSignal,
@@ -69,19 +87,16 @@ export async function openToolEgress(
       if (end < 0) return;
       client.off("data", readHeader);
       client.pause();
-      const match = /^CONNECT ([a-z0-9.-]+):443 HTTP\/1\.[01]$/.exec(
-        header.toString("ascii").split("\r\n")[0] ?? "",
-      );
-      const host = match?.[1];
-      if (!host || !allowed.has(host) || end + 4 !== header.length) return refuse();
+      const host = allowedConnectHost(header, allowed);
+      if (!host) return refuse();
       void (async () => {
         try {
           const addresses = await (transport.resolve ?? ((name) => lookup(name, { all: true })))(
             host,
           );
           if (signal.aborted || client.destroyed) return;
-          const first = addresses[0];
-          if (!first || !addresses.every(publicAddress)) return refuse();
+          const first = publicTarget(addresses);
+          if (!first) return refuse();
           const remote = (
             transport.connect ??
             ((address, family) => createConnection({ host: address, family, port: 443 }))
