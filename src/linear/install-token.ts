@@ -4,10 +4,11 @@ import {
   deleteIssueSourceValueSteps,
   setIssueSourceValueSteps,
   type Db,
+  type IssueSourceInstallRecord,
   type Q,
   type Steps,
 } from "../db";
-import { closeCredentialRefreshSteps, openSecret, sealSecret, undecryptable } from "../credentials";
+import { closeCredentialRefreshSteps, openSecret, sealSecret } from "../credentials";
 import { readStoredTokenSteps, type StoredLinearToken } from "./oauth";
 import { LINEAR_INSTALL_STATE, type Installation } from "./source";
 
@@ -54,14 +55,21 @@ export function* linearSignInTokenSteps(
   return JSON.parse(secrets.open(tokenName(installId), row.value)) as StoredLinearToken;
 }
 
-/* Invariant: The connected install that holds the Paws Linear sign-in, found by its mark. */
+/* Invariant: The connected install that holds the Paws Linear sign-in, found by its mark. An install whose app Linear removed still holds it until someone reconnects, and comes after one that works. */
 export function* linearSignInInstallSteps(q: Q) {
+  let removed: IssueSourceInstallRecord | null = null;
   for (const install of yield* issueSourceInstallsSteps(q, null, "linear")) {
-    if (install.state !== "connected" || install.revokedAt !== null) continue;
+    if (install.state !== "connected") continue;
     const mark = yield* issueSourceValueSteps(q, install.id, "value", LINEAR_INSTALL_STATE.adopted);
-    if (mark !== undefined) return install;
+    if (mark === undefined) continue;
+    if (install.revokedAt === null) return install;
+    removed ??= install;
   }
-  return null;
+  return removed;
+}
+
+export function* linearSignInRemovedSteps(q: Q): Steps<boolean> {
+  return ((yield* linearSignInInstallSteps(q))?.revokedAt ?? null) !== null;
 }
 
 export const linearSignInSecrets = (secretsDir: string): Sealer => ({
@@ -79,22 +87,8 @@ export function* currentLinearSignInSteps(
   return yield* linearSignInTokenSteps(q, install.id, linearSignInSecrets(secretsDir));
 }
 
-/* Invariant: `unreadable` means a sign-in is saved but its key is gone, so Paws knows that people sign in with Linear and can't ask Linear anything. */
-export async function linearSignInState(
-  db: Db,
-  secretsDir: string,
-): Promise<"none" | "saved" | "unreadable"> {
-  try {
-    const signIn = await db.run((q) => currentLinearSignInSteps(q, secretsDir));
-    return signIn === null ? "none" : "saved";
-  } catch (error) {
-    if (undecryptable(error)) return "unreadable";
-    throw error;
-  }
-}
-
 export async function linearSignInSaved(db: Db, secretsDir: string): Promise<boolean> {
-  return (await linearSignInState(db, secretsDir)) !== "none";
+  return (await db.run((q) => currentLinearSignInSteps(q, secretsDir))) !== null;
 }
 
 // Security: Linear rotates the refresh token on use, so once the install holds the sign-in the old row's refresh must not run again.

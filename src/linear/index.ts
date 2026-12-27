@@ -221,8 +221,8 @@ export {
   currentLinearSignInSteps,
   endOldLinearRefreshSteps,
   linearSignInInstallSteps,
+  linearSignInRemovedSteps,
   linearSignInSaved,
-  linearSignInState,
   linearSignInSecrets,
   saveLinearSignInSteps,
 } from "./install-token";

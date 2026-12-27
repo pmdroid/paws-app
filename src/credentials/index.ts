@@ -12,7 +12,6 @@ export {
   sealSecret,
   decodeSecretEnvelope,
   envelopeSubkey,
-  undecryptable,
 } from "./files";
 export {
   checkSecrets,

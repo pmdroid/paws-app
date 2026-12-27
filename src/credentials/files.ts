@@ -101,13 +101,6 @@ export async function removeSecret(path: string): Promise<void> {
   store.rows.delete(name);
 }
 
-/* Invariant: The key that sealed this secret is gone or replaced. Every other failure to read it is another problem. */
-export function undecryptable(error: unknown): boolean {
-  for (let current = error; current instanceof Error; current = current.cause)
-    if (current.message.startsWith("Could not decrypt Paws credentials")) return true;
-  return false;
-}
-
 export function openSecretAt(path: string, text: string): string {
   try {
     return decodeSecretEnvelope(basename(path), text, secretKey(dirname(path)));

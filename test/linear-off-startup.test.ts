@@ -1,15 +1,19 @@
 import "./quiet-journal";
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   copyLinearStateToPluginSteps,
-  recordLinearInstallation,
-  revokeLinearInstallation,
+  restoreIssueSourceInstallSteps,
+  revokeIssueSourceInstallSteps,
   type Db,
 } from "../src/db";
 import { startPaws, type PawsProcess } from "../src/index";
-import { linearSignInSecrets, saveLinearSignInSteps } from "../src/linear";
+import {
+  linearSignInInstallSteps,
+  linearSignInSecrets,
+  saveLinearSignInSteps,
+} from "../src/linear";
 import { createAdminLink, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { migratedHome, withHomeStore } from "./helpers";
 
@@ -26,9 +30,8 @@ const PEOPLE = [
   ["cy", "member"],
 ] as const;
 
-/* A Paws that signs in with Linear: a workspace, an admin, a member and the saved app sign-in. */
 async function installation(
-  options: { change?: (db: Db) => Promise<unknown>; lostKey?: boolean; expiresAtMs?: number } = {},
+  options: { change?: (db: Db) => Promise<unknown>; expiresAtMs?: number } = {},
 ) {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
@@ -62,7 +65,7 @@ async function installation(
           actor: "app",
         },
         installation: { organizationId: "org", organizationName: "Org", appUserId: "app" },
-        secrets: linearSignInSecrets(join(home, options.lostKey ? "lost-secrets" : "secrets")),
+        secrets: linearSignInSecrets(join(home, "secrets")),
         now: 1,
       });
     });
@@ -76,7 +79,6 @@ async function installation(
   return { home, cookies };
 }
 
-/* Linear answers every request with this status. */
 function linearAnswers(status: number, body: unknown = {}) {
   globalThis.fetch = Object.assign(async () => Response.json(body, { status }), {
     preconnect: () => undefined,
@@ -106,7 +108,6 @@ async function open(home: string) {
     ((await (await get("/api/alerts", cookie)).json()) as { id: string; detail: string }[]).filter(
       ({ id }) => id.startsWith("linear_outage:"),
     );
-  /* The link that `paws admin-link` prints, opened in a browser without a session. */
   const adminLink = async () => {
     const made = await createAdminLink(paws.store, {
       publicUrl: ORIGIN,
@@ -118,7 +119,7 @@ async function open(home: string) {
     const cookie = response.headers.getSetCookie().find((c) => c.startsWith(WORKSPACE_COOKIE));
     return session(cookie?.split(";")[0]);
   };
-  return { get, session, alerts, adminLink };
+  return { store: paws.store, get, session, alerts, adminLink };
 }
 
 test("Paws opens its stored workspace while Linear is down, for people signed in and for an admin link", async () => {
@@ -147,30 +148,37 @@ test("when Linear refuses the saved sign-in, people signed in stay in and everyo
   expect(reconnecting.headers.get("location")).toContain("https://linear.app/oauth/authorize");
 });
 
-test("after Linear removes the app, Paws still starts, and only admins stay in", async () => {
-  const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
-  const { home, cookies } = await installation({
-    change: async (db) => {
-      const seen = { sessionId: "session", teamId: "team", observedAtMs: 1 };
-      await recordLinearInstallation(db, { ...scope, ...seen });
-      await revokeLinearInstallation(db, { ...scope, eventKey: "revoked", createdAtMs: 2 });
-    },
+const removeApp = (db: Db) =>
+  db.run(function* (q) {
+    const install = yield* linearSignInInstallSteps(q);
+    const now = Date.now();
+    yield* revokeIssueSourceInstallSteps(q, install!.id, { revokedAt: now, now });
   });
+
+test("after Linear removes the app, Paws still starts, only admins stay in, and they can reconnect", async () => {
+  const { home, cookies } = await installation({ change: removeApp });
   linearAnswers(401);
   const paws = await open(home);
   expect(await paws.session(cookies.ada)).toMatchObject({ userId: "ada" });
   expect(await paws.session(cookies.cy)).toMatchObject({ onboarding: true, reconnect: true });
   expect(await paws.adminLink()).toMatchObject({ userId: "ada" });
+  expect(await paws.alerts(cookies.ada)).toMatchObject([{ id: "linear_outage:reconnect" }]);
+  const reconnecting = await paws.get("/auth/linear", cookies.ada);
+  expect(reconnecting.headers.get("location")).toContain("https://linear.app/oauth/authorize");
 });
 
-test("a saved Linear sign-in that can't be decrypted turns Linear off and keeps the workspace open", async () => {
-  const { home, cookies } = await installation({ lostKey: true });
+test("when Linear removes the app while Paws runs, members are out until it is connected again", async () => {
+  const { home, cookies } = await installation({ expiresAtMs: Date.now() + 3_600_000 });
   linearAnswers(503);
-  const errors = spyOn(console, "error").mockImplementation(() => undefined);
-  cleanups.push(() => errors.mockRestore());
   const paws = await open(home);
-  expect(errors.mock.calls.flat().join("\n")).toContain("can't read its saved Linear sign-in");
   expect(await paws.session(cookies.cy)).toMatchObject({ userId: "cy" });
-  expect(await paws.adminLink()).toMatchObject({ userId: "ada" });
-  expect(await paws.alerts(cookies.ada)).toMatchObject([{ id: "linear_outage:unreadable" }]);
+  await removeApp(paws.store);
+  expect(await paws.session(cookies.cy)).toMatchObject({ onboarding: true, reconnect: true });
+  expect(await paws.session(cookies.ada)).toMatchObject({ userId: "ada" });
+  await paws.store.run(function* (q) {
+    const install = yield* linearSignInInstallSteps(q);
+    const grantStartedAt = Date.now() + 1;
+    yield* restoreIssueSourceInstallSteps(q, install!.id, { grantStartedAt, now: grantStartedAt });
+  });
+  expect(await paws.session(cookies.cy)).toMatchObject({ userId: "cy" });
 });

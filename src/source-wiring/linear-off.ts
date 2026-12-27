@@ -1,11 +1,5 @@
 import type { IssueSourceMembers } from "../plugins";
 
-/* Invariant: What stops Linear while the workspace stays open: `unreadable`, the saved sign-in can't be decrypted, or `reconnect`, Linear refused it or removed the app. */
-export type LinearOutage = "unreadable" | "reconnect";
-
-export const LINEAR_UNREADABLE =
-  "Paws can't read its saved Linear sign-in, so it runs without Linear. Restore the key it was saved with (PAWS_SECRET_KEY, or the key files in the Paws home's secrets folder), then restart Paws.";
-
 const LINEAR_SIGN_IN_PATH = "/auth/linear";
 
 const off = () => Promise.reject(new Error("Paws runs without Linear right now."));
@@ -14,18 +8,15 @@ const off = () => Promise.reject(new Error("Paws runs without Linear right now."
 export const linearOffMembers: IssueSourceMembers = { installation: off, member: off };
 
 export function linearOutageAlert(
-  outage: LinearOutage,
-  input: { publicUrl: string | null; since: number },
+  publicUrl: string | null,
+  since: number,
 ): { id: string; severity: "critical"; title: string; detail: string; since: number } {
   return {
-    id: `linear_outage:${outage}`,
+    id: "linear_outage:reconnect",
     severity: "critical",
-    title: outage === "unreadable" ? "Linear is off" : "Linear needs reconnecting",
-    detail:
-      outage === "unreadable"
-        ? LINEAR_UNREADABLE
-        : `Nobody new can sign in, and issues in Linear don't reach Paws. A workspace admin reconnects it at ${new URL(LINEAR_SIGN_IN_PATH, input.publicUrl ?? "http://localhost").href}.`,
-    since: input.since,
+    title: "Linear needs reconnecting",
+    detail: `Nobody new can sign in, and issues in Linear don't reach Paws. A workspace admin reconnects it at ${new URL(LINEAR_SIGN_IN_PATH, publicUrl ?? "http://localhost").href}.`,
+    since,
   };
 }
 

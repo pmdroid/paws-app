@@ -287,11 +287,9 @@ import {
   githubIssueCredentials,
   createSourceWiring,
   linearAdoptionChecks,
-  LINEAR_UNREADABLE,
   linearOffMembers,
   linearOutageAlert,
   opensWithoutLinear,
-  type LinearOutage,
   linearCredentialAuth,
 } from "./source-wiring";
 import {
@@ -348,7 +346,7 @@ import {
   type LinearAuth,
   linearNeedsReconnect,
   linearSignInSaved,
-  linearSignInState,
+  linearSignInRemovedSteps,
   parseLinearUserChange,
   cacheLinearMemberships,
   type LinearSource,
@@ -1033,7 +1031,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const { clientId, reconnect } = await linearClient();
     if (reconnect) return true;
     const identity = { oauthClientId: clientId, organizationId: runtime.linearOrganizationId };
-    return store.run((q) => isLinearAppRevokedSteps(q, identity));
+    return store.run(function* (q) {
+      return (yield* linearSignInRemovedSteps(q)) || (yield* isLinearAppRevokedSteps(q, identity));
+    });
   };
   if (
     publicDashboard &&
@@ -1041,7 +1041,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     (browserSetup.pending ||
       runtime.linearClientId === null ||
       // Why: With a stored workspace, Paws opens without Linear, so its admins get in and reconnect it from there.
-      ((await linearRevoked()) && (await storedLinearWorkspace(store)) === null) ||
+      ((await linearRevoked()) &&
+        (await storedLinearWorkspace(store, runtime.linearOrganizationId)) === null) ||
       (runtime.linearAccessToken === null && !(await linearSignInSaved(store, paths.secretsDir))))
   ) {
     const reconnect = await linearRevoked();
@@ -1492,52 +1493,38 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
   }
 
-  const linearUnreadable =
-    runtime.linearAccessToken === null &&
-    (await linearSignInState(store, paths.secretsDir)) === "unreadable";
-  if (linearUnreadable) console.error(LINEAR_UNREADABLE);
-  const linearOutage = async (): Promise<LinearOutage | null> => {
-    if (linearUnreadable) return "unreadable";
-    if (reconnectLinear === null) return null;
-    return linearReconnect || (await linearRevoked()) ? "reconnect" : null;
-  };
   let linearOutSince: number | null = null;
   const linearAlerts = async () => {
-    const outage = await linearOutage();
-    linearOutSince = outage === null ? null : (linearOutSince ?? Date.now());
-    if (outage === null || linearOutSince === null) return [];
-    return [linearOutageAlert(outage, { publicUrl: runtime.publicUrl, since: linearOutSince })];
+    const out = reconnectLinear !== null && (linearReconnect || (await linearRevoked()));
+    linearOutSince = out ? (linearOutSince ?? Date.now()) : null;
+    return linearOutSince === null ? [] : [linearOutageAlert(runtime.publicUrl, linearOutSince)];
   };
-  const linear = linearUnreadable
-    ? null
-    : await openLinear({
-        db: store,
-        countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
-        budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
-        secretsDir: paths.secretsDir,
-        client: linearClient,
-        wrapAuth: linearInstallAuth,
-        isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
-        onReconnect: needsReconnect,
-        env: linearEnv(runtime, envSource),
-      });
-  const linearConnection = linearUnreadable
-    ? null
-    : await openLinearConnection({
-        db: store,
-        secretsDir: paths.secretsDir,
-        env: linearEnv(runtime, envSource),
-        client: linearClient,
-        wrapAuth: linearInstallAuth,
-        isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
-        onReconnect: needsReconnect,
-        ledger: createLinearLedger({
-          countItem: async (itemId) => await countLinearRequest(store, itemId),
-          shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
-        }),
-      });
+  const linear = await openLinear({
+    db: store,
+    countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
+    budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
+    secretsDir: paths.secretsDir,
+    client: linearClient,
+    wrapAuth: linearInstallAuth,
+    isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    onReconnect: needsReconnect,
+    env: linearEnv(runtime, envSource),
+  });
+  const linearConnection = await openLinearConnection({
+    db: store,
+    secretsDir: paths.secretsDir,
+    env: linearEnv(runtime, envSource),
+    client: linearClient,
+    wrapAuth: linearInstallAuth,
+    isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    onReconnect: needsReconnect,
+    ledger: createLinearLedger({
+      countItem: async (itemId) => await countLinearRequest(store, itemId),
+      shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
+    }),
+  });
 
-  if (publicDashboard && !linearUnreadable && (await linearSignInSaved(store, paths.secretsDir)))
+  if (publicDashboard && (await linearSignInSaved(store, paths.secretsDir)))
     await linearInstallAuth(
       await createLinearAuth({
         db: store,
@@ -1624,7 +1611,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } else if (publicDashboard) {
     const signsIn =
       linear?.issueLifecycle && linear.tracker && linearTaskAccess ? linearConnection : null;
-    if (signsIn === null && (await storedLinearWorkspace(store)) === null) {
+    if (
+      signsIn === null &&
+      (await storedLinearWorkspace(store, runtime.linearOrganizationId)) === null
+    ) {
       releaseSettings();
       await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
       await database.close();
@@ -3199,6 +3189,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ? await store.run((q) => workspaceForOrganizationSteps(q, organizationId))
               : null;
             const actorId = await store.run((q) => delegatedLinearUserIdSteps(q, item.id));
+            // Why: A denial cancels the work, so a Paws that signs in with Linear and runs without it holds the work instead.
+            if (!members && !githubSignIn)
+              throw new Error("Paws can't check Linear memberships right now.");
             if (!currentWorkspace?.organizationId || !actorId || !session?.teamId || !members)
               return deny(false);
             const currentOrganizationId = currentWorkspace.organizationId;
