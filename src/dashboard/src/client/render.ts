@@ -493,7 +493,7 @@ function issuePage(
   const preview = snapshot.preview;
   const previewLink =
     preview && safeHref(preview.url)
-      ? `<div id="live-preview" class="issue-status-row"><a class="btn compact" target="_blank" rel="noopener noreferrer" href="${esc(preview.url)}">Open live preview</a>${preview.head ? `<button type="button" class="btn compact" data-approve-preview="${esc(JSON.stringify(preview))}">Approve ${esc(preview.head.slice(0, 7))}</button>` : ""}<small class="issue-started">Tailnet access required</small></div>`
+      ? `<div id="live-preview" class="issue-status-row"><a class="btn compact" target="_blank" rel="noopener noreferrer" href="${esc(preview.url)}">Open live preview</a>${preview.head ? `<button type="button" class="btn compact" data-approve-preview="${esc(JSON.stringify(preview))}">Approve ${esc(preview.head.slice(0, 7))}</button>` : ""}</div>`
       : "";
   const itemSession = item.session?.id ?? item.runId ?? item.workItemId ?? "";
   for (const question of snapshot.questions) {

@@ -449,14 +449,14 @@ export async function probeRunnerCoordinator(
       return { controlPlaneUrl: config.controlPlaneUrl, runnerApiUrl: config.runnerApiUrl };
     };
     const derived = await advertised();
-    const separate = await advertised("https://paws.example.ts.net:8788");
+    const separate = await advertised("https://paws.example.test:8788");
     assert.deepEqual(derived, {
       controlPlaneUrl: "https://paws.example.invalid",
       runnerApiUrl: `https://paws.example.invalid:${firstPort}`,
     });
     assert.deepEqual(separate, {
       controlPlaneUrl: "https://paws.example.invalid",
-      runnerApiUrl: "https://paws.example.ts.net:8788",
+      runnerApiUrl: "https://paws.example.test:8788",
     });
     await coordinator.stop();
     coordinator = await openRunnerCoordinator({ ...options, port: firstPort });

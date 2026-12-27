@@ -41,7 +41,7 @@ export function vmPluginKeyChecks(
       typeof plugin.checkKey !== "function" ||
       !vmKeyOf(plugin.definition) ||
       knownVm(id) ||
-      ["host", "tailscale", "constructor"].includes(id)
+      ["host", "constructor"].includes(id)
     )
       continue;
     const check = plugin.checkKey.bind(plugin);

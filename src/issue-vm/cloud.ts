@@ -1,3 +1,4 @@
+import { updateSettingSteps } from "../db";
 import {
   createRunnerEnrollmentSteps,
   issueVmByIdSteps,
@@ -57,7 +58,7 @@ export type CloudIssueVmDriverOptions = {
   /* Why: A VM joins the tailnet as a lasting device. Removing it when the VM is gone keeps the
    * tailnet from filling with dead machines.
    */
-  forgetTailnetDevice?: (vmId: string) => Promise<unknown>;
+  forgetTailnetDevice?: (vmId: string, provider: string) => Promise<unknown>;
 };
 
 export async function issueVmProviderVmId(store: Db, name: string): Promise<string | null> {
@@ -98,11 +99,22 @@ function recordingJoins(store: Db, now: () => number, bootstrap: RunnerBootstrap
   return {
     ...bootstrap,
     async joinTailnet(vm) {
+      const record = (ok: boolean) =>
+        store.run((q) =>
+          updateSettingSteps(
+            q,
+            "network-reach.v1",
+            () => JSON.stringify({ vm, ok, at: now() }),
+            now(),
+          ),
+        );
       try {
         const joined = await bootstrap.joinTailnet(vm);
+        await record(true);
         if (joined === "joined") await recordTailnetJoin(store, { vm, outcome: joined, at: now() });
         return joined;
       } catch (error) {
+        if (isBootstrapError(error) && !error.join) await record(false);
         if (isBootstrapError(error) && error.join !== undefined)
           await recordTailnetJoin(store, { vm, outcome: error.join, at: now() });
         throw error;
@@ -303,7 +315,7 @@ export function createCloudIssueVmDrivers(
         async delete(id, call) {
           await driver.delete(id, call);
           // Why: The VM is already gone. A tailnet that can't be reached must not keep the delete open.
-          await forget(id).catch((error: unknown) =>
+          await forget(id, provider).catch((error: unknown) =>
             journalCaught(error, "cloud.forgetTailnetDevice", null),
           );
         },

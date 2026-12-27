@@ -48,7 +48,12 @@ export function listeningInodes(table: string, port: number): string[] {
         fields[3] === "0A" &&
         Number.parseInt(fields[1]!.split(":")[1] ?? "", 16) === port,
     )
-    .map((fields) => fields[9]!);
+    .map((fields) => {
+      // Security: A preview that ignores HOST and binds every interface must be stopped.
+      if (/^0+:/.test(fields[1]!))
+        throw new Error("Preview must listen on HOST, not all interfaces.");
+      return fields[9]!;
+    });
 }
 
 function alive(pid: number): boolean {
@@ -90,9 +95,9 @@ export function createLivePreviewSystem(options: { lockDirectory: string }): Liv
         },
       };
     },
-    answers(port) {
+    answers(port, address = "127.0.0.1") {
       return new Promise((done) => {
-        const socket = connect({ host: "127.0.0.1", port, timeout: 1000 });
+        const socket = connect({ host: address, port, timeout: 1000 });
         const finish = (ok: boolean) => {
           socket.destroy();
           done(ok);
@@ -132,10 +137,7 @@ export function createLivePreviewSystem(options: { lockDirectory: string }): Liv
       for (const pid of found) for (const child of children.get(pid) ?? []) found.add(child);
       return found;
     },
-    async freePort(slot) {
-      const status = await this.tailscale(["serve", "status", "--json"]);
-      if (status.code !== 0) return null;
-      const config = JSON.parse(status.stdout) as { TCP?: Record<string, unknown> };
+    async freePort(slot, used = []) {
       // Invariant: Concurrent slots draw from disjoint subsets of the range.
       const available: number[] = [];
       for (
@@ -143,7 +145,7 @@ export function createLivePreviewSystem(options: { lockDirectory: string }): Liv
         p <= PREVIEW_PORT_RANGE.last;
         p += PREVIEW_SLOT_LIMIT
       ) {
-        if (!config?.TCP?.[p]) available.push(p);
+        if (!used.includes(p)) available.push(p);
       }
       while (available.length) {
         const p = available.splice(randomInt(available.length), 1)[0]!;
@@ -171,18 +173,15 @@ export function createLivePreviewSystem(options: { lockDirectory: string }): Liv
       }
       return null;
     },
-    tailscale(args) {
+    run(binary, args) {
+      if (!/^[a-z][a-z0-9-]+$/.test(binary)) throw new Error("Invalid network binary.");
       return new Promise((done) => {
-        execFile(
-          Bun.which("tailscale") ?? "/usr/bin/tailscale",
-          [...args],
-          { timeout: 30_000 },
-          (error, stdout, stderr) =>
-            done({
-              code: error ? (typeof error.code === "number" ? error.code : 1) : 0,
-              stdout,
-              stderr: stderr || (error?.message ?? ""),
-            }),
+        execFile("/usr/bin/" + binary, [...args], { timeout: 30_000 }, (error, stdout, stderr) =>
+          done({
+            code: error ? (typeof error.code === "number" ? error.code : 1) : 0,
+            stdout,
+            stderr: stderr || (error?.message ?? ""),
+          }),
         );
       });
     },

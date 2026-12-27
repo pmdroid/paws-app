@@ -1,3 +1,4 @@
+import { networkFor } from "../network";
 import { randomBytes } from "node:crypto";
 import {
   changeWorkspaceWebhooksSteps,
@@ -29,7 +30,7 @@ const error = (message: string, status: number) => jsonResponse({ error: message
 
 const NEW_SUBSCRIPTION_KEYS = new Set(["url", "projectId", "events"]);
 
-function newSubscription(value: unknown) {
+function newSubscription(value: unknown, store: Db) {
   if (typeof value !== "object" || !value || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
   const projectId = input.projectId ?? null;
@@ -46,7 +47,7 @@ function newSubscription(value: unknown) {
     return null;
   try {
     return {
-      url: webhookUrl(input.url).href,
+      url: webhookUrl(input.url, { networks: networkFor(store)?.addresses }).href,
       projectId,
       events: input.events as WebhookEventType[],
     };
@@ -93,7 +94,10 @@ export async function manageWorkspaceWebhooks(
   if (!mutationLimit.take(workspaceId).allowed)
     return error("Too many webhook changes. Try again in a minute.", 429);
   if (path === WORKSPACE_WEBHOOKS_PATH && request.method === "POST") {
-    const input = newSubscription(await readBoundedJson(request, 4096).catch(() => null));
+    const input = newSubscription(
+      await readBoundedJson(request, 4096).catch(() => null),
+      options.store,
+    );
     if (!input)
       return error(
         "Choose a public HTTPS URL, known events, and one approved project or all projects.",
@@ -163,7 +167,7 @@ export async function manageWorkspaceWebhooks(
             subscriptionId: id,
             signal: request.signal,
           },
-          options.transport,
+          { networks: networkFor(options.store)?.addresses, ...options.transport },
         );
         if (status < 200 || status > 299) throw new Error("Webhook test refused.");
       } catch {

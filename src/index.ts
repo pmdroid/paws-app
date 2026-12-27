@@ -1,3 +1,4 @@
+import { createNetworkHost } from "./settings";
 import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
@@ -50,13 +51,12 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import {
   createVmProviderChecks,
-  tailnetSetupKeyCheck,
   vmPluginKeyChecks,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
-import { tailscaleAuthKeyReader, latestRunnerRelease } from "./provisioning";
-import { createTailnetKeys, type TailscaleFetch } from "./tailnet";
+import { latestRunnerRelease } from "./provisioning";
+
 import {
   envelopeSubkey,
   loadSecretKey,
@@ -586,7 +586,7 @@ export type StartOptions = {
   evidenceObjects?: EvidenceObjects;
   refreshRepositories?: boolean;
   issueVmDrivers?: IssueVmDrivers;
-  tailscaleFetch?: TailscaleFetch;
+
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
   /* Why: Stops this Paws and starts it again. Without it the dashboard says how to restart by hand. */
   restart?: () => void;
@@ -808,11 +808,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close().catch(() => undefined);
       throw error;
     }));
+  const networks = createNetworkHost(database.store, paths);
   const startedPlugins = await startInstalledPlugins({
     store: database.store,
     folder: paths.tmpDir,
     off: pluginsOff,
     vmHost,
+    networkHost: networks.host,
     githubPeople: githubSignIn || local,
     codeHost: options?.gitHub !== undefined,
     runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
@@ -908,6 +910,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     console.warn(
       `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Issue VMs, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
     );
+  const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], [
+    runnerAddress?.url ?? null,
+    runnerAddress?.enrollment?.url ?? runtime.publicUrl,
+  ]);
+  const network = activeNetwork.plugin;
+  const networkId = "network:" + activeNetwork.settings.network;
   const s3 = await Promise.try(() =>
     options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(paths.home),
   ).catch(async (error: unknown) => {
@@ -1054,6 +1062,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : [{ definition: provider.definition }];
       }) ?? []),
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
+      ...(installedPlugins.networks ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
       ...(withoutLinear && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
@@ -1706,11 +1715,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       journalCaught(caughtError1, "index.startPaws", null);
       return undefined;
     });
-  const tailnetKeys = createTailnetKeys({
-    read: tailscaleAuthKeyReader(paths.home),
-    ...(options?.tailscaleFetch ? { fetch: options.tailscaleFetch } : {}),
-  });
   const vmProviderChecks = createVmProviderChecks({
+    networkRevision: networks.revision,
     db: store,
     home: paths.home,
     checks: {
@@ -1719,7 +1725,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         [exeDevVm, boatVm].filter((plugin) => plugin !== null),
         installedPlugins.vmProviders,
       ),
-      tailscale: tailnetSetupKeyCheck(tailnetKeys),
+      ...(network?.check
+        ? {
+            [networkId]: async (signal: AbortSignal) => {
+              const result = await network.check!(signal);
+              return result ? { ...result, facts: [...result.facts] } : null;
+            },
+          }
+        : {}),
     },
   });
   const installedVms = installedPlugins.vmProviders;
@@ -1754,7 +1767,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     setupVms,
     preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
     onPhase: reportIssueVmPhaseSteps,
-    forgetTailnetDevice: (vmId) => tailnetKeys.forgetDevice(vmId),
+    forgetTailnetDevice: network?.forgetMachine
+      ? (vmId, provider) =>
+          network.forgetMachine!({ vmId, provider, name: "paws-iv-" + vmId.toLowerCase() })
+      : undefined,
   });
   const issueVmProviders = () =>
     options?.issueVmDrivers
@@ -1764,7 +1780,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...setupVms.filter((vm) => vm.canPlace()).map(({ definition }) => definition.name),
         ];
   const issueVmBootstrap = createIssueVmBootstrap({
-    tailnetKeys,
+    network,
+    direct: activeNetwork.settings.direct,
     previewTag: async (name) => {
       const id = /^paws-(?:iv-|vm-)?([a-z0-9]{26})$/.exec(name)?.[1];
       if (!id) return null;
@@ -1923,6 +1940,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (!coordinator?.transcripts) throw new Error("Remote transcript storage is unavailable.");
         return {
           agents: createRemoteAgentRunner({
+            local,
             store,
             ...coordinator,
             fetchCandidate: fetchRunnerCandidate,
@@ -2560,6 +2578,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           availableSources: issueSources.available,
           installations: vmPlugins.installations,
           vms: vmPlugins.vms,
+          networks: installedPlugins.networks,
           forWorkspace,
           githubIssues,
           ...(installedPlugins.extensions?.length
@@ -2747,7 +2766,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           installations: vmPlugins.installations.filter(
             ({ definition }) =>
               runSettingsOf(definition) &&
-              !["event-source", "agent-tool", "secrets-provider"].includes(definition.kind),
+              !["network", "event-source", "agent-tool", "secrets-provider"].includes(
+                definition.kind,
+              ),
           ),
           granted: options?.pluginGrant,
         },

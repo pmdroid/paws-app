@@ -1,27 +1,16 @@
 import { vmProviderCheckSteps, type Db, type VmProviderCheckRow } from "../db";
 import type { TailnetJoinOutcome } from "../provisioning";
-import { checkTailnetSetup, type TailnetKeys } from "../tailnet";
-import {
-  saveVmProviderCheck,
-  type VmProviderCheckResult,
-  type VmProviderOptionalKeyCheck,
-} from "./checks";
+import { networkFor } from "../network";
+import { saveVmProviderCheck, type VmProviderCheckResult } from "./checks";
 
 export type TailnetJoin = { vm: string; outcome: TailnetJoinOutcome; at: number };
-
-/* Why: Only an OAuth client can be checked from Paws. A pasted auth key is tested by the next join. */
-export function tailnetSetupKeyCheck(keys: Pick<TailnetKeys, "api">): VmProviderOptionalKeyCheck {
-  return async (signal) => {
-    const api = keys.api();
-    return api === null ? null : checkTailnetSetup(api, signal);
-  };
-}
 
 /* Why: A join adds what it proved to the setup check's facts instead of replacing them, so a fix
  * the check asked for stays in view after a VM joins.
  */
 export async function recordTailnetJoin(db: Db, join: TailnetJoin): Promise<VmProviderCheckRow> {
-  const previous = await db.run((q) => vmProviderCheckSteps(q, "tailscale"));
+  const id = "network:" + (networkFor(db)?.settings.network ?? "direct");
+  const previous = await db.run((q) => vmProviderCheckSteps(q, id));
   const result = tailnetJoinResult(join);
   const kept = previous?.facts.filter((fact) => fact.name !== "join") ?? [];
   const merged: VmProviderCheckResult = {
@@ -31,7 +20,7 @@ export async function recordTailnetJoin(db: Db, join: TailnetJoin): Promise<VmPr
       : {}),
     facts: [...kept, ...result.facts],
   };
-  return saveVmProviderCheck(db, "tailscale", merged, join.at, previous);
+  return saveVmProviderCheck(db, id, merged, join.at, previous);
 }
 
 function tailnetJoinResult({ vm, outcome, at }: TailnetJoin): VmProviderCheckResult {
@@ -40,27 +29,26 @@ function tailnetJoinResult({ vm, outcome, at }: TailnetJoin): VmProviderCheckRes
     case "joined":
       return {
         state: "working",
-        message: "A new VM joined the tailnet.",
+        message: "A new VM joined the network.",
         facts: [{ name: "join", text: `${vm} joined at ${when}`, level: "ok" }],
       };
     case "unapproved":
       return {
         state: "limited",
-        message:
-          "The key works, but new machines wait for approval in the Tailscale admin console.",
+        message: "The key works, but new machines wait for approval in the network admin console.",
         facts: [{ name: "join", text: `${vm} waited for approval at ${when}`, level: "warn" }],
       };
     case "rejected":
       return {
         state: "rejected",
         message:
-          "Tailscale refused the key: it is expired or revoked, or the OAuth client can't make tagged keys.",
+          "The network refused the key: it is expired or revoked, or the OAuth client can't make tagged keys.",
         facts: [{ name: "join", text: `${vm} was refused at ${when}`, level: "error" }],
       };
     case "failed":
       return {
         state: "unreachable",
-        message: "The last tailnet join failed for a reason other than the key.",
+        message: "The last network join failed for a reason other than the key.",
         facts: [{ name: "join", text: `${vm} could not join at ${when}`, level: "error" }],
       };
   }

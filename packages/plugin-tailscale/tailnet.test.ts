@@ -10,7 +10,7 @@ import {
   tailscaleCredentialKind,
   TAILNET_KEY_EXPIRY_SECONDS,
   TailnetKeyError,
-} from "../src/tailnet";
+} from "./src";
 
 const VM_ID = "01jfknfl5wz3fa2gnoawtqnov7";
 const VM = `paws-iv-${VM_ID}`;

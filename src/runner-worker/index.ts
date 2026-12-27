@@ -19,6 +19,7 @@ import {
   startLivePreview,
   type LivePreview,
   type LivePreviewSystem,
+  type NetworkLoader,
 } from "../live-preview";
 import {
   commandAgentPackage,
@@ -298,6 +299,7 @@ export interface RunnerWorkerOptions {
   checkpointPublished?: (sequence: number) => string | null;
   checkpointIntervalMs?: number;
   livePreviewSystem?: LivePreviewSystem;
+  loadNetwork?: NetworkLoader;
   codeAddress?: () => string | undefined;
   githubRead?: GitHubReadSource;
   githubReadFailures?: () => readonly GitHubReadFailure[];
@@ -3050,6 +3052,7 @@ export async function executeRunnerCommand(
     if (runCommand?.livePreview && toolchainQuestion === undefined && !options.preserveStalled)
       preview = startLivePreview({
         preview: runCommand.livePreview,
+        loadNetwork: options.loadNetwork,
         secretEnv: envByTarget.preview,
         runner: runCommand.runnerId,
         worktree,
@@ -3721,6 +3724,7 @@ function installedProgram(
 }
 
 export async function runRunnerWorker(options: {
+  loadNetwork?: NetworkLoader;
   pluginInstallation?: { base: string; status: string };
   // Security: Only the local installation can supply the executable and its sign-in mode.
   providerIntegration?: {
@@ -3797,6 +3801,7 @@ export async function runRunnerWorker(options: {
     );
   return executeRunnerCommand({
     job,
+    loadNetwork: options.loadNetwork,
     ...(installed ? { launch: { command: installed.command, args: installed.args } } : {}),
     ...(packaged && program && "review" in program && program.review
       ? { providerCli: () => program.review! }

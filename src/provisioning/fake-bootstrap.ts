@@ -51,7 +51,7 @@ const STEP: Record<FakeBootstrapCall["step"], BootstrapStep> = {
   installStatus: "status",
   installFailure: "status",
   stageToken: "token",
-  joinTailnet: "tailnet",
+  joinTailnet: "network",
   enroll: "enroll",
   startRunner: "start",
   resetIdentity: "reset",

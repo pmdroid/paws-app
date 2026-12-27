@@ -174,7 +174,7 @@ export function createRemoteIssueVms({
           await bootstrap.stageToken(input.name, await input.mintToken());
         },
         joinTailnet() {
-          budget.check("joining the tailnet");
+          budget.check("checking the network");
           return bootstrap.joinTailnet(input.name);
         },
         async enroll() {

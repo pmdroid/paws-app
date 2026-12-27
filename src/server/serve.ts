@@ -1,3 +1,4 @@
+import { networkFor } from "../network";
 import { manageHelpers, hasHelperKeySteps } from "../helper-models";
 import { repositoryIdOf } from "../core";
 import type { IssueIntake } from "../issue-intake";
@@ -552,7 +553,12 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         current?.timeout(received, 0);
       const operation = (async () =>
         (workspaceAccess?.mode === "local"
-          ? refuseLocalRequest(received, { peer, listening: current?.url, published })
+          ? refuseLocalRequest(received, {
+              peer,
+              listening: current?.url,
+              published,
+              networks: networkFor(options.store ?? options.db ?? options)?.addresses,
+            })
           : null) ??
         (options.closed ? closedResponse(request, options.closed) : null) ??
         (workspaceAccess && store && new URL(request.url).pathname === WEBHOOK_SETUP_REDEEM_PATH

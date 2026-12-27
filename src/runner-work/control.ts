@@ -1,3 +1,4 @@
+import { networkFor, isPrivateAddress } from "../network";
 import {
   workAdmissionSteps,
   currentWorkAdmissionSteps,
@@ -1579,6 +1580,15 @@ export function createRunnerWork(options: {
             preview.checks.some((id) => !command.livePreview?.checks?.some((c) => c.id === id))
           )
             throw new Error("Unknown preview check");
+          if (preview.type === "preview" && preview.url) {
+            const url = new URL(preview.url);
+            if (
+              url.protocol === "http:" &&
+              (!isPrivateAddress(url.hostname, networkFor(store)?.addresses) ||
+                Number(url.port) !== command.livePreview.port)
+            )
+              throw new Error("Preview address outside the assigned network or port.");
+          }
           yield* recordPreviewSteps(
             q,
             command.itemId,

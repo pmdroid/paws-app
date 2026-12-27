@@ -11,8 +11,8 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
   exporter: ["opentelemetry", "parquet"],
   "issue-provider": ["github", "github-issues", "jira", "linear"],
   stage: ["checks", "implement", "review"],
-  "vm-provider": ["boat", "exe-dev", "hetzner", "host", "tailscale"],
-  network: ["direct"],
+  "vm-provider": ["boat", "exe-dev", "hetzner", "host"],
+  network: ["direct", "tailscale"],
 };
 
 export type MovedPlugin = Readonly<{
@@ -26,6 +26,13 @@ export type MovedPlugin = Readonly<{
 
 /* Security: Paws' own plugins that have a package. Only that package may use the ID, also after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
+  {
+    kind: "network",
+    id: "tailscale",
+    label: "Tailscale",
+    package: "@pmdroid/paws-plugin-tailscale",
+    release: null,
+  },
   {
     kind: "secrets-provider",
     id: "1password",

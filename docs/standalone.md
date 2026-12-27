@@ -200,7 +200,7 @@ Delegate an issue to Paws in Linear, and it starts work on a [folder of this com
    http://127.0.0.1:8787/api/settings/issue-sources/linear/callback
    ```
 
-   If you open Paws at its MagicDNS name, start with `https://<computer>.<tailnet>.ts.net:8787` instead.
+   If you open Paws at its MagicDNS name, start with `https://<full-magicdns-name>:8787` instead.
 
 4. In **Workspace › Integrations**, enter the app's client ID and client secret under Linear, save, and select **Connect**. Approve Paws in Linear.
 5. Open **Settings › Your account**, select **Link** next to Linear, and sign in with your own Linear account. Until you do, Paws starts nothing and adds a link to this page to the issue instead.
@@ -223,9 +223,9 @@ Paws can also work on your GitHub repositories and open pull requests there. It 
    http://127.0.0.1:8787/auth/github-attribution/callback
    ```
 
-   If you open Paws at its MagicDNS name, start with `https://<computer>.<tailnet>.ts.net:8787` instead.
+   If you open Paws at its MagicDNS name, start with `https://<full-magicdns-name>:8787` instead.
 
-3. For the webhook, first [let webhooks in](#let-webhooks-in). The webhook URL is `https://<computer>.<tailnet>.ts.net/webhooks/github`, and you choose the webhook secret yourself. Without webhooks, turn **Active** off and still make up a secret, because Paws asks for one. Paws then checks CI and merges only about every 15 minutes, comments and reviews on a pull request don't reach the agent, and nothing starts from GitHub Issues.
+3. For the webhook, first [let webhooks in](#let-webhooks-in). The webhook URL is `https://<full-magicdns-name>/webhooks/github`, and you choose the webhook secret yourself. Without webhooks, turn **Active** off and still make up a secret, because Paws asks for one. Paws then checks CI and merges only about every 15 minutes, comments and reviews on a pull request don't reach the agent, and nothing starts from GitHub Issues.
 4. Open **Workspace › Integrations** and select **Set up GitHub App**. Enter the App ID, client ID, client secret, private key and webhook secret, and save.
 5. Select **Sign in with GitHub** there, install the App on your repositories, choose the ones Paws can work on, and save. Each needs `.agents/paws.yaml` and a [Closeout policy](closeout-policy.md) on its main branch before Paws changes code.
 6. Open **Settings › Your account** and link your own account under **GitHub credit**. Paws knows you on GitHub only through this link.
@@ -243,7 +243,7 @@ Linear and GitHub can only send webhooks to a public address, and the dashboard 
 
    ```sh
    PAWS_WEBHOOK_PORT=8790
-   PAWS_WEBHOOK_URL=https://<computer>.<tailnet>.ts.net
+   PAWS_WEBHOOK_URL=https://<full-magicdns-name>
    ```
 
 2. Point the Funnel at that port. The first time, Tailscale asks you to allow Funnel for your tailnet:
@@ -253,7 +253,7 @@ Linear and GitHub can only send webhooks to a public address, and the dashboard 
    ```
 
 3. **For Linear**, copy the **Webhook URL** under Linear in **Workspace › Integrations**. It's there once Linear is connected. In the Linear app's settings, turn on webhooks, paste the address, and choose **Agent session events**, **Issues**, **Comments** and **Inbox notifications**. Then copy the app's webhook signing secret into **Webhook signing secret** in Paws and save.
-4. **For GitHub**, open the GitHub App's settings, turn on **Active** under **Webhook** and enter `https://<computer>.<tailnet>.ts.net/webhooks/github`. Use the webhook secret that you entered in Paws.
+4. **For GitHub**, open the GitHub App's settings, turn on **Active** under **Webhook** and enter `https://<full-magicdns-name>/webhooks/github`. Use the webhook secret that you entered in Paws.
 
 Never point the Funnel at `8787`, the dashboard's port. Paws refuses what comes through a Funnel there, but only the webhook port is made for it. Don't use `tailscale funnel --tcp` either: it hides that a request came from outside.
 

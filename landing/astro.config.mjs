@@ -6,7 +6,6 @@ export default defineConfig({
   devToolbar: { enabled: false },
   vite: {
     server: {
-      allowedHosts: ["agentbox.taile07e4.ts.net"],
       fs: { allow: ["../deploy/linux"] },
     },
   },

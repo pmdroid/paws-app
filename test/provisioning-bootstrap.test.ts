@@ -1,3 +1,4 @@
+import { tailscalePlugin } from "./network-fixture";
 import { expect, test } from "bun:test";
 import { constants, createHash, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import {
@@ -1194,6 +1195,7 @@ test("sealing an image removes staged secrets and the tailnet identity, and refu
   const exe = setup();
   const boot = createRunnerBootstrap({
     ...options(exe),
+    network: { ...tailscalePlugin().join!, install: undefined },
     provider: {
       ...exe,
       execVm: async (_vm: string, command: string) => {

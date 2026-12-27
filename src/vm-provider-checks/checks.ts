@@ -1,9 +1,4 @@
-import {
-  readTailscaleAuthKey,
-  readVmProviderToken,
-  tailscaleAuthKeyStatus,
-  vmProviderTokenStatus,
-} from "../config";
+import { readVmProviderToken, vmProviderTokenStatus } from "../config";
 import { refreshStoredSecrets } from "../credentials";
 import {
   deleteVmProviderCheckSteps,
@@ -42,6 +37,7 @@ export type VmProviderChecksOptions = {
   checks: Partial<Record<VmProviderKeyName, VmProviderKeyCheck | VmProviderOptionalKeyCheck>>;
   now?: () => number;
   timeoutMs?: number;
+  networkRevision?: (id: string) => Promise<string | null>;
 };
 
 export type VmProviderChecks = {
@@ -89,17 +85,14 @@ export function createVmProviderChecks(options: VmProviderChecksOptions): VmProv
     signal = new AbortController().signal,
   ) {
     const key = () => {
-      const tailscale = name === "tailscale";
-      const status = tailscale
-        ? tailscaleAuthKeyStatus(options.home)
-        : vmProviderTokenStatus(options.home, name);
-      if (status !== "readable") return null;
-      return tailscale
-        ? readTailscaleAuthKey(options.home, false)
-        : readVmProviderToken(options.home, name, false);
+      if (name.startsWith("network:"))
+        return options.networkRevision?.(name.slice("network:".length)) ?? name;
+      return vmProviderTokenStatus(options.home, name) === "readable"
+        ? readVmProviderToken(options.home, name, false)
+        : null;
     };
     await refreshStoredSecrets();
-    const checked = key();
+    const checked = await key();
     if (checked === null) {
       await options.db.run((q) => deleteVmProviderCheckSteps(q, name));
       return null;
@@ -109,7 +102,7 @@ export function createVmProviderChecks(options: VmProviderChecksOptions): VmProv
     const previous = await options.db.run((q) => vmProviderCheckSteps(q, name));
     // Invariant: A late check must not replace the result for a different or deleted key.
     await refreshStoredSecrets();
-    if (!canCheck(name) || key() !== checked) return null;
+    if (!canCheck(name) || (await key()) !== checked) return null;
     return saveVmProviderCheck(options.db, name, result, now(), previous);
   }
 

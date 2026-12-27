@@ -1,8 +1,9 @@
+import { releaseTailnetIssueVmHoldsSteps } from "../src/db";
+import { testNetwork } from "./network-fixture";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
 import { testOwnVms } from "./vm-providers";
 import { afterEach, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
 import { activeIssueVmProviderHoldsSteps, vmProviderCheckSteps, type IssueVm } from "../src/db";
 import {
   createIssueVmDrivers,
@@ -12,8 +13,6 @@ import {
 } from "../src/issue-vm";
 import { createFakeBoat, createFakeBootstrap, type TailnetJoinFailure } from "../src/provisioning";
 import { createFakeExeDev } from "./fake-exe-dev";
-import { handleRunnerVmKeysSettingsRequest } from "../src/settings";
-import { tempHome } from "./helpers";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -79,7 +78,9 @@ async function world(forgetTailnetDevice?: (vmId: string) => Promise<unknown>) {
       IssueVm[]
     >;
   const holds = () => db.run((q) => activeIssueVmProviderHoldsSteps(q, "ws", Date.now()));
-  const check = async () => (await db.run((q) => vmProviderCheckSteps(q, "tailscale")))?.state;
+  testNetwork(db, "test-network");
+  const check = async () =>
+    (await db.run((q) => vmProviderCheckSteps(q, "network:tailscale")))?.state;
   const refuse = (join: TailnetJoinFailure = "rejected") =>
     bootstrap.fail("joinTailnet", REFUSED, 1, join);
   return { db, boat, driver: driver!, sweep, place, vms, holds, check, refuse };
@@ -128,24 +129,14 @@ test("the Tailscale check reads rejected after a refused join and working after 
   expect(await w.check()).toBe("working");
 });
 
-test("saving a Tailscale auth key clears the hold, so the waiting item gets a new VM", async () => {
+test("releasing a network provider hold lets placement resume, so the waiting item gets a new VM", async () => {
   const w = await world();
   w.refuse();
   await w.place("PAS-1");
   await w.sweep();
   await w.sweep();
   expect(await w.vms()).toHaveLength(1);
-  const home = tempHome();
-  closers.push(() => rmSync(home, { recursive: true, force: true }));
-  const saved = await handleRunnerVmKeysSettingsRequest(
-    new Request("http://127.0.0.1:8787/api/settings/runner-vm-keys", {
-      method: "PUT",
-      headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
-      body: JSON.stringify({ tailscale: "tskey-auth-new" }),
-    }),
-    { home, csrfToken: "csrf", role: "admin", store: w.db, audit: async () => undefined },
-  );
-  expect(saved?.status).toBe(200);
+  await w.db.run((q) => releaseTailnetIssueVmHoldsSteps(q));
   expect(await w.holds()).toEqual([]);
   await w.place("PAS-1");
   await w.sweep();

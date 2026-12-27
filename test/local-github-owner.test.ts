@@ -158,8 +158,8 @@ test.each<[string, "local" | "connected", string | null]>([
   ["http://127.0.0.1:8787", "local", "http://127.0.0.1:8787"],
   ["http://localhost:8787", "local", "http://localhost:8787"],
   ["http://[::1]:8787", "local", "http://[::1]:8787"],
-  ["https://agentbox.example.ts.net:8790", "local", "https://agentbox.example.ts.net:8790"],
-  ["http://agentbox.example.ts.net:8790", "local", null],
+  ["https://agentbox.example.test:8790", "local", "https://agentbox.example.test:8790"],
+  ["http://agentbox.example.test:8790", "local", null],
   ["http://192.168.1.20:8787", "local", null],
   ["http://127.0.0.1.example.com", "local", null],
 ])("GitHub setup at %s in a %s Paws", (address, mode, origin) => {

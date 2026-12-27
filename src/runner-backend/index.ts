@@ -361,6 +361,7 @@ function snapshotCommit(workspace: string, repository: { owner: string; repo: st
 }
 
 export function createRemoteAgentRunner(options: {
+  local?: boolean;
   store: Db;
   work: RunnerWork;
   results: RunnerResults;
@@ -2241,7 +2242,7 @@ export function createRemoteAgentRunner(options: {
                             }
                           : {}),
                         ...(secrets ? { secrets } : {}),
-                        ...(dedicated && input.livePreview
+                        ...((dedicated || options.local) && input.livePreview
                           ? {
                               livePreview: {
                                 ...input.livePreview,
@@ -2909,7 +2910,7 @@ export function createRemoteAgentRunner(options: {
                 assigned.type === "run" &&
                 assigned.livePreview
               ) {
-                const text = "Preview on the tailnet: " + event.url;
+                const text = "Live preview: " + event.url;
                 if (input.postUpdate)
                   await input.postUpdate
                     .post(text, origin, true)

@@ -549,7 +549,7 @@ export async function visualReviewPullRequestNote(
   const page = last && pawsIssueUrl(publicUrl, item);
   // Why: A recycled VM port can point to a different run. Link to the item's current preview after a run stops.
   const preview = last?.live?.url
-    ? `[Live preview on the tailnet](<${last.live.url}>)`
+    ? `[Live preview](<${last.live.url}>)`
     : page
       ? `[Preview in Paws](<${page}#live-preview>) (available during a live run)`
       : "";

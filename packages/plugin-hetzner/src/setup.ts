@@ -180,38 +180,43 @@ function sameTarget(
   );
 }
 
-const PRIVATE_HOST = /\.(?:localhost|local|internal|home|lan|ts\.net)$/i;
+const PRIVATE_HOST = /\.(?:localhost|local|internal|home|lan)$/i;
 
-function publicOrigin(value: string | null): string | null {
+function publicOrigin(
+  value: string | null,
+  privateAddress?: (name: string) => boolean,
+): string | null {
   const url = value === null ? null : URL.parse(value);
   return url &&
     url.protocol === "https:" &&
     /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(url.hostname) &&
-    !PRIVATE_HOST.test(url.hostname)
+    !PRIVATE_HOST.test(url.hostname) &&
+    !privateAddress?.(url.hostname)
     ? url.origin
     : null;
 }
 
-/* Why: A Hetzner VM boots on the public internet with no tailnet, so it enrolls only with a Paws
+/* Why: A Hetzner VM boots on the public internet with no private network, so it enrolls only with a Paws
  * whose dashboard and runner listener have public HTTPS names. Returns why not, otherwise.
  */
 export function hetznerEndpoints(
   publicUrl: string | null,
   runner: Readonly<{ url: string | null; port: number }> | null,
+  privateAddress?: (name: string) => boolean,
 ): HetznerEndpoints | string {
-  const controlPlaneUrl = publicOrigin(publicUrl);
+  const controlPlaneUrl = publicOrigin(publicUrl, privateAddress);
   if (controlPlaneUrl === null)
-    return "Hetzner VMs reach Paws over the internet, so Paws needs a public HTTPS address, not a localhost or tailnet one.";
+    return "Hetzner VMs reach Paws over the internet, so Paws needs a public HTTPS address, outside localhost and private networks.";
   if (runner === null)
     return "Hetzner VMs need this Paws to accept runner connections (PAWS_RUNNER_HOST), as every remote runner does.";
-  let runnerApiUrl = publicOrigin(runner.url);
+  let runnerApiUrl = publicOrigin(runner.url, privateAddress);
   if (runner.url === null) {
     const url = new URL(controlPlaneUrl);
     url.port = String(runner.port);
     runnerApiUrl = url.origin;
   }
   if (runnerApiUrl === null)
-    return "Hetzner VMs need the runner address of this Paws to be a public HTTPS name, not a tailnet one.";
+    return "Hetzner VMs need the runner address of this Paws to be a public HTTPS name, outside private networks.";
   return { controlPlaneUrl, runnerApiUrl };
 }
 
