@@ -26,12 +26,12 @@ Run `bun run verify:issue-contract --list` for the adapters, `bun run verify:iss
 Use the [workflow matrix](matrix.md) to choose a scenario by its stable ID. Keep IDs when revising a row. Append a new ID for new behavior. Link the focused tests and scripted proofs that exercise the row, then run the matrix test and the affected IDs.
 
 ```sh
-bun --no-env-file test test/workflow-matrix.test.ts
+bun --no-env-file test test/workflow-matrix.test.ts src/dashboard/src/live/issues.test.ts
 evidence=$(mktemp -d /tmp/paws-matrix.XXXXXXXX)
 PAWS_EVIDENCE_DIR="$evidence" PAWS_PROOF_CONCURRENCY=1 bun --no-env-file .agents/skills/verify-paws/matrix.ts F07 F09
 ```
 
-The matrix test checks the catalog and every state and event pair. The ID command runs each selected test file and proof once, including checks shared between rows. Read the proof reports and test output. Identify the exact variants exercised when reporting results. Follow the browser and live trial sections separately for those observations.
+The tests check the catalog, all state and event pairs, dashboard labels and startup decisions. F51–F54 separate routing acceptance criteria from the linked baseline checks. The ID command runs each selected test file and proof once, including checks shared between rows. Read the proof reports and test output. Identify the exact variants exercised when reporting results. Follow the browser and live trial sections separately for those observations.
 
 ## Behavioral proofs
 

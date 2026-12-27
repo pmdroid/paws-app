@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test";
-import { checksFor, families, rows } from "../.agents/skills/verify-paws/matrix";
-import { WORK_ITEM_EVENTS, WORK_ITEM_STATES, transition, type WorkItemState } from "../src/core";
+import { checksFor, families } from "../.agents/skills/verify-paws/matrix";
+import { matrixTable } from "./workflow-matrix";
+import {
+  WORK_ITEM_EVENTS,
+  WORK_ITEM_STATES,
+  decideStartup,
+  transition,
+  type WorkItemState,
+} from "../src/core";
 
 test("workflow IDs stay unique and every family links to runnable checks", () => {
   const ids = families.map(([id]) => id!);
-  expect(ids.length).toBeGreaterThanOrEqual(50);
+  expect(ids.length).toBeGreaterThanOrEqual(54);
   expect(ids.toSorted()).toEqual(
     Array.from(
       { length: ids.length },
@@ -18,6 +25,40 @@ test("workflow IDs stay unique and every family links to runnable checks", () =>
   checksFor(ids);
 });
 
+test("startup follows the first matching matrix decision and preserves the checkpoint", () => {
+  const checkpoint = { phase: "verifying", wipCommit: "head" } as const;
+  const recent = { itemState: "verifying", checkpoint, recoveryAttempts: 1 } as const;
+  const held = { ...recent, runnerHoldsWork: true };
+  const queued = { ...held, itemState: "merge_queue" } as const;
+  const examples = [
+    decideStartup({ ...held, itemState: "paused" }),
+    decideStartup({ ...queued, mergeCallInFlight: true }),
+    decideStartup({ ...queued, runActive: true }),
+    decideStartup(held),
+    decideStartup({ ...held, itemState: "recovering" }),
+    decideStartup(recent),
+    decideStartup({ ...recent, recoveryAttempts: 0 }),
+    decideStartup({ ...recent, recoveryAttempts: 0, checkpoint: null }),
+  ];
+  expect(matrixTable("Condition").map((row) => row[1])).toEqual(examples.map(({ type }) => type));
+  expect(examples[1]).toEqual({ type: "keep_place", mergeCallInFlight: true });
+  expect(examples[4]).toEqual({ type: "resume", freshSession: true, checkpoint, reattach: true });
+  expect(examples[6]).toEqual({ type: "reverify", resumed: true });
+  expect(examples[7]).toEqual({ type: "resume", freshSession: true, checkpoint: null });
+  expect(decideStartup({ ...held, checkpoint: { phase: "merge_queue" } })).toEqual(examples[2]!);
+  for (const sinceResumeMs of [1_799_999, 1_800_000, 1_800_001]) {
+    expect(decideStartup({ ...recent, sinceResumeMs })).toEqual(
+      sinceResumeMs < 1_800_000 ? { type: "ask_restart" } : { type: "reverify", resumed: true },
+    );
+    expect(decideStartup({ ...held, sinceResumeMs, itemState: "running" })).toEqual({
+      type: "resume",
+      freshSession: true,
+      checkpoint,
+      reattach: true,
+    });
+  }
+});
+
 test("selection rejects unknown workflows and runs shared checks once", () => {
   expect(() => checksFor(["F09", "unknown"])).toThrow("Unknown workflow");
   const { proofs, tests } = checksFor(["F07", "F09", "F07"]);
@@ -26,20 +67,15 @@ test("selection rejects unknown workflows and runs shared checks once", () => {
 });
 
 test("the workflow matrix predicts every transition and rejection", () => {
-  const states: string[] = [];
+  const states = matrixTable("Stored").map(([state]) => state!);
   const events = new Set<string>();
   const destinations = new Map<string, WorkItemState>();
-  for (const [first, second, third] of rows) {
-    if (!first?.startsWith("`")) continue;
-    const name = first.slice(1, -1);
-    if (second!.startsWith("`")) {
-      states.push(name);
-      continue;
-    }
+  for (const [name, sources, destination] of matrixTable("Event")) {
+    if (!name || !sources) throw new Error("Missing transition event or source");
     events.add(name);
-    const to = WORK_ITEM_STATES.find((state) => third === `\`${state}\``);
-    if (!to) throw new Error(`Invalid destination for ${name}: ${third}`);
-    for (const from of second!.split(", ")) {
+    const to = WORK_ITEM_STATES.find((state) => destination === state);
+    if (!to) throw new Error(`Invalid destination for ${name}: ${destination}`);
+    for (const from of sources.split(", ")) {
       expect(states).toContain(from);
       const key = `${from} ${name}`;
       expect(destinations.has(key)).toBe(false);
