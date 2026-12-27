@@ -37,8 +37,13 @@ export type PluginAdministration = {
   };
   installations: readonly PluginInstallation[];
   forWorkspace(workspaceId: string): {
-    current(): Promise<{ revision: number; values: Values }>;
-    update(role: string, revision: number, values: Values): Promise<unknown>;
+    current(): Promise<Record<string, { revision: number; values: Values }>>;
+    update(
+      role: string,
+      pluginId: string,
+      revision: number,
+      values: Values,
+    ): Promise<{ revision: number }>;
   };
   checks?: ReadonlyMap<
     string,
@@ -61,6 +66,7 @@ type RequestOptions = {
 
 const revisionSchema = z.number().int().nonnegative();
 const save = z.strictObject({
+  id: z.string(),
   expectedRevision: revisionSchema,
   values: z.record(z.string(), z.unknown()),
 });
@@ -133,12 +139,12 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       if (repo && (!file || file.error || !file.mainCommit))
         return json({ error: "Cannot read the selected repository’s settings on main." }, 409);
       const overrides = file && trustedPluginOverrides(file);
-      const { revision, values } = await settings.current();
+      const saved = await settings.current();
       const resolved = resolvePluginInputs(
         registry,
         Object.fromEntries(
-          Object.entries(values).filter(
-            ([id]) => !id.startsWith("agent-provider:") || settingsOf(id),
+          Object.entries(saved).flatMap(([id, { values }]) =>
+            Object.keys(values).length ? [[id, values]] : [],
           ),
         ),
         overrides && { ...overrides, source: "trusted-main" },
@@ -160,7 +166,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
             version: d.implementationVersion,
             schemaVersion: spec?.schemaVersion,
             schema: spec?.schema ?? false,
-            workspace: spec ? (values[id] ?? {}) : {},
+            revision: saved[id]?.revision ?? 0,
+            workspace: saved[id]?.values ?? {},
             defaults: spec?.defaults ?? {},
             effective: effective?.values ?? {},
             sources: effective?.provenanceByKey ?? {},
@@ -171,7 +178,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         }),
       );
       const githubIssues = admin ? await plugins.githubIssues?.enabled(workspaceId) : undefined;
-      return json({ admin, revision, repositories, entries, githubIssues });
+      return json({ admin, repositories, entries, githubIssues });
     }
     const body = await readJson(request).catch(() => null);
     if (request.method === "POST" && plugins.githubIssues) {
@@ -202,9 +209,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     if (request.method === "PUT") {
       const parsed = save.safeParse(body);
       if (!parsed.success) return invalid();
-      await settings.update(member.role, parsed.data.expectedRevision, parsed.data.values);
-      await audit("Updated plugin settings");
-      return json({ saved: true });
+      const { id, expectedRevision, values } = parsed.data;
+      const { revision } = await settings.update(member.role, id, expectedRevision, values);
+      await audit("Updated settings of " + id);
+      return json({ saved: true, revision });
     }
     if (request.method !== "POST" && request.method !== "DELETE")
       return json({ error: "Method not allowed" }, 405);

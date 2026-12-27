@@ -25,6 +25,7 @@ type Entry = {
   version: string;
   schemaVersion?: number;
   schema: Schema | false;
+  revision: number;
   workspace: Values;
   defaults: Values;
   effective: Values;
@@ -33,7 +34,7 @@ type Entry = {
   bindings: { id: string; version: number }[];
   canCheck: boolean;
 };
-type Listing = { admin: boolean; revision: number; repositories: string[]; entries: Entry[] };
+type Listing = { admin: boolean; repositories: string[]; entries: Entry[] };
 type Health = {
   state: "working" | "limited" | "rejected" | "unreachable";
   facts: { name: string; text: string }[];
@@ -223,12 +224,17 @@ function Plugins({ engine }: { engine: string }) {
   const save = () =>
     run(async () => {
       if (!data) return;
-      const values = Object.fromEntries(
-        data.entries
-          .filter((p) => p.schema && (changes[p.id] || Object.keys(p.workspace).length))
-          .map((p) => [p.id, changes[p.id] ?? p.workspace]),
-      );
-      await request("PUT", { expectedRevision: data.revision, values });
+      let { entries } = data;
+      const open = { ...changes };
+      // Why: Each plugin saves alone. When one is refused, the saved ones stay saved and the other changes stay open.
+      for (const [id, values] of Object.entries(changes)) {
+        const { revision: expectedRevision } = entries.find((p) => p.id === id)!;
+        const { revision } = await request("PUT", { id, expectedRevision, values });
+        entries = entries.map((p) => (p.id === id ? { ...p, revision, workspace: values } : p));
+        delete open[id];
+        setData({ ...data, entries });
+        setChanges({ ...open });
+      }
       await load(repository);
       setChecks({});
       setNote("Settings saved.");

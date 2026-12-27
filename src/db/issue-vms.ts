@@ -820,17 +820,14 @@ export function* issueVmAwakeIntervalsSteps(
   return rows.map((row) => ({ ...row, provider: row.provider as IssueVmProvider }));
 }
 
-export type IssueVmSpendSettings = {
-  monthlyLimitUsd: number;
-  snapshots: Record<string, string | null>;
-};
+export type IssueVmSpendSettings = { monthlyLimitUsd: number };
 
 export function* issueVmSpendSettingsSteps(q: Q, workspaceId: string) {
   const { issueVmSpend: s } = q.t;
   return (
     (yield* q.one(
       q.orm
-        .select({ monthlyLimitUsd: s.monthlyLimitUsd, snapshots: s.snapshots })
+        .select({ monthlyLimitUsd: s.monthlyLimitUsd })
         .from(s)
         .where(eq(s.workspaceId, workspaceId)),
     )) ?? null
@@ -851,22 +848,11 @@ export function* recentIssueVmWorkspacesSteps(
   return rows.map((row) => row.workspaceId);
 }
 
-export function* clearIssueVmSnapshotSteps(
-  q: Q,
-  input: { workspaceId: string; provider: string; updatedBy: string; now: number },
-) {
-  const s = q.t.issueVmSpend;
-  yield* q.exec(
-    q.orm
-      .update(s)
-      .set({
-        snapshots: sql`${s.snapshots} - ${input.provider}::text`,
-        updatedBy: input.updatedBy,
-        updatedAt: input.now,
-      })
-      .where(eq(s.workspaceId, input.workspaceId)),
-  );
+export function* issueVmSnapshotSettingsSteps(q: Q) {
+  const { issueVmSpend: s } = q.t;
+  return yield* q.all(q.orm.select({ workspaceId: s.workspaceId, snapshots: s.snapshots }).from(s));
 }
+
 export function* saveIssueVmSpendSettingsSteps(
   q: Q,
   input: {
@@ -885,14 +871,7 @@ export function* saveIssueVmSpendSettingsSteps(
       .values({ workspaceId: input.workspaceId, monthlyLimitUsd: input.defaultLimitUsd, ...set })
       .onConflictDoUpdate({
         target: q.t.issueVmSpend.workspaceId,
-        set: {
-          ...set,
-          ...(set.snapshots
-            ? {
-                snapshots: sql`jsonb_strip_nulls(${q.t.issueVmSpend.snapshots} || ${JSON.stringify(set.snapshots)}::jsonb)`,
-              }
-            : {}),
-        },
+        set,
       }),
   );
 }

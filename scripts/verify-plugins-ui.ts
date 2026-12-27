@@ -61,15 +61,16 @@ try {
       "x-paws-csrf": site.adminCsrfToken,
       "content-type": "application/json",
     };
-    const { revision, entries } = await (await fetch(url, { headers })).json();
+    const { entries } = await (await fetch(url, { headers })).json();
     expect(
       (
         await fetch(url, {
           method: "PUT",
           headers,
           body: JSON.stringify({
-            expectedRevision: revision,
-            values: { "vm-provider:fake": entries[0].workspace },
+            id: entries[0].id,
+            expectedRevision: entries[0].revision,
+            values: entries[0].workspace,
           }),
         })
       ).ok,

@@ -1,13 +1,10 @@
-import { MOVED_VM_OPTIONS, vmOptionDefaults } from "./vm-options-migration";
+import { MOVED_VM_OPTIONS } from "./vm-options-migration";
 import { saveSettingsSections } from "./file";
 
 export type IssueVmSettings = {
   perMember: number;
   workspaceMax: number;
   deleteAfterHours: number;
-  exeDevImage: boolean;
-  exeDevStandalone: boolean;
-  boatPrepareSnapshot: boolean;
 };
 
 export type StoredIssueVmSettings = Partial<IssueVmSettings>;
@@ -54,7 +51,6 @@ export function issueVmSettings(stored: StoredIssueVmSettings | undefined): Issu
     perMember: stored?.perMember ?? ISSUE_VM_KEYS.per_member.fallback,
     workspaceMax: stored?.workspaceMax ?? ISSUE_VM_KEYS.workspace_max.fallback,
     deleteAfterHours: stored?.deleteAfterHours ?? ISSUE_VM_KEYS.delete_after_hours.fallback,
-    ...vmOptionDefaults(stored),
   };
 }
 
