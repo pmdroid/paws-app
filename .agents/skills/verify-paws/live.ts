@@ -1,3 +1,5 @@
+import { kvmMachine } from "./kvm";
+import type { FakeStep } from "../../../src/acp/testing/script";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -48,8 +50,17 @@ async function drive(
   evidence: string,
   relay?: { node: string; url: string; token: string },
 ) {
+  const image = relay ? undefined : process.env.PAWS_TEST_VM_IMAGE;
   const reviewerModel = relay ? model : "test-model";
-  const { path, head } = await ownersFolder(join(root, "owner", "math"), fixture);
+  const { path, head } = await ownersFolder(
+    join(root, "owner", "math"),
+    image
+      ? {
+          ...fixture,
+          ".agents/paws.yaml": "version: 1\nvm:\n  resources: {cpus: 2, memory_gb: 4}\n",
+        }
+      : fixture,
+  );
   const state = async () => [
     await gitIn(path, "rev-parse", "HEAD"),
     await gitIn(path, "status", "--porcelain=v2", "--branch"),
@@ -90,7 +101,9 @@ async function drive(
           "set -eu",
           'test "$1 $2" = "exec review"',
           'grep -Fq "return a + b" add.py',
-          'touch "$(dirname "$0")/read-fix"',
+          image
+            ? `echo 'PAWS_F57 {"readFix":true}' > /dev/ttyS1`
+            : 'touch "$(dirname "$0")/read-fix"',
           ...[
             { type: "thread.started", thread_id: "scripted-review" },
             { type: "item.completed", item: { type: "agent_message", text: "[]" } },
@@ -99,23 +112,23 @@ async function drive(
         ].join("\n") + "\n",
         { mode: 0o700 },
       );
+    const repair: FakeStep[] = [
+      {
+        type: "terminal",
+        command: "sh",
+        args: [
+          "-c",
+          "sed -i 's/return a - b/return a + b/' add.py && git add add.py && git commit -qm 'Fix integer addition'",
+        ],
+      },
+    ];
+    const guest = image ? await kvmMachine(root, image, repair, review) : undefined;
     const host = await addVmHost(app, {
       root,
       signIn: "sk-ant-oat01-local",
       limit: 1,
-      steps: (command) =>
-        !relay && command.type === "run"
-          ? [
-              {
-                type: "terminal",
-                command: "sh",
-                args: [
-                  "-c",
-                  "sed -i 's/return a - b/return a + b/' add.py && git add add.py && git commit -qm 'Fix integer addition'",
-                ],
-              },
-            ]
-          : [],
+      machines: guest?.machines,
+      steps: (command) => (!relay && command.type === "run" ? repair : []),
       ...(agentPrograms
         ? { agents, programs: agentPrograms }
         : { programs: () => ({ providerCli: () => review }) }),
@@ -156,6 +169,7 @@ async function drive(
     const wait = async (setup: boolean) =>
       waitFor(
         async () => {
+          guest?.read();
           const item = await getWorkItem(paws.store, itemId);
           assert(item);
           if (host.failures.length) {
@@ -205,21 +219,22 @@ async function drive(
       diff.files.map((f) => f.path),
       ["add.py"],
     );
-    const commands = host.ran.map(({ command }) => command);
+    const kvm = await guest?.finish(paws.store, itemId, head);
+    const commands = kvm?.commands ?? host.ran.map(({ command }) => command);
     const run = commands.find((c) => c.type === "run");
-    assert(run && run.profile.agent === "claude");
+    assert(run?.type === "run" && run.profile?.agent === "claude");
     assert(commands.some((c) => c.type === "checks" && c.repository.baseSha === diff.headSha));
     assert(
       commands.some(
         (c) =>
           c.type === "review" &&
-          c.profile.agent === "codex" &&
+          c.profile?.agent === "codex" &&
           c.profile.model === reviewerModel &&
           c.repository.baseSha === diff.headSha,
       ),
     );
     const sessions = join(root, "review", "sessions");
-    let sawFix = !relay && (await Bun.file(join(root, "read-fix")).exists());
+    let sawFix = !!kvm || (!relay && (await Bun.file(join(root, "read-fix")).exists()));
     if (relay)
       for (const file of new Bun.Glob("**/rollout*.jsonl").scanSync({ cwd: sessions })) {
         const lines = await Bun.file(join(sessions, file)).text();
@@ -260,6 +275,7 @@ async function drive(
       },
     });
     return {
+      kvm,
       itemId,
       runId: run.runId,
       clients: relay ? "live" : "scripted",
@@ -280,6 +296,8 @@ async function drive(
 }
 
 if (process.argv[2] === "--scripted") {
+  const kvm = process.argv[3] === "--kvm";
+  if (kvm) assert(process.env.PAWS_TEST_VM_IMAGE);
   const evidence = process.env.PAWS_EVIDENCE_DIR
     ? join(process.env.PAWS_EVIDENCE_DIR, "browser")
     : mkdtempSync(join(tmpdir(), "paws-browser-"));
@@ -287,11 +305,36 @@ if (process.argv[2] === "--scripted") {
   const { root, env } = throwawayEnvironment();
   console.log("Evidence", evidence);
   try {
+    const driverCommand = [
+      process.execPath,
+      "--no-env-file",
+      import.meta.path,
+      "--drive-scripted",
+      evidence,
+    ];
     const child = Bun.spawn(
-      [process.execPath, "--no-env-file", import.meta.path, "--drive-scripted", evidence],
+      kvm
+        ? [
+            "unshare",
+            "--user",
+            "--map-current-user",
+            "--keep-caps",
+            "--net",
+            "--pid",
+            "--fork",
+            "--kill-child",
+            "--mount-proc",
+            "/bin/sh",
+            "-ec",
+            '/usr/sbin/ip link set lo up && exec "$@"',
+            "paws-kvm",
+            ...driverCommand,
+          ]
+        : driverCommand,
       {
         env: {
           ...env,
+          PAWS_TEST_VM_IMAGE: kvm ? process.env.PAWS_TEST_VM_IMAGE : undefined,
           PLAYWRIGHT_BROWSERS_PATH:
             process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(process.env.HOME!, ".cache/ms-playwright"),
           PLAYWRIGHT_CHROMIUM_EXECUTABLE: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
@@ -301,7 +344,15 @@ if (process.argv[2] === "--scripted") {
         stderr: "inherit",
       },
     );
-    assert.equal(await child.exited, 0);
+    const interrupt = () => child.kill(kvm ? "SIGKILL" : "SIGTERM");
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", interrupt);
+    try {
+      assert.equal(await child.exited, 0);
+    } finally {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", interrupt);
+    }
     console.log("PASS", await Bun.file(join(evidence, "accepted.json")).json());
   } finally {
     rmSync(root, { recursive: true, force: true });
