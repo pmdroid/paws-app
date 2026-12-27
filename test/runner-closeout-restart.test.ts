@@ -372,7 +372,10 @@ async function fixture(
       await seed(
         db,
         (q) =>
-          q.orm.update(q.t.runner).set({ isolation: "issue_vm" }).where(eq(q.t.runner.id, runnerId)),
+          q.orm
+            .update(q.t.runner)
+            .set({ isolation: "issue_vm" })
+            .where(eq(q.t.runner.id, runnerId)),
         (q) =>
           q.orm.insert(q.t.issueVm).values({
             id: "fixture-vm",
