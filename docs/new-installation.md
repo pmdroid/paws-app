@@ -61,7 +61,7 @@ GITHUB_WEBHOOK_SECRET=<webhook secret>
 ```
 
 - Run `chmod 600` on this file and on both keys. Paws doesn't start when other users can read the TLS key, and the GitHub check fails when they can read the App's key.
-- Paws keeps its data in `~/.paws`. Set `PAWS_HOME` for another folder, or `PAWS_DATABASE_URL` for [your own Postgres](postgres.md).
+- Paws keeps its data in `~/.paws`. If an earlier Paws used that folder, set `PAWS_HOME` to the full path of a new one, such as `/home/you/.paws-new`. For a database of your own, set `PAWS_DATABASE_URL` as in [Postgres](postgres.md).
 - Behind a proxy that ends HTTPS, see [Behind a proxy](workspace-access.md#behind-a-proxy).
 - If only your tailnet reaches Paws, see [Paws reachable only on Tailscale](create-vm.md#paws-reachable-only-on-tailscale).
 
@@ -75,18 +75,18 @@ It is ready when it prints `Paws is ready for its first admin.` If your hosting 
 
 ## Install plugins
 
-Paws needs at least one coding agent to work: Claude, Codex or OpenCode. Its reviewer is Codex by default, so install that too or [set another](configuration.md#deployment-defaults). GitHub, exe.dev, Boat and Hetzner ship with Paws. Linear, Jira, GitHub Issues and the other plugins in this repository are up to you.
+Paws needs at least one coding agent to work: Claude, Codex or OpenCode. Its reviewer is Codex by default, so install that too or [set another](configuration.md#deployment-defaults). It also needs [somewhere to run](#give-paws-somewhere-to-run), such as Boat. A tracker is optional: without one, work starts from **New work** in the dashboard. GitHub ships with Paws, and the other plugins in this repository are up to you.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
-2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it:
+2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it. For Boat, Claude and Codex without a tracker:
 
    ```sh
-   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-claude packages/plugin-codex
+   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-boat packages/plugin-claude packages/plugin-codex
    ```
 
 3. Start Paws again with the same command as before.
 
-To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
+To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` at the same commit and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
 
 ## Sign in
 
@@ -108,9 +108,12 @@ Then set up the rest in the dashboard:
 
 Work runs in VMs. Set up one of these:
 
-- **exe.dev:** save a [token that may also run `share show`](create-vm.md#give-paws-an-exedev-token) on the exe.dev page under **Workspace › Plugins**.
-- **Boat:** save a [key](create-vm.md#boat) on the Boat page. Paws makes its own snapshot once you have used a Boat VM, with two small VMs that Boat bills. You don't need to make one.
-- **Hetzner Cloud:** follow [its steps](create-vm.md#hetzner-cloud-issue-vms) with a project of its own.
+- **Boat:** [install its plugin](#install-plugins), `packages/plugin-boat`. Boat's trial plan doesn't work with Paws, and zero data retention must be off in the Boat account. Then save a [key](create-vm.md#boat) on the Boat page under **Workspace › Plugins**.
+
+  You don't need to make a snapshot. The first VM installs the runner itself, which takes a few minutes. Paws then [makes its own snapshot](create-vm.md#issue-vms), with the runner and your agents in it. For that it starts two small VMs, one after the other, and deletes both. Boat bills their time, at $0.018 an hour for each VM when Paws last checked its prices on December 6, 2026.
+
+- **exe.dev:** [install its plugin](#install-plugins), `packages/plugin-exe-dev`. Then save a [token that may also run `share show`](create-vm.md#give-paws-an-exedev-token) on the exe.dev page under **Workspace › Plugins**.
+- **Hetzner Cloud:** [install its plugin](#install-plugins), `packages/plugin-hetzner`. Then follow [its steps](create-vm.md#hetzner-cloud-issue-vms) with a project of its own.
 - **Your own computer with KVM:**
   1. On that computer, install the [host tools](standalone.md#what-you-need) and clone this repository at the same commit.
   2. [Build and check the base disk](../deploy/issue-vm/README.md#build) there. It gets the runner that this Paws needs.
@@ -118,9 +121,19 @@ Work runs in VMs. Set up one of these:
   4. Set up [the disks](../deploy/issue-vm/README.md#disks) and [the VMs](../deploy/issue-vm/README.md#vms) on it as root.
   5. Run `sudo systemctl restart paws-runner.service`, then select **Refresh runners** and **Turn on** in **Runners**.
 
+Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The two VMs for the Boat snapshot don't count. To change the limit, open **Workspace › Issue VMs** and set **Monthly limit**.
+
 ## Check that it works
 
 1. **Integrations:** in **Workspace › Integrations**, no check under **Prerequisites** is missing. The one for GitHub webhooks passes after the first delivery. Push a commit to a chosen repository to cause one.
 2. **A question:** select **New work**, choose **Answer a question** and start it without a repository. A VM appears in **Workspace › Issue VMs**, and the answer appears on the page of the work.
 3. **A change:** start a small code change in one repository. Paws opens a pull request for it.
 4. **The VMs:** after the work is finished, its VM sleeps for an hour. Then it is gone from **Issue VMs in use** and from your provider's account.
+
+## Add Linear later
+
+1. Stop Paws, install the plugin like the others with `packages/plugin-linear`, and start Paws again.
+2. Create an OAuth app in Linear and [connect it](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
+3. In **Settings › Your account › Tracker accounts**, link your own Linear account. Paws starts issues only for people who did.
+
+Everyone still signs in with GitHub, and the work that Paws already has stays as it is.

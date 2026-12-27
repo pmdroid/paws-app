@@ -1,7 +1,6 @@
-import { vmProviders } from "../config";
 import { auditWorkspaceAccessSteps, readSettingSteps, updateSettingSteps, type Q } from "../db";
 
-const providerIds = (q: Q) => (q.vmProviders ?? vmProviders()).map(({ id }) => id);
+const providerIds = (q: Q) => (q.vmProviders ?? []).map(({ id }) => id);
 
 const key = (workspaceId: string) => `issue_vm.provider_order:${workspaceId}`;
 

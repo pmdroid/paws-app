@@ -36,6 +36,7 @@ export type CentralAccount = {
 };
 export type AccountsView = {
   canManage: boolean;
+  offAgents?: string[];
   accounts: CentralAccount[] | null;
   /* Why: Null until the list loads. Accounts then show without sign-in, never as "not installed". */
   agents: InstalledAgent[] | null;
@@ -413,13 +414,15 @@ export function renderAgentAccountSettings(view: AccountsView): string {
   const groups = [...agents, ...Array.from(removed, (id) => ({ id, signIns: null }))]
     .map(({ id, signIns }) => {
       const rows = accounts.filter((account) => account.agent === id);
-      const note = !view.agents
-        ? ""
-        : !signIns
-          ? "This agent is not installed. Its saved accounts cannot run."
-          : signIns.length
-            ? ""
-            : "This agent doesn't use member accounts.";
+      const note = view.offAgents?.includes(id)
+        ? "Off for this workspace"
+        : !view.agents
+          ? ""
+          : !signIns
+            ? "This agent is not installed. Its saved accounts cannot run."
+            : signIns.length
+              ? ""
+              : "This agent doesn't use member accounts.";
       if (!rows.length && !note) return "";
       const list = rows.length
         ? `<ol class="acct-list" data-agent-group="${esc(id)}">${rows.map((row, index) => accountRow(row, index, rows.length, view)).join("")}</ol>`
@@ -428,7 +431,10 @@ export function renderAgentAccountSettings(view: AccountsView): string {
     })
     .join("");
   const addable = agents.filter(
-    ({ id, signIns }) => signIns.length && !accounts.some(({ agent }) => agent === id),
+    ({ id, signIns }) =>
+      signIns.length &&
+      !view.offAgents?.includes(id) &&
+      !accounts.some(({ agent }) => agent === id),
   );
   const options = addable.map(
     ({ id, label }) => `<option value="${esc(id)}">${esc(label)}</option>`,
@@ -485,6 +491,7 @@ export function createAgentAccountSettings(): {
         admin?: boolean;
         googleNotice?: { text: string; url: string };
         accounts: CentralAccount[];
+        offAgents?: string[];
       }>("/api/runners/agent-accounts"),
       loadAgents(engine!),
       Promise.all([
@@ -499,6 +506,7 @@ export function createAgentAccountSettings(): {
     view.admin = listing.admin === true;
     view.googleNotice = listing.googleNotice;
     view.accounts = listing.accounts;
+    view.offAgents = listing.offAgents ?? [];
     view.agents = installed?.agents ?? view.agents;
     view.runners = listed
       ? Object.fromEntries(
