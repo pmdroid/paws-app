@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, max } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import type { githubDelivery } from "./schema-pg";
 
@@ -33,10 +33,12 @@ export async function recordGitHubDelivery(
 
 export function* pruneGitHubDeliveriesSteps(q: Q, cutoff: number, limit: number): Steps<number> {
   const { githubDelivery } = q.t;
+  /* Invariant: The newest delivery stays. Without it, the health check takes a long silence for a new Paws. */
+  const newest = q.orm.select({ at: max(githubDelivery.receivedAt) }).from(githubDelivery);
   const prunable = q.orm
     .select({ deliveryId: githubDelivery.deliveryId })
     .from(githubDelivery)
-    .where(lt(githubDelivery.receivedAt, cutoff))
+    .where(and(lt(githubDelivery.receivedAt, cutoff), lt(githubDelivery.receivedAt, newest)))
     .orderBy(asc(githubDelivery.receivedAt))
     .limit(limit);
   const deleted = yield* q.all(

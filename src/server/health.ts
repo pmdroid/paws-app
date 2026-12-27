@@ -136,14 +136,11 @@ export function createHealthReport(options: HealthOptions) {
       }
       await read(name, async () => {
         const at = await store!.run(steps);
-        const ageMs = at === null ? null : Math.max(0, now - at);
+        /* Why: A new Paws waits for its first webhook. Failing here would let a host restart it for that. */
+        if (at === null) return { status: "skipped", reason: "never_received" };
+        const ageMs = Math.max(0, now - at);
         const maxAgeMs = LINEAR_WEBHOOK_SILENCE_MS;
-        return {
-          status: ageMs !== null && ageMs <= maxAgeMs ? "ok" : "failed",
-          ...(at === null ? { reason: "never_received" } : {}),
-          ageMs,
-          maxAgeMs,
-        };
+        return { status: ageMs <= maxAgeMs ? "ok" : "failed", ageMs, maxAgeMs };
       });
     };
     await webhook("linearWebhook", options.linearWebhook, (q) =>
