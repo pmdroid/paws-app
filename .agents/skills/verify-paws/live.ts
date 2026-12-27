@@ -159,7 +159,7 @@ async function drive(
     await page
       .locator("#new-work-brief")
       .fill(
-        "Use the literal relative file_path ./add.py for both Read and Edit. Fix the addition operator. Only change add.py. Use the Paws list_checks and run_check tools to verify arithmetic. Finish with a one-line summary. Paws saves the edit as a Git commit and runs independent review. No shell commands are needed.",
+        "Fix the addition operator in add.py only. Implementer: use Read and Edit with file_path ./add.py, then list_checks and run_check with id 'arithmetic' once. Finish with one sentence. Paws commits and requests review. Reviewer: inspect the Git diff and read add.py and check.py in one read-only command, then report findings.",
       );
     await page.locator("#new-work-acceptanceCriteria").fill("Both assertions pass.");
     await page.locator("#new-work-mode").selectOption("code");

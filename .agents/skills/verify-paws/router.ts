@@ -92,6 +92,12 @@ export async function openRouter(key: string, socket?: string) {
           delete data.tool_choice;
         }
       }
+      if (endpoint === "responses") {
+        data.max_output_tokens = Math.min(
+          typeof data.max_output_tokens === "number" ? data.max_output_tokens : 2048,
+          2048,
+        );
+      }
       const result = await request(api + "/" + endpoint, {
         method: "POST",
         headers: { ...headers, "anthropic-version": "2023-06-01" },
@@ -99,11 +105,16 @@ export async function openRouter(key: string, socket?: string) {
         body: JSON.stringify(data),
         signal: AbortSignal.any([req.signal, AbortSignal.timeout(110000)]),
       });
+      const body = socket && endpoint === "responses" ? await result.arrayBuffer() : result.body;
+      console.log("Relay", endpoint, result.status);
       if (result.ok) calls[endpoint]++;
       else calls.errors.push(result.status);
-      return new Response(result.body, {
+      return new Response(body, {
         status: result.status,
-        headers: { "content-type": result.headers.get("content-type") ?? "application/json" },
+        headers: {
+          ...(socket ? { connection: "close" } : {}),
+          "content-type": result.headers.get("content-type") ?? "application/json",
+        },
       });
     },
     error: () => new Response(null, { status: 502 }),
