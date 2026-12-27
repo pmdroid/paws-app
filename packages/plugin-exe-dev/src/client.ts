@@ -166,6 +166,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       checkPrivate(vm, status, text);
     } catch (error) {
       if (!(error instanceof VmProviderError) || error.code !== "unauthorized") throw error;
+      if (/\bvm\b.*\bnot found\b|\bno such vm\b/i.test(error.detail ?? "")) throw error;
       throw new VmProviderError(
         operation,
         "unauthorized",
@@ -176,11 +177,11 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
   }
 
   /* Why: Paws deletes a new VM that it can't check, so a token that may not check one never creates it. Any other answer is fine here, since the VM doesn't exist yet. */
-  async function checkSharingAllowed(vm: string): Promise<void> {
+  async function checkSharingAllowed(name: string): Promise<void> {
     try {
-      await verifyInbound(vm, "createVm");
+      await verifyInbound(name, "createVm");
     } catch (error) {
-      if (error instanceof VmProviderError && error.code === "unauthorized") throw error;
+      if (error instanceof VmProviderError && error.operation === "createVm") throw error;
       caught(error, "client.checkSharingAllowed");
     }
   }
@@ -221,7 +222,6 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
     async createVm(name, size, request) {
       const vm = assertVmName("createVm", name);
       const command = newVmCommand(vm, size, request?.image);
-      if (options.checkSharing) await checkSharingAllowed(vm);
       try {
         const { status, text } = await call(
           "createVm",
@@ -320,7 +320,9 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       }
     },
 
-    ...(options.checkSharing ? { verifyInbound: (name: string) => verifyInbound(name) } : {}),
+    ...(options.checkSharing
+      ? { checkSharingAllowed, verifyInbound: (name: string) => verifyInbound(name) }
+      : {}),
     pauseVm: (name) => setPaused("pauseVm", name),
     resumeVm: (name) => setPaused("resumeVm", name),
 

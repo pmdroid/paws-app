@@ -189,6 +189,20 @@ describe("the check that a VM is private", () => {
     });
     expect(api.commands).toEqual([show]);
   });
+
+  test("the check before a create doesn't stop on other answers and isn't repeated", async () => {
+    const { api, vm } = fixture("package");
+    api.answer("share", () => refusal(`VM ${name} not found`, 403));
+    api.answer("new", () => refusal("image can't be pulled"));
+    const withImage = { ...image, runnerVersion: "1.2.3" };
+    await vm.createIssueVm(name, {}, "key", withImage);
+    expect(api.commands.map((command) => command.split(" ")[0])).toEqual([
+      "share",
+      "new",
+      "new",
+      "share",
+    ]);
+  });
 });
 
 test("the adapter uses the existing exe.dev HTTP client without making a network call", async () => {

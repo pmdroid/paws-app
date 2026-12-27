@@ -23,6 +23,7 @@ type ExeDevTransport = {
     request: { key: string; image?: string },
   ): Promise<ProviderVmRef>;
   getVm(name: string): Promise<{ state: Exclude<ProviderVmState, "missing">; status: string }>;
+  checkSharingAllowed?(name: string): Promise<void>;
   verifyInbound?(name: string): Promise<void>;
   listVms(): Promise<readonly { status: string }[]>;
   deleteVm(name: string): Promise<"deleted" | "missing">;
@@ -169,6 +170,8 @@ export function createExeDevVmPlugin(
     image: ExeDevImageChoice,
     reporter?: VmLifecycleReporter,
   ) {
+    // Why: Once, before the first create. After it, a refusal would tell Paws that no VM exists.
+    await client.checkSharingAllowed?.(name);
     const { vm, image: used } = await createWithImage(name, size, operationId, image, reporter);
     // Security: Before Paws puts the runner's token on the VM.
     await client.verifyInbound?.(name);
