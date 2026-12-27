@@ -20,8 +20,8 @@ const mounts = [
   .filter((path) => existsSync(path))
   .flatMap((path) => ["--ro-bind", path, path]);
 
-// Security: An app shares the private loopback network with Chromium, not the browser's
-// process view, driver files or report directory.
+/* Security: An app shares the private loopback network with Chromium, not the browser's
+ * process view, driver files or report directory. */
 const app = Bun.spawn(
   [
     "/usr/bin/bwrap",

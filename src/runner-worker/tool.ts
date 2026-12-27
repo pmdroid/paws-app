@@ -18,6 +18,7 @@ import { checkServerIdentity, type PeerCertificate } from "node:tls";
 import { spawnArgv } from "../closeout-spec";
 import { journalCaught } from "../journal";
 import { publicAddress } from "../public-address";
+import { sealedCheckCommand } from "./sealed-launch";
 import { RUNNER_TOOL_LIMITS, redactAgentText, type RunnerTool } from "../runner-protocol";
 
 const REDIRECTS = 5;
@@ -191,11 +192,9 @@ export async function runTool(
     for (const file of stage.trustedFiles ?? [])
       writeFileSync(join(toolDir, file.path), file.content, { flag: "wx", mode: 0o400 });
   }
-  // Security: The runner worker can see other accounts on its host. Do not let a
-  // check tool inherit that filesystem; if user namespaces are unavailable it blocks.
+  // Security: Prevent access to other host accounts; unavailable user namespaces block checks.
   const isolated = stage
     ? [
-        "/usr/bin/bwrap",
         "--unshare-all",
         "--die-with-parent",
         "--new-session",
@@ -210,9 +209,14 @@ export async function runTool(
         "--ro-bind",
         input.cwd,
         "/repo",
-        "--bind",
-        input.temporary,
+        "--size",
+        "67108864",
+        "--tmpfs",
         "/tool",
+        "--dir",
+        "/tool/.home",
+        "--dir",
+        "/tool/config",
         "--chdir",
         "/repo",
         "--setenv",
@@ -227,13 +231,36 @@ export async function runTool(
         "--setenv",
         "TMPDIR",
         "/tool",
-        "/tool/" + tool.name,
-        ...tool.args.map((arg) => arg.replaceAll("${toolDir}", "/tool/config")),
       ]
     : [executable, ...tool.args];
+  const argv = stage
+    ? sealedCheckCommand(
+        isolated,
+        [
+          "/tool/" + tool.name,
+          ...tool.args.map((arg) => arg.replaceAll("${toolDir}", "/tool/config")),
+        ],
+        [
+          {
+            source: executable,
+            dest: "/tool/" + tool.name,
+            sha256: digest(program),
+            sizeBytes: program.length,
+            mode: "0555",
+          },
+          ...(stage.trustedFiles ?? []).map((file) => ({
+            source: join(toolDir, file.path),
+            dest: "/tool/config/" + file.path,
+            sha256: digest(Buffer.from(file.content)),
+            sizeBytes: Buffer.byteLength(file.content),
+            mode: "0400" as const,
+          })),
+        ],
+      )
+    : isolated;
   const started = performance.now();
   const ran = await spawnArgv(
-    isolated,
+    argv,
     input.cwd,
     // Security: Nothing is inherited from the worker, so no credential can reach the tool.
     { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8", HOME: home, TMPDIR: input.temporary },
@@ -243,7 +270,7 @@ export async function runTool(
     { signal, stderrTailBytes: STDERR_TAIL_BYTES },
   );
   signal.throwIfAborted();
-  if (!ran.started || (stage && ran.stderr.startsWith("bwrap:")))
+  if (!ran.started || (stage && /^(bwrap:|paws sealed launch:)/.test(ran.stderr)))
     throw new Error(`${tool.name} could not start in its isolated environment.`);
   if (ran.timedOut) throw new Error(`${tool.name} ran longer than ${tool.timeoutSeconds} seconds.`);
   if (ran.stdoutBytes.length > limits.outputBytes)
