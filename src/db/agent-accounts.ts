@@ -1,3 +1,4 @@
+import { lockWorkspacePluginSwitchesSteps, workspacePluginOffSteps } from "./workspace-plugin-switches";
 import { agentIdProblem, requireAgentId } from "./agent-id";
 import { signOutAgentAccountSteps } from "./agent-account-overview";
 import { runnerPayerSteps } from "./work-payer";
@@ -311,6 +312,9 @@ export function* createAgentAccountSteps(
   },
 ) {
   const { agentAccount, workspace } = q.t;
+  yield* lockWorkspacePluginSwitchesSteps(q, input.workspaceId);
+  if (yield* workspacePluginOffSteps(q, input.workspaceId, "agent-provider:" + input.agent))
+    throw new AgentAccountError("invalid", "This agent is off for this workspace.");
   const label = parseLabel(input.label);
   requireAgentId(q, input.agent);
   const found = yield* q.one(

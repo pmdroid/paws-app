@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { mapIssueSourceIdSteps, spendIssueSourceBudgetSteps, type Db, type Q } from "../src/db";
+import { setWorkspacePluginSwitchSteps, mapIssueSourceIdSteps, spendIssueSourceBudgetSteps, type Db, type Q } from "../src/db";
 import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
 import {
   handleIssueSourceRequest,
@@ -995,4 +995,29 @@ describe("the source plugin routes", () => {
       sources: [{ source: NAME, state: "connected" }],
     });
   });
+});
+
+test("workspace switches fence source connection and preserve other workspaces", async () => {
+  await seedWorkspace();
+  await seedWorkspace("second");
+  const source = createFakeIssueSource({ now });
+  const { host } = await boot([source]);
+  const actor = { workspaceId: "workspace", userId: "admin-workspace" };
+  const id = "issue-provider:" + NAME;
+  const toggle = (enabled: boolean, expectedRevision: number) =>
+    store.db.transaction((q) =>
+      setWorkspacePluginSwitchSteps(q, actor, { id, enabled, expectedRevision }, START),
+    );
+  expect(await toggle(false, 0)).toMatchObject({ status: 200, revision: 1 });
+  expect(await host.list("workspace")).toEqual([]);
+  expect(await host.list("second")).toHaveLength(1);
+  expect(await host.connect("workspace", NAME, {
+    userId: actor.userId, callbackUrl: CALLBACK,
+  })).toMatchObject({ ok: false, message: expect.stringContaining("off for this workspace") });
+  expect(await installRow()).toBeNull();
+  expect(await toggle(true, 0)).toMatchObject({ status: 409 });
+  expect(await toggle(true, 1)).toMatchObject({ status: 200, revision: 2 });
+  await connect(host, source);
+  expect(await toggle(false, 2)).toMatchObject({ status: 409, error: expect.stringContaining("Disconnect") });
+  expect(await host.list("workspace")).toHaveLength(1);
 });
