@@ -23,12 +23,12 @@ function label(value: unknown): string {
     typeof value !== "string" ||
     !value ||
     value.length > 256 ||
-    /[\u0000-\u001f\u007f]/u.test(value)
+    [...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
   )
     throw new Error("Invalid report label");
   return value;
 }
-function key(...parts: string[]): string {
+function fingerprint(...parts: string[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
@@ -44,7 +44,7 @@ export function secretFindings(report: string): SecurityFinding[] {
     if (typeof line !== "number" || !Number.isSafeInteger(line) || line < 1)
       throw new Error("Invalid secret location");
     return {
-      key: key("secret", file, rule, commit, String(line)),
+      key: fingerprint("secret", file, rule, commit, String(line)),
       location: `${file}:${line}`,
       rule,
       severity: "P0",
@@ -90,7 +90,7 @@ export function packageFindings(report: string): SecurityFinding[] {
       if (!occurrences.length) throw new Error("Vulnerable package has no location");
       for (const location of occurrences)
         findings.push({
-          key: key("package", family, location, rule),
+          key: fingerprint("package", family, location, rule),
           location,
           rule,
           severity,
