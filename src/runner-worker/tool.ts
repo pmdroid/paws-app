@@ -237,7 +237,10 @@ export async function runTool(
   const argv = stage
     ? sealedCheckCommand(
         isolated,
-        ["/tool/" + tool.name, ...tool.args.map((arg) => arg.replaceAll("${toolDir}", "/tool/config"))],
+        [
+          "/tool/" + tool.name,
+          ...tool.args.map((arg) => arg.replaceAll("${toolDir}", "/tool/config")),
+        ],
         [
           {
             source: executable,
