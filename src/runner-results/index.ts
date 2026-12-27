@@ -1,4 +1,3 @@
-import { evidenceModel } from "../core";
 import { journal, journalCaught } from "../journal";
 import { incrementCounter, type MetricsRecorder } from "../metrics";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
@@ -116,7 +115,8 @@ export function* recordRunnerResultSteps(
       workspaceId: command.workspaceId,
       repository: command.repository?.id ?? null,
       agent: command.profile.agent,
-      model: evidenceModel(result.identity, command.profile.model),
+      model: command.profile.model ?? null,
+      identity: result.identity,
       accountId: command.account?.accountId ?? null,
       observedAt: at,
       review: command.type === "review",
