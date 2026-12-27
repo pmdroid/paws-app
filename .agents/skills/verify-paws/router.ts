@@ -10,8 +10,7 @@ const implementationTools = new Set([
   "mcp__paws__run_check",
 ]);
 
-export async function openRouter(key: string, socket?: string) {
-  const request = globalThis.fetch;
+export async function openRouter(key: string, socket?: string, request = globalThis.fetch) {
   const api = "https://openrouter.ai/api/v1";
   const headers = { Authorization: "Bearer " + key, "Content-Type": "application/json" };
   async function usage() {
@@ -48,8 +47,14 @@ export async function openRouter(key: string, socket?: string) {
   );
   const token = randomUUID();
   const calls = { messages: 0, responses: 0, refused: 0, errors: [] as number[] };
+  const tools: string[] = [];
+  const observedRequests: Record<"messages" | "responses", string | null> = {
+    messages: null,
+    responses: null,
+  };
   let remaining = 45;
   let toolRounds = 8;
+  let reviewRounds = 6;
   const server = Bun.serve({
     ...(socket ? { unix: socket } : { hostname: "127.0.0.1", port: 0 }),
     maxRequestBodySize: 2_000_000,
@@ -85,6 +90,23 @@ export async function openRouter(key: string, socket?: string) {
         calls.refused++;
         return new Response(null, { status: 403 });
       }
+      if (endpoint === "messages" && Array.isArray(data.messages)) {
+        const messages = data.messages;
+        const output = messages.at(-1)?.content;
+        const input = messages.at(-2)?.content;
+        if (Array.isArray(input) && Array.isArray(output)) {
+          for (const part of input) {
+            if (part?.type !== "tool_use" || !implementationTools.has(part.name)) continue;
+            const result = output.find(
+              (r) => r?.type === "tool_result" && r.tool_use_id === part.id,
+            );
+            if (!result) continue;
+            const action = part.name + (result.is_error ? " failed" : " succeeded");
+            tools.push(action);
+            console.log("Tool", action);
+          }
+        }
+      }
       if (endpoint === "messages" && data.tools) {
         data.tools = data.tools.filter((tool) => tool.name && implementationTools.has(tool.name));
         if (data.tools.length && toolRounds-- <= 0) {
@@ -93,6 +115,11 @@ export async function openRouter(key: string, socket?: string) {
         }
       }
       if (endpoint === "responses") {
+        if (data.tools?.length && reviewRounds-- <= 0) {
+          data.tools = [];
+          delete data.tool_choice;
+          delete data.parallel_tool_calls;
+        }
         data.max_output_tokens = Math.min(
           typeof data.max_output_tokens === "number" ? data.max_output_tokens : 2048,
           2048,
@@ -107,8 +134,10 @@ export async function openRouter(key: string, socket?: string) {
       });
       const body = socket && endpoint === "responses" ? await result.arrayBuffer() : result.body;
       console.log("Relay", endpoint, result.status);
-      if (result.ok) calls[endpoint]++;
-      else calls.errors.push(result.status);
+      if (result.ok) {
+        calls[endpoint]++;
+        observedRequests[endpoint] = data.model;
+      } else calls.errors.push(result.status);
       return new Response(body, {
         status: result.status,
         headers: {
@@ -126,7 +155,7 @@ export async function openRouter(key: string, socket?: string) {
       await server.stop(true);
       const spent = (await usage()) - initial;
       console.log(JSON.stringify({ model, calls, spent }));
-      return { model, calls, spent };
+      return { model, observedRequests, calls, tools, spent };
     },
   };
 }

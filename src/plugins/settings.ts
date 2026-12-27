@@ -46,7 +46,7 @@ export function runSettingsOf({
   settings,
 }: PluginDefinition): PluginSettingsDeclaration | null {
   if (!settings) return null;
-  if (kind === "network") return null;
+
   if (kind !== "vm-provider") return settings;
   if (!settings.repoOverrideKeys?.length) return null;
   return { ...settings, secrets: settings.secrets?.filter(({ id }) => id !== VM_KEY_SLOT) };

@@ -2,14 +2,7 @@ import { journalCaught } from "../journal";
 import { accessSync, constants } from "node:fs";
 import type { GitReader } from "../closeout-spec";
 import { checkSecrets, isOwnedSecretName, secretFilesOnDisk } from "../credentials";
-import {
-  loadEnv,
-  pawsPaths,
-  type EnvSource,
-  isTailnetUrl,
-  type VmProviderTokenStatus,
-  type TailscaleAuthKeyStatus,
-} from "../config";
+import { loadEnv, pawsPaths, type EnvSource, type VmProviderTokenStatus } from "../config";
 import type { Db } from "../db";
 import {
   realProbeFacts,
@@ -54,10 +47,6 @@ const FIX = {
   publicUrl: "Set PAWS_PUBLIC_URL to the public https origin.",
   githubApp:
     "Save the GitHub App through the setup link or in Workspace > Integrations (docs/github-app.md).",
-  tailscaleAuthKey:
-    "Create a Tailscale OAuth client with the auth_keys and devices:core scopes for tag:paws-runner (or a reusable, pre-authorized auth key tagged tag:paws-runner) and save it on Workspace › Runner VMs (docs/create-vm.md).",
-  tailscaleOauth:
-    "Open Workspace › Runner VMs, fix what the Tailscale check lists, and press Check now (docs/create-vm.md).",
   githubWebhook:
     "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the secret saved in Paws and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
 } as const;
@@ -104,14 +93,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     checks.push({ ...providerKeyCheck(id, label, status, fix), label });
   }
 
-  if (facts.tailscaleAuthKey !== undefined)
-    checks.push(
-      tailscaleAuthKeyCheck(
-        facts.tailscaleAuthKey,
-        isTailnetUrl(facts.publicUrl),
-        facts.tailscaleSetup,
-      ),
-    );
+  if (facts.network) checks.push(check("network", facts.network.ok, facts.network.detail));
   if (facts.webhooks) {
     checks.push(
       check(
@@ -281,55 +263,6 @@ function providerKeyCheck(
       return check(name, false, `the saved ${label} key is empty`, fix);
     case "unreadable":
       return check(name, false, `the saved ${label} key cannot be read`, fix);
-  }
-}
-
-function tailscaleAuthKeyCheck(
-  status: TailscaleAuthKeyStatus,
-  tailnet: boolean,
-  setup: ProbeFacts["tailscaleSetup"],
-): DoctorCheck {
-  switch (status) {
-    case "readable":
-      if (setup?.kind !== "oauth-client")
-        return check("tailscale-authkey", true, "auth key present and readable");
-      if (setup.check === null)
-        return check(
-          "tailscale-authkey",
-          true,
-          "OAuth client saved; its setup check has not run yet",
-        );
-      return setup.check.state === "working" || setup.check.state === "limited"
-        ? check("tailscale-authkey", true, `OAuth client: ${setup.check.message}`)
-        : check(
-            "tailscale-authkey",
-            false,
-            `OAuth client: ${setup.check.message}`,
-            FIX.tailscaleOauth,
-          );
-    case "absent":
-      return tailnet
-        ? check(
-            "tailscale-authkey",
-            false,
-            "PAWS_PUBLIC_URL is on a tailnet and there is no Tailscale OAuth client or auth key; Create VM refuses",
-            FIX.tailscaleAuthKey,
-          )
-        : note("tailscale-authkey", "no Tailscale auth key; Create VM VMs join no tailnet");
-    case "empty":
-      return check(
-        "tailscale-authkey",
-        false,
-        "the saved Tailscale auth key is empty",
-        FIX.tailscaleAuthKey,
-      );
-    case "unreadable":
-      return check(
-        "tailscale-authkey",
-        false,
-        "the saved Tailscale auth key cannot be read",
-        FIX.tailscaleAuthKey,
-      );
   }
 }
 

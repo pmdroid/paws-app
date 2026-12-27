@@ -21,7 +21,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(join(home, ".."), { recursive: true, force: true }));
 
-function run(publicUrl: string | null = "https://paws.example.ts.net/"): {
+function run(publicUrl: string | null = "https://paws.example.test/"): {
   stdout: string;
 } {
   let stdout = "";
@@ -41,14 +41,14 @@ test("with GitHub sign-in it names no Linear step and prints the GitHub sign-in 
   const { stdout } = run();
   expect(stdout).toBe(
     [
-      "Public URL: https://paws.example.ts.net",
-      "https://paws.example.ts.net/setup?token=token-4711",
+      "Public URL: https://paws.example.test",
+      "https://paws.example.test/setup?token=token-4711",
       GITHUB_SIGN_IN_BROWSER_SETUP_LINE,
-      "GitHub sign-in callback URL: https://paws.example.ts.net/auth/github/callback",
+      "GitHub sign-in callback URL: https://paws.example.test/auth/github/callback",
       "",
     ].join("\n"),
   );
-  expect(stdout).toContain(setupLink(secrets, "https://paws.example.ts.net"));
+  expect(stdout).toContain(setupLink(secrets, "https://paws.example.test"));
   expect(stdout.toLowerCase()).not.toContain("linear");
   expect(readdirSync(secrets).sort()).toEqual(before);
 });
@@ -98,28 +98,28 @@ async function cli(envFile: string): Promise<string> {
 
 test("install secrets with stdin closed reads --env-file and leaves its bytes unchanged", async () => {
   const envFile = join(home, "..", "https.env");
-  const text = `PAWS_HOME=${home}\nPAWS_SIGN_IN=github\nPAWS_PUBLIC_URL="https://paws.example.ts.net/"\n# kept`;
+  const text = `PAWS_HOME=${home}\nPAWS_SIGN_IN=github\nPAWS_PUBLIC_URL="https://paws.example.test/"\n# kept`;
   writeFileSync(envFile, text);
   const missing = await cli(envFile);
   expect(missing).toBe(
-    `Public URL: https://paws.example.ts.net\n${SETUP_LINK_HINT}\n${GITHUB_SIGN_IN_BROWSER_SETUP_LINE}\nGitHub sign-in callback URL: https://paws.example.ts.net/auth/github/callback\n`,
+    `Public URL: https://paws.example.test\n${SETUP_LINK_HINT}\n${GITHUB_SIGN_IN_BROWSER_SETUP_LINE}\nGitHub sign-in callback URL: https://paws.example.test/auth/github/callback\n`,
   );
   await saveSecret(join(pawsPaths(home).secretsDir, "setup-token"), "token-4711");
-  const link = "https://paws.example.ts.net/setup?token=token-4711";
+  const link = "https://paws.example.test/setup?token=token-4711";
   expect(await cli(envFile)).toBe(missing.replace(SETUP_LINK_HINT, link));
   expect(readFileSync(envFile, "utf8")).toBe(text);
 });
 
 test("install secrets prints the GitHub callback when --env-file names no sign-in", async () => {
   const envFile = join(home, "..", "https.env");
-  writeFileSync(envFile, `PAWS_HOME=${home}\nPAWS_PUBLIC_URL=https://paws.example.ts.net\n`);
+  writeFileSync(envFile, `PAWS_HOME=${home}\nPAWS_PUBLIC_URL=https://paws.example.test\n`);
   await saveSecret(join(pawsPaths(home).secretsDir, "setup-token"), "token-4711");
   expect(await cli(envFile)).toBe(
     [
-      "Public URL: https://paws.example.ts.net",
-      "https://paws.example.ts.net/setup?token=token-4711",
+      "Public URL: https://paws.example.test",
+      "https://paws.example.test/setup?token=token-4711",
       GITHUB_SIGN_IN_BROWSER_SETUP_LINE,
-      "GitHub sign-in callback URL: https://paws.example.ts.net/auth/github/callback",
+      "GitHub sign-in callback URL: https://paws.example.test/auth/github/callback",
       "",
     ].join("\n"),
   );

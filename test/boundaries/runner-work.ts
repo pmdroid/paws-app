@@ -1,4 +1,5 @@
 export default [
+  "network",
   "agent-auth",
   "config",
   "plugins",

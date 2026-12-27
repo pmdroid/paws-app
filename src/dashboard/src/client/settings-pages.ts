@@ -161,7 +161,7 @@ export const WORKSPACE_PAGES = [
     id: "runner-vms",
     name: "Runner VMs",
     description:
-      "Which providers can run issue VMs, whether each key still works, and the key that joins them to your tailnet. Monthly runner prices land in the cost ledger.",
+      "Choose VM providers and a network. Connect directly or install a plugin to join a tailnet. Set monthly runner prices for the cost ledger.",
     sections: ["VM providers", "Network", "Runner prices"],
   },
   {

@@ -7,7 +7,7 @@ import { localEnv, openLocalPaws } from "./local-paws";
 import { packagedPlugin } from "./packaged-plugin";
 
 /* Why: Where another service finds this Paws. Only its webhook port is behind it. */
-export const PUBLIC = "https://agentbox.example.ts.net";
+export const PUBLIC = "https://agentbox.example.test";
 
 /* Why: A local Paws as its owner runs it, with only the packages that they installed. */
 export async function startLocalPaws(home: string, env: Record<string, string> = {}) {

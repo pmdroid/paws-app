@@ -115,7 +115,7 @@ export async function startPlugin(
     ...(tracker ? [] : FIELDS[definition.kind]).filter((name) => members[name] == null),
   ];
   if (definition.kind === "network") {
-    for (const key of ["check", "forgetMachine", "preview"])
+    for (const key of ["check", "forgetMachine", "preview", "acceptsSecret"])
       if (members[key] !== undefined && typeof members[key] !== "function") missing.push(key);
     const hook = members.join as Record<string, unknown> | undefined;
     if (hook !== undefined)

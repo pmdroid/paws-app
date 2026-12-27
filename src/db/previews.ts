@@ -46,6 +46,13 @@ export function* recordPreviewSteps(
           reason: event.reason,
         };
   yield* updateSettingSteps(q, id, () => JSON.stringify(next), now);
+  if (event.type === "preview" && event.state === "ready" && event.url)
+    yield* updateSettingSteps(
+      q,
+      "network-preview.v1",
+      () => JSON.stringify({ at: now, url: new URL(event.url!).origin }),
+      now,
+    );
   if (event.type === "preview" && event.state === "ready")
     yield* updateSettingSteps(q, "preview-last.v1:" + itemId, () => runId, now);
 }

@@ -1,3 +1,4 @@
+import { networkFor } from "../network";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { ulid, ULID_PATTERN } from "../core";
@@ -136,7 +137,7 @@ function record(input: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function mintInput(raw: unknown) {
+function mintInput(raw: unknown, store: Db) {
   const input = record(raw);
   if (
     !input ||
@@ -156,7 +157,7 @@ function mintInput(raw: unknown) {
   if (input.callbackOrigin !== undefined) {
     if (typeof input.callbackOrigin !== "string") return null;
     try {
-      const parsed = webhookUrl(input.callbackOrigin);
+      const parsed = webhookUrl(input.callbackOrigin, { networks: networkFor(store)?.addresses });
       if (parsed.pathname !== "/") return null;
       origin = parsed.origin;
     } catch {
@@ -181,7 +182,7 @@ export async function manageWebhookSetup(
   const now = options.now ?? Date.now;
   const input =
     request.method === "POST"
-      ? mintInput(await readBoundedJson(request, 4096).catch(() => null))
+      ? mintInput(await readBoundedJson(request, 4096).catch(() => null), options.store)
       : null;
   if (request.method === "POST" && (!input || !ULID_PATTERN.test(workspaceId)))
     return refuse(
@@ -228,7 +229,7 @@ export async function manageWebhookSetup(
   });
 }
 
-function redeemInput(raw: unknown) {
+function redeemInput(raw: unknown, store: Db) {
   const input = record(raw);
   if (
     !input ||
@@ -242,7 +243,7 @@ function redeemInput(raw: unknown) {
   )
     return null;
   try {
-    const url = webhookUrl(input.url);
+    const url = webhookUrl(input.url, { networks: networkFor(store)?.addresses });
     return {
       url: url.href,
       origin: url.origin,
@@ -283,7 +284,7 @@ export async function redeemWebhookSetup(
     return invalid();
   if (!verifyLimit.take(workspaceId).allowed)
     return refuse("Too many webhook setup attempts.", 429);
-  const input = redeemInput(await readBoundedJson(request, 1024).catch(() => null));
+  const input = redeemInput(await readBoundedJson(request, 1024).catch(() => null), options.store);
   if (!input)
     return refuse("Provide a public HTTPS callback and a 64-character lowercase hex key.", 400);
   const callId = ulid();
@@ -388,7 +389,7 @@ export async function redeemWebhookSetup(
             );
           }),
       },
-      options.transport,
+      { networks: networkFor(options.store)?.addresses, ...options.transport },
     );
     passed = status >= 200 && status < 300;
   } catch {

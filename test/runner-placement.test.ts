@@ -493,6 +493,32 @@ test("work skips a runner that reports a pending upgrade, and returns once it st
   }
 });
 
+test("a small issue VM can use healthy shared memory while every work disk keeps its reserve", async () => {
+  const placed = await placeItem();
+  try {
+    const totalBytes = 2_049_953_792;
+    const report = async (mount: string, freeBytes: number, freeInodes = 1000) => {
+      await recordRunnerHostStatus(
+        placed.db,
+        "own",
+        {
+          runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+          filesystems: [{ mount, totalBytes, freeBytes, totalInodes: 1000, freeInodes }],
+        },
+        placed.now(),
+      );
+      return placed.ids();
+    };
+    expect(await report("/dev/shm", totalBytes)).toEqual(["own", "second"]);
+    expect(await report("/dev/shm", Math.floor(totalBytes * 0.04))).toEqual(["second"]);
+    expect(await report("/dev/shm", totalBytes, 49)).toEqual(["second"]);
+    expect(await report("/work", totalBytes)).toEqual(["second"]);
+    expect(await report("/dev/shm/work", totalBytes)).toEqual(["second"]);
+  } finally {
+    await placed.close();
+  }
+});
+
 test("work skips a runner whose /tmp is almost full and names the mount", async () => {
   const placed = await placeItem();
   try {

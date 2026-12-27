@@ -16,6 +16,7 @@ export type NetworkMachine = Readonly<{
 
 export type NetworkPlugin = Readonly<{
   definition: PluginDefinition & Readonly<{ kind: "network" }>;
+  acceptsSecret?(slot: string, value: string): boolean;
   check?(signal: AbortSignal): Promise<NetworkCheck | null>;
   join?: NetworkJoin;
   forgetMachine?(machine: NetworkMachine, signal?: AbortSignal): Promise<number>;
@@ -76,7 +77,7 @@ export type NetworkAddresses = Readonly<{
 
 /* Invariant: What the runner passes to `preview`. Only the plugin's own binaries, never a shell. */
 export type NetworkRunnerHost = Readonly<{
-  freePort(slot: number): Promise<number | null>;
+  freePort(slot: number, used?: readonly number[]): Promise<number | null>;
   run(
     binary: string,
     args: readonly string[],

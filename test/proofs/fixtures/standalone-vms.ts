@@ -36,7 +36,7 @@ export type AgentSteps = (command: RunnerCommand) => FakeStep[];
 export type AgentPrograms = (
   command: RunnerCommand,
   home: string,
-) => Pick<RunnerWorkerOptions, "launch" | "providerCli">;
+) => Pick<RunnerWorkerOptions, "launch" | "providerCli" | "runAgent">;
 
 /* Why: A runner saves unfinished work every 20 minutes. A proof can't wait that long. */
 const CHECKPOINT_EVERY_MS = 2_000;
@@ -178,6 +178,7 @@ export async function startVm(input: {
           command: process.execPath,
           args: ["--no-env-file", input.agentScript ?? fakeAgent, `${script}.log`, script],
         },
+        runAgent: programs?.runAgent,
         providerCli: programs?.providerCli,
         loginCommand: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" }),
       });

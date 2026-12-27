@@ -20,7 +20,7 @@ export function latestDoctorChecks(): readonly DoctorCheck[] {
 
 const NAMES: Record<string, string> = {
   home: "Paws home folder",
-  "tailscale-authkey": "Tailscale key",
+  network: "Network",
 };
 const WORDS: Record<string, string> = {
   acp: "ACP",

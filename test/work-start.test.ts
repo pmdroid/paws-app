@@ -306,7 +306,7 @@ test("preview approval needs a live URL, the current head and workspace access",
   const itemId = result.item.id,
     runId = "run",
     head = "a".repeat(40),
-    url = "https://vm.example.ts.net:20000/";
+    url = "https://vm.example.test:20000/";
   const viewer = { ...ADA, sessionIds: [] };
   const approval = { itemId, runId, head, url };
   const now = Date.now();

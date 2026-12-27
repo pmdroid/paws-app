@@ -274,7 +274,7 @@ test("the webhook port has the signed webhooks and nothing else, and the dashboa
     ["/webhooks/issues/%2e%2e%2f%2e%2e%2fapi%2fauth%2fsession", { method: "POST" }],
   ];
   for (const [path, init] of closed)
-    for (const host of [new URL(paws.webhooks).host, dashboard, "agentbox.example.ts.net"]) {
+    for (const host of [new URL(paws.webhooks).host, dashboard, "agentbox.example.test"]) {
       const answer = await fetch(paws.webhooks + path, {
         ...init,
         headers: { ...(init?.headers as Record<string, string>), cookie: paws.cookie, host },

@@ -29,11 +29,6 @@ type Panel = { id: string; mode: "connect" | "details" | "replace" };
 const SAVE = "runner-vms";
 const FORM = `${SAVE}-settings-form`;
 const PRICES_PATH = "/api/settings/runner-prices";
-const TAILSCALE = {
-  key: "tailscale",
-  label: "Tailscale OAuth client secret or auth key",
-  help: "Preview VMs also need access to the preview tag (default tag:paws-vm), even when Paws is public. Best is an OAuth client for tag:paws-runner with the auth_keys and devices:core scopes, plus policy_file:read and dns:read for a full check: Paws makes a single-use key for each VM and removes the VM from the tailnet when it deletes it. A reusable, pre-authorized auth key tagged tag:paws-runner also works. In your tailnet policy, let admins own tag:paws-runner and allow it to reach the Paws host on ports 8787 and 8788.",
-};
 const HEALTH: Record<string, [Tone, string]> = {
   working: ["ok", "Working"],
   limited: ["attention", "Limited"],
@@ -99,14 +94,12 @@ export function createRunnerVmKeys() {
 
   const plugins = () => status?.plugins ?? [];
   const plugin = (id: string) => plugins().find((item) => item.id === id);
-  const credential = (id: string) => (id === "tailscale" ? TAILSCALE : plugin(id)?.credential);
-  const title = (id: string) => (id === "tailscale" ? "Tailscale" : (plugin(id)?.label ?? id));
-  const entryOf = (id: string) => (id === "tailscale" ? status!.tailscale : plugin(id)!.status);
-  const nameOf = (key: string) =>
-    ["tailscale", ...plugins().map(({ id }) => id)].find((id) => credential(id)?.key === key);
+  const credential = (id: string) => plugin(id)?.credential;
+  const title = (id: string) => plugin(id)?.label ?? id;
+  const entryOf = (id: string) => plugin(id)!.status;
+  const nameOf = (key: string) => plugins().find((item) => item.credential?.key === key)?.id;
   const connected = (id: string) => Boolean(credential(id) && entryOf(id).set);
-  const canCheck = (id: string) =>
-    id === "tailscale" ? entryOf(id).canCheck === true : Boolean(plugin(id)?.canCheck);
+  const canCheck = (id: string) => Boolean(plugin(id)?.canCheck);
   const canSwitch = (id: string) =>
     plugin(id)?.installed !== false && Boolean(plugin(id)?.canPlace) && connected(id);
 
@@ -180,7 +173,7 @@ export function createRunnerVmKeys() {
         })
       : "";
     const buttons = connected(id)
-      ? openButton(id, "details", "Key and facts", id !== "tailscale")
+      ? openButton(id, "details", "Key and facts", true)
       : credential(id)
         ? openButton(id, "connect", "Connect", false)
         : "";
@@ -209,7 +202,7 @@ export function createRunnerVmKeys() {
         )
       : "";
     const remove = button("Remove key", `data-clear="${esc(credential(id)!.key)}"`, busy !== null);
-    return `${facts.length ? settingsFacts(facts) : ""}${id === "tailscale" ? hint(esc(TAILSCALE.help)) : ""}<div class="settings-panel-actions">${check}${openButton(id, "replace", "Replace key", false)}${remove}</div>`;
+    return `${facts.length ? settingsFacts(facts) : ""}<div class="settings-panel-actions">${check}${openButton(id, "replace", "Replace key", false)}${remove}</div>`;
   };
 
   const panelOf = (id: string) => {
@@ -235,9 +228,7 @@ export function createRunnerVmKeys() {
     const rowHint =
       definition?.installed === false
         ? `Reinstall the plugin to manage VMs.${connected(id) ? " Removing the key keeps remote VMs intact." : ""}`
-        : !definition
-          ? "The key that joins runner VMs to your tailnet. Required before a new cloud runner can enroll."
-          : `Cloud runner VMs on ${title(id)}.${credential(id) && !summary ? " Default is on once a key is saved." : ""}`;
+        : `Cloud runner VMs on ${title(id)}.${credential(id) && !summary ? " Default is on once a key is saved." : ""}`;
     const controls = summary
       ? `<div class="settings-provider-actions"><a class="btn compact" href="${routeHref({ view: "workspace", page: "plugins", plugin: `vm-provider:${id}` })}" aria-label="Settings of ${esc(title(id))}">Settings</a></div>`
       : `${note}${actions(id)}${size(id)}${message}${panelOf(id)}`;
@@ -247,6 +238,59 @@ export function createRunnerVmKeys() {
     )}</div>`;
   };
 
+  const networkRow = () => {
+    const net = status?.network;
+    if (!net)
+      return settingsRow(
+        { label: "Direct", hint: "Runner VMs connect to Paws at the addresses you provide." },
+        "",
+      );
+    const { direct, network } = net.settings;
+    const label = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+    const facts: [string, string][] = [];
+    if (!net.check.ok) facts.push(["Addresses", esc(net.check.detail)]);
+    if (net.reach)
+      facts.push([
+        "Last VM check",
+        esc(
+          net.reach.vm +
+            " " +
+            (net.reach.ok ? "reached Paws" : "could not reach Paws") +
+            " · " +
+            clock(new Date(net.reach.at).toISOString()),
+        ),
+      ]);
+    if (net.preview)
+      facts.push([
+        "Last preview",
+        esc(net.preview.url + " · " + clock(new Date(net.preview.at).toISOString())),
+      ]);
+    if (net.setup)
+      facts.push(
+        ["Setup", esc(net.setup.message)],
+        ...net.setup.facts.map(({ name, text }): [string, string] => [
+          FACT[name] ?? name,
+          esc(text),
+        ]),
+      );
+    const settings =
+      net.active === "direct"
+        ? ""
+        : `<a class="btn compact" href="${routeHref({ view: "workspace", page: "plugins", plugin: "network:" + net.active })}">Plugin settings</a>`;
+    const check = net.canCheck ? button("Check now", "data-network-check", busy !== null) : "";
+    const feedback = notice?.id === "network" ? hint(esc(notice.text)) : "";
+    return settingsRow(
+      {
+        label: label(net.active),
+        hint: "Applies to all runner VMs. Restart Paws after changing the network.",
+      },
+      `${facts.length ? settingsFacts(facts) : ""}<form class="settings-panel" data-network>
+ <div class="settings-panel-field"><label for="network-choice">Network</label><select id="network-choice" name="network">${net.choices.map((id) => `<option value="${esc(id)}" ${network === id ? "selected" : ""}>${esc(label(id))}</option>`).join("")}</select></div>
+ <div class="settings-panel-field"><label for="network-private">Private networks</label><input id="network-private" name="private" value="${esc(direct.private.join(", "))}" placeholder="10.8.0.0/24, *.wg.internal">${hint("Separate CIDRs and host suffixes with commas. Local sign-in gives devices on these networks owner access over HTTPS.")}</div>
+ <div class="settings-panel-field"><label for="network-preview">Preview host</label><input id="network-preview" name="preview_host" value="${esc(direct.preview_host ?? "")}" placeholder="Runner address"></div>
+ <div class="settings-panel-actions"><button class="btn compact" type="submit"${busy ? " disabled" : ""}>Save network</button>${settings}${check}</div>${feedback}</form>`,
+    );
+  };
   const priceRow = ({ runnerId, name, monthlyUsd }: RunnerPrice, index: number) => {
     const id = `runner-price-${runnerId}`;
     return settingsRow(
@@ -309,7 +353,7 @@ export function createRunnerVmKeys() {
     }
     const providers = status
       ? only === null
-        ? `${rows || empty("No VM provider plugins are available.")}${settingsSection("Network")}${row("tailscale")}`
+        ? `${rows || empty("No VM provider plugins are available.")}${settingsSection("Network")}${networkRow()}`
         : rows
       : loadError
         ? `<div class="settings-panel"><p class="settings-empty" role="alert">${esc(loadError)}</p><div class="settings-panel-actions">${button("Try again", "data-reload", busy !== null)}</div></div>`
@@ -429,6 +473,25 @@ export function createRunnerVmKeys() {
       return;
     }
     if (busy || saving) return;
+    if (form.hasAttribute("data-network")) {
+      const field = (name: string) =>
+        form.querySelector<HTMLInputElement>('[name="' + name + '"]')!.value.trim();
+      const body = {
+        network: field("network"),
+        direct: {
+          private: field("private")
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean),
+          preview_host: field("preview_host") || null,
+        },
+      };
+      void run("network", "network", async () => {
+        status = await call("/api/settings/vm-providers", "PUT", body);
+        return "Network saved. Restart Paws to apply it.";
+      });
+      return;
+    }
     const key = form.dataset.runnerVmKey;
     const name = key && nameOf(key);
     if (!name) return;
@@ -491,11 +554,18 @@ export function createRunnerVmKeys() {
 
   const click = (event: Event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-check],[data-clear],[data-panel],[data-cancel],[data-reload]",
+      "[data-network-check],[data-check],[data-clear],[data-panel],[data-cancel],[data-reload]",
     );
     if (!target || busy || saving) return;
     const { check, clear, panelFor: id, cancel, reload } = target.dataset;
-    if (reload !== undefined) void load();
+    if (target.hasAttribute("data-network-check"))
+      void run("network", "network", async () => {
+        status = await call("/api/settings/vm-providers/check", "POST", {
+          key: "network:" + status!.network!.active,
+        });
+        return status?.network?.setup?.message ?? "The next VM join will check the credential.";
+      });
+    else if (reload !== undefined) void load();
     else if (check && canCheck(check))
       void run(check, `check:${check}`, async () => {
         status = await call("/api/settings/vm-providers/check", "POST", { key: check });

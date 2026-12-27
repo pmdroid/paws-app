@@ -1,4 +1,5 @@
 export default [
+  "network",
   "config",
   "journal",
   "credentials",

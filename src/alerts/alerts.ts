@@ -950,7 +950,7 @@ export async function readAlerts(
       severity: "critical",
       title:
         status === ISSUE_VM_TAILNET_HOLD_STATUS
-          ? `Tailscale refused the auth key for ${provider} issue VMs`
+          ? `The network refused the credential for ${provider} issue VMs`
           : `${provider} refused to create issue VMs with HTTP ${status}`,
       detail: `${provider} said: ${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
       since,

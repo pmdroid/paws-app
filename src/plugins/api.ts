@@ -208,6 +208,7 @@ export function isVmProviderError(value: unknown): value is VmProviderError {
 
 /* Security: Every name is kept under the plugin's own provider, so a plugin reaches no other setting or key. */
 export type VmPluginSetupHost = Readonly<{
+  isPrivateAddress?: (host: string) => boolean;
   // Why: The operator's PAWS_<PROVIDER>_ISSUE_VM, unread by Paws.
   operatorProfile: string | undefined;
   publicUrl: string | null;

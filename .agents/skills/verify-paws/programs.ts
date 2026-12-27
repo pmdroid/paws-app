@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { agents as pinned } from "../../../deploy/linux/agents.json";
 import type { AgentPrograms } from "../../../test/proofs/fixtures/standalone-vms";
+import { relayImplementation } from "./relay-agent";
 import { model } from "./router";
 
 export const guestBubblewrap =
@@ -91,6 +92,7 @@ export function programs(
     const text = [
       "#!" + node,
       "delete process.env.CLAUDE_CODE_OAUTH_TOKEN",
+      "delete process.env.ANTHROPIC_AUTH_TOKEN",
       "Object.assign(process.env," + JSON.stringify(settings) + ")",
       "process.argv[1]=" + JSON.stringify(bin),
       "import(process.argv[1])",
@@ -122,9 +124,14 @@ export function programs(
   ];
   return (command, account) => {
     const agent = "profile" in command ? command.profile.agent : null;
-    if (command.type === "run") assert.equal(agent, "claude");
+    let runAgent;
+    if (command.type === "run") {
+      assert(agent === "claude" && command.account && !command.account.route);
+      runAgent = relayImplementation(account, command.account.accountId);
+    }
     if (command.type === "review") assert.equal(agent, "codex");
     return {
+      runAgent,
       launch:
         agent === "codex"
           ? { command: probe, args: [], env }

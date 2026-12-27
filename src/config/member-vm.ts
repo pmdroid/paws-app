@@ -27,7 +27,7 @@ export function assignMemberVmKey(settings: VmSizes, key: string, value: unknown
         (id) =>
           typeof id === "string" &&
           /^[a-z][a-z0-9-]{0,63}$/.test(id) &&
-          !["host", "constructor", "tailscale"].includes(id),
+          !["host", "constructor"].includes(id),
       )
     )
       throw new Error("Saved settings vm_sizes.off_providers must be a list of VM provider names");

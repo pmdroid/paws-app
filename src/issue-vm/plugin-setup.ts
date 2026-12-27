@@ -1,3 +1,4 @@
+import { networkFor, isPrivateAddress } from "../network";
 import { readVmProviderToken, saveVmProviderToken } from "../config";
 import {
   claimSettingSteps,
@@ -46,6 +47,7 @@ function setupHost(provider: string, options: VmPluginHostOptions): VmPluginSetu
   const variable = `PAWS_${provider.toUpperCase().replaceAll("-", "_")}_ISSUE_VM`;
   return {
     operatorProfile: source[variable],
+    isPrivateAddress: (host) => isPrivateAddress(host, networkFor(store)?.addresses),
     publicUrl: options.publicUrl,
     serverCa: options.serverCa,
     runner: {

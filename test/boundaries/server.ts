@@ -1,4 +1,5 @@
 export default [
+  "network",
   "core",
   "helper-models",
   "credentials",

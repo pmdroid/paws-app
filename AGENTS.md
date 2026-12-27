@@ -41,6 +41,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/index.ts`                   | Process composition, startup and shutdown                             |
 | `packages/plugin-*`              | The plugins: agents, issue trackers, VMs, exporters and Hoot          |
 | `packages/plugin-github`         | GitHub App API, repository access, pull requests, checks and merging  |
+| `packages/plugin-tailscale`      | Tailscale setup, keys, joining, previews and device cleanup           |
 | `packages/plugin-linear`         | Linear API, tracker, sessions, account links and issue plugin         |
 | `src/account-management`         | Dashboard agent accounts, runner bindings and eligibility preview     |
 | `src/acp`                        | ACP agents, permissions, worktrees, checkpoints and tool servers      |
@@ -83,7 +84,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/linear`                     | What Linear stores in the Paws database: tokens, inbox and installs   |
 | `src/local-repositories`         | Checks of Git folders on this computer, and Paws' safe copies of them |
 | `src/loop`                       | Agent turns, `restart()` and `ask()`, Closeout, publication, recovery |
-| `src/live-preview`               | Runner live preview: start, owner check, Tailscale service and stop   |
+| `src/live-preview`               | Runner live preview: start, owner check, network exposure and stop    |
 | `src/metrics`                    | Metrics recorder, per-minute rollups, flush job and series reads      |
 | `src/merge`                      | Merge lane: `mergeable(S)`, squash at head S, rebase returns, CI      |
 | `src/onboarding`                 | GitHub setup links                                                    |
@@ -92,7 +93,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/plugin-settings`            | Saved plugin settings: rows, revisions and the move from old places   |
 | `src/process`                    | Owned child processes and process anchors                             |
 | `src/project-context`            | Secret-free text for prompts and notes                                |
-| `src/provisioning`               | Remote VM bootstrap, releases, mise and Tailscale setup               |
+| `src/provisioning`               | Remote VM bootstrap, releases, mise and network setup                 |
 | `src/public-address`             | Check that an address is on the public internet                       |
 | `src/questions`                  | Elicitations, answer authorization, lifecycle and visual review       |
 | `src/rulecheck-shadow`           | Rulecheck CI and Closeout receipt comparison, shadow only             |
@@ -139,7 +140,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
 | `src/storage-backfill`           | Copying a host's Linear files into shared storage                     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
-| `src/tailnet`                    | Tailscale API: OAuth client, keys per VM, device removal, setup check |
+| `src/network`                    | Direct networking, private addresses and preview URLs                 |
 | `src/telemetry`                  | OTLP export: settings, header secret and export status                |
 | `src/vm-hosts`                   | VM hosts: issue VM size and slots per machine                         |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |

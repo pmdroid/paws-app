@@ -67,9 +67,20 @@ export const RunnerPreviewEventSchema = z
     url: z
       .string()
       .max(2048)
-      .regex(
-        /^https:\/\/(?:[a-z0-9-]{1,63}\.[A-Za-z0-9.-]+\.ts\.net:20\d{3}|paws-preview-[a-z0-9]{1,40}-[1-9][0-9]{0,2}\.[A-Za-z0-9.-]+)\/[\x21-\x7e]*$/,
-      )
+      .refine((value) => {
+        const url = URL.parse(value);
+        return (
+          !!url &&
+          !url.username &&
+          !url.password &&
+          /^https?:\/\/[^\s\\]+\/[^\s\\]*$/.test(value) &&
+          (url.protocol === "https:"
+            ? !url.port ||
+              (Number(url.port) >= PREVIEW_PORT_RANGE.first &&
+                Number(url.port) <= PREVIEW_PORT_RANGE.last)
+            : Number(url.port) >= 1024)
+        );
+      })
       .optional(),
     reason: z.enum(LIVE_PREVIEW_STOP_REASONS).optional(),
     message: z.string().min(1).max(1024).optional(),

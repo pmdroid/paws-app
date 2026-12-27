@@ -591,7 +591,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     for (const controlPlaneUrl of [
       "http://paws.example.com",
       "https://127.0.0.1",
-      "https://paws.synth.ts.net",
+      "https://paws.wg.internal",
       "https://paws.example.com/untrusted",
       "https://user:secret@paws.example.com",
     ])

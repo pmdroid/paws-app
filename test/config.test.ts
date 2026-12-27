@@ -148,7 +148,7 @@ describe("config", () => {
         ...(port === undefined ? {} : { PAWS_WEBHOOK_PORT: port }),
         ...(url === undefined ? {} : { PAWS_WEBHOOK_URL: url }),
       }).localWebhooks;
-    const url = "https://agentbox.example.ts.net";
+    const url = "https://agentbox.example.test";
     expect(load()).toBeNull();
     expect(load("8790", `${url}/`)).toEqual({ port: 8790, url });
     expect(load("8790", `${url}:8443`)).toEqual({ port: 8790, url: `${url}:8443` });
@@ -158,11 +158,11 @@ describe("config", () => {
     for (const port of ["-1", "65536", "8790.5", "port"])
       expect(() => load(port, url)).toThrow("PAWS_WEBHOOK_PORT must be an integer");
     for (const address of [
-      "http://agentbox.example.ts.net",
-      "agentbox.example.ts.net",
+      "http://agentbox.example.test",
+      "agentbox.example.test",
       `${url}/webhooks`,
       `${url}/?a=1`,
-      "https://user:fixture@agentbox.example.ts.net",
+      "https://user:fixture@agentbox.example.test",
     ])
       expect(() => load("8790", address)).toThrow("https address without a path");
     const off = { PAWS_WEBHOOK_PORT: "8790", PAWS_WEBHOOK_URL: url, PAWS_WEBHOOKS: "0" };

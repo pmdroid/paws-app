@@ -10,7 +10,7 @@ api["/api/issues/ENG-102"] = {
   preview: {
     itemId: "ENG-102",
     runId: "r-102",
-    url: "https://demo.example.ts.net:20417/",
+    url: "https://demo.example.test:20417/",
     head: "aaff4422".repeat(5),
   },
   request: {

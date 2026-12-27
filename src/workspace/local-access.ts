@@ -1,3 +1,5 @@
+import { isPrivateAddress } from "../network";
+import type { NetworkAddresses } from "../plugins";
 import { localOwnerSteps, type Db } from "../db";
 import { createWorkspaceAccess, type WorkspaceAccess, type WorkspaceClient } from "./access";
 import { GITHUB_APP_CALLBACK, GITHUB_ATTRIBUTION_CALLBACK } from "./github-callbacks";
@@ -30,7 +32,7 @@ export type LocalRequestFacts = Readonly<{
 }>;
 
 const REFUSALS = {
-  not_this_computer: "This Paws opens only on the computer that it runs on and on its tailnet.",
+  not_this_computer: "This Paws opens only on localhost or a private network you listed.",
   forwarded: "This Paws doesn't answer through a proxy.",
   wrong_host: "This Paws opens only at the address that it printed at its start.",
   missing_origin: "This Paws takes changes only from its own dashboard.",
@@ -43,18 +45,7 @@ export type LocalRequestCheck =
   | Readonly<{ allowed: true }>
   | Readonly<{ allowed: false; reason: LocalRefusal }>;
 
-const LOOPBACK_PEERS = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
 const WILDCARD_HOSTS = ["0.0.0.0", "[::]"];
-
-function onTailnet(peer: string): boolean {
-  const v4 = peer.startsWith("::ffff:") ? peer.slice("::ffff:".length) : peer;
-  const octets = v4.split(".");
-  if (octets.length === 4) {
-    const second = Number(octets[1]);
-    return octets[0] === "100" && second >= 64 && second <= 127;
-  }
-  return peer.toLowerCase().startsWith("fd7a:115c:a1e0:");
-}
 
 function ownAddresses(listening: URL): URL[] {
   const byAddress = new URL(listening);
@@ -68,19 +59,20 @@ export function checkLocalRequest(
   facts: LocalRequestFacts,
   listening: URL,
   published: URL | null = null,
+  networks: readonly NetworkAddresses[] = [],
 ): LocalRequestCheck {
   const refuse = (reason: LocalRefusal) => ({ allowed: false, reason }) as const;
   if (facts.peer === null) return refuse("not_this_computer");
-  const loopback = LOOPBACK_PEERS.includes(facts.peer);
-  const tailnet =
+  const loopback = isPrivateAddress(facts.peer);
+  const privatePeer =
     !loopback &&
-    onTailnet(facts.peer) &&
+    isPrivateAddress(facts.peer, networks) &&
     listening.protocol === "https:" &&
     published?.protocol === "https:";
-  if (!loopback && !tailnet) return refuse("not_this_computer");
+  if (!loopback && !privatePeer) return refuse("not_this_computer");
   if (facts.forwarded) return refuse("forwarded");
   const host = facts.host?.toLowerCase();
-  const own = (tailnet ? [published!] : ownAddresses(listening)).find(
+  const own = (privatePeer ? [published!] : ownAddresses(listening)).find(
     (address) => address.host === host,
   );
   if (own === undefined) return refuse("wrong_host");
@@ -102,7 +94,12 @@ export function checkLocalRequest(
 /* Invariant: Every request of a local Paws passes this before anything reads or makes a session. `peer` and `listening` come from the server and never from a header. */
 export function refuseLocalRequest(
   request: Request,
-  server: { peer: string | null; listening: URL | undefined; published?: URL | null },
+  server: {
+    peer: string | null;
+    listening: URL | undefined;
+    published?: URL | null;
+    networks?: readonly NetworkAddresses[];
+  },
 ): Response | null {
   const { headers, method } = request;
   const { pathname } = new URL(request.url);
@@ -129,6 +126,7 @@ export function refuseLocalRequest(
     },
     server.listening,
     server.published ?? null,
+    server.networks,
   );
   return check.allowed ? null : refusal(REFUSALS[check.reason], 403);
 }
