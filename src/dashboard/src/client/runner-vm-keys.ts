@@ -31,8 +31,8 @@ const FORM = `${SAVE}-settings-form`;
 const PRICES_PATH = "/api/settings/runner-prices";
 const TAILSCALE = {
   key: "tailscale",
-  label: "Tailscale auth key",
-  help: "Runner VMs that need a tailnet use this key. Make it reusable and pre-authorized, tagged tag:paws-runner. In your tailnet policy, let admins own tag:paws-runner and allow it to reach the Paws host on ports 8787 and 8788.",
+  label: "Tailscale OAuth client secret or auth key",
+  help: "Runner VMs that need a tailnet use this. Best is an OAuth client for tag:paws-runner with the auth_keys and devices:core scopes, plus policy_file:read and dns:read for a full check: Paws makes a single-use key for each VM and removes the VM from the tailnet when it deletes it. A reusable, pre-authorized auth key tagged tag:paws-runner also works. In your tailnet policy, let admins own tag:paws-runner and allow it to reach the Paws host on ports 8787 and 8788.",
 };
 const HEALTH: Record<string, [Tone, string]> = {
   working: ["ok", "Working"],
@@ -52,6 +52,14 @@ const FACT: Record<string, string> = {
   vms: "VMs",
   stopped_vms: "Stopped VMs",
   join: "Last join",
+  sign_in: "Sign-in",
+  scopes: "Scopes",
+  devices: "Devices",
+  tag: "Tag owner",
+  rules: "Access to Paws",
+  preview: "Preview access",
+  magic_dns: "MagicDNS",
+  https: "HTTPS",
 };
 const LEVEL: Record<Fact["level"], Tone> = { ok: "ok", warn: "attention", error: "bad" };
 const hourlyUsd = new Intl.NumberFormat("en-US", {
@@ -97,6 +105,8 @@ export function createRunnerVmKeys() {
   const nameOf = (key: string) =>
     ["tailscale", ...plugins().map(({ id }) => id)].find((id) => credential(id)?.key === key);
   const connected = (id: string) => Boolean(credential(id) && entryOf(id).set);
+  const canCheck = (id: string) =>
+    id === "tailscale" ? entryOf(id).canCheck === true : Boolean(plugin(id)?.canCheck);
   const canSwitch = (id: string) =>
     plugin(id)?.installed !== false && Boolean(plugin(id)?.canPlace) && connected(id);
 
@@ -184,14 +194,14 @@ export function createRunnerVmKeys() {
   };
 
   const details = (id: string) => {
-    const definition = plugin(id);
     const facts = (entryOf(id).check?.facts ?? []).map((fact): [string, string] => [
       FACT[fact.name] ?? fact.name,
       fact.level === "ok" ? esc(fact.text) : settingsStatus(LEVEL[fact.level], fact.text),
     ]);
-    if (definition?.canCheck && status!.nextCheckAt !== null)
+    const checkable = canCheck(id);
+    if (checkable && status!.nextCheckAt !== null)
       facts.push(["Next check", clock(new Date(status!.nextCheckAt).toISOString())]);
-    const check = definition?.canCheck
+    const check = checkable
       ? button(
           busy === `check:${id}` ? "Checking…" : "Check now",
           `id="runner-vm-check-${esc(id)}" data-check="${esc(id)}"`,
@@ -486,7 +496,7 @@ export function createRunnerVmKeys() {
     if (!target || busy || saving) return;
     const { check, clear, panelFor: id, cancel, reload } = target.dataset;
     if (reload !== undefined) void load();
-    else if (check && plugin(check)?.canCheck)
+    else if (check && canCheck(check))
       void run(check, `check:${check}`, async () => {
         status = await call("/api/settings/vm-providers/check", "POST", { key: check });
         return `Checked ${title(check)}.`;

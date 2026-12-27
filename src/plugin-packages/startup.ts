@@ -1,3 +1,4 @@
+import type { AgentToolPlugin, EventSource, SecretsProvider } from "../plugins";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -71,6 +72,7 @@ export type InstalledPlugins = Readonly<{
   /* Security: Our own agents' packages whose programs runners install, each with the digest that was checked. */
   agentPackages?: ReadonlyMap<AgentProvider, AgentPackagePin>;
   vmProviders: readonly VmProviderPlugin[];
+  extensions?: readonly (AgentToolPlugin | EventSource | SecretsProvider)[];
   exporters: readonly Exporter[];
   stages: readonly InstalledStage[];
   starts: ReadonlyMap<string, readonly PluginStart[]>;
@@ -109,12 +111,14 @@ export async function startInstalledPlugins(options: {
   const agentProviders: AgentProvider[] = [];
   const agentPackages = new Map<AgentProvider, AgentPackagePin>();
   const vmProviders: VmProviderPlugin[] = [];
+  const extensions: (AgentToolPlugin | EventSource | SecretsProvider)[] = [];
   const exporters: Exporter[] = [];
   const stages: InstalledStage[] = [];
   const starts = new Map<string, PluginStart[]>();
   const connectedApps: NonNullable<InstalledPlugins["connectedApps"]>[number][] = [];
   const result: { -readonly [K in keyof InstalledPlugins]: InstalledPlugins[K] } = {
     off,
+    extensions,
     connectedApps,
     issueSources,
     agentProviders,
@@ -229,6 +233,8 @@ export async function startInstalledPlugins(options: {
           );
         vmProviders.push(plugin as VmProviderPlugin);
       } else if (kind === "exporter") exporters.push(plugin as Exporter);
+      else if (kind === "agent-tool" || kind === "event-source" || kind === "secrets-provider")
+        extensions.push(plugin as AgentToolPlugin | EventSource | SecretsProvider);
       else if (kind === "stage") {
         const stage = plugin as StagePlugin<StageNeed>;
         if (stage.phase !== "verify")

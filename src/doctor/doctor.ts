@@ -62,7 +62,9 @@ const FIX = {
   githubApp:
     "Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY_PATH (mode 0600), or save the GitHub App in Workspace > Integrations (docs/github-app.md).",
   tailscaleAuthKey:
-    "Create a reusable, pre-authorized Tailscale auth key tagged tag:paws-runner and save it on Workspace › Runner VMs (docs/create-vm.md).",
+    "Create a Tailscale OAuth client with the auth_keys and devices:core scopes for tag:paws-runner (or a reusable, pre-authorized auth key tagged tag:paws-runner) and save it on Workspace › Runner VMs (docs/create-vm.md).",
+  tailscaleOauth:
+    "Open Workspace › Runner VMs, fix what the Tailscale check lists, and press Check now (docs/create-vm.md).",
   githubWebhook:
     "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with GITHUB_WEBHOOK_SECRET and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
 } as const;
@@ -118,7 +120,13 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   }
 
   if (facts.tailscaleAuthKey !== undefined)
-    checks.push(tailscaleAuthKeyCheck(facts.tailscaleAuthKey, isTailnetUrl(facts.publicUrl)));
+    checks.push(
+      tailscaleAuthKeyCheck(
+        facts.tailscaleAuthKey,
+        isTailnetUrl(facts.publicUrl),
+        facts.tailscaleSetup,
+      ),
+    );
   if (facts.webhooks) {
     checks.push(
       check(
@@ -330,16 +338,35 @@ function providerKeyCheck(
   }
 }
 
-function tailscaleAuthKeyCheck(status: TailscaleAuthKeyStatus, tailnet: boolean): DoctorCheck {
+function tailscaleAuthKeyCheck(
+  status: TailscaleAuthKeyStatus,
+  tailnet: boolean,
+  setup: ProbeFacts["tailscaleSetup"],
+): DoctorCheck {
   switch (status) {
     case "readable":
-      return check("tailscale-authkey", true, "auth key present and readable");
+      if (setup?.kind !== "oauth-client")
+        return check("tailscale-authkey", true, "auth key present and readable");
+      if (setup.check === null)
+        return check(
+          "tailscale-authkey",
+          true,
+          "OAuth client saved; its setup check has not run yet",
+        );
+      return setup.check.state === "working" || setup.check.state === "limited"
+        ? check("tailscale-authkey", true, `OAuth client: ${setup.check.message}`)
+        : check(
+            "tailscale-authkey",
+            false,
+            `OAuth client: ${setup.check.message}`,
+            FIX.tailscaleOauth,
+          );
     case "absent":
       return tailnet
         ? check(
             "tailscale-authkey",
             false,
-            "PAWS_PUBLIC_URL is on a tailnet and there is no Tailscale auth key; Create VM refuses",
+            "PAWS_PUBLIC_URL is on a tailnet and there is no Tailscale OAuth client or auth key; Create VM refuses",
             FIX.tailscaleAuthKey,
           )
         : note("tailscale-authkey", "no Tailscale auth key; Create VM VMs join no tailnet");

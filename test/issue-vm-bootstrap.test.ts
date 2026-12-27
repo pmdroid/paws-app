@@ -17,6 +17,10 @@ import { createBoatVmPlugin } from "../packages/plugin-boat/src/plugin";
 const INSTALLER = readFileSync(new URL("../deploy/linux/install.sh", import.meta.url), "utf8");
 const VM = "ada-paws";
 
+function keys(key: string | null): NonNullable<IssueVmBootstrapSource["tailnetKeys"]> {
+  return { configured: () => key !== null, authKey: () => key };
+}
+
 function source(overrides: Partial<IssueVmBootstrapSource> = {}) {
   const exeDev = createFakeExeDev();
   exeDev.addVm(VM);
@@ -158,13 +162,13 @@ test("a Paws on a .ts.net host without a Tailscale auth key is refused before an
     "https://agentbox.taile07e4.ts.net:8787",
     "https://AGENTBOX.TAILE07E4.TS.NET",
   ]) {
-    const { value, exeDev } = source({ publicUrl, tailscaleAuthKey: () => null });
+    const { value, exeDev } = source({ publicUrl, tailnetKeys: keys(null) });
     await expect(createIssueVmBootstrap(value)("exe-dev")).rejects.toThrow(
       /Workspace › Runner VMs/,
     );
     const absent = source({ publicUrl });
     await expect(createIssueVmBootstrap(absent.value)("exe-dev")).rejects.toThrow(
-      /Tailscale auth key/,
+      /Tailscale OAuth client or auth key/,
     );
     expect(exeDev.calls).toHaveLength(0);
     expect(absent.exeDev.calls).toHaveLength(0);
@@ -172,7 +176,7 @@ test("a Paws on a .ts.net host without a Tailscale auth key is refused before an
 });
 
 test("a public Paws without an auth key provisions as before and skips the tailnet step", async () => {
-  const { value, exeDev } = source({ tailscaleAuthKey: () => null });
+  const { value, exeDev } = source({ tailnetKeys: keys(null) });
   const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
   expect(await bootstrap.joinTailnet(VM)).toBe("skipped");
   expect(exeDev.calls).toHaveLength(0);
@@ -181,7 +185,7 @@ test("a public Paws without an auth key provisions as before and skips the tailn
 test("with an auth key the bootstrap joins the VM to the tailnet with the pinned Tailscale", async () => {
   const { value, exeDev } = source({
     publicUrl: "https://agentbox.taile07e4.ts.net:8787",
-    tailscaleAuthKey: () => "tskey-auth-kAbCdEf1CNTRL-0123456789",
+    tailnetKeys: keys("tskey-auth-kAbCdEf1CNTRL-0123456789"),
   });
   const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
   await bootstrap.joinTailnet(VM).catch(() => undefined);
@@ -192,14 +196,14 @@ test("with an auth key the bootstrap joins the VM to the tailnet with the pinned
 
 test("a .ts.net PAWS_RUNNER_URL needs an auth key and becomes the runner API URL", async () => {
   const runnerUrl = "https://paws.example.ts.net:8788";
-  const refused = source({ runnerUrl, tailscaleAuthKey: () => null });
+  const refused = source({ runnerUrl, tailnetKeys: keys(null) });
   await expect(createIssueVmBootstrap(refused.value)("exe-dev")).rejects.toThrow(
     /PAWS_RUNNER_URL is on a tailnet/,
   );
   expect(refused.exeDev.calls).toHaveLength(0);
   const { value, exeDev } = source({
     runnerUrl,
-    tailscaleAuthKey: () => "tskey-auth-kAbCdEf1CNTRL-0123456789",
+    tailnetKeys: keys("tskey-auth-kAbCdEf1CNTRL-0123456789"),
   });
   const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
   await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);

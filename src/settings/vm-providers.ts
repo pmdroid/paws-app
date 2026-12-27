@@ -1,6 +1,7 @@
 import {
   loadSettings,
   MEMBER_VM_PROVIDERS,
+  readTailscaleAuthKey,
   writeMemberVmProviderOff,
   savedVmProviderKeys,
   vmProviderTokenStatus,
@@ -14,6 +15,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { knownVm } from "../plugins";
+import { tailscaleCredentialKind } from "../tailnet";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 import {
@@ -168,7 +170,7 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
             ? saved.includes(name)
             : (KEYS[keyName(name)]?.status(options.home) ??
                 vmProviderTokenStatus(options.home, name)) === "readable",
-          ...(name !== "tailscale" ? { off: off.includes(name) } : {}),
+          ...(name !== "tailscale" ? { off: off.includes(name) } : tailnetCredential(options.home)),
           check: row === null ? null : publicCheck(row),
         },
       ] as const;
@@ -191,6 +193,19 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
     })),
     nextCheckAt: await options.checks.nextCheckAt(),
   });
+}
+
+/* Why: Only an OAuth client can be checked from Paws; a pasted auth key waits for the next VM join. */
+function tailnetCredential(home: string): { kind?: "oauth-client" | "auth-key"; canCheck?: true } {
+  let kind;
+  try {
+    kind = tailscaleCredentialKind(readTailscaleAuthKey(home, false));
+  } catch (error) {
+    journalCaught(error, "vm-providers.tailnetCredential", null);
+    return {};
+  }
+  if (kind === "oauth-client") return { kind, canCheck: true };
+  return kind === null ? {} : { kind: "auth-key" };
 }
 
 function publicCheck({ state, message, facts, checkedAt, lastWorkingAt }: VmProviderCheckRow) {

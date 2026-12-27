@@ -11,7 +11,11 @@ const saved = z.strictObject({
   off: z.array(z.string()),
 });
 export const PluginSwitch = z.strictObject({
-  id: z.string().regex(/^(issue-provider|agent-provider):[a-z][a-z0-9-]*$/),
+  id: z
+    .string()
+    .regex(
+      /^(?:(?:issue-provider|agent-provider|agent-tool|event-source|secrets-provider):[a-z][a-z0-9-]*|secrets-provider:1password)$/,
+    ),
   enabled: z.boolean(),
   expectedRevision: z.number().int().nonnegative(),
 });
@@ -59,7 +63,7 @@ export function* setWorkspacePluginSwitchSteps(
       const install = yield* issueSourceInstallSteps(q, workspaceId, name, true);
       if (install && install.state !== "disconnected")
         return { status: 409, error: "Disconnect " + name + " before turning it off." };
-    } else {
+    } else if (kind === "agent-provider") {
       const choice = yield* readSettingSteps(q, "workspace-implementer:" + workspaceId);
       if (choice && JSON.parse(choice).profile?.agent === name)
         return {

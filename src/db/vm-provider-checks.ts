@@ -6,7 +6,21 @@ export type VmProviderKeyName = string;
 export type VmProviderCheckState = "working" | "limited" | "rejected" | "unreachable";
 
 export type VmProviderFact = {
-  name: "key" | "plan" | "sizes" | "vms" | "stopped_vms" | "join";
+  name:
+    | "key"
+    | "plan"
+    | "sizes"
+    | "vms"
+    | "stopped_vms"
+    | "join"
+    | "sign_in"
+    | "scopes"
+    | "devices"
+    | "tag"
+    | "rules"
+    | "preview"
+    | "magic_dns"
+    | "https";
   text: string;
   level: "ok" | "warn" | "error";
 };
