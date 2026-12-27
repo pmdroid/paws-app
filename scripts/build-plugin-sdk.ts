@@ -14,6 +14,7 @@ const TYPES = [
   "extensions",
   "connected-app",
   "vm-api",
+  "network-api",
   "code-host-api",
   "repository-tracker",
   "exporter-api",
