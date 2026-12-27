@@ -34,7 +34,7 @@ These downloads, and Bun's own installer, are the only steps that use GitHub. Ev
 
 ## Make a certificate for the issue VMs
 
-The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address. The computer and its issue VMs reach Paws through two other addresses, which need HTTPS. Pick a name for them, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
+The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through two other addresses, which need HTTPS. Pick a name for them, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
 
 ```sh
 echo "192.168.1.20 paws.home.arpa" | sudo tee -a /etc/hosts

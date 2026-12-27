@@ -69,12 +69,7 @@ function onTailnet(peer: string): boolean {
   return peer.toLowerCase().startsWith("fd7a:115c:a1e0:");
 }
 
-function ownAddresses(facts: LocalRequestFacts, listening: URL, loopback: boolean): URL[] {
-  if (!loopback) {
-    const host = facts.host?.toLowerCase() ?? null;
-    const named = host === null ? null : URL.parse(`http://${host}`);
-    return named !== null && named.host === host ? [named] : [];
-  }
+function ownAddresses(listening: URL): URL[] {
   const byAddress = new URL(listening);
   if (WILDCARD_HOSTS.includes(byAddress.hostname)) byAddress.hostname = "127.0.0.1";
   const byName = new URL(byAddress);
@@ -82,14 +77,25 @@ function ownAddresses(facts: LocalRequestFacts, listening: URL, loopback: boolea
   return [byAddress, byName];
 }
 /* Security: A name of another site can point at this computer, and pages of other sites and ports run in the owner's browser. So the address has to be the dashboard's own, and only its own pages read or write. */
-export function checkLocalRequest(facts: LocalRequestFacts, listening: URL): LocalRequestCheck {
+export function checkLocalRequest(
+  facts: LocalRequestFacts,
+  listening: URL,
+  published: URL | null = null,
+): LocalRequestCheck {
   const refuse = (reason: LocalRefusal) => ({ allowed: false, reason }) as const;
   if (facts.peer === null) return refuse("not_this_computer");
   const loopback = LOOPBACK_PEERS.includes(facts.peer);
-  if (!loopback && !onTailnet(facts.peer)) return refuse("not_this_computer");
+  const tailnet =
+    !loopback &&
+    onTailnet(facts.peer) &&
+    listening.protocol === "https:" &&
+    published?.protocol === "https:";
+  if (!loopback && !tailnet) return refuse("not_this_computer");
   if (facts.forwarded) return refuse("forwarded");
   const host = facts.host?.toLowerCase();
-  const own = ownAddresses(facts, listening, loopback).find((address) => address.host === host);
+  const own = (tailnet ? [published!] : ownAddresses(listening)).find(
+    (address) => address.host === host,
+  );
   if (own === undefined) return refuse("wrong_host");
   if (facts.origin === null && (facts.write || facts.upgrade)) return refuse("missing_origin");
   if (facts.origin !== null && facts.origin !== own.origin) return refuse("wrong_origin");
@@ -109,7 +115,7 @@ export function checkLocalRequest(facts: LocalRequestFacts, listening: URL): Loc
 /* Invariant: Every request of a local Paws passes this before anything reads or makes a session. `peer` and `listening` come from the server and never from a header. */
 export function refuseLocalRequest(
   request: Request,
-  server: { peer: string | null; listening: URL | undefined },
+  server: { peer: string | null; listening: URL | undefined; published?: URL | null },
 ): Response | null {
   const { headers, method } = request;
   const { pathname } = new URL(request.url);
@@ -134,6 +140,7 @@ export function refuseLocalRequest(
           : "page",
     },
     server.listening,
+    server.published ?? null,
   );
   return check.allowed ? null : refusal(REFUSALS[check.reason], 403);
 }
