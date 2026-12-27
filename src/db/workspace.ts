@@ -145,13 +145,17 @@ export async function storedLinearWorkspace(
       q.orm
         .select({ id: w.linearOrganizationId, name: w.name })
         .from(w)
-        .where(isNotNull(w.linearOrganizationId))
+        .where(
+          expected === null
+            ? isNotNull(w.linearOrganizationId)
+            : eq(w.linearOrganizationId, expected),
+        )
         .limit(2),
     );
   });
   const [row] = rows;
   if (rows.length !== 1 || row?.id == null) return null;
-  return expected === null || expected === row.id ? { id: row.id, name: row.name } : null;
+  return { id: row.id, name: row.name };
 }
 
 export async function workspaceForOrganization(

@@ -15,7 +15,7 @@ export function linearOutageAlert(
     id: "linear_outage:reconnect",
     severity: "critical",
     title: "Linear needs reconnecting",
-    detail: `Nobody new can sign in, and issues in Linear don't reach Paws. A workspace admin reconnects it at ${new URL(LINEAR_SIGN_IN_PATH, publicUrl ?? "http://localhost").href}.`,
+    detail: `Nobody new can sign in, and issues in Linear don't reach Paws. A Linear workspace admin reconnects it at ${new URL(LINEAR_SIGN_IN_PATH, publicUrl ?? "http://localhost").href}.`,
     since,
   };
 }

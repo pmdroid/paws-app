@@ -346,6 +346,7 @@ import {
   type LinearAuth,
   linearNeedsReconnect,
   linearSignInSaved,
+  linearSignInSavedAtSteps,
   linearSignInRemovedSteps,
   parseLinearUserChange,
   cacheLinearMemberships,
@@ -998,17 +999,25 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     journal(
       `Member ${duplicate.ownerUserId} has ${duplicate.count} ${duplicate.agent} accounts in workspace ${duplicate.workspaceId}. Remove all but one.`,
     );
-  let linearReconnect = false;
+  let linearRefusedAt: number | null = null;
   const reconnectNeeded = Promise.withResolvers<void>();
   const needsReconnect = (error: unknown) => {
     if (!linearNeedsReconnect(error)) return false;
-    if (!linearReconnect)
+    if (linearRefusedAt === null)
       journalCaught(error, "index.startPaws.linear", null, "Linear needs reconnecting");
-    linearReconnect = true;
+    linearRefusedAt = Date.now();
     reconnectNeeded.resolve();
     return true;
   };
   const linearClient = () => resolveLinearClient(store, paths.secretsDir, envSource);
+  const linearReconnect = async () => {
+    // Why: Another Paws process may have reconnected Linear since, and only the database shows it.
+    if (linearRefusedAt !== null) {
+      const savedAt = await store.run(linearSignInSavedAtSteps);
+      if (savedAt !== null && savedAt > linearRefusedAt) linearRefusedAt = null;
+    }
+    return linearRefusedAt !== null;
+  };
   const linearInstallAuth = (auth: LinearAuth) =>
     linearCredentialAuth(
       {
@@ -1021,7 +1030,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         env: envSource,
         client: linearClient,
         now: Date.now,
-        isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
         onReconnect: needsReconnect,
       },
       auth,
@@ -1173,7 +1182,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           expectedOrganizationId: runtime.linearOrganizationId,
           reconnect: true,
           installed() {
-            linearReconnect = false;
+            linearRefusedAt = null;
           },
         })
       : null;
@@ -1495,7 +1504,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   let linearOutSince: number | null = null;
   const linearAlerts = async () => {
-    const out = reconnectLinear !== null && (linearReconnect || (await linearRevoked()));
+    const out = reconnectLinear !== null && ((await linearReconnect()) || (await linearRevoked()));
     linearOutSince = out ? (linearOutSince ?? Date.now()) : null;
     return linearOutSince === null ? [] : [linearOutageAlert(runtime.publicUrl, linearOutSince)];
   };
@@ -1506,7 +1515,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     client: linearClient,
     wrapAuth: linearInstallAuth,
-    isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
     onReconnect: needsReconnect,
     env: linearEnv(runtime, envSource),
   });
@@ -1516,7 +1525,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     env: linearEnv(runtime, envSource),
     client: linearClient,
     wrapAuth: linearInstallAuth,
-    isAuthorized: async () => !linearReconnect && !(await linearRevoked()),
+    isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
     onReconnect: needsReconnect,
     ledger: createLinearLedger({
       countItem: async (itemId) => await countLinearRequest(store, itemId),
@@ -1646,7 +1655,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               readTeams: (signal) => signsIn.access.teams!({ signal }),
             }),
         onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
-        retryable: (error) => needsReconnect(error) || linearReconnect || isTransient(error),
+        retryable: (error) =>
+          needsReconnect(error) || linearRefusedAt !== null || isTransient(error),
         refreshIntervalMs: null,
         onError: () => console.error("Paws workspace access refresh failed."),
       });
@@ -2229,7 +2239,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     signal: AbortSignal,
     install?: Pick<LinearSourceInstall, "member">,
   ) => {
-    if (!workspace || linearReconnect || (await linearRevoked())) return null;
+    if (!workspace || (await linearReconnect()) || (await linearRevoked())) return null;
     const current = await workspace.access;
     if (current.organizationId !== scope.organizationId) return null;
     const load = () =>
@@ -2304,6 +2314,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     githubSignIn: withoutLinear,
     linearPlugin: options?.linearPlugin,
     ...(linearSignIn && !withoutLinear ? { linearSignIn } : {}),
+    linearReconnectUrl: reconnectLinear && new URL("/auth/linear", runtime.publicUrl!).href,
     linearWebhooks: true,
     linearClient,
   });
@@ -2359,7 +2370,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               store,
               enabled: async () =>
                 hootConfig.linear === null ||
-                (!!workspace && !linearReconnect && !(await linearRevoked())),
+                (!!workspace && !(await linearReconnect()) && !(await linearRevoked())),
               member: verifyDelegatingMember,
             }),
           }
@@ -2538,11 +2549,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
       async onboarding(request, client) {
         const { pathname } = new URL(request.url);
-        if (!reconnectLinear || pathname.startsWith("/webhooks/") || pathname === ADMIN_LINK_PATH)
-          return null;
+        // Why: Programs call these without a session, and they don't need Linear.
+        const open = ["/health", "/api/runner-enrollments", ADMIN_LINK_PATH].includes(pathname);
+        if (!reconnectLinear || pathname.startsWith("/webhooks/") || open) return null;
         try {
           const revoked = await linearRevoked();
-          if (!linearReconnect && !revoked) return null;
+          if (!revoked && !(await linearReconnect())) return null;
           const opens = await opensWithoutLinear(request, {
             authenticate: openWorkspace?.authenticate,
             adminsOnly: revoked,

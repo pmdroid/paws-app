@@ -34,15 +34,15 @@ If Linear revokes the app authorization, the dashboard offers **Reconnect Linear
 
 ### When Linear doesn't work
 
-A Paws that already has its workspace starts and opens without Linear. What still works depends on what is wrong:
+A Paws that already has its workspace and Linear app settings starts and opens without Linear. What still works depends on what is wrong:
 
-| Linear                    | Who gets in                                                       | What to do                                              |
-| ------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------- |
-| doesn't answer            | people who are signed in                                          | nothing, Paws asks again by itself                      |
-| refuses the saved sign-in | people who are signed in; everyone else sees **Reconnect Linear** | a workspace admin opens `<PAWS_PUBLIC_URL>/auth/linear` |
-| removed the app           | admins who are signed in; everyone else sees **Reconnect Linear** | the same                                                |
+| Linear                    | Who gets in                                                       | What to do                                                     |
+| ------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------- |
+| doesn't answer            | people who are signed in                                          | nothing, Paws asks again by itself                             |
+| refuses the saved sign-in | people who are signed in; everyone else sees **Reconnect Linear** | a Linear workspace admin opens `<PAWS_PUBLIC_URL>/auth/linear` |
+| removed the app           | admins who are signed in; everyone else sees **Reconnect Linear** | the same                                                       |
 
-Nobody new can sign in with Linear until it works again, and work from Linear waits. The last two also show as an alert and in Doctor. A session still ends at its next membership check, at most 6 hours after the last one. [An admin link](#when-nobody-can-sign-in) works in all three cases.
+Nobody new can sign in with Linear until it works again, and work from Linear waits. The last two also show as an alert and in Doctor. A session still ends at its next membership check, at most 6 hours after the last one. [An admin link](#when-nobody-can-sign-in) works in all three cases. While people sign in with Linear, **Integrations** can't disconnect it, because that would lock everyone out.
 
 Subsequent members use **Sign in with Linear** to open the workspace. A connected instance verifies each user's current membership against its installed Linear workspace.
 

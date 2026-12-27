@@ -25,6 +25,12 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
+const TOKEN = {
+  accessToken: "fake-access",
+  refreshToken: "fake-refresh",
+  scope: "read,write",
+  actor: "app",
+} as const;
 const PEOPLE = [
   ["ada", "admin"],
   ["cy", "member"],
@@ -57,13 +63,7 @@ async function installation(
       const installId = yield* copyLinearStateToPluginSteps(q, "ws", 1);
       yield* saveLinearSignInSteps(q, {
         installId: installId!,
-        token: {
-          accessToken: "fake-access",
-          refreshToken: "fake-refresh",
-          expiresAtMs: options.expiresAtMs ?? 0,
-          scope: "read,write",
-          actor: "app",
-        },
+        token: { ...TOKEN, expiresAtMs: options.expiresAtMs ?? 0 },
         installation: { organizationId: "org", organizationName: "Org", appUserId: "app" },
         secrets: linearSignInSecrets(join(home, "secrets")),
         now: 1,
@@ -86,16 +86,19 @@ function linearAnswers(status: number, body: unknown = {}) {
 }
 
 async function open(home: string) {
-  const paws: PawsProcess = await startPaws({
-    PAWS_HOME: home,
-    PAWS_HOST: "127.0.0.1",
-    PAWS_PORT: "0",
-    PAWS_PUBLIC_DASHBOARD: "1",
-    PAWS_PUBLIC_TLS: "proxy",
-    PAWS_PUBLIC_URL: ORIGIN,
-    LINEAR_CLIENT_ID: "client",
-    LINEAR_CLIENT_SECRET: "fake-secret",
-  });
+  const paws: PawsProcess = await startPaws(
+    {
+      PAWS_HOME: home,
+      PAWS_HOST: "127.0.0.1",
+      PAWS_PORT: "0",
+      PAWS_PUBLIC_DASHBOARD: "1",
+      PAWS_PUBLIC_TLS: "proxy",
+      PAWS_PUBLIC_URL: ORIGIN,
+      LINEAR_CLIENT_ID: "client",
+      LINEAR_CLIENT_SECRET: "fake-secret",
+    },
+    { linearPlugin: true },
+  );
   cleanups.push(() => paws.stop());
   await paws.ready;
   const get = (path: string, cookie = "") =>
@@ -119,7 +122,7 @@ async function open(home: string) {
     const cookie = response.headers.getSetCookie().find((c) => c.startsWith(WORKSPACE_COOKIE));
     return session(cookie?.split(";")[0]);
   };
-  return { store: paws.store, get, session, alerts, adminLink };
+  return { server: paws.server, store: paws.store, get, session, alerts, adminLink };
 }
 
 test("Paws opens its stored workspace while Linear is down, for people signed in and for an admin link", async () => {
@@ -181,4 +184,38 @@ test("when Linear removes the app while Paws runs, members are out until it is c
     yield* restoreIssueSourceInstallSteps(q, install!.id, { grantStartedAt, now: grantStartedAt });
   });
   expect(await paws.session(cookies.cy)).toMatchObject({ userId: "cy" });
+});
+
+test("Paws takes up a sign-in that another Paws process saved", async () => {
+  const { home, cookies } = await installation();
+  linearAnswers(400, { error: "invalid_grant" });
+  const paws = await open(home);
+  expect(await paws.session()).toMatchObject({ onboarding: true, reconnect: true });
+  await paws.store.transaction(function* (q) {
+    const install = yield* linearSignInInstallSteps(q);
+    const secrets = linearSignInSecrets(join(home, "secrets"));
+    yield* saveLinearSignInSteps(q, {
+      ...{ installId: install!.id, installation: null, secrets, now: Date.now() + 1 },
+      token: { ...TOKEN, accessToken: "fake-new", expiresAtMs: Date.now() + 3_600_000 },
+    });
+  });
+  expect(await paws.session()).not.toHaveProperty("reconnect");
+  expect(await paws.alerts(cookies.ada)).toEqual([]);
+});
+
+test("without Linear, health checks still answer, and Integrations refuses to disconnect the sign-in", async () => {
+  const { home, cookies } = await installation({ change: removeApp });
+  linearAnswers(401);
+  const paws = await open(home);
+  expect(await (await paws.get("/health")).json()).toHaveProperty("checks");
+  const { csrfToken } = (await paws.session(cookies.ada)) as { csrfToken: string };
+  const answer = await paws.server.fetch(
+    new Request(`${ORIGIN}/api/settings/issue-sources/linear/disconnect`, {
+      method: "POST",
+      headers: { cookie: cookies.ada, origin: ORIGIN, "x-paws-csrf": csrfToken },
+    }),
+  );
+  expect(answer.status).toBe(409);
+  expect(await answer.json()).toMatchObject({ reason: "in_use" });
+  expect(await paws.session(cookies.ada)).toMatchObject({ userId: "ada" });
 });

@@ -72,6 +72,13 @@ export function* linearSignInRemovedSteps(q: Q): Steps<boolean> {
   return ((yield* linearSignInInstallSteps(q))?.revokedAt ?? null) !== null;
 }
 
+export function* linearSignInSavedAtSteps(q: Q): Steps<number | null> {
+  const install = yield* linearSignInInstallSteps(q);
+  if (install === null) return null;
+  const token = LINEAR_INSTALL_STATE.token;
+  return (yield* issueSourceValueSteps(q, install.id, "secret", token))?.updatedAt ?? null;
+}
+
 export const linearSignInSecrets = (secretsDir: string): Sealer => ({
   seal: (name, value) => sealSecret(secretsDir, name, value),
   open: (name, text) => openSecret(secretsDir, name, text),
