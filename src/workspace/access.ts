@@ -108,7 +108,8 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     (configured.protocol !== "https:" &&
       !(
         configured.protocol === "http:" &&
-        ["127.0.0.1", "localhost", "[::1]"].includes(configured.hostname)
+        (options.local === true ||
+          ["127.0.0.1", "localhost", "[::1]"].includes(configured.hostname))
       ))
   )
     throw new Error("Paws browser sign-in requires an HTTPS origin.");

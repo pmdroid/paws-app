@@ -43,7 +43,7 @@ export type LocalRequestFacts = Readonly<{
 }>;
 
 const REFUSALS = {
-  not_this_computer: "This Paws opens only on the computer that it runs on.",
+  not_this_computer: "This Paws opens only on the computer that it runs on and on its tailnet.",
   forwarded: "This Paws doesn't answer through a proxy.",
   wrong_host: "This Paws opens only at the address that it printed at its start.",
   missing_origin: "This Paws takes changes only from its own dashboard.",
@@ -57,16 +57,39 @@ export type LocalRequestCheck =
   | Readonly<{ allowed: false; reason: LocalRefusal }>;
 
 const LOOPBACK_PEERS = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+const WILDCARD_HOSTS = ["0.0.0.0", "[::]"];
+
+function onTailnet(peer: string): boolean {
+  const v4 = peer.startsWith("::ffff:") ? peer.slice("::ffff:".length) : peer;
+  const octets = v4.split(".");
+  if (octets.length === 4) {
+    const second = Number(octets[1]);
+    return octets[0] === "100" && second >= 64 && second <= 127;
+  }
+  return peer.toLowerCase().startsWith("fd7a:115c:a1e0:");
+}
+
+function ownAddresses(facts: LocalRequestFacts, listening: URL, loopback: boolean): URL[] {
+  if (!loopback) {
+    const host = facts.host?.toLowerCase() ?? null;
+    const named = host === null ? null : URL.parse(`http://${host}`);
+    return named !== null && named.host === host ? [named] : [];
+  }
+  const byAddress = new URL(listening);
+  if (WILDCARD_HOSTS.includes(byAddress.hostname)) byAddress.hostname = "127.0.0.1";
+  const byName = new URL(byAddress);
+  byName.hostname = "localhost";
+  return [byAddress, byName];
+}
 /* Security: A name of another site can point at this computer, and pages of other sites and ports run in the owner's browser. So the address has to be the dashboard's own, and only its own pages read or write. */
 export function checkLocalRequest(facts: LocalRequestFacts, listening: URL): LocalRequestCheck {
   const refuse = (reason: LocalRefusal) => ({ allowed: false, reason }) as const;
-  if (facts.peer === null || !LOOPBACK_PEERS.includes(facts.peer))
-    return refuse("not_this_computer");
+  if (facts.peer === null) return refuse("not_this_computer");
+  const loopback = LOOPBACK_PEERS.includes(facts.peer);
+  if (!loopback && !onTailnet(facts.peer)) return refuse("not_this_computer");
   if (facts.forwarded) return refuse("forwarded");
-  const byName = new URL(listening);
-  byName.hostname = "localhost";
   const host = facts.host?.toLowerCase();
-  const own = [listening, byName].find((address) => address.host === host);
+  const own = ownAddresses(facts, listening, loopback).find((address) => address.host === host);
   if (own === undefined) return refuse("wrong_host");
   if (facts.origin === null && (facts.write || facts.upgrade)) return refuse("missing_origin");
   if (facts.origin !== null && facts.origin !== own.origin) return refuse("wrong_origin");
