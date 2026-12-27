@@ -39,7 +39,7 @@ export function* itemAgentSteps(q: db.Q, itemId: string): db.Steps<Selection | n
     return unavailable(effective);
   let saved = yield* db.readSettingSteps(q, key);
   if (!saved) {
-    // The first selection and a workspace switch must agree which happened first.
+    // Invariant: The first selection and a workspace switch must agree which happened first.
     const pinned = yield* q.transaction(function* (tx): db.Steps<Selection | string | null> {
       yield* db.lockWorkspacePluginSwitchesSteps(tx, workspaceId);
       const existing = yield* db.readSettingSteps(tx, key);
