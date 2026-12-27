@@ -16,7 +16,7 @@ spec = importlib.util.spec_from_file_location("paws_release", pathlib.Path(__fil
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 SAFE_NAME = re.compile(r"[A-Za-z0-9@._+-]+")
-CONTROL_PLANE_ONLY = frozenset({"src/dashboard", "packages/plugin-github/src"})
+CONTROL_PLANE_ONLY = frozenset({"src/dashboard", "packages/plugin-github/src", "packages/plugin-linear/src"})
 
 
 def read_package_file(path, limit):
