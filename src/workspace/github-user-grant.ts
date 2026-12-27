@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { readSecretFile, removeSecret, saveSecret } from "../credentials";
 import { githubAttribution, type Db } from "../db";
 import { journalCaught } from "../journal";
+import type { GitHubAppClient } from "./github-identity";
 
 type StoredGrant = {
   githubId: number;
@@ -18,7 +19,7 @@ const UNKEPT = "GitHub did not return a user token Paws can keep.";
 export function createGitHubUserGrants(options: {
   store: Db;
   secretsDir: string;
-  client: { clientId: string; clientSecret: string };
+  client: () => GitHubAppClient | undefined;
   fetch?: typeof fetch;
   now?: () => number;
 }) {
@@ -67,7 +68,9 @@ export function createGitHubUserGrants(options: {
   }
   async function token(workspaceId: string, userId: string): Promise<string | null> {
     const { grant, fresh } = (await usable(workspaceId, userId)) ?? {};
-    if (!grant || fresh) return grant?.accessToken ?? null;
+    const client = options.client();
+    if (!client || !grant) return null;
+    if (fresh) return grant.accessToken;
     let response: Response;
     let body: unknown;
     try {
@@ -80,8 +83,8 @@ export function createGitHubUserGrants(options: {
           "content-type": "application/x-www-form-urlencoded",
         },
         body: new URLSearchParams({
-          client_id: options.client.clientId,
-          client_secret: options.client.clientSecret,
+          client_id: client.clientId,
+          client_secret: client.clientSecret,
           grant_type: "refresh_token",
           refresh_token: grant.refreshToken!,
         }),

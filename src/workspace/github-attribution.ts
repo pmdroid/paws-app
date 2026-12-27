@@ -41,22 +41,11 @@ export function createGitHubAttributionLink(options: {
   const http = options.fetch ?? fetch;
   const origin = new URL(options.origin).origin;
   const { secretsDir } = options;
-  let cached:
-    | { client: GitHubAppClient; grants: ReturnType<typeof createGitHubUserGrants> }
-    | undefined;
-  function grantsFor(client: GitHubAppClient | undefined) {
-    if (!client || secretsDir === undefined) return;
-    if (
-      !cached ||
-      cached.client.clientId !== client.clientId ||
-      cached.client.clientSecret !== client.clientSecret
-    )
-      cached = {
-        client,
-        grants: createGitHubUserGrants({ ...options, client, secretsDir, fetch: http, now }),
-      };
-    return cached.grants;
-  }
+  // Security: Keep each member's grant operations serialized across App secret rotations.
+  const grants =
+    secretsDir === undefined
+      ? undefined
+      : createGitHubUserGrants({ ...options, secretsDir, fetch: http, now });
   async function begin(
     client: { clientId: string; clientSecret: string },
     binding: AttributionBinding,
@@ -85,7 +74,7 @@ export function createGitHubAttributionLink(options: {
   }
   return {
     githubUserToken: (workspaceId: string, userId: string) =>
-      grantsFor(options.client())?.token(workspaceId, userId) ?? Promise.resolve(null),
+      grants?.token(workspaceId, userId) ?? Promise.resolve(null),
     async handle(request: Request): Promise<Response | null> {
       const url = new URL(request.url);
       if (![PATH, CALLBACK].includes(url.pathname)) return null;
@@ -101,7 +90,6 @@ export function createGitHubAttributionLink(options: {
       )
         return reply({ error: "Method not allowed" }, 405);
       const client = options.client();
-      const grants = grantsFor(client);
       let access = await requestWorkspaceSession(options.store, request, now());
       if (!access) return reply({ error: "Sign in to Paws." }, 401);
       const selected =
@@ -133,8 +121,10 @@ export function createGitHubAttributionLink(options: {
             configured: client !== undefined,
             identity: await githubAttribution(options.store, binding.workspaceId, binding.userId),
             pullRequestsAsMember: {
-              available: grants !== undefined,
-              enabled: (await grants?.enabled(binding.workspaceId, binding.userId)) ?? false,
+              available: client !== undefined && grants !== undefined,
+              enabled:
+                client !== undefined &&
+                ((await grants?.enabled(binding.workspaceId, binding.userId)) ?? false),
             },
           });
         await requireAttributionSession(options.store, binding, now());

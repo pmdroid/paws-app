@@ -1,6 +1,8 @@
 # GitHub App
 
-Paws reaches GitHub through one credential: a GitHub App. Every clone, push, pull request and merge uses a short-lived installation token, and commits are authored by the App bot, `<app-slug>[bot]`. No member needs their own GitHub access to a repository. With Linear, a member reaches a repository when Integrations maps it to a Linear team they work in; Linear intake and questions are described in [Linear agent sessions](linear-agent-sessions.md). Without Linear, people sign in to Paws with GitHub and every invited member reaches every repository Integrations connected ([Set up Paws with no issue source](setup-without-an-issue-source.md)).
+Members sign in to Paws with GitHub. Every workspace member can start work on any repository an admin selects in Integrations, even without personal access to that repository on GitHub. Linking a [Linear account](linear-agent-sessions.md) lets a member delegate issues to Paws.
+
+Paws uses short-lived GitHub App installation tokens to clone, push, open pull requests and merge. The App bot, `<app-slug>[bot]`, authors the commits. Members can also [open pull requests under their own GitHub account](#open-pull-requests-as-me).
 
 ## Create the App
 
@@ -28,7 +30,7 @@ For an existing workspace, use **Workspace › Integrations › GitHub** to upda
 
 1. Select **Continue with GitHub** and authorize the App.
 2. If the App needs repository access, choose **Choose repositories on GitHub**, select the repositories on GitHub, then return to Paws and refresh the list.
-3. Check the Linear teams that can use each repository. A repository can match several teams. Without Linear, there are no teams: check the repositories every member can work on.
+3. Select the repositories that every workspace member can work on.
 4. Choose **Save repository access**.
 
 Installing the App on an organization is done on GitHub by an organization owner. Once it is installed, a Paws admin connects GitHub, first time or later, without being a GitHub organization admin: the picker lists every repository on the installation that their GitHub account can read. Setup checks that the account can read each chosen repository, that the App is installed and not suspended on the repository and that GitHub issues the App a token for it. A refused save names the cause, such as `Your GitHub account can't read acme/widgets.`

@@ -15,6 +15,7 @@ import { createWorkspaceAccess, issueWorkspaceSession, WORKSPACE_COOKIE } from "
 import { setJournalSink } from "../src/journal";
 import { seed } from "./pglite-fixtures";
 import { copyMigratedPglite } from "./pglite";
+import { waitFor } from "./wait-for";
 
 async function fixture(configured = true) {
   const root = mkdtempSync(join(tmpdir(), "paws-attribution-"));
@@ -68,6 +69,7 @@ async function fixture(configured = true) {
     userId: "alice",
     now,
   });
+  let clientSecret = "fixture-client-secret";
   let tokenScope = "";
   let accountType = "User";
   let beforeUser: (() => Promise<void>) | undefined;
@@ -76,7 +78,7 @@ async function fixture(configured = true) {
   let clock = 0;
   let exchangeGrant: Record<string, unknown> = {};
   const refreshes: string[] = [];
-  let refreshAnswer: (refreshToken: string) => Response = () =>
+  let refreshAnswer: (refreshToken: string) => Response | Promise<Response> = () =>
     Response.json({ error: "bad_refresh_token" });
   const provider = Bun.serve({
     hostname: "127.0.0.1",
@@ -86,7 +88,7 @@ async function fixture(configured = true) {
       if (new URL(request.url).pathname === "/login/oauth/access_token") {
         const body = new URLSearchParams(await request.text());
         pkce = body.get("code_verifier")!;
-        expect(body.get("client_secret")).toBe("fixture-client-secret");
+        expect(body.get("client_secret")).toBe(clientSecret);
         if (body.get("grant_type") === "refresh_token") {
           refreshes.push(body.get("refresh_token")!);
           return refreshAnswer(body.get("refresh_token")!);
@@ -126,9 +128,8 @@ async function fixture(configured = true) {
       installedOrganization: null,
       now: () => now + clock,
       secretsDir: join(root, "secrets"),
-      githubAttributionClient: configured
-        ? { clientId: "app-client", clientSecret: "fixture-client-secret" }
-        : undefined,
+      githubAttributionClient: () =>
+        configured ? { clientId: "app-client", clientSecret } : undefined,
       fetch: ((input, init) => {
         const url = new URL(String(input));
         expect(["https://github.com", "https://api.github.com"]).toContain(url.origin);
@@ -138,13 +139,13 @@ async function fixture(configured = true) {
     });
   }
   reconstruct();
-  const request = (
+  const attributionRequest = (
     method: string,
     session = alice,
     body?: unknown,
     csrf = session.session.csrfToken,
   ) =>
-    fetch(`${origin}/api/workspaces/github-attribution`, {
+    new Request(`${origin}/api/workspaces/github-attribution`, {
       method,
       headers: {
         cookie: `${WORKSPACE_COOKIE}=${session.token}`,
@@ -154,6 +155,8 @@ async function fixture(configured = true) {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+  const request = (...args: Parameters<typeof attributionRequest>) =>
+    fetch(attributionRequest(...args));
   async function begin(body: Record<string, boolean> = { consent: true }) {
     const response = await request("POST", alice, body);
     expect(response.status).toBe(200);
@@ -179,6 +182,7 @@ async function fixture(configured = true) {
     bob,
     other,
     request,
+    attributionRequest,
     begin,
     callback,
     get db() {
@@ -191,10 +195,13 @@ async function fixture(configured = true) {
     set clock(value: number) {
       clock = value;
     },
+    set clientSecret(value: string) {
+      clientSecret = value;
+    },
     set exchangeGrant(value: Record<string, unknown>) {
       exchangeGrant = value;
     },
-    set refreshAnswer(value: (refreshToken: string) => Response) {
+    set refreshAnswer(value: (refreshToken: string) => Response | Promise<Response>) {
       refreshAnswer = value;
     },
     get calls() {
@@ -483,6 +490,7 @@ test("opting in seals the user grant, refreshes it near expiry and clears it whe
     });
     expect(await f.access.githubUserToken("workspace", "alice")).toBe("ghu_fixtureUserToken");
 
+    f.clientSecret = "rotated-client-secret";
     f.clock = (28_800 - 299) * 1000;
     f.refreshAnswer = () =>
       Response.json({ ...GRANT, access_token: "ghu_refreshed", refresh_token: "ghr_rotated" });
@@ -508,6 +516,33 @@ test("opting in seals the user grant, refreshes it near expiry and clears it whe
     expect(lines.join("\n")).not.toMatch(/gh[ur]_/);
   } finally {
     restore();
+    await f.close();
+  }
+});
+
+test("a refresh in flight across App secret rotation cannot undo an opt-out", async () => {
+  const f = await fixture();
+  const release = Promise.withResolvers<Response>();
+  try {
+    f.exchangeGrant = GRANT;
+    const pending = await f.begin({ consent: true, pullRequestsAsMember: true });
+    expect((await f.callback(pending)).status).toBe(303);
+
+    f.clock = GRANT.expires_in * 1000;
+    f.refreshAnswer = () => release.promise;
+    const refreshing = f.access.githubUserToken("workspace", "alice");
+    await waitFor(() => f.refreshes.length === 1);
+    f.clientSecret = "rotated-client-secret";
+    const request = f.attributionRequest("POST", f.alice, { pullRequestsAsMember: false });
+    const optingOut = f.access.handle(request);
+    await waitFor(() => request.bodyUsed);
+    release.resolve(Response.json({ ...GRANT, access_token: "ghu_refreshed" }));
+    expect(await refreshing).toBe("ghu_refreshed");
+    expect((await optingOut)?.status).toBe(200);
+    expect(grantFiles(f.root)).toEqual([]);
+    expect(await f.access.githubUserToken("workspace", "alice")).toBeNull();
+  } finally {
+    release.resolve(new Response(null, { status: 503 }));
     await f.close();
   }
 });

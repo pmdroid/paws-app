@@ -89,7 +89,7 @@ Earlier versions also opened on `127.0.0.1` with neither setting. After the upda
 
 ## Repository access
 
-An admin [chooses repositories in Integrations](github-app.md#integrations). For work from Linear, map the repositories to the teams that can use them. If a delegation says the repository isn't available to your team, ask an admin to check the mapping, then delegate again.
+An admin [chooses repositories in Integrations](github-app.md#integrations). If a delegation cannot use a repository, ask an admin to check that the GitHub App has access to it and that the workspace includes it, then delegate again.
 
 ## MCP connections
 
