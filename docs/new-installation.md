@@ -75,7 +75,7 @@ It is ready when it prints `Paws is ready for its first admin.` If your hosting 
 
 ## Install plugins
 
-GitHub is built in. Claude, Codex, OpenCode, Linear, exe.dev, Boat and Hetzner ship with Paws too, so a new Paws can start without another plugin. Skip this step unless you want one from this repository, such as Jira, GitHub Issues or exe.dev.
+GitHub is built in. Claude, Codex, OpenCode, exe.dev, Boat and Hetzner ship with Paws too, so a new Paws can start without another plugin. Skip this step unless you want one from this repository, such as Linear, Jira, GitHub Issues or exe.dev.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
 2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it:

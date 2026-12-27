@@ -1,6 +1,7 @@
 import type { IssueSourceMembers } from "../plugins";
 
 const LINEAR_SIGN_IN_PATH = "/auth/linear";
+const LINEAR_PACKAGE = "@pmdroid/paws-plugin-linear";
 
 const off = () => Promise.reject(new Error("Paws runs without Linear right now."));
 
@@ -16,6 +17,16 @@ export function linearOutageAlert(
     severity: "critical",
     title: "Linear needs reconnecting",
     detail: `Nobody new can sign in, and issues in Linear don't reach Paws. A Linear workspace admin reconnects it at ${new URL(LINEAR_SIGN_IN_PATH, publicUrl ?? "http://localhost").href}.`,
+    since,
+  };
+}
+
+export function linearMissingAlert(since: number): ReturnType<typeof linearOutageAlert> {
+  return {
+    id: "linear_outage:missing",
+    severity: "critical",
+    title: "The Linear plugin is missing",
+    detail: `Nobody new can sign in, and issues in Linear don't reach Paws. An admin installs ${LINEAR_PACKAGE} under Workspace › Plugins and restarts Paws. If it is already there, that page says what is wrong with it.`,
     since,
   };
 }

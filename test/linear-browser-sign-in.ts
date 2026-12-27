@@ -1,3 +1,4 @@
+import "./linear-engine";
 import { createLinearBrowserSignIn } from "../src/linear";
 import type { WorkspaceAccessOptions } from "../src/workspace";
 

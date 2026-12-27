@@ -63,6 +63,8 @@ const CLEAR_LOGIN_COOKIE = "__Host-paws-login=; Path=/; Secure; HttpOnly; SameSi
 export type WorkspaceAccessOptions = {
   store: Db;
   pluginsEnabled?: () => boolean;
+  /* Why: Without a Linear plugin the dashboard shows no Linear settings. */
+  linearMissing?: boolean;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
   /* Invariant: Set for a local Paws: one owner and no sign-in. Only `startLocalWorkspaceAccess` sets it. */
@@ -698,6 +700,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       return json({
         ...access.principal,
         ...(options.pluginsEnabled?.() ? { pluginSystem: true } : {}),
+        ...(options.linearMissing ? { linearMissing: true } : {}),
         user: member ? { name: member.name, email: member.email } : null,
         csrfToken: access.session.csrfToken,
         workspaces: await userWorkspaces(access.principal.userId),

@@ -1,3 +1,4 @@
+import "../linear-engine";
 import "../quiet-journal";
 import { storeHomeLinearToken, withHomeStore } from "../helpers";
 import { recordLinearInstallation, revokeLinearInstallation } from "../../src/db";

@@ -1,3 +1,4 @@
+import "../linear-engine";
 import { pinFixtureModel } from "../choose-fixture-agent";
 import { acceptedBundles, publishingTo } from "../run-bundle-fake";
 import { bindFixtureAccounts, offerFixtureModels, seed } from "../pglite-fixtures";

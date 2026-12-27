@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. Linear, GitHub, Claude, Codex, OpenCode, exe.dev, Boat and Hetzner ship with Paws. An admin installs the others, such as Jira, GitHub Issues, Hoot, the cost export and OpenTelemetry.
+A plugin adds a tracker, a coding agent, a cloud VM provider, an export or a check to Paws. GitHub, Claude, Codex, OpenCode, exe.dev, Boat and Hetzner ship with Paws. An admin installs the others, such as Linear, Jira, GitHub Issues, Hoot, the cost export and OpenTelemetry.
 
 A plugin runs inside Paws and can do anything Paws can, including reading its secrets. Paws checks that a download matches npm's checksum, but not what the code does. For a file, it can't check who made it either. Only install plugins you trust.
 
@@ -13,7 +13,7 @@ You need to be an admin, and this Paws must have exactly one workspace.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
 4. Restart Paws. Until then the plugin shows **Waiting for restart**.
 
-A tracker then appears under **Workspace › Integrations**, where you connect it. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent chosen before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them on the agent's page under **Workspace › Plugins**. Paws keeps using them when you turn that off again. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. A cloud VM provider can be installed, but not chosen for work yet. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
+A tracker then appears under **Workspace › Integrations**, where you connect it. People keep signing in with GitHub after you install or connect Linear. [Linear sign-in](workspace-access.md) is a choice for a new Paws. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). A coding agent appears under **Workspace › Agents**, where an admin chooses it. The agent chosen before stays until then. If an agent has settings of its own, turn on **Workspace › Experimental › Plugin system**, restart Paws and set them on the agent's page under **Workspace › Plugins**. Paws keeps using them when you turn that off again. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. A cloud VM provider can be installed, but not chosen for work yet. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
 
 A check verifies finished work. It runs once a repository names it in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and **Workspace › Experimental › Plugin system** is on. For now, Paws can't install a check that runs commands, reads CI results or starts a reviewer. The Plugins page says so when you select **Check package**.
 
@@ -21,10 +21,11 @@ Claude, Codex and OpenCode ship with Paws. Only our own packages, `@pmdroid/paws
 
 ## Update a Paws that already uses these plugins
 
-Jira, GitHub Issues, Hoot, the cost export and OpenTelemetry no longer ship with Paws. If you use one, install its package:
+Linear, Jira, GitHub Issues, Hoot, the cost export and OpenTelemetry no longer ship with Paws. If you use one, install its package:
 
 | Plugin        | Package                              |
 | ------------- | ------------------------------------ |
+| Linear        | `@pmdroid/paws-plugin-linear`        |
 | Jira          | `@pmdroid/paws-plugin-jira`          |
 | GitHub Issues | `@pmdroid/paws-plugin-github-issues` |
 | Hoot          | `@pmdroid/paws-plugin-hoot`          |
@@ -68,6 +69,7 @@ sudo systemctl start paws.service
 
 While a package is missing, Doctor names it. Connections, settings and links stay stored, and running work goes on. Status updates wait, and Paws sends them after you install the package and restart. Nothing has to be connected again. What happens in the tracker meanwhile depends on the tracker:
 
+- **Linear:** Paws catches up on issues that people delegated or changed. It doesn't add its own messages from that time to the Linear session later; they are in Paws. If people sign in with Linear, those signed in stay in, and an admin gets in with [an admin link](workspace-access.md#when-nobody-can-sign-in).
 - **Jira:** Paws catches up on the last 7 days. Set older start labels again.
 - **GitHub Issues:** Paws can't catch up. If someone sets the start label or closes an issue while the package is missing, set the label again or close the work in Paws.
 - **Hoot:** its calls fail until the package runs.

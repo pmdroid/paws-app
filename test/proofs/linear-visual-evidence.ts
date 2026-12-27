@@ -1,3 +1,4 @@
+import "../linear-engine";
 import { findOpenQuestion } from "../../src/questions";
 import { listOutbox } from "../../src/db";
 import { createLinearFileTransfer } from "../../src/linear";

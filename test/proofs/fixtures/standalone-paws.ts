@@ -1,3 +1,4 @@
+import "../../linear-engine";
 import { randomInt } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

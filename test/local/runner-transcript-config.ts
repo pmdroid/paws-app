@@ -1,3 +1,4 @@
+import "../linear-engine";
 import assert from "node:assert/strict";
 import { S3Client } from "bun";
 import { mkdtempSync } from "node:fs";

@@ -1,3 +1,4 @@
+import "../linear-engine";
 import { asc } from "drizzle-orm";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
