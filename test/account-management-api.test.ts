@@ -425,10 +425,19 @@ describePglite((connect) => {
         const x = "example/one:free";
         const y = "example/two:free";
         const checks = fakeApiKeyProvider(["first", "second", "native"]);
+        const checking = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        let pause = false;
         const options = {
           store: db,
           secretsDir,
-          providers: ownAgents(undefined, undefined, checks.request),
+          providers: ownAgents(undefined, undefined, async (url, init) => {
+            if (pause) {
+              checking.resolve();
+              await resume.promise;
+            }
+            return checks.request(url, init);
+          }),
         };
         const route = () => db.run((q) => agentAccountRouteSteps(q, id));
         const credential = () => db.run((q) => agentCredentialCiphertextSteps(q, id));
@@ -461,18 +470,24 @@ describePglite((connect) => {
         expect(await put({ key: "second", revision: 0 })).toBe(409);
         expect(checks.calls).toHaveLength(1);
         expect(await put({ key: "invalid", revision: 1 })).toBe(400);
+        pause = true;
+        const delayed = put({ key: "second", revision: 1 });
+        await checking.promise;
         expect(await put({ model: y, revision: 1 })).toBe(200);
+        resume.resolve();
+        expect(await delayed).toBe(409);
+        pause = false;
         expect(await credential()).toEqual(original);
         expect(await route()).toMatchObject({ method: "openrouter", model: y, revision: 2 });
         expect(await put({ key: "second", revision: 2 })).toBe(200);
         expect(await route()).toMatchObject({ method: "openrouter", model: y, revision: 3 });
         expect((await credential())?.version).toBe(2);
-        expect(checks.calls.map((call) => call.url)).toEqual(
-          Array(3).fill("https://openrouter.ai/api/v1/key"),
+        expect(checks.calls.map((request) => request.url)).toEqual(
+          Array(4).fill("https://openrouter.ai/api/v1/key"),
         );
         expect(await put({ key: "native", method: "api-key", revision: 3 })).toBe(200);
         expect(await route()).toMatchObject({ method: "api-key", model: null, revision: 4 });
-        expect(new URL(checks.calls[3]!.url).hostname).toBe(
+        expect(new URL(checks.calls[4]!.url).hostname).toBe(
           agent === "claude" ? "api.anthropic.com" : "api.openai.com",
         );
       } finally {
