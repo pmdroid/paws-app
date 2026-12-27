@@ -260,6 +260,33 @@ describePglite((connect) => {
         reportedAt: NOW,
       }),
     );
+    const route = {
+      agent: "codex",
+      method: "openrouter",
+      model: "vendor/one:free",
+      accountId: stored,
+      revision: 1,
+    } as const;
+    const routed = signRunnerCommand({
+      keyId: "coordinator",
+      privateKey: signing.privateKey,
+      command: {
+        id: "routed",
+        type: "run",
+        runnerId: "new",
+        workspaceId: "acme",
+        issuedAt: NOW,
+        expiresAt: NOW + 60_000,
+        itemId: "item",
+        runId: "run",
+        generation: 1,
+        prompt: "implement",
+        account: { accountId: stored, bindingId: "binding", route },
+        repository: { id: "acme/repo", baseSha: "a".repeat(40) },
+        profile: { agent: route.agent, model: route.model },
+      },
+    });
+    expect((await work.attachCredentials("new", [routed])).length).toBe(0);
     const [memory] = await work.attachCredentials("new", [envelope("new", "login_check", "mem")]);
     expect(memory!.credential?.version).toBe(1);
     const credential = (path: string, body: object) => [
