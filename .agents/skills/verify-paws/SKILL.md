@@ -109,13 +109,19 @@ Require all six JSON and Markdown pairs, every assertion passing and no GitHub o
 
 ## Live standalone trial
 
-Run only when the owner authorizes live inference. Use a clean checkout, a disposable Linux account with Node on PATH, Bubblewrap (`bwrap`), a short-lived trial key and no personal data. The simulated VM runs real commands as the current user. Claude runs under Bubblewrap with a private filesystem and host networking. Codex uses its native read-only sandbox. Paws signs in synthetic accounts. A loopback relay holds the OpenRouter key and allows up to 45 inference requests to `recursive/flint-v1.1:free` through Claude Code and Codex in separate sessions. Check the free model and account privacy settings before running.
+Run only when the owner authorizes live inference. Use a clean checkout, a disposable Linux account with Node on PATH, Bubblewrap (`bwrap`), a short-lived trial key and no personal data. The simulated VM runs real commands as the current user. Claude runs under Bubblewrap with a private filesystem and host networking. Codex uses its native read-only sandbox. Paws signs in synthetic accounts. A host relay holds the OpenRouter key and allows up to 45 inference requests to `recursive/flint-v1.1:free` through Claude Code and Codex in separate sessions. Check the free model and account privacy settings before running.
 
 Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium executable. From the repository root, build the dashboard and enter the key at the hidden prompt.
 
 ```sh
 bun run build:dashboard
 python3 -c 'import getpass, sys; sys.stdout.write(getpass.getpass("OpenRouter trial key: "))' | bun --no-env-file .agents/skills/verify-paws/live.ts --live
+```
+
+For a complete F57 and F66 run with live clients, use the KVM prerequisites above and installed Linux x64 Claude Code and Codex packages. Allow at least 5 GiB in the temporary directory for packaging and the throwaway overlay. Set `TMPDIR` to a disk-backed directory if needed. The guest runs both clients unprivileged inside the disposable VM. Claude and Codex use the bundled Bubblewrap executable. On Ubuntu the guest loads a temporary AppArmor profile allowing that executable to create user namespaces. Codex uses read-only review. Restricted QEMU networking forwards the two Paws connections and one guest loopback port to the host relay’s private Unix socket. Only a per-run relay token enters the VM.
+
+```sh
+python3 -c 'import getpass, sys; sys.stdout.write(getpass.getpass("OpenRouter trial key: "))' | PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/live.ts --live --kvm
 ```
 
 The driver uses Chromium to register a throwaway Git folder with a failing Python check, submit New work, display the completed diff and accept it as `addition`. The relay advertises Read, Edit, `list_checks` and `run_check` to the implementer for up to eight tool rounds. Later implementation requests are text only. Paws saves the edit at turn completion. Require Claude Code to implement, the arithmetic check to pass and the native Codex review to run at the accepted head. The accepted branch must pass the same test in a fresh checkout. The original branch, staged edits, working edits and untracked notes must survive.
