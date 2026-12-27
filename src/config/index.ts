@@ -140,11 +140,9 @@ export { loadRunnerControl, loadRunnerRoles } from "./runner-control";
 
 export {
   savedVmProviderKeys,
-  vmProviderInfo,
   requireVmProvider,
   type VmRegistry,
   type VmProviderTokenStatus,
-  vmProviders,
   vmProviderTokenPath,
 } from "./vm-provider-tokens";
 export {

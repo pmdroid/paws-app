@@ -19,7 +19,7 @@ import type { IssueVmCall, IssueVmDriver, IssueVmFound, IssueVmPhaseObserver } f
 import { createIssueVmProgressReporter } from "./provider-progress";
 
 import type { VmProviderCatalogue } from "../core";
-import { vmProviders } from "../config";
+import { knownVm } from "../plugins";
 import {
   confirmedIssueVmQuote,
   DEFAULT_ISSUE_VM,
@@ -71,8 +71,10 @@ export class IssueVmCreateAbandonedError extends Error {
 export const issueVmName = (
   id: string,
   provider?: string,
-  providers: readonly VmProviderCatalogue[] = vmProviders(),
-) => (providers.find((p) => p.id === provider)?.namePrefix ?? "paws-") + id.toLowerCase();
+  providers: readonly VmProviderCatalogue[] = [],
+) =>
+  ((providers.find((p) => p.id === provider) ?? knownVm(provider))?.namePrefix ?? "paws-") +
+  id.toLowerCase();
 
 export async function installFailureMessage(
   bootstrap: Pick<RunnerBootstrap, "installFailure">,

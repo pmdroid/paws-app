@@ -39,10 +39,7 @@ const packages = {
       bundled: false,
     })),
   ],
-  bundled: [
-    { id: "linear", kind: "issue-provider", label: "Linear" },
-    { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
-  ],
+  bundled: [{ id: "github", kind: "code-host", label: "GitHub" }],
   available: [
     {
       package: "@acme/paws-lantern",
@@ -127,6 +124,14 @@ const api = {
   [PACKAGES]: packages,
   "/api/settings/plugins": {
     admin: true,
+    switches: {
+      revision: 4,
+      entries: [
+        { id: "issue-provider:acme-tracker", label: "Acme Tracker", enabled: false },
+        { id: "issue-provider:linear", label: "Linear", enabled: true },
+        { id: "agent-provider:claude", label: "Claude", enabled: true },
+      ],
+    },
     entries: [
       pluginEntry(sample, {
         workspace: { count: 3 },

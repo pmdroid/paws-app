@@ -143,3 +143,26 @@ test("a worktree with no missing objects runs no fetch", async () => {
   expect(calls).toEqual([]);
   expect(bundle(f).code).toBe(0);
 });
+
+test("verified scanner history hydrates a deleted intermediate blob and refuses if the relay cannot supply it", async () => {
+  const f = fixture(true);
+  const blocked = await fillMissingObjects({
+    worktree: f.worktree,
+    head: f.head,
+    bases: [f.base],
+    remoteUrl: undefined,
+    env,
+    verifyComplete: true,
+  }).catch((error: unknown) => error);
+  expect(blocked).toBeInstanceOf(MissingObjectsError);
+  const fetched = await fillMissingObjects({
+    worktree: f.worktree,
+    head: f.head,
+    bases: [f.base],
+    remoteUrl: f.remote,
+    env,
+    verifyComplete: true,
+  });
+  expect(fetched).toEqual([f.blob]);
+  expect(ok(f.worktree, "show", f.intermediate + ":b.txt")).toBe("intermediate");
+});

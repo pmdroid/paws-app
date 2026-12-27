@@ -127,7 +127,7 @@ test("without an exporter the settings stay, the job waits and Paws names the pa
     moved: MOVED_PLUGINS.filter(({ id }) => id === "parquet"),
     usedExporters: async () => ((await costExportEnabled(db, home)) ? ["parquet"] : []),
   });
-  const checks = async () => movedPluginChecks((await packages.moved()).inUse);
+  const checks = async () => movedPluginChecks(await packages.moved());
   expect(await checks()).toMatchObject([
     {
       ok: false,

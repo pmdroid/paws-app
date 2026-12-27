@@ -33,6 +33,10 @@ let window: Window;
 let root: HTMLElement;
 let listing: PluginListing;
 let pages: { id: string; label: string }[] | null;
+let switches:
+  | { revision: number; entries: { id: string; label: string; enabled: boolean }[] }
+  | undefined;
+let admin: boolean;
 let calls: { method: string; body: unknown }[];
 let answers: (() => Response | Promise<Response>)[];
 
@@ -51,12 +55,14 @@ beforeEach(() => {
     available: [],
   };
   pages = [];
+  switches = undefined;
+  admin = true;
   calls = [];
   answers = [];
   globalThis.fetch = (async (url: URL, init: RequestInit) => {
-    if (url.pathname === "/api/settings/plugins")
+    if (url.pathname === "/api/settings/plugins" && init.method === "GET")
       return pages
-        ? Response.json({ admin: true, repositories: [], entries: pages })
+        ? Response.json({ admin, repositories: [], entries: pages, switches })
         : Response.json({ error: "Paws is restarting." }, { status: 503 });
     if (init.method === "GET") return Response.json(listing);
     const { body } = init;
@@ -378,4 +384,51 @@ test("the plugin list still opens when the settings can't be read", async () => 
   expect(text()).toContain("Linear");
   expect(text()).toContain("so their links are missing. Reload to try again.");
   expect(root.querySelector('a[aria-label^="Settings of"]')).toBeNull();
+});
+
+test("a switch saves the exact revision and shows refusal without changing the state", async () => {
+  switches = {
+    revision: 3,
+    entries: [{ id: "issue-provider:linear", label: "Linear", enabled: true }],
+  };
+  await open();
+  const control = () =>
+    root.querySelector<HTMLInputElement>(
+      '[role="switch"][aria-label="Use Linear in this workspace"]',
+    )!;
+  expect(control().checked).toBe(true);
+  answers.push(() =>
+    Response.json({ error: "Disconnect Linear before turning it off." }, { status: 409 }),
+  );
+  control().click();
+  await shows("Disconnect Linear before turning it off.");
+  expect(control().checked).toBe(true);
+  expect(calls).toEqual([
+    { method: "PUT", body: { id: "issue-provider:linear", enabled: false, expectedRevision: 3 } },
+  ]);
+  answers.push(() => {
+    switches = {
+      revision: 4,
+      entries: [{ id: "issue-provider:linear", label: "Linear", enabled: false }],
+    };
+    return Response.json({ status: 200 });
+  });
+  await waitFor(() => !control().disabled, { what: "switch is editable" });
+  control().click();
+  await waitFor(() => control().checked === false && !control().disabled, {
+    what: "off state saved",
+  });
+  expect(text()).not.toContain("Disconnect Linear before turning it off.");
+});
+
+test("members see workspace plugin state without a switch", async () => {
+  admin = false;
+  listing.canInstall = false;
+  switches = {
+    revision: 1,
+    entries: [{ id: "issue-provider:linear", label: "Linear", enabled: false }],
+  };
+  await open();
+  expect(text()).toContain("Off for this workspace");
+  expect(root.querySelector('[role="switch"]')).toBeNull();
 });

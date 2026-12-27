@@ -1,4 +1,4 @@
-import { vmProviderInfo } from "../src/config";
+import { testVm } from "./vm-providers";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -424,7 +424,7 @@ test("a provider 404 for the VM id Paws holds counts as deleted", async () => {
     }),
   );
   await setState(db, "merged");
-  const driver = createProviderIssueVmDriver(vmProviderInfo("boat")!, boat, {
+  const driver = createProviderIssueVmDriver(testVm("boat"), boat, {
     store: db,
     getVm: () => Promise.reject(new Error("not used")),
     snapshot: () => "paws-base",
