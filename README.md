@@ -4,24 +4,10 @@ Paws picks up issues you delegate in Linear or start from its dashboard, runs co
 
 ## Set up Paws
 
-Install Bun 1.4.4 or newer and Git, clone this repository, then install dependencies and build the dashboard:
+- [Install a new Paws](docs/new-installation.md) from this repository, with GitHub sign-in: the settings, plugins, agents and VMs, and what to do with an earlier Paws first.
+- [Run Paws on your own](docs/standalone.md) on one Linux computer, without GitHub or Linear.
 
-```sh
-bun install
-bun run build:dashboard
-```
-
-To use Paws alone on one Linux computer, without GitHub or Linear, follow [Run Paws on your own](docs/standalone.md) instead of the rest of this section.
-
-To send work events to another service, configure [workspace webhooks](docs/workspace-webhooks.md).
-
-A new Paws signs people in with GitHub. Create a [GitHub App](docs/github-app.md) and [set up Paws with no issue source](docs/setup-without-an-issue-source.md). To sign in with Linear instead, configure [workspace access](docs/workspace-access.md) with `PAWS_SIGN_IN=linear` and a GitHub App. Then start Paws:
-
-```sh
-bun run paws
-```
-
-Run `bun run paws setup-link` and open the link it prints. The first person to sign in there is the admin; with Linear sign-in, that is a Linear workspace administrator who also authorizes Paws. In Integrations, connect GitHub and choose repositories. [Add a Linux VM host](docs/runner-enrollment.md) or set up a [cloud provider for issue VMs](docs/create-vm.md#issue-vms), then sign in to coding agents in Settings › Agent accounts.
+To sign in with Linear instead of GitHub, configure [workspace access](docs/workspace-access.md) with `PAWS_SIGN_IN=linear`. To send work events to another service, configure [workspace webhooks](docs/workspace-webhooks.md).
 
 Workspace › Integrations lists the prerequisite checks under Prerequisites. Paws starts work once they pass.
 
@@ -36,7 +22,7 @@ sudoedit /etc/paws/control-plane.env
 sudo systemctl restart paws.service
 ```
 
-The package enables and starts the service. Configure the public URL and TLS paths in the environment file before using it, then complete workspace access and GitHub App setup above. The service runs as `paws` with `PAWS_HOME=/var/lib/paws`. Upgrades preserve the environment file and stop the service before backing up local PGlite data, retaining the newest three copies in `/var/lib/paws/backups`. A configured `PAWS_DATABASE_URL` skips that copy.
+The package enables and starts the service. Configure the public URL and TLS paths in the environment file before using it, then create the [GitHub App](docs/github-app.md) and [sign in](docs/setup-without-an-issue-source.md#first-sign-in). The service runs as `paws` with `PAWS_HOME=/var/lib/paws`. Upgrades preserve the environment file and stop the service before backing up local PGlite data, retaining the newest three copies in `/var/lib/paws/backups`. A configured `PAWS_DATABASE_URL` skips that copy.
 
 On Fedora, RHEL, Rocky Linux or AlmaLinux, download `paws-control-plane-<version>-1.x86_64.rpm` and its `.rpm.sha256` instead. Use `aarch64` on an ARM host. In the download directory, run:
 
@@ -51,7 +37,7 @@ To get updates through `dnf upgrade` instead, install from the [Paws dnf reposit
 
 Each release package has a build provenance attestation. Check one with `gh attestation verify <package> --repo pmdroid/paws-app`.
 
-The source installation above remains available.
+You can also [install from source](docs/new-installation.md#install-paws).
 
 ## Delegate work
 
