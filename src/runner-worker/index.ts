@@ -2459,7 +2459,9 @@ export async function executeRunnerCommand(
             const limits = claudeLimits(event.update["_meta"]?.["_claude/rateLimit"]);
             if (limits.length) agentLimits = limits;
             tokens = Math.max(tokens, event.update.used ?? 0);
-            if (event.update.cost != null) sessionCost = event.update.cost;
+            const cost = event.update.cost;
+            if (cost != null)
+              sessionCost = route?.agent === "claude" && cost.amount > 0 ? undefined : cost;
           }
           emit({ type: "acp", event: compactAcpEvent(event) });
           waits.observe(event);
@@ -2646,6 +2648,7 @@ export async function executeRunnerCommand(
     const launch = options.runAgent ?? runAgent;
     const checkedLaunch = async (input: RunAgentOptions) => {
       if (!codexTurn) return launch(input);
+      if (route) checkRoutedWorkspace(route.agent, input.worktreePath);
       exitPending = true;
       const result = await launch(input);
       if (!result.agentExited) throw codexFailure;
