@@ -14,7 +14,7 @@ import { openRunnerAgents } from "../../src/runner-runtime";
 import { installPackage, packaged } from "../agent-package";
 import { migratedHome } from "../helpers";
 import { ADMIN_TRAILER, gitForGitHub, gitHubOverFetch } from "./fixtures/github-over-fetch";
-import { machineEnv, reachable, waitCalmly } from "./fixtures/standalone-paws";
+import { machineEnv, reachable, spaced, waitCalmly } from "./fixtures/standalone-paws";
 import { startVmHost, type PawsAddresses } from "./fixtures/standalone-vms";
 import type { Proof } from "./harness";
 
@@ -293,11 +293,12 @@ export default {
         after,
       );
       const host = await addMachine(again, root, admin.userId, closers);
+      const look = spaced(again.look);
       await waitCalmly(
         proof,
         "the work is merged",
         async () => {
-          await again.look();
+          await look();
           return ["merged", "failed", "manual", "cancelled"].includes((await itemOf(again)).state);
         },
         150_000,

@@ -11,6 +11,8 @@ import {
   openPaws,
   reachable,
   say,
+  spaced,
+  waitCalmly,
 } from "./fixtures/standalone-paws";
 import type { Proof } from "./harness";
 
@@ -91,10 +93,12 @@ export default {
         Object.fromEntries(
           await Promise.all(MODES.map(async (mode) => [mode, (await read(work[mode]))?.state])),
         );
-      await proof.waitFor(
+      const look = spaced(first.look);
+      await waitCalmly(
+        proof,
         "the three pieces of work settle",
         async () => {
-          await first.look();
+          await look();
           return Object.values(await states()).every((state) => SETTLED.includes(String(state)));
         },
         120_000,

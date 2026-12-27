@@ -70,6 +70,16 @@ export function waitCalmly(
   return proof.waitFor(what, look, timeoutMs);
 }
 
+// Why: Waking the scheduler at every check keeps Paws so busy that the work itself has to wait.
+export function spaced(act: () => Promise<unknown>) {
+  let next = 0;
+  return async () => {
+    if (Date.now() < next) return;
+    await act();
+    next = Date.now() + 5_000;
+  };
+}
+
 export async function openPaws(env: Record<string, string>) {
   const paws = await startPaws(env);
   const { request, session } = await openLocalPaws(paws.server);
