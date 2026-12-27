@@ -32,6 +32,12 @@ export const tools = [
       },
     ],
     discardStderr: true,
+    outputJsonFields: [
+      { name: "File", type: "string" },
+      { name: "RuleID", type: "string" },
+      { name: "StartLine", type: "integer" },
+      { name: "Commit", type: "string" },
+    ],
     refuseCandidateFiles: [".gitleaksignore"],
   },
   {
@@ -48,6 +54,7 @@ export const tools = [
       },
     },
     discardStderr: true,
+    httpsHosts: ["api.osv.dev"],
     trustedFiles: [
       {
         path: "osv.toml",
