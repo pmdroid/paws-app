@@ -56,7 +56,7 @@ bun run paws plugin install packages/plugin-claude packages/plugin-jira
 
 While a package that this Paws uses is missing, Doctor names it. Work for a missing coding agent waits until its package is back. Connections, settings and links stay stored, and running work goes on. Status updates wait, and Paws sends them after you install the package and restart. Nothing has to be connected again.
 
-Without the exe.dev or Boat package, Paws makes, wakes and deletes no VM there. Doctor and the log at the start name each of these VMs that still exists, a VM that is on keeps costing money, and an unfinished one still counts toward its member's VM limit. Paws keeps its record of each one, with your key, the sizes and the times, and goes on with them after you install the package and restart.
+Without the exe.dev or Boat package, Paws makes, wakes and deletes no VM there. Doctor and the log at the start name each of these VMs that still exists, a VM that is on keeps costing money, and an unfinished one still counts toward its member's VM limit. Paws keeps its record of each one, with your key, the sizes and the times, and goes on with them after you install the package and restart. A VM in which Paws was just preparing a Boat snapshot isn't named. Boat ends it after an hour, and Paws deletes it once the package is back.
 
 What happens in the tracker meanwhile depends on the tracker:
 

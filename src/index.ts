@@ -1946,10 +1946,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : [],
       ),
     ],
-    guardBootstrap: (id, name, action) =>
-      boatVm && id === "boat"
-        ? boatVm.adapter.bootstrap.withBootstrapFirewall(name, action)
-        : action(),
+    guardBootstrap: async (id, name, action) => {
+      if (id !== "boat") return action();
+      if (!boatVm) throw new Error("The Boat plugin is missing.");
+      return boatVm.adapter.bootstrap.withBootstrapFirewall(name, action);
+    },
     installer: () => {
       try {
         return readFileSync(assetPath("deploy/linux/install.sh"), "utf8");
