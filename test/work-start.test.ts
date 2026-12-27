@@ -1,9 +1,12 @@
+import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
 import { bindingName } from "../src/settings";
 import { sealSecret } from "../src/credentials";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
 import mcp from "../packages/plugin-mcp/src/plugin";
+import sentry from "../packages/plugin-sentry/src/plugin";
+import { acceptSignal } from "../src/extensions/events";
 import { createExtensions } from "../src/extensions";
 import { pluginSettings } from "../src/loop";
 import { definePlugin, type AgentToolPlugin } from "../src/plugins";
@@ -11,6 +14,8 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   replaceSecretSteps,
+  PluginSwitch,
+  setWorkspacePluginSwitchSteps,
   recordPreviewSteps,
   livePreviewSteps,
   previewApprovalsSteps,
@@ -108,6 +113,79 @@ test("repository access lists names without resolving them and requests secrets 
   }
 }, 30000);
 
+test("signed event delivery checks the workspace binding, refuses tampering and stops when disabled", async () => {
+  const store = await openStore();
+  const dir = scratchDirectory("paws-event-");
+  try {
+    const source = sentry();
+    const settings = pluginSettings(store, async () => "workspace", { installations: [source] });
+    const id = "event-source:sentry";
+    await settings.update("admin", id, 0, {
+      organization: "acme",
+      start_as: "ada",
+      projects: { web: { repository: "acme/widgets", min_events: 2 } },
+    });
+    const name = bindingName("workspace", id, "client-secret", "sentry-client-secret");
+    const key = "synthetic-test-string";
+    await store.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, key), 0));
+    const host = createExtensions(store, dir, [source]);
+    const body = JSON.stringify({
+      action: "created",
+      data: {
+        issue: { id: "124", level: "error", title: "Broke", count: "2", project: { slug: "web" } },
+      },
+    });
+    const signature = createHmac("sha256", key).update(body).digest("hex");
+    const send = (data: string) =>
+      host.webhook(
+        "workspace",
+        "sentry",
+        new Request("https://example.test", {
+          method: "POST",
+          body: data,
+          headers: { "sentry-hook-signature": signature },
+        }),
+      );
+    expect((await send(body + " ")).status).toBe(401);
+    expect(await store.run((q) => proposedWorkSteps(q, "workspace"))).toHaveLength(0);
+    expect((await send(body)).status).toBe(200);
+    expect((await send(body)).status).toBe(200);
+    expect(await store.run((q) => proposedWorkSteps(q, "workspace"))).toHaveLength(1);
+    const disabled = PluginSwitch.parse({ id, enabled: false, expectedRevision: 0 });
+    await store.transaction((q) => setWorkspacePluginSwitchSteps(q, ADA, disabled, Date.now()));
+    expect((await send(body)).status).toBe(401);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test("event intake serializes duplicate deliveries and applies the daily cap", async () => {
+  const store = await openStore();
+  const signal = {
+    source: "event-source:fake",
+    fingerprint: "failure",
+    title: "Fix",
+    repository: "acme/widgets",
+    brief: "logs",
+    links: [],
+    occurredAtMs: 1000,
+  };
+  const deliver = (fingerprint: string) =>
+    acceptSignal(
+      store,
+      "workspace",
+      { start_as: "ada", max_per_day: 1 },
+      { ...signal, fingerprint },
+      1000,
+    );
+  expect((await Promise.all([deliver("a"), deliver("a")])).sort()).toEqual(["proposed", "repeat"]);
+  expect(await deliver("b")).toBe("cap");
+  const proposals = await store.run((q) => proposedWorkSteps(q, "workspace"));
+  expect(proposals).toHaveLength(1);
+  expect((await store.run((q) => workStartSteps(q, proposals[0]!.itemId)))?.needsApproval).toBe(
+    true,
+  );
+}, 30000);
 test("MCP refresh enforces a shared six-tool budget and cancelled calls return safely", async () => {
   const db = await openStore();
   const tool = mcp();

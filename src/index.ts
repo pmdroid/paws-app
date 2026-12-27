@@ -2121,6 +2121,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearClient,
   });
   const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
+  if (installedPlugins.extensions?.some((p) => "poll" in p && p.poll))
+    periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
   const forWorkspace = (id: string) =>
     pluginSettings(store, async () => id, { installations: vmPlugins.installations });
   const githubIssues =
@@ -2398,6 +2400,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                         githubIssues.receive(codeHostEngine.delivery(raw).body, request),
                     }
                   : {}),
+                checks: async (id, event) => {
+                  if (!installedPlugins.extensions?.some((p) => "codeHostEvent" in p)) return;
+                  const connection = (await hostContext.connections.list()).find(
+                    (c) => c.id === id,
+                  );
+                  if (
+                    connection &&
+                    event.kind === "checks" &&
+                    connection.repositories.includes(event.repository)
+                  )
+                    await extensions.codeHostEvent(
+                      connection.workspaceId,
+                      event,
+                      codeHost.host(hostContext, connection),
+                      readRepositoryConfig,
+                    );
+                },
                 repositoriesChanged: async (id) => {
                   for (const connection of await hostContext.connections.list())
                     if (connection.id === id) await setupPages.repositoriesChanged(connection);
@@ -2420,6 +2439,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             },
           }
         : {}),
+      eventWebhook: extensions.webhook,
       webhooks: webhooks || env.githubWebhookSecret !== null,
       db: store,
       store,

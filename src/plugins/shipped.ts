@@ -40,6 +40,20 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     release: null,
   },
   {
+    kind: "event-source",
+    id: "ci-main",
+    label: "Default branch CI",
+    package: "@pmdroid/paws-plugin-ci-main",
+    release: null,
+  },
+  {
+    kind: "event-source",
+    id: "sentry",
+    label: "Sentry",
+    package: "@pmdroid/paws-plugin-sentry",
+    release: null,
+  },
+  {
     kind: "exporter",
     id: "parquet",
     label: "Cost export",

@@ -22,6 +22,7 @@ import {
 import { secretsForRun, type RepositoryConfig } from "../repository-config";
 import { HostToolDefinitionsSchema, redactAgentText } from "../runner-protocol";
 import { bindingName, type PluginAdministration } from "../settings";
+import { createEvents } from "./events";
 
 type Extension = AgentToolPlugin | SecretsProvider | EventSource;
 type Server = Record<string, JsonValue> & {
@@ -356,6 +357,12 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
       },
     };
   }
+  const events = createEvents(
+    store,
+    plugins.filter((p): p is EventSource => p.definition.kind === "event-source"),
+    settings,
+    context,
+  );
   async function inspectRepository(
     workspaceId: string,
     repository: string,
@@ -393,6 +400,6 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
       reviewer: await inspect("reviewer"),
     };
   }
-  return { checks: healthChecks, forRun, inspectRepository };
+  return { checks: healthChecks, forRun, inspectRepository, ...events };
 }
 export type RunExtensions = ReturnType<typeof createExtensions>;

@@ -98,6 +98,7 @@ export const OTHER_ROUTES: RouteEntry[] = [
     ["/webhooks/*", "src/server", 404],
     ["/webhooks/linear", "src/linear", 404],
     ["/webhooks/github", "src/server", 404],
+    ["/webhooks/events/:workspace/:source", "src/extensions", 404],
     ["/webhooks/issues/*", "src/issue-intake", 404],
   ].map(([pattern, owner, anonymous]) =>
     api("POST", pattern as string, "preserved", owner as string, {

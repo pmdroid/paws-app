@@ -332,6 +332,7 @@ export type ServerOptions = {
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
   linearMissing?: boolean;
+  eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<
     IssueSources,
@@ -571,6 +572,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           health,
           linearWebhookSecret,
           ...(codeHost ? { codeHost } : {}),
+          eventWebhook: options.eventWebhook,
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           linearUsage: options.linearUsage,
@@ -765,6 +767,7 @@ type Secrets = {
   pluginSetup?: ServerOptions["pluginSetup"];
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
+  eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
   webhooks: boolean;
   csrfToken: string;
   readLinearArtifact?: ReadLinearArtifact;
@@ -1785,6 +1788,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       if (!secrets.codeHost) return new Response("not found", { status: 404 });
       return handleCodeHostWebhook(request, secrets.codeHost, { enabled: secrets.webhooks });
     }
+    const source = /^\/webhooks\/events\/([a-zA-Z0-9_-]+)\/([a-z0-9-]+)$/.exec(path);
+    if (source && request.method === "POST" && secrets.eventWebhook)
+      return secrets
+        .eventWebhook(source[1]!, source[2]!, request)
+        .catch(() => new Response(null, { status: 503 }));
     const issueInstance = issueWebhookInstance(path);
     if (request.method === "POST" && issueInstance !== null && secrets.issueIntake) {
       try {

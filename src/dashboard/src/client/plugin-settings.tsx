@@ -269,6 +269,24 @@ function Field({
       </div>
     );
   }
+  if (s.type === "object")
+    return (
+      <textarea
+        aria-label={label}
+        rows={6}
+        defaultValue={JSON.stringify(value ?? {}, null, 2)}
+        onChange={(e) => {
+          try {
+            const next = JSON.parse(e.target.value);
+            e.target.setCustomValidity("");
+            set(next);
+          } catch {
+            e.target.setCustomValidity("Enter a JSON object.");
+            e.target.reportValidity();
+          }
+        }}
+      />
+    );
   return <p>{unsupported}</p>;
 }
 

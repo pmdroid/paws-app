@@ -23,23 +23,25 @@ Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugi
 
 These plugins have their own packages:
 
-| Plugin        | Folder                          | Package                              |
-| ------------- | ------------------------------- | ------------------------------------ |
-| GitHub        | `packages/plugin-github`        | `@pmdroid/paws-plugin-github`        |
-| Claude        | `packages/plugin-claude`        | `@pmdroid/paws-plugin-claude`        |
-| Codex         | `packages/plugin-codex`         | `@pmdroid/paws-plugin-codex`         |
-| OpenCode      | `packages/plugin-opencode`      | `@pmdroid/paws-plugin-opencode`      |
-| exe.dev       | `packages/plugin-exe-dev`       | `@pmdroid/paws-plugin-exe-dev`       |
-| Boat          | `packages/plugin-boat`          | `@pmdroid/paws-plugin-boat`          |
-| Hetzner       | `packages/plugin-hetzner`       | `@pmdroid/paws-plugin-hetzner`       |
-| Linear        | `packages/plugin-linear`        | `@pmdroid/paws-plugin-linear`        |
-| Jira          | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
-| GitHub Issues | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
-| 1Password     | `packages/plugin-1password`     | `@pmdroid/paws-plugin-1password`     |
-| MCP servers   | `packages/plugin-mcp`           | `@pmdroid/paws-plugin-mcp`           |
-| Hoot          | `packages/plugin-hoot`          | `@pmdroid/paws-plugin-hoot`          |
-| Cost export   | `packages/plugin-cost-export`   | `@pmdroid/paws-plugin-cost-export`   |
-| OpenTelemetry | `packages/plugin-opentelemetry` | `@pmdroid/paws-plugin-opentelemetry` |
+| Plugin            | Folder                          | Package                              |
+| ----------------- | ------------------------------- | ------------------------------------ |
+| GitHub            | `packages/plugin-github`        | `@pmdroid/paws-plugin-github`        |
+| Claude            | `packages/plugin-claude`        | `@pmdroid/paws-plugin-claude`        |
+| Codex             | `packages/plugin-codex`         | `@pmdroid/paws-plugin-codex`         |
+| OpenCode          | `packages/plugin-opencode`      | `@pmdroid/paws-plugin-opencode`      |
+| exe.dev           | `packages/plugin-exe-dev`       | `@pmdroid/paws-plugin-exe-dev`       |
+| Boat              | `packages/plugin-boat`          | `@pmdroid/paws-plugin-boat`          |
+| Hetzner           | `packages/plugin-hetzner`       | `@pmdroid/paws-plugin-hetzner`       |
+| Linear            | `packages/plugin-linear`        | `@pmdroid/paws-plugin-linear`        |
+| Jira              | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
+| GitHub Issues     | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
+| 1Password         | `packages/plugin-1password`     | `@pmdroid/paws-plugin-1password`     |
+| MCP servers       | `packages/plugin-mcp`           | `@pmdroid/paws-plugin-mcp`           |
+| Default branch CI | `packages/plugin-ci-main`       | `@pmdroid/paws-plugin-ci-main`       |
+| Sentry            | `packages/plugin-sentry`        | `@pmdroid/paws-plugin-sentry`        |
+| Hoot              | `packages/plugin-hoot`          | `@pmdroid/paws-plugin-hoot`          |
+| Cost export       | `packages/plugin-cost-export`   | `@pmdroid/paws-plugin-cost-export`   |
+| OpenTelemetry     | `packages/plugin-opentelemetry` | `@pmdroid/paws-plugin-opentelemetry` |
 
 The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, then [restart Paws](#restart-paws) once. The page says where a plugin comes from:
 
@@ -172,6 +174,19 @@ tools: [agent-tool:mcp/sentry]
 ```
 
 The host sends up to six MCP definitions within 12 KiB per turn. Select a repository on the plugin page to check the names and skipped entries. Tool results are untrusted. Unless you choose `data_may_leave_item`, Paws instructs the agent to keep results out of public comments and pull requests. This instruction cannot guarantee confidentiality.
+
+## Propose work from CI or Sentry
+
+An admin configures each source under **Workspace › Plugins**. Set `start_as` to a workspace member's user ID. Paws checks that person's repository access. Leave `start` at `propose` to require approval. Choosing `start` allows automatic work for a new failure. An open item suppresses duplicates. After closure Paws waits 24 hours before proposing another item for the same failure. Repeats always require approval. The daily cap resets at midnight UTC.
+
+- **ci-main** uses the connected code host's verified check events. Only failures at the current default branch head qualify. Set `checks` to the names to watch, or leave it empty for all checks. The default cap is three per day. A repository can narrow the selection using `events.ci_main_failed.checks` in `.agents/paws.yaml` and require approval with `events.ci_main_failed.start: propose`.
+- **sentry** accepts signed issue creation and regression events at `/webhooks/events/<workspace-id>/sentry` on the public Paws URL. Enter the organization slug and the integration client secret in its credential field. An optional read token lets Paws request fresh issue details at run start. The default cap is five per day. In the Projects field, map each project slug to its repository and thresholds.
+
+```json
+{
+  "web": { "repository": "acme/web", "min_level": "error", "min_events": 5 }
+}
+```
 
 ## Security scan check
 

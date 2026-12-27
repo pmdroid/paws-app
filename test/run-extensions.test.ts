@@ -1,4 +1,5 @@
 import { test, expect } from "bun:test";
+import { createHmac } from "node:crypto";
 import { createFakeGitReader } from "../src/closeout-spec";
 import {
   parseRepositoryConfig,
@@ -6,8 +7,15 @@ import {
   livePreviewFor,
   secretsForRun,
 } from "../src/repository-config";
-import { createPluginRegistry, type JsonValue, type ExtensionContext } from "../src/plugins";
+import {
+  createPluginRegistry,
+  type JsonValue,
+  type ExtensionContext,
+  type HostCheck,
+} from "../src/plugins";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
+import ci from "../packages/plugin-ci-main/src/plugin";
+import sentry from "../packages/plugin-sentry/src/plugin";
 import mcp, { allowed } from "../packages/plugin-mcp/src/plugin";
 
 function context(settings: JsonValue, key = "example"): ExtensionContext {
@@ -85,8 +93,65 @@ test("1Password reads only authorized vaults and distinguishes missing and unava
   expect((await provider.resolve(context(config, "expired"), request)).missing[0]?.reason).toBe(
     "unavailable",
   );
-  const registry = createPluginRegistry([provider, mcp()]);
-  expect(registry.list()).toHaveLength(2);
+  const registry = createPluginRegistry([provider, ci(), sentry(), mcp()]);
+  expect(registry.list()).toHaveLength(4);
+});
+test("Sentry checks the signature on the original body, severity and count", async () => {
+  const plugin = sentry();
+  const ctx = context({
+    organization: "acme",
+    projects: { web: { repository: "acme/web", min_events: 5 } },
+  });
+  async function send(count: number, level: string, tamper = false) {
+    const body = Buffer.from(
+      JSON.stringify({
+        action: "created",
+        data: { issue: { project: { slug: "web" }, id: "42", title: "Error", count, level } },
+      }),
+    );
+    const signature = createHmac("sha256", "example").update(body).digest("hex");
+    if (tamper) body[0] = 0;
+    const result = await plugin.webhook!(ctx, {
+      body,
+      headers: { "sentry-hook-signature": signature },
+      receivedAtMs: 1000,
+    });
+    return result.verified ? result.signals : null;
+  }
+  expect(await send(6, "error")).toMatchObject([
+    { fingerprint: "sentry:42", repository: "acme/web" },
+  ]);
+  expect(await send(6, "fatal", true)).toBeNull();
+  expect(await send(4, "fatal")).toEqual([]);
+  expect(await send(20, "warning")).toEqual([]);
+});
+test("CI ignores unrelated heads and cancelled checks and groups repeated failures", async () => {
+  const plugin = ci(),
+    ctx = context({ checks: ["test"] });
+  const event = { kind: "checks", repository: "acme/web", commit: "a" } as const;
+  const check: HostCheck = {
+    name: "test",
+    state: "failed",
+    url: null,
+    app: null,
+    thirdParty: false,
+    run: null,
+    startedAt: null,
+    completedAt: null,
+  };
+  const facts = { defaultBranch: "main", defaultBranchHead: "a", checks: [check] };
+  expect(await plugin.codeHostEvent!(ctx, { ...event, commit: "b" }, facts)).toEqual([]);
+  expect(
+    await plugin.codeHostEvent!(ctx, event, { ...facts, checks: [{ ...check, cancelled: true }] }),
+  ).toEqual([]);
+  const [first] = await plugin.codeHostEvent!(ctx, event, facts);
+  const [second] = await plugin.codeHostEvent!(
+    ctx,
+    { ...event, commit: "b" },
+    { ...facts, defaultBranchHead: "b" },
+  );
+  expect(first?.fingerprint).toBeDefined();
+  expect(second?.fingerprint).toBe(first?.fingerprint);
 });
 test("the MCP catalog refuses write and destructive annotations even when confirmed", () => {
   expect(allowed({ readOnlyHint: false }, true)).toBe(false);
