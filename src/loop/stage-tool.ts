@@ -37,6 +37,9 @@ export function stageToolCommand(
         on: request.on,
         ...(tool.trustedFiles ? { trustedFiles: [...tool.trustedFiles] } : {}),
         ...(tool.discardStderr !== undefined ? { discardStderr: tool.discardStderr } : {}),
+        ...(tool.outputJsonFields ? { outputJsonFields: [...tool.outputJsonFields] } : {}),
+        ...(tool.httpsHosts ? { httpsHosts: [...tool.httpsHosts] } : {}),
+        ...(tool.requiresFullHistory ? { requiresFullHistory: true } : {}),
         ...(tool.refuseCandidateFiles
           ? { refuseCandidateFiles: [...tool.refuseCandidateFiles] }
           : {}),
@@ -59,6 +62,16 @@ export async function stageToolResult(name: string, result: RunAgentResult): Pro
     throw new StageToolBlocked("The check tool exceeded its size limit.");
   if (/configuration not allowed/i.test(failure))
     throw new StageToolBlocked("The checkout contains an unsupported scanner configuration.");
+  if (/complete candidate history/i.test(failure))
+    throw new StageToolBlocked(
+      "The trusted Git relay could not supply the required candidate history.",
+    );
+  if (/approved HTTPS destination/i.test(failure))
+    throw new StageToolBlocked("The approved HTTPS destination could not be reached.");
+  if (/declared safe JSON rows/i.test(failure))
+    throw new StageToolBlocked("The check tool output did not match its safe report format.");
+  if (/dedicated issue VM/i.test(failure))
+    throw new StageToolBlocked("The check requires a dedicated issue VM.");
   if (/isolated environment/i.test(failure))
     throw new StageToolBlocked("The runner does not support the required check sandbox.");
   const report = result.toolReport;
