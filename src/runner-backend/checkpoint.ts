@@ -85,7 +85,11 @@ export function createRemoteCheckpoint(options: {
   function ask(runId: string, store: Db) {
     return store.transaction(function* (q) {
       const row = yield* openRunnerWorkCommandSteps(q, runId);
-      if (!row) return null;
+      if (
+        !row ||
+        (row.acknowledgedAt === null && row.confirmedAt === null && row.lastSequence === 0)
+      )
+        return null;
       const command = JSON.parse(
         Buffer.from(
           (JSON.parse(row.envelope) as { payload: string }).payload,
