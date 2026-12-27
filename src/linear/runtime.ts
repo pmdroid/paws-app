@@ -1,10 +1,8 @@
-import { type Db } from "../db";
 import type {
   TrackerAdapter,
   LinearFileTransfer,
   LinearSharedBudget,
   LinearUsage,
-  EnvSource,
   FetchLike,
   LinearAuth,
   LinearAccessReads,
@@ -24,7 +22,7 @@ import {
   createLinearMembershipReads,
   createLinearIssueDelegation,
 } from "./engine";
-import { createLinearAuth, readLinearEnv, type LinearClientRead } from "./token";
+import type { LinearClientRead } from "./env";
 export type OpenLinear = {
   issueDelegation: ReturnType<typeof createLinearIssueDelegation> | null;
   memberships: LinearMembershipReads | null;
@@ -36,33 +34,13 @@ export type OpenLinear = {
 };
 
 export async function openLinear(options: {
-  db: Db;
-  secretsDir: string;
-  env: EnvSource;
-  isAuthorized?: () => Promise<boolean>;
-  onReconnect?: (error: Error) => void;
+  auth: LinearAuth;
   countItemRequest?: (itemId: string, caller: string) => void | Promise<void>;
   budget?: LinearSharedBudget;
   fetch?: FetchLike;
-  client?: LinearClientRead;
-  /* Security: Swaps in the Linear install's token once the old credential moved there. */
-  wrapAuth?: (auth: LinearAuth) => LinearAuth;
+  client: LinearClientRead;
 }): Promise<OpenLinear> {
-  const settings = readLinearEnv(options.env);
-  const accessAllowed = options.isAuthorized ?? (async () => true);
-  const created = await createLinearAuth({
-    db: options.db,
-    secretsDir: options.secretsDir,
-    clientId: settings.clientId,
-    clientSecret: settings.clientSecret,
-    ...(options.client ? { client: options.client } : {}),
-    bootstrapAccessToken: settings.accessToken,
-    bootstrapRefreshToken: settings.refreshToken,
-    isAuthorized: accessAllowed,
-    onReconnect: options.onReconnect,
-    fetch: options.fetch,
-  });
-  const auth = options.wrapAuth?.(created) ?? created;
+  const { auth } = options;
   const ledger = createLinearLedger({
     countItem: options.countItemRequest,
     shared: options.budget,
@@ -92,7 +70,7 @@ export async function openLinear(options: {
         ? null
         : createLinearAccessReads(
             callerClient(client, "task-access"),
-            options.client ? async () => (await options.client!()).clientId : settings.clientId,
+            async () => (await options.client()).clientId,
           ),
     issueLifecycle: client === null ? null : createLinearIssueLifecycle(client, starts),
     usage: async () => ledger.usage(),

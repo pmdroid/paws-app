@@ -20,7 +20,6 @@ import {
   setItemOwnerSteps,
   setParentDelegationErrorSteps,
   setParentSubIssueDelegationSteps,
-  workspaceIssueHasOpenItemSteps,
   type Db,
   type Q,
 } from "../src/db";
@@ -198,10 +197,6 @@ describePglite((open) => {
         deliveredHead: null,
       },
     ]);
-    expect(await db.run((q) => workspaceIssueHasOpenItemSteps(q, "acme", "b"))).toBe(true);
-    await seed(db, item("old", { state: "cancelled" }));
-    expect(await db.run((q) => workspaceIssueHasOpenItemSteps(q, "acme", "b"))).toBe(false);
-    await seed(db, item("old", { state: "failed" }));
 
     expect(await db.run((q) => delegationHasLiveItemSteps(q, "d"))).toBe(true);
     await seed(db, item("new", { state: "cancelled" }));

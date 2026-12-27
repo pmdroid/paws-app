@@ -311,26 +311,6 @@ export function* listIssueBlockerItemsSteps(q: Q, workspaceId: string, issueId: 
   }));
 }
 
-export function* workspaceIssueHasOpenItemSteps(q: Q, workspaceId: string, issueId: string) {
-  const { linearSession, workItem, workspace } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(workItem)
-      .innerJoin(linearSession, eq(linearSession.sessionId, workItem.sessionKey))
-      .innerJoin(workspace, eq(workspace.linearOrganizationId, linearSession.organizationId))
-      .where(
-        and(
-          eq(workspace.id, workspaceId),
-          eq(workItem.linearIssueId, issueId),
-          notInArray(workItem.state, ["completed", "merged", "cancelled"]),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
 export function* delegationHasLiveItemSteps(q: Q, delegationId: string) {
   const { workItem } = q.t;
   const row = yield* q.one(

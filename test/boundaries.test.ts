@@ -549,7 +549,7 @@ const LINEAR_IMPORTERS = [
   "server/hoot-links.ts",
   "server/issue-vm-debug.ts",
   "server/serve.ts",
-  "source-wiring/adopt-linear.ts",
+  "source-wiring/linear-sign-in-auth.ts",
   "source-wiring/wiring.ts",
   "workspace/access.ts",
   "workspace/eligibility.ts",

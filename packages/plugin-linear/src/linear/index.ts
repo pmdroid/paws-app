@@ -179,7 +179,6 @@ export {
   LINEAR_SOURCE_ENV,
   linearSourceDefinition,
   linearSourceSettings,
-  type LinearAdoptedConnection,
   type LinearSource,
   type LinearSourceInstall,
   type LinearSourceOptions,

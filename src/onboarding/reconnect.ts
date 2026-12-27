@@ -12,9 +12,7 @@ import {
   type Q,
 } from "../db";
 import {
-  clearLinearRefreshSteps,
   currentLinearSignInSteps,
-  endOldLinearRefreshSteps,
   linearSignInSecrets,
   saveLinearSignInSteps,
   type FetchLike,
@@ -135,9 +133,6 @@ export function createLinearReconnect(options?: {
             secrets,
             now: at,
           });
-          yield* clearLinearRefreshSteps(q);
-          if (!(yield* endOldLinearRefreshSteps(q, paths.secretsDir)))
-            throw new Error("Linear access changed during reconnection. Reconnect again.");
         });
         return true;
       },

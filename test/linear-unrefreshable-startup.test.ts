@@ -1,8 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { inArray } from "drizzle-orm";
-import { migratedHome, storeHomeLinearToken, tempHome, withHomeStore } from "./helpers";
+import {
+  linearSignInAuth,
+  migratedHome,
+  saveLinearSignIn,
+  storeHomeLinearToken,
+  tempHome,
+  withHomeStore,
+} from "./helpers";
 import { copyMigratedPglite } from "./pglite";
 import {
   copyLinearStateToPluginSteps,
@@ -12,17 +18,13 @@ import {
 } from "../src/db";
 import { createLinearReconnect } from "../src/onboarding";
 import {
-  createLinearAuth,
   currentLinearSignInSteps,
   linearNeedsReconnect,
   linearSignInSecrets,
   openLinear,
-  readStoredToken,
   saveLinearSignInSteps,
-  writeStoredToken,
 } from "../src/linear";
 import { startPaws, type PawsProcess } from "../src/index";
-import { linearCredentialAuth } from "../src/source-wiring";
 
 const signedIn = (db: Db, secretsDir: string) =>
   db.run((q) => currentLinearSignInSteps(q, secretsDir));
@@ -57,24 +59,6 @@ const failingRefresh = (status = 400) =>
     },
     { preconnect: () => undefined },
   );
-
-function killRefreshJobs(store: Db) {
-  return store.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.job)
-        .set({ status: "dead" })
-        .where(inArray(q.t.job.status, ["pending", "running"])),
-    ),
-  );
-}
-
-function refreshJobs(store: Db) {
-  return store.run(function* (q) {
-    const rows = yield* q.all(q.orm.select().from(q.t.job));
-    return rows.filter((row) => row.queue.startsWith("oauth.refresh."));
-  });
-}
 
 async function start(home: string): Promise<PawsProcess> {
   const cert = join(home, "server.crt");
@@ -140,7 +124,7 @@ async function expectReconnecting(paws: PawsProcess) {
   expect(settings.status).toBe(200);
 }
 
-test("a stored Linear credential that cannot refresh starts Paws in reconnect mode, even after its refresh job died", async () => {
+test("a stored Linear credential that cannot refresh starts Paws in reconnect mode, on every start", async () => {
   const home = await migratedHome();
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   await storeHomeLinearToken(home, stale);
@@ -148,10 +132,6 @@ test("a stored Linear credential that cannot refresh starts Paws in reconnect mo
   const first = await start(home);
   await expectReconnecting(first);
   await first.stop();
-  await withHomeStore(home, async (store) => {
-    await killRefreshJobs(store);
-    expect((await refreshJobs(store)).map((row) => row.status)).toEqual(["dead"]);
-  });
   await expectReconnecting(await start(home));
 });
 
@@ -178,7 +158,7 @@ test.each([400, 401, 503, 0])("rejected access token with refresh failure %i", a
   }
 });
 
-test("reconnecting after a dead refresh job stores the new credential and Linear reads resume", async () => {
+test("reconnecting after Linear refused the refresh stores the new credential and Linear reads resume", async () => {
   const home = tempHome();
   const secretsDir = join(home, "secrets");
   const pgliteDir = join(home, "pglite");
@@ -186,16 +166,8 @@ test("reconnecting after a dead refresh job stores the new credential and Linear
   const open = await openPawsStore({ url: null, pgliteDir });
   cleanup.push(() => open.close());
   const db = open.store;
-  await writeStoredToken(db, secretsDir, stale);
-  const failing = await createLinearAuth({
-    db,
-    secretsDir,
-    clientId: "client",
-    clientSecret: "secret",
-    fetch: failingRefresh(),
-  });
-  await expect(failing.ensureFresh()).rejects.toThrow("Integration token refresh failed");
-  await killRefreshJobs(db);
+  await saveLinearSignIn(db, secretsDir, stale);
+  const failing = linearSignInAuth(db, secretsDir, { fetch: failingRefresh() });
   const refused = await failing.ensureFresh().then(
     () => null,
     (error: unknown) => error,
@@ -204,23 +176,9 @@ test("reconnecting after a dead refresh job stores the new credential and Linear
 
   let authorized = false;
   const queries: string[] = [];
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "Org", createdAt: 1 }),
-    ),
-  );
-  await db.transaction((q) => copyLinearStateToPluginSteps(q, "ws", 1));
-  const env = { LINEAR_CLIENT_ID: "client", LINEAR_CLIENT_SECRET: "secret" };
-  const secrets = linearSignInSecrets(secretsDir);
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
     if (String(input) === "https://api.linear.app/oauth/token")
-      return Response.json({
-        access_token: "fake-rotated-access",
-        refresh_token: "fake-rotated-refresh",
-        expires_in: 3600,
-      });
+      throw new Error("The new credential needs no refresh.");
     queries.push(String(init?.body));
     return Response.json({
       data: {
@@ -232,34 +190,30 @@ test("reconnecting after a dead refresh job stores the new credential and Linear
     });
   };
   const linear = await openLinear({
-    db,
-    secretsDir,
-    env,
-    isAuthorized: async () => authorized,
+    auth: linearSignInAuth(db, secretsDir, { isAuthorized: async () => authorized, fetch }),
+    client: async () => ({ clientId: "client-1", clientSecret: "secret-1" }),
     fetch,
-    wrapAuth: (old) =>
-      linearCredentialAuth({ db, secretsDir, secrets, env, fetch, now: Date.now }, old),
   });
   await expect(linear.issueLifecycle!.inspect("issue")).rejects.toThrow();
   expect(queries).toEqual([]);
 
-  const next = { ...stale, accessToken: "fake-new-access", refreshToken: "fake-new-refresh" };
+  const next = {
+    ...stale,
+    accessToken: "fake-new-access",
+    refreshToken: "fake-new-refresh",
+    expiresAtMs: Date.now() + 3_600_000,
+  };
   const reconnect = await createLinearReconnect({
     fetch: async () =>
       Response.json({ data: { viewer: { id: "app", app: true, organization: { id: "org" } } } }),
   })(db, home);
   expect(await reconnect.complete({ clientId: "client", token: next })).toBe(true);
   expect(await signedIn(db, secretsDir)).toMatchObject(next);
-  const waiting = (await refreshJobs(db)).filter((row) => row.status !== "done");
-  expect(waiting).toEqual([]);
 
   authorized = true;
   await linear.issueLifecycle!.inspect("issue").catch(() => null);
   expect(queries).not.toEqual([]);
-  expect(await signedIn(db, secretsDir)).toMatchObject({
-    accessToken: "fake-rotated-access",
-    refreshToken: "fake-rotated-refresh",
-  });
+  expect(await signedIn(db, secretsDir)).toMatchObject(next);
 });
 
 test("startup with the Linear sign-in only in the install skips onboarding", async () => {
@@ -284,7 +238,6 @@ test("startup with the Linear sign-in only in the install skips onboarding", asy
         now: 1,
       });
     });
-    expect(await readStoredToken(db, secretsDir)).toBeNull();
   });
   globalThis.fetch = Object.assign(
     async () =>

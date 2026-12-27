@@ -186,12 +186,6 @@ export function linearSourceSettings(config: unknown, env: EnvSource): LinearSou
   };
 }
 
-/* Invariant: A Linear token that a workspace already had before it moved to the plugin. */
-export type LinearAdoptedConnection = {
-  token: StoredLinearToken;
-  clientId: string | null;
-};
-
 export type LinearSourceInstall = {
   workspaceId: string;
   instance: string;
@@ -220,14 +214,10 @@ export type LinearSourceOptions = {
   handledStart?: (instance: string, issueId: string, eventId: string) => Promise<boolean>;
   env?: EnvSource;
   fetch?: FetchLike;
-  /* Why: The Linear token of a workspace that connected Linear before the plugin existed. Connecting the install adopts it, so the workspace keeps its connection with no new Linear sign-in. */
-  adopt?: (workspaceId: string) => Promise<LinearAdoptedConnection | null>;
   wait?: (ms: number) => Promise<void>;
-  /* Why: The built-in Linear path's token, for a workspace that connected before the plugin. While the old path is kept as a way back, both paths use this one token, so a refresh by one never leaves the other with a refresh token Linear already rotated. No new sign-in is needed. An install that signed in to Linear itself uses its own token from then on. */
-  sharedAuth?: (workspaceId: string) => LinearAuth | null;
   /* Security: The OAuth client the setup link or Settings saved, for an install with none of its own. */
   sharedClient?: () => Promise<{ clientId: string | null; clientSecret: string | null }>;
-  /* Security: The webhook secret the setup link or the old path saved, for an install with none of its own. */
+  /* Security: The webhook secret the setup link or Settings saved, for an install with none of its own. */
   sharedWebhookSecret?: () => Promise<string | null>;
   webhookConfigs?: (workspaceId?: string) => Promise<ReadonlyMap<string, unknown>>;
   mirror?: Pick<LinearSessionMirrorOptions, "activityDetail" | "mirrorQuestions" | "sessionUrl">;
@@ -272,12 +262,13 @@ const PKCE = "pkce";
 const INSTALLATION = "installation";
 const RECONNECT = "reconnect";
 /* Invariant: Set once the install signed in to Linear itself, so it never goes back to the shared token. */
-const OWN_TOKEN = "own-token";
 const WEBHOOK_SESSION = "webhook-session-at";
 const WEBHOOK_MISSED = "webhook-missed-at";
 const WEBHOOK_SEEN = "webhook-session";
 const REFRESH_LOCK = "token-refresh";
 const REFRESH_LOCK_MS = 30_000;
+const REFRESH_POLL_MS = 1_000;
+const REFRESH_ATTEMPTS = (3 * REFRESH_LOCK_MS) / REFRESH_POLL_MS;
 const REFRESH_SKEW_MS = 60_000;
 const BOOTSTRAP_LIFETIME_MS = 23 * 60 * 60 * 1000;
 const WEBHOOK_GRACE_MS = 2 * 60_000;
@@ -343,10 +334,9 @@ function installationOf(value: JsonValue | null): Installation | null {
     : null;
 }
 
-/* Invariant: The install's state names the moved token, client and app installation use, so the old Linear credential can move into an install. `adopted` marks the install the old credential moved into. */
+/* Invariant: The install's state names the token and app installation use, so a sign-in from the setup link can be saved into an install. `adopted` marks that install. */
 export const LINEAR_INSTALL_STATE = {
   token: TOKEN,
-  ownToken: OWN_TOKEN,
   installation: INSTALLATION,
   reconnect: RECONNECT,
   adopted: "adopted-credential",
@@ -409,7 +399,7 @@ export function createLinearInstallAuth(input: {
   }
 
   async function refreshOnce(): Promise<string> {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < REFRESH_ATTEMPTS; attempt++) {
       await assertAuthorized();
       const current = await read();
       if (current === null) throw new LinearReconnectError("Linear is not connected.");
@@ -421,7 +411,8 @@ export function createLinearInstallAuth(input: {
         return reconnect("The Linear token expired and no refresh token is stored.");
       const lock = await state.spend(REFRESH_LOCK, { limit: 1, windowMs: REFRESH_LOCK_MS });
       if (!lock.ok) {
-        await wait(Math.min(Math.max(lock.retryAtMs - now(), 0), REFRESH_LOCK_MS));
+        // Why: The lock is never handed back, so a reader looks for the refreshed token instead of waiting out the lock.
+        await wait(Math.min(Math.max(lock.retryAtMs - now(), 0), REFRESH_POLL_MS));
         continue;
       }
       const latest = await read();
@@ -528,24 +519,7 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     return settings.webhookSecret ?? (await fallback?.()) ?? null;
   }
 
-  async function sharedOf(context: IssueSourceContext): Promise<LinearAuth | null> {
-    const shared = options.sharedAuth?.(context.install.workspaceId) ?? null;
-    if (shared === null || (await context.state.get(OWN_TOKEN)) === true) return null;
-    return (await shared.hasToken()) ? shared : null;
-  }
-
   function authOf(context: IssueSourceContext): LinearAuth {
-    const own = ownAuthOf(context);
-    const auth = async () => (await sharedOf(context)) ?? own;
-    return {
-      hasToken: async () => (await auth()).hasToken(),
-      assertAuthorized: async () => (await auth()).assertAuthorized?.(),
-      ensureFresh: async () => (await auth()).ensureFresh(),
-      forceRefresh: async () => (await auth()).forceRefresh(),
-    };
-  }
-
-  function ownAuthOf(context: IssueSourceContext): LinearAuth {
     return createLinearInstallAuth({
       state: context.state,
       now: () => context.now(),
@@ -561,7 +535,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
 
   async function verify(context: IssueSourceContext, token: StoredToken) {
     await context.state.setSecret(TOKEN, JSON.stringify(token));
-    await context.state.set(OWN_TOKEN, true);
     return confirm(context);
   }
 
@@ -584,17 +557,14 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
   }
 
   async function connection(context: IssueSourceContext): Promise<IssueProviderConnection> {
-    const shared = await sharedOf(context);
-    const token = shared === null ? tokenOf(await context.state.secret(TOKEN)) : null;
-    if (shared === null && token === null)
-      return { connected: false, reason: "Linear is not connected." };
+    const token = tokenOf(await context.state.secret(TOKEN));
+    if (token === null) return { connected: false, reason: "Linear is not connected." };
     const flagged = await context.state.get(RECONNECT);
     if (isRecord(flagged) && typeof flagged["reason"] === "string")
       return { connected: false, reason: flagged["reason"] };
     const settings = await clientSettingsOf(context);
     if (settings.clientError !== null) return { connected: false, reason: settings.clientError };
     if (
-      token !== null &&
       token.clientId !== null &&
       settings.clientId !== null &&
       token.clientId !== settings.clientId
@@ -782,12 +752,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     let organizationId: string | null = null;
     const organization = async () => {
       organizationId ??= installationOf(await state.get(INSTALLATION))?.organizationId ?? null;
-      if (organizationId === null && (await sharedOf(context)) !== null)
-        try {
-          organizationId = (await confirm(context)).account.id;
-        } catch (error) {
-          journalCaught(error, "linearSource.provider.confirm", null);
-        }
       return organizationId;
     };
     installs.set(install.workspaceId, {
@@ -1029,22 +993,6 @@ export function createLinearSource(options: LinearSourceOptions = {}): LinearSou
     async start(context, request) {
       const settings = await clientSettingsOf(context);
       if (settings.clientError !== null) throw new Error(settings.clientError);
-      if ((await sharedOf(context)) !== null)
-        try {
-          return { kind: "connected", ...(await confirm(context)) };
-        } catch (error) {
-          if (!refused(error) && !(error instanceof LinearReconnectError)) throw error;
-        }
-      const adopted = await options.adopt?.(context.install.workspaceId);
-      if (adopted != null)
-        return {
-          kind: "connected",
-          ...(await verify(context, {
-            ...adopted.token,
-            actor: LINEAR_ACTOR,
-            clientId: adopted.clientId ?? settings.clientId,
-          })),
-        };
       const accessToken = env[LINEAR_SOURCE_ENV.accessToken]?.trim() || null;
       if (accessToken !== null) {
         const refreshToken = env[LINEAR_SOURCE_ENV.refreshToken]?.trim() || null;

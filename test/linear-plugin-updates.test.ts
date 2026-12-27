@@ -5,7 +5,6 @@ import {
   OutboxDispatcher,
   beginImplementRun,
   recordSessionActivitySteps,
-  setLinearPluginPathSteps,
 } from "../src/db";
 import { createFakeTracker } from "../src/linear";
 import { deliverLinearOutbox, Orchestrator } from "../src/loop";
@@ -48,14 +47,6 @@ async function delegatedIssue() {
         checkedAt: Date.now(),
         revokedAt: null,
       }),
-  );
-  await db.transaction((q) =>
-    setLinearPluginPathSteps(q, {
-      workspaceId: "workspace",
-      mode: "plugin",
-      changedBy: "ada",
-      now: Date.now(),
-    }),
   );
   const wiring = await wireSourceHost(db, {
     env: { LINEAR_WEBHOOK_SECRET: FINEAR.webhookSecret },

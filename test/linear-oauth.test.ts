@@ -1,23 +1,18 @@
-import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   LINEAR_ACTOR,
   LINEAR_APP_SCOPES,
-  createLinearAuth,
   createLinearClient,
   exchangeLinearCode,
-  importLinearTokenFile,
   LinearHttpError,
   linearAuthorizeUrl,
   linearNeedsReconnect,
-  readStoredToken,
-  writeStoredToken,
   type FetchLike,
 } from "../src/linear";
 import { isTransient } from "../src/core";
 import type { Db } from "../src/db";
-import { tempHome } from "./helpers";
+import { linearSignInAuth, readLinearSignIn, saveLinearSignIn, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
@@ -54,23 +49,24 @@ describe("linear oauth", () => {
         scope: "read write",
       });
     };
-    const auth = await createLinearAuth({
-      db,
-      secretsDir,
-      clientId: "client-1",
-      clientSecret: "secret-1",
-      bootstrapAccessToken: "access-1",
-      bootstrapRefreshToken: "refresh-1",
+    await saveLinearSignIn(db, secretsDir, {
+      accessToken: "access-1",
+      refreshToken: "refresh-1",
+      expiresAtMs: 0,
+      scope: LINEAR_APP_SCOPES,
+      actor: LINEAR_ACTOR,
+    });
+    const auth = linearSignInAuth(db, secretsDir, {
       fetch: fetchImpl,
       now: () => 1_000,
     });
     expect(await auth.hasToken()).toBe(true);
     const sealed = async () =>
-      JSON.stringify(await db.run((q) => q.all(q.orm.select().from(q.t.secret))));
+      JSON.stringify(await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceState))));
     for (const secret of ["access-1", "refresh-1"]) expect(await sealed()).not.toContain(secret);
     const access = await auth.ensureFresh();
     expect(access).toBe("access-2");
-    expect(await readStoredToken(db, secretsDir)).toMatchObject({
+    expect(await readLinearSignIn(db, secretsDir)).toMatchObject({
       accessToken: "access-2",
       refreshToken: "refresh-2",
       actor: "app",
@@ -80,31 +76,6 @@ describe("linear oauth", () => {
     const again = await auth.ensureFresh();
     expect(again).toBe("access-2");
     expect(calls).toHaveLength(1);
-  });
-
-  test("an imported access-only token file keeps the bootstrap lifetime", async () => {
-    const db = (await tempStore()).db;
-    const secretsDir = join(tempHome(), "secrets");
-    mkdirSync(secretsDir, { recursive: true });
-    const path = join(secretsDir, "acme-linear.json");
-    writeFileSync(path, JSON.stringify({ accessToken: "acme-access" }), { mode: 0o600 });
-    expect(await importLinearTokenFile(db, secretsDir, path, 1_000)).toBe(true);
-    expect(await readStoredToken(db, secretsDir)).toMatchObject({
-      accessToken: "acme-access",
-      refreshToken: null,
-      expiresAtMs: 1_000 + 23 * 60 * 60 * 1000,
-    });
-    const auth = await createLinearAuth({
-      db,
-      secretsDir,
-      clientId: "acme-client",
-      clientSecret: "acme-secret",
-      fetch: async () => {
-        throw new Error("No refresh is needed.");
-      },
-      now: () => 2_000,
-    });
-    expect(await auth.ensureFresh()).toBe("acme-access");
   });
 
   test("a 401 refreshes once and retries the GraphQL call", async () => {
@@ -125,56 +96,21 @@ describe("linear oauth", () => {
       if (header === "Bearer access-1") return new Response("no", { status: 401 });
       return Response.json({ data: { viewer: { id: "app-user" } } });
     };
-    const auth = await createLinearAuth({
-      db,
-      secretsDir,
-      clientId: "client-1",
-      clientSecret: "secret-1",
-      bootstrapAccessToken: "access-1",
-      bootstrapRefreshToken: "refresh-1",
+    await saveLinearSignIn(db, secretsDir, {
+      accessToken: "access-1",
+      refreshToken: "refresh-1",
+      expiresAtMs: 5_000 + 60 * 60 * 1000,
+      scope: LINEAR_APP_SCOPES,
+      actor: LINEAR_ACTOR,
+    });
+    const auth = linearSignInAuth(db, secretsDir, {
       fetch: fetchImpl,
       now: () => 5_000,
-    });
-    const stored = await readStoredToken(db, secretsDir);
-    if (stored === null) throw new Error("missing token");
-    await writeStoredToken(db, secretsDir, {
-      ...stored,
-      expiresAtMs: 5_000 + 60 * 60 * 1000,
     });
     const client = createLinearClient({ auth, fetch: fetchImpl });
     const data = (await client.query("query { viewer { id } }")) as { viewer: { id: string } };
     expect(data.viewer.id).toBe("app-user");
     expect(graphql).toEqual(["Bearer access-1", "Bearer access-2"]);
-  });
-
-  test("an authorization check that fails after the rotated token is saved leaves that token stored", async () => {
-    const store = await tempStore();
-    const secretsDir = join(tempHome(), "secrets");
-    const seen: (string | null | undefined)[] = [];
-    try {
-      const auth = await createLinearAuth({
-        db: store.db,
-        secretsDir,
-        clientId: "client-1",
-        clientSecret: "secret-1",
-        bootstrapAccessToken: "access-1",
-        bootstrapRefreshToken: "refresh-1",
-        isAuthorized: async () => {
-          const stored = (await readStoredToken(store.db, secretsDir))?.refreshToken;
-          seen.push(stored);
-          return stored !== "refresh-2";
-        },
-        fetch: async () =>
-          Response.json({ access_token: "access-2", refresh_token: "refresh-2", expires_in: 3600 }),
-        now: () => 1_000,
-      });
-      await expect(auth.ensureFresh()).rejects.toThrow("Linear app access was revoked");
-      expect(seen.at(-1)).toBe("refresh-2");
-      expect(seen.slice(0, -1).every((token) => token === "refresh-1")).toBe(true);
-      expect((await readStoredToken(store.db, secretsDir))?.refreshToken).toBe("refresh-2");
-    } finally {
-      await store.close();
-    }
   });
 
   test("exchanges an authorization code without echoing the token on failure", async () => {
@@ -214,7 +150,7 @@ describe("linear token freshness", () => {
     const db = (await tempStore()).db;
     const secretsDir = join(tempHome(), "secrets");
     const clock = 1_000_000;
-    await writeStoredToken(db, secretsDir, {
+    await saveLinearSignIn(db, secretsDir, {
       accessToken: "access-1",
       refreshToken: "refresh-1",
       expiresAtMs: clock + 600_000,
@@ -223,11 +159,7 @@ describe("linear token freshness", () => {
     });
     let answer: (response: Response) => void = () => {};
     let refreshes = 0;
-    const auth = await createLinearAuth({
-      db,
-      secretsDir,
-      clientId: "client-1",
-      clientSecret: "secret-1",
+    const auth = linearSignInAuth(db, secretsDir, {
       fetch: () => {
         refreshes += 1;
         return new Promise<Response>((resolve) => (answer = resolve));
@@ -260,25 +192,21 @@ describe("linear token refresh failures", () => {
     const store = await tempStore();
     const secretsDir = join(tempHome(), "secrets");
     try {
-      await writeStoredToken(store.db, secretsDir, {
+      await saveLinearSignIn(store.db, secretsDir, {
         accessToken: "access-1",
         refreshToken: input.refreshToken === undefined ? "refresh-1" : input.refreshToken,
         expiresAtMs: 0,
         scope: LINEAR_APP_SCOPES,
         actor: LINEAR_ACTOR,
       });
-      const auth = await createLinearAuth({
-        db: input.db?.(store.db) ?? store.db,
-        secretsDir,
-        clientId: "client-1",
-        clientSecret: "secret-1",
+      const auth = linearSignInAuth(input.db?.(store.db) ?? store.db, secretsDir, {
         fetch: input.fetch,
       });
       const error = await auth.forceRefresh().then(
         () => new Error("The refresh succeeded."),
         (caught: unknown) => caught,
       );
-      expect((await readStoredToken(store.db, secretsDir))?.refreshToken).toBe(
+      expect((await readLinearSignIn(store.db, secretsDir))?.refreshToken).toBe(
         input.refreshToken === undefined ? "refresh-1" : input.refreshToken,
       );
       return error;
@@ -393,19 +321,20 @@ describe("linear token refresh failures", () => {
       return Response.json({ data: { viewer: { id: "app-user" } } });
     };
     try {
-      const auth = await createLinearAuth({
-        db: store.db,
-        secretsDir,
-        clientId: "client-1",
-        clientSecret: "secret-1",
-        bootstrapAccessToken: "access-1",
-        bootstrapRefreshToken: "refresh-1",
+      await saveLinearSignIn(store.db, secretsDir, {
+        accessToken: "access-1",
+        refreshToken: "refresh-1",
+        expiresAtMs: 0,
+        scope: LINEAR_APP_SCOPES,
+        actor: LINEAR_ACTOR,
+      });
+      const auth = linearSignInAuth(store.db, secretsDir, {
         isAuthorized: async () => authorized && !rotated,
         fetch: fetchImpl,
         now: () => 1_000,
       });
-      await expect(auth.ensureFresh()).rejects.toThrow("Linear app access was revoked");
-      expect(await readStoredToken(store.db, secretsDir)).toMatchObject({
+      expect(await auth.ensureFresh()).toBe("access-2");
+      expect(await readLinearSignIn(store.db, secretsDir)).toMatchObject({
         accessToken: "access-2",
         refreshToken: "refresh-2",
       });

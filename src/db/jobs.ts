@@ -761,13 +761,6 @@ export function* cancelItemPendingJobsSteps(q: Q, itemId: string, now: number) {
   );
 }
 
-export function* deleteIdleQueueJobsSteps(q: Q, queuePrefix: string) {
-  const { job } = q.t;
-  yield* q.exec(
-    q.orm.delete(job).where(and(like(job.queue, `${queuePrefix}%`), ne(job.status, "running"))),
-  );
-}
-
 export function* extendJobLeaseSteps(q: Q, job: Job, now: number, leaseMs: number) {
   return (yield* updateLeasedSteps(q, job, { lockedUntil: now + leaseMs })) > 0;
 }

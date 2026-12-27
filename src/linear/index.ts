@@ -7,18 +7,7 @@ export {
 } from "./acknowledge";
 export { createInboxStore } from "./inbox";
 export type { CommitResult, InboxClaim, InboxStore, QueuedLinearEvent } from "./inbox";
-export {
-  clearLinearRefreshSteps,
-  createLinearAuth,
-  importLinearTokenFile,
-  readLinearEnv,
-  readStoredToken,
-  readStoredTokenSteps,
-  webhookChecksNeeded,
-  writeStoredToken,
-  writeStoredTokenSteps,
-} from "./token";
-export type { LinearClientRead, LinearEnv } from "./token";
+export { webhookChecksNeeded, type LinearClientRead } from "./env";
 export { openLinearConnection } from "./connection";
 export type { LinearConnection } from "./connection";
 export { openLinear } from "./runtime";
@@ -26,7 +15,6 @@ export { createLinearWebhookRoute } from "./plugin-webhook";
 export { followUpSessionOwner } from "./session-owner";
 export {
   currentLinearSignInSteps,
-  endOldLinearRefreshSteps,
   linearSignInInstallSteps,
   linearSignInRemovedSteps,
   linearSignInSaved,

@@ -59,15 +59,12 @@ import {
 } from "./provisioning";
 import {
   envelopeSubkey,
-  moveCredentialGrants,
   loadSecretKey,
   storeSecretKeys,
   useDatabaseSecrets,
   completeSecretStart,
   migrateAgentCredentials,
   readAgentCredentialSteps,
-  openSecret,
-  sealSecret,
 } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
@@ -283,12 +280,11 @@ import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
   createSourceWiring,
-  linearAdoptionChecks,
   linearMissingAlert,
   linearOffMembers,
   linearOutageAlert,
   opensWithoutLinear,
-  linearCredentialAuth,
+  createLinearSignInAuth,
 } from "./source-wiring";
 import {
   ALERTS_EXPORT_EVERY_MS,
@@ -341,12 +337,10 @@ import {
   linearEngineOf,
   useLinearEngine,
   createLinearLedger,
-  importLinearTokenFile,
-  createLinearAuth,
   createLinearBrowserSignIn,
-  type LinearAuth,
   linearNeedsReconnect,
   linearSignInSaved,
+  linearSignInSecrets,
   linearSignInSavedAtSteps,
   linearSignInRemovedSteps,
   parseLinearUserChange,
@@ -1002,7 +996,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const transcriptObjects = transcriptStorage?.objects;
   await importLinearUploadManifests(store, paths.secretsDir);
   const linearArtifactObjects = () => sharedObjects;
-  await importLinearTokenFile(store, paths.secretsDir, runtime.linearTokenFile);
   await store.run(clearUsagePausesSteps);
   for (const duplicate of await store.run(duplicateAgentAccountsSteps))
     journal(
@@ -1029,23 +1022,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
     return linearRefused !== null;
   };
-  const linearInstallAuth = (auth: LinearAuth) =>
-    linearCredentialAuth(
-      {
-        db: store,
-        secretsDir: paths.secretsDir,
-        secrets: {
-          seal: (name, value) => sealSecret(paths.secretsDir, name, value),
-          open: (name, text) => openSecret(paths.secretsDir, name, text),
-        },
-        env: envSource,
-        client: linearClient,
-        now: Date.now,
-        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
-        onReconnect: needsReconnect,
-      },
-      auth,
-    );
+  const linearAuth = createLinearSignInAuth({
+    db: store,
+    secrets: linearSignInSecrets(paths.secretsDir),
+    env: envSource,
+    client: linearClient,
+    now: Date.now,
+    isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
+    onReconnect: needsReconnect,
+  });
   const linearClientId = async () => (await linearClient()).clientId ?? "";
   const linearRevoked = async () => {
     const { clientId, reconnect } = await linearClient();
@@ -1064,7 +1049,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       // Why: With a stored workspace, Paws opens without Linear, so its admins get in and reconnect it from there.
       ((await linearRevoked()) &&
         (await storedLinearWorkspace(store, runtime.linearOrganizationId)) === null) ||
-      (runtime.linearAccessToken === null && !(await linearSignInSaved(store, paths.secretsDir))))
+      !(await linearSignInSaved(store, paths.secretsDir)))
   ) {
     const reconnect = await linearRevoked();
     if (!components.web) {
@@ -1537,26 +1522,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const linear = !hasLinear
     ? null
     : await openLinear({
-        db: store,
+        auth: linearAuth,
+        client: linearClient,
         countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
         budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
-        secretsDir: paths.secretsDir,
-        client: linearClient,
-        wrapAuth: linearInstallAuth,
-        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
-        onReconnect: needsReconnect,
-        env: linearEnv(runtime, envSource),
       });
   const linearConnection = !hasLinear
     ? null
     : await openLinearConnection({
-        db: store,
-        secretsDir: paths.secretsDir,
-        env: linearEnv(runtime, envSource),
+        auth: linearAuth,
         client: linearClient,
-        wrapAuth: linearInstallAuth,
-        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
-        onReconnect: needsReconnect,
         ledger: createLinearLedger({
           countItem: async (itemId) => await countLinearRequest(store, itemId),
           shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
@@ -1564,17 +1539,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
 
   if (hasLinear && publicDashboard && (await linearSignInSaved(store, paths.secretsDir)))
-    await linearInstallAuth(
-      await createLinearAuth({
-        db: store,
-        secretsDir: paths.secretsDir,
-        clientId: null,
-        clientSecret: null,
-        client: linearClient,
-      }),
-    )
-      .ensureFresh()
-      .catch(needsReconnect);
+    await linearAuth.ensureFresh().catch(needsReconnect);
   if (linear !== null)
     linearTaskAccess = new LinearTaskAccess(store, {
       access: linearConnection && linearCallerFor(linearConnection.access, "task-access"),
@@ -2330,7 +2295,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearSessionStarterFor,
     sourceRepositorySuggestions,
     linearSource,
-    linearAdoption,
   } = await createSourceWiring({
     store,
     paths,
@@ -2478,7 +2442,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ok: false,
             detail,
           })),
-          ...linearAdoptionChecks(linearAdoption),
           ...(await linearAlerts()).map(({ title, detail }) => ({
             name: title,
             ok: false,
@@ -4005,18 +3968,6 @@ export function createGitHubIntegration(input: {
   };
 }
 
-function linearEnv(runtime: RuntimeConfig, source: EnvSource): EnvSource {
-  const next: EnvSource = { ...source };
-  if (runtime.linearTeamId !== null) next.LINEAR_TEAM_ID = runtime.linearTeamId;
-  else if (runtime.linearTeam !== null) next.LINEAR_TEAM = runtime.linearTeam;
-  if (runtime.linearViewerId !== null) next.LINEAR_APP_USER_ID = runtime.linearViewerId;
-  if (runtime.linearAccessToken !== null) next.LINEAR_ACCESS_TOKEN = runtime.linearAccessToken;
-  if (runtime.linearRefreshToken !== null) next.LINEAR_REFRESH_TOKEN = runtime.linearRefreshToken;
-  if (runtime.publicUrl !== null) next.PAWS_PUBLIC_URL = runtime.publicUrl;
-  next.PAWS_WEBHOOKS = runtime.webhooks ? "true" : "false";
-  return next;
-}
-
 const CLI_HELP = `usage: paws
 
 Commands:
@@ -4172,7 +4123,6 @@ async function withDatabaseSecrets(
       throw error;
     });
     await migrateAgentCredentials(opened.store, secretsDir);
-    await moveCredentialGrants(opened.store, secretsDir);
     return {
       store: opened.store,
       close: async () => {
