@@ -34,6 +34,27 @@ export const exactVersion = z
   .max(64)
   .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
 
+const toolName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
+const toolPath = z.string().regex(/^[a-zA-Z0-9._-]{1,100}$/).refine((name) => name !== "." && name !== "..");
+const download = z.strictObject({
+  url: z.url({ protocol: /^https$/ }).max(2048),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  archiveMember: toolPath.optional(),
+});
+const StageTools = z
+  .array(
+    z.strictObject({
+      name: toolName,
+      version: exactVersion,
+      downloads: z.strictObject({ x64: download, arm64: download }),
+      trustedFiles: z.array(z.strictObject({ path: toolPath, content: z.string().max(65536) })).max(8).optional(),
+      discardStderr: z.boolean().optional(),
+      refuseCandidateFiles: z.array(toolPath).max(16).optional(),
+    }),
+  )
+  .max(16)
+  .refine((tools) => new Set(tools.map(({ name }) => name)).size === tools.length);
+
 const Manifest = z.strictObject({
   format: z.literal(1),
   package: packageName,
@@ -43,6 +64,7 @@ const Manifest = z.strictObject({
   label: pluginLabel,
   apiVersion: z.literal(PLUGIN_API_VERSION),
   needs: z.array(z.string().trim().min(1).max(64)).max(32),
+  tools: StageTools.optional(),
   /* Security: A plain file name, so it can't point outside the package. */
   entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.js$/),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -88,13 +110,16 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
   const parsed = Manifest.safeParse(raw);
   if (!parsed.success)
     throw new PluginPackageError(`${PLUGIN_MANIFEST} is invalid: ${problems(parsed.error)}.`);
+  if (parsed.data.tools && parsed.data.kind !== "stage")
+    throw new PluginPackageError("Only check stages can declare tools.");
   refuseReserved(parsed.data.kind, parsed.data.id, parsed.data.package);
   return parsed.data;
 }
 
 /* Why: Without this the check would block every Closeout that needs it. */
 export function requireStageNeeds(needs: readonly string[]): void {
-  const lacking = missingStageNeeds(needs);
+  const planned = new Set(["runTool", "launchTrustedCandidate", "visitPages"]);
+  const lacking = missingStageNeeds(needs).filter((need) => !planned.has(need));
   if (lacking.length)
     throw new PluginPackageError(
       `This plugin needs ${lacking.join(" and ")}. Paws can't give a check that yet.`,
