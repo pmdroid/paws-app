@@ -19,7 +19,10 @@ function timing(values: readonly (number | null)[]) {
   const middle = median(numbers);
   const spread = Math.max(...numbers) - Math.min(...numbers);
   // Why: A 50% spread (with a 10ms noise floor) signals an unstable measurement, not a regression.
-  return { median: middle, status: spread <= Math.max(10, middle / 2) ? "measured" : "not reliable" };
+  return {
+    median: middle,
+    status: spread <= Math.max(10, middle / 2) ? "measured" : "not reliable",
+  };
 }
 
 function finite(value: unknown): value is number {
@@ -61,7 +64,11 @@ function summarize(samples: readonly Sample[]) {
   };
 }
 
-export function comparePage(base: readonly Sample[] | null, head: readonly Sample[], limits: Limits) {
+export function comparePage(
+  base: readonly Sample[] | null,
+  head: readonly Sample[],
+  limits: Limits,
+) {
   const after = summarize(head);
   if (!base) return { before: null, after, regression: false, growth: [], bytes: 0, percent: null };
   const before = summarize(base);

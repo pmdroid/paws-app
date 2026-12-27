@@ -62,11 +62,19 @@ test("the plugin alternates candidates five times and reports largest growth", a
 });
 
 test("a new page and a small growth do not block", async () => {
-  expect(await plugin().run(input, fixture({ baseStatus: 404 }).context)).toMatchObject({ kind: "pass" });
-  expect(await plugin().run(input, fixture({ headBytes: 110_000 }).context)).toMatchObject({ kind: "pass" });
+  expect(await plugin().run(input, fixture({ baseStatus: 404 }).context)).toMatchObject({
+    kind: "pass",
+  });
+  expect(await plugin().run(input, fixture({ headBytes: 110_000 }).context)).toMatchObject({
+    kind: "pass",
+  });
 });
 
 test("failed or unavailable measurements block instead of passing", async () => {
-  expect(await plugin().run(input, fixture({ headStatus: 500 }).context)).toMatchObject({ kind: "blocked" });
-  expect(await plugin().run(input, fixture({ invalid: true }).context)).toMatchObject({ kind: "blocked" });
+  expect(await plugin().run(input, fixture({ headStatus: 500 }).context)).toMatchObject({
+    kind: "blocked",
+  });
+  expect(await plugin().run(input, fixture({ invalid: true }).context)).toMatchObject({
+    kind: "blocked",
+  });
 });

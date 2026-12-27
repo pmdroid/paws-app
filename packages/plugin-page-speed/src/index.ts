@@ -115,9 +115,12 @@ const pageSpeed: StagePlugin<Need> = {
             continue;
           }
           if (visit.status < 200 || visit.status >= 300)
-            return blocked("Page " + visit.path + " did not open on the " + on + " (HTTP " + visit.status + ").");
+            return blocked(
+              "Page " + visit.path + " did not open on the " + on + " (HTTP " + visit.status + ").",
+            );
           const measured = parseSample(visit.result);
-          if (!measured) return blocked("Page " + visit.path + " could not be measured on the " + on + ".");
+          if (!measured)
+            return blocked("Page " + visit.path + " could not be measured on the " + on + ".");
           if (on === "base") target.base.push(measured);
           else target.head.push(measured);
         }
@@ -139,12 +142,23 @@ const pageSpeed: StagePlugin<Need> = {
         }),
       }),
     ];
-    const findings = results.filter(({ regression }) => regression).map((result) => ({
-      severity: "P1" as const,
-      location: result.path,
-      explanation: "Scripts grew from " + result.before!.scripts + " to " + result.after.scripts + " bytes, exceeding both configured limits.",
-      evidence: "Largest file growth: " + (result.growth.map(({ path, bytes }) => path + " (+" + bytes + " bytes)").join(", ") || "No same-origin script path available") + ".",
-    }));
+    const findings = results
+      .filter(({ regression }) => regression)
+      .map((result) => ({
+        severity: "P1" as const,
+        location: result.path,
+        explanation:
+          "Scripts grew from " +
+          result.before!.scripts +
+          " to " +
+          result.after.scripts +
+          " bytes, exceeding both configured limits.",
+        evidence:
+          "Largest file growth: " +
+          (result.growth.map(({ path, bytes }) => path + " (+" + bytes + " bytes)").join(", ") ||
+            "No same-origin script path available") +
+          ".",
+      }));
     return findings.length ? { kind: "send_back", findings, evidence } : { kind: "pass", evidence };
   },
 };
