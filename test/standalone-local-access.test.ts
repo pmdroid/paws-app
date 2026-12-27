@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { request as httpRequest } from "node:http";
-import { networkInterfaces } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { networkInterfaces, tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Db } from "../src/db";
 import { startPaws } from "../src/index";
-import { startServer } from "../src/server";
+import { loadPublicTls } from "../src/deployment";
+import { startServer, type ServerOptions } from "../src/server";
 import {
   checkLocalRequest,
   decideWorkspaceMode,
@@ -12,6 +15,7 @@ import {
   type LocalRequestFacts,
 } from "../src/workspace";
 import { migratedHome } from "./helpers";
+import { createPublicTlsFixture } from "./local/public-tls";
 import { localEnv, openLocalPaws, ownPage } from "./local-paws";
 import { sqlRows, tempStore } from "./pglite";
 
@@ -30,11 +34,9 @@ const read: LocalRequestFacts = {
 };
 const own = { origin: "http://127.0.0.1:8787" };
 const TAILNET_PEER = "100.101.102.103";
-const tailnet = {
-  peer: TAILNET_PEER,
-  host: "agentbox.example.ts.net:8790",
-  origin: "http://agentbox.example.ts.net:8790",
-};
+const TLS_LISTENING = new URL("https://0.0.0.0:8790");
+const PUBLISHED = new URL("https://agentbox.example.ts.net:8790");
+const tailnet = { peer: TAILNET_PEER, host: "agentbox.example.ts.net:8790" };
 const link = { fetchSite: "cross-site", fetchMode: "navigate", fetchDest: "document" };
 const check = (change: Partial<LocalRequestFacts>, listening = LISTENING) => {
   const result = checkLocalRequest({ ...read, ...change }, listening);
@@ -54,10 +56,6 @@ describe("the check of a local request", () => {
     ["a link on another site to a page", { ...link, target: "page" }],
     ["a link on another port to a page", { ...link, fetchSite: "same-site", target: "page" }],
     ["the way back from an issue source", { ...link, target: "callback" }],
-    ["a computer on the tailnet", { peer: TAILNET_PEER, host: "agentbox.example.ts.net:8790" }],
-    ["a write by its own page on the tailnet", { ...tailnet, write: true }],
-    ["a tailnet address in its IPv6 form", { peer: "::ffff:100.64.0.1", host: "box:8787" }],
-    ["the IPv6 range of the tailnet", { peer: "fd7a:115c:a1e0::1", host: "box:8787" }],
   ])("allows %s", (_what, change) => expect(check(change)).toBe("allowed"));
 
   test.each<[string, Partial<LocalRequestFacts>, string]>([
@@ -82,24 +80,66 @@ describe("the check of a local request", () => {
     ["a link on another site to data", link, "other_site"],
     ["a frame on another site", { ...link, fetchDest: "iframe", target: "page" }, "other_site"],
     ["a script on another site", { fetchSite: "cross-site", target: "page" }, "other_site"],
+  ])("refuses %s", (_what, change, reason) => expect(check(change)).toBe(reason));
+
+  test("opens under this computer's names when it listens on every address", () => {
+    expect(check({}, new URL("http://0.0.0.0:8787"))).toBe("allowed");
+    expect(check({ host: "localhost:8787" }, new URL("http://[::]:8787"))).toBe("allowed");
+  });
+});
+
+describe("the check of a request from the tailnet", () => {
+  const fromTailnet = (
+    change: Partial<LocalRequestFacts>,
+    listening = TLS_LISTENING,
+    published: URL | null = PUBLISHED,
+  ) => {
+    const result = checkLocalRequest({ ...read, ...tailnet, ...change }, listening, published);
+    return result.allowed ? "allowed" : result.reason;
+  };
+
+  test.each<[string, Partial<LocalRequestFacts>]>([
+    ["a read at its HTTPS address", {}],
+    ["a write by its own page", { origin: PUBLISHED.origin, write: true }],
+    ["a tailnet address in its IPv6 form", { peer: "::ffff:100.64.0.1" }],
+    ["the IPv6 range of the tailnet", { peer: "fd7a:115c:a1e0::1" }],
+  ])("allows %s", (_what, change) => expect(fromTailnet(change)).toBe("allowed"));
+
+  test.each<[string, Partial<LocalRequestFacts>, string]>([
     ["an address just outside the tailnet", { peer: "100.128.0.1" }, "not_this_computer"],
     ["an address just below the tailnet", { peer: "100.63.255.255" }, "not_this_computer"],
     ["a public IPv6 address", { peer: "2001:db8::1" }, "not_this_computer"],
-    ["a proxy on the tailnet", { ...tailnet, forwarded: true }, "forwarded"],
-    ["no Host on the tailnet", { ...tailnet, host: null }, "wrong_host"],
-    ["a Host with a path on the tailnet", { ...tailnet, host: "box/x" }, "wrong_host"],
+    ["another name for this computer", { host: "evil.example:8790" }, "wrong_host"],
+    ["the loopback name", { host: "127.0.0.1:8790" }, "wrong_host"],
+    ["no Host", { host: null }, "wrong_host"],
+    ["a proxy", { forwarded: true }, "forwarded"],
     [
-      "another name's Origin on the tailnet",
-      { ...tailnet, origin: "http://other.example:8790", write: true },
+      "a write from the HTTP origin",
+      { origin: "http://agentbox.example.ts.net:8790", write: true },
       "wrong_origin",
     ],
-    [
-      "a read from another site on the tailnet",
-      { ...tailnet, fetchSite: "cross-site" },
-      "other_site",
-    ],
-  ])("refuses %s", (_what, change, reason) => expect(check(change)).toBe(reason));
+    ["a write without an Origin", { write: true }, "missing_origin"],
+    ["a read from another site", { fetchSite: "cross-site" }, "other_site"],
+  ])("refuses %s", (_what, change, reason) => expect(fromTailnet(change)).toBe(reason));
 
+  test("refuses the tailnet without an HTTPS address to open at", () => {
+    expect(fromTailnet({}, TLS_LISTENING, null)).toBe("not_this_computer");
+    expect(fromTailnet({}, TLS_LISTENING, new URL("http://agentbox.example.ts.net:8790"))).toBe(
+      "not_this_computer",
+    );
+  });
+
+  test("refuses the tailnet while it serves plain HTTP", () => {
+    expect(fromTailnet({}, new URL("http://0.0.0.0:8790"))).toBe("not_this_computer");
+  });
+
+  test("still opens on this computer under its own names", () => {
+    expect(fromTailnet({ peer: "127.0.0.1", host: "127.0.0.1:8790" })).toBe("allowed");
+    expect(fromTailnet({ peer: "127.0.0.1", host: "localhost:8790" })).toBe("allowed");
+  });
+});
+
+describe("the names of a local listener", () => {
   test("opens under this computer's names when it listens on every address", () => {
     expect(check({}, new URL("http://0.0.0.0:8787"))).toBe("allowed");
     expect(check({ host: "localhost:8787" }, new URL("http://[::]:8787"))).toBe("allowed");
@@ -297,27 +337,35 @@ test.skipIf(OTHER_ADDRESS === undefined)(
 );
 
 test.skipIf(TAILNET_ADDRESS === undefined)(
-  "opens over plain HTTP under any name for a computer on the tailnet",
+  "opens over HTTPS at its published address for a computer on the tailnet",
   async () => {
     const { db, close } = await tempStore();
-    const server = await openToTheNetwork(db);
-    try {
-      const response = await fetch(`http://${TAILNET_ADDRESS}:${server.port}/api/auth/session`, {
-        headers: {
-          host: `agentbox.example.ts.net:${server.port}`,
-          "sec-fetch-site": "same-origin",
-        },
+    const root = mkdtempSync(join(tmpdir(), "paws-local-tailnet-"));
+    const files = createPublicTlsFixture(root);
+    const tls = loadPublicTls(files)!;
+    const server = await openToTheNetwork(db, {
+      tls,
+      statusEnv: { PAWS_PUBLIC_URL: "https://agentbox.example.ts.net:8790" },
+    });
+    const ask = (host: string) =>
+      fetch(`https://${TAILNET_ADDRESS}:${server.port}/api/auth/session`, {
+        headers: { host, "sec-fetch-site": "same-origin" },
+        tls: { rejectUnauthorized: false },
       });
-      expect(response.status).toBe(200);
-      expect(response.headers.get("set-cookie")).toContain(`${LOCAL_WORKSPACE_COOKIE}=`);
+    try {
+      const opened = await ask("agentbox.example.ts.net:8790");
+      expect(opened.status).toBe(200);
+      expect(opened.headers.get("set-cookie")).toContain(`${LOCAL_WORKSPACE_COOKIE}=`);
+      expect((await ask(`evil.example:${server.port}`)).status).toBe(403);
     } finally {
       await server.stop(true);
       await close();
+      rmSync(root, { recursive: true, force: true });
     }
   },
 );
 
-async function openToTheNetwork(store: Db) {
+async function openToTheNetwork(store: Db, extra: Partial<ServerOptions> = {}) {
   await decideWorkspaceMode({
     store,
     local: true,
@@ -325,7 +373,7 @@ async function openToTheNetwork(store: Db) {
     credential: async () => null,
   });
   const { access } = startLocalWorkspaceAccess({ store });
-  return startServer({ hostname: "0.0.0.0", port: 0, store, workspaceAccess: access });
+  return startServer({ hostname: "0.0.0.0", port: 0, store, workspaceAccess: access, ...extra });
 }
 
 function linkHeaders(): Record<string, string> {
