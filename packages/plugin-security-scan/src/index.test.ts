@@ -66,3 +66,15 @@ test("unavailable tools, disabled network and malformed reports block without le
   expect(JSON.stringify(await malformed.verdict)).not.toContain("synthetic-secret-marker");
   expect((await malformed.verdict).kind).toBe("blocked");
 });
+
+test("scanner definitions pin safe arguments, archive and report fields", () => {
+  const [secrets, dependencies] = plugin().definition.tools;
+  expect(secrets.downloads.x64.archiveMember).toBe("gitleaks");
+  expect(secrets.discardStderr).toBe(true);
+  expect(secrets.refuseCandidateFiles).toContain(".gitleaksignore");
+  const template = secrets.trustedFiles.find(({ path }) => path === "report.tmpl")!.content;
+  for (const raw of ["Secret", "Match", "Message", "Author", "Email", "Line }}"]) {
+    expect(template).not.toContain(`$f.${raw}`);
+  }
+  expect(dependencies.discardStderr).toBe(true);
+});
