@@ -42,7 +42,7 @@ export function executableFromArchive(bytes: Buffer, member: string, maxBytes: n
     const name = string(offset, 100);
     const prefix = string(offset + 345, 155);
     const type = archive[offset + 156];
-    // Only regular files and directories are supported; no PAX/GNU name changes or links.
+    // Security: Only regular files and directories are supported; no PAX/GNU name changes or links.
     if (![0, 48, 53].includes(type ?? -1)) throw failure();
     if (!prefix && name === member) {
       if (found || (type !== 0 && type !== 48) || !size || size > maxBytes) throw failure();

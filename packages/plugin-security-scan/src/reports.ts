@@ -81,7 +81,7 @@ export function packageFindings(report: string): SecurityFinding[] {
       const name = label(component.name);
       const version = label(component.version);
       const purl = label(component.purl);
-      // Remove the version, not the npm scope.
+      // Invariant: Remove the version, not the npm scope.
       const family = purl.slice(0, purl.lastIndexOf("@"));
       if (!family) throw new Error("Missing package identity");
       const occurrences = array(object(component.evidence ?? {}).occurrences ?? []).map((entry) =>

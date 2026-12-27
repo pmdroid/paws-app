@@ -203,8 +203,7 @@ export async function runTool(
       });
     }
   }
-  // Security: The runner worker can see other accounts on its host. Do not let a
-  // check tool inherit that filesystem; if user namespaces are unavailable it blocks.
+  // Security: Prevent access to other host accounts; unavailable user namespaces block checks.
   const launcher = join(input.temporary, "https.py");
   if (stage?.httpsHosts?.length) {
     const bytes = Buffer.from(EGRESS_LAUNCHER);

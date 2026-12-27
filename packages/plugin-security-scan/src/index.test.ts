@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import plugin from "./index";
-import type { ToolRequest, ToolResult, VerifyContext, VerifyInput } from "../../../src/plugins/sdk";
+import type { ToolRequest, ToolResult, VerifyContext, VerifyInput } from "../../../src/plugins/api";
 
 const empty = JSON.stringify([]);
 const secretRows = JSON.stringify([

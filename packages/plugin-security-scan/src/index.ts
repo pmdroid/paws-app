@@ -5,7 +5,7 @@ import {
   type VerifyContext,
   type VerifyInput,
   type VerifyVerdict,
-} from "../../../src/plugins/sdk";
+} from "../../../src/plugins/api";
 import { newFindings, packageFindings, secretFindings, type SecurityFinding } from "./reports";
 import { tools } from "./tools";
 
@@ -128,7 +128,7 @@ async function scan(
   ];
   if (!osv) return findings;
   const deps = await context.runTool({ tool: "osv-scanner", args: packageArgs, on });
-  // Exit 128 is documented by OSV as no packages found.
+  // Why: Exit 128 is documented by OSV as no packages found.
   if (deps.exitCode === 128) return findings;
   if (![0, 1].includes(deps.exitCode)) throw new Error("Dependency scan blocked");
   const vulnerable = packageFindings(deps.stdout);

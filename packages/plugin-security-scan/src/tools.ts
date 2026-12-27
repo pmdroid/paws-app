@@ -1,5 +1,5 @@
-// Official release asset digests: https://github.com/gitleaks/gitleaks/releases/expanded_assets/v8.30.1
-// and https://github.com/google/osv-scanner/releases/expanded_assets/v2.8.1
+// Security: Official release asset digests: https://github.com/gitleaks/gitleaks/releases/expanded_assets/v8.30.1
+// Security: OSV asset digests: https://github.com/google/osv-scanner/releases/expanded_assets/v2.8.1
 export const tools = [
   {
     name: "gitleaks",

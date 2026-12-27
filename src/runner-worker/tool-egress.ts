@@ -89,7 +89,7 @@ export async function openToolEgress(
       client.pause();
       const host = allowedConnectHost(header, allowed);
       if (!host) return refuse();
-      void (async () => {
+      (async () => {
         try {
           const addresses = await (transport.resolve ?? ((name) => lookup(name, { all: true })))(
             host,
@@ -123,7 +123,7 @@ export async function openToolEgress(
         } catch {
           refuse();
         }
-      })();
+      })().catch(refuse);
     };
     client.on("data", readHeader);
   });
