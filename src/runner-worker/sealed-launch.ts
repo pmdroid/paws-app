@@ -84,7 +84,10 @@ export function sealedCheckCommand(
     if (
       !isAbsolute(file.source) ||
       !file.dest.startsWith("/") ||
-      file.dest.split("/").slice(1).some((part) => !part || part === "." || part === "..") ||
+      file.dest
+        .split("/")
+        .slice(1)
+        .some((part) => !part || part === "." || part === "..") ||
       destinations.has(file.dest) ||
       !/^[a-f0-9]{64}$/.test(file.sha256) ||
       !Number.isSafeInteger(file.sizeBytes) ||
