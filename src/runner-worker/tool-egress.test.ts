@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { join } from "node:path";
-import { openToolEgress } from "./tool-egress";
+import { allowedConnectHost, openToolEgress, publicTarget } from "./tool-egress";
 
 function request(directory: string, line: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -90,4 +90,25 @@ test("an authorized connection uses the checked public address, then abort tears
     for (const connection of upstreams) connection.destroy();
     server.close();
   }
+});
+
+test("CONNECT authority and DNS eligibility are strict without opening a socket", () => {
+  const allowed = new Set(["api.osv.dev"]);
+  const valid = Buffer.from("CONNECT api.osv.dev:443 HTTP/1.1\r\nHost: api.osv.dev:443\r\n\r\n");
+  expect(allowedConnectHost(valid, allowed)).toBe("api.osv.dev");
+  for (const line of [
+    "GET https://api.osv.dev HTTP/1.1",
+    "CONNECT api.osv.dev.evil.test:443 HTTP/1.1",
+    "CONNECT api.osv.dev:80 HTTP/1.1",
+    "CONNECT 169.254.169.254:443 HTTP/1.1",
+  ])
+    expect(allowedConnectHost(Buffer.from(line + "\r\n\r\n"), allowed)).toBeUndefined();
+  expect(
+    allowedConnectHost(Buffer.concat([valid, Buffer.from("pipelined")]), allowed),
+  ).toBeUndefined();
+  const publicIp = { address: "93.184.216.34", family: 4 };
+  expect(publicTarget([publicIp])).toEqual(publicIp);
+  expect(publicTarget([publicIp, { address: "169.254.169.254", family: 4 }])).toBeUndefined();
+  expect(publicTarget([{ address: "127.0.0.1", family: 4 }])).toBeUndefined();
+  expect(publicTarget([])).toBeUndefined();
 });
