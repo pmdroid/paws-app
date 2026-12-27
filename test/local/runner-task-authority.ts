@@ -165,8 +165,7 @@ export async function probeRunnerTaskAuthority(
   const status = (code: number) => (error: unknown) =>
     error instanceof RunnerRequestError && error.status === code;
   const hash = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
-  async function probeStandalone(runnerId: string) {
-    assert(standalone);
+  async function probeStandalone(runnerId: string, standalone: { id: string }) {
     const actor = { workspaceId: standalone.id, userId };
     const pairing = await coordinator.control.createEnrollment(
       { ...actor, role: "admin", authenticatedAt: now, teamIds: [] },
@@ -391,7 +390,7 @@ export async function probeRunnerTaskAuthority(
     await write((q) =>
       q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
     );
-    if (scenario === "paws") return await probeStandalone(runnerId);
+    if (standalone) return await probeStandalone(runnerId, standalone);
     const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
     await write((q) =>
       q.orm.insert(q.t.workspaceRepository).values({
