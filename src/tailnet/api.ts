@@ -1,4 +1,7 @@
-export const TAILSCALE_API_URL = "https://api.tailscale.com";
+/* Why: Paths below are relative to this base, so the dashboard route check doesn't read them as
+ * routes of Paws.
+ */
+export const TAILSCALE_API_URL = "https://api.tailscale.com/api/v2";
 export const PAWS_RUNNER_TAG = "tag:paws-runner";
 
 const TOKEN_SKEW_MS = 60_000;
@@ -95,7 +98,7 @@ export function createTailscaleApi(options: TailscaleApiOptions): TailscaleApi {
 
   async function send(operation: string, path: string, init: RequestInit): Promise<Response> {
     try {
-      return await request(`${base}${path}`, init);
+      return await request(`${base}/${path}`, init);
     } catch (error) {
       if (init.signal?.aborted) throw error;
       throw new TailscaleApiError(
@@ -131,7 +134,7 @@ export function createTailscaleApi(options: TailscaleApiOptions): TailscaleApi {
       client_secret: options.clientSecret,
       grant_type: "client_credentials",
     });
-    const response = await send("token", "/api/v2/oauth/token", {
+    const response = await send("token", "oauth/token", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
       body,
@@ -206,7 +209,7 @@ export function createTailscaleApi(options: TailscaleApiOptions): TailscaleApi {
     },
 
     async createAuthKey(key, signal) {
-      const answer = (await call("create key", "POST", "/api/v2/tailnet/-/keys", signal, {
+      const answer = (await call("create key", "POST", "tailnet/-/keys", signal, {
         capabilities: {
           devices: {
             create: {
@@ -230,16 +233,11 @@ export function createTailscaleApi(options: TailscaleApiOptions): TailscaleApi {
     },
 
     async deleteAuthKey(id, signal) {
-      await call(
-        "delete key",
-        "DELETE",
-        `/api/v2/tailnet/-/keys/${encodeURIComponent(id)}`,
-        signal,
-      );
+      await call("delete key", "DELETE", `tailnet/-/keys/${encodeURIComponent(id)}`, signal);
     },
 
     async listDevices(signal) {
-      const answer = (await call("list devices", "GET", "/api/v2/tailnet/-/devices", signal)) as {
+      const answer = (await call("list devices", "GET", "tailnet/-/devices", signal)) as {
         devices?: unknown;
       } | null;
       if (!Array.isArray(answer?.devices))
@@ -261,20 +259,15 @@ export function createTailscaleApi(options: TailscaleApiOptions): TailscaleApi {
     },
 
     async deleteDevice(id, signal) {
-      await call("delete device", "DELETE", `/api/v2/device/${encodeURIComponent(id)}`, signal);
+      await call("delete device", "DELETE", `device/${encodeURIComponent(id)}`, signal);
     },
 
     async policyFile(signal) {
-      return call("read policy", "GET", "/api/v2/tailnet/-/acl", signal);
+      return call("read policy", "GET", "tailnet/-/acl", signal);
     },
 
     async dnsPreferences(signal) {
-      const answer = (await call(
-        "read DNS",
-        "GET",
-        "/api/v2/tailnet/-/dns/preferences",
-        signal,
-      )) as {
+      const answer = (await call("read DNS", "GET", "tailnet/-/dns/preferences", signal)) as {
         magicDNS?: unknown;
       } | null;
       return { magicDNS: answer?.magicDNS === true };

@@ -15,4 +15,5 @@ export default [
   "workspace",
   "runner-transcript-config",
   "telemetry",
+  "tailnet",
 ];

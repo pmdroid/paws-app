@@ -1,4 +1,9 @@
-import { PAWS_RUNNER_TAG, type TailscaleDevice, type TailscaleFetch } from "./api";
+import {
+  PAWS_RUNNER_TAG,
+  TAILSCALE_API_URL,
+  type TailscaleDevice,
+  type TailscaleFetch,
+} from "./api";
 
 export type FakeTailscaleKey = {
   id: string;
@@ -15,6 +20,7 @@ export type FakeTailscaleKey = {
 export type FakeTailscale = {
   fetch: TailscaleFetch;
   clientSecret: string;
+  /* Why: Paths are relative to TAILSCALE_API_URL, such as "tailnet/-/keys". */
   calls: { method: string; path: string }[];
   keys: FakeTailscaleKey[];
   devices: TailscaleDevice[];
@@ -52,12 +58,12 @@ export function createFakeTailscale(options: { clientSecret?: string } = {}): Fa
     async fetch(input, init) {
       const url = new URL(input);
       const method = init.method ?? "GET";
-      const path = url.pathname;
+      const path = url.pathname.slice(new URL(TAILSCALE_API_URL).pathname.length + 1);
       state.calls.push({ method, path });
       if (state.offline) throw new TypeError("fetch failed");
       const refused = state.refuse.get(`${method} ${path}`) ?? state.refuse.get(path);
       if (refused !== undefined) return json({ message: "refused" }, refused);
-      if (method === "POST" && path === "/api/v2/oauth/token") {
+      if (method === "POST" && path === "oauth/token") {
         const body = new URLSearchParams(String(init.body));
         if (body.get("client_id") !== clientId || body.get("client_secret") !== clientSecret)
           return json({ error: "invalid_client" }, 401);
@@ -72,7 +78,7 @@ export function createFakeTailscale(options: { clientSecret?: string } = {}): Fa
       }
       const bearer = new Headers(init.headers).get("authorization")?.replace(/^Bearer /, "");
       if (bearer === undefined || !live.has(bearer)) return json({ message: "unauthorized" }, 401);
-      if (method === "POST" && path === "/api/v2/tailnet/-/keys") {
+      if (method === "POST" && path === "tailnet/-/keys") {
         const body = JSON.parse(String(init.body)) as {
           capabilities: { devices: { create: Omit<FakeTailscaleKey, "id" | "key"> } };
           expirySeconds: number;
@@ -94,16 +100,15 @@ export function createFakeTailscale(options: { clientSecret?: string } = {}): Fa
         state.keys.push(key);
         return json({ id, key: key.key, expires: new Date(0).toISOString() });
       }
-      const keyPath = /^\/api\/v2\/tailnet\/-\/keys\/([^/]+)$/.exec(path);
+      const keyPath = /^tailnet\/-\/keys\/([^/]+)$/.exec(path);
       if (method === "DELETE" && keyPath) {
         const key = state.keys.find((entry) => entry.id === keyPath[1]);
         if (!key) return json({ message: "not found" }, 404);
         key.deleted = true;
         return new Response(null, { status: 200 });
       }
-      if (method === "GET" && path === "/api/v2/tailnet/-/devices")
-        return json({ devices: state.devices });
-      const devicePath = /^\/api\/v2\/device\/([^/]+)$/.exec(path);
+      if (method === "GET" && path === "tailnet/-/devices") return json({ devices: state.devices });
+      const devicePath = /^device\/([^/]+)$/.exec(path);
       if (method === "DELETE" && devicePath) {
         const index = state.devices.findIndex((device) => device.id === devicePath[1]);
         if (index === -1) return json({ message: "not found" }, 404);
@@ -111,8 +116,8 @@ export function createFakeTailscale(options: { clientSecret?: string } = {}): Fa
         state.deletedDevices.push(devicePath[1]!);
         return new Response(null, { status: 200 });
       }
-      if (method === "GET" && path === "/api/v2/tailnet/-/acl") return json(state.policy);
-      if (method === "GET" && path === "/api/v2/tailnet/-/dns/preferences")
+      if (method === "GET" && path === "tailnet/-/acl") return json(state.policy);
+      if (method === "GET" && path === "tailnet/-/dns/preferences")
         return json({ magicDNS: state.magicDNS });
       return json({ message: "not found" }, 404);
     },

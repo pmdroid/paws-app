@@ -61,7 +61,7 @@ test("with an OAuth client each VM gets its own single-use, pre-approved, tagged
     },
   ]);
   expect(tailscale.keys[0]!.description).toBe(`Paws ${VM}`);
-  expect(tailscale.calls.filter((call) => call.path === "/api/v2/oauth/token")).toHaveLength(1);
+  expect(tailscale.calls.filter((call) => call.path === "oauth/token")).toHaveLength(1);
 });
 
 test("a pasted auth key is used as it is and nothing calls Tailscale", async () => {
@@ -89,7 +89,7 @@ test("a refused or deleted OAuth client fails the mint with a rejected join and 
   expect((refused as TailnetKeyError).join).toBe("rejected");
   expect((refused as Error).message).not.toContain("wrongsecret");
 
-  tailscale.refuse.set("POST /api/v2/tailnet/-/keys", 403);
+  tailscale.refuse.set("POST tailnet/-/keys", 403);
   const scoped = await keysFor(tailscale)
     .authKey(VM)
     .catch((error: unknown) => error);
@@ -130,7 +130,7 @@ test("the access token is reused until it nearly expires, then signs in again", 
   await api.listDevices();
   now = 3_600_000;
   await api.listDevices();
-  expect(tailscale.calls.filter((call) => call.path === "/api/v2/oauth/token")).toHaveLength(2);
+  expect(tailscale.calls.filter((call) => call.path === "oauth/token")).toHaveLength(2);
 });
 
 test("the setup check passes on a tailnet that is set up and deletes its test key", async () => {
@@ -156,7 +156,7 @@ test("the setup check passes on a tailnet that is set up and deletes its test ke
 test("the setup check names each thing to fix and stays usable when only reads are missing", async () => {
   const tailscale = createFakeTailscale();
   tailscale.scopes = ["auth_keys", "devices:core"];
-  tailscale.refuse.set("/api/v2/tailnet/-/acl", 403);
+  tailscale.refuse.set("tailnet/-/acl", 403);
   tailscale.magicDNS = false;
   const result = await checkTailnetSetup(keysFor(tailscale).api()!);
   expect(result.state).toBe("limited");
@@ -168,7 +168,7 @@ test("the setup check names each thing to fix and stays usable when only reads a
 test("the setup check is rejected when the client can't make tagged keys", async () => {
   const tailscale = createFakeTailscale();
   tailscale.scopes = ["devices:core"];
-  tailscale.refuse.set("POST /api/v2/tailnet/-/keys", 400);
+  tailscale.refuse.set("POST tailnet/-/keys", 400);
   const result = await checkTailnetSetup(keysFor(tailscale).api()!);
   expect(result.state).toBe("rejected");
   expect(result.facts.find((fact) => fact.name === "scopes")).toMatchObject({ level: "error" });
