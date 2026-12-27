@@ -292,17 +292,3 @@ function* redeliverQuestionSteps(q: Q, questionId: string, now: number) {
   journal(`question ${questionId} delivered again as outbox ${id}`);
   return id;
 }
-
-export function* deadDeliveryIsFinalStopSteps(q: Q, ref: DeadDeliveryRef) {
-  if (ref.kind !== "outbox") return false;
-  const { outbox } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ id: outbox.id })
-      .from(outbox)
-      .where(
-        and(eq(outbox.id, ref.id), eq(outbox.status, "dead"), eq(outbox.deliveryKind, "stop")),
-      ),
-  );
-  return row !== undefined;
-}

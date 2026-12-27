@@ -557,7 +557,7 @@ export async function getLinearTurnGeneration(
   return store.run((q) => getLinearTurnGenerationSteps(q, sessionId, eventKey, activityId));
 }
 
-export function* announceLinearTurnSteps(
+function* announceLinearTurnSteps(
   q: Q,
   sessionId: string,
   eventKey: string,

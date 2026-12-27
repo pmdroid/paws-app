@@ -1,7 +1,6 @@
 import { accountLimitClearedSteps } from "../runner-placement";
 import type { RunnerAccountLimit } from "../core";
 import { journal, journalCaught } from "../journal";
-import { createHash } from "node:crypto";
 import {
   JOB_KIND,
   holdsExecution,
@@ -16,7 +15,6 @@ import {
   emitJobReady,
   enqueueJobOnce,
   enqueueJobSteps,
-  enqueueOutboxOnceSteps,
   pluginAgentLabel,
   cancelAdmittedJobSteps,
   cancelPendingItemJobsSteps,
@@ -30,7 +28,6 @@ import {
   modelsNotProbedReason,
   latestItemIssueVmSteps,
   latestItemJobIdSteps,
-  listBlocksOfSteps,
   listSchedulerAdmissionsSteps,
   lockSchedulerAdmissionSteps,
   listTaskBlocksSteps,
@@ -82,7 +79,7 @@ import {
   repositoryKey,
   syncSteps,
 } from "../db";
-import { blockingIssuesSteps, readyItemsSteps, startupProbeLive } from "../intake";
+import { blockingIssuesSteps, startupProbeLive } from "../intake";
 import { createAdmission, type Admission as StartAdmission, type ItemAdmission } from "./admission";
 import {
   itemWaitsSteps,

@@ -256,11 +256,7 @@ function* decideRecoverySteps(
   return decision;
 }
 
-function* finishRecoverySteps(
-  q: Q,
-  taken: readonly RecoveryCandidate[],
-  now: number,
-): Steps<void> {
+function* finishRecoverySteps(q: Q, taken: readonly RecoveryCandidate[], now: number): Steps<void> {
   const takenIds = new Set(taken.map(({ item }) => item.id));
   for (const item of yield* listWorkItemsByStatesSteps(q, ["awaiting_input"])) {
     if (takenIds.has(item.id) && item.currentRunId !== null)

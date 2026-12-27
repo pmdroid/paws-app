@@ -3,7 +3,6 @@ import {
   CLEANUP_BLOCKED_NOTICE,
   auditWorkspaceAccessSteps,
   commandInstance,
-  deadDeliveryIsFinalStopSteps,
   deadDeliveryItemIdSteps,
   emitJobReady,
   cancelUnhandledJobSteps,
@@ -578,9 +577,7 @@ export function createExecutionControls(input: {
             : body["itemId"];
       const resolved =
         typeof itemId === "string"
-          ? await store.run((q) =>
-              authorizedSteps(q, itemId, principal, sessionIds),
-            )
+          ? await store.run((q) => authorizedSteps(q, itemId, principal, sessionIds))
           : null;
       let item = resolved;
       if (request.method === "POST" && retryRef === null) {

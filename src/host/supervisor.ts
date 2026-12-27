@@ -1,19 +1,11 @@
 import {
   accrueAwakeSteps,
   emitJobReady,
-  enqueueJobOnceSteps,
   listAwakeAccrualItemsSteps,
   recordWakeSteps,
   type Db,
 } from "../db";
-import {
-  awakeCapReached,
-  countsAwakeTime,
-  JOB_KIND,
-  journalCaught,
-  sleep,
-  type Clock,
-} from "../core";
+import { awakeCapReached, countsAwakeTime, journalCaught, sleep, type Clock } from "../core";
 import { WakeDetector, type WakeSample } from "./wake";
 
 const AWAKE_ACCRUAL_INTERVAL_MS = 5_000;

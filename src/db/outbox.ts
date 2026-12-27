@@ -30,13 +30,12 @@ import {
   DEFAULT_BACKOFF_CAP_MS,
   DEFAULT_LEASE_MS,
   errorSummary,
-  JOB_KIND,
   retryBackoffMs,
   TERMINAL_WORK_ITEM_STATES,
 } from "../core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { jsonField } from "./json-text";
-import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
+import { emitJobReady } from "./jobs";
 import { journal } from "./journal";
 import { openQuestionFilter, sentOpenElicitation } from "./question-handoffs";
 import type * as pgSchema from "./schema-pg";
@@ -1021,7 +1020,7 @@ export function oneLine(text: string, max = 200): string {
 }
 
 function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number): Steps<boolean> {
-  const { job, outbox, question, workItem } = q.t;
+  const { outbox, question, workItem } = q.t;
   const itemId = yield* outboxItemIdSteps(q, row.id);
   journal(
     `outbox ${row.id} ${row.target}.${row.op} dead item=${itemId ?? "-"} attempts=${row.attempts}/${row.maxAttempts} error=${oneLine(error)}`,
@@ -1048,9 +1047,7 @@ function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number
     row.idempotencyKey.endsWith(ELICITATION_REDELIVERY_SUFFIX) ||
     row.idempotencyKey.endsWith(ELICITATION_REASK_SUFFIX);
   if (lastChance) {
-    journal(
-      `outbox ${row.id} elicitation dead again item=${itemId}; retry it from the issue page`,
-    );
+    journal(`outbox ${row.id} elicitation dead again item=${itemId}; retry it from the issue page`);
     return false;
   }
   const id = yield* insertOutboxSteps(
