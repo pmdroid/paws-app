@@ -213,7 +213,7 @@ test("without the plugin nothing is sent, the settings, header and alerts stay, 
     moved: MOVED_PLUGINS.filter(({ id }) => id === "opentelemetry"),
     usedExporters: async () => ((await readTelemetrySettings(db)).enabled ? ["opentelemetry"] : []),
   });
-  const checks = async () => movedPluginChecks((await packages.moved()).inUse);
+  const checks = async () => movedPluginChecks(await packages.moved());
   expect(await checks()).toMatchObject([
     {
       ok: false,

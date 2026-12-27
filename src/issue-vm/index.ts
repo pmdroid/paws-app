@@ -88,4 +88,13 @@ export {
 } from "./resources";
 export { issueVmPhaseSteps, itemIssueVmStatusSteps, type IssueVmPhase } from "./phase";
 export { itemIssueVmAttemptsSteps, type IssueVmAttempt } from "./attempts";
-export { createVmPluginHost, startSetupVms } from "./plugin-setup";
+export {
+  isBoatVm,
+  isExeDevVm,
+  isHetznerVm,
+  lacksOwnVmParts,
+  ownVms,
+  type BoatVm,
+  type ExeDevVm,
+} from "./own-vms";
+export { createVmPluginHost } from "./plugin-setup";

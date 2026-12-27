@@ -1,0 +1,96 @@
+import { expect, test } from "bun:test";
+import { checksFor, families } from "../.agents/skills/verify-paws/matrix";
+import { matrixTable } from "./workflow-matrix";
+import {
+  WORK_ITEM_EVENTS,
+  WORK_ITEM_STATES,
+  decideStartup,
+  transition,
+  type WorkItemState,
+} from "../src/core";
+
+test("workflow IDs stay unique and every family links to runnable checks", () => {
+  const ids = families.map(([id]) => id!);
+  expect(ids.length).toBeGreaterThanOrEqual(54);
+  expect(ids.toSorted()).toEqual(
+    Array.from(
+      { length: ids.length },
+      (_, index) => `F${String(index + 1).padStart(2, "0")}`,
+    ).sort(),
+  );
+  for (const row of families) {
+    expect(row).toHaveLength(4);
+    expect(row.every(Boolean)).toBe(true);
+  }
+  checksFor(ids);
+});
+
+test("startup follows the first matching matrix decision and preserves the checkpoint", () => {
+  const checkpoint = { phase: "verifying", wipCommit: "head" } as const;
+  const recent = { itemState: "verifying", checkpoint, recoveryAttempts: 1 } as const;
+  const held = { ...recent, runnerHoldsWork: true };
+  const queued = { ...held, itemState: "merge_queue" } as const;
+  const examples = [
+    decideStartup({ ...held, itemState: "paused" }),
+    decideStartup({ ...queued, mergeCallInFlight: true }),
+    decideStartup({ ...queued, runActive: true }),
+    decideStartup(held),
+    decideStartup({ ...held, itemState: "recovering" }),
+    decideStartup(recent),
+    decideStartup({ ...recent, recoveryAttempts: 0 }),
+    decideStartup({ ...recent, recoveryAttempts: 0, checkpoint: null }),
+  ];
+  expect(matrixTable("Condition").map((row) => row[1])).toEqual(examples.map(({ type }) => type));
+  expect(examples[1]).toEqual({ type: "keep_place", mergeCallInFlight: true });
+  expect(examples[4]).toEqual({ type: "resume", freshSession: true, checkpoint, reattach: true });
+  expect(examples[6]).toEqual({ type: "reverify", resumed: true });
+  expect(examples[7]).toEqual({ type: "resume", freshSession: true, checkpoint: null });
+  expect(decideStartup({ ...held, checkpoint: { phase: "merge_queue" } })).toEqual(examples[2]!);
+  for (const sinceResumeMs of [1_799_999, 1_800_000, 1_800_001]) {
+    expect(decideStartup({ ...recent, sinceResumeMs })).toEqual(
+      sinceResumeMs < 1_800_000 ? { type: "ask_restart" } : { type: "reverify", resumed: true },
+    );
+    expect(decideStartup({ ...held, sinceResumeMs, itemState: "running" })).toEqual({
+      type: "resume",
+      freshSession: true,
+      checkpoint,
+      reattach: true,
+    });
+  }
+});
+
+test("selection rejects unknown workflows and runs shared checks once", () => {
+  expect(() => checksFor(["F09", "unknown"])).toThrow("Unknown workflow");
+  const { proofs, tests } = checksFor(["F07", "F09", "F07"]);
+  expect(proofs.filter((name) => name === "standalone-accepted-change")).toHaveLength(1);
+  expect(tests.filter((name) => name === "src/core/states.test.ts")).toHaveLength(1);
+});
+
+test("the workflow matrix predicts every transition and rejection", () => {
+  const states = matrixTable("Stored").map(([state]) => state!);
+  const events = new Set<string>();
+  const destinations = new Map<string, WorkItemState>();
+  for (const [name, sources, destination] of matrixTable("Event")) {
+    if (!name || !sources) throw new Error("Missing transition event or source");
+    events.add(name);
+    const to = WORK_ITEM_STATES.find((state) => destination === state);
+    if (!to) throw new Error(`Invalid destination for ${name}: ${destination}`);
+    for (const from of sources.split(", ")) {
+      expect(states).toContain(from);
+      const key = `${from} ${name}`;
+      expect(destinations.has(key)).toBe(false);
+      destinations.set(key, to);
+    }
+  }
+  expect(states.sort()).toEqual([...WORK_ITEM_STATES].sort());
+  expect([...events].sort()).toEqual([...WORK_ITEM_EVENTS].sort());
+  for (const from of WORK_ITEM_STATES) {
+    for (const event of WORK_ITEM_EVENTS) {
+      const to = destinations.get(`${from} ${event}`);
+      const reason = event === "cancel" ? "terminal" : "illegal_transition";
+      expect(transition(from, event)).toEqual(
+        to ? { ok: true, from, event, to } : { ok: false, from, event, reason },
+      );
+    }
+  }
+});

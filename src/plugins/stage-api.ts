@@ -17,6 +17,7 @@ export type VerifierObservation = Readonly<{ findings: readonly Finding[] }>;
 
 export type VerifyVerdict =
   | { kind: "pass"; evidence: readonly EvidenceRef[] }
+  | { kind: "visual_review"; evidence: readonly EvidenceRef[] }
   | { kind: "send_back"; findings: readonly Finding[]; evidence: readonly EvidenceRef[] }
   | { kind: "fail"; code: string }
   | { kind: "needs_input"; question: QuestionDraft }
@@ -73,6 +74,9 @@ export type StageTool = Readonly<{
   downloads: Readonly<{ x64: StageToolDownload; arm64: StageToolDownload }>;
   trustedFiles?: readonly Readonly<{ path: string; content: string }>[];
   discardStderr?: boolean;
+  outputJsonFields?: readonly Readonly<{ name: string; type: "string" | "integer" }>[];
+  httpsHosts?: readonly string[];
+  requiresFullHistory?: boolean;
   refuseCandidateFiles?: readonly string[];
 }>;
 export type ToolRequest = Readonly<{

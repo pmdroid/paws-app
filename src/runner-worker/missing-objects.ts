@@ -24,6 +24,7 @@ export async function fillMissingObjects(input: {
   env: Record<string, string>;
   signal?: AbortSignal;
   fetch?: (objects: string[]) => Promise<void>;
+  verifyComplete?: boolean;
 }): Promise<string[]> {
   const git = async (args: string[], stdin?: string) => {
     const child = Bun.spawn(["/usr/bin/git", "-C", input.worktree, ...args], {
@@ -33,9 +34,23 @@ export async function fillMissingObjects(input: {
       stderr: "pipe",
       ...(input.signal ? { signal: input.signal } : {}),
     });
+    async function read(stream: ReadableStream<Uint8Array>, limit: number) {
+      if (!input.verifyComplete) return new Response(stream).text();
+      const chunks: Uint8Array[] = [];
+      let bytes = 0;
+      for await (const chunk of stream) {
+        bytes += chunk.byteLength;
+        if (bytes > limit) {
+          child.kill();
+          throw new Error("History verification exceeded its listing limit.");
+        }
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks, bytes).toString("utf8");
+    }
     const [stdout, stderr, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
+      read(child.stdout, 10 * 1024 * 1024),
+      read(child.stderr, 65536),
       child.exited,
     ]);
     return { code, stdout, stderr };
@@ -59,7 +74,7 @@ export async function fillMissingObjects(input: {
   let pending: string[] = [];
   let size = 0;
   try {
-    return await fetchMissingObjects(
+    const filled = await fetchMissingObjects(
       git,
       [range],
       async (objects) => {
@@ -77,6 +92,17 @@ export async function fillMissingObjects(input: {
       },
       input.signal,
     );
+    if (input.verifyComplete) {
+      const verified = await git([
+        "rev-list",
+        "--objects",
+        "--no-object-names",
+        "--missing=error",
+        ...range,
+      ]);
+      if (verified.code !== 0) throw new Error("The required Git history is incomplete.");
+    }
+    return filled;
   } catch (error) {
     input.signal?.throwIfAborted();
     if (pending.length === 0) throw error;
