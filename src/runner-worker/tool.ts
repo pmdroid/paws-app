@@ -19,6 +19,8 @@ import { spawnArgv } from "../closeout-spec";
 import { journalCaught } from "../journal";
 import { publicAddress } from "../public-address";
 import { RUNNER_TOOL_LIMITS, redactAgentText, type RunnerTool } from "../runner-protocol";
+import { executableFromArchive, validateToolOutput } from "./tool-safety";
+import { EGRESS_LAUNCHER, openToolEgress } from "./tool-egress";
 
 const REDIRECTS = 5;
 const DOWNLOAD_MS = 300_000;
@@ -160,27 +162,8 @@ export async function runTool(
     }
   }
   // Security: Other work on this runner can write to the store, so the checked bytes run from this execution's own folder.
-  if (chosen?.archiveMember) {
-    const archive = join(input.temporary, "download.tar.gz");
-    writeFileSync(archive, program, { flag: "wx", mode: 0o600 });
-    const extracted = await spawnArgv(
-      ["/usr/bin/tar", "-xOzf", archive, "--", chosen.archiveMember],
-      input.temporary,
-      { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", HOME: input.temporary },
-      30,
-      undefined,
-      limits.toolBytes + 1,
-      { signal },
-    );
-    if (
-      extracted.exitCode !== 0 ||
-      extracted.timedOut ||
-      extracted.stdoutBytes.length === 0 ||
-      extracted.stdoutBytes.length > limits.toolBytes
-    )
-      throw new Error("The checked tool archive did not contain its bounded executable.");
-    program = Buffer.from(extracted.stdoutBytes);
-  }
+  if (chosen?.archiveMember)
+    program = executableFromArchive(program, chosen.archiveMember, limits.toolBytes);
   const executable = join(input.temporary, tool.name);
   writeFileSync(executable, program, { flag: "wx", mode: 0o700 });
   const home = join(input.temporary, ".home");
@@ -193,6 +176,12 @@ export async function runTool(
   }
   // Security: The runner worker can see other accounts on its host. Do not let a
   // check tool inherit that filesystem; if user namespaces are unavailable it blocks.
+  const launcher = join(input.temporary, "https.py");
+  if (stage?.httpsHosts?.length)
+    writeFileSync(launcher, EGRESS_LAUNCHER, { flag: "wx", mode: 0o400 });
+  const egress = stage?.httpsHosts?.length
+    ? await openToolEgress(stage.httpsHosts, signal)
+    : undefined;
   const isolated = stage
     ? [
         "/usr/bin/bwrap",
@@ -204,8 +193,8 @@ export async function runTool(
         "/proc",
         "--dev",
         "/dev",
-        ...["/usr", "/lib", "/lib64", "/bin"].flatMap((path) =>
-          existsSync(path) ? ["--ro-bind", path, path] : [],
+        ...["/usr", "/lib", "/lib64", "/bin", "/etc/ssl/certs", "/etc/pki/tls/certs"].flatMap(
+          (path) => (existsSync(path) ? ["--ro-bind", path, path] : []),
         ),
         "--ro-bind",
         input.cwd,
@@ -213,6 +202,12 @@ export async function runTool(
         "--bind",
         input.temporary,
         "/tool",
+        "--ro-bind",
+        executable,
+        "/tool/" + tool.name,
+        "--ro-bind",
+        toolDir,
+        "/tool/config",
         "--chdir",
         "/repo",
         "--setenv",
@@ -227,6 +222,19 @@ export async function runTool(
         "--setenv",
         "TMPDIR",
         "/tool",
+        ...(egress
+          ? [
+              "--ro-bind",
+              egress.directory,
+              "/proxy",
+              "--ro-bind",
+              launcher,
+              "/tool/https.py",
+              "/usr/bin/python3",
+              "-I",
+              "/tool/https.py",
+            ]
+          : []),
         "/tool/" + tool.name,
         ...tool.args.map((arg) => arg.replaceAll("${toolDir}", "/tool/config")),
       ]
@@ -241,8 +249,10 @@ export async function runTool(
     undefined,
     limits.outputBytes + 1,
     { signal, stderrTailBytes: STDERR_TAIL_BYTES },
-  );
+  ).finally(() => egress?.close());
   signal.throwIfAborted();
+  if (egress?.failed())
+    throw new Error("The check tool could not reach an approved HTTPS destination.");
   if (!ran.started || (stage && ran.stderr.startsWith("bwrap:")))
     throw new Error(`${tool.name} could not start in its isolated environment.`);
   if (ran.timedOut) throw new Error(`${tool.name} ran longer than ${tool.timeoutSeconds} seconds.`);
@@ -252,7 +262,7 @@ export async function runTool(
   return {
     exitCode: ran.exitCode,
     durationMs: Math.round(performance.now() - started),
-    bytes: ran.stdoutBytes,
+    bytes: validateToolOutput(ran.stdoutBytes, stage?.outputJsonFields),
     stderrTail: stage?.discardStderr ? "" : redactAgentText(ran.stderr).slice(-8192),
   };
 }
