@@ -84,6 +84,7 @@ export async function startVm(input: {
   programs?: AgentPrograms;
   agents?: (root: string) => RunnerAgents;
   ran: (command: RunnerCommand) => void;
+  finished?: (command: RunnerCommand) => void;
   enrolled?: (runnerId: string) => void;
   agentScript?: string;
   failed: (error: unknown) => void;
@@ -180,7 +181,10 @@ export async function startVm(input: {
         providerCli: programs?.providerCli,
         loginCommand: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" }),
       });
-      const done = work.then(() => undefined, failed).finally(() => running.delete(executionId));
+      const done = work
+        .then(() => input.finished?.(command))
+        .catch(failed)
+        .finally(() => running.delete(executionId));
       running.set(executionId, { abort, done });
       return { alreadyAdmitted: false };
     },
