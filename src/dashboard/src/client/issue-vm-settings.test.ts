@@ -588,6 +588,11 @@ test("Cost names a provider that can start a VM but lists no sizes", async () =>
   expect(root.querySelectorAll("[data-no-sizes]")).toHaveLength(1);
   expect(root.querySelector('[data-price="acme-vm"]')).not.toBeNull();
   expect(root.querySelector('[data-price="harbor"]')).toBeNull();
+  spend = { ...spend, prices: { harbor: 0.036 }, catalog: { ...catalog, sizes: {} } };
+  const unlisted = await mount();
+  expect(row(unlisted, "Hourly prices")).toBe("harbor$0.036/hr");
+  expect(unlisted.querySelectorAll("[data-no-sizes]")).toHaveLength(2);
+  expect(unlisted.querySelector("#issue-vm-prices")).toBeNull();
   providerKeySet = false;
   expect((await mount()).querySelector("[data-no-sizes]")).toBeNull();
 });

@@ -368,13 +368,9 @@ describe("issue page", () => {
     expect(runner.querySelector("script")).toBeNull();
   });
 
-  test("the Runner property keeps the state-only display for an older response", () => {
-    const runner = runnerProperty({
-      provider: "acme-vm",
-      providerLabel: "Acme VMs",
-      state: "awake",
-    });
-    expect(runner.innerHTML).toBe("Issue VM (Acme VMs) · Running");
+  test("the Runner property shows the state without a phase, and the ID of a provider that is gone", () => {
+    const runner = runnerProperty({ provider: "acme-vm", state: "awake" });
+    expect(runner.innerHTML).toBe("Issue VM (acme-vm) · Running");
   });
 
   test("History lists the events that matter and folds every event behind one disclosure", () => {

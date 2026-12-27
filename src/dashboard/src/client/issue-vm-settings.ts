@@ -348,7 +348,6 @@ export function createIssueVmSettings() {
         settingsRow({ label }, `<p data-no-sizes="${esc(id)}">Sizes not listed</p>`),
       )
       .join("");
-    if (rows.length === 0) return unlisted;
     const usual = providerNames().flatMap(([id, label]) => {
       const price = prices?.[id];
       return typeof price === "number"
@@ -358,7 +357,11 @@ export function createIssueVmSettings() {
     const hint = admin()
       ? "What the ledger charges for cloud issue VMs of the usual size."
       : undefined;
-    return `${usual.length ? settingsRow({ label: "Hourly prices", hint }, usual.map(list).join("")) : ""}${settingsFold(
+    const hourly = usual.length
+      ? settingsRow({ label: "Hourly prices", hint }, usual.map(list).join(""))
+      : "";
+    if (rows.length === 0) return `${hourly}${unlisted}`;
+    return `${hourly}${settingsFold(
       {
         id: "issue-vm-prices",
         label: "All sizes and prices",

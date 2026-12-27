@@ -33,7 +33,7 @@ export type PreparedSnapshots = {
   reject(snapshot: string, reason: string): Promise<void>;
 };
 
-export type PreparedIssueVmOptions = {
+type PreparedIssueVmOptions = {
   provider: string;
   adapter: PreparedVmAdapter;
   bootstrap: Omit<RunnerBootstrap, "installKey">;

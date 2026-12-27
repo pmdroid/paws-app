@@ -29,8 +29,21 @@ export function supportsVmBilling(billing: VmProviderPlugin["billing"]) {
 
 export function buildIssueVmProviders(
   installed: readonly VmProviderPlugin[],
+  setupVms: readonly Pick<VmProviderPlugin, "definition" | "catalogue">[] = [],
 ): readonly VmProviderCatalogue[] {
   const providers = new Map<string, VmProviderCatalogue>(vmProviders().map((p) => [p.id, p]));
+  // Why: A provider that keeps its own settings has its size in those, not in the catalogue that ships.
+  for (const { definition, catalogue } of setupVms) {
+    const shipped = providers.get(definition.name);
+    if (shipped)
+      providers.set(shipped.id, {
+        ...shipped,
+        catalogue: {
+          ...shipped.catalogue,
+          sizes: () => readCatalogue(() => catalogue.sizes()) ?? [],
+        },
+      });
+  }
   for (const {
     definition,
     catalogue,

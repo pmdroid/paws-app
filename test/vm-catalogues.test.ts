@@ -6,7 +6,12 @@ import {
   hetznerCatalogue,
   createHetznerVmPlugin,
 } from "../src/plugins";
-import { issueVmCatalog, issueVmHourlyUsd, issueVmProviderLabel } from "../src/issue-vm/resources";
+import {
+  buildIssueVmProviders,
+  issueVmCatalog,
+  issueVmHourlyUsd,
+  issueVmProviderLabel,
+} from "../src/issue-vm/resources";
 
 test("boat sizes and hourly rates match exact CPU, memory and disk together", () => {
   expect(
@@ -54,6 +59,12 @@ test("an unconfigured Hetzner size stays absent and its price stays unknown even
   const size = plugin.catalogue.smallest({ cpu: 2 })!;
   expect(size.hourlyUsd).toBeNull();
   expect(plugin.catalogue.price(size)).toBeNull();
+  const sizesOf = (own?: typeof plugin) =>
+    issueVmCatalog(buildIssueVmProviders([], own && [own])).sizes["hetzner"];
+  expect(sizesOf()).toEqual([]);
+  expect(sizesOf(plugin)).toEqual([
+    { vcpus: 2, memoryGb: 4, diskGb: 40, hourlyUsd: null, stoppedHourlyUsd: null },
+  ]);
   expect(issueVmHourlyUsd({ provider: "hetzner" })).toBeNull();
   expect(issueVmHourlyUsd({ provider: "removed" })).toBeNull();
 });

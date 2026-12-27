@@ -933,7 +933,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const exporter = costExporter(installedPlugins);
   const monitoring = monitoringExporter(installedPlugins);
-  const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders);
+  const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders, setupVms);
   const installedAgents = () => [
     ...bundledAgents,
     ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
