@@ -111,6 +111,29 @@ async function spawnPaws(home: string) {
 }
 
 describe("Postgres drizzle-kit migrations", () => {
+  test("existing accounts keep their method and start unpinned at revision zero", async () => {
+    await withPglite(join(tempHome(), "pglite"), async (client) => {
+      await client.exec(
+        "CREATE TABLE agent_account (sign_in_method text); INSERT INTO agent_account VALUES ('api-key'),(NULL)",
+      );
+      await client.exec(
+        await Bun.file(join(PG_MIGRATIONS_FOLDER, "0219_agent_account_route.sql")).text(),
+      );
+      expect(
+        (await client.query("SELECT * FROM agent_account ORDER BY sign_in_method")).rows,
+      ).toEqual([
+        { sign_in_method: "api-key", model_pin: null, route_revision: 0 },
+        { sign_in_method: null, model_pin: null, route_revision: 0 },
+      ]);
+      await expect(client.exec("UPDATE agent_account SET route_revision = -1")).rejects.toThrow(
+        /check constraint/,
+      );
+      await expect(client.exec("UPDATE agent_account SET model_pin = ' '")).rejects.toThrow(
+        /check constraint/,
+      );
+    });
+  });
+
   test("agent identifiers preserve legacy reports and constrain all eight storage sites", async () => {
     await withPglite(join(tempHome(), "pglite"), async (client) => {
       const names = [

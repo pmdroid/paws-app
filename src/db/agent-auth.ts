@@ -2,7 +2,7 @@ import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretJoin,
 } from "./agent-account-credentials";
-import { and, eq, isNull, like, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, like, ne, sql } from "drizzle-orm";
 import { agentIdProblem } from "./agent-id";
 import { AgentAccountError } from "./agent-accounts";
 import { readSettingForUpdateSteps, readSettingSteps, updateSettingSteps } from "./settings";
@@ -142,8 +142,57 @@ export function* acceptGoogleTermsSteps(
 }
 export function* setAgentAccountSignInMethodSteps(q: Q, id: string, signInMethod: string | null) {
   const a = q.t.agentAccount;
-  yield* q.exec(q.orm.update(a).set({ signInMethod }).where(eq(a.id, id)));
+  yield* q.exec(
+    q.orm
+      .update(a)
+      .set({ signInMethod, modelPin: null, routeRevision: sql`${a.routeRevision} + 1` })
+      .where(and(eq(a.id, id), sql`${a.signInMethod} IS DISTINCT FROM ${signInMethod}`)),
+  );
 }
+export function* agentAccountRouteSteps(q: Q, accountId: string, lock = false) {
+  const a = q.t.agentAccount;
+  const query = q.orm
+    .select({
+      agent: a.agent,
+      auth: a.auth,
+      method: a.signInMethod,
+      model: a.modelPin,
+      revision: a.routeRevision,
+    })
+    .from(a)
+    .where(and(eq(a.id, accountId), isNull(a.removedAt)));
+  return (yield* q.one(lock ? query.for("update") : query)) ?? null;
+}
+
+export function* setAgentAccountModelSteps(
+  q: Q,
+  input: { accountId: string; revision: number; model: string; now: number },
+) {
+  const a = q.t.agentAccount;
+  const changed = yield* q.one(
+    q.orm
+      .update(a)
+      .set({
+        modelPin: input.model,
+        routeRevision: sql`${a.routeRevision} + 1`,
+        updatedAt: input.now,
+      })
+      .where(
+        and(
+          eq(a.id, input.accountId),
+          eq(a.routeRevision, input.revision),
+          isNull(a.removedAt),
+          isNotNull(a.ownerUserId),
+          inArray(a.agent, ["claude", "codex"]),
+          eq(a.auth, "api_key"),
+          eq(a.signInMethod, "openrouter"),
+        ),
+      )
+      .returning({ id: a.id }),
+  );
+  return !!changed;
+}
+
 export function* agentAccountSignInMethodSteps(q: Q, accountId: string) {
   const a = q.t.agentAccount;
   const row = yield* q.one(

@@ -229,7 +229,14 @@ export function* runnerAgentBindingsSteps(
   const { agentAccountBinding: b, agentAccount: a } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ binding: b, ownerUserId: a.ownerUserId, auth: a.auth })
+      .select({
+        binding: b,
+        ownerUserId: a.ownerUserId,
+        auth: a.auth,
+        signInMethod: a.signInMethod,
+        modelPin: a.modelPin,
+        routeRevision: a.routeRevision,
+      })
       .from(b)
       .innerJoin(a, eq(a.id, b.accountId))
       .where(
