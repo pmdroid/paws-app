@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { throwawayEnvironment } from "../scripts/throwaway-environment";
 import { runProof } from "./proofs/harness";
+import dependencies from "./proofs/standalone-dependencies";
 import emptyChange from "./proofs/standalone-empty-change";
 
 const saved = { ...process.env };
@@ -13,6 +14,10 @@ afterEach(() => {
 });
 
 const scenarios = [
+  {
+    ...{ name: "standalone-dependencies", proof: dependencies, claims: 10 },
+    does: "reevaluates dependencies after an owner decision and restart",
+  },
   {
     ...{ name: "standalone-empty-change", proof: emptyChange, claims: 4 },
     does: "asks before completing a code request with no change",

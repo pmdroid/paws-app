@@ -291,13 +291,21 @@ export async function startVmHost(input: {
         createFakeIssueVmDiskHelper({ poolBytes: 1024 ** 4, baseBytes: 1024 ** 3 }).helper,
       ),
   );
-  const stopTicks = every(async () => {
+  const tick = async () => {
     await daemon.heartbeat();
     await reconcile();
-  }, failed);
+  };
+  let stopTicks = every(tick, failed);
   return {
     ran,
     failures,
+    idle: () => vms.size === 0,
+    async whileIdle(restart: () => Promise<void>) {
+      await stopTicks();
+      assert.equal(vms.size, 0);
+      await restart();
+      stopTicks = every(tick, failed);
+    },
     started: () =>
       fake.calls.filter((call) => call.startsWith("start ")).map((call) => idOf(call.slice(6))),
     async stop() {
