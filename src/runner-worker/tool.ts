@@ -172,8 +172,12 @@ export async function runTool(
       limits.toolBytes + 1,
       { signal },
     );
-    if (extracted.exitCode !== 0 || extracted.timedOut || extracted.stdoutBytes.length === 0 ||
-      extracted.stdoutBytes.length > limits.toolBytes)
+    if (
+      extracted.exitCode !== 0 ||
+      extracted.timedOut ||
+      extracted.stdoutBytes.length === 0 ||
+      extracted.stdoutBytes.length > limits.toolBytes
+    )
       throw new Error("The checked tool archive did not contain its bounded executable.");
     program = Buffer.from(extracted.stdoutBytes);
   }
