@@ -309,6 +309,26 @@ export function pluginState(
   return { state: start.problem === null ? "running" : "failed", problem: start.problem };
 }
 
+/* Why: An installed or updated plugin starts, and a removed one stops, only when Paws restarts. */
+export function pluginsNeedRestart(
+  installed: InstalledPlugins,
+  stored: readonly Readonly<{
+    manifest: Pick<PluginManifest, "package" | "version" | "sha256">;
+  }>[],
+): boolean {
+  const packages = new Set(stored.map(({ manifest }) => manifest.package));
+  return (
+    stored.some(
+      ({ manifest }) =>
+        pluginState(installed, manifest.package, manifest.version, manifest.sha256).state ===
+        "waiting_for_restart",
+    ) ||
+    [...installed.starts].some(
+      ([name, tried]) => !packages.has(name) && tried.some(({ problem }) => problem === null),
+    )
+  );
+}
+
 /* Why: Tells the work that waits for a check why the check's plugin doesn't run. */
 export function missingStage(
   installed: InstalledPlugins,

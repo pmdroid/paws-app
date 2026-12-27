@@ -112,6 +112,8 @@ A Linear snapshot that is still missing can be restored by publishing the same f
 
 ### Restarting or replacing an instance
 
+**Restart Paws** under **Workspace › Plugins** restarts every instance on the database, with the settings that each one was started with. To change an instance's settings or move it, do this:
+
 Stop the instance. Start it again, or start a replacement on an empty disk, with the same `PAWS_DATABASE_URL`, `PAWS_SECRET_KEY` and S3 settings. Never generate a new `PAWS_SECRET_KEY` for a deployment that already has secrets: each stored secret and shared object stays encrypted with the key that wrote it. If startup reports that `PAWS_SECRET_KEY` does not decrypt the secrets, copy the key from a running instance's environment or your secret manager. Do not reset the database.
 
 Paws ignores a `~/.paws/paws.db` from an earlier release and leaves it in place: see [Moving to Postgres](database-reset.md).

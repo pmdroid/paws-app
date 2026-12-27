@@ -18,6 +18,7 @@ export {
   movedPluginChecks,
   pluginsOffChecks,
   pluginSetup,
+  pluginsNeedRestart,
   pluginState,
   startInstalledPlugins,
   takeInstalledVms,

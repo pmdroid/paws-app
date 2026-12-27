@@ -5,6 +5,7 @@ import { pluginSettingsRequest } from "./plugin-settings";
 import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
 import { Button } from "./ui/button";
+import { RestartPaws } from "./restart-paws";
 import { SettingsChoice, SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 
@@ -32,6 +33,8 @@ type Moved = Omit<Manifest, "needs" | "version"> & {
 };
 export type PluginListing = {
   canInstall: boolean;
+  needsRestart: boolean;
+  pluginsOff: boolean;
   plugins: Installed[];
   moved: Moved[];
   available: Moved[];
@@ -304,6 +307,22 @@ function PluginPackages({ engine }: { engine: string }) {
     ...new Map([...pages, ...(switches?.entries ?? [])].map((entry) => [entry.id, entry])).values(),
   ].filter(({ id }) => !rows.has(id));
   const current = preview && groups.find(([entry]) => entry!.package === preview.package)?.[0];
+  const restart = data?.canInstall && (
+    <RestartPaws
+      engine={engine}
+      needed={data.needsRestart}
+      hint={
+        data.needsRestart
+          ? "Your plugin changes apply after a restart. You can make more changes first."
+          : "Starts Paws again with the same settings and plugins."
+      }
+      byHand={
+        data.pluginsOff
+          ? "Paws was started with PAWS_PLUGINS=off. To run plugins again, stop Paws and start it without that."
+          : undefined
+      }
+    />
+  );
   const added = preview?.needs.filter((need) => !current?.needs.includes(need)) ?? [];
   return (
     <div data-design-primitive="">
@@ -326,6 +345,7 @@ function PluginPackages({ engine }: { engine: string }) {
       )}
       {data && (
         <>
+          {data.needsRestart && restart}
           {data.moved.length > 0 && <SettingsSection>Needs its own package</SettingsSection>}
           {agents.length > 0 && (
             <SettingsRow label={agentNames} hint={agentsHint(agents, data.canInstall)}>
@@ -594,6 +614,7 @@ function PluginPackages({ engine }: { engine: string }) {
               </div>
             </SettingsRow>
           ))}
+          {!data.needsRestart && restart}
         </>
       )}
     </div>

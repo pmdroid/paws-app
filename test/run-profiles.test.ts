@@ -234,7 +234,6 @@ test("waiting profile reconciliation updates reviewers without replacing a retry
   const root = home();
   const run = await runFor(db, "retry");
   const implementer = { agent: "grok", model: null } as const;
-  const reviewerFallback = { agent: "codex", model: "fallback" } as const;
   await db.run((q) =>
     insertRunProfileIfMissingSteps(
       q,
@@ -246,10 +245,10 @@ test("waiting profile reconciliation updates reviewers without replacing a retry
       1000,
     ),
   );
-  await writeAgentSettings(root, { defaults: { ...changed, reviewerFallback } });
+  await writeAgentSettings(root, { defaults: changed });
   expect(await worker(db, root).applyAgentSettingsToWaiting()).toBe(1);
   expect(await profileOf(db, run.id)).toMatchObject({
-    profiles: { implementer, reviewer: changed.reviewer, reviewerFallback },
+    profiles: { implementer, reviewer: changed.reviewer },
     sources: { implementer: "override", reviewer: "workspace" },
   });
 });

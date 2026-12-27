@@ -135,10 +135,13 @@ test("installed plugins ask for a restart, and then the usual steps follow", asy
   const waiting = { codeHost: "ready", agent: "restart", place: "restart" };
   const { checklist } = await overview(Response.json({ ...admin, plugins: waiting }));
   expect(steps(checklist).slice(2, 4)).toEqual([
-    ["Add a place to run work", null],
-    ["Add a coding agent", null],
+    ["Add a place to run work", "/workspace/plugins"],
+    ["Add a coding agent", "/workspace/plugins"],
   ]);
   expect(checklist?.textContent).toContain("Restart Paws to start it.");
+  expect(checklist?.querySelector('a[href="/workspace/plugins"]')?.textContent).toBe(
+    "Restart Paws",
+  );
   const running = { codeHost: "ready", agent: "ready", place: "ready" };
   const after = await overview(Response.json({ ...admin, plugins: running }));
   expect(steps(after.checklist).slice(2, 4)).toEqual([
@@ -157,7 +160,9 @@ test("without the GitHub plugin, installing it comes before the GitHub connectio
   expect(await gitHubSteps("missing")).toEqual([
     ["Install the GitHub plugin", "/workspace/plugins"],
   ]);
-  expect(await gitHubSteps("restart")).toEqual([["Install the GitHub plugin", null]]);
+  expect(await gitHubSteps("restart")).toEqual([
+    ["Install the GitHub plugin", "/workspace/plugins"],
+  ]);
   expect(await gitHubSteps("ready")).toEqual([
     ["Connect the GitHub App", "/workspace/integrations"],
   ]);

@@ -24,7 +24,6 @@ const reviewed = (findings: Finding[]): ReviewResult => ({
   session: "reviewer",
   model: "two",
   provider: "acme",
-  fallback: true,
   tokens: 7,
   findings,
 });

@@ -3,13 +3,19 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { insertPluginPackageSteps, pluginPackagesSteps, type Db } from "../src/db";
+import {
+  deletePluginPackageSteps,
+  insertPluginPackageSteps,
+  pluginPackagesSteps,
+  type Db,
+} from "../src/db";
 import { startPaws } from "../src/index";
 import {
   installedPluginChecks,
   takeOwnAgents,
   missingStage,
   pluginSetup,
+  pluginsNeedRestart,
   pluginState,
   runPluginCli,
   startInstalledPlugins,
@@ -131,6 +137,28 @@ test("the newest version runs, and the older one goes once it has started", asyn
   expect(stateOf(installed, NAME, "1.1.0").state).toBe("running");
   expect(stateOf(installed, NAME, "2.0.0").state).toBe("waiting_for_restart");
   expect(readdirSync(scratch)).toEqual([]);
+});
+
+test("a plugin that was installed or removed since the start asks for a restart, a failed one doesn't", async () => {
+  const { db, start } = await fixture();
+  await store(db, tracker("1.0.0"));
+  const other = "@acme/paws-other";
+  await store(db, "throw new Error('broken');", { package: other, id: "acme-other" });
+  const installed = await start();
+  const stored = async () =>
+    (await db.run(pluginPackagesSteps)).map((row) => ({
+      manifest: { package: row.package, version: row.version, sha256: row.sha256 },
+    }));
+  expect(stateOf(installed, other, "1.0.0").state).toBe("failed");
+  expect(pluginsNeedRestart(installed, await stored())).toBe(false);
+  await store(db, tracker("1.1.0"), { version: "1.1.0" }, NOW + 1);
+  expect(pluginsNeedRestart(installed, await stored())).toBe(true);
+  expect(pluginsNeedRestart(await start({ off: true }), await stored())).toBe(false);
+  await db.run((q) => deletePluginPackageSteps(q, other));
+  const updated = await start();
+  expect(pluginsNeedRestart(updated, await stored())).toBe(false);
+  await db.run((q) => deletePluginPackageSteps(q, NAME));
+  expect(pluginsNeedRestart(updated, await stored())).toBe(true);
 });
 
 test("when a new version fails, the version before it runs and stays stored", async () => {

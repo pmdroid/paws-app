@@ -126,6 +126,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runner-runtime`             | Runner agent and runtime installation                                 |
 | `src/runner-transcript-config`   | Runner transcript configuration                                       |
 | `src/runner-transcripts`         | Transcript persistence, object storage and HTTP access                |
+| `src/restart`                    | Restart from the dashboard and stopping the process                   |
 | `src/runner-work`                | Runner work command coordination and HTTP routes                      |
 | `src/runner-worker`              | Agent turn execution and conversation compaction                      |
 | `src/runtimes`                   | Runtime definitions and parsing                                       |

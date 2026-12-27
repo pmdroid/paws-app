@@ -42,7 +42,6 @@ setDefaultTimeout(120_000);
 type Case = {
   preparation?: AgentIdentity;
   reviewer?: string;
-  fallback?: string;
   unsupported?: string;
   removed?: true;
 };
@@ -58,18 +57,10 @@ const cases: [string, Case][] = [
     },
   ],
   [
-    "a fallback cannot waive missing model evidence in preflight",
-    { preparation: { provider: "openrouter", model: "opus", session: "reviewer", fallback: true } },
-  ],
-  [
     "padded session reuse is rejected in preflight",
     { preparation: { provider: "openai", model: "gpt-other", session: " author " } },
   ],
   ["an equal reviewer model asks", { reviewer: "implemented" }],
-  [
-    "an equal fallback model still places the primary reviewer",
-    { reviewer: "gpt-other", fallback: "implemented" },
-  ],
   ["reverify asks again", { reviewer: "implemented", unsupported: "gpt-other" }],
   ["a different reviewer model places", { reviewer: "gpt-other" }],
   ["an unset reviewer model places", {}],
@@ -85,12 +76,6 @@ for (const [name, setup] of cases)
         `[agents.defaults.implementer]\nagent = "claude"\nmodel = "test-claude-model"`,
         `[agents.defaults.reviewer]\nagent = "codex"${setup.reviewer ? `\nmodel = "${setup.reviewer}"` : ""}`,
       ].join("\n") + "\n",
-      setup.fallback
-        ? {
-            PAWS_DEFAULT_REVIEWER_FALLBACK_AGENT: "claude",
-            PAWS_DEFAULT_REVIEWER_FALLBACK_MODEL: setup.fallback,
-          }
-        : {},
     );
     const { db: stored, close } = await tempStore();
     let installed = ["claude", "codex"];

@@ -142,7 +142,6 @@
   "src/db/restart.ts": 1,
   "src/db/runner-backend-reads.ts": 2,
   "src/db/runner-eligibility.ts": 2,
-  "src/db/runners.ts": 1,
   "src/db/scheduling.ts": 1,
   "src/db/schema-pg/agent-usage.ts": 4,
   "src/db/schema-pg/asks.ts": 2,

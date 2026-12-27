@@ -1,6 +1,7 @@
 import { mkdtempSync, copyFileSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { openLocalPaws } from "../test/local-paws";
 const installer = readFileSync(resolve(import.meta.dir, "../deploy/linux/install.sh"), "utf8");
 const dir = mkdtempSync(join(tmpdir(), "paws-binary-"));
 const binary = join(dir, "paws");
@@ -38,18 +39,26 @@ try {
     stdout: Bun.file(join(dir, "stdout")),
     stderr: Bun.file(join(dir, "stderr")),
   });
-  let ready = false;
-  for (let attempt = 0; attempt < 120; attempt++) {
-    ready = await fetch("http://127.0.0.1:18787/dashboard")
-      .then((r) => r.status === 200)
-      .catch(() => false);
-    if (ready) break;
-    if (server.exitCode !== null) throw new Error(await Bun.file(join(dir, "stderr")).text());
-    await Bun.sleep(500);
-  }
-  if (!ready) throw new Error("Dashboard did not start");
+  const starts = async (times: number) => {
+    const said = () => Bun.file(join(dir, "stdout")).text();
+    for (let attempt = 0; attempt < 120; attempt++) {
+      if ((await said()).split("paws ready").length > times) return;
+      if (server!.exitCode !== null) throw new Error(await Bun.file(join(dir, "stderr")).text());
+      await Bun.sleep(500);
+    }
+    throw new Error(`Paws did not start ${times} times: ${await said()}`);
+  };
+  await starts(1);
+  if ((await fetch("http://127.0.0.1:18787/dashboard")).status !== 200)
+    throw new Error("Dashboard did not start");
+  const paws = await openLocalPaws({ port: 18787 });
+  const pressed = await paws.request("/api/settings/restart", { method: "POST" });
+  if (pressed.status !== 202) throw new Error(`Restart was refused: ${await pressed.text()}`);
+  await starts(2);
+  if ((await fetch("http://127.0.0.1:18787/dashboard")).status !== 200)
+    throw new Error("Dashboard did not come back after a restart");
   server.kill("SIGTERM");
-  await server.exited;
+  if ((await server.exited) !== 0) throw new Error("Paws did not stop after a restart");
 } finally {
   server?.kill();
   if (server) await server.exited;
