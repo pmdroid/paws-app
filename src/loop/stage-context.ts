@@ -1,4 +1,5 @@
 import { resolve, sep } from "node:path";
+import { compareStageScreenshots } from "./stage-image";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import {
   parseFindings,
@@ -153,6 +154,7 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
     let handle: ObservationHandle | undefined;
     const saved = new Set<string>();
     const capabilities: Partial<VerifyContext> = {
+      compareScreenshots: compareStageScreenshots,
       async launchTrustedCandidate() {
         if (started) throw new Error("Candidate launch already requested");
         started = true;
