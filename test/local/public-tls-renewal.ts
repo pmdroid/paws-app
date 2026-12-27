@@ -1,3 +1,4 @@
+import { installPackagedPlugin } from "../packaged-plugin";
 import { pgliteServer, tempStore } from "../pglite";
 import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
@@ -264,6 +265,7 @@ export async function probePublicTlsRenewal(root: string, observe: Observe) {
   const itemId = "TLS-1";
   stage(old);
   const database = await pgliteServer();
+  await installPackagedPlugin(database.store, "linear");
   const cliEnv = { ...env, PAWS_DATABASE_URL: database.url };
   function runCli(logName: string) {
     const child = Bun.spawn(

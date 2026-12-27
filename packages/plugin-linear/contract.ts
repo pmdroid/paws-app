@@ -95,8 +95,10 @@ function context(): IssueSourceContext {
   const values = new Map<string, JsonValue>();
   const secrets = new Map<string, string>();
   const ids = new Map<string, string>();
-  const put = <T>(map: Map<string, T>, key: string, value: T | null) =>
-    void (value === null ? map.delete(key) : map.set(key, value));
+  const put = <T>(map: Map<string, T>, key: string, value: T | null) => {
+    if (value === null) map.delete(key);
+    else map.set(key, value);
+  };
   return {
     install: { id: "install-1", workspaceId: "workspace", instance: "linear", webhookUrl: null },
     config: { clientId: "client-1", clientSecret: "client-secret", webhookSecret: SECRET },
@@ -105,11 +107,11 @@ function context(): IssueSourceContext {
       cursor: async (name) => (values.get(`cursor:${name}`) as string | undefined) ?? null,
       setCursor: async (name, value) => put(values, `cursor:${name}`, value),
       get: async (key) => values.get(key) ?? null,
-      set: async (key, value) => void values.set(key, value),
-      delete: async (key) => void values.delete(key),
+      set: async (key, value) => put(values, key, value),
+      delete: async (key) => put(values, key, null),
       secret: async (name) => secrets.get(name) ?? null,
       setSecret: async (name, value) => put(secrets, name, value),
-      mapId: async (kind, externalId, localId) => void ids.set(`${kind}:${externalId}`, localId),
+      mapId: async (kind, externalId, localId) => put(ids, `${kind}:${externalId}`, localId),
       localId: async (kind, externalId) => ids.get(`${kind}:${externalId}`) ?? null,
       externalId: async () => null,
       spend: async (_name, budget) => ({ ok: true, remaining: budget.limit }),
