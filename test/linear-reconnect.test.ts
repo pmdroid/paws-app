@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  disconnectIssueSourceSteps,
   issueSourceInstallSteps,
   getLinearSessionAccess,
   isLinearAppRevoked,
@@ -116,6 +117,21 @@ test("reconnecting also restores the plugin install that the revocation marked",
 
   await revoke(10);
   expect((await installed())?.revokedAt).toBeNull();
+});
+
+test("reconnecting connects a disconnected plugin install again", async () => {
+  const f = await fixture();
+  const installed = () => f.db.run((q) => issueSourceInstallSteps(q, "ws", "linear"));
+  const { id } = (await installed())!;
+  await f.db.transaction((q) => disconnectIssueSourceSteps(q, id, 11));
+  const reconnect = await createLinearReconnect({ now: () => 20, fetch: async () => verified() })(
+    f.db,
+    f.home,
+  );
+
+  expect(await reconnect.complete({ clientId: "client", token: f.next })).toBe(true);
+  expect(await installed()).toMatchObject({ id, state: "connected", account: { id: "org" } });
+  expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(f.next);
 });
 
 test("a plugin install revoked after the new grant started stays revoked", async () => {

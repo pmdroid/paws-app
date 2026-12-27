@@ -53,11 +53,8 @@ import { movePluginSettingsSteps, startupPluginSettingsSteps } from "../src/plug
 import { fakeVmProvider } from "./fake-vm-provider";
 import { createExeDevVmPlugin, exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
 import { TEST_VMS, testOwnVms } from "./vm-providers";
-import {
-  boatCatalogue,
-  type PluginSettingsDeclaration,
-  type VmProviderPlugin,
-} from "../src/plugins";
+import { boatCatalogue } from "../packages/plugin-boat/src/catalogue";
+import { type PluginSettingsDeclaration, type VmProviderPlugin } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import {
   createFakeBoat,
@@ -1221,7 +1218,7 @@ async function installFake(db: Db, folder: string, small = false) {
   };
   const code = `
     import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
-    import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
+    import { boatCatalogue } from "${import.meta.resolve("../packages/plugin-boat/src/catalogue")}";
     export default () => {
       const { plugin } = fakeVmProvider();
       return {

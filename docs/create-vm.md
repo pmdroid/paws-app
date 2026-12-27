@@ -24,6 +24,8 @@ Select a provider for issue VMs in **Workspace › Issue VMs**.
 
 ## boat
 
+[Install the Boat plugin](plugins.md#install-a-plugin) first. Its page appears after the restart.
+
 [boat](https://boat.dev) rents Ubuntu VMs in Germany, Finland and France, billed per second. Create an API key (it starts with `boat_`) with boat's `full-sandbox` scopes: create, read, update, stop, resume, delete and exec, plus `network.write`. Save it on the Boat page under Workspace › Plugins.
 
 Paws creates each boat VM with auto-stop turned off, since a runner that stops after an hour is no use. boat's trial plan refuses that, and creating a VM fails with "boat's plan does not allow turning auto-stop off; a runner VM needs that." Turn off zero data retention on the boat account too: with it on, boat deletes a stopped VM, and Paws then reports the VM as missing.
