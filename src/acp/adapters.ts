@@ -72,7 +72,7 @@ export function providerCliPath(
   return installedLauncher(root, cli, runnerBase) ?? cli;
 }
 
-/* Invariant: Claude Code, OpenCode, or Codex for the implementer. Codex stays the reviewer. A runner starts the programs it installed. Without them, Claude and Codex resolve to an absolute `node_modules/.bin` path that Paws itself no longer fills, never to PATH, unless `PAWS_CLAUDE_ACP` / `PAWS_CODEX_ACP` is set. */
+/* Invariant: Claude Code, OpenCode, or Codex for the implementer. Codex stays the reviewer. A runner starts the programs it installed. Without them, Claude and Codex resolve to an absolute `node_modules/.bin` path that Paws itself no longer fills, never to PATH, unless `PAWS_CLAUDE_ACP` / `PAWS_CODEX_ACP` is set. OpenCode falls back to PATH. */
 export function resolveAdapter(
   role: AgentRole,
   env: NodeJS.ProcessEnv = process.env,

@@ -27,7 +27,7 @@ test("the runner installer installs the coding agents from pinned, integrity-che
   expect(code).toBe(0);
 }, 90_000);
 
-test("agents.json is the only place that names agent versions and lists every package's sha512", async () => {
+test("agents.json pins the agents instead of package.json and lists every package's sha512", async () => {
   const pkg = await Bun.file(new URL("../package.json", import.meta.url)).json();
   const manifest = await Bun.file(new URL("../deploy/linux/agents.json", import.meta.url)).json();
   const packages: Record<string, string> = {

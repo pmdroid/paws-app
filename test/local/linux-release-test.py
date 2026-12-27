@@ -615,8 +615,10 @@ class AgentPinMaintenance(unittest.TestCase):
             with mock.patch.object(script.subprocess, "run") as run:
                 body = script.refresh(source, "/bun", {"codex": "Adapter check failed"}, self.cutoff, lambda _: metadata)
             self.assertIn(f"Held at {pinned}: Adapter check failed", body)
-            command = run.call_args_list[0].args[0]
+            commands = [call.args[0] for call in run.call_args_list]
+            command = commands[0]
             self.assertEqual(command[command.index("--manifest"):], ["--manifest", str(manifest), "--set", "claude=999.0.0", "--set", "opencode=999.0.0"])
+            self.assertEqual(commands[1:], [["/bun", "install", "--frozen-lockfile"], ["/bun", "x", "--no-install", "oxfmt", "deploy/linux/agents.json"]])
 
 
 @unittest.skipIf(BUN is None, "the pinned Bun is required to install agents")
