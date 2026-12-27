@@ -57,4 +57,3 @@ function linearBudgetText(budget?: StatusLinearBudget | null): string {
   const limit = budget.requestsLimit === null ? "" : ` of ${budget.requestsLimit}`;
   return `${budget.requestsRemaining}${limit} requests left this hour`;
 }
-

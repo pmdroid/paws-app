@@ -58,7 +58,8 @@ export function createSessionStarter(options: {
       id === null ||
       appUserId === null ||
       issueId === null ||
-      organization === null || readString(organization, "id") !== options.organizationId ||
+      organization === null ||
+      readString(organization, "id") !== options.organizationId ||
       (options.appUserId !== null && appUserId !== options.appUserId)
     ) {
       throw new Error("Linear did not return an authorized issue session");

@@ -6,12 +6,7 @@ import {
   readAlerts,
   sharedCheckFailures,
 } from "../src/alerts";
-import {
-  insertMetricMinutesSteps,
-  setWorkspacePayerSteps,
-  type Db,
-  type Q,
-} from "../src/db";
+import { insertMetricMinutesSteps, setWorkspacePayerSteps, type Db, type Q } from "../src/db";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 

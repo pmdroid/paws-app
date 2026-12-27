@@ -1,10 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import {
-  listOpenQuestionsSteps,
-  listWorkItemFactsSteps,
-  type Q,
-} from "../src/db";
+import { listOpenQuestionsSteps, listWorkItemFactsSteps, type Q } from "../src/db";
 import { describePglite, insertWorkItem, json, seed, type PgliteTestDb } from "./pglite-fixtures";
 
 const open: PgliteTestDb[] = [];

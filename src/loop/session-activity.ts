@@ -152,7 +152,8 @@ export function* activitySequenceSteps(
   prefix: string,
 ): Steps<string> {
   const sequences = itemEntries(state.activitySeqs, itemId);
-  const next = (sequences.get(prefix) ?? (yield* lastPostSequenceSteps(q, itemId, `${prefix}:`))) + 1;
+  const next =
+    (sequences.get(prefix) ?? (yield* lastPostSequenceSteps(q, itemId, `${prefix}:`))) + 1;
   sequences.set(prefix, next);
   return `${prefix}:${next}`;
 }

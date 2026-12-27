@@ -58,8 +58,12 @@ test("a session's item is the in-flight item over a newer queued or failed sibli
         },
       ]),
     );
-    expect((await db.run((q) => workItemForSessionSteps(q, "queue-session")))?.id).toBe("older-running");
-    expect((await db.run((q) => workItemForSessionSteps(q, "fail-session")))?.id).toBe("older-live");
+    expect((await db.run((q) => workItemForSessionSteps(q, "queue-session")))?.id).toBe(
+      "older-running",
+    );
+    expect((await db.run((q) => workItemForSessionSteps(q, "fail-session")))?.id).toBe(
+      "older-live",
+    );
   } finally {
     await close();
   }

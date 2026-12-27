@@ -1,12 +1,7 @@
 import { createHash } from "node:crypto";
 import { findOpenQuestionSteps } from "../questions";
 import { OUTBOX_ACTIVITY } from "../core";
-import {
-  enqueueOutboxOnceSteps,
-  getWorkItemSteps,
-  type Q,
-  type Steps,
-} from "../db";
+import { enqueueOutboxOnceSteps, getWorkItemSteps, type Q, type Steps } from "../db";
 import { itemIssueVmStatusSteps, type IssueVmPhase } from "../issue-vm";
 import { canReportProgressSteps } from "./activity-policy";
 import { questionSession } from "./item-reads";
