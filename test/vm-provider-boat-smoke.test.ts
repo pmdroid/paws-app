@@ -3,7 +3,10 @@ import { boatOptions, verifyBoat } from "../scripts/verify-vm-provider-boat";
 
 const uuid = "b".repeat(32);
 const config = { token: "synthetic", org: "team_canary", hourlyUsd: 0.018, maxUsd: 1 };
-function provider(fault?: "lost" | "mismatch" | "incomplete" | "inbound" | "retained") {
+function provider(
+  fault?: "lost" | "mismatch" | "incomplete" | "inbound" | "retained",
+  org = config.org,
+) {
   let state: "missing" | "running" | "archived" = "missing";
   let sandbox: { name: string; labels: object } | undefined;
   const calls: string[] = [];
@@ -15,7 +18,7 @@ function provider(fault?: "lost" | "mismatch" | "incomplete" | "inbound" | "reta
     creates,
     resumes,
     async fetch(url: string, init: RequestInit) {
-      expect(new Headers(init.headers).get("X-Boat-Org")).toBe(config.org);
+      expect(new Headers(init.headers).get("X-Boat-Org")).toBe(org);
       expect(init.redirect).toBe("error");
       const path = url.slice("https://boat.dev/api/v1".length);
       calls.push(`${init.method} ${path}`);
@@ -134,4 +137,58 @@ test("too little budget is rejected before any requests", async () => {
     ),
   ).toEqual({ failed: "preflight", cleanupVerified: true });
   expect(fake.calls).toEqual([]);
+});
+
+test("personal billing requires separate consent and sufficient included time and starts", async () => {
+  const args = ["--live", "--org", "personal", "--hourly-usd", "0.018", "--max-usd", "0.01"];
+  const env = {
+    PAWS_VM_SMOKE_BOAT_TOKEN: "synthetic",
+    PAWS_VM_SMOKE_CONFIRM: "create-one-disposable-vm",
+    PAWS_VM_SMOKE_BOAT_WALLET: "dedicated-no-auto-top-up",
+  };
+  expect(() => boatOptions(args, env)).toThrow("Explicit consent");
+  env.PAWS_VM_SMOKE_BOAT_WALLET = "personal-included-time";
+  const personal = boatOptions(args, env)!;
+  expect(() =>
+    boatOptions(
+      args.map((arg) => (arg === "personal" ? "team_canary" : arg)),
+      env,
+    ),
+  ).toThrow("Explicit consent");
+  const remaining = { remaining: 2 };
+  const limits = {
+    canStart: true,
+    starts: { minute: remaining, hour: remaining, day: remaining },
+    features: [{ key: "networkControls", available: true }],
+    subscriptionRemainingSeconds: 1200,
+  };
+  async function drive(overrides: object) {
+    const fake = provider(undefined, "personal");
+    const result = await verifyBoat(personal, {
+      uuid,
+      report() {},
+      async wait() {},
+      async fetch(url, init) {
+        if (url === "https://boat.dev/api/v1/limits?include=features") {
+          expect(new Headers(init.headers).get("X-Boat-Org")).toBe("personal");
+          return Response.json({ ...limits, ...overrides });
+        }
+        return fake.fetch(url, init);
+      },
+    });
+    return { result, fake };
+  }
+  for (const refusal of [
+    { features: [] },
+    { subscriptionRemainingSeconds: 1199 },
+    { starts: { ...limits.starts, day: { remaining: 1 } } },
+  ]) {
+    const { result, fake } = await drive(refusal);
+    expect(result.failed).toBe("preflight");
+    expect(fake.creates).toHaveLength(0);
+  }
+  const { result, fake } = await drive({});
+  expect(result).toEqual({ failed: null, cleanupVerified: true });
+  expect(fake.creates).toHaveLength(1);
+  expect(fake.creates[0]).toMatchObject({ org: "personal", ttlSeconds: 600, noEnv: true });
 });
