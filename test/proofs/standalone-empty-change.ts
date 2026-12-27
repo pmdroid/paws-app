@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { getItemCandidateSteps, getWorkItemSteps } from "../../src/db";
+import { getWorkItemSteps } from "../../src/db";
 import { findOpenQuestion } from "../../src/questions";
 import { migratedHome } from "../helpers";
 import { folderState, ownersFolder } from "../local-folder";
@@ -105,13 +105,15 @@ export default {
       }
       await wait("completed");
       const item = (await store.run((q) => getWorkItemSteps(q, itemId)))!;
+      const change = await paws.request(`/api/work/local-change?item=${itemId}`);
       proof.expect(
-        "the owner completed without review or a candidate branch",
+        "the owner completed without review or a branch to accept",
         item.state === "completed" &&
           turns === 2 &&
           item.acceptedHead === null &&
           !host.ran.some(({ command }) => command.type === "review") &&
-          !(await store.run((q) => getItemCandidateSteps(q, itemId))),
+          change.ok &&
+          (await change.json()) === null,
         { state: item.state, turns },
       );
       proof.expect(
