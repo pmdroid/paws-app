@@ -35,6 +35,7 @@ import {
   sealForRunner,
   type RunnerResult,
   type RunnerPluginAgentTarget,
+  type OpenRouterRoute,
 } from "../runner-protocol";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import {
@@ -110,6 +111,9 @@ import {
   agentAccessProfile,
   nativeAccountValues,
   accountAgentEnv,
+  accountSecretValues,
+  checkRoutedWorkspace,
+  routedBaseEnv,
   minimalAgentEnv,
   reconstructAcpPrompt,
   currentRequest,
@@ -1083,11 +1087,18 @@ function resumedSession(directory: string): string | undefined {
 export function reviewCommandEnv(
   agent: "claude" | "codex",
   env: NodeJS.ProcessEnv,
+  route?: OpenRouterRoute,
 ): NodeJS.ProcessEnv {
-  return env.HOME ? { ...env, ...accountAgentEnv(agent, env.HOME) } : env;
+  if (
+    route &&
+    (!env.HOME || agent !== "codex" || !env.CODEX_HOME || env.MODEL_PROVIDER !== "openrouter")
+  )
+    throw new Error("OpenRouter review requires an isolated Codex account");
+  return env.HOME ? { ...env, ...accountAgentEnv(agent, env.HOME, route) } : env;
 }
 
 async function reviewCommandTurn(input: {
+  route?: OpenRouterRoute;
   redaction: AccountRedaction;
   agent: "claude" | "codex";
   model: string;
@@ -1106,7 +1117,8 @@ async function reviewCommandTurn(input: {
 }): Promise<RunAgentResult> {
   let env: NodeJS.ProcessEnv;
   try {
-    env = reviewCommandEnv(input.agent, input.env);
+    if (input.route) checkRoutedWorkspace(input.agent, input.worktree);
+    env = reviewCommandEnv(input.agent, input.env, input.route);
     input.redaction.remember([
       env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
       env.ANTHROPIC_API_KEY ?? "",
@@ -1150,7 +1162,9 @@ async function reviewCommandTurn(input: {
   const cancelled = input.signal?.aborted === true;
   const ended = {
     role: "reviewer" as const,
-    identity: outcome.producer,
+    identity: input.route
+      ? { ...outcome.producer, provider: input.route.method, model: input.route.model }
+      : outcome.producer,
     ...(outcome.usage?.tokens ? { usage: outcome.usage.tokens } : {}),
     ...(outcome.producer.session ? { sessionId: outcome.producer.session } : {}),
     timedOut: false,
@@ -1294,6 +1308,9 @@ export async function executeRunnerCommand(
       return refuseSignIn(options, job.executionId, command, "Unknown agent on this runner: " + id);
   }
   const binding = executionAccount(command);
+  const route = binding?.account.route;
+  if (route && (!job.credentials || options.resume || options.preserveStalled))
+    throw new Error("OpenRouter requires a fresh managed credential");
   if (
     !checks &&
     (command.type === "login_check" ? command.agent : command.profile.agent) === "grok"
@@ -1554,7 +1571,9 @@ export async function executeRunnerCommand(
     try {
       if (!binding) return [];
       return [
-        ...agents.flatMap((name) => Object.values(accountAgentEnv(name, keysHome))),
+        ...(route ? [binding.agent] : agents).flatMap((name) =>
+          accountSecretValues(accountAgentEnv(name, keysHome, route)),
+        ),
         ...nativeAccountValues(home, binding.agent),
         ...(keysHome === home ? [] : nativeAccountValues(keysHome, binding.agent)),
       ];
@@ -2061,7 +2080,7 @@ export async function executeRunnerCommand(
     /* Security: The runner's own bin folder (its Bun, mise, launchers) never reaches the task.
      * Paws starts those by absolute path; a repo that needs Bun declares it in mise.toml.
      */
-    const agentEnv = minimalAgentEnv({
+    const agentEnv = (route ? routedBaseEnv : minimalAgentEnv)({
       PATH: "/usr/local/bin:/usr/bin:/bin",
       ...(process.env.DOCKER_HOST ? { DOCKER_HOST: process.env.DOCKER_HOST } : {}),
       ...options.launch?.env,
@@ -2080,6 +2099,7 @@ export async function executeRunnerCommand(
           runDirectory: runTemp,
           sourceEnv: agentEnv,
           codexTurnHome: codexTurn.directory,
+          openRouterModel: route?.model,
         }),
       );
     if (command.type === "run" && command.githubRead && options.githubRead)
@@ -2245,6 +2265,7 @@ export async function executeRunnerCommand(
           : talk?.resumeSessionId;
     const agent: RunAgentOptions = {
       ...options.launch,
+      route,
       requireProviderSession: !!provider,
       ...(temporary
         ? {
@@ -2438,7 +2459,9 @@ export async function executeRunnerCommand(
             const limits = claudeLimits(event.update["_meta"]?.["_claude/rateLimit"]);
             if (limits.length) agentLimits = limits;
             tokens = Math.max(tokens, event.update.used ?? 0);
-            if (event.update.cost != null) sessionCost = event.update.cost;
+            const cost = event.update.cost;
+            if (cost != null)
+              sessionCost = route?.agent === "claude" && cost.amount > 0 ? undefined : cost;
           }
           emit({ type: "acp", event: compactAcpEvent(event) });
           waits.observe(event);
@@ -2625,6 +2648,7 @@ export async function executeRunnerCommand(
     const launch = options.runAgent ?? runAgent;
     const checkedLaunch = async (input: RunAgentOptions) => {
       if (!codexTurn) return launch(input);
+      if (route) checkRoutedWorkspace(route.agent, input.worktreePath);
       exitPending = true;
       const result = await launch(input);
       if (!result.agentExited) throw codexFailure;
@@ -2694,6 +2718,7 @@ export async function executeRunnerCommand(
                     : `Running Claude /code-review ${base.slice(0, 7)}..${command.repository.baseSha.slice(0, 7)}.`,
               });
               return reviewCommandTurn({
+                route,
                 redaction,
                 agent: agentName,
                 model: command.profile.model!,

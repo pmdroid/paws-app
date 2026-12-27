@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../src/acp";
 import { REVIEW_COMMAND_RULE } from "../src/closeout-spec";
+import type { OpenRouterRoute } from "../src/runner-protocol";
 import type { RunnerJob } from "../src/runner-execution";
 import { RUNNER_BIN_DIR, runnerMiseDirectories } from "../src/runner-mise";
 import { executeRunnerCommand } from "../src/runner-worker";
@@ -36,6 +37,7 @@ async function reviewOnRunner(input: {
   failWithToken?: boolean;
   withRuntime?: boolean;
   managed?: boolean;
+  route?: OpenRouterRoute;
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-review-"));
   roots.push(root);
@@ -68,7 +70,12 @@ async function reviewOnRunner(input: {
     mkdirSync(join(accountHome, ".paws"), { recursive: true });
     writeFileSync(
       join(accountHome, ".paws/api-key.json"),
-      JSON.stringify({ kind: "api_key", agent: input.agent, key: input.apiKey }),
+      JSON.stringify({
+        kind: "api_key",
+        agent: input.agent,
+        key: input.apiKey,
+        route: input.route,
+      }),
     );
   }
   if (input.oauthToken !== undefined)
@@ -106,6 +113,9 @@ esac
       `  argv: process.argv.slice(2), cwd: process.cwd(), home: process.env.HOME,\n` +
       `  codexHome: process.env.CODEX_HOME, token: process.env.CLAUDE_CODE_OAUTH_TOKEN,\n` +
       `  head: execSync("git rev-parse HEAD", { encoding: "utf8" }).trim(),\n` +
+      (input.route
+        ? `  routedKey: !!process.env.OPENAI_API_KEY, provider:process.env.MODEL_PROVIDER, config: require("node:fs").readFileSync(process.env.CODEX_HOME+"/config.toml","utf8"),\n`
+        : "") +
       (input.withRuntime
         ? `  path: process.env.PATH,
   runtimePath: process.env.PAWS_RUNTIME_PATH,
@@ -144,13 +154,13 @@ esac
       workspaceId: "workspace",
       runId: "run",
       itemId: "item",
-      account: RUNNER_ACCOUNT,
+      account: { ...RUNNER_ACCOUNT, route: input.route },
       generation: 1,
       issuedAt: 1,
       expiresAt: Date.now() + 60_000,
       profile: {
         agent: input.agent,
-        model: "review-model",
+        model: input.route?.model ?? "review-model",
         ...(input.effort ? { effort: input.effort } : {}),
       },
       repository: { id: "acme/repo", baseSha: head },
@@ -190,6 +200,9 @@ esac
     try {
       return JSON.parse(readFileSync(record, "utf8")) as {
         argv: string[];
+        routedKey?: boolean;
+        provider?: string;
+        config?: string;
         cwd: string;
         home: string;
         codexHome: string;
@@ -445,3 +458,39 @@ test("a managed native Codex review uses a private turn home", async () => {
   expect(ran?.home).toBe(accountHome);
   expect(ran?.codexHome).toContain("/.paws-codex-");
 });
+
+test("a managed OpenRouter Codex review uses the selected model and isolated provider", async () => {
+  const route = {
+    accountId: RUNNER_ACCOUNT.accountId,
+    method: "openrouter",
+    agent: "codex",
+    revision: 1,
+    model: "example/one:free",
+  } as const;
+  const apiKey = "synthetic-review-key";
+  const { ran, result, accountHome } = await reviewOnRunner({
+    agent: "codex",
+    managed: true,
+    route,
+    apiKey,
+    events: [
+      { type: "thread.started", thread_id: "thread-1" },
+      { type: "item.completed", item: { type: "agent_message", text: "[]" } },
+      { type: "turn.completed" },
+    ],
+  });
+  expect(result.run).toMatchObject({
+    stopReason: "end_turn",
+    identity: { session: "thread-1", provider: "openrouter", model: route.model },
+  });
+  expect(ran?.argv.slice(0, 4)).toEqual(["exec", "review", "--model", route.model]);
+  expect(ran?.codexHome).not.toBe(join(accountHome, ".codex"));
+  expect(ran?.routedKey).toBe(true);
+  expect(ran?.provider).toBe("openrouter");
+  expect(Bun.TOML.parse(ran!.config!)).toMatchObject({
+    model_provider: "openrouter",
+    review_model: route.model,
+    model: route.model,
+  });
+  expect(JSON.stringify({ ran, result })).not.toContain(apiKey);
+}, 20_000);

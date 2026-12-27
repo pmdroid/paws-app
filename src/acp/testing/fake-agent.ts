@@ -24,6 +24,21 @@ const script: FakeScript = scriptPath
 
 const state: FakeResult = {
   methods: [],
+  ...(script.inspectRoute
+    ? {
+        route: {
+          proxy: present("HTTPS_PROXY"),
+          oauth: present("CLAUDE_CODE_OAUTH_TOKEN"),
+          claude: present("ANTHROPIC_AUTH_TOKEN"),
+          empty: process.env.ANTHROPIC_API_KEY === "",
+          isolated: process.env.CLAUDE_CONFIG_DIR?.endsWith("/claude-home"),
+          base: process.env.ANTHROPIC_BASE_URL,
+          model: process.env.ANTHROPIC_MODEL,
+          codex: present("OPENAI_API_KEY"),
+          provider: process.env.MODEL_PROVIDER,
+        },
+      }
+    : {}),
   argv: process.argv.slice(4),
   cwd: process.cwd(),
   env: {
@@ -303,6 +318,15 @@ async function handle(message: {
       },
     });
     send({ jsonrpc: "2.0", id: message.id, result: { configOptions: configOptions() } });
+    return;
+  }
+
+  if (message.method === "session/set_title") {
+    state.sessionTitle = message.params;
+    persist();
+    if (script.titleError)
+      send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: script.titleError } });
+    else send({ jsonrpc: "2.0", id: message.id, result: {} });
     return;
   }
 

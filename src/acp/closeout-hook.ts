@@ -17,6 +17,7 @@ import {
 import { join, resolve } from "node:path";
 import { parse, stringify, type TomlTable } from "smol-toml";
 import type { WorkspaceHook } from "../core";
+import { OpenRouterRouteSchema } from "../runner-protocol";
 import type { RunAgentOptions } from "./types";
 import {
   codexHookTrust,
@@ -262,6 +263,7 @@ export async function installCloseoutStopHook(input: {
   skillRoot?: string;
   codexSkills?: string;
   codexTurnHome?: string;
+  openRouterModel?: string;
   codexNetworkAccess?: boolean;
   closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
   waitMs?: number;
@@ -291,28 +293,21 @@ export async function installCloseoutStopHook(input: {
     return {
       scriptPath,
       env: {},
-      sessionMeta: claudeStopMeta(bunPath, scriptPath, workspace, input.closeoutStopLimits),
+      sessionMeta: claudeStopMeta(
+        bunPath,
+        scriptPath,
+        workspace,
+        input.closeoutStopLimits,
+        !!input.openRouterModel,
+      ),
     };
   }
-  const overlay = input.codexTurnHome ?? join(input.runDirectory, "codex-home");
-  const hooksPath = join(overlay, "hooks.json");
-  const sourceConfig = await linkCodexHome(
-    codexSourceHome(input.sourceEnv),
-    overlay,
-    input.codexSkills,
-  );
-  const document = codexHooksDocument(closeoutStopCommand(bunPath, scriptPath), workspace);
-  await replaceCodexFile(hooksPath, JSON.stringify(document) + "\n");
-  await writeCodexRunConfig(
-    overlay,
-    codexConfigWithTrustedHooks(
-      sourceConfig ?? "",
-      codexHookTrust(hooksPath, document.hooks, codexHookHash),
-    ),
-    input.codexNetworkAccess,
-  );
-  await chmod(overlay, 0o700);
-  return { scriptPath, env: { CODEX_HOME: overlay } };
+  const command =
+    input.openRouterModel === undefined
+      ? closeoutStopCommand(bunPath, scriptPath)
+      : `unset OPENAI_API_KEY && exec ${shellQuote(bunPath)} --no-env-file ${shellQuote(scriptPath)}`;
+  const document = codexHooksDocument(command, workspace);
+  return { scriptPath, env: await installCodexRunHome(input, document) };
 }
 
 function claudeStopMeta(
@@ -320,6 +315,7 @@ function claudeStopMeta(
   scriptPath: string,
   workspace: readonly InstalledWorkspaceHook[],
   limits: RunAgentOptions["closeoutStopLimits"],
+  routed: boolean,
 ): Record<string, unknown> {
   return {
     claudeCode: {
@@ -331,8 +327,10 @@ function claudeStopMeta(
               hooks: [
                 {
                   type: "command",
-                  command: bunPath,
-                  args: [scriptPath],
+                  command: routed ? "/usr/bin/env" : bunPath,
+                  args: routed
+                    ? ["-u", "ANTHROPIC_AUTH_TOKEN", bunPath, "--no-env-file", scriptPath]
+                    : [scriptPath],
                   timeout: CLOSEOUT_STOP_TIMEOUT_SECONDS,
                 },
               ],
@@ -377,21 +375,73 @@ function codexSourceHome(env: NodeJS.ProcessEnv): string | undefined {
   return undefined;
 }
 
-export async function installCodexRunHome(input: {
-  runDirectory: string;
-  sourceEnv: NodeJS.ProcessEnv;
-  codexSkills?: string;
-  codexTurnHome?: string;
-  codexNetworkAccess?: boolean;
-}): Promise<Record<string, string>> {
+function openRouterConfig(model: string) {
+  if (!OpenRouterRouteSchema.shape.model.safeParse(model).success)
+    throw new Error("Invalid OpenRouter model");
+  return stringify({
+    model,
+    review_model: model,
+    model_provider: "openrouter",
+    model_providers: {
+      openrouter: {
+        name: "OpenRouter",
+        base_url: "https://openrouter.ai/api/v1",
+        env_key: "OPENAI_API_KEY",
+        wire_api: "responses",
+      },
+    },
+    agents: { default_subagent_model: model },
+    memories: { extract_model: model, consolidation_model: model, generate_memories: false },
+    features: {
+      multi_agent: false,
+      multi_agent_v2: false,
+      memories: false,
+      api_key_model_discovery: false,
+    },
+    shell_environment_policy: { filters: { OPENAI_API_KEY: "exclude" } },
+  });
+}
+
+export async function installCodexRunHome(
+  input: {
+    runDirectory: string;
+    sourceEnv: NodeJS.ProcessEnv;
+    codexSkills?: string;
+    codexTurnHome?: string;
+    codexNetworkAccess?: boolean;
+    openRouterModel?: string;
+  },
+  document?: { hooks: AgentHooks },
+): Promise<Record<string, string>> {
   await mkdir(input.runDirectory, { recursive: true, mode: 0o700 });
   const overlay = input.codexTurnHome ?? join(input.runDirectory, "codex-home");
-  const source = await linkCodexHome(codexSourceHome(input.sourceEnv), overlay, input.codexSkills, [
-    "config.toml",
-  ]);
-  await writeCodexRunConfig(overlay, source ?? "", input.codexNetworkAccess);
+  let config: string;
+  const env: Record<string, string> = { CODEX_HOME: overlay };
+  if (input.openRouterModel !== undefined) {
+    config = openRouterConfig(input.openRouterModel);
+    await mkdir(overlay, { mode: 0o700 });
+    if (input.codexSkills) await linkCodexSkills(undefined, overlay, input.codexSkills);
+    env.MODEL_PROVIDER = "openrouter";
+  } else {
+    config =
+      (await linkCodexHome(
+        codexSourceHome(input.sourceEnv),
+        overlay,
+        input.codexSkills,
+        document ? undefined : ["config.toml"],
+      )) ?? "";
+  }
+  if (document) {
+    const hooksPath = join(overlay, "hooks.json");
+    await replaceCodexFile(hooksPath, JSON.stringify(document) + "\n");
+    config = codexConfigWithTrustedHooks(
+      config,
+      codexHookTrust(hooksPath, document.hooks, codexHookHash),
+    );
+  }
+  await writeCodexRunConfig(overlay, config, input.codexNetworkAccess);
   await chmod(overlay, 0o700);
-  return { CODEX_HOME: overlay };
+  return env;
 }
 
 async function writeCodexRunConfig(
