@@ -52,7 +52,12 @@ import {
   type PluginInputs,
 } from "../plugins";
 import { closeoutStages, type VerifyRegistration } from "./verify-stages";
-import { stageToolCommand, stageToolCommandsEnabled, stageToolResult } from "./stage-tool";
+import {
+  StageToolBlocked,
+  stageToolCommand,
+  stageToolCommandsEnabled,
+  stageToolResult,
+} from "./stage-tool";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { readLegacyRunProfile } from "./run-profile-backfill";
@@ -644,6 +649,7 @@ import {
   workAccountPolicySteps,
   hasLiveIssueVm,
   latestItemIssueVmSteps,
+  DEDICATED_CHECK_RUNNER_REQUIRED,
   workspaceKeyWaitLine,
   workspaceMemberSteps,
   lockWorkRelationsSteps,
@@ -7408,6 +7414,10 @@ export class Orchestrator {
                     pawsRoot: this.options.pawsRoot,
                     checkpoint: false,
                     ...(deps.signal ? { signal: deps.signal } : {}),
+                  }).catch((error: unknown) => {
+                    if (error instanceof Error && error.message === DEDICATED_CHECK_RUNNER_REQUIRED)
+                      throw new StageToolBlocked(DEDICATED_CHECK_RUNNER_REQUIRED);
+                    throw error;
                   });
                   await assertCurrent();
                   return stageToolResult(tool.name, result);
