@@ -49,8 +49,6 @@ The ones that this Paws doesn't have yet are listed under **Available** in **Wor
 - **Built from this Paws' source:** the plugin isn't on npm yet, and Paws runs from a clone of this repository. Paws builds the plugin from the folder in that clone, with the same code that Paws itself runs from. Building takes a few seconds. After you pull new commits or change the plugin's folder, select **Update** to build it again.
 - **Install it from a file:** the plugin isn't on npm yet, and Paws runs from a package without its source. [Build the file](#build-our-plugins-as-files) on a computer with a clone.
 
-A Paws that [opens without sign-in](workspace-access.md#open-paws-on-your-own-computer) can't connect GitHub or Linear, so it doesn't list GitHub, Linear and GitHub Issues.
-
 ### Build our plugins as files
 
 Build the files from the source of the Paws version that you run. In the last command, name the plugins you want:

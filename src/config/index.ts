@@ -51,6 +51,8 @@ export {
   maxAwakeMsFrom,
   roleOf,
   installedPluginsOff,
+  integrationEnvironment,
+  linearOrGitHubCredential,
   signInModeOf,
   startupSettings,
 } from "./runtime";
@@ -68,7 +70,6 @@ export {
   saveGitHubWebhookSecrets,
   savedGitHubWebhookSecrets,
 } from "./github-app";
-export { integrationEnvironment, linearOrGitHubCredential } from "./saved-sign-in";
 export {
   ENV_SETTINGS,
   envSetting,

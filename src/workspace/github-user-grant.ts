@@ -16,6 +16,9 @@ type StoredGrant = {
 const REFRESH_MARGIN_MS = 5 * 60_000;
 const UNKEPT = "GitHub did not return a user token Paws can keep.";
 
+// Invariant: One queue for the whole process, because GitHub takes a refresh token only once and a local Paws makes these grants for each request.
+const queues = new Map<string, Promise<void>>();
+
 export function createGitHubUserGrants(options: {
   store: Db;
   secretsDir: string;
@@ -25,9 +28,8 @@ export function createGitHubUserGrants(options: {
 }) {
   const now = options.now ?? Date.now;
   const http = options.fetch ?? fetch;
-  const queues = new Map<string, Promise<void>>();
   function serial<T>(workspaceId: string, userId: string, run: () => Promise<T>): Promise<T> {
-    const key = `${workspaceId}\0${userId}`;
+    const key = `${options.secretsDir}\0${workspaceId}\0${userId}`;
     const next = (queues.get(key) ?? Promise.resolve()).then(run);
     const settled = () => undefined;
     const tail = next.then(settled, settled);
@@ -94,6 +96,9 @@ export function createGitHubUserGrants(options: {
       journalCaught(caught, "github-user-grant.refresh", null);
       return null;
     }
+    // Why: An incorrect App secret says nothing about the member's grant. Keep it for the repaired client.
+    const error = body && typeof body === "object" && "error" in body ? body.error : null;
+    if (error === "invalid_client" || error === "incorrect_client_credentials") return null;
     const refused = "error" in Object(body) && response.status < 500 && response.status !== 429;
     if (!refused && !response.ok) return null;
     const refreshed = refused ? null : parseGrant(grant.githubId, body, now());

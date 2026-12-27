@@ -30,18 +30,21 @@ import {
   type Steps,
 } from "../db";
 import {
+  GITHUB_APP_CALLBACK,
   holdWorkspaceSessionSteps,
   readWorkspaceJson,
   requestWorkspaceSessionSteps,
   validWorkspaceCsrf,
+  type WorkspaceMode,
 } from "../workspace";
 import type { GitHubStatusCache } from "./github-status-cache";
 import type { GitHubSetupCalls } from "./github-setup-calls";
+import { gitHubSetupOrigin } from "./github-setup-origin";
 import type { InstallationRepositoryCache } from "./github-installation-cache";
 import { dashboardUrl } from "../dashboard-links";
 
 const START = "/api/workspaces/github-setup";
-const CALLBACK = "/auth/github-app/callback";
+const CALLBACK = GITHUB_APP_CALLBACK;
 const KIND = "repository-setup";
 type Pending = {
   state_hash: string;
@@ -61,6 +64,7 @@ export function createGitHubRepositorySetup(options: {
   store: Db;
   home: string;
   origin: string;
+  mode?: WorkspaceMode;
   github: GitHubSetupCalls;
   teams: (
     request: Request,
@@ -75,8 +79,7 @@ export function createGitHubRepositorySetup(options: {
   const now = options.now ?? Date.now;
   const http = options.fetch ?? fetch;
   const activation = createWorkspaceGitHubActivation(store, options.home);
-  const origin = new URL(options.origin).origin;
-  if (!origin.startsWith("https://")) throw new Error("GitHub setup requires HTTPS.");
+  const origin = gitHubSetupOrigin(options.origin, options.mode);
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
     if (url.pathname !== START && url.pathname !== CALLBACK) return null;

@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt, lte } from "drizzle-orm";
+import { and, asc, count, eq, gt, isNotNull, isNull, lte } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import {
   auditWorkspaceAccessSteps,
@@ -364,6 +364,26 @@ export function* holdGitHubAdminSteps(q: Q, workspaceId: string, userId: string,
   if (!admin) throw new Error("The same active GitHub administrator is required.");
 }
 
+/* Security: The owner of a local Paws never signs in with GitHub, so the account that they linked under Your account names them. In a Paws with sign-in a link starts no work. */
+function* linkedLocalOwnerSteps(q: Q, workspaceId: string, githubId: number) {
+  const { workspaceUser: user, verifiedGithubAttribution: link } = q.t;
+  return yield* q.one(
+    q.orm
+      .select({ userId: user.id })
+      .from(link)
+      .innerJoin(user, eq(user.id, link.userId))
+      .where(
+        and(
+          eq(user.localOwner, 1),
+          eq(link.workspaceId, workspaceId),
+          eq(link.githubId, githubId),
+          isNotNull(link.consentedAt),
+          isNull(link.revokedAt),
+        ),
+      ),
+  );
+}
+
 export function* githubIssueMemberSteps(
   q: Q,
   workspaceId: string,
@@ -371,9 +391,10 @@ export function* githubIssueMemberSteps(
   githubId: number,
 ) {
   const user = q.t.workspaceUser;
-  const row = yield* q.one(
+  const signedIn = yield* q.one(
     q.orm.select({ userId: user.id }).from(user).where(eq(user.githubId, githubId)),
   );
+  const row = signedIn ?? (yield* linkedLocalOwnerSteps(q, workspaceId, githubId));
   if (!row) return null;
   const member = yield* workspaceMemberSteps(q, workspaceId, row.userId);
   if (!workspaceMemberUsable(member) || !["admin", "member"].includes(member.role)) return null;

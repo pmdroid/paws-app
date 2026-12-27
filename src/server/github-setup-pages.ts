@@ -1,5 +1,6 @@
 import type { Db } from "../db";
 import type { HostConnection } from "../plugins";
+import type { WorkspaceMode } from "../workspace";
 import { createHostedGitHubConnect } from "./github-connect";
 import { createInstallationRepositoryCache } from "./github-installation-cache";
 import { createGitHubRepositorySetup } from "./github-repository-setup";
@@ -7,6 +8,7 @@ import type { GitHubSetupCalls } from "./github-setup-calls";
 import { createGitHubStatusCache } from "./github-status-cache";
 
 type Workspace = {
+  mode: WorkspaceMode;
   origin: string;
   repositoryTeams(
     request: Request,
@@ -23,17 +25,22 @@ export function createGitHubSetupPages(options: {
   github: GitHubSetupCalls;
   repositories: Parameters<typeof createInstallationRepositoryCache>[0]["read"];
   workspace: () => Promise<Workspace>;
+  /* Why: Where webhooks reach a local Paws. Null when they can't. */
+  localWebhookOrigin: string | null;
 }) {
   const cache = createGitHubStatusCache();
   const installations = createInstallationRepositoryCache({ read: options.repositories });
   return {
     async connect(request: Request): Promise<Response | null> {
       const workspace = await options.workspace();
+      const local = workspace.mode === "local";
       const shared = {
         store: options.store,
         home: options.home,
         github: options.github,
-        origin: workspace.origin,
+        // Security: A local Paws has two names for itself. `refuseLocalRequest` let only those two or its tailnet address through.
+        origin: local ? new URL(request.url).origin : workspace.origin,
+        mode: workspace.mode,
         cache,
       };
       const setup = createGitHubRepositorySetup({
@@ -41,7 +48,13 @@ export function createGitHubSetupPages(options: {
         installations,
         teams: (setupRequest, signal) => workspace.repositoryTeams(setupRequest, signal),
       });
-      return (await setup(request)) ?? createHostedGitHubConnect(shared)(request);
+      return (
+        (await setup(request)) ??
+        createHostedGitHubConnect({
+          ...shared,
+          ...(local ? { webhookOrigin: options.localWebhookOrigin } : {}),
+        })(request)
+      );
     },
     repositoriesChanged: (connection: HostConnection) => installations.refresh(connection),
     sweep: () => installations.sweep(),

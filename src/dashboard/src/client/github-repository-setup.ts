@@ -2,6 +2,7 @@ import { journalCaught } from "../journal";
 import { loadWhenShown } from "./settings-loads";
 import { renderMarkup } from "./theme";
 import { ago, esc } from "./format";
+import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { githubUrl } from "./github-url";
 import { githubDeliveryLine, type GitHubDelivery } from "./github-delivery";
 import { plainMarkup, settingsCheckbox } from "./settings-forms";
@@ -30,10 +31,17 @@ type Catalog = {
   refreshedAt?: number;
 };
 
-export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: string) {
+export function initializeGitHubRepositorySetup(
+  root: HTMLElement,
+  csrfToken: string,
+  localOwner = false,
+) {
   const connectionHint = "Paws opens pull requests with its GitHub App.";
-  const accessHint =
-    "Select the repositories Paws can work on. Every member can start work on every repository you choose.";
+  const accessHint = `Select the repositories Paws can work on.${localOwner ? "" : " Every member can start work on every repository you choose."}`;
+  // Why: A local Paws has no sign-in page. Opening its dashboard again gives the owner a session.
+  const [signInPath, signInLabel] = localOwner
+    ? [`${DASHBOARD_PATH}/settings/integrations`, "Open this page again"]
+    : ["/auth/github", "Sign in again"];
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
   section.dataset.settingsPage = "integrations";
@@ -104,7 +112,7 @@ export function initializeGitHubRepositorySetup(root: HTMLElement, csrfToken: st
     }
     fill(
       actions,
-      `${requiresSignIn ? `<a class="btn primary" href="/auth/github" data-signin>Sign in again</a>` : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
+      `${requiresSignIn ? `<a class="btn primary" href="${signInPath}" data-signin>${signInLabel}</a>` : catalog?.signedIn ? '<button class="btn" type="button" data-login>Switch GitHub account</button>' : '<button class="btn primary" type="button" data-login>Sign in with GitHub</button>'}${catalog?.signedIn && installationUrl ? `<a class="btn" href="${esc(githubUrl(installationUrl, "install"))}" target="_blank" rel="noopener noreferrer" data-install>Choose repositories on GitHub</a>` : ""}<button class="btn" type="button" data-refresh>Refresh repositories</button>`,
     );
     for (const button of actions.querySelectorAll<HTMLButtonElement>("button"))
       button.disabled = pending;

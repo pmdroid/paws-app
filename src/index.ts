@@ -443,7 +443,6 @@ import {
   canAct,
   createAdminLink,
   startWorkspaceAccess,
-  localRefusesPlugin,
   startLocalWorkspaceAccess,
   decideWorkspaceMode,
   delegatorCommitCredit,
@@ -646,7 +645,6 @@ function readSignIn(envSource: EnvSource, publicDashboard: boolean): SignInSetti
 /* Security: Decided once, before anything is served. A refused setting or a database that can't be read stops the start. A Paws without its sign-in settings starts, but opens nothing. */
 async function modeAtStart(
   store: Db,
-  envSource: EnvSource,
   paths: PawsPaths,
   input: { signIn: SignInSetting | null; publicDashboard: boolean },
 ): Promise<{ local: boolean; closed: string | null }> {
@@ -656,7 +654,7 @@ async function modeAtStart(
     local: input.signIn === "local",
     publicDashboard: input.publicDashboard,
     credential: async () =>
-      linearOrGitHubCredential(envSource, secretsDir) ??
+      linearOrGitHubCredential(secretsDir) ??
       ((await linearSignInSaved(store, secretsDir)) ? "a Linear sign-in" : null),
   });
   if ("mode" in start) {
@@ -734,15 +732,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await database.close().catch(() => undefined);
       throw error;
     });
-  const { local, closed: closedReason } = await modeAtStart(
-    database.store,
-    envSource,
-    paths,
-    startup,
-  ).catch(async (error: unknown) => {
-    await database.close().catch(() => undefined);
-    throw error;
-  });
+  const { local, closed: closedReason } = await modeAtStart(database.store, paths, startup).catch(
+    async (error: unknown) => {
+      await database.close().catch(() => undefined);
+      throw error;
+    },
+  );
   if (closedReason !== null && components.web) console.warn(closedReason);
   const localWebhooks = runtime.localWebhooks;
   if (localWebhooks !== null && !local) {
@@ -787,7 +782,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     folder: paths.tmpDir,
     off: pluginsOff,
     vmHost,
-    githubSignIn,
+    githubPeople: githubSignIn || local,
     codeHost: options?.gitHub !== undefined,
     runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
     runsLinear: (plugin) => linearEngineOf(plugin) !== null,
@@ -996,7 +991,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       }) ?? []),
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
-      ...(githubSignIn && issueTracker ? [{ definition: issueTracker.definition }] : []),
+      ...((githubSignIn || local) && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
     return {
       ...registry,
@@ -1053,6 +1048,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (!workspace) throw new Error("Paws has no workspace to connect.");
         return workspace.access;
       },
+      localWebhookOrigin: localWebhooks?.url ?? null,
     });
   const codeHost = activeCodeHost(
     codeHostEngine ? [codeHostEngine.plugin({ setup: setupPages?.connect })] : [],
@@ -1235,7 +1231,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     registry: createNpmRegistry(),
     savedVmKeys: () => savedVmProviderKeys(paths.home),
-    ...(local ? { refused: localRefusesPlugin } : {}),
     running: (name) =>
       installedPlugins.starts.get(name)?.some(({ problem }) => problem === null) ?? false,
     usedExporters: async () => {
@@ -1362,6 +1357,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } else if (local) {
     workspace = startLocalWorkspaceAccess({
       linearMissing: !hasLinear,
+      codeHostMissing: codeHost === null,
+      githubAttributionClient: githubAppClient,
       store,
       secretsDir: paths.secretsDir,
       interruptItem: async (itemId) => {
@@ -1991,7 +1988,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const forWorkspace = (id: string) =>
     pluginSettings(store, async () => id, { installations: vmPlugins.installations });
   const githubIssues =
-    githubSignIn && codeHostEngine && issueTracker
+    (githubSignIn || local) && codeHostEngine && issueTracker
       ? createGitHubIssueRoutes(
           store,
           issueIntake,

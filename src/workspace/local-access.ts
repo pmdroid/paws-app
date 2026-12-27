@@ -1,32 +1,20 @@
 import { localOwnerSteps, type Db } from "../db";
 import { createWorkspaceAccess, type WorkspaceAccess, type WorkspaceClient } from "./access";
+import { GITHUB_APP_CALLBACK, GITHUB_ATTRIBUTION_CALLBACK } from "./github-callbacks";
 import {
+  cookieValue,
   issueWorkspaceSession,
   LOCAL_WORKSPACE_COOKIE,
   localWorkspaceSessionCookie,
   type RequestedWorkspaceSession,
 } from "./session";
 
-const NOT_CONNECTABLE =
-  "This Paws is local and has one owner. It can't connect GitHub or invite people.";
-const CODE_HOST_SOURCES = ["github", "github-issues"];
-const SOURCES_PATH = "/api/settings/issue-sources";
-const CONNECT_PATHS = [
-  "/api/workspaces/github-app",
-  "/api/workspaces/github-connect",
-  "/api/workspaces/github-setup",
-  "/api/workspaces/github-integration",
-  "/api/workspaces/github-attribution",
-  "/api/workspaces/invites",
-  ...CODE_HOST_SOURCES.map((source) => `${SOURCES_PATH}/${source}`),
-];
+const NO_INVITES = "This Paws is local and has one owner. It can't invite people.";
+const INVITES_PATH = "/api/workspaces/invites";
+const CODE_HOST_CALLBACKS: readonly string[] = [GITHUB_APP_CALLBACK, GITHUB_ATTRIBUTION_CALLBACK];
 const SIGN_IN_PATH = /^\/(setup|auth|onboard)(\/|$)/;
 const SOURCE_CALLBACK = /^\/api\/settings\/issue-sources\/[a-z][a-z0-9-]*\/callback$/;
-/* Invariant: The routes above refuse to connect the same ones, so a local Paws doesn't offer them. */
-export const localRefusesPlugin = ({ kind, id }: Readonly<{ kind: string; id: string }>) =>
-  kind === "code-host" || (kind === "issue-provider" && CODE_HOST_SOURCES.includes(id));
-const under = (paths: readonly string[], path: string) =>
-  paths.some((entry) => path === entry || path.startsWith(`${entry}/`));
+const under = (entry: string, path: string) => path === entry || path.startsWith(`${entry}/`);
 
 export type LocalRequestFacts = Readonly<{
   peer: string | null;
@@ -149,11 +137,44 @@ function isIssueSourceCallback(request: Request): boolean {
   return request.method === "GET" && SOURCE_CALLBACK.test(new URL(request.url).pathname);
 }
 
+/* Why: GitHub sends the browser back to a page of Paws, and the strict local cookie stays behind on that way. This page opens the same address once more from Paws itself, so the callback finds the owner's session. */
+function reopenedCallback(request: Request): Response | null {
+  const { pathname, search } = new URL(request.url);
+  if (
+    request.method !== "GET" ||
+    !CODE_HOST_CALLBACKS.includes(pathname) ||
+    request.headers.get("sec-fetch-site") !== "cross-site" ||
+    cookieValue(request, LOCAL_WORKSPACE_COOKIE) !== null
+  )
+    return null;
+  const target = `${pathname}${search}`
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  return new Response(
+    `<!doctype html><meta charset="utf-8"><title>Paws</title><meta http-equiv="refresh" content="0;url=${target}"><main><p><a href="${target}">Go on to Paws</a></p></main>\n`,
+    {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'none'",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+      },
+    },
+  );
+}
+
 /* Invariant: How a local Paws opens. The session route signs the one owner in, and every other request needs that session. */
 export function startLocalWorkspaceAccess(options: {
   store: Db;
   linearMissing?: boolean;
+  codeHostMissing?: boolean;
   secretsDir?: string;
+  /* Why: Read for each request, because the owner sets up the GitHub App while Paws runs. */
+  githubAttributionClient?: () => { clientId: string; clientSecret: string } | undefined;
   interruptItem?: (itemId: string) => Promise<void>;
   now?: () => number;
 }) {
@@ -192,8 +213,11 @@ export function startLocalWorkspaceAccess(options: {
   }
   async function handle(request: Request, client?: WorkspaceClient): Promise<Response | null> {
     const path = new URL(request.url).pathname;
-    if (SIGN_IN_PATH.test(path)) return refusal("A local Paws has no sign-in.", 404);
-    if (under(CONNECT_PATHS, path)) return refusal(NOT_CONNECTABLE, 409);
+    if (SIGN_IN_PATH.test(path) && !CODE_HOST_CALLBACKS.includes(path))
+      return refusal("A local Paws has no sign-in.", 404);
+    if (under(INVITES_PATH, path)) return refusal(NO_INVITES, 409);
+    const reopened = reopenedCallback(request);
+    if (reopened !== null) return reopened;
     if (path !== "/api/auth/session" || request.method !== "GET")
       return at(request).handle(request, client);
     const opened = await signedIn(request);
@@ -209,8 +233,11 @@ export function startLocalWorkspaceAccess(options: {
     operations.add(operation);
     return operation.finally(() => operations.delete(operation));
   }
+  const base = at(new Request("http://localhost/"));
   const access: WorkspaceAccess = {
-    ...at(new Request("http://localhost/")),
+    ...base,
+    githubUserToken: (workspaceId, userId) =>
+      track(() => base.githubUserToken(workspaceId, userId)),
     authenticate: (request) => track(() => authenticate(request)),
     repositoryTeams: (request, signal) => track(() => at(request).repositoryTeams(request, signal)),
     handle: (request, client) => track(() => handle(request, client)),

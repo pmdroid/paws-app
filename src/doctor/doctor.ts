@@ -62,7 +62,8 @@ const FIX = {
     "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the secret saved in Paws and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
 } as const;
 
-const NOT_CONNECTED = "not connected; a local Paws can't connect it yet";
+const LOCAL_WITHOUT_WEBHOOK =
+  "no signed GitHub webhook has arrived; without webhooks no work starts from GitHub issues, and comments on pull requests don't reach the agent (docs/standalone.md)";
 const SOURCE_NOT_CONNECTED = "not connected; connect it in Settings › Integrations if you use it";
 
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
@@ -123,16 +124,19 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
   }
   if (facts.webhooks || facts.githubWebhookSecret || facts.githubDelivery) {
     const delivery = facts.githubDelivery ?? null;
-    checks.push(
-      check(
-        "github-webhook",
-        delivery !== null,
-        delivery === null
-          ? "no signed GitHub webhook delivery has arrived"
-          : `last ${delivery.event} delivery at ${new Date(delivery.receivedAt).toISOString()}`,
-        FIX.githubWebhook,
-      ),
-    );
+    if (facts.local && delivery === null)
+      checks.push(note("github-webhook", LOCAL_WITHOUT_WEBHOOK));
+    else
+      checks.push(
+        check(
+          "github-webhook",
+          delivery !== null,
+          delivery === null
+            ? "no signed GitHub webhook delivery has arrived"
+            : `last ${delivery.event} delivery at ${new Date(delivery.receivedAt).toISOString()}`,
+          FIX.githubWebhook,
+        ),
+      );
   }
   return checks;
 }
@@ -206,7 +210,8 @@ const NO_GITHUB_PLUGIN =
   "the GitHub plugin (@pmdroid/paws-plugin-github) isn't running, so work on repositories waits; install or update it and restart Paws";
 
 function codeHostRows(facts: ProbeFacts): readonly DoctorCheck[] {
-  if (facts.local && facts.githubDoctor.appId === null) return [note("github", NOT_CONNECTED)];
+  if (facts.local && facts.githubDoctor.appId === null)
+    return [note("github", SOURCE_NOT_CONNECTED)];
   if (facts.codeHost === null) return [note("github", NO_GITHUB_PLUGIN)];
   const credentials = githubAppCheck(facts.githubDoctor);
   return credentials.ok ? [credentials, ...facts.codeHost] : [credentials];

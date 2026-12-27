@@ -37,10 +37,10 @@ function serve(status: string, setup: Record<string, unknown>) {
   }) as typeof fetch;
 }
 
-async function mount() {
+async function mount(localOwner = false) {
   const root = window.document.createElement("div");
   window.document.body.append(root as never);
-  initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t");
+  initializeGitHubRepositorySetup(root as unknown as HTMLElement, "t", localOwner);
   settingsPageShown("integrations");
   for (
     let i = 0;
@@ -235,7 +235,7 @@ test("a missing installation offers the GitHub App install link", async () => {
   expect(root.querySelector("form, [data-login]")).toBeNull();
 });
 
-test("signing in again goes to GitHub", async () => {
+test("an expired session reopens a local Paws or offers GitHub sign-in", async () => {
   globalThis.fetch = (async () =>
     Response.json({
       status: "needs_connection",
@@ -243,4 +243,8 @@ test("signing in again goes to GitHub", async () => {
     })) as unknown as typeof fetch;
   const root = await mount();
   expect(root.querySelector("[data-signin]")?.getAttribute("href")).toBe("/auth/github");
+  const local = await mount(true);
+  const reopen = local.querySelector("[data-signin]");
+  expect(reopen?.getAttribute("href")).toBe("/dashboard/settings/integrations");
+  expect(reopen?.textContent).toBe("Open this page again");
 });

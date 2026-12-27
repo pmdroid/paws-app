@@ -13,6 +13,7 @@ import {
 } from "../db";
 import { readWorkspaceJson } from "./administration";
 import { type GitHubAppClient, exchangeGitHubUser, githubNoreplyEmail } from "./github-identity";
+import { GITHUB_ATTRIBUTION_CALLBACK, gitHubAppMissing } from "./github-callbacks";
 import { createGitHubUserGrants } from "./github-user-grant";
 import {
   cookieValue,
@@ -23,8 +24,7 @@ import {
 } from "./session";
 
 const PATH = "/api/workspaces/github-attribution";
-const CALLBACK = "/auth/github-attribution/callback";
-const COOKIE = "__Host-paws-attribution";
+const CALLBACK = GITHUB_ATTRIBUTION_CALLBACK;
 const AS_MEMBER = ".pr";
 const NOT_CONFIGURED = "Ask a workspace admin to set up the GitHub App in Settings.";
 
@@ -32,6 +32,7 @@ export function createGitHubAttributionLink(options: {
   store: Db;
   origin: string;
   client: () => GitHubAppClient | undefined;
+  local?: boolean;
   refresh: (workspaceId: string, userId: string) => Promise<void>;
   secretsDir?: string;
   fetch?: typeof fetch;
@@ -39,7 +40,13 @@ export function createGitHubAttributionLink(options: {
 }) {
   const now = options.now ?? Date.now;
   const http = options.fetch ?? fetch;
-  const origin = new URL(options.origin).origin;
+  const { origin, protocol } = new URL(options.origin);
+  // Why: A browser keeps a `Secure` cookie only from HTTPS. Only a local Paws opens without it.
+  const [cookieName, cookieAttributes] =
+    !options.local || protocol === "https:"
+      ? ["__Host-paws-attribution", "Path=/; Secure; HttpOnly; SameSite=Lax"]
+      : ["paws-attribution", "Path=/; HttpOnly; SameSite=Lax"];
+  const notConfigured = options.local ? gitHubAppMissing(true) : NOT_CONFIGURED;
   const { secretsDir } = options;
   // Security: Keep each member's grant operations serialized across App secret rotations.
   const grants =
@@ -69,7 +76,7 @@ export function createGitHubAttributionLink(options: {
     }).toString();
     return {
       authorizeUrl: target.href,
-      cookie: `${COOKIE}=${browser}${pullRequestsAsMember ? AS_MEMBER : ""}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600`,
+      cookie: `${cookieName}=${browser}${pullRequestsAsMember ? AS_MEMBER : ""}; ${cookieAttributes}; Max-Age=600`,
     };
   }
   return {
@@ -134,7 +141,7 @@ export function createGitHubAttributionLink(options: {
             await grants?.clear(binding.workspaceId, binding.userId);
             return reply({ ok: true });
           }
-          if (!client) return reply({ error: NOT_CONFIGURED }, 503);
+          if (!client) return reply({ error: notConfigured }, 503);
           const body = await readWorkspaceJson(request);
           const asMember = record(body) ? body["pullRequestsAsMember"] : undefined;
           if (asMember === false && Object.keys(body as object).length === 1) {
@@ -155,14 +162,14 @@ export function createGitHubAttributionLink(options: {
               400,
             );
           if (asMember === true && grants === undefined)
-            return reply({ error: NOT_CONFIGURED }, 503);
+            return reply({ error: notConfigured }, 503);
           const started = await begin(client, binding, asMember === true);
           return reply({ authorizeUrl: started.authorizeUrl }, 200, {
             "set-cookie": started.cookie,
           });
         }
         const state = url.searchParams.get("state");
-        const cookie = cookieValue(request, COOKIE);
+        const cookie = cookieValue(request, cookieName);
         const asMember = cookie?.endsWith(AS_MEMBER) === true;
         const browser = asMember ? cookie!.slice(0, -AS_MEMBER.length) : cookie;
         if (
@@ -177,7 +184,7 @@ export function createGitHubAttributionLink(options: {
           browserHash: workspaceTokenHash(browser),
           now: now(),
         });
-        if (!client) return reply({ error: NOT_CONFIGURED }, 503);
+        if (!client) return reply({ error: notConfigured }, 503);
         const code = url.searchParams.get("code");
         if (url.searchParams.has("error") || !code || code.length > 4096)
           throw new Error("Authorization not completed.");
@@ -210,7 +217,7 @@ export function createGitHubAttributionLink(options: {
             location: `${origin}${ATTRIBUTION_SETTINGS_PATH}`,
             "cache-control": "no-store",
             "referrer-policy": "no-referrer",
-            "set-cookie": `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`,
+            "set-cookie": `${cookieName}=; ${cookieAttributes}; Max-Age=0`,
           },
         });
       } catch (caughtError3) {

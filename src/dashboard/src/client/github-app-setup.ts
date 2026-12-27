@@ -9,6 +9,7 @@ export async function initializeGitHubAppSetup(
   root: HTMLElement,
   csrfToken: string,
   proceed: (hasWebhookSecret: boolean) => void,
+  localOwner = false,
 ) {
   const section = document.createElement("section");
   section.id = "workspace-github-integration";
@@ -26,7 +27,7 @@ export async function initializeGitHubAppSetup(
     const data = (await response.json()) as {
       configured: boolean;
       canManage: boolean;
-      webhookUrl: string;
+      webhookUrl: string | null;
       permissions: Record<string, string>;
       events: string[];
       appId?: string;
@@ -79,6 +80,7 @@ export async function initializeGitHubAppSetup(
         }),
       ) + settingsRow({ label: "Events" }, `<span>${data.events.map(esc).join(", ")}</span>`),
     );
+    const submitLabel = localOwner ? "Save GitHub App" : "Verify and save with GitHub";
     const fields =
       input(
         "appId",
@@ -108,18 +110,39 @@ export async function initializeGitHubAppSetup(
         ? ""
         : input("webhookSecret", "Webhook secret", 'type="password" required')) +
       settingsSubmitRow(
-        '<div role="alert" data-error hidden></div><div class="settings-buttons"><button class="btn primary" type="submit">Verify and save with GitHub</button></div>',
+        `<div role="alert" data-error hidden></div><div class="settings-buttons"><button class="btn primary" type="submit">${submitLabel}</button></div>`,
       );
+    const webhook =
+      data.webhookUrl === null
+        ? settingsRow(
+            {
+              label: "Webhook URL",
+              hint: "To give GitHub one, set PAWS_WEBHOOK_PORT and PAWS_WEBHOOK_URL and restart Paws.",
+            },
+            "GitHub can't reach this Paws yet.",
+          )
+        : settingsRow(
+            { label: "Webhook URL" },
+            `<code class="break-all">${esc(data.webhookUrl)}</code>`,
+          );
+    const callbacks = localOwner
+      ? settingsRow(
+          { label: "Callback URLs", hint: "Register both URLs in your GitHub App settings." },
+          `<div class="settings-stack"><code class="break-all">${esc(window.location.origin)}/auth/github-app/callback</code><code class="break-all">${esc(window.location.origin)}/auth/github-attribution/callback</code></div>`,
+        )
+      : "";
+    const instructions = editing
+      ? "Leave fields marked Saved blank to keep their values."
+      : "Enter the credentials from your GitHub App settings.";
+    const hint = data.canManage
+      ? instructions + (localOwner ? "" : " Sign in with GitHub to confirm changes.")
+      : "Ask a workspace admin to configure the GitHub App.";
     renderMarkup(
       section,
       `<div>${editing ? "" : settingsSection("GitHub")}${connection(
         status + (collapsed ? toggle : ""),
-        editing
-          ? "Sign in with GitHub to confirm changes. Leave fields marked Saved blank to keep their values."
-          : data.canManage
-            ? "Enter the credentials from your GitHub App settings, then sign in with GitHub to verify them."
-            : "Ask a workspace admin to configure the GitHub App.",
-      )}<div id="workspace-github-app-setup"${collapsed ? " hidden" : ""}>${settingsRow({ label: "Webhook URL" }, `<code class="break-all">${esc(data.webhookUrl)}</code>`)}${requirements}${data.canManage ? plainMarkup(`<form autocomplete="off">${fields}</form>`) : ""}</div></div>`,
+        hint,
+      )}<div id="workspace-github-app-setup"${collapsed ? " hidden" : ""}>${callbacks}${webhook}${requirements}${data.canManage ? plainMarkup(`<form autocomplete="off">${fields}</form>`) : ""}</div></div>`,
     );
     const form = section.querySelector("form");
     if (!form) return;
@@ -177,13 +200,16 @@ export async function initializeGitHubAppSetup(
             throw new Error(failure.error ?? "GitHub App could not be saved.");
           }
           form.reset();
-          const { redirect } = (await saved.json()) as { redirect: string };
-          window.location.assign(githubUrl(redirect, "authorize"));
+          const result = (await saved.json()) as { configured?: boolean; redirect?: string };
+          if (localOwner) {
+            if (!result.configured) throw new Error("GitHub App could not be saved.");
+            window.location.reload();
+          } else window.location.assign(githubUrl(result.redirect ?? "", "authorize"));
         } catch (caught) {
           say((caught as Error).message);
         } finally {
           button.disabled = false;
-          button.textContent = "Verify and save with GitHub";
+          button.textContent = submitLabel;
         }
       })();
     });
@@ -197,7 +223,7 @@ export async function initializeGitHubAppSetup(
     );
     section.querySelector("button")!.addEventListener("click", () => {
       section.remove();
-      void initializeGitHubAppSetup(root, csrfToken, proceed);
+      void initializeGitHubAppSetup(root, csrfToken, proceed, localOwner);
     });
   }
 }

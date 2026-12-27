@@ -172,6 +172,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     store: options.store,
     origin,
     client: githubClient,
+    local,
     secretsDir: options.secretsDir,
     refresh: async (workspaceKey, userId) => {
       requireInstalled(await store.run((q) => getWorkspaceSteps(q, workspaceKey)));

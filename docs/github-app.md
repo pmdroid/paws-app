@@ -6,7 +6,7 @@ Paws uses short-lived GitHub App installation tokens to clone, push, open pull r
 
 ## Create the App
 
-Create a GitHub App under **Settings > Developer settings > GitHub Apps**. Register these callback URLs on your configured Paws HTTPS origin:
+Create a GitHub App under **Settings > Developer settings > GitHub Apps**. Register these callback URLs on your configured Paws HTTPS origin. A Paws [on your own computer](standalone.md#work-with-github) uses other addresses:
 
 - `https://YOUR-PAWS-HOST/auth/github-app/callback` for Integrations.
 - `https://YOUR-PAWS-HOST/auth/github-attribution/callback` for the credit link.
@@ -14,7 +14,7 @@ Create a GitHub App under **Settings > Developer settings > GitHub Apps**. Regis
 
 Grant repository **Contents**, **Pull requests**, **Checks**, **Issues**, **Workflows** and **Actions** permissions with **Read and write** access, and **Commit statuses** and **Merge queues** with **Read-only** access. GitHub grants **Metadata** read access automatically. Each agent turn on a runner gets a read-only token for the task's repository, with Contents, Metadata, Actions, Checks, Commit statuses, Pull requests and Issues read, so the agent reads CI with `gh run view --log-failed`; see [The agent's read-only GitHub token](runner-enrollment.md#the-agents-read-only-github-token). Push, pull request and merge tokens also ask for Actions read so Paws can read failed job logs; an installation without Actions gets them without it. **Actions** write lets `rerun_ci` re-run a head commit's failed jobs once, with a token that holds Actions write and Metadata read. The same token cancels an item's older `paws-ci/` candidate run that is still queued or running when Paws pushes a newer candidate for that item; without Actions write the older run keeps going unless the CI workflow cancels it itself, for example with a concurrency group per branch. With only **Read-only** Actions, `rerun_ci` answers that the App lacks Actions write permission, so the agent asks a person instead. Grant **Workflows** only after the release key is set up as described in [Security considerations](security-considerations.md).
 
-Under **Webhook**, check **Active** and set the URL to your HTTPS origin followed by `/webhooks/github`. Choose a webhook secret and keep it for the Paws setup form. Subscribe to **Check runs**, **Check suites**, **Statuses**, **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issue comments**, **Merge groups**, **Pushes**, **Releases**, **Installations** and **Installation repositories**.
+Under **Webhook**, check **Active** and set the URL to your HTTPS origin followed by `/webhooks/github`. Choose a webhook secret and keep it for the Paws setup form. Subscribe to **Check runs**, **Check suites**, **Statuses**, **Pull requests**, **Pull request reviews**, **Pull request review comments**, **Issue comments**, **Merge groups**, **Pushes**, **Releases**, **Installations** and **Installation repositories**. For [GitHub Issues](setup-without-an-issue-source.md#start-work-from-github-issues), add **Issues**.
 
 Generate a client secret and a private key. Install the App on the repositories Paws will work on.
 
@@ -28,7 +28,7 @@ For an existing workspace, use **Workspace › Integrations › GitHub** to upda
 
 [Install the GitHub plugin](plugins.md#install-our-plugins), start Paws, sign in as a workspace admin, and open **Workspace > Integrations**.
 
-1. Select **Continue with GitHub** and authorize the App.
+1. Select **Sign in with GitHub** and authorize the App.
 2. If the App needs repository access, choose **Choose repositories on GitHub**, select the repositories on GitHub, then return to Paws and refresh the list.
 3. Select the repositories that every workspace member can work on.
 4. Choose **Save repository access**.

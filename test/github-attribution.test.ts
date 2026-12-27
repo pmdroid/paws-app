@@ -520,6 +520,32 @@ test("opting in seals the user grant, refreshes it near expiry and clears it whe
   }
 });
 
+test("repairing the GitHub App secret lets the owner refresh the same grant", async () => {
+  const f = await fixture();
+  try {
+    f.exchangeGrant = GRANT;
+    const pending = await f.begin({ consent: true, pullRequestsAsMember: true });
+    expect((await f.callback(pending)).status).toBe(303);
+    f.clock = 28_800 * 1000;
+    f.clientSecret = "mistyped";
+    for (const [error, status] of [
+      ["invalid_client", 401],
+      ["incorrect_client_credentials", 200],
+    ] as const) {
+      f.refreshAnswer = () => Response.json({ error }, { status });
+      expect(await f.access.githubUserToken("workspace", "alice")).toBeNull();
+      expect(grantFiles(f.root)).toHaveLength(1);
+    }
+    f.clientSecret = "corrected";
+    await f.restart();
+    f.refreshAnswer = () => Response.json({ ...GRANT, access_token: "ghu_refreshed" });
+    expect(await f.access.githubUserToken("workspace", "alice")).toBe("ghu_refreshed");
+    expect(f.refreshes).toEqual(Array(3).fill("ghr_fixtureRefresh"));
+  } finally {
+    await f.close();
+  }
+});
+
 test("a refresh in flight across App secret rotation cannot undo an opt-out", async () => {
   const f = await fixture();
   const release = Promise.withResolvers<Response>();

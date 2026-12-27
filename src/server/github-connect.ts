@@ -2,6 +2,7 @@ import { GitHubHttpError } from "../git";
 import {
   workspaceMemberUsable,
   readSecretSteps,
+  localOwnerSteps,
   advanceGithubConnectionSteps,
   auditWorkspaceAccessSteps,
   claimGithubOAuthSteps,
@@ -19,13 +20,17 @@ import {
 } from "../db";
 import {
   beginGitHubAppRotation,
+  saveGitHubAppSteps,
   holdWorkspaceSessionSteps,
   isWorkspaceAdmin,
   requestWorkspaceSessionSteps,
   validWorkspaceCsrf,
+  type WorkspaceMode,
 } from "../workspace";
 import { journalCaught } from "../journal";
+import { GITHUB_APP_CALLBACK, gitHubAppMissing } from "../workspace";
 import type { GitHubSetupCalls } from "./github-setup-calls";
+import { gitHubSetupOrigin } from "./github-setup-origin";
 import {
   createGitHubStatusCache,
   everyLimited,
@@ -58,7 +63,7 @@ import { dashboardUrl } from "../dashboard-links";
 
 const START = "/api/workspaces/github-connect";
 const APP = "/api/workspaces/github-app";
-const CALLBACK = "/auth/github-app/callback";
+const CALLBACK = GITHUB_APP_CALLBACK;
 const ROTATE = "/api/workspaces/github-app/webhook-secret";
 let rotation: Promise<unknown> = Promise.resolve();
 type Intent = {
@@ -72,6 +77,9 @@ export function createHostedGitHubConnect(options: {
   store: Db;
   home: string;
   origin: string;
+  mode?: WorkspaceMode;
+  /* Why: GitHub reaches a local Paws at another address than its owner does. Null when it has none. */
+  webhookOrigin?: string | null;
   github: GitHubSetupCalls;
   fetch?: typeof fetch;
   now?: () => number;
@@ -80,9 +88,8 @@ export function createHostedGitHubConnect(options: {
   const { store } = options;
   const now = options.now ?? Date.now;
   const cache = options.cache ?? createGitHubStatusCache(0);
-  const origin = new URL(options.origin).origin;
-  if (new URL(origin).protocol !== "https:")
-    throw new Error("Hosted GitHub connect requires HTTPS.");
+  const origin = gitHubSetupOrigin(options.origin, options.mode);
+  const webhookOrigin = options.webhookOrigin === undefined ? origin : options.webhookOrigin;
   const activation = createWorkspaceGitHubActivation(store, options.home);
   return async (request: Request): Promise<Response | null> => {
     const url = new URL(request.url);
@@ -215,7 +222,7 @@ export function createHostedGitHubConnect(options: {
           appId: previous?.appId,
           clientId: previous?.clientId,
           canManage: true,
-          webhookUrl: origin + "/webhooks/github",
+          webhookUrl: webhookOrigin === null ? null : webhookOrigin + "/webhooks/github",
           permissions: options.github.permissions,
           events: options.github.events,
           sources: gitHubAppSources(options.home),
@@ -280,12 +287,40 @@ export function createHostedGitHubConnect(options: {
           );
         return reply({ error: "GitHub could not be reached. Try again." }, 503);
       }
-      if (!(await permitted())) return denied();
-      // Security: Commit only after GitHub accepts the proposed OAuth secret for this admin.
-      const start = await beginGitHubAppRotation(store, {
+      const proposed = {
         fields: input,
         sessionHash: access!.session.tokenHash,
         version: stored?.version ?? null,
+      };
+      if (options.mode === "local") {
+        // Security: A local owner never signs in with GitHub. Recheck and hold the owner's session through the write.
+        try {
+          const response = await store.transaction(function* (q) {
+            const owner = yield* localOwnerSteps(q);
+            if (
+              !owner ||
+              owner.workspaceId !== access!.principal.workspaceId ||
+              owner.userId !== access!.principal.userId ||
+              !(yield* permittedSteps(q))
+            )
+              return yield* deniedSteps(q);
+            yield* saveGitHubAppSteps(q, proposed, join(options.home, "secrets"), now());
+            yield* auditSteps(q, "github.app.configured");
+            return reply({ configured: true });
+          });
+          await refreshStoredSecrets();
+          return response;
+        } catch {
+          return reply(
+            { error: "Could not save the GitHub App. Reload Integrations and try again." },
+            409,
+          );
+        }
+      }
+      if (!(await permitted())) return denied();
+      // Security: Commit only after GitHub accepts the proposed OAuth secret for this admin.
+      const start = await beginGitHubAppRotation(store, {
+        ...proposed,
         origin,
         secretsDir: join(options.home, "secrets"),
         now: now(),
@@ -465,9 +500,7 @@ export function createHostedGitHubConnect(options: {
         } catch (caughtError4) {
           journalCaught(caughtError4, "github-connect.createHostedGitHubConnect.template", null);
           return Response.json(
-            {
-              error: "Save the GitHub App in Workspace > Integrations first.",
-            },
+            { error: gitHubAppMissing(options.mode === "local") },
             { status: 503 },
           );
         }
@@ -518,9 +551,7 @@ export function createHostedGitHubConnect(options: {
       } catch (caughtError6) {
         journalCaught(caughtError6, "github-connect.createHostedGitHubConnect.template", null);
         return Response.json(
-          {
-            error: "Save the GitHub App in Workspace > Integrations first.",
-          },
+          { error: gitHubAppMissing(options.mode === "local") },
           { status: 503 },
         );
       }

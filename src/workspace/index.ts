@@ -1,3 +1,4 @@
+export { GITHUB_APP_CALLBACK, gitHubAppMissing } from "./github-callbacks";
 export {
   cookieValue,
   MAX_MCP_SIGN_IN_QUERY,
@@ -21,18 +22,17 @@ export { createRateLimiter, ONBOARDING_RATE_LIMITS } from "./rate-limit";
 export type { RateLimiter, RateLimitRule } from "./rate-limit";
 export { ADMIN_LINK_MINUTES, ADMIN_LINK_PATH, createAdminLink } from "./admin-link";
 export { startWorkspaceAccess } from "./runtime";
-export {
-  checkLocalRequest,
-  localRefusesPlugin,
-  refuseLocalRequest,
-  startLocalWorkspaceAccess,
-} from "./local-access";
+export { checkLocalRequest, refuseLocalRequest, startLocalWorkspaceAccess } from "./local-access";
 export type { LocalRequestFacts } from "./local-access";
 export { decideWorkspaceMode } from "./mode";
 export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 
 export { handleWorkspaceGitHubIntegration } from "./github-integration";
-export { beginGitHubAppRotation, GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
+export {
+  saveGitHubAppSteps,
+  beginGitHubAppRotation,
+  GITHUB_SIGN_IN_CALLBACK,
+} from "./github-sign-in";
 export { delegatorCommitCredit, delegatorPullRequestToken } from "./commit-attribution";
 
 export { readWorkspaceJson } from "./administration";
