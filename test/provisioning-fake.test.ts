@@ -12,13 +12,12 @@ import {
 } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
 import {
-  createFakeExeDev,
   exeDevTokenReader,
-  FAKE_UNSCRIPTED_EXIT,
   isTailnetUrl,
   ProvisioningError,
   tailscaleAuthKeyReader,
 } from "../src/provisioning";
+import { createFakeExeDev, FAKE_UNSCRIPTED_EXIT } from "./fake-exe-dev";
 
 async function code(promise: Promise<unknown>): Promise<string> {
   try {

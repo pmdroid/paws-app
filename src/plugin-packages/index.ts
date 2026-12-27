@@ -12,5 +12,5 @@ export {
   pluginSetup,
   pluginState,
   startInstalledPlugins,
-  takeInstalledBoat,
+  takeInstalledVms,
 } from "./startup";

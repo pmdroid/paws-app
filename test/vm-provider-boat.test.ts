@@ -8,7 +8,8 @@ import {
   createBoatVmPlugin,
   isBoatVmPlugin,
 } from "../packages/plugin-boat/src/plugin";
-import { isProvisioningError, type ExeDevFetch } from "../src/provisioning";
+import { isProvisioningError } from "../src/provisioning";
+import { type ExeDevFetch } from "../packages/plugin-exe-dev/src/client";
 import { BOAT_ENDPOINT, createBoat } from "../src/plugins";
 
 const name = "paws-boat-fixture";

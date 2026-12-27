@@ -1,4 +1,9 @@
-import { journal, journalCaught } from "../journal";
+import {
+  VmProviderError,
+  type VmErrorCode,
+  type VmExecResult,
+  type VmOperation,
+} from "../../../src/plugins/api";
 import {
   adoptVmCommand,
   assertCommand,
@@ -6,19 +11,16 @@ import {
   isExeDevPoolName,
   newVmCommand,
   shellQuote,
-} from "./names";
+} from "./commands";
+import { abortable, readCapped } from "./response";
 import {
   exeDevVmState,
-  ProvisioningError,
   type ExeDev,
   type ExeDevCreatedVm,
-  type RequestedVmSize,
-  type VmExecOptions,
-  type VmExecResult,
+  type ExeDevOperation,
   type ExeDevPool,
   type ExeDevVm,
-  type ProvisioningErrorCode,
-  type ProvisioningOperation,
+  type ExeDevVmSize,
 } from "./types";
 
 export const EXE_DEV_ENDPOINT = "https://exe.dev/exec";
@@ -27,16 +29,20 @@ export const EXE_DEV_EXEC_LIMIT_MS = 30_000;
 
 export type ExeDevFetch = (url: string, init: RequestInit) => Promise<Response>;
 
-export type VmTokenReader = () => string | null | Promise<string | null>;
+type VmTokenReader = () => string | null | Promise<string | null>;
 
 export type ExeDevOptions = {
   readToken: VmTokenReader;
+  /* Security: Adds the check that a VM isn't public. It needs a token that may run `share show`, which older saved tokens may not, so the copy that ships with Paws works without it. */
+  checkSharing?: boolean;
   fetch?: ExeDevFetch;
-  timeoutMs?: Partial<Record<ProvisioningOperation, number>>;
-  maxResponseBytes?: Partial<Record<ProvisioningOperation, number>>;
+  timeoutMs?: Partial<Record<ExeDevOperation, number>>;
+  maxResponseBytes?: Partial<Record<ExeDevOperation, number>>;
+  caught?: (error: unknown, where: string) => void;
+  log?: (line: string) => void;
 };
 
-export const DEFAULT_TIMEOUT_MS: Readonly<Record<ProvisioningOperation, number>> = {
+export const DEFAULT_TIMEOUT_MS: Readonly<Record<ExeDevOperation, number>> = {
   createVm: 120_000,
   deleteVm: 120_000,
   pauseVm: 120_000,
@@ -46,15 +52,11 @@ export const DEFAULT_TIMEOUT_MS: Readonly<Record<ProvisioningOperation, number>>
   execVm: EXE_DEV_EXEC_LIMIT_MS + 5_000,
   listPools: 15_000,
   adoptVm: EXE_DEV_EXEC_LIMIT_MS + 5_000,
-  stopVm: 60_000,
   resumeVm: 120_000,
   closeInbound: 15_000,
-  saveSnapshot: 30_000,
-  readSnapshots: 15_000,
-  deleteSnapshot: 30_000,
 };
 
-export const DEFAULT_MAX_RESPONSE_BYTES: Readonly<Record<ProvisioningOperation, number>> = {
+const DEFAULT_MAX_RESPONSE_BYTES: Readonly<Record<ExeDevOperation, number>> = {
   createVm: 64 * 1024,
   deleteVm: 64 * 1024,
   pauseVm: 64 * 1024,
@@ -63,12 +65,8 @@ export const DEFAULT_MAX_RESPONSE_BYTES: Readonly<Record<ProvisioningOperation, 
   execVm: 8 * 1024 * 1024,
   listPools: 64 * 1024,
   adoptVm: 64 * 1024,
-  stopVm: 64 * 1024,
   resumeVm: 64 * 1024,
   closeInbound: 64 * 1024,
-  saveSnapshot: 64 * 1024,
-  readSnapshots: 64 * 1024,
-  deleteSnapshot: 64 * 1024,
 };
 
 const TOKEN = /^[A-Za-z0-9._~+/=-]+$/;
@@ -79,17 +77,18 @@ const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
 
 export function createExeDev(options: ExeDevOptions): ExeDev {
   const fetcher: ExeDevFetch = options.fetch ?? ((url, init) => fetch(url, init));
+  const caught = options.caught ?? (() => {});
   const timeout = { ...DEFAULT_TIMEOUT_MS, ...options.timeoutMs };
   const maxBytes = { ...DEFAULT_MAX_RESPONSE_BYTES, ...options.maxResponseBytes };
 
   async function call(
-    operation: ProvisioningOperation,
+    operation: ExeDevOperation,
     vm: string,
     body: string,
     accept: string,
     timeoutMs: number,
   ): Promise<{ status: number; contentType: string | null; text: string }> {
-    const token = await bearer(operation, options.readToken);
+    const token = await bearer(operation, options.readToken, caught);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -112,7 +111,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       const text = await readCapped(response, limit, controller.signal);
       if (text === null) {
         if (!response.ok) throw httpError(operation, vm, response.status, null);
-        throw new ProvisioningError(
+        throw new VmProviderError(
           operation,
           "invalid_response",
           `exe.dev ${operation} for ${vm}: response is larger than ${limit} bytes.`,
@@ -123,21 +122,67 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       if (!response.ok && !ran) throw httpError(operation, vm, response.status, text);
       return { status: response.status, contentType: response.headers.get("content-type"), text };
     } catch (error) {
-      if (error instanceof ProvisioningError) throw error;
+      if (error instanceof VmProviderError) throw error;
       if (controller.signal.aborted) {
-        throw new ProvisioningError(
+        throw new VmProviderError(
           operation,
           "timeout",
           `exe.dev ${operation} for ${vm} did not finish within ${timeoutMs} ms.`,
         );
       }
-      throw new ProvisioningError(
+      caught(error, "client.call");
+      throw new VmProviderError(
         operation,
         "unknown",
         `exe.dev ${operation} for ${vm}: the request failed before a response arrived.`,
       );
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  async function quietToken(): Promise<string | null> {
+    try {
+      return await options.readToken();
+    } catch (error) {
+      caught(error, "client.quietToken.read");
+      return null;
+    }
+  }
+
+  async function verifyInbound(
+    name: string,
+    operation: "closeInbound" | "createVm" = "closeInbound",
+  ): Promise<void> {
+    const vm = assertVmName(operation, name);
+    try {
+      const { status, text } = await call(
+        "closeInbound",
+        vm,
+        `share show ${vm} --json`,
+        "application/json",
+        timeout.closeInbound,
+      );
+      checkPrivate(vm, status, text);
+    } catch (error) {
+      if (!(error instanceof VmProviderError) || error.code !== "unauthorized") throw error;
+      if (/\bvm\b.*\bnot found\b|\bno such vm\b/i.test(error.detail ?? "")) throw error;
+      throw new VmProviderError(
+        operation,
+        "unauthorized",
+        `exe.dev didn't let Paws check who can open ${vm}. Its API token must also be allowed to run "share show". Save one that is on Workspace › Runner VMs.`,
+        error.status,
+      );
+    }
+  }
+
+  /* Why: Paws deletes a new VM that it can't check, so a token that may not check one never creates it. Any other answer is fine here, since the VM doesn't exist yet. */
+  async function checkSharingAllowed(name: string): Promise<void> {
+    try {
+      await verifyInbound(name, "createVm");
+    } catch (error) {
+      if (error instanceof VmProviderError && error.operation === "createVm") throw error;
+      caught(error, "client.checkSharingAllowed");
     }
   }
 
@@ -166,8 +211,8 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       parseListed(vm, status, text);
       return false;
     } catch (error) {
-      journalCaught(error, "client.unlisted.call", null);
-      return error instanceof ProvisioningError && error.code === "missing";
+      caught(error, "client.unlisted.call");
+      return error instanceof VmProviderError && error.code === "missing";
     }
   }
 
@@ -188,7 +233,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
         return { ...parseCreated(vm, status, text), id: vm };
       } catch (error) {
         if (!sizeRefusal(error, size)) throw error;
-        throw sizeRefused(error, vm, command, await quietToken(options.readToken));
+        throw sizeRefused(error, vm, command, await quietToken());
       }
     },
 
@@ -234,9 +279,9 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
         );
         if (text.trim().length > 0) commandFailure("adoptVm", name, status, parseJson(text));
       } catch (error) {
-        if (!(error instanceof ProvisioningError) || error.detail === null) throw error;
-        const said = exeDevSaid(error.detail, await quietToken(options.readToken));
-        throw new ProvisioningError(
+        if (!(error instanceof VmProviderError) || error.detail === null) throw error;
+        const said = exeDevSaid(error.detail, await quietToken());
+        throw new VmProviderError(
           "adoptVm",
           error.code,
           `exe.dev refused moving ${name} to pool ${pool}: ${said}`,
@@ -259,22 +304,25 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
         checkCommandSuccess("deleteVm", vm, status, text);
         return "deleted";
       } catch (error) {
-        if (error instanceof ProvisioningError && error.code === "missing") {
-          journalCaught(error, "client.deleteVm.call", null);
+        if (error instanceof VmProviderError && error.code === "missing") {
+          caught(error, "client.deleteVm.call");
           return "missing";
         }
         if (
-          error instanceof ProvisioningError &&
+          error instanceof VmProviderError &&
           error.code === "invalid_response" &&
           (await unlisted(vm))
         ) {
-          journalCaught(error, "client.deleteVm.call", null);
+          caught(error, "client.deleteVm.call");
           return "missing";
         }
         throw error;
       }
     },
 
+    ...(options.checkSharing
+      ? { checkSharingAllowed, verifyInbound: (name: string) => verifyInbound(name) }
+      : {}),
     pauseVm: (name) => setPaused("pauseVm", name),
     resumeVm: (name) => setPaused("resumeVm", name),
 
@@ -291,7 +339,7 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
       return { ...listed, state: exeDevVmState(listed.status) };
     },
 
-    async execVm(name, command, execOptions: VmExecOptions = {}) {
+    async execVm(name, command, execOptions: { timeoutMs?: number } = {}) {
       const vm = assertVmName("execVm", name);
       const line = assertCommand(command);
       const requested = execOptions.timeoutMs;
@@ -306,31 +354,26 @@ export function createExeDev(options: ExeDevOptions): ExeDev {
         "application/x-ndjson",
         ms,
       );
-      return parseExec(vm, status, contentType, text, options.readToken);
+      return parseExec(vm, status, contentType, text, quietToken, options.log);
     },
   };
 }
 
-async function quietToken(read: VmTokenReader): Promise<string | null> {
-  return Promise.resolve()
-    .then(() => read())
-    .catch((caughtError7) => {
-      journalCaught(caughtError7, "client.quietToken.read", null);
-      return null;
-    });
-}
-
-async function bearer(operation: ProvisioningOperation, read: VmTokenReader): Promise<string> {
+async function bearer(
+  operation: VmOperation,
+  read: VmTokenReader,
+  caught: NonNullable<ExeDevOptions["caught"]>,
+): Promise<string> {
   let token: string | null;
   try {
     token = await read();
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "client.bearer.read", null);
+  } catch (error) {
+    caught(error, "client.bearer.read");
     token = null;
   }
   const trimmed = typeof token === "string" ? token.trim() : "";
   if (trimmed.length === 0 || !TOKEN.test(trimmed)) {
-    throw new ProvisioningError(
+    throw new VmProviderError(
       operation,
       "no_token",
       `exe.dev ${operation}: the exe.dev token is missing or unreadable. Save it on Workspace › Runner VMs.`,
@@ -339,71 +382,12 @@ async function bearer(operation: ProvisioningOperation, read: VmTokenReader): Pr
   return trimmed;
 }
 
-export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new Error("aborted"));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new Error("aborted"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        journalCaught(error, "client.abortable", null);
-        signal.removeEventListener("abort", onAbort);
-        reject(error instanceof Error ? error : new Error("request failed"));
-      },
-    );
-  });
-}
-
-export async function readCapped(
-  response: Response,
-  limit: number,
-  signal: AbortSignal,
-): Promise<string | null> {
-  const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > limit) {
-    await response.body?.cancel().catch((caughtError2) => {
-      journalCaught(caughtError2, "client.readCapped.cancel", null);
-    });
-    return null;
-  }
-  if (response.body === null) return "";
-  const reader = response.body.getReader();
-  const onAbort = () =>
-    void reader.cancel().catch((caughtError3) => {
-      journalCaught(caughtError3, "client.readCapped.cancel", null);
-    });
-  signal.addEventListener("abort", onAbort, { once: true });
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { done, value } = await abortable(reader.read(), signal);
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) {
-        await reader.cancel().catch((caughtError4) => {
-          journalCaught(caughtError4, "client.readCapped.cancel", null);
-        });
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-  }
-  return new TextDecoder("utf-8", { fatal: false }).decode(Buffer.concat(chunks));
-}
-
 function httpError(
-  operation: ProvisioningOperation,
+  operation: VmOperation,
   vm: string,
   status: number,
   text: string | null,
-): ProvisioningError {
+): VmProviderError {
   if (status === 504) {
     const detail =
       operation === "execVm"
@@ -411,7 +395,7 @@ function httpError(
         : operation === "adoptVm"
           ? `exe.dev stops waiting after ${EXE_DEV_EXEC_LIMIT_MS / 1000} s, and the move can take several minutes, so it may still be running`
           : "exe.dev stopped waiting for the request";
-    return new ProvisioningError(
+    return new VmProviderError(
       operation,
       "timeout",
       `exe.dev ${operation} for ${vm} got HTTP 504: ${detail}.`,
@@ -420,7 +404,7 @@ function httpError(
   }
   const detail = text === null ? null : errorText(text);
   const code = codeFor(status, detail);
-  return new ProvisioningError(
+  return new VmProviderError(
     operation,
     code,
     `exe.dev ${operation} for ${vm} failed with HTTP ${status} (${code}).`,
@@ -434,10 +418,10 @@ const MAX_DETAIL = 300;
 
 function sizeRefusal(
   error: unknown,
-  size: RequestedVmSize | undefined,
-): error is ProvisioningError & { detail: string } {
+  size: ExeDevVmSize | undefined,
+): error is VmProviderError & { detail: string } {
   return (
-    error instanceof ProvisioningError &&
+    error instanceof VmProviderError &&
     error.detail !== null &&
     (error.code === "unknown" || error.code === "missing") &&
     size !== undefined &&
@@ -446,11 +430,11 @@ function sizeRefusal(
 }
 
 export function sizeRefused(
-  error: ProvisioningError & { detail: string },
+  error: VmProviderError & { detail: string },
   vm: string,
   command: string,
   token: string | null,
-): ProvisioningError {
+): VmProviderError {
   const flags = command.split(" ").filter((flag) => SIZE_FLAGS.test(flag));
   let change = "Change the VM size in Settings.";
   if (flags.includes("--standalone"))
@@ -458,7 +442,7 @@ export function sizeRefused(
       "Turn off standalone issue VMs in Settings, or ask exe.dev to enable them for your team.";
   else if (flags.some((flag) => flag.startsWith("--pool=")))
     change = "Change the VM size in Settings or choose another pool.";
-  return new ProvisioningError(
+  return new VmProviderError(
     "createVm",
     error.code,
     `exe.dev refused Create VM for ${vm} with ${flags.join(" ")}: ${exeDevSaid(error.detail, token)} ${change}`,
@@ -477,7 +461,7 @@ function exeDevSaid(detail: string, token: string | null): string {
   return `${shown}${/[.!?…]$/.test(shown) ? "" : "."}`;
 }
 
-function codeFor(status: number, error: string | null): ProvisioningErrorCode {
+function codeFor(status: number, error: string | null): VmErrorCode {
   if (error !== null && /\bvm name\b.*\bnot available\b/i.test(error)) return "name_unavailable";
   if (status === 401 || status === 403) return "unauthorized";
   if (status === 409) return "conflict";
@@ -509,7 +493,7 @@ function parseCreated(vm: string, status: number, text: string): ExeDevCreatedVm
 }
 
 function checkCommandSuccess(
-  operation: ProvisioningOperation,
+  operation: VmOperation,
   vm: string,
   status: number,
   text: string,
@@ -520,6 +504,25 @@ function checkCommandSuccess(
   commandFailure(operation, vm, status, body);
 }
 
+/* Security: The shape is ShareShowResponse in exe.dev's own SDK, @exedev/sdk. Only an answer that says "private" for this VM passes. A share link lets in anyone who has an exe.dev account, so it counts as public. Users, teams and single sign-on are people the account's owner chose. */
+function checkPrivate(vm: string, status: number, text: string): void {
+  const body = parseJson(text);
+  commandFailure("closeInbound", vm, status, body);
+  if (!isRecord(body) || body["vm_name"] !== vm) throw invalid("closeInbound", vm, status);
+  const links = body["links"];
+  if (!Array.isArray(links) || (body["status"] !== "private" && body["status"] !== "public"))
+    throw invalid("closeInbound", vm, status);
+  if (body["status"] === "private" && links.length === 0) return;
+  throw new VmProviderError(
+    "closeInbound",
+    "unknown",
+    body["status"] === "public"
+      ? `exe.dev shows ${vm} to the public. Paws gives work only to private VMs.`
+      : `${vm} has a share link on exe.dev. Paws gives work only to VMs without one.`,
+    status,
+  );
+}
+
 function parseListed(vm: string, status: number, text: string): ExeDevVm {
   const body = parseJson(text);
   commandFailure("getVm", vm, status, body);
@@ -528,19 +531,14 @@ function parseListed(vm: string, status: number, text: string): ExeDevVm {
   if (!entries.every(isRecord)) throw invalid("getVm", vm, status);
   const matches = entries.filter((entry) => entry["vm_name"] === vm);
   if (matches.length === 0) {
-    throw new ProvisioningError("getVm", "missing", `exe.dev getVm: ${vm} is not listed.`, status);
+    throw new VmProviderError("getVm", "missing", `exe.dev getVm: ${vm} is not listed.`, status);
   }
   const entry = matches[0];
   if (matches.length > 1 || entry === undefined) throw invalid("getVm", vm, status);
   return listedVm("getVm", vm, status, entry);
 }
 
-function listedVm(
-  operation: ProvisioningOperation,
-  vm: string,
-  status: number,
-  entry: unknown,
-): ExeDevVm {
+function listedVm(operation: VmOperation, vm: string, status: number, entry: unknown): ExeDevVm {
   if (!isRecord(entry)) throw invalid(operation, vm, status);
   const state = entry["status"];
   const sshDest = entry["ssh_dest"];
@@ -582,22 +580,23 @@ async function parseExec(
   status: number,
   contentType: string | null,
   text: string,
-  readToken: VmTokenReader,
+  readToken: () => Promise<string | null>,
+  log: ExeDevOptions["log"],
 ): Promise<VmExecResult> {
-  const body = parseJson(text, false);
+  const body = parseJson(text);
   if (
     isRecord(body) &&
     typeof body["error"] === "string" &&
     !("stdout" in body || "stderr" in body || "exit_code" in body)
   ) {
     const error = body["error"];
-    const token = await quietToken(readToken);
+    const token = await readToken();
     const code = body["code"];
     const label =
       typeof code === "string" && KEY.test(code) && (!token?.trim() || !code.includes(token.trim()))
         ? `, ${code}`
         : "";
-    throw new ProvisioningError(
+    throw new VmProviderError(
       "execVm",
       codeFor(status, error),
       `exe.dev refused execVm on ${vm} (HTTP ${status}${label}): ${exeDevSaid(error, token)}`,
@@ -610,9 +609,9 @@ async function parseExec(
   let exitCode: number | null = null;
   const lines = text.split("\n");
   if (lines.at(-1) === "") lines.pop();
-  const unexpected = (reason: string): ProvisioningError => {
-    journal(execShape(vm, status, contentType, lines));
-    return new ProvisioningError(
+  const unexpected = (reason: string): VmProviderError => {
+    log?.(execShape(vm, status, contentType, lines));
+    return new VmProviderError(
       "execVm",
       "invalid_response",
       `exe.dev execVm for ${vm}: ${reason}`,
@@ -642,10 +641,10 @@ async function parseExec(
     } else if (key === "error") {
       if (typeof value !== "string" || index !== lines.length - 1)
         throw unexpected(`${at} is an error before the end of the stream.`);
-      throw new ProvisioningError(
+      throw new VmProviderError(
         "execVm",
         codeFor(status, value),
-        `exe.dev execVm on ${vm} ended without an exit status: ${exeDevSaid(value, await quietToken(readToken))}`,
+        `exe.dev execVm on ${vm} ended without an exit status: ${exeDevSaid(value, await readToken())}`,
         status,
         value,
       );
@@ -702,17 +701,12 @@ function execShape(
   return `exe.dev execVm unexpected response vm=${vm} status=${status} content_type=${type} lines=${lines.length} shape=${shapes.join(" ") || "[]"}`;
 }
 
-function commandFailure(
-  operation: ProvisioningOperation,
-  vm: string,
-  status: number,
-  body: unknown,
-): void {
+function commandFailure(operation: VmOperation, vm: string, status: number, body: unknown): void {
   if (!isRecord(body) || !("error" in body)) return;
   const error = body["error"];
   if (typeof error !== "string") throw invalid(operation, vm, status);
   const code = codeFor(status, error);
-  throw new ProvisioningError(
+  throw new VmProviderError(
     operation,
     code,
     `exe.dev ${operation} for ${vm} was refused (${code}).`,
@@ -721,8 +715,8 @@ function commandFailure(
   );
 }
 
-function invalid(operation: ProvisioningOperation, vm: string, status: number): ProvisioningError {
-  return new ProvisioningError(
+function invalid(operation: VmOperation, vm: string, status: number): VmProviderError {
+  return new VmProviderError(
     operation,
     "invalid_response",
     `exe.dev ${operation} for ${vm}: the response did not have the expected shape.`,
@@ -730,11 +724,10 @@ function invalid(operation: ProvisioningOperation, vm: string, status: number): 
   );
 }
 
-function parseJson(text: string, reportFailure = true): unknown {
+function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
-  } catch (caughtError5) {
-    if (reportFailure) journalCaught(caughtError5, "client.parseJson.parse", null);
+  } catch {
     return undefined;
   }
 }
@@ -751,8 +744,7 @@ function isHttpsUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 2048) return false;
   try {
     return new URL(value).protocol === "https:";
-  } catch (caughtError6) {
-    journalCaught(caughtError6, "client.isHttpsUrl", null);
+  } catch {
     return false;
   }
 }

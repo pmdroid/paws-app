@@ -3,5 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "Run Paws work in exe.dev VMs",
-  "type": "module"
+  "type": "module",
+  "paws": {
+    "label": "exe.dev",
+    "entry": "src/index.ts"
+  }
 }
