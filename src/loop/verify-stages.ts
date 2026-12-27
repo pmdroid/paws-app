@@ -50,6 +50,7 @@ export function verifyRegistrations(
 
 type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
   pluginsOn: boolean;
+  tools?: StageHost["tools"];
   /* Why: The reason that a stage isn't registered, as the end of a sentence about its plugin. */
   missing?(stageId: string): Promise<string>;
   signal?: AbortSignal;
@@ -83,7 +84,9 @@ export function closeoutStages(
           "which is turned off. An admin can turn on Plugin system under Workspace › Experimental.",
         );
       const { needs } = entry.plugin.definition;
-      const lacking = entry.capabilities ? [] : missingStageNeeds(needs);
+      const lacking = entry.capabilities
+        ? []
+        : missingStageNeeds(needs).filter((need) => !(need === "runTool" && host.tools));
       if (lacking.length)
         return hold(`which needs ${lacking.join(" and ")}. Paws can't give a check that yet.`);
       if (needs.includes("storeEvidence") && !host.evidence)
@@ -169,6 +172,7 @@ export function closeoutStages(
                 return saved;
               },
             },
+            ...(host.tools ? { tools: host.tools } : {}),
             ...entry.capabilities?.(input, candidate.itemId),
             signal,
             assertCurrent: host.assertCurrent,
