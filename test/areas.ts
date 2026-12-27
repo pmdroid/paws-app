@@ -39,7 +39,6 @@ export const AREAS: Record<string, readonly string[]> = {
   ],
   linear: [
     "linear-missing",
-    "linear-plugin-*",
     "linear-session-mirror",
     "linear-source",
     "linear-switch",

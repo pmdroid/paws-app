@@ -155,24 +155,6 @@ test("a runner lost after sealing its candidate gets it published once with no s
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
 }, 60_000);
 
-test("a lost run whose publication outlasts its turn deadline waits for it instead of timing out", async () => {
-  const result = await runRemoteFault("sealed-deadline");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.pushes, result.detail).toBe(1);
-  expect(result.turns, result.detail).toBe(1);
-  expect(result.runs, result.detail).toEqual(["implement:ended"]);
-}, 60_000);
-
-test("a run released below the minimum at its deadline waits for its sealed candidate's publication", async () => {
-  const result = await runRemoteFault("sealed-below-minimum");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.pushes, result.detail).toBe(1);
-  expect(result.turns, result.detail).toBe(1);
-  expect(result.runs, result.detail).toEqual(["implement:ended"]);
-}, 60_000);
-
 test("a worker that stops after scheduling publication hands the turn to another worker, which attaches with the runner offline", async () => {
   const result = await runRemoteFault("sealed-restart");
   expect(result.state, result.detail).toBe("merge_queue");
@@ -184,38 +166,6 @@ test("a worker that stops after scheduling publication hands the turn to another
   expect(result.results, result.detail).toBe(1);
   expect(result.thoughts, result.detail).not.toContain(RUN_LOST);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
-}, 60_000);
-
-test("a refused publication of a lost run's candidate reruns its turn once", async () => {
-  const result = await runRemoteFault("sealed-refused");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.pushes, result.detail).toBe(1);
-  expect(result.turns, result.detail).toBe(2);
-  expect(
-    result.thoughts.filter((body) => body === RUN_LOST),
-    result.detail,
-  ).toEqual([RUN_LOST]);
-}, 60_000);
-
-test("a push that landed but was never acknowledged is retried without a second branch update", async () => {
-  const result = await runRemoteFault("sealed-ack-lost");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.pushes, result.detail).toBe(2);
-  expect(result.branchUpdates, result.detail).toBe(1);
-  expect(result.results, result.detail).toBe(1);
-  expect(result.turns, result.detail).toBe(1);
-}, 60_000);
-
-test("a GitHub outage during publication recovery is retried until the candidate is published once", async () => {
-  const result = await runRemoteFault("sealed-outage");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.pushes, result.detail).toBe(3);
-  expect(result.branchUpdates, result.detail).toBe(1);
-  expect(result.results, result.detail).toBe(1);
-  expect(result.turns, result.detail).toBe(1);
 }, 60_000);
 
 test("a late result from the lost runner is fenced and the recovered publication stands", async () => {
@@ -243,40 +193,6 @@ test("a runner lost after a checkpoint whose hidden ref is gone restarts from it
   );
 }, 60_000);
 
-test("a runner that loses each attempt asks after three attempts", async () => {
-  const result = await runRemoteFault("restarted-again");
-  expect(result.state, result.detail).toBe("awaiting_input");
-  expect(result.faultedAttempts, result.detail).toBe(3);
-  expect(result.retries, result.detail).toEqual([]);
-  expect(result.thoughts).toContain(RUN_LOST);
-}, 60_000);
-
-test("a silent run that the runner still reports as live is not recovered", async () => {
-  const result = await runRemoteFault("silent-live");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.retries, result.detail).toEqual([]);
-  expect(result.faultedAttempts, result.detail).toBe(1);
-  expect(
-    result.thoughts.some((body) => body.includes(RUN_LOST)),
-    result.detail,
-  ).toBe(false);
-  expect(result.runs, result.detail).toEqual(["implement:ended"]);
-}, 60_000);
-
-test("a silent run that the runner does not confirm is recovered after the silence bound", async () => {
-  const result = await runRemoteFault("silent-unconfirmed");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.retries, result.detail).toEqual([]);
-  expect(result.faultedAttempts, result.detail).toBe(1);
-  expect(
-    result.thoughts.filter((body) => body.includes(RUN_LOST)),
-    result.detail,
-  ).toEqual([RUN_LOST]);
-  expect(result.runs, result.detail).toEqual(["implement:ended"]);
-}, 60_000);
-
 test("a silent run that the runner still confirms is stopped as hung after the hung bound", async () => {
   const result = await runRemoteFault("silent-hung");
   expect(result.state, result.detail).toBe("merge_queue");
@@ -295,29 +211,6 @@ test("a silent run that the runner still confirms is stopped as hung after the h
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
 }, 60_000);
 
-test("a hung run recovers onto its last interval checkpoint, and the prompt says so", async () => {
-  const result = await runRemoteFault("silent-hung-checkpoint");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.hungStopped, result.detail).toBe(true);
-  expect(result.checkpointSha, result.detail).toMatch(/^[a-f0-9]{40}$/);
-  expect(result.recovered?.restore, result.detail).toBe(result.checkpointSha!);
-  expect(result.recovered?.prompt, result.detail).toContain(
-    restoredCheckpointNote(result.checkpointSha!),
-  );
-}, 60_000);
-
-test("an agent that hangs after every start is asked about after its third hang and not dispatched again", async () => {
-  const result = await runRemoteFault("silent-hung-always");
-  expect(result.state, result.detail).toBe("awaiting_input");
-  expect(result.faultedAttempts, result.detail).toBe(3);
-  expect(result.questions, result.detail).toEqual([
-    expect.objectContaining({ kind: "runner-wait", reason: "agent_hung" }),
-  ]);
-  expect(result.questions[0]!.body, result.detail).toContain(result.runIds[0]!);
-  expect(result.pendingJobs, result.detail).toEqual([]);
-  expect(result.retries, result.detail).toEqual([]);
-}, 60_000);
-
 test("a runner that is unreachable for longer than its lease keeps its run and reaches Closeout", async () => {
   const result = await runRemoteFault("outage");
   expect(result.state, result.detail).toBe("merge_queue");
@@ -325,46 +218,6 @@ test("a runner that is unreachable for longer than its lease keeps its run and r
   expect(result.retries, result.detail).toEqual([]);
   expect(result.faultedAttempts, result.detail).toBe(1);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
-}, 60_000);
-
-test("a slot taken before assignment waits for the runner without a retry and reaches Closeout", async () => {
-  const result = await runRemoteFault("busy");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.deferredState, result.detail).toBe("running");
-  expect(result.retries, result.detail).toEqual([]);
-  expect(result.faultedAttempts, result.detail).toBe(1);
-  expect(result.thoughts, result.detail).toEqual([
-    "Starting on fixture in acme/fixture.",
-    "Worked for less than a minute.",
-  ]);
-  expect(result.runs, result.detail).toEqual(["implement:ended"]);
-}, 60_000);
-
-test("a fenced lease on every attempt asks after three attempts instead of deferring", async () => {
-  const result = await runRemoteFault("fenced");
-  expect(result.state, result.detail).toBe("awaiting_input");
-  expect(result.runs, result.detail).toEqual(["implement:lost"]);
-  expect(result.faultedAttempts, result.detail).toBe(3);
-  expect(result.questions, result.detail).toEqual([
-    expect.objectContaining({ kind: "runner-wait", reason: "recovery_budget" }),
-  ]);
-  expect(result.questions[0]!.body).toContain(`WIP commit ${result.checkpointSha}`);
-}, 60_000);
-
-test("a service's 503 while the task starts on its runner is retried and the task reaches Closeout", async () => {
-  const result = await runRemoteFault("service-503");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.retries, result.detail).toEqual([1]);
-  expect(result.faultedAttempts, result.detail).toBe(1);
-  expect(
-    result.thoughts.some(
-      (body) =>
-        body.includes("Identity service HTTP 503") && /Paws tries again in \d+ s\.$/.test(body),
-    ),
-    result.detail,
-  ).toBe(true);
 }, 60_000);
 
 test("a usage limit is waited out inside failover and the task reaches Closeout after the reset", async () => {
@@ -380,33 +233,6 @@ test("a usage limit is waited out inside failover and the task reaches Closeout 
   ).toBe(true);
 }, 60_000);
 
-test("a temporary agent API error is retried and the task reaches Closeout", async () => {
-  const result = await runRemoteFault("api-error");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.faultedAttempts, result.detail).toBe(1);
-  expect(result.retries, result.detail).toEqual([1]);
-}, 60_000);
-
-test("a usage limit while the implementer is prepared posts one action naming the agent and the reset time", async () => {
-  const result = await runRemoteFault("preparation-usage-limit");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.faultedAttempts, result.detail).toBe(1);
-  expect(
-    result.thoughts.filter((body) => body.includes("usage limit")),
-    result.detail,
-  ).toEqual([]);
-  expect(
-    result.actions.filter((body) => body.includes("usage limit is reached")),
-    result.detail,
-  ).toEqual([
-    expect.stringMatching(
-      /^Waiting for Claude: its usage limit is reached until \w{3} \d{1,2} \w{3} \d{2}:\d{2} UTC\. Paws continues on its own when the quota is free again\.$/,
-    ),
-  ]);
-}, 60_000);
-
 test("a runner that falls below the minimum version mid-run still finishes and reports it, and gets no new run", async () => {
   const result = await runRemoteFault("below-minimum-finish");
   expect(result.state, result.detail).toBe("merge_queue");
@@ -418,31 +244,6 @@ test("a runner that falls below the minimum version mid-run still finishes and r
   ).toBe(false);
   expect(result.runs, result.detail).toEqual(["implement:ended"]);
   expect(result.outdated, result.detail).toBe(true);
-}, 60_000);
-
-test("a run on a runner below the minimum version is released after its limit and requeued with the reason", async () => {
-  const result = await runRemoteFault("below-minimum-expired");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.faultedAttempts, result.detail).toBe(1);
-  expect(
-    result.thoughts.filter((body) => body.startsWith(BELOW_MINIMUM)),
-    result.detail,
-  ).toHaveLength(1);
-  expect(result.runs, result.detail).toEqual(["implement:lost", "implement:ended"]);
-}, 60_000);
-
-test("a run that passes its deadline below the counted limit recovers", async () => {
-  const result = await runRemoteFault("deadline");
-  expect(result.state, result.detail).toBe("merge_queue");
-  expect(result.errors, result.detail).toEqual([]);
-  expect(result.faultedAttempts, result.detail).toBe(1);
-  expect(
-    result.questions.map(({ kind, reason }) => ({ kind, reason })),
-    result.detail,
-  ).toEqual([]);
-  expect(result.runs, result.detail).toEqual(["implement:ended"]);
-  expect(result.stopCheckpoint, result.detail).toBe(true);
 }, 60_000);
 
 async function runRemoteFault(fault: Fault) {

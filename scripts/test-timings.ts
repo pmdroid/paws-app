@@ -33,6 +33,48 @@ export async function mergeTimings(paths: string[]): Promise<Timings> {
   return { version: 1, files };
 }
 
+async function downloadRun(databaseId: number, destination: string) {
+  const proc = Bun.spawn(
+    [
+      "gh",
+      "run",
+      "download",
+      String(databaseId),
+      "--pattern",
+      "test-timings-*",
+      "--dir",
+      destination,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [exitCode, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+  if (exitCode !== 0) {
+    const error = stderr.trim();
+    if (
+      error !== "no valid artifacts found to download" &&
+      error !== "no artifact matches any of the names or patterns provided"
+    ) {
+      throw new Error(`gh run download ${databaseId} failed: ${error}`);
+    }
+    console.warn(`Run ${databaseId} has no retained timing artifacts`);
+    return {
+      defaultPaths: [] as string[],
+      postgresPaths: [] as string[],
+      allPaths: [] as string[],
+    };
+  }
+  const defaultPaths: string[] = [];
+  const postgresPaths: string[] = [];
+  const allPaths: string[] = [];
+  for (const path of new Bun.Glob("test-timings-*/test-timings.json").scanSync(destination)) {
+    const full = join(destination, path);
+    allPaths.push(full);
+    if (path.startsWith("test-timings-postgres-")) postgresPaths.push(full);
+    else if (path.startsWith("test-timings-default-")) defaultPaths.push(full);
+  }
+  return { defaultPaths, postgresPaths, allPaths };
+}
+
 async function main(count: number) {
   if (!Number.isSafeInteger(count) || count < 1) {
     throw new Error("Usage: bun scripts/test-timings.ts [positive run count]");
@@ -56,42 +98,22 @@ async function main(count: number) {
   const runs: { databaseId: number }[] = JSON.parse(list.stdout.toString());
   const directory = mkdtempSync(join(tmpdir(), "paws-test-timings-"));
   try {
-    const paths: string[] = [];
-    for (const { databaseId } of runs) {
-      const destination = join(directory, String(databaseId));
-      const download = Bun.spawnSync([
-        "gh",
-        "run",
-        "download",
-        String(databaseId),
-        "--pattern",
-        "test-timings-*",
-        "--dir",
-        destination,
-      ]);
-      if (download.exitCode !== 0) {
-        const error = download.stderr.toString().trim();
-        if (
-          error !== "no valid artifacts found to download" &&
-          error !== "no artifact matches any of the names or patterns provided"
-        ) {
-          throw new Error(`gh run download ${databaseId} failed: ${error}`);
-        }
-        console.warn(`Run ${databaseId} has no retained timing artifacts`);
-        continue;
-      }
-      for (const path of new Bun.Glob("test-timings-*/test-timings.json").scanSync(destination)) {
-        paths.push(join(destination, path));
-      }
-    }
-    const timings = await mergeTimings(paths);
+    const downloaded = await Promise.all(
+      runs.map(({ databaseId }) => downloadRun(databaseId, join(directory, String(databaseId)))),
+    );
+    const defaultPaths = downloaded.flatMap((entry) => entry.defaultPaths);
+    const postgresPaths = downloaded.flatMap((entry) => entry.postgresPaths);
+    const allPaths = downloaded.flatMap((entry) => entry.allPaths);
+    const timings = await mergeTimings(defaultPaths.length > 0 ? defaultPaths : allPaths);
     if (Object.keys(timings.files).length === 0) throw new Error("No CI file timings found");
+    const postgresTimings = postgresPaths.length > 0 ? await mergeTimings(postgresPaths) : timings;
     const output = join(import.meta.dir, "test-timings");
     mkdirSync(output, { recursive: true });
     await Bun.write(join(output, "main.json"), JSON.stringify(timings, null, 2) + "\n");
+    await Bun.write(join(output, "postgres.json"), JSON.stringify(postgresTimings, null, 2) + "\n");
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-if (import.meta.main) await main(Number(process.argv[2] ?? 10));
+if (import.meta.main) await main(Number(process.argv[2] ?? 5));
