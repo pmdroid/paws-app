@@ -22,7 +22,6 @@ test("with the experimental switch off, only the GitHub Issues choice and the VM
     expect(shown).toEqual({
       admin: false,
       pluginSystem: false,
-      repositories: ["acme/web"],
       entries: [],
     });
     expect((await request("POST", change, true)).status).toBe(403);
@@ -42,16 +41,15 @@ test("with the experimental switch off, only the GitHub Issues choice and the VM
   }
 }, 30000);
 
-test("installed provider settings validate on save, resolve trusted main and never echo bindings", async () => {
+test("installed provider settings validate on save and never echo repository values or bindings", async () => {
   const site = await pluginFixture();
   const request = (
     method: string,
     body?: unknown,
     member = false,
-    query = "",
     csrf = member ? site.csrfToken : site.adminCsrfToken,
   ) =>
-    fetch(site.origin + "/api/settings/plugins" + query, {
+    fetch(site.origin + "/api/settings/plugins", {
       method,
       headers: {
         cookie: member ? site.cookie : site.adminCookie,
@@ -66,12 +64,13 @@ test("installed provider settings validate on save, resolve trusted main and nev
     expect(data).toMatchObject({
       admin: false,
       entries: [
-        { id, revision: 0, effective: { allow: true, count: 2 }, sources: { count: "default" } },
+        { id, revision: 0, defaults: { allow: true, count: 2 }, repositoryKeys: ["count"] },
       ],
     });
+    expect(data).not.toHaveProperty("repositories");
     const change = { repository: "acme/web", githubIssues: true };
     expect((await request("POST", change, true)).status).toBe(403);
-    expect((await request("POST", change, false, "", "wrong")).status).toBe(403);
+    expect((await request("POST", change, false, "wrong")).status).toBe(403);
     expect((await request("POST", { ...change, repository: "other/app" })).status).toBe(403);
     expect(await (await request("GET")).json()).toMatchObject({ githubIssues: [] });
     expect((await request("POST", change)).status).toBe(200);
@@ -79,7 +78,7 @@ test("installed provider settings validate on save, resolve trusted main and nev
     expect((await request("POST", { ...change, githubIssues: false })).status).toBe(200);
     const save = { id, expectedRevision: 0, values: { allow: false, count: 3 } };
     expect((await request("PUT", save, true)).status).toBe(403);
-    expect((await request("PUT", save, false, "", "wrong")).status).toBe(403);
+    expect((await request("PUT", save, false, "wrong")).status).toBe(403);
     for (const wrong of [
       { id: "unknown" },
       { values: { count: -1 } },
@@ -90,19 +89,11 @@ test("installed provider settings validate on save, resolve trusted main and nev
     const accepted = await request("PUT", save);
     expect(await accepted.json()).toEqual({ saved: true, revision: 1 });
     expect((await request("PUT", save)).status).toBe(409);
-    expect((await request("GET", undefined, false, "?repository=another/project")).status).toBe(
-      403,
-    );
-    const repo = await (await request("GET", undefined, false, "?repository=acme/web")).json();
-    expect(repo).toMatchObject({
-      entries: [
-        {
-          revision: 1,
-          effective: { allow: false, count: 4 },
-          sources: { allow: "workspace", count: "trusted-main" },
-        },
-      ],
-    });
+    const { entries } = (await (await request("GET")).json()) as { entries: object[] };
+    const shown = entries[0];
+    expect(shown).toMatchObject({ revision: 1, workspace: { allow: false, count: 3 } });
+    for (const gone of ["effective", "sources", "mainCommit"])
+      expect(shown).not.toHaveProperty(gone);
     const binding = { id, slot: "access", version: 0, secret: "private-marker" };
     expect((await request("POST", binding)).status).toBe(200);
     expect((await request("POST", binding)).status).toBe(409);
@@ -145,8 +136,8 @@ test("one plugin's settings that no longer fit leave every page open and can be 
       },
     } as Parameters<typeof definePlugin>[0]),
   });
-  const request = (body?: unknown, query = "") =>
-    fetch(site.origin + "/api/settings/plugins" + query, {
+  const request = (body?: unknown) =>
+    fetch(site.origin + "/api/settings/plugins", {
       method: body ? "PUT" : "GET",
       headers: {
         cookie: site.adminCookie,
@@ -178,11 +169,11 @@ test("one plugin's settings that no longer fit leave every page open and can be 
     const again = await save(1, { mode: "fast" });
     expect(again.status).toBe(400);
     expect(await again.json()).toEqual({ error: 'Check "mode" and try again.' });
-    expect(await entry(id)).toMatchObject({ effective: { count: 2 } });
+    expect(await entry(id)).toMatchObject({ defaults: { count: 2 } });
     expect((await request({ id, expectedRevision: 0, values: { count: 3 } })).status).toBe(200);
     expect((await save(1, { mode: "slow" })).status).toBe(200);
     const repaired = await entry(agent);
-    expect(repaired).toMatchObject({ effective: { mode: "slow" } });
+    expect(repaired).toMatchObject({ workspace: { mode: "slow" } });
     expect(repaired).not.toHaveProperty("problem");
   } finally {
     await site.close();
@@ -241,7 +232,7 @@ test("unconfigured agent forms remain editable and removed settings survive unre
     site.installations.push(entry);
     expect(await (await request()).json()).toMatchObject({
       entries: expect.arrayContaining([
-        expect.objectContaining({ id: agent, effective: { mode: "saved" } }),
+        expect.objectContaining({ id: agent, workspace: { mode: "saved" } }),
       ]),
     });
   } finally {

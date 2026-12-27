@@ -44,6 +44,13 @@ describe("parseRepositoryConfig", () => {
     expect(config.error).toContain("rulecheck.mode");
   });
 
+  test.each(["all", "probes"] as const)("rejects a pipeline in %s scope", (scope) => {
+    for (const list of ["[]", "[{ use: verify-widgets }]"])
+      expect(parseRepositoryConfig(`version: 1\npipeline: ${list}\n`, scope).error).toBe(
+        "`.agents/paws.yaml` is invalid: replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
+      );
+  });
+
   test("rejects an invalid rulecheck.mode", () => {
     const config = parseRepositoryConfig("version: 1\nrulecheck: { mode: off }\n");
     expect(config.error).toContain("/rulecheck/mode");

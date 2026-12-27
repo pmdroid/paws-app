@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { clearSyncCursorSteps, type Db } from "../src/db";
 import {
-  createBoatIssueVms,
+  createPreparedIssueVms,
   createVmSnapshots,
   createStartQueue,
   recordIssueVmSteps,
@@ -80,7 +80,8 @@ function setup(boatOptions: FakeBoatOptions = {}) {
     })!;
   const snapshots = open();
   const ids = new Map<string, string>();
-  const vms = createBoatIssueVms({
+  const vms = createPreparedIssueVms({
+    provider: "boat",
     adapter,
     bootstrap,
     prepared: snapshots.prepared,

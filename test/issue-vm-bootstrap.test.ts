@@ -30,7 +30,7 @@ function source(overrides: Partial<IssueVmBootstrapSource> = {}) {
     publicUrl: "https://paws.example.invalid",
     runnerControl: async () => control,
     latestRelease: async () => null,
-    exeDev,
+    providers: [exeDev],
     ...overrides,
   };
   return { value, exeDev, control };
@@ -274,14 +274,15 @@ test("Boat's install guard is used again after the bootstrap is reconstructed", 
 
 test("a worker without the runner listener needs PAWS_RUNNER_URL and points the VM at it", async () => {
   for (const provider of ["exe-dev", "boat"] as const) {
+    const unused = createFakeExeDev();
     const refused = source({
-      providers: [createFakeBoat()],
+      providers: [unused, createFakeBoat()],
       runnerControl: async () => ({ serverVersion: "1.4.0" }),
     });
     await expect(createIssueVmBootstrap(refused.value)(provider)).rejects.toThrow(
       "PAWS_RUNNER_URL",
     );
-    expect(refused.exeDev.calls).toHaveLength(0);
+    expect(unused.calls).toHaveLength(0);
   }
   const runnerUrl = "https://runner.example.invalid";
   const { value, exeDev } = source({

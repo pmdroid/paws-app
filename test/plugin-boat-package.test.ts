@@ -19,6 +19,7 @@ import {
   createExeDevVmPlugin,
   isVmProviderError,
   type BoatVmPlugin,
+  builtInVms,
 } from "../src/plugins";
 import {
   createFakeBoat,
@@ -83,8 +84,7 @@ async function installedBoat(db: Db) {
 function boatDriver(db: Db, plugin: BoatVmPlugin) {
   const exeDev = createExeDevVmPlugin(createExeDev({ readToken: () => null }), () => false);
   return createIssueVmDrivers(db, undefined, {
-    exeDevVmAdapter: exeDev.adapter,
-    boatVmAdapter: plugin.adapter,
+    ...builtInVms({ exeDev: exeDev.adapter, boat: plugin.adapter }),
     readToken: () => "boat-key",
     bootstrap: async () => createFakeBootstrap(),
     clock: { now: Date.now, sleep: async () => undefined },

@@ -7,10 +7,9 @@ import {
 } from "../db";
 
 import { vmProviders } from "../config";
-import { ISSUE_VM_CATALOG, issueVmAwakeRate, issueVmHourlyUsd } from "./resources";
+import { issueVmAwakeRate, issueVmHourlyUsd } from "./resources";
 
 export const DEFAULT_MONTHLY_LIMIT_USD = 50;
-export type PricedIssueVmProvider = keyof typeof ISSUE_VM_CATALOG.sizes;
 
 const HOUR = 3_600_000;
 const MICRO = 1_000_000;

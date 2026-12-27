@@ -15,12 +15,11 @@ import { journal } from "../journal";
 import { vmPluginValuesSteps, type StartupPluginSettings } from "../plugin-settings";
 import { type BootstrapClock, type RunnerBootstrap, type VmTokenReader } from "../provisioning";
 import { workspaceSecret } from "../workspace";
-import type { JsonValue, VmProviderPlugin } from "../plugins";
-import { createRemoteVmLifecycle, type PreparedSnapshots } from "./boat";
+import { vmProviderExceptions, type JsonValue, type VmProviderPlugin } from "../plugins";
+import { createRemoteVmLifecycle, type PreparedSnapshots } from "./prepared-vms";
 import { createStartQueue } from "./start-queue";
 
-export const BOAT_SNAPSHOT_JOB = "issue-vm.boat-snapshot";
-export const BOAT_SNAPSHOT_EVERY_MS = 5 * 60_000;
+export const VM_SNAPSHOT_EVERY_MS = 5 * 60_000;
 
 const HOUR = 3_600_000;
 const USED_WITHIN_MS = 14 * 24 * HOUR;
@@ -73,9 +72,9 @@ export function createVmSnapshots(options: SnapshotOptions) {
   const holdCursor = (snapshot: string) => `${provider}-snapshot-hold:${snapshot}`;
   const clock = options.clock ?? SYSTEM_CLOCK;
   const ids = new Map<string, string>();
-  // Security: Two installations can share an account. Preserve Boat's existing origin hash.
+  // Security: Two installations can share an account, and their snapshots keep the origin hash they were named with.
   const origin = options.controlPlaneUrl;
-  const scope = provider === "boat" ? origin : `${provider}:${origin}`;
+  const scope = vmProviderExceptions(provider).bareSnapshotScope ? origin : `${provider}:${origin}`;
   const prefix = `paws-runner-${digest(scope).slice(0, 8)}-`;
 
   const idKey = (vm: string) =>
@@ -83,7 +82,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
   const names = async (values: ImageOptions = {}) => {
     const { runnerVersion, installKey } = await options.bootstrap();
     const version = (runnerVersion ?? "0").replaceAll(".", "-");
-    // Invariant: Keep existing Boat names. A different provider configuration must never reuse this image.
+    // Invariant: Keep existing names. A different provider configuration must never reuse this image.
     const fields = Object.keys(values)
       .filter((key) => key !== "snapshot" && key !== "prepareSnapshot")
       .sort()

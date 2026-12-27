@@ -1,8 +1,6 @@
-import { createFakeGitReader } from "../src/closeout-spec";
 import { replaceWorkspaceRepositories } from "../src/db";
 import { pluginSettings } from "../src/loop";
 import { definePlugin, type PluginInstallation } from "../src/plugins";
-import { readMirrorRepositoryConfig } from "../src/repository-config";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { fakeVmProvider } from "./fake-vm-provider";
 
@@ -58,13 +56,9 @@ export async function pluginFixture(enabled = true) {
         ],
       ]),
     }),
-    readRepositoryConfig: () =>
-      readMirrorRepositoryConfig(
-        "fixture",
-        createFakeGitReader({
-          ".agents/paws.yaml": "version: 1\nplugins:\n  vm-provider:fake:\n    count: 4\n",
-        }),
-      ),
+    readRepositoryConfig: () => {
+      throw new Error("the plugin pages read no repository files");
+    },
   });
   await replaceWorkspaceRepositories(site.db, {
     workspaceId: "workspace",

@@ -1061,8 +1061,8 @@ async function switching(
     };
     const drivers = createCloudIssueVmDrivers({
       store: db,
-      exeDevVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["exeDevVmAdapter"],
-      boatVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["boatVmAdapter"],
+      remoteVms: [],
+      preparedVms: [],
       readToken: () => null,
       bootstrap: unused,
       setupVms,

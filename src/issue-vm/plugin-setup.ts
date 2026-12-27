@@ -102,6 +102,7 @@ function canTakeOver(copy: SetupVmPlugin, bundled: SetupVmPlugin) {
   if (!copy.setup.ready) return !bundled.setup.ready;
   return (
     issueVmDriverProblem(copy) === null &&
+    copy.catalogue.sizes().length > 0 &&
     supportsVmBilling(copy.billing) &&
     copy.catalogue.billedWhile === bundled.catalogue.billedWhile &&
     // Why: Without a ready bundled copy there is nothing to compare, and only the installed one can delete a server.

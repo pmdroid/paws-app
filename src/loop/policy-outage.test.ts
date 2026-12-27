@@ -398,7 +398,7 @@ test.each([
   ["plugins:\n  stage:unknown:\n    token: marker", "Unknown plugin namespace"],
   [
     "pipeline: [{use: unknown, with: {key: marker}}]",
-    "needs the unknown plugin, which isn't installed or didn't start",
+    "replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
   ],
 ])("%s holds the queued item without logging YAML values", async (yaml, reason) => {
   const { db, close } = await tempStore();

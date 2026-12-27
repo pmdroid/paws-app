@@ -130,7 +130,6 @@ const api = {
   [PACKAGES]: packages,
   "/api/settings/plugins": {
     admin: true,
-    repositories: ["acme/web"],
     entries: [
       pluginEntry(sample, {
         workspace: { count: 3 },

@@ -1,4 +1,8 @@
-import { itemIssueVmAttemptsSteps, itemIssueVmStatusSteps } from "../../../issue-vm";
+import {
+  issueVmProviderLabel,
+  itemIssueVmAttemptsSteps,
+  itemIssueVmStatusSteps,
+} from "../../../issue-vm";
 import { effectiveItemLimits } from "../../../config";
 import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
@@ -742,7 +746,10 @@ async function readItemDetail(
   const pawsHome = options.pawsHome ?? env.PAWS_HOME;
   const pulls = await pullFactsFor(store, records, pawsHome);
   const nowMs = (options.now?.() ?? new Date()).getTime();
-  const { vm, phase } = await store.run((q) => itemIssueVmStatusSteps(q, current.record.id, nowMs));
+  const { vm, phase, vmRegistry } = await store.run(function* (q) {
+    const status = yield* itemIssueVmStatusSteps(q, current.record.id, nowMs);
+    return { ...status, vmRegistry: q.vmProviders };
+  });
   const attempts = await store.run((q) => itemIssueVmAttemptsSteps(q, current.record.id));
   const at = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
   const workspaceLimits = effectiveItemLimits(
@@ -781,12 +788,14 @@ async function readItemDetail(
           issueVm: {
             ...phase,
             provider: phase.provider ?? "unknown",
+            ...issueVmProviderLabel(phase.provider, vmRegistry),
             state: vm === null || vm.state === "deleted" ? ("unknown" as const) : vm.state,
             since: new Date(phase.since).toISOString(),
           },
         }),
     issueVmAttempts: attempts.map((attempt) => ({
       ...attempt,
+      ...issueVmProviderLabel(attempt.provider, vmRegistry),
       requestedAt: new Date(attempt.requestedAt).toISOString(),
       createdAt: at(attempt.createdAt),
       packagesAt: at(attempt.packagesAt),
