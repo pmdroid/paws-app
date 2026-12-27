@@ -15,7 +15,7 @@ Use Linux with Bun 1.4.4 or newer, Git, Python 3, OpenSSL and GNU `timeout`. Bro
 
 Run launchers with `bun --no-env-file` so a repository `.env` is not loaded. `scripts/throwaway-environment.ts` creates an explicit credential-free environment with temporary HOME, KYOTOAGENT_ROOT, PAWS_HOME, Git configuration, XDG directories and disabled desktop secret access. The proof and local launchers use it. For a standalone probe, read its environment setup first and use that helper when it needs isolation. Install missing locked dependencies with temporary HOME and KYOTOAGENT_ROOT together.
 
-Use fake Linear and GitHub providers and the scripted ACP agent. Never drive the installed Paws service, personal workspace, real agent login or real provider account. The control-plane fixtures use PGlite/Postgres; runner-owned journal and daemon stores may use SQLite. Preserve evidence outside temporary homes and directories the launcher removes.
+Use fake Linear and GitHub providers and the scripted ACP agent for automated tests. Only the explicitly authorized live trial below contacts a model provider. Never drive the installed Paws service, a personal workspace or an existing agent login. The control-plane fixtures use PGlite/Postgres; runner-owned journal and daemon stores may use SQLite. Preserve evidence outside temporary homes and directories the launcher removes.
 
 ## Issue providers
 
@@ -71,6 +71,21 @@ Each scenario in `test/proofs/` starts its own Paws and exercises a real runner 
 | Fix invalid repository settings                                     | `standalone-broken-settings` | The question names the broken file before any agent starts. Committing the repair settles the question and releases the work.                                            |
 
 Require all five JSON and Markdown pairs, every assertion passing and no GitHub or Linear requests. Record the candidate and accepted branch SHAs from the acceptance proof. Report scripted coverage separately from independent model review and KVM execution.
+
+## Live standalone trial
+
+Run only when the owner authorizes live inference. Use a clean checkout, a disposable Linux account with Node on PATH, Bubblewrap (`bwrap`), a short-lived trial key and no personal data. The simulated VM runs real commands as the current user. Claude runs under Bubblewrap with a private filesystem and host networking. Codex uses its native read-only sandbox. Paws signs in synthetic accounts. A loopback relay holds the OpenRouter key and allows up to 45 inference requests to `recursive/flint-v1.1:free` through Claude Code and Codex in separate sessions. Check the free model and account privacy settings before running.
+
+Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium executable. From the repository root, build the dashboard and enter the key at the hidden prompt.
+
+```sh
+bun run build:dashboard
+python3 -c 'import getpass, sys; sys.stdout.write(getpass.getpass("OpenRouter trial key: "))' | bun --no-env-file .agents/skills/verify-paws/live.ts --live
+```
+
+The driver uses Chromium to register a throwaway Git folder with a failing Python check, submit New work, display the completed diff and accept it as `addition`. The relay advertises Read, Edit, `list_checks` and `run_check` to the implementer for up to eight tool rounds. Later implementation requests are text only. Paws saves the edit at turn completion. Require Claude Code to implement, the arithmetic check to pass and the native Codex review to run at the accepted head. The accepted branch must pass the same test in a fresh checkout. The original branch, staged edits, working edits and untracked notes must survive.
+
+Inspect the printed evidence directory after cleanup. Require exit zero, both Messages and Responses calls and zero additional spend in `usage.json`. Check `diff.png`, `accepted.png` and the matching reviewed and accepted SHAs in `accepted.json`. Require `review.sawFix` to show a Codex tool read the corrected source. Record the configured model alongside the adapter's reported identity. Claude Code can advertise a family alias for a routed model. Separate sessions on one model prove session independence only. For throttling or unavailable models, preserve the failure and retry with a fresh instance after rechecking provider availability.
 
 ## Agent accounts and usage limits
 
