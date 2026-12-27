@@ -1,12 +1,23 @@
 import { expect, type Page } from "@playwright/test";
 import { CODE_NEEDS_REPOSITORY } from "../../src/core";
 import { emptyOverview } from "../../src/dashboard/src/live/overview";
+import type { PickerFolder } from "../../src/dashboard/src/client/folder-picker";
 import { WORK_FILE_TYPES_TEXT } from "../../src/work-files";
 import { issuesApi } from "./issues";
 import { SCREEN_NOW, type Screen } from "./screen";
 
 const api = issuesApi();
 const megabyte = 1024 * 1024;
+
+const pickerFolder = (name: string, more: Partial<PickerFolder> = {}): PickerFolder => ({
+  name,
+  path: `/home/ada/projects/${name}`,
+  open: true,
+  git: false,
+  refusal: null,
+  added: false,
+  ...more,
+});
 
 async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
   await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
@@ -139,6 +150,61 @@ export default [
     act: async (page) => {
       await expect(page.locator("[data-local-folder]")).toHaveCount(2);
       await page.locator("[data-new-work-folders]").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "new-work-local-folder-picker",
+    path: "/",
+    widths: [1440, 390],
+    api: {
+      ...api,
+      "/api/setup": {
+        role: "admin",
+        linear: false,
+        local: true,
+        github: false,
+        issueVms: false,
+        issueVmAllowance: true,
+        agent: false,
+        delegated: false,
+        helperKey: false,
+      },
+      "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
+      "/api/work": {
+        canStart: true,
+        repositories: [],
+        modes: ["code", "answer", "artifact", "plan"],
+        local: {
+          codeRefusal: null,
+          missing: [],
+          empty: true,
+          folders: [
+            { id: "local:01MAS1AN6PFM13C1SRYKEESW02", name: "bird-counter", branch: "main" },
+          ],
+        },
+      },
+      "/api/local-repositories/browse": {
+        folder: pickerFolder("projects", { path: "/home/ada/projects" }),
+        parent: "/home/ada",
+        folders: [
+          pickerFolder("archive"),
+          pickerFolder("bird-counter", { git: true, added: true }),
+          pickerFolder("garden-planner", { git: true }),
+          pickerFolder("photos"),
+          pickerFolder("recipes", { git: true }),
+          pickerFolder("recipes-next", {
+            git: true,
+            refusal:
+              "The Git data of this folder is in another folder. Choose the main folder of the repository.",
+          }),
+        ],
+        more: false,
+      },
+    },
+    act: async (page) => {
+      await page.locator('[data-folder-action="browse"]').click();
+      await expect(page.locator("[data-folder-row]")).toHaveCount(6);
+      await page.locator('[data-folder-action="add"]').scrollIntoViewIfNeeded();
     },
   },
   {

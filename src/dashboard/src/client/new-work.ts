@@ -3,10 +3,12 @@ import { PROPOSED_PRIORITIES, type ProposedPriority } from "../../../core";
 import { clearAllTextDrafts, readTextDraft, writeTextDraft, type DraftTarget } from "./draft-store";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
+import { FOLDER_PICKER_BUTTON, renderFolderPicker } from "./folder-picker";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
 import {
   addLocalFolder,
+  listFolders,
   parseLocalFolders,
   removeLocalFolder,
   renderLocalFolders,
@@ -686,6 +688,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
   let templateChanges = 0;
   let busy = false;
   let openedFirst = false;
+  let folderAt: string | undefined;
   const submit = createNewWorkSubmit(
     (path, init) => fetch(path, init),
     () => readCsrfToken(document),
@@ -912,10 +915,15 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     }
     const folderAction = button.dataset["folderAction"];
     if (folderAction) {
-      void changeFolders(
-        folderAction,
-        button.closest<HTMLElement>("[data-local-folder]")?.dataset["localFolder"],
-      );
+      const path = button.dataset["folderAt"];
+      if (folderAction === "browse" || folderAction === "open") void browseFolders(path);
+      else if (folderAction === "close") closePicker();
+      else if (folderAction === "pick") void pickFolder(button, path ?? "");
+      else
+        void changeFolders(
+          folderAction,
+          button.closest<HTMLElement>("[data-local-folder]")?.dataset["localFolder"],
+        );
       return;
     }
     const action = button.dataset["proposalAction"];
@@ -1228,21 +1236,68 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     if (modeNote) modeNote.textContent = modeHint(shown);
   }
 
-  async function changeFolders(action: string, id: string | undefined): Promise<void> {
+  function folderPicker(): HTMLElement | null {
+    return root?.querySelector<HTMLElement>("[data-folder-picker]") ?? null;
+  }
+
+  function closePicker(): void {
+    const picker = folderPicker();
+    if (busy || !picker) return;
+    renderMarkup(picker, FOLDER_PICKER_BUTTON);
+    picker.querySelector("button")?.focus();
+  }
+
+  /* Why: Without a path the list starts where the owner last was, or in their home folder. */
+  async function browseFolders(path = folderAt): Promise<void> {
+    const picker = folderPicker();
+    if (busy || !picker) return;
+    showError(null);
+    showStatus("");
+    setBusy(true);
+    try {
+      const answer = await listFolders(path ?? null);
+      if (folderPicker() !== picker) return;
+      if (!answer.ok) {
+        folderAt = undefined;
+        return showError(answer.error);
+      }
+      folderAt = answer.list.folder.path;
+      renderMarkup(picker, renderFolderPicker(answer.list));
+    } finally {
+      setBusy(false);
+    }
+    picker.querySelector<HTMLElement>("[data-folder-here]")?.focus();
+  }
+
+  async function pickFolder(button: HTMLButtonElement, path: string): Promise<void> {
+    if (busy) return;
+    await changeFolders("add", undefined, path);
+    // Why: The focus goes to the choice that was made. After a refusal it stays on the folder.
+    const form = root?.querySelector<HTMLFormElement>("form");
+    if (button.isConnected) button.focus();
+    else if (form) repositorySelect(form)?.focus();
+  }
+
+  async function changeFolders(
+    action: string,
+    id: string | undefined,
+    picked?: string,
+  ): Promise<void> {
     if (busy || !root) return;
     const form = root.querySelector<HTMLFormElement>("form");
     const section = root.querySelector<HTMLElement>("[data-new-work-folders]");
     if (!form || !section) return;
     const typed = (name: string) =>
       section.querySelector<HTMLInputElement>(`[data-folder-${name}]`)?.value.trim() ?? "";
-    if (action === "add" && !typed("path")) return showError("Give the folder's full path.");
+    const path = picked ?? typed("path");
+    if (action === "add" && !path) return showError("Give the folder's full path.");
     showError(null);
     showStatus(action === "add" ? "Copying the committed work…" : "");
     setBusy(true);
     try {
       const result =
         action === "add"
-          ? await addLocalFolder(typed("path"), typed("branch"))
+          ? await addLocalFolder(path, typed("branch"))
           : await removeLocalFolder(id ?? "");
       if (!result.ok) {
         showStatus("");

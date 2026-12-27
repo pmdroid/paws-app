@@ -3636,6 +3636,72 @@ body:not(:has(#execution-controls:not([hidden]) :is(button:not(:disabled), summa
   color: var(--g7);
   font-size: inherit;
 }
+.folder-picker {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--g4);
+  border-radius: var(--radius-m);
+}
+.folder-picker :is(.folder-picker-head, .folder-picker-line) {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.folder-picker-head {
+  padding: var(--s-2);
+  border-bottom: 1px solid var(--g3);
+}
+.folder-picker-head .mono {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.folder-picker-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.folder-picker li {
+  padding-inline: var(--s-2);
+}
+.folder-picker li + li {
+  border-top: 1px solid var(--g3);
+}
+.folder-picker-line {
+  min-height: 40px;
+}
+.folder-picker-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--s-2);
+  align-self: stretch;
+  min-width: 0;
+  color: var(--g9);
+  text-align: start;
+}
+.folder-picker-name svg {
+  flex: none;
+  color: var(--g7);
+}
+.folder-picker-name span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+button.folder-picker-name:hover span {
+  text-decoration: underline;
+}
+.folder-picker :is(.tag, .muted, .btn) {
+  flex: none;
+}
+.folder-picker-reason,
+.folder-picker-note {
+  padding: 0 var(--s-2) var(--s-2);
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.folder-picker-note {
+  padding-top: var(--s-2);
+}
 .work-panel-error {
   display: flex;
   flex: none;

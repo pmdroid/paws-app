@@ -9,6 +9,7 @@ import {
 } from "../db";
 import { createCopyCommits, createLocalAccess } from "./access";
 import { createLocalAcceptance } from "./acceptance";
+import { createFolderBrowser } from "./browse";
 import { createFolderCopies } from "./copies";
 import { createReturnedChanges } from "./returned";
 import type { FolderCheck, FolderRefusal, LocalRepository } from "./types";
@@ -44,6 +45,7 @@ export function createLocalRepositories(options: {
   root: string;
   now?: () => number;
   uid?: number;
+  home?: string;
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
@@ -98,6 +100,7 @@ export function createLocalRepositories(options: {
 
   return {
     register,
+    browse: createFolderBrowser({ store, home: options.home, uid: options.uid }),
     access: createLocalAccess(copies),
     commits: createCopyCommits(copies),
     returned: createReturnedChanges(copies),

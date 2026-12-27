@@ -308,6 +308,8 @@ describe("New work panel", () => {
     let shown: number;
     let changes: { method: string; path: string; body: unknown }[];
     let refusal: string | null;
+    let lists: Record<string, unknown>;
+    let listed: (string | null)[];
 
     beforeEach(() => {
       local = {
@@ -320,7 +322,17 @@ describe("New work panel", () => {
       changes = [];
       refusal = null;
       const answer = globalThis.fetch;
+      lists = {};
+      listed = [];
       globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+        if (String(url) === "/api/local-repositories/browse") {
+          const { path } = JSON.parse(String(init?.body));
+          listed.push(path);
+          const list = lists[path ?? "home"];
+          return list
+            ? Response.json(list)
+            : Response.json({ error: "Paws found no folder there." }, { status: 400 });
+        }
         if (String(url).startsWith("/api/local-repositories")) return changeFolders(url, init);
         if (init?.method === "POST")
           return Response.json(
@@ -407,6 +419,102 @@ describe("New work panel", () => {
       expect(root.querySelector<HTMLInputElement>("[data-folder-path]")!.value).toBe(
         "/srv/widgets.git",
       );
+    });
+
+    const entry = (path: string, more: Record<string, unknown> = {}) => ({
+      name: path.split("/").at(-1),
+      path,
+      open: true,
+      git: false,
+      refusal: null,
+      added: false,
+      ...more,
+    });
+    const rows = (root: HTMLElement) =>
+      [...root.querySelectorAll<HTMLElement>("[data-folder-row]")].map((row) => row.textContent);
+    const here = (root: HTMLElement) =>
+      root.querySelector<HTMLElement>("[data-folder-here]")?.textContent;
+    const openAt = (path: string) => `[data-folder-action="open"][data-folder-at="${path}"]`;
+
+    function folderLists() {
+      lists = {
+        home: {
+          folder: entry("/home/ada"),
+          parent: "/home",
+          folders: [entry("/home/ada/code"), entry("/home/ada/<i>notes")],
+          more: false,
+        },
+        "/home/ada/code": {
+          folder: entry("/home/ada/code"),
+          parent: "/home/ada",
+          folders: [
+            entry("/home/ada/code/closed", { open: false, refusal: "Not allowed." }),
+            entry("/home/ada/code/linked", { git: true, refusal: "Its data is elsewhere." }),
+            entry("/home/ada/code/site", { git: true, added: true }),
+            entry("/home/ada/code/widgets", { git: true }),
+          ],
+          more: true,
+        },
+      };
+    }
+
+    test("a Git folder that is picked from the list is added and chosen", async () => {
+      folderLists();
+      const { root } = await mounted();
+      press(root, '[data-folder-action="browse"]');
+      await until(() => here(root) === "/home/ada");
+      expect(rows(root)).toEqual(["code", "<i>notes"]);
+      expect(root.querySelector("[data-folder-picker] i")).toBeNull();
+      expect(root.querySelector('[data-folder-action="pick"]')).toBeNull();
+      press(root, openAt("/home/ada/code"));
+      await until(() => here(root) === "/home/ada/code");
+      expect(rows(root)).toEqual([
+        "closedNot allowed.",
+        "linkedGit folderCan't be usedIts data is elsewhere.",
+        "siteGit folderAdded",
+        "widgetsGit folderUse",
+      ]);
+      expect(root.querySelector(openAt("/home/ada/code/closed"))).toBeNull();
+      expect(root.textContent).toContain("There are more folders here.");
+      expect(root.querySelector(openAt("/home/ada"))?.textContent).toBe("Up");
+      const picks = root.querySelectorAll<HTMLButtonElement>('[data-folder-action="pick"]');
+      expect(picks.length).toBe(1);
+      root.querySelector<HTMLInputElement>("[data-folder-branch]")!.value = "next";
+      picks[0]!.click();
+      await until(() => statusOf(root)?.startsWith("Added") === true);
+      expect(changes).toEqual([
+        {
+          method: "POST",
+          path: "/api/local-repositories",
+          body: { path: "/home/ada/code/widgets", branch: "next" },
+        },
+      ]);
+      expect(choices(root, "repository").value).toBe(WIDGETS.id);
+      expect(here(root)).toBeUndefined();
+      press(root, '[data-folder-action="browse"]');
+      await until(() => here(root) === "/home/ada/code");
+      expect(listed).toEqual([null, "/home/ada/code", "/home/ada/code"]);
+      press(root, "[data-new-work-discard]");
+    });
+
+    test("a folder that Paws refuses or no longer finds leaves the list as it is", async () => {
+      folderLists();
+      const { root } = await mounted();
+      press(root, '[data-folder-action="browse"]');
+      await until(() => here(root) === "/home/ada");
+      const error = root.querySelector<HTMLElement>('[role="alert"]')!;
+      press(root, openAt("/home/ada/<i>notes"));
+      await until(() => error.textContent?.includes("Paws found no folder there.") === true);
+      expect(rows(root)).toEqual(["code", "<i>notes"]);
+      press(root, openAt("/home/ada/code"));
+      await until(() => here(root) === "/home/ada/code");
+      refusal = "This branch has submodules.";
+      press(root, '[data-folder-action="pick"]');
+      await until(() => error.textContent?.includes("submodules") === true);
+      expect(here(root)).toBe("/home/ada/code");
+      press(root, '[data-folder-action="close"]');
+      expect(here(root)).toBeUndefined();
+      expect(root.querySelector('[data-folder-action="browse"]')).not.toBeNull();
     });
 
     test("removing the last folder takes code away again", async () => {

@@ -259,8 +259,11 @@ export type ServerOptions = {
   closed?: string | null;
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
-  /* Invariant: Registers and removes the Git folders of the computer that runs Paws. */
-  localRepositories?: Pick<LocalRepositories, "register" | "remove" | "accept" | "change">;
+  /* Invariant: Lists, registers and removes the Git folders of the computer that runs Paws. */
+  localRepositories?: Pick<
+    LocalRepositories,
+    "browse" | "register" | "remove" | "accept" | "change"
+  >;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
   installedAgents?: () => readonly AgentProvider[];
   runnerControl?: (
