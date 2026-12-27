@@ -48,6 +48,30 @@ Each Paws process it starts runs with `--no-env-file`, an empty home and only `P
 
 For a focused regression, inspect the appropriate `test/local/` driver and its companion tests. Current examples include `current-run-startup.ts`, `linear-session-stop.ts` and `runner-public-activity.ts`. Derive arguments and expected observations from the selected driver's source instead of assuming every probe has the same interface.
 
+## Standalone feature map
+
+For a single owner using New work with `PAWS_SIGN_IN=local`, success means accepting the reviewed commit as a new branch. The `happy-path` scenario above exercises a Linear delegation and a GitHub merge. Use these five scenarios for standalone verification.
+
+```sh
+evidence=$(mktemp -d /tmp/paws-standalone.XXXXXXXX)
+PAWS_EVIDENCE_DIR="$evidence" PAWS_PROOF_CONCURRENCY=1 bun --no-env-file scripts/verify-proof.ts \
+  standalone-install standalone-local-folder standalone-accepted-change \
+  standalone-stopped-run standalone-broken-settings
+```
+
+Each scenario in `test/proofs/` starts its own Paws and exercises a real runner with scripted ACP turns and simulated guests. Check that loopback and the temporary enrollment listener can bind, and that the runner can create its private account home under `/dev/shm`. The launchers own teardown. Use a fresh evidence directory for every retry because the launcher replaces reports of the same name.
+
+| Owner action                                                        | Scenario                     | What to check                                                                                                                                                            |
+| ------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Open an empty Paws, add one agent and a machine                     | `standalone-install`         | The owner gets a local session without sign-in. The machine runs work and the agent credential stays out of stored files.                                                |
+| Ask a question, request a plan and make a CSV                       | `standalone-install`         | All three results appear in their sessions. Open the local transcripts and compare the downloaded file byte for byte after a restart.                                    |
+| Register a folder, start a change and remove the folder             | `standalone-local-folder`    | Only committed files reach the runner. The starting commit's checks govern the result. Removing the folder preserves the item and prevents new work.                     |
+| Review a diff, move the source branch, ask for more work and accept | `standalone-accepted-change` | Stale acceptance fails. The new branch points at the displayed commit exactly once. The open branch, index and local edits survive. Dependent work waits for acceptance. |
+| Recover after an agent crash                                        | `standalone-stopped-run`     | A replacement guest receives both the commit and the uncommitted draft. The final check sees both halves.                                                                |
+| Fix invalid repository settings                                     | `standalone-broken-settings` | The question names the broken file before any agent starts. Committing the repair settles the question and releases the work.                                            |
+
+Require all five JSON and Markdown pairs, every assertion passing and no GitHub or Linear requests. Record the candidate and accepted branch SHAs from the acceptance proof. Report scripted coverage separately from independent model review and KVM execution.
+
 ## Agent accounts and usage limits
 
 Agent accounts are signed in on the control plane and bound to the owner's runners. A change to accounts, credentials, usage readings or placement must still pause work when an account's quota is spent and resume it after the reset. Prove that through the path production uses: `bindingReadinessSteps` in `src/runner-placement`, which placement calls for every candidate runner. A helper that production no longer calls proves nothing, even when its test passes. Check with `git grep` that the function a test exercises has a production caller.
