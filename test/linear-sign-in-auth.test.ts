@@ -19,14 +19,15 @@ async function setup(
   closers.push(close);
   const secretsDir = join(tempHome(), "secrets");
   let clock = 1_000_000;
-  if (signedIn)
-    await saveLinearSignIn(db, secretsDir, {
-      accessToken: "access-0",
+  const save = (accessToken: string) =>
+    saveLinearSignIn(db, secretsDir, {
+      accessToken,
       refreshToken: "refresh-0",
       expiresAtMs: clock + HOUR,
       scope: LINEAR_APP_SCOPES,
       actor: LINEAR_ACTOR,
     });
+  if (signedIn) await save("access-0");
   const refreshes: string[] = [];
   const fetch = async (_input: string | URL | Request, init?: RequestInit) => {
     refreshes.push(new URLSearchParams(String(init?.body)).get("refresh_token") ?? "");
@@ -44,6 +45,7 @@ async function setup(
   const reader = () => linearSignInAuth(db, secretsDir, { fetch, now: () => clock, ...rest });
   return {
     refreshes,
+    save,
     reader,
     auth: reader(),
     advance: (ms: number) => (clock += ms),
@@ -84,6 +86,24 @@ test("a revoked Linear app stops every read and refresh", async () => {
   await expect(env.auth.ensureFresh()).rejects.toThrow("Linear app access was revoked");
   await expect(env.auth.forceRefresh()).rejects.toThrow("Linear app access was revoked");
   expect(env.refreshes).toEqual([]);
+});
+
+test("a refused refresh gives way to a token saved in the meantime", async () => {
+  const saved = Promise.withResolvers<void>();
+  const errors: Error[] = [];
+  const env = await setup({
+    fetch: async () => {
+      await saved.promise;
+      return new Response(null, { status: 400 });
+    },
+    onReconnect: (error) => errors.push(error),
+  });
+  env.advance(2 * HOUR);
+  const refreshing = env.auth.ensureFresh();
+  await env.save("access-new");
+  saved.resolve();
+  expect(await refreshing).toBe("access-new");
+  expect(errors).toEqual([]);
 });
 
 test("a refresh that Linear refuses asks for a reconnect", async () => {

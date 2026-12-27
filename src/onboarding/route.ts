@@ -7,6 +7,8 @@ import {
   consumeBrowserInstallation,
   consumeWorkspaceBootstrap,
   copyLinearStateToPluginSteps,
+  beginIssueSourceConnectSteps,
+  completeIssueSourceConnectSteps,
   issueSourceInstallSteps,
   putWorkspaceUser,
   saveBrowserInstallation,
@@ -375,10 +377,20 @@ export function createBrowserOnboarding(options: {
             return false;
           const found = yield* issueSourceInstallSteps(q, target, "linear");
           const installId =
-            found?.state === "connected"
-              ? found.id
-              : yield* copyLinearStateToPluginSteps(q, target, timestamp);
+            found?.id ?? (yield* copyLinearStateToPluginSteps(q, target, timestamp));
           if (installId === null) return false;
+          // Security: A disconnected install holds no sign-in, so without this nobody could sign in to its workspace again.
+          if (found && found.state !== "connected") {
+            const stateHash = crypto.randomUUID();
+            const account = { id: organization.id, name: organization.name };
+            const connect = { stateHash, expiresAt: timestamp, userId, now: timestamp };
+            yield* beginIssueSourceConnectSteps(q, installId, connect);
+            yield* completeIssueSourceConnectSteps(q, installId, {
+              stateHash,
+              account,
+              now: timestamp,
+            });
+          }
           yield* saveLinearSignInSteps(q, {
             installId,
             token,

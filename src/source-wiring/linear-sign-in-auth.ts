@@ -22,18 +22,21 @@ export function createLinearSignInAuth(input: {
   isAuthorized?: () => Promise<boolean>;
   onReconnect?: (error: Error) => void;
 }): LinearAuth {
-  let owner: { installId: string; auth: LinearAuth } | null = null;
+  let owner: { installId: string; config: unknown; auth: LinearAuth } | null = null;
   const current = async (): Promise<LinearAuth | null> => {
     const install = await input.db.run(linearSignInInstallSteps);
     if (install === null) return null;
-    if (owner?.installId === install.id) return owner.auth;
+    if (owner?.installId === install.id) {
+      owner.config = install.config;
+      return owner.auth;
+    }
     const auth = createLinearInstallAuth({
       state: installState(input.db, install.id, { secrets: input.secrets, now: input.now }),
       now: input.now,
-      client: () => linearClientSettings(install.config, input.env, input.client),
+      client: () => linearClientSettings(owner!.config, input.env, input.client),
       ...(input.fetch ? { fetch: input.fetch } : {}),
     });
-    owner = { installId: install.id, auth };
+    owner = { installId: install.id, config: install.config, auth };
     return auth;
   };
   // Security: The install's auth knows neither a revoked app nor who asks for a reconnect, so both are checked here.

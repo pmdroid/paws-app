@@ -162,6 +162,7 @@ import {
   createBrowserOnboarding,
 } from "../src/onboarding";
 import {
+  disconnectIssueSourceSteps,
   issueSourceValueSteps,
   openPawsStore,
   workspaceForOrganization,
@@ -389,6 +390,30 @@ test("browser sign-in creates an owner only in the operator's configured organiz
     );
     expect(again.headers.get("location")).toContain("already-connected");
     expect(scene.state.exchanges).toBe(2);
+  } finally {
+    await scene.close();
+  }
+});
+
+test("signing in connects the workspace's disconnected Linear install again", async () => {
+  const scene = await fixture();
+  const signIn = async () => {
+    const install = await scene.installation();
+    const callback = `/auth/linear/install/callback?state=${install.state}&code=app-code`;
+    return (await scene.request(callback, install.cookie)).headers.get("location");
+  };
+  try {
+    expect(await signIn()).toBe("/dashboard/settings/integrations?connecting=1");
+    const first = (await scene.db.run(linearSignInInstallSteps))!;
+    await scene.db.transaction((q) => disconnectIssueSourceSteps(q, first.id, 1));
+    expect(await scene.db.run(linearSignInInstallSteps)).toBeNull();
+
+    expect(await signIn()).toBe("/dashboard/settings/integrations?connecting=1");
+    expect(await scene.db.run(linearSignInInstallSteps)).toMatchObject({
+      id: first.id,
+      account: { id: "org" },
+      state: "connected",
+    });
   } finally {
     await scene.close();
   }

@@ -261,7 +261,6 @@ const TOKEN = "token";
 const PKCE = "pkce";
 const INSTALLATION = "installation";
 const RECONNECT = "reconnect";
-/* Invariant: Set once the install signed in to Linear itself, so it never goes back to the shared token. */
 const WEBHOOK_SESSION = "webhook-session-at";
 const WEBHOOK_MISSED = "webhook-missed-at";
 const WEBHOOK_SEEN = "webhook-session";
@@ -431,6 +430,12 @@ export function createLinearInstallAuth(input: {
           now: now(),
         });
       } catch (error) {
+        // Invariant: A token that another reader or a reconnect saved during this refresh is good, so this refusal is about the spent one.
+        const saved = await read();
+        if (saved !== null && saved.accessToken !== current.accessToken) {
+          held = saved;
+          return saved.accessToken;
+        }
         if (refused(error))
           return reconnect(
             `Linear refused the token refresh (HTTP ${(error as LinearHttpError).status}). Disconnect and connect Linear again.`,
@@ -495,7 +500,7 @@ export function createLinearInstallAuth(input: {
   };
 }
 
-/* Security: Linear as a source plugin. It connects a workspace through the source connect flow: the Linear app install with actor=app and PKCE, or the token the workspace already had. The token, its refresh and the OAuth client stay inside the install; the client and webhook secret are the plugin's settings, so saving new ones rotates them, and the Linear environment variables win over them. Paws registers no Linear source yet: Linear still runs on its built-in path. */
+/* Security: Linear as a source plugin. It connects a workspace through the source connect flow: the Linear app install with actor=app and PKCE, or the token from the environment. The token, its refresh and the OAuth client stay inside the install; the client and webhook secret are the plugin's settings, so saving new ones rotates them, and the Linear environment variables win over them. */
 export function createLinearSource(options: LinearSourceOptions = {}): LinearSource {
   const env = options.env ?? {};
   const fetchImpl = options.fetch ?? fetch;
