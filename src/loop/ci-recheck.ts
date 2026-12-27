@@ -9,6 +9,8 @@ import type { ChangeCi } from "./change-ci";
 export const CI_RECHECK_BACKSTOP_MS = 15 * 60_000;
 export const CI_RECHECK_WAIT_MS = 45 * 60_000;
 export const CANDIDATE_CI_POLL_MS = 30_000;
+const MOVED_REREAD_MS = 2_000;
+const MOVED_REREADS = 5;
 
 type CandidateTest =
   | { kind: "ci"; ci: CiResult }
@@ -98,6 +100,7 @@ export async function ciForRecheck(input: {
   if (input.mappings.length === 0) return { kind: "check", fromCi: [] };
   const deadline = input.now() + (input.maxWaitMs ?? CI_RECHECK_WAIT_MS);
   let previous = "";
+  let movedReads = 0;
   for (;;) {
     const { ci, conflicts } = await input.read();
     if (conflicts) return { kind: "conflict" };
@@ -110,6 +113,12 @@ export async function ciForRecheck(input: {
     const now = input.now();
     if (ci.state === "unknown" && ci.retryAt !== undefined && now < deadline) {
       await input.sleep(Math.max(0, ci.retryAt - now));
+      continue;
+    }
+    // Why: The host can show the pull request's old head for a moment after Paws pushed this one.
+    if (ci.state === "unknown" && ci.moved && movedReads < MOVED_REREADS) {
+      movedReads += 1;
+      await input.sleep(MOVED_REREAD_MS);
       continue;
     }
     if (ci.state === "unknown" || now >= deadline) return { kind: "check", fromCi: [] };

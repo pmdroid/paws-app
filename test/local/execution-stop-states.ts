@@ -1,3 +1,4 @@
+import "../linear-engine";
 import { requireRunnerAgent } from "../../src/runner-protocol";
 import { runnerFixtureInstance } from "../runner-instance-fixture";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";

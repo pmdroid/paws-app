@@ -1,3 +1,4 @@
+import "../linear-engine";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useMemorySettings } from "../../src/config";

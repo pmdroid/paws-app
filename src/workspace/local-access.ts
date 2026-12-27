@@ -119,6 +119,7 @@ function isIssueSourceCallback(request: Request): boolean {
 export function startLocalWorkspaceAccess(options: {
   store: Db;
   pluginsEnabled?: () => boolean;
+  linearMissing?: boolean;
   secretsDir?: string;
   interruptItem?: (itemId: string) => Promise<void>;
   now?: () => number;

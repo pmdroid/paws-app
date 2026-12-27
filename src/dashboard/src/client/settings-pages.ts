@@ -185,7 +185,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "integrations",
     name: "Integrations",
-    description: "Linear and GitHub connections, and the checks that tell you when one breaks.",
+    description:
+      "Connections to trackers and GitHub, and the checks that tell you when one breaks.",
 
     sections: ["Prerequisites", "Linear", "GitHub", "GitHub App"],
   },
@@ -199,7 +200,7 @@ export const WORKSPACE_PAGES = [
     id: "performance",
     name: "Performance",
     description:
-      "Why Paws is slow: event-loop lag, queues, calls to Linear and GitHub, and where an issue's time goes.",
+      "Why Paws is slow: event-loop lag, queues, calls to trackers and GitHub, and where an issue's time goes.",
 
     sections: [
       "Linear request budget",
@@ -267,6 +268,9 @@ export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
 export const userSettingsPages = () => USER_SETTINGS_PAGES;
+let linearRuns = true;
+/* Why: A Paws without a Linear plugin shows no Linear settings. */
+export const hasLinearPlugin = () => linearRuns;
 export const workspacePages = () => WORKSPACE_PAGES;
 
 const settingsRoleListeners = new Set<() => void>();
@@ -297,8 +301,9 @@ export function settingsAreEditable(): boolean {
   return settingsAdmin;
 }
 
-export function setSettingsAdmin(admin: boolean): void {
-  if (settingsAdmin === admin) return;
+export function setSettingsAdmin(admin: boolean, linear = true): void {
+  if (settingsAdmin === admin && linearRuns === linear) return;
+  linearRuns = linear;
   settingsAdmin = admin;
   for (const listener of [...settingsRoleListeners]) listener();
 }

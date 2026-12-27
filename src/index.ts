@@ -33,7 +33,7 @@ import { journalCaught } from "./journal";
 import { workScheduleJobHandler } from "./work-start";
 import { handleUnhandledRejection } from "./process";
 import { startBrowserOnboarding } from "./onboarding-start";
-import { createBrowserOnboarding } from "./onboarding";
+import { createBrowserOnboarding, LINEAR_MISSING_START, linearMissingPage } from "./onboarding";
 import { runRunnerCli } from "./runner-cli";
 import { installedRunnerVersion } from "./runner-control";
 import { createAccountManagement, recheckWorkspaceKeys } from "./account-management";
@@ -284,6 +284,7 @@ import {
   githubIssueCredentials,
   createSourceWiring,
   linearAdoptionChecks,
+  linearMissingAlert,
   linearOffMembers,
   linearOutageAlert,
   opensWithoutLinear,
@@ -336,6 +337,9 @@ import {
   linearItem,
   openLinear,
   openLinearConnection,
+  hasLinearEngine,
+  linearEngineOf,
+  useLinearEngine,
   createLinearLedger,
   importLinearTokenFile,
   createLinearAuth,
@@ -644,6 +648,7 @@ export type StartOptions = {
   codeHosts?: readonly CodeHostPlugin[];
   issueSources?: readonly IssueSource[];
   verifyStages?: OrchestratorOptions["verifyStages"];
+  /* Invariant: Run Linear from its installed package, and without Linear when there is none. Paws always starts this way; a test without it keeps the engine that it set. */
   linearPlugin?: boolean;
   pluginChecks?: import("./settings").PluginAdministration["checks"];
   pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
@@ -875,6 +880,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     integrations: AGENT_PACKAGES,
     vmHost,
     github: githubSignIn && options?.codeHosts?.length !== 0,
+    runsLinear: (plugin) => linearEngineOf(plugin) !== null,
   })
     .then((started) => startSetupVms(started, vmHost))
     .catch(async (error: unknown) => {
@@ -882,6 +888,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       throw error;
     });
   const { createBoat, createExeDev } = await import("./plugins");
+  if (options?.linearPlugin) useLinearEngine(startedPlugins.linear ?? null);
+  const hasLinear = hasLinearEngine();
   const {
     boat: installedBoat,
     exeDev: installedExeDev,
@@ -1050,6 +1058,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   if (
     publicDashboard &&
     !githubSignIn &&
+    hasLinear &&
     (browserSetup.pending ||
       runtime.linearClientId === null ||
       // Why: With a stored workspace, Paws opens without Linear, so its admins get in and reconnect it from there.
@@ -1177,8 +1186,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   } catch (error) {
     journalCaught(error, "index.startPaws.ignoredMergeOverrides", null);
   }
+  const signsInWithLinear = publicDashboard && !githubSignIn;
   const reconnectLinear =
-    publicDashboard && !githubSignIn
+    signsInWithLinear && hasLinear
       ? createBrowserOnboarding({
           db: store,
           home: paths.home,
@@ -1514,36 +1524,46 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
 
   let linearOutSince: number | null = null;
   const linearAlerts = async () => {
-    const out = reconnectLinear !== null && ((await linearReconnect()) || (await linearRevoked()));
+    const out =
+      signsInWithLinear && (!hasLinear || (await linearReconnect()) || (await linearRevoked()));
     linearOutSince = out ? (linearOutSince ?? Date.now()) : null;
-    return linearOutSince === null ? [] : [linearOutageAlert(runtime.publicUrl, linearOutSince)];
+    if (linearOutSince === null) return [];
+    return [
+      hasLinear
+        ? linearOutageAlert(runtime.publicUrl, linearOutSince)
+        : linearMissingAlert(linearOutSince),
+    ];
   };
-  const linear = await openLinear({
-    db: store,
-    countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
-    budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
-    secretsDir: paths.secretsDir,
-    client: linearClient,
-    wrapAuth: linearInstallAuth,
-    isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
-    onReconnect: needsReconnect,
-    env: linearEnv(runtime, envSource),
-  });
-  const linearConnection = await openLinearConnection({
-    db: store,
-    secretsDir: paths.secretsDir,
-    env: linearEnv(runtime, envSource),
-    client: linearClient,
-    wrapAuth: linearInstallAuth,
-    isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
-    onReconnect: needsReconnect,
-    ledger: createLinearLedger({
-      countItem: async (itemId) => await countLinearRequest(store, itemId),
-      shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
-    }),
-  });
+  const linear = !hasLinear
+    ? null
+    : await openLinear({
+        db: store,
+        countItemRequest: async (itemId) => await countLinearRequest(store, itemId),
+        budget: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
+        secretsDir: paths.secretsDir,
+        client: linearClient,
+        wrapAuth: linearInstallAuth,
+        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
+        onReconnect: needsReconnect,
+        env: linearEnv(runtime, envSource),
+      });
+  const linearConnection = !hasLinear
+    ? null
+    : await openLinearConnection({
+        db: store,
+        secretsDir: paths.secretsDir,
+        env: linearEnv(runtime, envSource),
+        client: linearClient,
+        wrapAuth: linearInstallAuth,
+        isAuthorized: async () => !(await linearReconnect()) && !(await linearRevoked()),
+        onReconnect: needsReconnect,
+        ledger: createLinearLedger({
+          countItem: async (itemId) => await countLinearRequest(store, itemId),
+          shared: linearBudgetStore(store, runtime.linearClientId ?? "linear"),
+        }),
+      });
 
-  if (publicDashboard && (await linearSignInSaved(store, paths.secretsDir)))
+  if (hasLinear && publicDashboard && (await linearSignInSaved(store, paths.secretsDir)))
     await linearInstallAuth(
       await createLinearAuth({
         db: store,
@@ -1589,6 +1609,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (startup.signIn === null && runtime.linearClientId !== null) console.warn(LINEAR_UNUSED);
       }
       workspace = startWorkspaceAccess({
+        linearMissing: !hasLinear,
         pluginsEnabled: () =>
           vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
         store,
@@ -1619,6 +1640,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
   } else if (local) {
     workspace = startLocalWorkspaceAccess({
+      linearMissing: !hasLinear,
       pluginsEnabled: () =>
         vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
       store,
@@ -1637,10 +1659,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       releaseSettings();
       await store.run((q) => stopInstanceSteps(q, instance.id, Date.now()));
       await database.close();
-      throw new Error("Public dashboard requires a connected Linear app installation.");
+      throw new Error(
+        hasLinear
+          ? "Public dashboard requires a connected Linear app installation."
+          : LINEAR_MISSING_START,
+      );
     }
     try {
       workspace = startWorkspaceAccess({
+        linearMissing: !hasLinear,
         pluginsEnabled: () =>
           vmPlugins.experimental !== null && experimentalSettings(paths.home).pluginSystem,
         onMemberRevoked: async () => {
@@ -2327,6 +2354,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     installedIssueSources: installedPlugins.issueSources,
     repositoryTracker: issueTracker,
     githubSignIn: withoutLinear,
+    linearMissing: !hasLinear,
     linearPlugin: options?.linearPlugin,
     ...(linearSignIn && !withoutLinear ? { linearSignIn } : {}),
     linearReconnectUrl: reconnectLinear && new URL("/auth/linear", runtime.publicUrl!).href,
@@ -2382,7 +2410,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               store,
               enabled: async () =>
                 hootConfig.linear === null ||
-                (!!workspace && !(await linearReconnect()) && !(await linearRevoked())),
+                (hasLinear &&
+                  !!workspace &&
+                  !(await linearReconnect()) &&
+                  !(await linearRevoked())),
               member: verifyDelegatingMember,
             }),
           }
@@ -2551,21 +2582,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
       linearUsage: linear === null ? undefined : () => linear.usage(),
+      linearMissing: !hasLinear,
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
       async onboarding(request, client) {
         const { pathname } = new URL(request.url);
         // Why: Programs call these without a session, and they don't need Linear.
         const open = ["/health", "/api/runner-enrollments", ADMIN_LINK_PATH].includes(pathname);
-        if (!reconnectLinear || pathname.startsWith("/webhooks/") || open) return null;
+        if (!signsInWithLinear || pathname.startsWith("/webhooks/") || open) return null;
         try {
           const revoked = await linearRevoked();
-          if (!revoked && !(await linearReconnect())) return null;
+          if (hasLinear && !revoked && !(await linearReconnect())) return null;
           const opens = await opensWithoutLinear(request, {
             authenticate: openWorkspace?.authenticate,
             adminsOnly: revoked,
           });
-          return opens ? null : await reconnectLinear(request, client);
+          if (opens) return null;
+          return await (reconnectLinear ?? linearMissingPage)(request, client);
         } catch (error) {
           journalCaught(error, "index.startPaws.linearOnboarding", null);
           return new Response("Linear onboarding unavailable.", { status: 503 });

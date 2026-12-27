@@ -1,3 +1,4 @@
+import "../linear-engine";
 import { createEvidenceStore } from "../../src/evidence";
 import { createExecutionControls, type ExecutionControlCore } from "../../src/execution-controls";
 import { useFixtureSettings } from "../fixture-agent-defaults";

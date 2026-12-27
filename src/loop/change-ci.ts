@@ -7,7 +7,7 @@ export type ChangeCi =
   | { state: "green"; checks: readonly HostCheck[] }
   | { state: "pending"; message: string }
   | { state: "failed"; failedChecks: FailedCiCheck[] }
-  | { state: "unknown"; message: string; retryAt?: number };
+  | { state: "unknown"; message: string; retryAt?: number; moved?: true };
 
 type Judged =
   | Exclude<ChangeCi, { state: "failed" }>
@@ -34,7 +34,7 @@ export async function readChangeCi(
   const read = await host.state(change, head, call);
   if (read.outcome === "head_moved") {
     const message = `the pull request moved from ${head.slice(0, 7)} to ${read.head.slice(0, 7)}`;
-    return { ci: unknown(message), conflicts: false };
+    return { ci: { ...unknown(message), moved: true }, conflicts: false };
   }
   const state = read.outcome === "ready" ? read.state : null;
   const conflicts = state?.merges.known === true && state.merges.value === "conflict";

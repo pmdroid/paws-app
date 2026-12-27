@@ -1,3 +1,4 @@
+import "../linear-engine";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";

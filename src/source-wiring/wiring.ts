@@ -86,6 +86,8 @@ export type SourceWiringOptions = {
   repositoryTracker?: RepositoryTracker | undefined;
   installedIssueSources?: readonly IssueSource[];
   githubSignIn?: boolean;
+  /* Why: This Paws has no installed Linear plugin, or it couldn't start. */
+  linearMissing?: boolean;
   linearPlugin?: boolean;
   linearSignIn?: IssueSourceSignIn;
   linearReconnectUrl?: string | null;
@@ -134,7 +136,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     forceRefresh: async () => (await oldLinearAuth()).forceRefresh(),
   };
   const linearSource =
-    options.githubSignIn || options.linearPlugin
+    !options.linearMissing && (options.githubSignIn || options.linearPlugin)
       ? createLinearSource({
           env,
           fetch: options.linearFetch,
@@ -394,33 +396,36 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       return result;
     };
   }
-  const linearPath = options.linearWebhooks
-    ? {
-        route: createLinearWebhookRoute({
-          ...(options.linearMembersChanged ? { membersChanged: options.linearMembersChanged } : {}),
-          webhookSecrets: async () => [
-            await linearWebhookSecret(store, paths.home, env),
-            ...((await linearSource?.webhookSecrets()) ?? []),
-          ],
-          workspaceFor: async (organizationId) =>
-            organizationId === null
-              ? null
-              : ((
-                  await store.run((q) =>
-                    options.githubSignIn
-                      ? linearTrackerWorkspaceSteps(q, organizationId)
-                      : workspaceForOrganizationSteps(q, organizationId),
-                  )
-                )?.id ?? null),
-          plugin: async (request, workspaceId) => {
-            const linearInstance = await linearInstanceFor(workspaceId);
-            if (linearInstance === null) return null;
-            return issueIntake.handleWebhook(linearInstance, request);
-          },
-          setCursor: (name, cursorMs) => setSyncCursor(store, name, cursorMs),
-        }),
-      }
-    : undefined;
+  const linearPath =
+    options.linearWebhooks && !options.linearMissing
+      ? {
+          route: createLinearWebhookRoute({
+            ...(options.linearMembersChanged
+              ? { membersChanged: options.linearMembersChanged }
+              : {}),
+            webhookSecrets: async () => [
+              await linearWebhookSecret(store, paths.home, env),
+              ...((await linearSource?.webhookSecrets()) ?? []),
+            ],
+            workspaceFor: async (organizationId) =>
+              organizationId === null
+                ? null
+                : ((
+                    await store.run((q) =>
+                      options.githubSignIn
+                        ? linearTrackerWorkspaceSteps(q, organizationId)
+                        : workspaceForOrganizationSteps(q, organizationId),
+                    )
+                  )?.id ?? null),
+            plugin: async (request, workspaceId) => {
+              const linearInstance = await linearInstanceFor(workspaceId);
+              if (linearInstance === null) return null;
+              return issueIntake.handleWebhook(linearInstance, request);
+            },
+            setCursor: (name, cursorMs) => setSyncCursor(store, name, cursorMs),
+          }),
+        }
+      : undefined;
   const intakeWebhooks = {
     handleWebhook: (target: string, request: Request) =>
       linearSource && isLinearSourceInstance(target)

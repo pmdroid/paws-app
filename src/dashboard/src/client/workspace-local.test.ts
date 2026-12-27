@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { localSessionResponse } from "../../../../test/local-session";
 import { unmountReactRoots } from "./react-roots";
+import { renderPerformance } from "./performance";
+import { setSettingsAdmin } from "./settings-pages";
 import { initializeWorkspaceAccess } from "./workspace";
 
 const realFetch = globalThis.fetch;
@@ -37,6 +39,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setSettingsAdmin(false);
   await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
@@ -57,6 +60,29 @@ test("a local Paws opens for its owner and offers no sign-in or connections", as
   expect(window.document.querySelector('meta[name="paws-csrf"]')!.getAttribute("content")).toBe(
     "csrf-local",
   );
+});
+
+test("without a Linear plugin the dashboard says so and offers no Linear settings", async () => {
+  const signedOut = { error: "No Linear plugin.", linearMissing: true };
+  window.document.body.innerHTML = '<div id="page-content"></div>' + window.document.body.innerHTML;
+  answerSession(() => Response.json(signedOut, { status: 401 }));
+  expect(await initializeWorkspaceAccess(() => "integrations")).toBe(false);
+  expect(window.document.body.textContent).toContain("paws plugin install <file>");
+  expect(window.document.querySelector('a[href="/auth/linear"]')).toBeNull();
+
+  const session = { role: "admin", workspaceId: "w", workspaces: [], csrfToken: "c" };
+  const asked: string[] = [];
+  globalThis.fetch = (async (input: string) => {
+    asked.push(input);
+    return Response.json({ ...session, signIn: "linear", linearMissing: true });
+  }) as unknown as typeof fetch;
+  expect(await initializeWorkspaceAccess(() => "integrations")).toBe(true);
+  expect(window.document.body.textContent).toContain("The Linear plugin isn't running");
+  expect(window.document.body.textContent).not.toContain("New client secret");
+  expect(
+    renderPerformance({ range: "24h", data: null, loading: false, error: "Down" }),
+  ).not.toContain("Linear");
+  expect(asked.filter((path) => path.includes("linear"))).toEqual([]);
 });
 
 test("a missing session route does not open the dashboard", async () => {

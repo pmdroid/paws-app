@@ -86,6 +86,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     release: null,
   },
   {
+    kind: "issue-provider",
+    id: "linear",
+    label: "Linear",
+    package: "@pmdroid/paws-plugin-linear",
+    release: null,
+  },
+  {
     kind: "agent-provider",
     id: "claude",
     label: "Claude",
@@ -115,7 +122,6 @@ export const BUNDLED_PLUGINS: readonly {
   label: string;
 }[] = [
   { id: "github", kind: "code-host", label: "GitHub" },
-  { id: "linear", kind: "issue-provider", label: "Linear" },
   { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
   { id: "boat", kind: "vm-provider", label: "Boat" },
   { id: "hetzner", kind: "vm-provider", label: "Hetzner" },

@@ -1,4 +1,5 @@
 import { ownAgents } from "./plugin-sources";
+import "./linear-engine";
 import { createLinearBrowserSignIn } from "../src/linear";
 import { createCostsHandler } from "../src/costs";
 import { useMemorySettings, experimentalSettings } from "../src/config";

@@ -6,6 +6,7 @@
   "type": "module",
   "paws": {
     "label": "Linear",
-    "entry": "src/index.ts"
+    "entry": "src/index.ts",
+    "contract": "contract.ts"
   }
 }

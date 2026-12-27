@@ -1,3 +1,4 @@
+import "../linear-engine";
 import "../quiet-journal";
 import { join } from "node:path";
 import { openPawsStore } from "../../src/db";

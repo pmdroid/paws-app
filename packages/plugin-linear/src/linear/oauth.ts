@@ -1,3 +1,4 @@
+import { sameName } from "./same-name";
 import { LinearHttpError } from "./graphql";
 export const LINEAR_APP_SCOPES = "read,write,app:assignable,app:mentionable";
 
@@ -48,7 +49,10 @@ export function linearAuthorizeUrl(input: {
   return url.toString();
 }
 
-export class LinearReconnectError extends Error {}
+export class LinearReconnectError extends Error {
+  static override [Symbol.hasInstance] = sameName<LinearReconnectError>("LinearReconnectError");
+  override name = "LinearReconnectError";
+}
 
 export function linearNeedsReconnect(error: unknown): boolean {
   for (let current = error; current instanceof Error; current = current.cause)

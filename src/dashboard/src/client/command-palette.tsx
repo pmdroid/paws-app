@@ -40,6 +40,7 @@ import { parseRoute, routePath, type Route } from "./route";
 import {
   userSettingsPages,
   workspacePages,
+  hasLinearPlugin,
   settingsAreEditable,
   settingsPageRoute,
 } from "./settings-pages";
@@ -100,7 +101,11 @@ function settingsItems(needle: string): PaletteItem[] {
   return settingsPages().flatMap((page) => {
     const route = settingsPageRoute(page.id);
     const title = `${PAGES[route.view].title} · ${page.name}`;
-    const section = has(title) ? undefined : (page.sections as readonly string[]).find(has);
+    const section = has(title)
+      ? undefined
+      : (page.sections as readonly string[]).find(
+          (name) => has(name) && (hasLinearPlugin() || !name.startsWith("Linear")),
+        );
     if (!has(title) && !has(page.description) && section === undefined) return [];
     return [
       {

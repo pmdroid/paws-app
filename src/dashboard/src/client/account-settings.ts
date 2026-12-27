@@ -23,6 +23,7 @@ export type SignedInAccount = {
   workspace: string;
   csrfToken: string;
   linear: boolean;
+  linearMissing?: boolean;
 };
 
 function signedInMarkup(account: SignedInAccount): string {
@@ -71,7 +72,8 @@ export function initializeAccountSettings(
   });
   initializeTrackers(root, account.csrfToken);
   initializeWorkspaceAttribution(root, account.csrfToken);
-  if (account.linear) initializeLinearSettings(root, account.csrfToken, account.role === "admin");
+  if (account.linear && !account.linearMissing)
+    initializeLinearSettings(root, account.csrfToken, account.role === "admin");
   initializeIssueViewPreference(root);
   initializeMcpConnections(root, account.csrfToken);
 }

@@ -17,6 +17,7 @@ import { settingsRow, settingsSection } from "./ui/design-markup";
 
 type BrowserSession = {
   pluginSystem?: boolean;
+  linearMissing?: boolean;
   userId?: string;
   role: string;
   user?: { name: string; email: string } | null;
@@ -109,6 +110,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       configured?: boolean;
       reconnect?: boolean;
       signIn?: "linear" | "github";
+      linearMissing?: boolean;
     } | null;
     const onboarding = state?.onboarding === true;
     const reconnect = state?.reconnect === true;
@@ -133,6 +135,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
         renderMarkup(
           content,
           `<section class="login-panel"><h1>${evidence ? "Sign in to view this evidence" : "Sign in to Paws"}</h1><p class="setup-lede">Use the GitHub account a workspace admin invited.</p>${configured ? '<a class="btn primary" href="/auth/github">Sign in with GitHub</a>' : '<p role="status">The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.</p>'}</section>`,
+        );
+      if (root !== null) root.hidden = true;
+      return false;
+    }
+    if (state?.linearMissing === true) {
+      if (content !== null)
+        renderMarkup(
+          content,
+          `<section class="login-panel"><h1>Sign-in needs the Linear plugin</h1><p class="setup-lede">People sign in to this Paws with Linear, but its Linear plugin isn't running.</p><p role="status">On the Paws server, run <code>paws plugin install &lt;file&gt;</code> and restart Paws. To get in before that, an admin runs <code>paws admin-link</code> there.</p></section>`,
         );
       if (root !== null) root.hidden = true;
       return false;
@@ -187,7 +198,8 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   );
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
-  setSettingsAdmin(session.role === "admin");
+  const linearRuns = session.linearMissing !== true;
+  setSettingsAdmin(session.role === "admin", linearRuns);
   const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
@@ -224,7 +236,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   }
   renderMarkup(
     root,
-    `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(named) : ""}`,
+    `<div id="account-settings" data-settings-page="account"></div>${linear ? linearConnectionMarkup(named, linearRuns) : ""}`,
   );
   initializeAccountSettings(
     root.querySelector<HTMLElement>("#account-settings")!,
@@ -232,7 +244,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     () => signOut(session.csrfToken),
   );
   if (session.role === "admin") {
-    if (linear) initializeLinearRotations(root, session.csrfToken);
+    if (linear && linearRuns) initializeLinearRotations(root, session.csrfToken);
     initializeWorkspaceGitHub(root, session.csrfToken, linear, session.pluginSystem === true);
   }
   showWorkspaceSettingsPage(page());
@@ -289,10 +301,12 @@ function initializeLinearRotations(root: HTMLElement, csrfToken: string) {
   sync();
 }
 
-export function linearConnectionMarkup(name: string): string {
+export function linearConnectionMarkup(name: string, runs = true): string {
   return `<section data-settings-page="integrations" id="workspace-linear-integration">${settingsSection("Linear")}${settingsRow(
     { label: "Connection", hint: "Work, planning and questions stay in Linear." },
-    settingsStatus("ok", `Connected · ${name}`),
+    runs
+      ? settingsStatus("ok", `Connected · ${name}`)
+      : settingsStatus("attention", "The Linear plugin isn't running"),
   )}</section>`;
 }
 

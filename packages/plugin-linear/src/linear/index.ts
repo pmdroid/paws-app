@@ -200,3 +200,5 @@ export { createLinearIssueDelegation } from "./issue-delegation";
 export { LinearReconnectError } from "./oauth";
 export type { Installation } from "./source";
 export { verifyLinearDelivery, WEBHOOK_CURSOR, WEBHOOK_SESSION_CURSOR } from "./webhook";
+export { LINEAR_ENGINE_VERSION } from "./engine-version";
+export { linearEngine, type LinearEngine } from "./engine";

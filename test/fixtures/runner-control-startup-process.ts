@@ -1,3 +1,4 @@
+import "../linear-engine";
 import { migratedHome } from "../helpers";
 import { eq } from "drizzle-orm";
 import assert from "node:assert/strict";
