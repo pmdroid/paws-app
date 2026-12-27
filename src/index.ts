@@ -999,24 +999,26 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     journal(
       `Member ${duplicate.ownerUserId} has ${duplicate.count} ${duplicate.agent} accounts in workspace ${duplicate.workspaceId}. Remove all but one.`,
     );
-  let linearRefusedAt: number | null = null;
+  /* Invariant: Set while Linear refuses the saved sign-in: when that sign-in was saved. */
+  let linearRefused: Promise<number | null> | null = null;
   const reconnectNeeded = Promise.withResolvers<void>();
   const needsReconnect = (error: unknown) => {
     if (!linearNeedsReconnect(error)) return false;
-    if (linearRefusedAt === null)
+    if (linearRefused === null)
       journalCaught(error, "index.startPaws.linear", null, "Linear needs reconnecting");
-    linearRefusedAt = Date.now();
+    linearRefused ??= store.run(linearSignInSavedAtSteps).catch(() => null);
     reconnectNeeded.resolve();
     return true;
   };
   const linearClient = () => resolveLinearClient(store, paths.secretsDir, envSource);
   const linearReconnect = async () => {
     // Why: Another Paws process may have reconnected Linear since, and only the database shows it.
-    if (linearRefusedAt !== null) {
-      const savedAt = await store.run(linearSignInSavedAtSteps);
-      if (savedAt !== null && savedAt > linearRefusedAt) linearRefusedAt = null;
+    const refused = linearRefused;
+    if (refused !== null) {
+      const [before, now] = [await refused, await store.run(linearSignInSavedAtSteps)];
+      if (now !== null && now !== before && linearRefused === refused) linearRefused = null;
     }
-    return linearRefusedAt !== null;
+    return linearRefused !== null;
   };
   const linearInstallAuth = (auth: LinearAuth) =>
     linearCredentialAuth(
@@ -1182,7 +1184,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           expectedOrganizationId: runtime.linearOrganizationId,
           reconnect: true,
           installed() {
-            linearRefusedAt = null;
+            linearRefused = null;
           },
         })
       : null;
@@ -1655,8 +1657,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               readTeams: (signal) => signsIn.access.teams!({ signal }),
             }),
         onLinearSignIn: async (signIn) => linearSourcePlugin?.signedIn(signIn),
-        retryable: (error) =>
-          needsReconnect(error) || linearRefusedAt !== null || isTransient(error),
+        retryable: (error) => needsReconnect(error) || linearRefused !== null || isTransient(error),
         refreshIntervalMs: null,
         onError: () => console.error("Paws workspace access refresh failed."),
       });
