@@ -16,6 +16,7 @@ export function usageLimitWait(
   let shown: string | null = null;
   return {
     now,
+    label: (agent) => agentLabel(store, agent),
     async pause(limit, profilesChanged) {
       const run = await target();
       if (!run) throw limit;
