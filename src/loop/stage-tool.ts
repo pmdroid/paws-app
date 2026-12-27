@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import type { StageTool, ToolRequest, ToolResult } from "../plugins";
 import {
@@ -44,7 +45,22 @@ export function stageToolCommand(
   };
 }
 
+export class StageToolBlocked extends Error {}
+
 export async function stageToolResult(name: string, result: RunAgentResult): Promise<ToolResult> {
+  const failure = result.errorMessage ?? "";
+  if (result.timedOut || /ran longer than/i.test(failure))
+    throw new StageToolBlocked("The isolated check tool timed out.");
+  if (/checksum/i.test(failure))
+    throw new StageToolBlocked("The check tool checksum did not match.");
+  if (/downloading|download|public internet/i.test(failure))
+    throw new StageToolBlocked("The runner could not download a trusted check tool.");
+  if (/larger than|wrote more|output limit/i.test(failure))
+    throw new StageToolBlocked("The check tool exceeded its size limit.");
+  if (/configuration not allowed/i.test(failure))
+    throw new StageToolBlocked("The checkout contains an unsupported scanner configuration.");
+  if (/isolated environment/i.test(failure))
+    throw new StageToolBlocked("The runner does not support the required check sandbox.");
   const report = result.toolReport;
   const output = result.checkToolOutput;
   if (
@@ -61,10 +77,13 @@ export async function stageToolResult(name: string, result: RunAgentResult): Pro
     report.output.sizeBytes !== output.size ||
     report.output.path !== name + ".out"
   )
-    throw new Error("The runner did not return a complete isolated check tool result.");
+    throw new StageToolBlocked("The runner did not return a complete isolated check tool result.");
+  const bytes = await output.arrayBuffer();
+  if (createHash("sha256").update(Buffer.from(bytes)).digest("hex") !== report.output.sha256)
+    throw new StageToolBlocked("The check tool output checksum does not match its receipt.");
   return {
     exitCode: report.exitCode,
-    stdout: await output.text(),
+    stdout: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     stderr: report.stderrTail,
     files: [{ path: report.output.path, source: output }],
   };
