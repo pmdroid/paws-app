@@ -2636,7 +2636,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         JOB_KIND.ciHistory,
         itemCiJob(store, (repository) => {
           const selected = repositoryBinding(repository);
-          return selected && hostFor(selected, "read");
+          return codeHost && selected && hostFor(selected, "read");
         }),
       );
       created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
@@ -2972,6 +2972,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         return appActivation.connection(connection.secret_id, connection.generation);
       };
       created.jobs.register(CLOSEOUT_POLICY_REFRESH, async (job, context) => {
+        // Why: Without a code host there is nothing to read, and the saved summaries must stay.
+        if (!codeHost) return;
         const refreshed = await refreshCloseoutPolicySummary({
           store,
           pawsRoot: paths.home,

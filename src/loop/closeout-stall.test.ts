@@ -53,8 +53,10 @@ test("quiet verification retries once across restart, then asks a person", async
     });
     const lines: string[] = [];
     const cancelled: string[] = [];
+    let waiting = false;
     const check = () =>
       recoverStalledCloseout(db, {
+        waiting: async () => waiting,
         now: clock.now(),
         checksActivity: () => ({ since: 0, running: false }),
         cancel: async (id) => {
@@ -88,6 +90,10 @@ test("quiet verification retries once across restart, then asks a person", async
     });
     await claimNextJob(db, { now: clock.now(), leaseMs: 60 * 60_000 });
     clock.advance(31 * 60_000);
+    waiting = true;
+    await check();
+    expect(cancelled).toHaveLength(0);
+    waiting = false;
     await check();
     expect((await listJobs(db)).find((job) => job.id === oldJob)?.status).toBe("cancelled");
     await check();

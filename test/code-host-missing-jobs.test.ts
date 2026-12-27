@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NO_CODE_HOST, noRepositoryAccess } from "../src/code-host";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
   applyWorkItemEvent,
@@ -10,14 +11,23 @@ import {
   enqueueJob,
   enqueueOutbox,
   getWorkItem,
+  getWorkItemRepository,
+  insertQuestionRowSteps,
   insertQueuedItem,
   JobLoop,
   listJobs,
+  listPolicyOutagesSteps,
+  saveSchedulerAdmissionSteps,
   OutboxDispatcher,
+  type WorkItemRecord,
 } from "../src/db";
+import { readyValue } from "../src/git";
 import { attachOrchestrator } from "../src/loop";
+import { parseRepositoryConfig } from "../src/repository-config";
+import { answerForFailure } from "../src/runner-bundles";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { jsonValue, seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
 const cleanups: (() => Promise<unknown> | void)[] = [];
@@ -27,19 +37,33 @@ afterEach(async () => {
 
 const REPOSITORY = { owner: "acme", repo: "app", remoteUrl: "https://github.com/acme/app.git" };
 
+const OTHER = { owner: "acme", repo: "docs", remoteUrl: "https://github.com/acme/docs.git" };
+
 async function pawsWithoutCodeHost() {
   const root = mkdtempSync(join(tmpdir(), "paws-code-host-missing-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const { db, close } = await tempStore();
   cleanups.push(close);
+  const reads: string[] = [];
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const orchestrator = attachOrchestrator({
     ...{ store: db, admission: workspaceAdmission(db), jobs, outbox },
-    ...{ pawsRoot: join(root, "paws"), home: join(root, "home"), repositories: [REPOSITORY] },
+    ...{
+      pawsRoot: join(root, "paws"),
+      home: join(root, "home"),
+      repositories: [REPOSITORY, OTHER],
+    },
+    repositoryAccess: async () => {
+      throw new Error(NO_CODE_HOST);
+    },
+    readRepositoryConfig: async () => {
+      reads.push("read");
+      return parseRepositoryConfig("version: 2");
+    },
     githubForRepository: () => null,
     codeHostForRepository: () => {
-      throw new Error("No code host is connected.");
+      throw new Error(NO_CODE_HOST);
     },
     codeHostMissing: true,
   });
@@ -48,7 +72,7 @@ async function pawsWithoutCodeHost() {
     await insertQueuedItem(db, { id, sessionKey: `ses-${id}`, now: 1 });
     await bindWorkItemRepository(db, id, REPOSITORY);
   };
-  return { db, jobs, outbox, item };
+  return { db, jobs, outbox, orchestrator, reads, item };
 }
 
 const WORK = {
@@ -94,4 +118,63 @@ test("a message for GitHub waits without using its tries while no code host runs
   const [row] = await db.run((q) => q.all(q.orm.select().from(q.t.outbox)));
   expect(row).toMatchObject({ status: "pending", attempts: 1, maxAttempts: 6 });
   expect(row!.notBefore).toBeGreaterThan(Date.now());
+});
+
+test("work whose repository was chosen from a question waits for the code host", async () => {
+  const { db, jobs } = await pawsWithoutCodeHost();
+  await insertQueuedItem(db, { id: "asked", sessionKey: "ses-asked", now: 1 });
+  await db.run(function* (q) {
+    yield* insertQuestionRowSteps(q, {
+      ...{ id: "question", itemId: "asked", runId: null, sessionId: "ses-asked" },
+      ...{ kind: "repository", reason: "repository", body: "Which repository?" },
+      ...{ context: null, options: null, status: "open", createdAt: 1 },
+    });
+    yield* q.exec(
+      q.orm.insert(q.t.workItemRepositoryQuestion).values({
+        ...{ itemId: "asked", questionId: "question" },
+        candidates: jsonValue(q, [REPOSITORY, OTHER]),
+      }),
+    );
+  });
+  await seed(db, (q) => q.orm.update(q.t.question).set({ status: "answered", answer: "docs" }));
+  const from = Date.now();
+  const payload = { itemId: "asked" };
+  const jobId = await enqueueJob(db, {
+    queue: JOB_KIND.start,
+    jobKey: "test:asked",
+    payload,
+    now: 1,
+  });
+  await db.run((q) =>
+    saveSchedulerAdmissionSteps(q, { itemId: "asked", jobId, repositoryKey: "", now: 1 }),
+  );
+
+  const mine = async () => (await listJobs(db)).find(({ jobKey }) => jobKey === "test:asked");
+  await waitFor(async () => {
+    await jobs.tick();
+    return (await mine())!.runAt > from;
+  });
+
+  expect(await mine()).toMatchObject({ status: "pending", attempts: 0, lastError: null });
+  expect(await getWorkItemRepository(db, "asked")).toMatchObject({ owner: "acme", repo: "docs" });
+  expect((await getWorkItem(db, "asked"))?.state).toBe("queued");
+});
+
+test("nobody is asked to fix a settings file that no code host can read", async () => {
+  const { db, orchestrator, reads, item } = await pawsWithoutCodeHost();
+  await item("item");
+  const internal = orchestrator as unknown as {
+    readRepositoryAdmission(item: WorkItemRecord): Promise<void>;
+  };
+  await internal.readRepositoryAdmission((await getWorkItem(db, "item"))!);
+  expect(reads).toEqual([]);
+  expect(await db.run((q) => listPolicyOutagesSteps(q))).toEqual([]);
+});
+
+test("finished work is pushed later when no code host runs", async () => {
+  const refused = await noRepositoryAccess
+    .gitAccess("acme/app", "write")
+    .then(readyValue)
+    .catch((error: unknown) => answerForFailure(error, 9));
+  expect(refused).toMatchObject({ counted: false });
 });

@@ -170,7 +170,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
     (await installed.failing())
       .filter(({ name }) => name.startsWith("Plugin "))
       .map(({ name, detail }) => `${name}: ${detail}`),
-  ).toEqual([expect.stringMatching(/plugin-github-issues: .*needs GitHub/)]);
+  ).toEqual([expect.stringMatching(/plugin-github-issues: .*needs the GitHub plugin/)]);
   expect((await installed.failing()).map(({ detail }) => detail).join("\n")).not.toContain(
     "no longer ships",
   );
