@@ -293,3 +293,4 @@ export {
 export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";
 
 export type * from "./extensions";
+export type * from "./network-api";
