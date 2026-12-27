@@ -26,7 +26,7 @@ const settle = async () => {
 
 type Check = { state: string; message: string; facts: unknown[]; checkedAt: number };
 type Entry = { set: boolean; off?: boolean; canCheck?: boolean; check: Check | null };
-type Status = Record<"acme-vm" | "harbor" | "tailscale", Entry> & {
+type Status = Record<"acme-vm" | "harbor", Entry> & {
   nextCheckAt: number | null;
 };
 const check = (state: string, message = `${state} message`): Check => ({
@@ -38,7 +38,7 @@ const check = (state: string, message = `${state} message`): Check => ({
 const none = (): Status => ({
   "acme-vm": { set: false, off: false, check: null },
   harbor: { set: false, off: false, check: null },
-  tailscale: { set: false, check: null },
+
   nextCheckAt: null,
 });
 
@@ -123,6 +123,12 @@ async function mount(
     }
     return Response.json({
       ...status,
+      network: {
+        active: "direct",
+        choices: ["direct", "example"],
+        settings: { network: "direct", direct: { private: [], preview_host: null } },
+        check: { ok: true, detail: "Direct" },
+      },
       plugins: [
         ...(options?.ids ?? (["acme-vm", "harbor"] as const)).map((id) => ({
           id,
@@ -183,8 +189,8 @@ test("each provider row shows its check and links to its own page", async () => 
     off: false,
     check: check("rejected", "harbor refused the key."),
   };
-  status.tailscale = { set: true, check: check("limited") };
-  const { root, badge, card, click } = await mount(status);
+
+  const { root, badge, card } = await mount(status);
   expect(window.document.querySelector("h1")?.textContent).toBe("Runner VMs");
   expect([...root.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
     "VM providers",
@@ -195,7 +201,7 @@ test("each provider row shows its check and links to its own page", async () => 
   expect(card("acme-vm").querySelector(".settings-ok .ds-glyph")).not.toBeNull();
   expect(badge("harbor")).toBe("Key rejected · checked 2m ago");
   expect(card("harbor").querySelector(".ds-glyph-human")).not.toBeNull();
-  expect(badge("tailscale")).toBe("Limited · checked 2m ago");
+
   expect(card("harbor").querySelector('[role="alert"]')?.textContent).toBe(
     "harbor refused the key.",
   );
@@ -209,45 +215,24 @@ test("each provider row shows its check and links to its own page", async () => 
     expect(link.getAttribute("aria-label")).toBe(`Settings of ${label}`);
     expect(card(id!).querySelector("button, input")).toBeNull();
   }
-  expect(card("tailscale").textContent).toContain("Required before a new cloud runner can enroll.");
-
-  await click("#runner-vm-details-tailscale");
-  expect(card("tailscale").textContent).toContain("tag:paws-runner");
-  await click("#runner-vm-details-tailscale");
-  expect(card("tailscale").textContent).not.toContain("tag:paws-runner");
+  expect(root.textContent).toContain("Direct");
 });
-
-test("a saved Tailscale OAuth client shows its setup facts and can be checked now", async () => {
-  const status = none();
-  status.tailscale = {
-    set: true,
-    canCheck: true,
-    check: {
-      state: "limited",
-      message: "The OAuth client works, with 1 thing to fix.",
-      facts: [
-        { name: "key", text: "Makes single-use keys.", level: "ok" },
-        { name: "magic_dns", text: "Off.", level: "warn" },
-      ],
-      checkedAt: Date.now() - 120_000,
+test("Direct saves only an admin's listed networks and preview host", async () => {
+  const { root, calls } = await mount(none());
+  const form = root.querySelector<HTMLFormElement>("[data-network]")!;
+  form.querySelector<HTMLInputElement>("#network-private")!.value = "10.8.0.0/24, *.wg.internal";
+  form.dispatchEvent(
+    new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event,
+  );
+  expect(calls).toContainEqual([
+    "PUT",
+    "/api/settings/vm-providers",
+    {
+      network: "direct",
+      direct: { private: ["10.8.0.0/24", "*.wg.internal"], preview_host: null },
     },
-  };
-  const { card, click, calls } = await mount(status);
-  await click("#runner-vm-details-tailscale");
-  expect(card("tailscale").textContent).toContain("MagicDNS");
-  expect(card("tailscale").textContent).toContain("OAuth client");
-  await click("#runner-vm-check-tailscale");
-  expect(calls).toContainEqual(["POST", "/api/settings/vm-providers/check", { key: "tailscale" }]);
+  ]);
 });
-
-test("a pasted Tailscale auth key has no Check now button", async () => {
-  const status = none();
-  status.tailscale = { set: true, check: null };
-  const { root, click } = await mount(status);
-  await click("#runner-vm-details-tailscale");
-  expect(root.querySelector("#runner-vm-check-tailscale")).toBeNull();
-});
-
 test("a provider's own page shows only that provider, with its size and its facts", async () => {
   const status = none();
   status["acme-vm"] = { set: true, off: false, check: check("working") };
@@ -425,16 +410,6 @@ test("Replace key shows the check message and Remove key disconnects", async () 
   expect(badge("acme-vm")).toBe("Not connected");
 });
 
-test("the Tailscale key stays on the Runner VMs page", async () => {
-  const status = none();
-  status.tailscale = { set: true, check: null };
-  const { calls, badge, click } = await mount(status);
-  await click("#runner-vm-details-tailscale");
-  await click('[data-clear="tailscale"]');
-  expect(calls).toEqual([["DELETE", "/api/settings/runner-vm-keys?key=tailscale", undefined]]);
-  expect(badge("tailscale")).toBe("Not connected");
-});
-
 test("a provider without a key of its own shows its note and no key control", async () => {
   const extra = [
     {
@@ -450,7 +425,7 @@ test("a provider without a key of its own shows its note and no key control", as
     [...root.querySelectorAll("[data-vm-provider]")].map((entry) =>
       entry.getAttribute("data-vm-provider"),
     ),
-  ).toEqual(["harbor", "hetzner", "tailscale"]);
+  ).toEqual(["harbor", "hetzner"]);
   expect(card("hetzner").textContent).toContain("Not configured");
   const own = await mount(none(), undefined, { extra, page: "hetzner" });
   expect(own.card("hetzner").textContent).toContain("Set the operator configuration");
@@ -463,10 +438,10 @@ test("the page of a provider that isn't installed has no connection part", async
 });
 
 test("an empty catalogue has no cloud controls and keeps network settings visible", async () => {
-  const { root, card } = await mount(none(), undefined, { ids: [] });
+  const { root } = await mount(none(), undefined, { ids: [] });
   expect(root.textContent).toContain("No VM provider plugins are available.");
   expect(root.querySelector('[data-vm-provider="harbor"]')).toBeNull();
-  expect(card("tailscale").querySelector("[data-panel=connect]")).not.toBeNull();
+  expect(root.querySelector("[data-network]")).not.toBeNull();
 });
 
 test("an uninstalled provider only permits removing its key", async () => {

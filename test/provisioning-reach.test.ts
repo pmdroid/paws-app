@@ -1,8 +1,10 @@
+import { tailscalePlugin } from "./network-fixture";
+import { PINNED_TAILSCALE } from "../packages/plugin-tailscale/src/join";
 import { afterAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRunnerBootstrap, PINNED_TAILSCALE } from "../src/provisioning";
+import { createRunnerBootstrap } from "../src/provisioning";
 import { createFakeExeDev } from "./fake-exe-dev";
 import { detaching, fakeClock } from "./provisioning-detached";
 
@@ -47,7 +49,7 @@ async function reachScript(): Promise<string> {
     runnerApiUrl: "https://agentbox.taile07e4.ts.net:8788",
     controlPlaneUrl: PAWS,
     serverCa: null,
-    tailnet: { authKey: () => "tskey-auth-kAbCdEf1CNTRL-0123", release: PINNED_TAILSCALE.amd64 },
+    network: tailscalePlugin(() => "tskey-auth-kAbCdEf1CNTRL-0123").join,
   }).joinTailnet(VM);
   const script = exe.calls
     .flatMap((call) => (call.operation === "execVm" ? [call.command] : []))

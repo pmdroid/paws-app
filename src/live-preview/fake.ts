@@ -2,7 +2,7 @@ import type { LivePreviewSystem } from "./runtime";
 
 export interface FakeLivePreviewSystem extends LivePreviewSystem {
   spawned: { command: string; cwd: string; env: Record<string, string> }[];
-  tailscaleCalls: string[][];
+  commands: string[][];
   killed: number[];
   released: number[];
   exit(): void;
@@ -30,7 +30,7 @@ export function createFakeLivePreviewSystem(
   const exited = new Promise<void>((done) => (exit = done));
   const system: FakeLivePreviewSystem = {
     spawned: [],
-    tailscaleCalls: [],
+    commands: [],
     killed: [],
     released: [],
     exit: () => exit(),
@@ -57,18 +57,18 @@ export function createFakeLivePreviewSystem(
       const slot = ++taken;
       return { slot, release: () => system.released.push(slot) };
     },
-    async tailscale(args) {
-      system.tailscaleCalls.push([...args]);
+    async run(_binary, args) {
+      system.commands.push([...args]);
       return args[0] === "status"
         ? {
             code: 0,
             stdout: JSON.stringify({
-              Self: { DNSName: "paws-vm.tail0.ts.net." },
-              MagicDNSSuffix: options.suffix ?? "tail0.ts.net",
+              Self: { DNSName: "paws-vm." + (options.suffix ?? "preview.test") + "." },
+              MagicDNSSuffix: options.suffix ?? "preview.test",
             }),
             stderr: "",
           }
-        : { code: 0, stdout: "", stderr: "" };
+        : { code: 0, stdout: "{}", stderr: "" };
     },
     async warm() {
       return ++warms > (options.warmAfter ?? 0);

@@ -1,7 +1,9 @@
+import { tailscalePreview } from "../packages/plugin-tailscale/src/preview";
 import { afterEach, expect, test } from "bun:test";
 import {
   createFakeLivePreviewSystem,
   listeningInodes,
+  previewNetworkFrom,
   startLivePreview,
 } from "../src/live-preview";
 import {
@@ -30,9 +32,14 @@ afterEach(() => {
 });
 
 test("a preview starts, reports ready at its HTTPS name and stops at the time limit", async () => {
-  const system = createFakeLivePreviewSystem({ answersAfter: 2, warmAfter: 2 });
+  const system = createFakeLivePreviewSystem({
+    answersAfter: 2,
+    warmAfter: 2,
+    suffix: "tail0.ts.net",
+  });
   const { seen, emit } = events();
   const started = await startLivePreview({
+    network: { preview: tailscalePreview, binary: "tailscale" },
     preview,
     runner: "01RUNNERA",
     worktree: "/work/run",
@@ -59,7 +66,7 @@ test("a preview starts, reports ready at its HTTPS name and stops at the time li
     },
   ]);
   expect(system.spawned[0]).toMatchObject({ command: "bun run dev", cwd: "/work/run" });
-  expect(system.tailscaleCalls).toEqual([
+  expect(system.commands).toEqual([
     ["status", "--json"],
     ["serve", "--service=svc:paws-preview-01runnera-1", "--https=443", "http://127.0.0.1:5173"],
     ["serve", "clear", "svc:paws-preview-01runnera-1"],
@@ -75,6 +82,7 @@ test("a listener the preview command did not start fails the start", async () =>
     const system = createFakeLivePreviewSystem({ listenerPids });
     const { seen, emit } = events();
     const started = await startLivePreview({
+      network: { preview: tailscalePreview, binary: "tailscale" },
       preview,
       runner: "01RUNNERA",
       worktree: "/work/run",
@@ -84,12 +92,13 @@ test("a listener the preview command did not start fails the start", async () =>
     });
     expect(started).toBeNull();
     expect(seen.at(-1)).toMatchObject({ state: "stopped", reason: "failed" });
-    expect(system.tailscaleCalls.some((call) => call[0] === "serve")).toBe(false);
+    expect(system.commands.some((call) => call[0] === "serve")).toBe(false);
     expect(system.killed).toEqual([4100]);
     expect(system.released).toEqual([1]);
   }
   const child = createFakeLivePreviewSystem({ children: [4101], listenerPids: [4101] });
   const started = await startLivePreview({
+    network: { preview: tailscalePreview, binary: "tailscale" },
     preview,
     runner: "01RUNNERA",
     worktree: "/work/run",
@@ -112,8 +121,9 @@ test("the preview environment has no Paws secrets or agent credentials", async (
   expect(
     RunnerLivePreviewSchema.safeParse({ ...preview, fixtures: { PAWS_TOKEN: "x" } }).success,
   ).toBe(false);
-  const system = createFakeLivePreviewSystem();
+  const system = createFakeLivePreviewSystem({ suffix: "tail0.ts.net" });
   const started = await startLivePreview({
+    network: { preview: tailscalePreview, binary: "tailscale" },
     preview: {
       ...preview,
       fixtures: { DATABASE_URL: "file:fixture.db", PAWS_SECRET: "x", OPENAI_API_KEY: "x" },
@@ -138,6 +148,7 @@ test("a command that exits before the port answers fails the start", async () =>
   const { seen, emit } = events();
   expect(
     await startLivePreview({
+      network: { preview: tailscalePreview, binary: "tailscale" },
       preview,
       runner: "01RUNNERA",
       worktree: "/w",
@@ -163,6 +174,7 @@ test("two runners name their first preview services apart", async () => {
   const services = [];
   for (const runner of ["01RUNNERA", "01RUNNERB"]) {
     const started = await startLivePreview({
+      network: { preview: tailscalePreview, binary: "tailscale" },
       preview,
       runner,
       worktree: "/w",
@@ -186,6 +198,7 @@ test("a run that ends while the preview starts stops it without waiting for read
   const { seen, emit } = events();
   expect(
     await startLivePreview({
+      network: { preview: tailscalePreview, binary: "tailscale" },
       preview,
       runner: "01RUNNERA",
       worktree: "/w",
@@ -207,9 +220,10 @@ test("a run that ends while the preview starts stops it without waiting for read
 });
 
 test("a node preview uses only its own HTTPS port and removes it on stop", async () => {
-  const system = createFakeLivePreviewSystem();
+  const system = createFakeLivePreviewSystem({ suffix: "tail0.ts.net" });
   const { emit, seen } = events();
   const live = await startLivePreview({
+    network: { preview: tailscalePreview, binary: "tailscale" },
     preview: { command: "bun dev", port: 3000 },
     system,
     emit,
@@ -222,8 +236,58 @@ test("a node preview uses only its own HTTPS port and removes it on stop", async
     RunnerEventSchema.safeParse({ ...seen[1], url: "https://vm.tail.ts.net:21000/" }).success,
   ).toBe(false);
   await live!.stop("run_ended");
-  expect(system.tailscaleCalls.slice(1)).toEqual([
+  expect(system.commands.slice(2)).toEqual([
     ["serve", "--bg", "--https=20417", "http://127.0.0.1:3000"],
     ["serve", "--https=20417", "off"],
   ]);
+});
+
+test("a runner refuses public preview exposure and an admin can select a listed IPv6 interface", async () => {
+  const runnerApiUrl = "https://paws.example.com:8788";
+  const route = async () => "203.0.113.2";
+  const system = createFakeLivePreviewSystem({ slots: 2 });
+  const seen: RunnerPreviewEvent[] = [];
+  const input = {
+    runner: "vm1",
+    worktree: "/work",
+    path: "/bin",
+    system,
+    preview,
+    emit: (event: RunnerPreviewEvent) => seen.push(event),
+  };
+  const network = await previewNetworkFrom({ network: "direct", runnerApiUrl }, route);
+  expect(await startLivePreview({ ...input, network })).toBeNull();
+  expect(system.spawned).toHaveLength(0);
+  expect(seen.at(-1)).toMatchObject({
+    state: "stopped",
+    message: expect.stringContaining("loopback"),
+  });
+  const direct = { private: ["fd00:8::/64"], preview_host: "fd00:8::1" };
+  const opened = await startLivePreview({
+    ...input,
+    network: await previewNetworkFrom({ network: "direct", direct, runnerApiUrl }, route),
+  });
+  expect(opened?.url).toBe("http://[fd00:8::1]:5173/items");
+  expect(system.spawned[0]?.env.HOST).toBe("fd00:8::1");
+  await opened?.stop("run_ended");
+});
+
+test("a runner loads the selected network package with no host credential", async () => {
+  const network = await previewNetworkFrom({
+    network: "tailscale",
+    runnerApiUrl: "https://paws.example.com",
+  });
+  const system = createFakeLivePreviewSystem({ suffix: "preview.test" });
+  const opened = await startLivePreview({
+    runner: "vm1",
+    worktree: "/work",
+    path: "/bin",
+    system,
+    preview,
+    network,
+    emit: () => {},
+  });
+  expect(opened?.url).toBe("https://paws-preview-vm1-1.preview.test/items");
+  await opened?.stop("run_ended");
+  expect(system.commands.at(-1)).toEqual(["serve", "clear", "svc:paws-preview-vm1-1"]);
 });

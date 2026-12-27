@@ -1,4 +1,5 @@
 export default [
+  "network",
   "runner-placement",
   "runner-protocol",
   "config",

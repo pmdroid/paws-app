@@ -1,1 +1,1 @@
-export default ["config", "credentials", "db", "journal", "plugins", "provisioning", "tailnet"];
+export default ["network", "config", "credentials", "db", "journal", "plugins", "provisioning"];

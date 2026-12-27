@@ -1,18 +1,15 @@
+import { testNetwork } from "../../test/network-fixture";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { tailscaleAuthKeyPath } from "../src/config";
-import { saveSecret } from "../src/credentials";
-import { vmProviderCheckSteps } from "../src/db";
-import { tailscaleAuthKeyReader } from "../src/provisioning";
-import { createFakeTailscale, createTailnetKeys } from "../src/tailnet";
-import {
-  createVmProviderChecks,
-  recordTailnetJoin,
-  tailnetSetupKeyCheck,
-} from "../src/vm-provider-checks";
-import { describePglite, type PgliteTestDb } from "./pglite-fixtures";
+import { tailscaleAuthKeyPath } from "../../src/config";
+import { saveSecret } from "../../src/credentials";
+import { vmProviderCheckSteps } from "../../src/db";
+import { tailscaleAuthKeyReader } from "../../src/provisioning";
+import { createFakeTailscale, checkTailnetSetup, createTailnetKeys } from "./src";
+import { createVmProviderChecks, recordTailnetJoin } from "../../src/vm-provider-checks";
+import { describePglite, type PgliteTestDb } from "../../test/pglite-fixtures";
 
 const opened: PgliteTestDb[] = [];
 const homes: string[] = [];
@@ -28,13 +25,19 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
   homes.push(home);
   const tailscale = createFakeTailscale();
   const keys = createTailnetKeys({ read: tailscaleAuthKeyReader(home), fetch: tailscale.fetch });
+  testNetwork(handle.db, home);
   const checks = createVmProviderChecks({
     db: handle.db,
     home,
-    checks: { tailscale: tailnetSetupKeyCheck(keys) },
+    checks: {
+      "network:tailscale": async (signal) => {
+        const api = keys.api();
+        return api ? checkTailnetSetup(api, signal) : null;
+      },
+    },
     now: () => 5_000,
   });
-  const row = () => handle.db.run((q) => vmProviderCheckSteps(q, "tailscale"));
+  const row = () => handle.db.run((q) => vmProviderCheckSteps(q, "network:tailscale"));
   return { db: handle.db, home, tailscale, checks, row };
 }
 
@@ -42,13 +45,17 @@ describePglite((connect) => {
   test("a saved OAuth client gets the setup check; a pasted auth key waits for a join", async () => {
     const { home, tailscale, checks, row } = await setup(connect);
     await saveSecret(tailscaleAuthKeyPath(home), "tskey-auth-kAbCdEf1CNTRL-0123");
-    expect(await checks.runVmProviderCheck("tailscale")).toBeNull();
+    expect(await checks.runVmProviderCheck("network:tailscale")).toBeNull();
     expect(await row()).toBeNull();
     expect(tailscale.calls).toEqual([]);
 
     await saveSecret(tailscaleAuthKeyPath(home), tailscale.clientSecret);
-    const checked = await checks.runVmProviderCheck("tailscale");
-    expect(checked).toMatchObject({ name: "tailscale", state: "working", checkedAt: 5_000 });
+    const checked = await checks.runVmProviderCheck("network:tailscale");
+    expect(checked).toMatchObject({
+      name: "network:tailscale",
+      state: "working",
+      checkedAt: 5_000,
+    });
     expect(JSON.stringify(checked)).not.toContain(tailscale.clientSecret);
   });
 
@@ -56,7 +63,7 @@ describePglite((connect) => {
     const { db, home, tailscale, checks, row } = await setup(connect);
     tailscale.magicDNS = false;
     await saveSecret(tailscaleAuthKeyPath(home), tailscale.clientSecret);
-    await checks.runVmProviderCheck("tailscale");
+    await checks.runVmProviderCheck("network:tailscale");
     expect((await row())?.state).toBe("limited");
     await recordTailnetJoin(db, { vm: "paws-iv-a", outcome: "joined", at: 9_000 });
     const joined = (await row())!;

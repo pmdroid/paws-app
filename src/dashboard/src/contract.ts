@@ -1194,7 +1194,7 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
       return {
         ...head,
         issue: readItem(body.issue, 0),
-        ...(preview && string(preview, "url", path).startsWith("https://")
+        ...(preview && /^https?:\/\//.test(string(preview, "url", path))
           ? {
               preview: {
                 itemId: string(preview, "itemId", path),

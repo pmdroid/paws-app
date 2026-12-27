@@ -1,5 +1,4 @@
 import { readTailscaleAuthKey } from "../config";
-export { isTailnetUrl } from "../config";
 
 export {
   ACCOUNT_HOMES_TMPFS_COMMAND,
@@ -27,22 +26,18 @@ export type {
   EnrolledRunner,
   RunnerBootstrap,
   RunnerBootstrapOptions,
-  RunnerBootstrapTailnet,
   InstallStatus,
   JoinTailnetResult,
   MisePlatform,
   MiseRelease,
   StartInstallResult,
-  TailscalePlatform,
   TailnetJoinFailure,
   TailnetJoinOutcome,
-  TailscaleRelease,
 } from "./bootstrap";
 export { createFakeBootstrap } from "./fake-bootstrap";
 export { createFakeBoat } from "./fake-boat";
 export type { FakeBoat, FakeBoatCall, FakeBoatOptions, FakeBoatSandbox } from "./fake-boat";
 export { PINNED_MISE, PINNED_MISE_VERSION } from "./mise";
-export { PINNED_TAILSCALE, PINNED_TAILSCALE_VERSION } from "./tailscale";
 export { LATEST_RUNNER_RELEASE_URL, latestRunnerRelease, runnerPackageSha256 } from "./release";
 export type { FakeBootstrap, FakeBootstrapCall, FakeBootstrapOptions } from "./fake-bootstrap";
 export { isProvisioningError, ProvisioningError } from "./types";

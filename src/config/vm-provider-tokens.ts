@@ -8,7 +8,7 @@ import { pawsPaths } from "./paths";
 export function vmProviderTokenPath(home: string, id: string) {
   const key = knownVm(id)?.id;
   if (!key) {
-    if (!/^[a-z][a-z0-9-]{0,63}$/.test(id) || ["constructor", "host", "tailscale"].includes(id))
+    if (!/^[a-z][a-z0-9-]{0,63}$/.test(id) || ["constructor", "host"].includes(id))
       throw new Error("Invalid VM provider name.");
     return join(pawsPaths(home).secretsDir, "vm-plugin-" + id + "-token");
   }
@@ -22,7 +22,7 @@ export function savedVmProviderKeys(home: string) {
     ...KNOWN_VMS.filter((p) => secretFileExists(vmProviderTokenPath(home, p.id))).map((p) => p.id),
     ...names.flatMap((name) => {
       const id = /^vm-plugin-([a-z][a-z0-9-]{0,63})-token$/.exec(name)?.[1];
-      return id && !knownVm(id) && !["constructor", "host", "tailscale"].includes(id) ? [id] : [];
+      return id && !knownVm(id) && !["constructor", "host"].includes(id) ? [id] : [];
     }),
   ];
 }

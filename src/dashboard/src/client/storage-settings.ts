@@ -107,7 +107,7 @@ export function createStorageSettings() {
       {
         label: "Endpoint and region",
         controlId: "storage-endpoint",
-        hint: "Paws addresses objects as endpoint/bucket/object. Use https, or http on localhost or your tailnet.",
+        hint: "Paws addresses objects as endpoint/bucket/object. Use https, or http on localhost or a private network you listed.",
       },
       `${input("endpoint", ' aria-describedby="storage-endpoint-hint" placeholder="https://s3.example.com"')}${input("region", ' aria-label="Region" placeholder="us-east-1"')}`,
     ) +

@@ -116,9 +116,9 @@ test("runner endpoints come from the public dashboard and runner listener", () =
     runnerApiUrl: "https://runner.example.com",
   });
   expect(hetznerEndpoints(null, { url: null, port: 8788 })).toContain("public HTTPS address");
-  expect(hetznerEndpoints("https://box.tail1.ts.net", { url: null, port: 8788 })).toContain(
-    "public HTTPS address",
-  );
+  expect(
+    hetznerEndpoints("https://box.wg.internal", { url: null, port: 8788 }, () => true),
+  ).toContain("public HTTPS address");
   expect(hetznerEndpoints("https://paws.example.com", null)).toContain("PAWS_RUNNER_HOST");
 });
 

@@ -1,3 +1,4 @@
+import { isPrivateAddress, networkFor } from "../network";
 import type { RunFileObjects } from "../run-files";
 import { journalCaught } from "../journal";
 import { S3Client } from "bun";
@@ -28,52 +29,44 @@ const secret = (max: number) =>
     .min(1)
     .max(max)
     .refine((value) => value.trim() === value && withoutControls(value));
-const ENDPOINT_RULE = "The endpoint must use https, or http on localhost or your tailnet.";
+const ENDPOINT_RULE =
+  "The endpoint must use https, or http on localhost or a private network you listed.";
 
-function privateHost(hostname: string): boolean {
-  if (hostname === "localhost" || hostname === "[::1]" || hostname.endsWith(".ts.net")) return true;
-  const octets = hostname.split(".").map(Number);
-  if (
-    octets.length !== 4 ||
-    octets.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
-  )
-    return false;
-  return octets[0] === 127 || (octets[0] === 100 && octets[1]! >= 64 && octets[1]! <= 127);
-}
-
-const s3Schema = z
-  .object({
-    bucket: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
-    endpoint: z
-      .string()
-      .max(2_048)
-      .refine((value) => {
-        try {
-          const url = new URL(value);
-          return (
-            value.trim() === value &&
-            (url.protocol === "https:" ||
-              (url.protocol === "http:" && privateHost(url.hostname))) &&
-            url.hostname !== "" &&
-            url.username === "" &&
-            url.password === "" &&
-            !/[?#\s]/.test(value) &&
-            withoutControls(value)
-          );
-        } catch {
-          journalCaught(FAILURE, "runner-transcript-config.validateEndpoint", null);
-          return false;
-        }
-      }, ENDPOINT_RULE),
-    region: z.string().regex(/^[a-zA-Z0-9-]{1,64}$/),
-    accessKeyId: secret(256),
-    secretAccessKey: secret(4_096),
-    sessionToken: secret(16_384).optional(),
-  })
-  .strict();
+const s3Schema = (home: string) =>
+  z
+    .object({
+      bucket: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
+      endpoint: z
+        .string()
+        .max(2_048)
+        .refine((value) => {
+          try {
+            const url = new URL(value);
+            return (
+              value.trim() === value &&
+              (url.protocol === "https:" ||
+                (url.protocol === "http:" &&
+                  isPrivateAddress(url.hostname, networkFor(home)?.addresses))) &&
+              url.hostname !== "" &&
+              url.username === "" &&
+              url.password === "" &&
+              !/[?#\s]/.test(value) &&
+              withoutControls(value)
+            );
+          } catch {
+            journalCaught(FAILURE, "runner-transcript-config.validateEndpoint", null);
+            return false;
+          }
+        }, ENDPOINT_RULE),
+      region: z.string().regex(/^[a-zA-Z0-9-]{1,64}$/),
+      accessKeyId: secret(256),
+      secretAccessKey: secret(4_096),
+      sessionToken: secret(16_384).optional(),
+    })
+    .strict();
 const localSchema = z.strictObject({ kind: z.literal("local") });
-const schema = z.union([localSchema, s3Schema]);
-const storedSchema = z.union([localSchema, s3Schema.partial()]);
+const schema = (home: string) => z.union([localSchema, s3Schema(home)]);
+const storedSchema = (home: string) => z.union([localSchema, s3Schema(home).partial()]);
 
 type Field = keyof typeof ENV_SETTINGS.storage;
 const FIELDS = Object.keys(ENV_SETTINGS.storage) as Field[];
@@ -102,15 +95,15 @@ const withEnvironment = (config: Record<string, unknown>) => ({
 
 export function loadRunnerTranscriptS3(home: string) {
   try {
-    return s3From(currentText(home));
+    return s3From(home, currentText(home));
   } catch {
     throw new Error(FAILURE);
   }
 }
 
-function savedFields(home: string): Partial<z.infer<typeof s3Schema>> {
+function savedFields(home: string): Partial<z.infer<ReturnType<typeof s3Schema>>> {
   const text = storedText(home);
-  const stored = text === null ? {} : parseStorage(text);
+  const stored = text === null ? {} : parseStorage(home, text);
   return "kind" in stored ? {} : stored;
 }
 
@@ -132,9 +125,9 @@ function storedText(home: string): string | null {
   });
 }
 
-function s3From(plain: string | null) {
+function s3From(home: string, plain: string | null) {
   if (plain === null) return null;
-  const config = schema.parse(JSON.parse(plain));
+  const config = schema(home).parse(JSON.parse(plain));
   if ("kind" in config) return null;
   const client = new S3Client({ ...config, sessionToken: config.sessionToken ?? "" });
   const token = new URL(client.presign("paws-config-check")).searchParams.get(
@@ -157,7 +150,7 @@ export function runnerStorageSettings(home: string) {
   const text = storedText(home);
   const current = currentText(home);
   const parsed = current === null ? null : (JSON.parse(current) as Record<string, string>);
-  const config: Partial<z.infer<typeof s3Schema>> | null =
+  const config: Partial<z.infer<ReturnType<typeof s3Schema>>> | null =
     parsed === null || "kind" in parsed ? null : parsed;
   return {
     kind: config === null ? ("local" as const) : ("s3" as const),
@@ -221,11 +214,11 @@ function submittedText(home: string, input: unknown): string {
           secretAccessKey: secretAccessKey ?? reused.secretAccessKey,
           sessionToken: sessionToken === null ? undefined : (sessionToken ?? reused.sessionToken),
         });
-  const result = (kind === "local" ? schema : s3Schema).safeParse(config);
+  const result = (kind === "local" ? schema(home) : s3Schema(home)).safeParse(config);
   if (!result.success) throw invalid(result.error);
   const text = JSON.stringify(result.data);
   try {
-    s3From(text);
+    s3From(home, text);
   } catch {
     throw new RunnerStorageSettingsError("The session token is not valid for S3.");
   }
@@ -272,15 +265,15 @@ export async function saveRunnerStorageSettings(home: string, input: unknown): P
   const saved = JSON.stringify(next);
   if (saved !== storedText(home)) await saveStorage(home, saved);
   if (refusal !== null) throw new RunnerStorageEnvironmentError(refusal);
-  return startedWith !== undefined && fingerprint(text) !== startedWith;
+  return startedWith !== undefined && fingerprint(home, text) !== startedWith;
 }
 
 let startedWith: string | undefined;
 
 const sha256 = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-function fingerprint(text: string | null): string {
-  const config = text === null ? { kind: "local" } : parseStorage(text);
+function fingerprint(home: string, text: string | null): string {
+  const config = text === null ? { kind: "local" } : parseStorage(home, text);
   if ("kind" in config) return "local";
   const version = sha256([config.accessKeyId, config.secretAccessKey, config.sessionToken]);
   return sha256([config.bucket, config.endpoint, config.region, version]);
@@ -288,7 +281,7 @@ function fingerprint(text: string | null): string {
 
 async function saveStorage(home: string, text: string): Promise<void> {
   if (storedSecrets() === null) configureRunnerTranscriptStorage(home, text);
-  else await saveSecret(join(home, "secrets", FILE), JSON.stringify(parseStorage(text)));
+  else await saveSecret(join(home, "secrets", FILE), JSON.stringify(parseStorage(home, text)));
 }
 
 export async function checkRunnerStorageSettings(
@@ -302,7 +295,7 @@ export async function checkRunnerStorageSettings(
   const text = input === undefined ? currentText(home) : submittedText(home, input);
   let s3: ReturnType<typeof s3From>;
   try {
-    s3 = s3From(text);
+    s3 = s3From(home, text);
   } catch {
     throw new RunnerStorageSettingsError(FAILURE);
   }
@@ -324,7 +317,7 @@ export async function checkRunnerStorageSettings(
 
 export function loadRunnerTranscriptStores(home: string, s3 = loadRunnerTranscriptS3(home)) {
   const local = createLocalRunnerTranscriptObjects(join(home, "runner-transcripts"));
-  startedWith ??= fingerprint(currentText(home));
+  startedWith ??= fingerprint(home, currentText(home));
   if (s3 === null) return { objects: local, stores: [local] };
   const remote = createS3RunnerTranscriptObjects(s3);
   return { objects: remote, stores: [local, remote] };
@@ -334,14 +327,14 @@ export function loadRunnerTranscriptObjects(home: string) {
   return loadRunnerTranscriptStores(home).objects;
 }
 
-function parseStorage(text: string) {
+function parseStorage(home: string, text: string) {
   if (Buffer.byteLength(text) > MAX_BYTES) throw new Error();
-  return storedSchema.parse(JSON.parse(text));
+  return storedSchema(home).parse(JSON.parse(text));
 }
 
 export function configureRunnerTranscriptStorage(home: string, text: string): void {
   try {
-    const config = parseStorage(text);
+    const config = parseStorage(home, text);
     withSecrets(home, true, (directory) => {
       const existing = readProtected(directory, FILE, MAX_BYTES, true);
       if (existing !== null && process.env.PAWS_SECRET_KEY)
@@ -381,7 +374,7 @@ export async function runRunnerTranscriptStorageCli(
       chunks.push(bytes);
     }
     text = Buffer.concat(chunks).toString("utf8");
-    parseStorage(text);
+    parseStorage(home, text);
   } catch {
     return cliFailed();
   }

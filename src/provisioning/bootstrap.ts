@@ -1,3 +1,4 @@
+import type { NetworkJoin, NetworkStep } from "../plugins";
 import { journalCaught } from "../journal";
 import { constants, createHash, createPublicKey, publicEncrypt } from "node:crypto";
 import { z } from "zod";
@@ -8,7 +9,7 @@ export type BootstrapStep =
   | "config"
   | "install"
   | "status"
-  | "tailnet"
+  | "network"
   | "token"
   | "enroll"
   | "reset"
@@ -47,27 +48,6 @@ export type MiseRelease = {
   platform?: MisePlatform;
 };
 
-export type TailscalePlatform = "amd64" | "arm64";
-
-export type TailscaleRelease = {
-  version: string;
-  sha256: string;
-  platform?: TailscalePlatform;
-};
-
-export type RunnerBootstrapTailnet = {
-  previewTag?: (vm: string) => Promise<string | null>;
-  /* Why: Reads the `tailscale-authkey` key at join time. Null skips the `tailnet` step, so a Paws
-   * on a public URL provisions as before. With an OAuth client saved it mints a key for this VM.
-   */
-  authKey: (vm: string, previewTag?: string | null) => string | null | Promise<string | null>;
-  /* Why: With it, `authKey` is called only when the VM has to join, so a VM already on the tailnet
-   * never costs a minted key. Without it, the key is read first, as before.
-   */
-  configured?: () => boolean;
-  release: TailscaleRelease;
-};
-
 export type RunnerBootstrapOptions = {
   provider:
     | VmProvider
@@ -85,7 +65,9 @@ export type RunnerBootstrapOptions = {
   runnerApiUrl: string;
   controlPlaneUrl: string;
   serverCa: string | null;
-  tailnet?: RunnerBootstrapTailnet;
+  previewNetwork?: { network: string; direct: import("../network").DirectNetworkSettings };
+  network?: NetworkJoin;
+  previewTag?: (vm: string) => Promise<string | null>;
   pollIntervalMs?: number;
   clock?: BootstrapClock;
 };
@@ -138,9 +120,6 @@ export const BOOTSTRAP_MISE_PATH = "/usr/local/bin/mise";
 export const BOOTSTRAP_TAILNET_KEY = `${BOOTSTRAP_STAGE_DIR}/tailnet-key.pem`;
 export const BOOTSTRAP_AUTHKEY_FILE = `${BOOTSTRAP_STAGE_DIR}/tailscale-authkey`;
 export const BOOTSTRAP_LOG_DIR = "/var/log/paws-bootstrap";
-const TAILSCALE_BINARY = "/usr/bin/tailscale";
-const TAILSCALED_BINARY = "/usr/sbin/tailscaled";
-const TAILSCALED_SERVICE = "tailscaled.service";
 const RUNNER_BINARY = "/opt/paws-runner/bin/paws-runner";
 const RUNNER_SERVICE = "paws-runner.service";
 const AGENT_DOCKER_SOCKET = "/run/paws-agent-docker/docker.sock";
@@ -150,7 +129,6 @@ export const RUNNER_STATE_DIR = "/var/lib/paws-runner";
 const SEMVER = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const TOKEN = /^[A-Za-z0-9_-]{16,256}$/;
-const AUTHKEY = /^tskey-[A-Za-z0-9_-]{8,240}$/;
 const MAX_INSTALLER_BYTES = 48 * 1024;
 const MAX_CA_BYTES = 32768;
 const MIN_TOKEN_KEY_BITS = 3072;
@@ -162,13 +140,7 @@ const ENROLL_TIMEOUT_MS = 120_000;
 const START_TIMEOUT_MS = 60_000;
 const RESET_TIMEOUT_MS = 60_000;
 const IMAGE_TIMEOUT_MS = 120_000;
-const TAILSCALE_INSTALL_TIMEOUT_MS = 300_000;
-const TAILSCALE_JOIN_TIMEOUT_MS = 180_000;
-const TAILSCALED_START_TIMEOUT_MS = 90_000;
 const TAILNET_REACH_TIMEOUT_MS = 240_000;
-const RESOLVED_SETUP_TIMEOUT_MS = 300_000;
-const EXE_DEV_RESOLVER = "169.254.169.254";
-const RESOLVED_UPSTREAM_CONF = "/etc/systemd/resolved.conf.d/paws-upstream.conf";
 export const APT_DPKG_OPTIONS =
   "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
 
@@ -184,9 +156,14 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
   const clock = options.clock ?? SYSTEM_CLOCK;
   const interval = options.pollIntervalMs ?? POLL_INTERVAL_MS;
 
-  async function exec(step: BootstrapStep, vm: string, command: string): Promise<VmExecResult> {
+  async function exec(
+    step: BootstrapStep,
+    vm: string,
+    command: string,
+    timeoutMs = BOOTSTRAP_EXEC_TIMEOUT_MS,
+  ): Promise<VmExecResult> {
     try {
-      return await provider.execVm(vm, command, { timeoutMs: BOOTSTRAP_EXEC_TIMEOUT_MS });
+      return await provider.execVm(vm, command, { timeoutMs });
     } catch (error) {
       if (isProvisioningError(error))
         throw new BootstrapError(step, `${vm}: ${error.message}`, { cause: error });
@@ -257,22 +234,6 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
     if (staged.exitCode !== 0) throw failure("token", vm, "could not stage the token", staged);
   }
 
-  async function installTailscale(
-    step: BootstrapStep,
-    vm: string,
-    release: Required<TailscaleRelease>,
-  ): Promise<void> {
-    const installed = await detached(
-      step,
-      "tailscale-install",
-      vm,
-      tailscaleInstallCommand(release),
-      TAILSCALE_INSTALL_TIMEOUT_MS,
-    );
-    if (installed.exitCode !== 0)
-      throw failure(step, vm, "tailnet: could not install Tailscale", installed);
-  }
-
   async function checkInstalled(vm: string): Promise<void> {
     checkVm("image", vm);
     if ((await probe("image", vm)) !== "succeeded")
@@ -284,62 +245,104 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
       throw new BootstrapError(step, "The enrollment token is not a minted token.");
   }
 
-  async function readAuthKey(
-    tailnet: RunnerBootstrapTailnet,
+  async function runStep(
     vm: string,
-    tag: string | null,
-  ): Promise<string | null> {
-    let key: unknown;
-    try {
-      key = await tailnet.authKey(vm, tag);
-    } catch (error) {
-      const refusal = keyRefusal(error);
-      throw new BootstrapError(
-        "tailnet",
-        refusal
-          ? `tailnet: ${(error as Error).message}`
-          : "tailnet: could not read the Tailscale auth key saved on Workspace › Runner VMs.",
-        refusal ? { join: refusal } : undefined,
-      );
+    step: NetworkStep,
+    stage: "network" | "image",
+    secret?: string,
+  ) {
+    const { timeoutMs, name } = step;
+    if (
+      !/^[a-z][a-z0-9-]{0,62}$/.test(name) ||
+      !Number.isSafeInteger(timeoutMs) ||
+      timeoutMs < 1 ||
+      timeoutMs > 600000
+    )
+      throw new BootstrapError(stage, "Invalid network step.");
+    let command = step.command;
+    if (secret) {
+      if (command.includes(secret) || name.includes(secret))
+        throw new BootstrapError(stage, "Refusing a network command containing the credential.");
+      const key = await exec(stage, vm, TAILNET_KEY_COMMAND);
+      if (key.exitCode !== 0) throw failure(stage, vm, "could not create a network key", key);
+      command = joinCommand(command, encryptSecret("network", vm, key.stdout, secret));
     }
-    if (key === null) return null;
-    if (typeof key !== "string" || !AUTHKEY.test(key))
-      throw new BootstrapError(
-        "tailnet",
-        "tailnet: the key saved on Workspace › Runner VMs is not a Tailscale auth key (tskey-…).",
-      );
-    return key;
-  }
-
-  async function join(vm: string, authKey: string, tag: string | null): Promise<void> {
-    try {
-      await runJoin(vm, authKey, tag);
-    } catch (error) {
-      if (isBootstrapError(error)) error.join ??= "failed";
-      throw error;
+    const result = step.detached
+      ? await detached(stage, name, vm, command, timeoutMs, secret)
+      : await exec(stage, vm, command, timeoutMs);
+    if (result.exitCode !== 0) {
+      const refused = options.network?.classifyFailure(result.stderr + "\n" + result.stdout);
+      if (refused)
+        throw new BootstrapError(
+          stage,
+          vm +
+            (refused === "rejected"
+              ? ": network credential rejected. Replace it on Workspace › Runner VMs."
+              : ": the VM is waiting for network approval."),
+          { join: refused },
+        );
+      throw failure(stage, vm, "network: " + name + " failed", result, secret);
     }
+    return result.stdout;
   }
-
-  async function runJoin(vm: string, authKey: string, tag: string | null): Promise<void> {
-    const key = await exec("tailnet", vm, TAILNET_KEY_COMMAND);
-    if (key.exitCode !== 0)
-      throw failure("tailnet", vm, "tailnet: could not create the auth key key", key);
-    const ciphertext = encryptSecret("tailnet", vm, key.stdout, authKey);
-    const joined = await detached(
-      "tailnet",
-      "tailnet-join",
-      vm,
-      joinCommand(vm, ciphertext, tag),
-      TAILSCALE_JOIN_TIMEOUT_MS,
-      authKey,
-    );
-    if (joined.exitCode === 0) return;
-    const refused = classifyJoinFailure(joined.stderr);
-    if (refused)
-      throw new BootstrapError("tailnet", `${vm}: ${JOIN_FAILURE[refused]}`, { join: refused });
-    throw failure("tailnet", vm, "tailnet: tailscale up failed", joined, authKey);
+  async function joinNetwork(vm: string): Promise<JoinTailnetResult> {
+    const join = options.network;
+    if (!join) return "skipped";
+    const previewTag = await options.previewTag?.(vm);
+    if (!(await join.configured())) {
+      if (previewTag)
+        throw new BootstrapError(
+          "network",
+          "Create VM needs a preauthorized network credential for previews.",
+        );
+      return "skipped";
+    }
+    const machine = {
+      name: vm,
+      vmId: vm.match(/[a-z0-9]{26}$/)?.[0] ?? vm,
+      provider: provider.id,
+      previewTag,
+    };
+    let member = false;
+    let version = "";
+    if (join.probe) {
+      const result = await exec("network", vm, join.probe.command);
+      if (result.exitCode !== 0)
+        throw failure("network", vm, "could not read network membership", result);
+      ({ member, version } = join.probe.parse(result.stdout));
+    }
+    if (join.install && version !== pinned.network?.version)
+      await runStep(vm, join.install(pinned.platform), "network");
+    const steps = join.steps(machine, {
+      controlPlaneUrl: pinned.controlPlaneUrl,
+      quote: shellQuote,
+      secretFile: BOOTSTRAP_AUTHKEY_FILE,
+    });
+    for (const step of steps) {
+      if ((step.onlyProvider && step.onlyProvider !== provider.id) || (step.joinOnly && member))
+        continue;
+      let secret: string | undefined;
+      if (step.usesSecret) {
+        try {
+          secret = (await join.credential(machine)) ?? undefined;
+        } catch (error) {
+          throw new BootstrapError("network", "Could not obtain a network credential.", {
+            join: keyRefusal(error) ?? "failed",
+          });
+        }
+        if (!secret)
+          throw new BootstrapError("network", "Missing network credential.", { join: "failed" });
+      }
+      try {
+        const output = await runStep(vm, step, "network", secret);
+        if (step.memberAfter?.(output)) member = true;
+      } catch (error) {
+        if (secret && isBootstrapError(error)) error.join ??= "failed";
+        throw error;
+      }
+    }
+    return member ? "member" : "joined";
   }
-
   return {
     runnerVersion: pinned.runnerVersion,
     installKey: installKey(pinned),
@@ -380,83 +383,25 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
     },
 
     async joinTailnet(vm) {
-      checkVm("tailnet", vm);
-      const tailnet = options.tailnet;
-      if (tailnet === undefined || pinned.tailscale === null) return "skipped";
-      const tag = (await tailnet.previewTag?.(vm)) ?? null;
-      if (tag && !/^tag:[a-z][a-z0-9-]{0,62}$/.test(tag))
-        throw new BootstrapError("tailnet", "Invalid preview VM tag");
-      let authKey: string | null = null;
-      if (tailnet.configured === undefined) authKey = await readAuthKey(tailnet, vm, tag);
-      if (!(tailnet.configured?.() ?? authKey !== null)) {
-        if (tag)
-          throw new BootstrapError(
-            "tailnet",
-            "Create VM needs a Tailscale OAuth client or preauthorized key for previews. Save it on Workspace › Runner VMs.",
-          );
-        return "skipped";
-      }
-      const joinKey = async () => {
-        authKey ??= await readAuthKey(tailnet, vm, tag);
-        if (authKey === null)
-          throw new BootstrapError(
-            "tailnet",
-            "tailnet: the Tailscale key on Workspace › Runner VMs was removed during the join.",
-          );
-        return authKey;
-      };
-      const probed = await exec("tailnet", vm, TAILNET_PROBE_COMMAND);
-      if (probed.exitCode !== 0)
-        throw failure("tailnet", vm, "tailnet: could not read the Tailscale state", probed);
-      const state = parseTailnetProbe(probed.stdout);
-      if (state.version !== pinned.tailscale.version)
-        await installTailscale("tailnet", vm, pinned.tailscale);
-      if (options.provider.id === "exe-dev") {
-        const resolver = await detached(
-          "tailnet",
-          "resolved-setup",
-          vm,
-          RESOLVED_SETUP_COMMAND,
-          RESOLVED_SETUP_TIMEOUT_MS,
-        );
-        if (resolver.exitCode !== 0)
-          throw failure("tailnet", vm, "tailnet: could not set up systemd-resolved", resolver);
-      }
-      let result: JoinTailnetResult = "member";
-      if (state.backend !== "Running") {
-        const started = await detached(
-          "tailnet",
-          "tailscaled-start",
-          vm,
-          TAILSCALED_START_COMMAND,
-          TAILSCALED_START_TIMEOUT_MS,
-          authKey ?? undefined,
-        );
-        if (started.exitCode !== 0)
-          throw failure(
-            "tailnet",
-            vm,
-            "tailnet: tailscaled did not start",
-            started,
-            authKey ?? undefined,
-          );
-        if (parseTailscaleStatus(started.stdout) !== "Running") {
-          await join(vm, await joinKey(), tag);
-          result = "joined";
-        }
-      }
+      checkVm("network", vm);
+      const result = await joinNetwork(vm);
       const reached = await detached(
-        "tailnet",
-        "tailnet-reach",
+        "network",
+        "network-reach",
         vm,
         reachCommand(pinned.controlPlaneUrl, pinned.serverCa),
         TAILNET_REACH_TIMEOUT_MS,
       );
       if (reached.exitCode !== 0)
-        throw failure("tailnet", vm, "tailnet: the VM cannot reach this Paws", reached);
-      const resolved = await exec("tailnet", vm, resolveCommand(pinned.controlPlaneUrl));
+        throw failure(
+          "network",
+          vm,
+          "network: the VM cannot reach this Paws at " + pinned.controlPlaneUrl,
+          reached,
+        );
+      const resolved = await exec("network", vm, resolveCommand(pinned.controlPlaneUrl));
       if (resolved.exitCode !== 0)
-        throw failure("tailnet", vm, "tailnet: the VM cannot resolve *.localhost names", resolved);
+        throw failure("network", vm, "network: the VM cannot resolve *.localhost names", resolved);
       return result;
     },
 
@@ -552,8 +497,13 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
 
     async sealImage(vm) {
       await checkInstalled(vm);
-      if (pinned.tailscale !== null) await installTailscale("image", vm, pinned.tailscale);
-      const sealed = await exec("image", vm, SEAL_IMAGE_COMMAND);
+      if (options.network?.install)
+        await runStep(vm, options.network.install(pinned.platform), "image");
+      const sealed = await exec(
+        "image",
+        vm,
+        sealImageCommand(options.network?.sealCommands() ?? []),
+      );
       if (sealed.exitCode !== 0)
         throw failure("image", vm, "could not clear the VM for an image", sealed);
     },
@@ -577,9 +527,11 @@ type Pinned = {
   runnerVersion: string;
   installer: string;
   mise: Required<MiseRelease>;
-  tailscale: Required<TailscaleRelease> | null;
+  network: NonNullable<NetworkJoin["release"]>["amd64"] | null;
+  platform: "amd64" | "arm64";
   controlPlaneUrl: string;
   serverCa: string | null;
+  previewNetwork?: string;
   config: string;
   configSha256: string;
 };
@@ -621,24 +573,15 @@ function validate(options: RunnerBootstrapOptions): Pinned {
       serverCa.length > MAX_CA_BYTES)
   )
     refuse("The server CA must be a PEM certificate.");
-  let tailscale: Required<TailscaleRelease> | null = null;
-  if (options.tailnet !== undefined) {
-    const release = options.tailnet?.release;
-    if (
-      release === null ||
-      typeof release !== "object" ||
-      typeof release.version !== "string" ||
-      !SEMVER.test(release.version) ||
-      typeof release.sha256 !== "string" ||
-      !SHA256.test(release.sha256) ||
-      typeof options.tailnet.authKey !== "function"
-    )
-      refuse("The Tailscale release must be pinned to an exact version and a lowercase SHA-256.");
-    const arch = release.platform ?? "amd64";
-    if (arch !== "amd64" && arch !== "arm64")
-      refuse("The Tailscale platform must be amd64 or arm64.");
-    tailscale = { version: release.version, sha256: release.sha256, platform: arch };
-  }
+  const arch = platform === "linux-arm64" ? "arm64" : "amd64";
+  const network = options.network?.release?.[arch] ?? null;
+  if (
+    network &&
+    (!SEMVER.test(network.version) ||
+      !SHA256.test(network.sha256) ||
+      !network.url.startsWith("https://"))
+  )
+    refuse("Invalid pinned network release.");
   const config = JSON.stringify({
     controlPlaneUrl,
     runnerApiUrl,
@@ -648,18 +591,31 @@ function validate(options: RunnerBootstrapOptions): Pinned {
     runnerVersion: options.runnerVersion,
     installer: options.installer,
     mise: { version: mise.version, sha256: mise.sha256, platform },
-    tailscale,
+    network,
+    platform: arch,
     controlPlaneUrl,
     serverCa,
     config,
+    previewNetwork: options.previewNetwork
+      ? JSON.stringify({ ...options.previewNetwork, runnerApiUrl })
+      : undefined,
     configSha256: createHash("sha256").update(`${config}\n`).digest("hex"),
   };
 }
 
 function installKey(pinned: Pinned): string {
-  const { runnerVersion, installer, mise, tailscale, config } = pinned;
+  const { runnerVersion, installer, mise, network, config } = pinned;
   return createHash("sha256")
-    .update(JSON.stringify([runnerVersion, installer, mise, tailscale, config]))
+    .update(
+      JSON.stringify([
+        runnerVersion,
+        installer,
+        mise,
+        network,
+        config,
+        ...(pinned.previewNetwork ? [pinned.previewNetwork] : []),
+      ]),
+    )
     .digest("hex");
 }
 
@@ -678,13 +634,6 @@ function checkVm(step: BootstrapStep, vm: unknown): asserts vm is string {
   if (!isVmName(vm)) throw new BootstrapError(step, "The VM name is not valid.");
 }
 
-const JOIN_FAILURE = {
-  rejected:
-    "tailnet: Tailscale refused the key from Workspace › Runner VMs: it is expired or revoked. Save an OAuth client (or a new reusable, pre-approved key tagged tag:paws-runner) there, then retry.",
-  unapproved:
-    "tailnet: the VM is waiting for approval in the Tailscale admin console. Approve it there, or save a pre-approved key on Workspace › Runner VMs, then retry.",
-} as const;
-
 /* Security: Only a refusal built by Paws' own key source names a join outcome; its message holds no key. */
 function keyRefusal(error: unknown): TailnetJoinFailure | null {
   const join = (error as { name?: unknown; join?: unknown } | null)?.join;
@@ -693,12 +642,6 @@ function keyRefusal(error: unknown): TailnetJoinFailure | null {
     (join === "rejected" || join === "failed")
     ? join
     : null;
-}
-
-function classifyJoinFailure(output: string): keyof typeof JOIN_FAILURE | null {
-  if (/invalid key|does not exist|expired/i.test(output)) return "rejected";
-  if (/not yet approved/i.test(output)) return "unapproved";
-  return null;
 }
 
 function failure(
@@ -715,18 +658,7 @@ function failure(
   );
 }
 
-type DetachedStep =
-  | "resolved-setup"
-  | "tailscale-install"
-  | "tailscaled-start"
-  | "tailnet-join"
-  | "tailnet-reach"
-  | "enroll"
-  | "agents-install"
-  | "image-check"
-  | "runner-start"
-  | "runner-reset";
-
+type DetachedStep = string;
 function detachedPaths(name: DetachedStep) {
   const base = `${BOOTSTRAP_LOG_DIR}/${name}`;
   return { log: `${base}.log`, exit: `${base}.exit`, pid: `${base}.pid` };
@@ -832,20 +764,20 @@ const INSTALL_AGENTS_COMMAND = [
 ].join("\n");
 
 // Security: VMs made from the image must not share a tailnet node key or see a staged secret.
-const SEAL_IMAGE_COMMAND = `sudo sh -c ${shellQuote(
-  [
-    "set -eu",
-    `if systemctl is-enabled --quiet ${RUNNER_SERVICE} 2>/dev/null || [ -e ${ISSUE_VM_MARKER} ]; then echo "the runner on this VM is enrolled" >&2; exit 3; fi`,
-    `systemctl stop ${TAILSCALED_SERVICE} 2>/dev/null || true`,
-    `systemctl stop ${BOOTSTRAP_UNIT} 2>/dev/null || true`,
-    "rm -rf /run/paws-runner/agent/*.secrets",
-    "rm -rf /var/lib/tailscale",
-    "install -d -o root -g root -m 0700 /var/lib/tailscale",
-    `rm -rf ${BOOTSTRAP_STAGE_DIR} ${BOOTSTRAP_LOG_DIR}`,
-    "rm -rf /var/lib/apt/lists/*",
-  ].join("\n"),
-)}`;
+function sealImageCommand(commands: readonly string[]) {
+  return `sudo sh -c ${shellQuote(
+    [
+      "set -eu",
+      `if systemctl is-enabled --quiet ${RUNNER_SERVICE} 2>/dev/null || [ -e ${ISSUE_VM_MARKER} ]; then echo "the runner on this VM is enrolled" >&2; exit 3; fi`,
+      ...commands,
+      `systemctl stop ${BOOTSTRAP_UNIT} 2>/dev/null || true`,
+      "rm -rf /run/paws-runner/agent/*.secrets",
 
+      `rm -rf ${BOOTSTRAP_STAGE_DIR} ${BOOTSTRAP_LOG_DIR}`,
+      "rm -rf /var/lib/apt/lists/*",
+    ].join("\n"),
+  )}`;
+}
 const CHECK_IMAGE_COMMAND = `sudo sh -c ${shellQuote(
   [
     "set -eu",
@@ -973,98 +905,19 @@ function tokenCommand(ciphertext: string): string {
   ].join(" && ");
 }
 
-function joinCommand(vm: string, ciphertext: string, tag: string | null): string {
+function joinCommand(command: string, ciphertext: string): string {
   return [
     [
       decryptInto(BOOTSTRAP_TAILNET_KEY, BOOTSTRAP_AUTHKEY_FILE, ciphertext),
       `sudo rm -f ${BOOTSTRAP_TAILNET_KEY}`,
       `sudo test -s ${BOOTSTRAP_AUTHKEY_FILE}`,
-      `sudo ${TAILSCALE_BINARY} up --auth-key=file:${BOOTSTRAP_AUTHKEY_FILE} --hostname=${shellQuote(vm)}${tag ? " --advertise-tags=" + tag : ""} --timeout=120s`,
+      command,
     ].join(" && "),
     "code=$?",
     `sudo rm -f ${BOOTSTRAP_AUTHKEY_FILE} ${BOOTSTRAP_TAILNET_KEY}`,
     'exit "$code"',
   ].join("; ");
 }
-
-const TAILNET_PROBE_COMMAND = `sudo sh -c ${shellQuote(
-  [
-    `printf 'Version=%s\\n' "$(${TAILSCALE_BINARY} version 2>/dev/null | head -n 1)"`,
-    `${TAILSCALE_BINARY} status --json --peers=false 2>/dev/null || true`,
-  ].join("; "),
-)}`;
-
-type TailnetProbe = { version: string; backend: string };
-
-function parseTailnetProbe(stdout: string): TailnetProbe {
-  const newline = stdout.indexOf("\n");
-  const first = newline === -1 ? stdout : stdout.slice(0, newline);
-  const version = first.startsWith("Version=") ? first.slice("Version=".length).trim() : "";
-  return {
-    version,
-    backend: parseTailscaleStatus(newline === -1 ? "" : stdout.slice(newline + 1)),
-  };
-}
-
-function parseTailscaleStatus(json: string): string {
-  try {
-    const status: unknown = JSON.parse(json);
-    const state = (status as { BackendState?: unknown } | null)?.BackendState;
-    if (typeof state === "string") return state;
-  } catch (caughtError2) {
-    journalCaught(caughtError2, "bootstrap.parseTailscaleStatus.parse", null);
-  }
-  return "";
-}
-
-const TAILSCALED_START_COMMAND = `sudo sh -c ${shellQuote(
-  [
-    `systemctl enable --now ${TAILSCALED_SERVICE} >/dev/null 2>&1`,
-    "i=0",
-    `until out=$(${TAILSCALE_BINARY} status --json --peers=false 2>/dev/null); do i=$((i+1)); if [ "$i" -ge 15 ]; then { journalctl -u ${TAILSCALED_SERVICE} --no-pager --lines=3 --output=cat; systemctl status ${TAILSCALED_SERVICE} --no-pager --lines=0 | head -n 3; } >&2 2>&1; exit 4; fi; sleep 2; done`,
-    `printf '%s\\n' "$out"`,
-  ].join("; "),
-)}`;
-
-function tailscaleInstallCommand(release: Required<TailscaleRelease>): string {
-  const { version, sha256, platform } = release;
-  const name = `tailscale_${version}_${platform}`;
-  const url = `https://pkgs.tailscale.com/stable/${name}.tgz`;
-  const script = [
-    "set -eu",
-    `tgz=$(mktemp); dir=$(mktemp -d); trap 'rm -rf "$tgz" "$dir"' EXIT`,
-    `curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --retry-delay 1 -o "$tgz" ${shellQuote(url)}`,
-    `printf '%s  %s\\n' ${shellQuote(sha256)} "$tgz" | sha256sum --strict --check -`,
-    `tar -xzf "$tgz" -C "$dir" --strip-components=1 ${name}/tailscale ${name}/tailscaled ${name}/systemd/tailscaled.service ${name}/systemd/tailscaled.defaults`,
-    `install -o root -g root -m 0755 "$dir/tailscaled" ${TAILSCALED_BINARY}`,
-    `install -o root -g root -m 0755 "$dir/tailscale" ${TAILSCALE_BINARY}`,
-    `install -o root -g root -m 0644 "$dir/systemd/tailscaled.service" /etc/systemd/system/${TAILSCALED_SERVICE}`,
-    `[ -e /etc/default/tailscaled ] || install -o root -g root -m 0644 "$dir/systemd/tailscaled.defaults" /etc/default/tailscaled`,
-    "systemctl daemon-reload",
-    `systemctl enable ${TAILSCALED_SERVICE}`,
-    `systemctl restart ${TAILSCALED_SERVICE}`,
-  ].join("\n");
-  return `sudo sh -c ${shellQuote(script)}`;
-}
-
-const RESOLVED_SETUP_COMMAND = `sudo sh -c ${shellQuote(
-  [
-    "set -eu",
-    "changed=0",
-    `conf=$(printf '[Resolve]\\nDNS=%s\\n' ${EXE_DEV_RESOLVER})`,
-    `if [ "$(cat ${RESOLVED_UPSTREAM_CONF} 2>/dev/null)" != "$conf" ]; then install -d -o root -g root -m 0755 /etc/systemd/resolved.conf.d; printf '%s\\n' "$conf" > ${RESOLVED_UPSTREAM_CONF}; chmod 0644 ${RESOLVED_UPSTREAM_CONF}; changed=1; fi`,
-    `if ! dpkg-query -W -f='\${db:Status-Status}' systemd-resolved 2>/dev/null | grep -qx installed; then
-  DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update
-  apt-get install -y ${APT_DPKG_OPTIONS} systemd-resolved
-  changed=1
-fi`,
-    "systemctl enable --now systemd-resolved.service",
-    `if [ "$(readlink /etc/resolv.conf)" != ../run/systemd/resolve/stub-resolv.conf ]; then ln -sfn ../run/systemd/resolve/stub-resolv.conf /etc/resolv.conf; changed=1; fi`,
-    `if [ "$changed" = 1 ]; then systemctl restart systemd-resolved.service; if systemctl is-active --quiet ${TAILSCALED_SERVICE}; then systemctl restart ${TAILSCALED_SERVICE}; fi; fi`,
-  ].join("\n"),
-)}`;
 
 function resolveCommand(controlPlaneUrl: string): string {
   const host = new URL(controlPlaneUrl).hostname;
@@ -1098,7 +951,7 @@ function reachCommand(controlPlaneUrl: string, serverCa: string | null): string 
 }
 
 function encryptSecret(
-  step: "token" | "tailnet",
+  step: "token" | "network",
   vm: string,
   stdout: string,
   secret: string,
@@ -1106,7 +959,7 @@ function encryptSecret(
   const pem = /-----BEGIN PUBLIC KEY-----[A-Za-z0-9+/=\s]+-----END PUBLIC KEY-----/.exec(
     stdout,
   )?.[0];
-  const what = step === "token" ? "the token key" : "tailnet: the auth key key";
+  const what = step === "token" ? "the token key" : "the network key";
   let key: ReturnType<typeof createPublicKey>;
   try {
     if (pem === undefined) throw new Error("no PEM public key");
@@ -1189,6 +1042,14 @@ function stageCommand(pinned: Pinned): string {
   };
   return [
     `sudo install -d -o root -g root -m 0700 ${BOOTSTRAP_STAGE_DIR}`,
+    ...(pinned.previewNetwork
+      ? [
+          write("%s", pinned.previewNetwork, "0600", "network.json"),
+          "sudo mkdir -p /etc/paws-runner && sudo install -o root -m 0644 " +
+            BOOTSTRAP_STAGE_DIR +
+            "/network.json /etc/paws-runner/network.json",
+        ]
+      : []),
     write("%s", pinned.installer, "0700", "install.sh"),
     write("%s", runScript(pinned), "0700", "run.sh"),
     write("%s\\n", pinned.config, "0600", "config.json"),

@@ -4,6 +4,8 @@ import { pawsPaths } from "../config";
 import { openSecret, sealSecret } from "../credentials";
 import {
   auditWorkspaceAccess,
+  releaseTailnetIssueVmHoldsSteps,
+  deleteVmProviderCheckSteps,
   PluginSwitch,
   workspacePluginSwitchesSteps,
   setWorkspacePluginSwitchSteps,
@@ -105,7 +107,7 @@ const isVmProvider = (definition: PluginDefinition): definition is VmFormPlugin[
 
 export function bindingName(workspace: string, id: string, slot: string, kind: string) {
   const hash = createHash("sha256")
-    .update(JSON.stringify([workspace, id, slot, kind]))
+    .update(JSON.stringify([id.startsWith("network:") ? null : workspace, id, slot, kind]))
     .digest("hex");
   return "plugin-binding-" + hash;
 }
@@ -344,6 +346,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         : await settings.update(member.role, id, expectedRevision, values);
       if (id === "agent-tool:mcp")
         await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
+      if (id.startsWith("network:")) await store.run((q) => deleteVmProviderCheckSteps(q, id));
       await audit("Updated settings of " + id);
       return json({ saved: true, revision });
     }
@@ -391,6 +394,11 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       return stale();
     if (id === "agent-tool:mcp")
       await plugins.checks?.get(id)?.(workspaceId, AbortSignal.timeout(20000), new Map());
+    if (id.startsWith("network:"))
+      await store.run(function* (q) {
+        yield* deleteVmProviderCheckSteps(q, id);
+        if (secret) yield* releaseTailnetIssueVmHoldsSteps(q);
+      });
     await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
     return json({ saved: true });
   } catch (error) {

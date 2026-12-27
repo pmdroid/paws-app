@@ -1,4 +1,6 @@
-import type { VmProviderCheckState, VmProviderFact } from "../db";
+import type { NetworkCheck } from "../../../src/plugins/api";
+type VmProviderFact = NetworkCheck["facts"][number];
+type VmProviderCheckState = NetworkCheck["state"];
 import { isTailscaleApiError, PAWS_RUNNER_TAG, type TailscaleApi } from "./api";
 
 export type TailnetSetupCheck = {
@@ -17,6 +19,7 @@ const CHECK_KEY_EXPIRY_SECONDS = 300;
 export async function checkTailnetSetup(
   api: TailscaleApi,
   signal?: AbortSignal,
+  tag: string = PAWS_RUNNER_TAG,
 ): Promise<TailnetSetupCheck> {
   const facts: VmProviderFact[] = [];
   const add = (name: VmProviderFact["name"], level: VmProviderFact["level"], text: string) =>
@@ -44,11 +47,7 @@ export async function checkTailnetSetup(
         ),
     );
     if (missing.length > 0)
-      add(
-        "scopes",
-        "error",
-        `The client lacks ${missing.join(" and ")}. Add it with ${PAWS_RUNNER_TAG}.`,
-      );
+      add("scopes", "error", `The client lacks ${missing.join(" and ")}. Add it with ${tag}.`);
     else add("scopes", "ok", NEEDED_SCOPES.join(", "));
   }
 
@@ -56,7 +55,7 @@ export async function checkTailnetSetup(
   try {
     const key = await api.createAuthKey(
       {
-        tags: [PAWS_RUNNER_TAG],
+        tags: [tag],
         expirySeconds: CHECK_KEY_EXPIRY_SECONDS,
         description: "Paws setup check",
         preauthorized: true,
@@ -67,26 +66,22 @@ export async function checkTailnetSetup(
     );
     keyWorks = true;
     await api.deleteAuthKey(key.id, signal).catch(() => undefined);
-    add("key", "ok", `Makes single-use, pre-approved keys tagged ${PAWS_RUNNER_TAG}.`);
+    add("key", "ok", `Makes single-use, pre-approved keys tagged ${tag}.`);
   } catch (error) {
     if (signal?.aborted) throw error;
     add(
       "key",
       "error",
       isTailscaleApiError(error) && error.status !== null
-        ? `Can't make a key tagged ${PAWS_RUNNER_TAG}. Give the client the auth_keys scope with that tag, and make sure the policy file lists it under tagOwners.`
+        ? `Can't make a key tagged ${tag}. Give the client the auth_keys scope with that tag, and make sure the policy file lists it under tagOwners.`
         : "Could not reach Tailscale to make a test key.",
     );
   }
 
   try {
     const devices = await api.listDevices(signal);
-    const runners = devices.filter((device) => device.tags.includes(PAWS_RUNNER_TAG)).length;
-    add(
-      "devices",
-      "ok",
-      `${runners} ${runners === 1 ? "machine" : "machines"} tagged ${PAWS_RUNNER_TAG}.`,
-    );
+    const runners = devices.filter((device) => device.tags.includes(tag)).length;
+    add("devices", "ok", `${runners} ${runners === 1 ? "machine" : "machines"} tagged ${tag}.`);
   } catch (error) {
     if (signal?.aborted) throw error;
     add(
@@ -98,27 +93,27 @@ export async function checkTailnetSetup(
 
   try {
     const policy = await api.policyFile(signal);
-    const found = readPolicy(policy);
+    const found = readPolicy(policy, tag);
     add(
       "tag",
       found.owned || keyWorks ? "ok" : "warn",
       found.owned
-        ? `${PAWS_RUNNER_TAG} has an owner in the policy file.`
-        : `The policy file has no tagOwners entry for ${PAWS_RUNNER_TAG}.`,
+        ? `${tag} has an owner in the policy file.`
+        : `The policy file has no tagOwners entry for ${tag}.`,
     );
     add(
       "rules",
       found.reachesOut ? "ok" : "warn",
       found.reachesOut
-        ? `A rule lets ${PAWS_RUNNER_TAG} reach other machines.`
-        : `No rule lets ${PAWS_RUNNER_TAG} reach the Paws host. Allow it on ports 8787 and 8788.`,
+        ? `A rule lets ${tag} reach other machines.`
+        : `No rule lets ${tag} reach the Paws host. Allow it on ports 8787 and 8788.`,
     );
     add(
       "preview",
       found.reachable ? "ok" : "warn",
       found.reachable
-        ? `A rule lets people reach ${PAWS_RUNNER_TAG}, so previews can open.`
-        : `No rule lets anyone reach ${PAWS_RUNNER_TAG}, so previews on the VMs won't open.`,
+        ? `A rule lets people reach ${tag}, so previews can open.`
+        : `No rule lets anyone reach ${tag}, so previews on the VMs won't open.`,
     );
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -148,7 +143,7 @@ export async function checkTailnetSetup(
   if (!keyWorks)
     return {
       state: "rejected",
-      message: `The OAuth client can't make keys tagged ${PAWS_RUNNER_TAG}.`,
+      message: `The OAuth client can't make keys tagged ${tag}.`,
       facts,
     };
   if (errors + warnings > 0)
@@ -165,10 +160,10 @@ type PolicyFacts = { owned: boolean; reachesOut: boolean; reachable: boolean };
 /* Why: Read the rules here rather than ask Tailscale to evaluate them, so the check needs only
  * documented reads. It looks for a rule that names the tag (or everyone); it does not prove ports.
  */
-export function readPolicy(policy: unknown): PolicyFacts {
+export function readPolicy(policy: unknown, tag: string = PAWS_RUNNER_TAG): PolicyFacts {
   const file = (policy ?? {}) as Record<string, unknown>;
   const owners = (file.tagOwners ?? {}) as Record<string, unknown>;
-  const owned = Array.isArray(owners[PAWS_RUNNER_TAG]);
+  const owned = Array.isArray(owners[tag]);
   const rules = [
     ...(Array.isArray(file.acls) ? file.acls : []).filter(
       (rule: Record<string, unknown>) => rule?.action === undefined || rule.action === "accept",
@@ -177,12 +172,9 @@ export function readPolicy(policy: unknown): PolicyFacts {
   ] as Record<string, unknown>[];
   const list = (value: unknown) =>
     Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  const fromTag = (src: string) => src === "*" || src === PAWS_RUNNER_TAG;
+  const fromTag = (src: string) => src === "*" || src === tag;
   const toTag = (dst: string) =>
-    dst === "*" ||
-    dst.startsWith("*:") ||
-    dst === PAWS_RUNNER_TAG ||
-    dst.startsWith(`${PAWS_RUNNER_TAG}:`);
+    dst === "*" || dst.startsWith("*:") || dst === tag || dst.startsWith(`${tag}:`);
   return {
     owned,
     reachesOut: rules.some((rule) => list(rule.src).some(fromTag)),

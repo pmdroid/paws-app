@@ -1,17 +1,10 @@
 import { removeSecret, saveSecret } from "../credentials";
-import {
-  vmProviderTokenPath,
-  savedVmProviderKeys,
-  vmProviderTokenStatus,
-  tailscaleAuthKeyPath,
-  tailscaleAuthKeyStatus,
-} from "../config";
+import { vmProviderTokenPath, savedVmProviderKeys, vmProviderTokenStatus } from "../config";
 import {
   deleteVmProviderCheckSteps,
   openVmAllocationsSteps,
   pluginInUseSteps,
   pluginPackagesSteps,
-  releaseTailnetIssueVmHoldsSteps,
   type Db,
   type VmProviderCheckRow,
   type VmProviderKeyName,
@@ -56,12 +49,6 @@ export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
       "member" in p ? [[keyName(p.id), providerKey(p.id, p.keyLabel)]] : [],
     ),
   ),
-  tailscale: {
-    path: tailscaleAuthKeyPath,
-    status: tailscaleAuthKeyStatus,
-    label: "Tailscale key",
-    check: "tailscale",
-  },
 };
 /* Why: Only Hetzner's token deletes a server that still costs money, so it stays while its plugin is there or a server may exist. */
 export async function mayClearKey(
@@ -95,7 +82,7 @@ export async function handleRunnerVmKeysSettingsRequest(
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
     return json({ error: "Only workspace admins can manage runner VM keys." }, 403);
   const extra = (options.pluginCatalogue?.() ?? []).flatMap(({ id, credential }) =>
-    !knownVm(id) && credential?.key === id && id !== "tailscale"
+    !knownVm(id) && credential?.key === id
       ? [[id, providerKey(id, credential.label)] as const]
       : [],
   );
@@ -127,20 +114,8 @@ export async function handleRunnerVmKeysSettingsRequest(
   );
   if (values.length === 0 || values.some(([, value]) => !/^\S{1,4096}$/.test(value)))
     return json({ error: "Enter a key without spaces." }, 400);
-  if (values.some(([name, value]) => name === "tailscale" && !value.startsWith("tskey-")))
-    return json(
-      {
-        error:
-          "Enter a Tailscale OAuth client secret (tskey-client-…) or an auth key (tskey-auth-…).",
-      },
-      400,
-    );
   for (const [name, value] of values) {
     await saveSecret(keysByName[name]!.path(options.home), value);
-    if (name === "tailscale") {
-      await forgetTailnetJoin(options.store);
-      await options.store?.run((q) => releaseTailnetIssueVmHoldsSteps(q));
-    }
     await options.audit("settings.runner_vm_keys", `Saved the ${keysByName[name]!.label}`);
   }
   if (options.checks === undefined) return status();
@@ -151,8 +126,4 @@ export async function handleRunnerVmKeysSettingsRequest(
       AbortSignal.timeout(VM_PROVIDER_CHECK_BOUND_MS),
     );
   return json({ ...keys(), check });
-}
-
-async function forgetTailnetJoin(store: Db | undefined): Promise<void> {
-  await store?.run((q) => deleteVmProviderCheckSteps(q, "tailscale"));
 }

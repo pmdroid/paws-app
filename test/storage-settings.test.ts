@@ -1,3 +1,4 @@
+import { testNetwork } from "./network-fixture";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -351,7 +352,11 @@ describePglite((connect) => {
 test("http endpoints are accepted only on localhost and the tailnet", async () => {
   const put = (endpoint: string) =>
     call(send("PUT", { ...s3, endpoint, secretAccessKey: "secret-marker" }));
+  expect((await put("http://rustfs.taile07e4.ts.net:9000")).status).toBe(400);
+  testNetwork({}, home);
   for (const endpoint of [
+    "http://10.8.0.12:9000",
+    "http://s3.wg.internal:9000",
     "http://localhost:9000",
     "http://127.0.0.1:9000",
     "http://[::1]:9000",
@@ -366,6 +371,8 @@ test("http endpoints are accepted only on localhost and the tailnet", async () =
   ])
     expect(await put(endpoint)).toEqual({
       status: 400,
-      body: { error: "The endpoint must use https, or http on localhost or your tailnet." },
+      body: {
+        error: "The endpoint must use https, or http on localhost or a private network you listed.",
+      },
     });
 });

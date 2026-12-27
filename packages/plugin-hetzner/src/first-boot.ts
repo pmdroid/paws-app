@@ -29,7 +29,7 @@ function origin(value: string): string {
   if (
     !url ||
     !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(url.hostname) ||
-    /\.(?:localhost|local|internal|home|lan|ts\.net)$/i.test(url.hostname)
+    /\.(?:localhost|local|internal|home|lan)$/i.test(url.hostname)
   )
     refuse("Hetzner runner endpoints must be trusted, public HTTPS origins.");
   return url.origin;

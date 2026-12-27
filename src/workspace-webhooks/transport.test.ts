@@ -1,3 +1,4 @@
+import { tailscalePlugin } from "../../test/network-fixture";
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { postWebhook, webhookUrl } from "./transport";
@@ -87,6 +88,7 @@ test("pins validated DNS and TLS name, signs actual bytes, refuses redirects and
 });
 
 test("delivers to a tailnet hostname only when every answer is a Tailscale address", async () => {
+  const networks = [tailscalePlugin().addresses!];
   const tailnet = { ...input, url: "https://hoot.tail1234.ts.net/hooks" };
   const targets: string[] = [];
   const post = (async (target: string | URL) => {
@@ -95,10 +97,12 @@ test("delivers to a tailnet hostname only when every answer is a Tailscale addre
   }) as typeof fetch;
   const answer = (addresses: [string, number][]) => async () =>
     addresses.map(([address, family]) => ({ address, family }));
-  expect(await postWebhook(tailnet, { resolve: answer([["100.92.102.4", 4]]), post })).toBe(204);
-  expect(await postWebhook(tailnet, { resolve: answer([["fd7a:115c:a1e0::1", 6]]), post })).toBe(
-    204,
-  );
+  expect(
+    await postWebhook(tailnet, { networks, resolve: answer([["100.92.102.4", 4]]), post }),
+  ).toBe(204);
+  expect(
+    await postWebhook(tailnet, { networks, resolve: answer([["fd7a:115c:a1e0::1", 6]]), post }),
+  ).toBe(204);
   for (const addresses of [
     [["10.0.0.5", 4]],
     [["fd00::1", 6]],
@@ -107,9 +111,25 @@ test("delivers to a tailnet hostname only when every answer is a Tailscale addre
       ["192.168.1.2", 4],
     ],
   ] as [string, number][][])
-    await expect(postWebhook(tailnet, { resolve: answer(addresses), post })).rejects.toThrow();
+    await expect(
+      postWebhook(tailnet, { networks, resolve: answer(addresses), post }),
+    ).rejects.toThrow();
   await expect(
-    postWebhook(input, { resolve: answer([["100.92.102.4", 4]]), post }),
+    postWebhook(input, { networks, resolve: answer([["100.92.102.4", 4]]), post }),
   ).rejects.toThrow();
   expect(targets).toEqual(["https://100.92.102.4/hooks", "https://[fd7a:115c:a1e0::1]/hooks"]);
+});
+
+test("private webhook names and DNS answers must belong to the same network", async () => {
+  const networks = [
+    { label: "WireGuard", hosts: ["*.wg.internal"], ranges: ["10.8.0.0/24"] },
+    tailscalePlugin().addresses!,
+  ];
+  const endpoint = { ...input, url: "https://hooks.wg.internal/path" };
+  const post = async () => new Response(null, { status: 204 });
+  const deliver = (address: string) =>
+    postWebhook(endpoint, { networks, resolve: async () => [{ address, family: 4 }], post });
+  expect(await deliver("10.8.0.12")).toBe(204);
+  for (const address of ["127.0.0.1", "10.8.1.12", "100.92.102.4"])
+    await expect(deliver(address)).rejects.toThrow();
 });

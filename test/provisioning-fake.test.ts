@@ -1,3 +1,5 @@
+import { tailscalePlugin } from "./network-fixture";
+import { isPrivateAddress } from "../src/network";
 import { expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +14,7 @@ import {
   vmProviderTokenStatus,
 } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
-import { isTailnetUrl, ProvisioningError, tailscaleAuthKeyReader } from "../src/provisioning";
+import { ProvisioningError, tailscaleAuthKeyReader } from "../src/provisioning";
 import { createFakeExeDev, FAKE_UNSCRIPTED_EXIT } from "./fake-exe-dev";
 
 async function code(promise: Promise<unknown>): Promise<string> {
@@ -206,10 +208,9 @@ test("the auth key reader reads ~/.paws/secrets/tailscale-authkey through readSe
   expect(tailscaleAuthKeyStatus(home)).toBe("unreadable");
 });
 
-test("only a *.ts.net host counts as a tailnet URL", () => {
-  expect(isTailnetUrl("https://agentbox.taile07e4.ts.net:8787")).toBe(true);
-  expect(isTailnetUrl("https://paws.example.com")).toBe(false);
-  expect(isTailnetUrl("https://ts.net.example.com")).toBe(false);
-  expect(isTailnetUrl("not a url")).toBe(false);
-  expect(isTailnetUrl(null)).toBe(false);
+test("only the selected plugin adds a host suffix", () => {
+  const networks = [tailscalePlugin().addresses!];
+  expect(isPrivateAddress("agentbox.example.ts.net")).toBe(false);
+  expect(isPrivateAddress("AGENTBOX.EXAMPLE.TS.NET.", networks)).toBe(true);
+  expect(isPrivateAddress("ts.net.example.com", networks)).toBe(false);
 });

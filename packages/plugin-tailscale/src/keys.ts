@@ -28,6 +28,7 @@ export class TailnetKeyError extends Error {
 }
 
 export type TailnetKeys = {
+  tag: string;
   mode(): Exclude<TailscaleCredentialKind, "unknown"> | null;
   configured(): boolean;
   authKey(vm: string, signal?: AbortSignal, previewTag?: string | null): Promise<string | null>;
@@ -37,9 +38,13 @@ export type TailnetKeys = {
 
 export type TailnetKeysOptions = Omit<TailscaleApiOptions, "clientSecret"> & {
   read: () => string | null;
+  tag?: string;
+  keyExpirySeconds?: number;
+  ephemeral?: boolean;
 };
 
 export function createTailnetKeys(options: TailnetKeysOptions): TailnetKeys {
+  const tag = options.tag ?? PAWS_RUNNER_TAG;
   let cached: { secret: string; api: TailscaleApi } | null = null;
 
   const saved = () => {
@@ -66,6 +71,7 @@ export function createTailnetKeys(options: TailnetKeysOptions): TailnetKeys {
   }
 
   return {
+    tag,
     mode: () => saved().kind,
     configured: () => saved().value !== null,
     api,
@@ -77,14 +83,11 @@ export function createTailnetKeys(options: TailnetKeysOptions): TailnetKeys {
       try {
         const minted = await api()!.createAuthKey(
           {
-            tags:
-              previewTag && previewTag !== PAWS_RUNNER_TAG
-                ? [PAWS_RUNNER_TAG, previewTag]
-                : [PAWS_RUNNER_TAG],
-            expirySeconds: TAILNET_KEY_EXPIRY_SECONDS,
+            tags: previewTag && previewTag !== tag ? [tag, previewTag] : [tag],
+            expirySeconds: options.keyExpirySeconds ?? TAILNET_KEY_EXPIRY_SECONDS,
             description: `Paws ${vm}`.slice(0, 50),
             preauthorized: true,
-            ephemeral: false,
+            ephemeral: options.ephemeral ?? false,
             reusable: false,
           },
           signal,
@@ -115,7 +118,7 @@ export function createTailnetKeys(options: TailnetKeysOptions): TailnetKeys {
       // Security: Only a Paws runner whose hostname ends in this VM's ID; never a person's machine.
       const owned = devices.filter(
         (device) =>
-          device.tags.includes(PAWS_RUNNER_TAG) &&
+          device.tags.includes(tag) &&
           new RegExp(`(^|-)${id}(-\\d+)?$`).test(device.hostname.toLowerCase()),
       );
       for (const device of owned) await client.deleteDevice(device.id, signal);

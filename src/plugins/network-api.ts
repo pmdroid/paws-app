@@ -76,7 +76,7 @@ export type NetworkAddresses = Readonly<{
 
 /* Invariant: What the runner passes to `preview`. Only the plugin's own binaries, never a shell. */
 export type NetworkRunnerHost = Readonly<{
-  freePort(slot: number): Promise<number | null>;
+  freePort(slot: number, used?: readonly number[]): Promise<number | null>;
   run(
     binary: string,
     args: readonly string[],

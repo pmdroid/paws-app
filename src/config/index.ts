@@ -150,12 +150,7 @@ export {
   saveVmProviderToken,
   vmProviderTokenStatus,
 } from "./vm-provider-tokens";
-export {
-  isTailnetUrl,
-  readTailscaleAuthKey,
-  tailscaleAuthKeyPath,
-  tailscaleAuthKeyStatus,
-} from "./tailscale";
+export { readTailscaleAuthKey, tailscaleAuthKeyPath, tailscaleAuthKeyStatus } from "./tailscale";
 export type { TailscaleAuthKeyStatus } from "./tailscale";
 
 export {

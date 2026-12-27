@@ -1,3 +1,6 @@
+import { directPreviewUrl, isPrivateAddress } from "../network";
+import type { NetworkRunnerHost, NetworkPreview, NetworkAddresses } from "../plugins";
+import { runnerNetwork } from "./network";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,14 +19,20 @@ export interface PreviewProcess {
   kill(): void;
 }
 
-export interface LivePreviewSystem {
+export type PreviewNetwork = {
+  address?: string;
+  binary?: string;
+  addresses?: readonly NetworkAddresses[];
+  preview?: (runner: NetworkRunnerHost) => NetworkPreview;
+};
+export interface LivePreviewSystem extends NetworkRunnerHost {
   spawn(command: string, options: { cwd: string; env: Record<string, string> }): PreviewProcess;
-  answers(port: number): Promise<boolean>;
+  answers(port: number, address?: string): Promise<boolean>;
   listeners(port: number, candidates: ReadonlySet<number>): Promise<(number | null)[]>;
   tree(pid: number): Promise<ReadonlySet<number>>;
-  freePort(slot: number): Promise<number | null>;
+
   claimSlot(): Promise<{ slot: number; release(): void } | null>;
-  tailscale(args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }>;
+
   warm(url: string, signal: AbortSignal): Promise<boolean>;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   now(): number;
@@ -65,6 +74,7 @@ export async function startLivePreview(input: {
   signal?: AbortSignal;
   path: string;
   system: LivePreviewSystem;
+  network?: PreviewNetwork;
   emit(event: RunnerPreviewEvent): void;
   readyTimeoutMs?: number;
   pollMs?: number;
@@ -80,7 +90,7 @@ export async function startLivePreview(input: {
     return null;
   };
   if (!/^[a-z0-9]{1,40}$/.test(namespace))
-    return refuse("The runner ID can't name a tailnet service.");
+    return refuse("The runner ID can't name a preview service.");
   if (signal.aborted) return null;
   const claim = await system.claimSlot();
   if (!claim) return refuse("Every preview service on this runner is in use.");
@@ -88,14 +98,12 @@ export async function startLivePreview(input: {
   const home = mkdtempSync(join(tmpdir(), "paws-preview-"));
   let child: PreviewProcess | undefined;
   let served = false;
-  let port: number | null = null;
+  let hook: NetworkPreview | undefined;
   const teardown = async () => {
     child?.kill();
-    if (served)
-      await system
-        .tailscale(
-          port ? ["serve", `--https=${port}`, "off"] : ["serve", "clear", `svc:${service}`],
-        )
+    if (served && hook)
+      await hook
+        .stop(service)
         .catch((error: unknown) => journalCaught(error, "live-preview.teardown.clear", null));
     rmSync(home, { recursive: true, force: true });
     claim.release();
@@ -103,9 +111,22 @@ export async function startLivePreview(input: {
   emit({ type: "preview", state: "starting", service });
   let url: string;
   try {
+    const network = input.network ?? (await runnerNetwork());
+    hook = network.preview?.({
+      freePort: (slot, used) => system.freePort(slot, used),
+      run: (binary, args) => {
+        if (binary !== network.binary) throw new PreviewFailure("Unexpected network binary.");
+        return system.run(binary, args);
+      },
+    });
+    const address = hook ? "127.0.0.1" : (network.address ?? "127.0.0.1");
+    if (!isPrivateAddress(address, network.addresses) || ["0.0.0.0", "::"].includes(address))
+      throw new PreviewFailure(
+        "The runner address is not on a private network you listed. Preview access is limited to loopback.",
+      );
     const started = system.spawn(preview.command, {
       cwd: input.worktree,
-      env: { ...input.secretEnv, ...livePreviewEnv(preview, input.path, home) },
+      env: { ...input.secretEnv, ...livePreviewEnv(preview, input.path, home), HOST: address },
     });
     child = started;
     let exited = false;
@@ -123,7 +144,7 @@ export async function startLivePreview(input: {
       }
     };
     await until(
-      () => system.answers(preview.port),
+      () => system.answers(preview.port, address),
       `Nothing answered on port ${preview.port} in time.`,
     );
     const tree = await system.tree(started.pid);
@@ -133,30 +154,24 @@ export async function startLivePreview(input: {
         `Port ${preview.port} is held by a process the preview command did not start.`,
       );
     live();
-    const status = await system.tailscale(["status", "--json"]);
-    if (status.code !== 0) throw new PreviewFailure("Tailscale is unavailable.");
-    const target = `http://127.0.0.1:${preview.port}`;
-    let args: string[];
-    if (preview.expose === "service") {
-      const suffix = magicDnsSuffix(status.stdout);
-      if (!suffix) throw new PreviewFailure("Tailscale did not report the tailnet name.");
-      args = ["serve", `--service=svc:${service}`, "--https=443", target];
-      url = `https://${service}.${suffix}${preview.path ?? "/"}`;
+    if (hook) {
+      const opened = await hook.expose({
+        service,
+        port: preview.port,
+        path: preview.path,
+        expose: preview.expose ?? "node_port",
+        slot: claim.slot,
+      });
+      url = opened.url;
+      served = true;
+      const parsed = URL.parse(url);
+      if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password)
+        throw new PreviewFailure("Invalid network preview URL.");
     } else {
-      const node = (
-        JSON.parse(status.stdout) as { Self?: { DNSName?: string } }
-      ).Self?.DNSName?.replace(/\.$/, "");
-      if (!node || !/^([a-z0-9-]{1,63}\.){2,}ts\.net$/i.test(node))
-        throw new PreviewFailure("Tailscale did not report the VM name.");
-      port = await system.freePort(claim.slot);
-      if (!port) throw new PreviewFailure("No preview port is free.");
-      args = ["serve", "--bg", `--https=${port}`, target];
-      url = `https://${node.toLowerCase()}:${port}${preview.path ?? "/"}`;
+      url = directPreviewUrl({ address, port: preview.port, path: preview.path });
     }
     live();
-    const serve = await system.tailscale(args);
-    if (serve.code !== 0) throw new PreviewFailure("Tailscale could not serve the preview.");
-    served = true;
+
     await until(() => system.warm(url, signal), `${url} did not answer in time.`);
   } catch (error) {
     await teardown();
@@ -193,15 +208,4 @@ export async function startLivePreview(input: {
   );
   void child!.exited.then(() => stop("exited"));
   return { service, url, stop, stopped };
-}
-
-function magicDnsSuffix(json: string): string | null {
-  try {
-    const suffix = (JSON.parse(json) as { MagicDNSSuffix?: unknown }).MagicDNSSuffix;
-    return typeof suffix === "string" && /^[A-Za-z0-9.-]+$/.test(suffix)
-      ? suffix.replace(/\.$/, "")
-      : null;
-  } catch {
-    return null;
-  }
 }

@@ -1,3 +1,4 @@
+import { testNetwork, tailscalePlugin } from "./network-fixture";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { request as httpRequest } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -94,7 +95,9 @@ describe("the check of a request from the tailnet", () => {
     listening = TLS_LISTENING,
     published: URL | null = PUBLISHED,
   ) => {
-    const result = checkLocalRequest({ ...read, ...tailnet, ...change }, listening, published);
+    const result = checkLocalRequest({ ...read, ...tailnet, ...change }, listening, published, [
+      tailscalePlugin().addresses!,
+    ]);
     return result.allowed ? "allowed" : result.reason;
   };
 
@@ -327,7 +330,7 @@ test.skipIf(OTHER_ADDRESS === undefined)(
       const refused = await ask(OTHER_ADDRESS!);
       expect(refused.status).toBe(403);
       expect(await refused.json()).toEqual({
-        error: "This Paws opens only on the computer that it runs on and on its tailnet.",
+        error: "This Paws opens only on localhost or a private network you listed.",
       });
     } finally {
       await server.stop(true);
@@ -341,6 +344,7 @@ test.skipIf(TAILNET_ADDRESS === undefined)(
   async () => {
     const { db, close } = await tempStore();
     const root = mkdtempSync(join(tmpdir(), "paws-local-tailnet-"));
+    testNetwork(db, root);
     const files = createPublicTlsFixture(root);
     const tls = loadPublicTls(files)!;
     const server = await openToTheNetwork(db, {
@@ -383,3 +387,19 @@ function linkHeaders(): Record<string, string> {
     "sec-fetch-dest": "document",
   };
 }
+
+test("the owner's listed WireGuard peers need the published HTTPS name", () => {
+  const published = new URL("https://paws.wg.internal:8790");
+  const request = { ...read, peer: "10.8.0.12", host: published.host };
+  const networks = [{ label: "WireGuard", hosts: ["*.wg.internal"], ranges: ["10.8.0.0/24"] }];
+  expect(checkLocalRequest(request, TLS_LISTENING, published, networks).allowed).toBe(true);
+  expect(checkLocalRequest(request, TLS_LISTENING, published).allowed).toBe(false);
+  expect(
+    checkLocalRequest(
+      { ...request, host: "foreign.wg.internal:8790" },
+      TLS_LISTENING,
+      published,
+      networks,
+    ).allowed,
+  ).toBe(false);
+});

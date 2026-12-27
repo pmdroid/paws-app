@@ -24,3 +24,4 @@ export {
 } from "./keys";
 export { checkTailnetSetup, readPolicy, type TailnetSetupCheck } from "./check";
 export { createFakeTailscale, type FakeTailscale, type FakeTailscaleKey } from "./fake";
+export { createTailscalePackage as default } from "./plugin";

@@ -27,14 +27,3 @@ export function tailscaleAuthKeyStatus(home: string): TailscaleAuthKeyStatus {
     return "unreadable";
   }
 }
-
-export function isTailnetUrl(url: string | null): boolean {
-  if (url === null) return false;
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    return host.endsWith(".ts.net");
-  } catch (caughtError2) {
-    journalCaught(caughtError2, "tailscale.isTailnetUrl.toLowerCase", null);
-    return false;
-  }
-}

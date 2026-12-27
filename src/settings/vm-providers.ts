@@ -1,13 +1,14 @@
 import {
   loadSettings,
   MEMBER_VM_PROVIDERS,
-  readTailscaleAuthKey,
   writeMemberVmProviderOff,
   savedVmProviderKeys,
   vmProviderTokenStatus,
 } from "../config";
 import {
   vmProviderCheckSteps,
+  readSettingSteps,
+  updateSettingSteps,
   workspaceIssueVmProvidersSteps,
   type Db,
   type VmProviderCheckRow,
@@ -15,7 +16,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { knownVm } from "../plugins";
-import { tailscaleCredentialKind } from "../tailnet";
+import { networkFor, networkCheck, networkSchema } from "../network";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 import {
@@ -86,8 +87,23 @@ export async function handleVmProvidersSettingsRequest(
     return status(options);
   }
   const provider = body?.provider;
-  if (provider === "tailscale")
-    return json({ error: "Tailscale can't be turned off: every provider needs it." }, 400);
+  if (body?.network !== undefined) {
+    const active = networkFor(options.store);
+    const parsed = networkSchema.safeParse(body);
+    if (!parsed.success || !active?.choices.includes(parsed.data.network))
+      return json(
+        {
+          error:
+            "Choose an installed network and enter valid CIDRs, *.suffix names and a preview host.",
+        },
+        400,
+      );
+    await options.store.transaction((q) =>
+      updateSettingSteps(q, "network.v1", () => JSON.stringify(parsed.data), now()),
+    );
+    await options.audit("settings.vm_providers", "Selected network " + parsed.data.network);
+    return status(options);
+  }
   if (
     typeof provider !== "string" ||
     (!MEMBER_VM_PROVIDERS.some((p) => p === provider) &&
@@ -143,7 +159,7 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
       ? await options.store.run((q) => workspaceIssueVmProvidersSteps(q, options.workspaceId!))
       : [];
   const absent = [...new Set([...saved, ...off, ...issues])].filter(
-    (id) => catalogue && id !== "host" && id !== "tailscale" && !catalogue.some((p) => p.id === id),
+    (id) => catalogue && id !== "host" && !catalogue.some((p) => p.id === id),
   );
   const clearable = new Set<string>();
   for (const id of saved) if (await mayClearKey(options, id)) clearable.add(id);
@@ -170,15 +186,35 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
             ? saved.includes(name)
             : (KEYS[keyName(name)]?.status(options.home) ??
                 vmProviderTokenStatus(options.home, name)) === "readable",
-          ...(name !== "tailscale" ? { off: off.includes(name) } : tailnetCredential(options.home)),
+          off: off.includes(name),
           check: row === null ? null : publicCheck(row),
         },
       ] as const;
     }),
   );
   const byId = Object.fromEntries(entries);
+  const active = networkFor(options.store);
+  const network = active
+    ? await options.store.run(function* (q) {
+        const raw = yield* readSettingSteps(q, "network.v1");
+        const reach = yield* readSettingSteps(q, "network-reach.v1");
+        const preview = yield* readSettingSteps(q, "network-preview.v1");
+        const check = yield* vmProviderCheckSteps(q, "network:" + active.settings.network);
+        return {
+          canCheck: !!active.plugin?.check,
+          active: active.settings.network,
+          choices: active.choices,
+          settings: raw ? networkSchema.parse(JSON.parse(raw)) : active.settings,
+          check: networkCheck(active),
+          setup: check ? publicCheck(check) : null,
+          reach: reach ? JSON.parse(reach) : null,
+          preview: preview ? JSON.parse(preview) : null,
+        };
+      })
+    : undefined;
 
   return json({
+    network,
     ...Object.fromEntries(entries.filter(([id]) => isProviderKey(id))),
     plugins: plugins.map(({ operatorStatus, ...plugin }) => ({
       ...plugin,
@@ -193,19 +229,6 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
     })),
     nextCheckAt: await options.checks.nextCheckAt(),
   });
-}
-
-/* Why: Only an OAuth client can be checked from Paws; a pasted auth key waits for the next VM join. */
-function tailnetCredential(home: string): { kind?: "oauth-client" | "auth-key"; canCheck?: true } {
-  let kind;
-  try {
-    kind = tailscaleCredentialKind(readTailscaleAuthKey(home, false));
-  } catch (error) {
-    journalCaught(error, "vm-providers.tailnetCredential", null);
-    return {};
-  }
-  if (kind === "oauth-client") return { kind, canCheck: true };
-  return kind === null ? {} : { kind: "auth-key" };
 }
 
 function publicCheck({ state, message, facts, checkedAt, lastWorkingAt }: VmProviderCheckRow) {
