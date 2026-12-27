@@ -36,6 +36,8 @@ export function stageToolCommand(
         on: request.on,
         ...(tool.trustedFiles ? { trustedFiles: [...tool.trustedFiles] } : {}),
         ...(tool.discardStderr !== undefined ? { discardStderr: tool.discardStderr } : {}),
+        ...(tool.outputJsonFields ? { outputJsonFields: [...tool.outputJsonFields] } : {}),
+        ...(tool.httpsHosts ? { httpsHosts: [...tool.httpsHosts] } : {}),
         ...(tool.refuseCandidateFiles
           ? { refuseCandidateFiles: [...tool.refuseCandidateFiles] }
           : {}),
