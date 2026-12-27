@@ -144,7 +144,7 @@ function* fakeWorkspaceSteps(q: Q): Steps<string> {
       .values({
         id: FAKE_STARTER,
         linearUserId: null,
-        githubId: null,
+        githubId: 2,
         name: "Starter",
         email: "starter@example.invalid",
       })

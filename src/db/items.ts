@@ -76,6 +76,7 @@ import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { getLinearSessionGenerationSteps } from "./linear-sessions";
+import { pullRequestPostedSteps } from "./session-done";
 import { withOpenFindingsSteps } from "./stop-response";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
 import {
@@ -1833,7 +1834,6 @@ function* commitFailureSteps(
   idempotencyKey: (version: number) => string,
   stoppedByAnswer = false,
 ) {
-  const { outbox } = q.t;
   const version = yield* moveToFailedSteps(q, item, stoppedByAnswer, { now, reason });
   journal(`item ${item.linearIdentifier} failed: ${reason}`);
   yield* setItemSteps(q, item.id, { cancelRequested: 1 });
@@ -1845,25 +1845,7 @@ function* commitFailureSteps(
   yield* cancelOpenJobsSteps(q, { itemId: item.id, reason, now });
   const sessionId = item.sessionKey ?? item.id;
   const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
-  const afterPr =
-    (yield* q.one(
-      q.orm
-        .select({ one: sql`1` })
-        .from(outbox)
-        .where(
-          and(
-            eq(outbox.target, "linear"),
-            eq(outbox.orderingKey, sessionId),
-            eq(outbox.deliveryGeneration, generation),
-            or(
-              ilike(outbox.idempotencyKey, "pull-request-ready:%"),
-              ilike(outbox.idempotencyKey, "pull-request-opened:%"),
-            ),
-            ne(outbox.status, "dropped"),
-          ),
-        )
-        .limit(1),
-    )) !== undefined;
+  const afterPr = yield* pullRequestPostedSteps(q, sessionId);
   yield* enqueueOutboxOnceSteps(q, {
     target: OUTBOX_ACTIVITY.target,
     op: OUTBOX_ACTIVITY.op,

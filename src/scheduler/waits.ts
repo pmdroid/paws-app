@@ -8,7 +8,7 @@ import {
   lastItemEventSteps,
   lastPausedBySteps,
   linearSessionClosedSteps,
-  pullRequestReadyQueuedSteps,
+  pullRequestPostedSteps,
   type ItemHold,
   type Q,
   type Steps,
@@ -186,7 +186,7 @@ export function* postConflictHoldsSteps(
     if ((yield* restartReasonSteps(q, wait.itemId)) !== "conflict") continue;
     const generation = yield* getLinearSessionGenerationSteps(q, wait.sessionId);
     if (
-      !(yield* pullRequestReadyQueuedSteps(q, wait.sessionId, generation)) ||
+      !(yield* pullRequestPostedSteps(q, wait.sessionId)) ||
       (yield* linearSessionClosedSteps(q, wait.sessionId, generation))
     )
       continue;

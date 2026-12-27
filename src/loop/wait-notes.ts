@@ -24,7 +24,6 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
-import type { TrackerAdapter } from "../linear";
 import { overlapLine, type ItemWait } from "../scheduler";
 import { queuedNoticeSteps } from "./fix-round-notice";
 import { questionSession } from "./item-reads";
@@ -35,7 +34,6 @@ export type WaitNoteState = {
   readonly store: Db;
   readonly waitFaces: () => Map<string, string>;
   readonly now: () => number;
-  readonly tracker: () => TrackerAdapter | null;
   readonly jobCurrentSteps: (q: Q, itemId: string) => Steps<boolean>;
   readonly askMissingModelSteps: (
     q: Q,
@@ -86,9 +84,7 @@ function* noteWaitSteps(
       return;
   }
   if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
-    yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey, {
-      deduplicateThought: false,
-    });
+    yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey);
     state.waitFaces().set(wait.itemId, face);
     return;
   }

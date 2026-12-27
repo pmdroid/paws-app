@@ -9,10 +9,11 @@ import {
   max,
   ne,
   notInArray,
+  or,
   sql,
 } from "drizzle-orm";
 import { repositoryIdOf } from "../core";
-import { type Db, type Q } from "./db";
+import { type Db, type Q, type Steps } from "./db";
 import { jsonField } from "./json-text";
 import { getWorkItemRepositorySteps } from "./repositories";
 import { readSettingSteps, updateSettingSteps } from "./settings";
@@ -61,17 +62,65 @@ export async function saveSessionDone(store: Db, settings: SessionDoneSettings):
 export type OpenedSession = {
   itemId: string;
   sessionId: string;
-  generation: number;
   body: string;
-  readRunIds?: string[];
   openedAt: number;
-  mirrored?: true;
 };
+
+/* Why: A post is recorded as `post:<key>`, and one that also went through the outbox as `outbox:<key>`. */
+const postKeyed = (q: Q, prefix: string) =>
+  or(
+    ...["post:", "outbox:"].map((source) =>
+      like(
+        q.t.sessionActivity.sourceKey,
+        `${`${source}${prefix}`.replace(/[\\%_]/g, "\\$&")}%`,
+      ),
+    ),
+  );
+
+export function* sessionPostedSteps(
+  q: Q,
+  sessionId: string,
+  prefixes: readonly string[],
+): Steps<boolean> {
+  const { sessionActivity } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: sessionActivity.id })
+      .from(sessionActivity)
+      .where(
+        and(
+          eq(sessionActivity.sessionId, sessionId),
+          or(...prefixes.map((prefix) => postKeyed(q, prefix))),
+        ),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
+export function* pullRequestPostedSteps(q: Q, sessionId: string): Steps<boolean> {
+  return yield* sessionPostedSteps(q, sessionId, ["pull-request-ready:", "pull-request-opened:"]);
+}
+
+/* Invariant: The highest number a post of the item ended its key with, after this prefix, or 0. */
+export function* lastPostSequenceSteps(q: Q, itemId: string, prefix: string): Steps<number> {
+  const { sessionActivity } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ key: sessionActivity.sourceKey })
+      .from(sessionActivity)
+      .where(and(eq(sessionActivity.itemId, itemId), postKeyed(q, prefix))),
+  );
+  return rows.reduce((last, row) => {
+    const suffix = row.key.slice(row.key.indexOf(":") + 1 + prefix.length);
+    return /^\d+$/.test(suffix) ? Math.max(last, Number(suffix)) : last;
+  }, 0);
+}
 
 const OPENED_KEY = "post:pull-request-opened:";
 const FINAL_KEY = /^(outbox|post):(pull-request-ready:|merged:|closed:|command:stop:)/;
 
-export function* mirroredSessionFinishedSteps(q: Q, itemId: string) {
+export function* sessionFinishedSteps(q: Q, itemId: string) {
   const { sessionActivity } = q.t;
   const rows = yield* q.all(
     q.orm
@@ -95,10 +144,10 @@ export function* interimResponseSteps(q: Q, itemId: string, sourceKey: string) {
       )
       .limit(1),
   );
-  return opened !== undefined && !(yield* mirroredSessionFinishedSteps(q, itemId));
+  return opened !== undefined && !(yield* sessionFinishedSteps(q, itemId));
 }
 
-export function* openedMirroredSessionsSteps(q: Q) {
+export function* openedSessionsSteps(q: Q) {
   const { sessionActivity, workItem } = q.t;
   const rows = yield* q.all(
     q.orm
@@ -121,41 +170,9 @@ export function* openedMirroredSessionsSteps(q: Q) {
   );
   const waiting: OpenedSession[] = [];
   for (const row of rows)
-    if (!(yield* mirroredSessionFinishedSteps(q, row.itemId)))
-      waiting.push({ ...row, generation: 0, mirrored: true });
+    if (!(yield* sessionFinishedSteps(q, row.itemId)))
+      waiting.push(row);
   return waiting;
-}
-
-export function* openedSessionsSteps(q: Q) {
-  const { outbox, workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({
-        itemId: workItem.id,
-        sessionId: outbox.orderingKey,
-        generation: outbox.deliveryGeneration,
-        payload: outbox.payload,
-        openedAt: outbox.createdAt,
-      })
-      .from(outbox)
-      .innerJoin(workItem, eq(workItem.id, jsonField(outbox.payload, "itemId")))
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          like(outbox.idempotencyKey, "pull-request-opened:%"),
-          ne(outbox.status, "dropped"),
-          notInArray(workItem.state, ["merged", "cancelled", "completed"]),
-        ),
-      ),
-  );
-  return rows.flatMap(({ payload, sessionId, ...row }): OpenedSession[] => {
-    const { body, readRunIds } = payload as { body?: unknown; readRunIds?: unknown };
-    if (sessionId === null || typeof body !== "string") return [];
-    const runs = Array.isArray(readRunIds)
-      ? { readRunIds: readRunIds.filter((id): id is string => typeof id === "string") }
-      : {};
-    return [{ ...row, sessionId, body, ...runs }];
-  });
 }
 
 const PULL_ACTIVITY_EVENTS = [

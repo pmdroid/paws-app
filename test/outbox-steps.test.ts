@@ -9,11 +9,9 @@ import {
   enqueueOutboxSteps,
   getOutboxSteps,
   isOutboxCurrentSteps,
-  lastOutboxSequenceSteps,
   linearSessionClosedSteps,
   listOutboxSteps,
   outboxItemIdSteps,
-  pullRequestReadyQueuedSteps,
   releaseOutboxLeaseSteps,
   stopOutboxSessionSteps,
   type Db,
@@ -110,18 +108,6 @@ describePglite((open) => {
           attempts: 0,
         }),
       );
-    } finally {
-      await close();
-    }
-  });
-
-  test("the last sequence number follows its prefix only", async () => {
-    const { db, close } = await open();
-    try {
-      for (const key of ["seq:1", "seq:12", "seq:x", "seqz:99", "seq:3"])
-        await enqueue(db, { target: "github", op: "comment", idempotencyKey: key });
-      expect(await db.run((q) => lastOutboxSequenceSteps(q, "seq:"))).toBe(12);
-      expect(await db.run((q) => lastOutboxSequenceSteps(q, "none:"))).toBe(0);
     } finally {
       await close();
     }
@@ -384,23 +370,6 @@ describePglite((open) => {
       });
       expect(await db.run((q) => outboxItemIdSteps(q, named))).toBe("item-1");
       expect(await db.run((q) => outboxItemIdSteps(q, other))).toBeNull();
-    } finally {
-      await close();
-    }
-  });
-
-  test("a queued pull request ready note is found in its generation", async () => {
-    const { db, close } = await open();
-    try {
-      await enqueue(db, {
-        op: "activity",
-        orderingKey: "ses",
-        idempotencyKey: "pull-request-ready:1",
-        payload: { kind: "thought", body: "PR" },
-      });
-      expect(await db.run((q) => pullRequestReadyQueuedSteps(q, "ses", 0))).toBe(true);
-      expect(await db.run((q) => pullRequestReadyQueuedSteps(q, "ses", 1))).toBe(false);
-      expect(await db.run((q) => pullRequestReadyQueuedSteps(q, "other", 0))).toBe(false);
     } finally {
       await close();
     }

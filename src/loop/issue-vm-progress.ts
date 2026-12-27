@@ -3,7 +3,6 @@ import { findOpenQuestionSteps } from "../questions";
 import { OUTBOX_ACTIVITY } from "../core";
 import {
   enqueueOutboxOnceSteps,
-  getLinearSessionGenerationSteps,
   getWorkItemSteps,
   type Q,
   type Steps,
@@ -59,10 +58,9 @@ export function* reportIssueVmPhaseSteps(
     !["queued", "running", "recovering", "verifying"].includes(item.state)
   )
     return;
-  const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
   if (
     (yield* findOpenQuestionSteps(q, sessionId)) !== null ||
-    !(yield* canReportProgressSteps(q, sessionId, generation))
+    !(yield* canReportProgressSteps(q, sessionId))
   )
     return;
   yield* enqueueOutboxOnceSteps(q, {

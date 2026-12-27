@@ -187,24 +187,6 @@ export function* enqueueOutboxOnceSteps(q: Q, row: NewOutbox) {
   return existing.id;
 }
 
-export function* lastOutboxSequenceSteps(q: Q, prefix: string) {
-  const { outbox } = q.t;
-  /* Why: Byte order on both: Postgres compares text by the database collation unless told
-   * otherwise.
-   */
-  const key = sql`${outbox.idempotencyKey}${sql.raw(' COLLATE "C"')}`;
-  const rows = yield* q.all(
-    q.orm
-      .select({ key: outbox.idempotencyKey })
-      .from(outbox)
-      .where(sql`${key} > ${prefix} AND ${key} < ${`${prefix}\u{10ffff}`}`),
-  );
-  return rows.reduce((last, row) => {
-    const suffix = row.key.slice(prefix.length);
-    return /^\d+$/.test(suffix) ? Math.max(last, Number(suffix)) : last;
-  }, 0);
-}
-
 export function* replaceUnsentOutboxPayloadSteps(q: Q, idempotencyKey: string, payload: unknown) {
   const { outbox } = q.t;
   yield* q.exec(
@@ -1421,29 +1403,6 @@ export function* linearSessionClosedSteps(q: Q, sessionId: string, generation: n
   return row !== undefined;
 }
 
-export function* pullRequestReadyQueuedSteps(q: Q, sessionId: string, generation: number) {
-  const { outbox } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, sessionId),
-          eq(outbox.deliveryGeneration, generation),
-          or(
-            ilike(outbox.idempotencyKey, "pull-request-ready:%"),
-            ilike(outbox.idempotencyKey, "pull-request-opened:%"),
-          ),
-          ne(outbox.status, "dropped"),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
 type SessionActivityDrop = { orderingKey: string; body: string; error: string; now: number };
 
 export function* dropUnsentSessionActivitySteps(q: Q, input: SessionActivityDrop) {
@@ -1486,70 +1445,6 @@ export function* linearOutboxKeyedSteps(q: Q, prefix: string) {
 
 export function* linearSessionGenerationSteps(q: Q, sessionId: string) {
   return (yield* getFenceSteps(q, "linear", sessionId)).generation;
-}
-
-export function* sessionHasFinalResponseSteps(
-  q: Q,
-  sessionId: string,
-  generation: number,
-  rowId?: number,
-) {
-  const { outbox } = q.t;
-  const prefixed = ilike;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, sessionId),
-          eq(outbox.deliveryGeneration, generation),
-          or(
-            prefixed(outbox.idempotencyKey, "pull-request-ready:%"),
-            prefixed(outbox.idempotencyKey, "merged:%"),
-            prefixed(outbox.idempotencyKey, "closed:%"),
-          ),
-          ne(outbox.status, "dropped"),
-          rowId === undefined ? undefined : or(lt(outbox.id, rowId), eq(outbox.status, "sent")),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
-export function* sessionPullRequestOpenSteps(
-  q: Q,
-  sessionId: string,
-  generation: number,
-  rowId?: number,
-) {
-  const { outbox } = q.t;
-  const prefixed = ilike;
-  const row = yield* q.one(
-    q.orm
-      .select({ key: outbox.idempotencyKey })
-      .from(outbox)
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.orderingKey, sessionId),
-          lte(outbox.deliveryGeneration, generation),
-          or(
-            prefixed(outbox.idempotencyKey, "pull-request-ready:%"),
-            prefixed(outbox.idempotencyKey, "pull-request-opened:%"),
-            prefixed(outbox.idempotencyKey, "merged:%"),
-            prefixed(outbox.idempotencyKey, "closed:%"),
-          ),
-          ne(outbox.status, "dropped"),
-          rowId === undefined ? undefined : or(lt(outbox.id, rowId), eq(outbox.status, "sent")),
-        ),
-      )
-      .orderBy(desc(outbox.id))
-      .limit(1),
-  );
-  return /^pull-request-(ready|opened):/.test(row?.key ?? "");
 }
 
 export function* outboxKeyExistsSteps(q: Q, idempotencyKey: string) {

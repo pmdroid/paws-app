@@ -6,14 +6,13 @@ import {
   type Q,
   type Steps,
   type WorkItemRecord,
+  pullRequestPostedSteps,
 } from "../db";
 import { journalCaught } from "../journal";
 import type { ProgressUpdate } from "../core";
-import type { TrackerAdapter } from "../linear";
 import { findOpenQuestionSteps } from "../questions";
 import { KEEPALIVE_MS } from "./activity";
 import { AFTER_PULL_REQUEST_RESPONSE, CLOSEOUT_KEEPALIVE_PREFIX } from "./activity-policy";
-import { hasPublishedPullRequestSteps } from "./item-reads";
 import { sessionProgressSteps, type Deferred } from "./session-activity";
 import {
   CLOSEOUT_KEEPALIVE_MS,
@@ -21,7 +20,6 @@ import {
   runningCloseoutSteps,
   type LinearSessionProgress,
 } from "./session-progress";
-import { statusLineSteps, type StatusWait } from "./status-lines";
 
 export type ProgressPostState = {
   readonly store: Db;
@@ -34,13 +32,11 @@ export type ProgressPostState = {
   readonly now: () => number;
   readonly flush: () => Promise<void>;
   readonly jobCurrentSteps: (q: Q, itemId: string) => Steps<boolean>;
-  readonly tracker: () => TrackerAdapter | null;
 };
 
 export type ActivityKind = "thought" | "action" | "response" | "error";
 
 export type ActivityDetails = Pick<ProgressUpdate, "id" | "ephemeral" | "action"> & {
-  deduplicateThought?: boolean;
   proof?: readonly string[];
   readRunIds?: readonly string[];
 };
@@ -62,14 +58,12 @@ export function post(
   body: string,
   key: Deferred<string>,
   details: Deferred<ActivityDetails> = {},
-  delivery?: "critical" | "ordered",
-): Promise<number | undefined> {
+): Promise<void> {
   const jobCurrentSteps = (q: Q) => state.jobCurrentSteps(q, item.id);
   const posted = (q: Q, resolved: ActivityDetails) =>
-    postSteps(state, q, item, kind, body, key, resolved, delivery);
+    postSteps(state, q, item, kind, body, key, resolved);
   return queuePost(state, item.id, function* (q) {
-    if (!(yield* jobCurrentSteps(q))) return undefined;
-    return yield* posted(q, yield* deferredSteps(q, details));
+    if (yield* jobCurrentSteps(q)) yield* posted(q, yield* deferredSteps(q, details));
   });
 }
 
@@ -196,9 +190,6 @@ export function startKeepalive(
   };
 }
 
-/* Why: The ephemeral keepalive. The outbox does not store a line that repeats the session's last
- * thought, so the next line is tried, and the session still hears from Paws in time.
- */
 export async function postKeepalive(
   state: ProgressPostState,
   item: WorkItemRecord,
@@ -221,50 +212,9 @@ function* postKeepaliveSteps(
   const closeout = key.startsWith(CLOSEOUT_KEEPALIVE_PREFIX);
   if (!(yield* canReportProgressSteps(state, q, item.id, false, closeout))) return false;
   const lines = yield* deferredSteps(q, deferredLines);
-  const tried = new Set<string>();
-  for (const line of lines) {
-    if (!line?.trim() || tried.has(line)) continue;
-    const idempotencyKey = tried.size === 0 ? key : `${key}:${tried.size}`;
-    tried.add(line);
-    const id = yield* postSteps(
-      state,
-      q,
-      item,
-      "thought",
-      line,
-      idempotencyKey,
-      { ephemeral: true },
-      "critical",
-    );
-    if (id === undefined || (yield* getOutboxSteps(q, id))?.idempotencyKey === idempotencyKey)
-      break;
-  }
+  const line = lines.find((entry) => entry?.trim());
+  if (line) yield* postSteps(state, q, item, "thought", line, key, { ephemeral: true });
   return true;
-}
-
-export function postStatusLine(
-  state: ProgressPostState,
-  itemId: string,
-  wait: StatusWait,
-  since: number,
-): Promise<boolean> {
-  const now = state.now();
-  const posted = (q: Q, item: WorkItemRecord, body: string, key: string) =>
-    postSteps(state, q, item, "response", body, key, {}, "ordered");
-  return queuePost(state, itemId, function* (q) {
-    const line = yield* statusLineSteps(q, itemId, wait, since, now);
-    const item = yield* getWorkItemSteps(q, itemId);
-    if (typeof line !== "object" || !item) return line;
-    return (yield* posted(q, item, line.body, line.key)) === undefined ? "skip" : "posted";
-  })
-    .then(async (line) => {
-      if (line === "posted") await state.flush();
-      return line !== "end";
-    })
-    .catch((error: unknown) => {
-      journalCaught(error, "orchestrator.statusLine", itemId, undefined, state.options.journal);
-      return true;
-    });
 }
 
 export function* postSteps(
@@ -275,8 +225,7 @@ export function* postSteps(
   body: string,
   postKey: Deferred<string>,
   details: ActivityDetails = {},
-  delivery?: "critical" | "ordered",
-): Steps<number | undefined> {
+): Steps<void> {
   const key = yield* deferredSteps(q, postKey);
   if (!(yield* state.jobCurrentSteps(q, item.id))) return;
   const current = yield* getWorkItemSteps(q, item.id);
@@ -297,7 +246,7 @@ export function* postSteps(
     )) &&
     (kind === "thought" ||
       kind === "action" ||
-      (yield* hasPublishedPullRequestSteps(q, sessionId))) &&
+      (yield* pullRequestPostedSteps(q, sessionId))) &&
     !(kind === "response" && AFTER_PULL_REQUEST_RESPONSE.test(key)) &&
     !(kind === "thought" && key.startsWith("pull-request-opened:"))
   )
@@ -332,7 +281,7 @@ export function* canReportProgressSteps(
   return (
     sessionId === null ||
     ((yield* findOpenQuestionSteps(q, sessionId)) === null &&
-      (closeoutKeepalive || !(yield* hasPublishedPullRequestSteps(q, sessionId))))
+      (closeoutKeepalive || !(yield* pullRequestPostedSteps(q, sessionId))))
   );
 }
 
@@ -352,7 +301,5 @@ export function* postPreparingSteps(
     "thought",
     `Preparing the checkout and runtimes on ${runnerName}.`,
     `preparing:${itemId}:${runId}`,
-    { deduplicateThought: false },
-    "ordered",
   );
 }

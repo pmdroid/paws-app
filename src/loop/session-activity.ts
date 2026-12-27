@@ -1,13 +1,11 @@
 import { COAUTHOR_REJECTION, IDENTITY_REJECTION, type TaskMode } from "../core";
 import {
-  activeCloseoutChecksSteps,
   attachSessionUpdatesSteps,
   dropUnsentSessionActivitySteps,
   getItemCandidateSteps,
-  getItemPullRequestSteps,
   getOutboxSteps,
   getWorkItemSteps,
-  lastOutboxSequenceSteps,
+  lastPostSequenceSteps,
   type Db,
   type Job,
   type Q,
@@ -16,23 +14,19 @@ import {
 } from "../db";
 import { startupProbeStartedSteps } from "../intake";
 import { journalCaught } from "../journal";
-import { FIRST_ACTIVITY_BODY, type TrackerAdapter } from "../linear";
-import type { MergeWait } from "../merge";
+import { FIRST_ACTIVITY_BODY } from "../linear";
 import type { ActivityOrigin } from "./activity";
 import { fixRoundFinishedSteps, fixRoundNoticeSteps } from "./fix-round-notice";
 import { questionSession } from "./item-reads";
 import { capacityWaitIn, readString } from "./runner-waits";
 import { createLinearSessionProgress, linearSessionProgressSteps } from "./session-progress";
-import type { StatusLines } from "./status-lines";
 
 export type Deferred<T> = T | ((q: Q) => Steps<T>);
 
 export type SessionActivityState = {
   readonly store: Db;
   readonly options: { readonly journal?: (line: string) => void };
-  readonly tracker: () => TrackerAdapter | null;
   readonly activitySeqs: Map<string, Map<string, number>>;
-  readonly statusLines: StatusLines;
   readonly now: () => number;
 };
 
@@ -124,7 +118,7 @@ export async function sessionProgress(
 }
 
 export function* sessionProgressSteps(
-  state: Pick<SessionActivityState, "tracker" | "now">,
+  state: Pick<SessionActivityState, "now">,
   q: Q,
   item: WorkItemRecord,
   mode: TaskMode = "code",
@@ -158,44 +152,7 @@ export function* activitySequenceSteps(
   prefix: string,
 ): Steps<string> {
   const sequences = itemEntries(state.activitySeqs, itemId);
-  const next = (sequences.get(prefix) ?? (yield* lastOutboxSequenceSteps(q, `${prefix}:`))) + 1;
+  const next = (sequences.get(prefix) ?? (yield* lastPostSequenceSteps(q, itemId, `${prefix}:`))) + 1;
   sequences.set(prefix, next);
   return `${prefix}:${next}`;
-}
-
-export async function noteCloseoutWait(
-  state: SessionActivityState,
-  itemId: string,
-  head: string,
-  open: () => boolean,
-): Promise<void> {
-  try {
-    if (!open()) return;
-    const checks = await state.store.run((q) => activeCloseoutChecksSteps(q, itemId));
-    const steps = checks.filter((check) => check.state === "running").map((check) => check.id);
-    if (open()) state.statusLines.note(itemId, { phase: "closeout", head, steps });
-  } catch (error) {
-    journalCaught(error, "orchestrator.noteCloseoutWait", itemId, undefined, state.options.journal);
-  }
-}
-
-export async function noteMergeWait(
-  state: SessionActivityState,
-  itemId: string,
-  wait: MergeWait | undefined,
-): Promise<void> {
-  try {
-    const pull =
-      wait?.reason === "ci" && wait.head
-        ? await state.store.run((q) => getItemPullRequestSteps(q, itemId))
-        : null;
-    state.statusLines.note(
-      itemId,
-      pull && wait?.head
-        ? { phase: "merge", head: wait.head, pullNumber: pull.pullNumber, message: wait.message }
-        : null,
-    );
-  } catch (error) {
-    journalCaught(error, "orchestrator.noteMergeWait", itemId, undefined, state.options.journal);
-  }
 }

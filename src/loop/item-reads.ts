@@ -1,6 +1,5 @@
 import { itemOwnerScopeSteps } from "../runner-placement";
 import {
-  getLinearSessionGenerationSteps,
   getTaskModeSteps,
   ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
@@ -11,7 +10,6 @@ import {
 } from "../db";
 import type { AgentProfiles } from "../config";
 import { isResponseTaskMode, type RunnerSetupNeed } from "../core";
-import { hasPublishedPullRequestSteps as hasPublishedPullRequestPolicySteps } from "./activity-policy";
 
 export type ProfileRole = "implementer" | "reviewer";
 export type MissingAgentAccount = Extract<
@@ -63,10 +61,3 @@ export function* missingAgentAccountSteps(
   return null;
 }
 
-export function* hasPublishedPullRequestSteps(q: Q, sessionId: string): Steps<boolean> {
-  return yield* hasPublishedPullRequestPolicySteps(
-    q,
-    sessionId,
-    yield* getLinearSessionGenerationSteps(q, sessionId),
-  );
-}

@@ -22,7 +22,6 @@ import {
   recordGitHubDeliverySteps,
   releasePushOutageJobsSteps,
   runningJobIdSteps,
-  sessionHasFinalResponseSteps,
   setQuestionHandoffVersionSteps,
   setRetryAnswerSteps,
   type Db,
@@ -203,12 +202,6 @@ describeSharedPglite((store) => {
     });
     expect(await db.run((q) => linearSessionGenerationSteps(q, "session"))).toBe(3);
     expect(await db.run((q) => linearSessionGenerationSteps(q, "none"))).toBe(0);
-    const closed = (generation: number, rowId?: number) =>
-      db.run((q) => sessionHasFinalResponseSteps(q, "session", generation, rowId));
-    expect(await closed(3)).toBe(true);
-    expect(await closed(2)).toBe(false);
-    expect(await closed(3, final)).toBe(false);
-    expect(await closed(3, final + 1)).toBe(true);
     expect(await db.run((q) => outboxKeyExistsSteps(q, "merged:item"))).toBe(true);
     expect(await db.run((q) => outboxKeyExistsSteps(q, "merged:none"))).toBe(false);
   });

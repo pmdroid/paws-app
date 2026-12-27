@@ -4,6 +4,7 @@ import { isTransient } from "../core";
 import {
   readRemoteCandidateRange,
   readRemoteChangedLines,
+  readRemoteChangedPathsAtHead,
   remoteCommitPatchIds,
   sameRemoteCandidatePatch,
   validateRemoteCandidateAttribution,
@@ -154,6 +155,18 @@ test("the same lines changed at another place are not the same change", async ()
   remote.run(["reset", "-q", "--hard", remote.start]);
   const after = remote.commit({ widgets: block + block.replace("old", "new") }, paws);
   expect(await sameRemoteCandidatePatch(remote.source, before, after, remote.start)).toBe(false);
+});
+
+test("the paths at the head leave out removed files and the old name of a renamed one", async () => {
+  const remote = branch({ deleted: "gone\n", edited: "1\n", "old-name": lines(9) });
+  const head = remote.commit(
+    { deleted: null, edited: "2\n", "old-name": null, "new name": lines(9) },
+    paws,
+  );
+  expect(await readRemoteChangedPathsAtHead(remote.source, remote.start, head)).toEqual([
+    "edited",
+    "new name",
+  ]);
 });
 
 test("changed lines count a rename as no change and have no number for a binary file", async () => {

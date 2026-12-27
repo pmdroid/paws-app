@@ -13,6 +13,7 @@ import {
   isNativeWorkItem,
   itemHasOpenDecisionsSteps,
   itemIdsWithKeySteps,
+  linearSessionClientIdSteps,
   parseDeadDeliveryRef,
   pawsWorkInWorkspaceSteps,
   followUpAccessibleSteps,
@@ -77,14 +78,9 @@ const TIMELINE_LINES: Record<string, (name: string) => string> = {
   clear_stuck_agent: (name) => `${name} cleared the stuck agent.`,
 };
 
-function* sessionGenerationSteps(q: Q, item: WorkItemRecord): Steps<number> {
-  return 0;
-}
-
 export type ControlTarget = {
   item: WorkItemRecord;
   actions: string[];
-  sessionGeneration: number;
 };
 
 export type ControlRequest = {
@@ -92,7 +88,7 @@ export type ControlRequest = {
   action: string;
   principal: Principal;
   sessionIds: readonly string[];
-  expected: { version: number; currentRunId?: string | null; sessionGeneration?: number };
+  expected: { version: number; currentRunId?: string | null };
 };
 
 export type ControlOutcome =
@@ -115,7 +111,6 @@ type QueuedControl = {
   workItemId: string;
   version: number;
   currentRunId: string | null;
-  sessionGeneration: number;
   workspaceId: string;
   userId: string;
 };
@@ -129,7 +124,6 @@ function parseQueuedControl(payload: unknown): QueuedControl | null {
     text("workspaceId") &&
     text("userId") &&
     Number.isSafeInteger(value["version"]) &&
-    Number.isSafeInteger(value["sessionGeneration"]) &&
     (value["currentRunId"] === null || text("currentRunId"))
     ? (value as QueuedControl)
     : null;
@@ -165,6 +159,24 @@ export function createExecutionControls(input: {
     sessionIds: readonly string[] | null,
   ): Steps<WorkItemRecord | null> {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
+    // Security: Saved work of a tracker's own session stays with the members who can see that session.
+    if (item.sessionKey !== null || item.linearIssueId !== null) {
+      const clientId = item.sessionKey
+        ? yield* linearSessionClientIdSteps(q, item.sessionKey)
+        : null;
+      const visible = yield* workspaceSessionIdsSteps(
+        q,
+        principal.workspaceId,
+        principal.userId,
+        clientId ?? "",
+      );
+      if (
+        item.sessionKey === null ||
+        !visible.includes(item.sessionKey) ||
+        (sessionIds !== null && !sessionIds.includes(item.sessionKey))
+      )
+        return null;
+    }
     return workspaceMemberUsable(member) &&
       (yield* pawsWorkInWorkspaceSteps(q, item.id, principal.workspaceId)) &&
       (yield* followUpAccessibleSteps(q, item.id, { ...principal, sessionIds }))
@@ -227,7 +239,6 @@ export function createExecutionControls(input: {
     action: string,
     principal: Principal,
     sessionIds: readonly string[] | null,
-    sessionGeneration: number,
     port: ExecutionControlPort,
   ): Promise<boolean> {
     const canAct = function* (q: Q): Steps<boolean> {
@@ -236,8 +247,7 @@ export function createExecutionControls(input: {
         current !== null &&
         current.version === item.version &&
         current.currentRunId === item.currentRunId &&
-        (action !== "restart_failed" || (yield* mayRetrySteps(q, current, principal))) &&
-        (yield* sessionGenerationSteps(q, current)) === sessionGeneration
+        (action !== "restart_failed" || (yield* mayRetrySteps(q, current, principal)))
       );
     };
     const onCommitted = function* (q: Q): Steps<void> {
@@ -342,7 +352,7 @@ export function createExecutionControls(input: {
       return outcome;
     };
     if (item === null) return await refuse("denied");
-    /* Invariant: The attempt is the run and session generation; bookkeeping that moves only the
+    /* Invariant: The attempt is the run; bookkeeping that moves only the
      * version does not supersede it. A retry targets a specific failure, even on the same run.
      * A replay of an applied control shares its finished job key.
      */
@@ -357,7 +367,6 @@ export function createExecutionControls(input: {
       control.action,
       principal,
       sessionIds,
-      control.sessionGeneration,
       port,
     );
     return applied ? "applied" : await refuse("stale");
@@ -373,7 +382,6 @@ export function createExecutionControls(input: {
       workItemId: item.id,
       version: item.version,
       currentRunId: item.currentRunId,
-      sessionGeneration: await store.run((q) => sessionGenerationSteps(q, item)),
       workspaceId: principal.workspaceId,
       userId: principal.userId,
     };
@@ -441,7 +449,6 @@ export function createExecutionControls(input: {
     action: string,
     principal: Principal,
     sessionIds: readonly string[],
-    sessionGeneration: number,
   ): Promise<"applied" | "queued" | "changed" | "failed" | "unavailable"> {
     const port = input.getPort(principal.workspaceId);
     if (!port) return "unavailable";
@@ -452,7 +459,6 @@ export function createExecutionControls(input: {
         workItemId: item.id,
         version: item.version,
         currentRunId: item.currentRunId,
-        sessionGeneration,
         workspaceId: principal.workspaceId,
         userId: principal.userId,
       };
@@ -466,7 +472,7 @@ export function createExecutionControls(input: {
       return "queued";
     }
     try {
-      return (await applyAction(item, action, principal, sessionIds, sessionGeneration, port))
+      return (await applyAction(item, action, principal, sessionIds, port))
         ? "applied"
         : "changed";
     } catch (caughtError2) {
@@ -483,7 +489,7 @@ export function createExecutionControls(input: {
       const direct = yield* getWorkItemSteps(q, workItemId);
       const item = direct ? yield* permittedSteps(q, direct, principal, sessionIds) : null;
       if (!item) return null;
-      return { item, actions: [], sessionGeneration: yield* sessionGenerationSteps(q, item) };
+      return { item, actions: [] };
     });
     if (!found) return null;
     return { ...found, actions: (await actionsFor(found.item, principal)).actions };
@@ -491,12 +497,11 @@ export function createExecutionControls(input: {
   async function controlItem(request: ControlRequest): Promise<ControlOutcome> {
     const target = await inspect(request.workItemId, request.principal, request.sessionIds);
     if (!target) return "not_found";
-    const { item, actions, sessionGeneration } = target;
+    const { item, actions } = target;
     if (item.version !== request.expected.version) return "version_conflict";
     if (
       request.expected.currentRunId !== undefined &&
-      (item.currentRunId !== request.expected.currentRunId ||
-        sessionGeneration !== request.expected.sessionGeneration)
+      item.currentRunId !== request.expected.currentRunId
     )
       return "changed";
     if (!actions.includes(request.action)) return "not_available";
@@ -505,7 +510,6 @@ export function createExecutionControls(input: {
       request.action,
       request.principal,
       request.sessionIds,
-      sessionGeneration,
     );
   }
   return {
@@ -598,7 +602,7 @@ export function createExecutionControls(input: {
             ? resolved
             : await store.run(function* (q): Steps<WorkItemRecord | null> {
                 const direct = yield* getWorkItemSteps(q, workItemId);
-                return direct && (direct.linearIdentifier === itemId || direct.id === itemId)
+                return direct && (direct.key === itemId || direct.id === itemId)
                   ? yield* permittedSteps(q, direct, principal, sessionIds)
                   : null;
               });
@@ -681,8 +685,7 @@ export function createExecutionControls(input: {
           { error: "This action is no longer available. Refresh the run." },
           { status: 409 },
         );
-      const sessionGeneration = await store.run((q) => sessionGenerationSteps(q, item));
-      const performed = await perform(item, action, principal, sessionIds, sessionGeneration);
+      const performed = await perform(item, action, principal, sessionIds);
       if (performed === "queued")
         return Response.json(
           { applied: false, queued: true, itemId: item.id, action },

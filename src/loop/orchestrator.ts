@@ -141,8 +141,6 @@ import {
   activityKey,
   announceFixRound,
   finishFixRound,
-  noteCloseoutWait,
-  noteMergeWait,
   probeStarted,
   sessionProgress as openSessionProgress,
   sessionProgressSteps,
@@ -158,7 +156,6 @@ import {
   post as postActivity,
   postKeepalive,
   postPreparingSteps,
-  postStatusLine,
   postSteps,
   postWhileReporting,
   queuePost,
@@ -245,6 +242,7 @@ import type {
   ReplyHook,
 } from "../acp";
 import {
+  INPUT_DIRECTORY,
   executeItem,
   createUpdateLimiter,
   REPLIES_PER_TURN,
@@ -730,7 +728,6 @@ import {
 import { CI_TEST_SHARDS, candidateCiResult } from "./candidate-ci";
 import { readChangeCi } from "./change-ci";
 import { ciForRecheck, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
-import { StatusLines } from "./status-lines";
 import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
@@ -885,6 +882,7 @@ import {
 import {
   readRemoteCandidateRange,
   readRemoteChangedLines,
+  readRemoteChangedPathsAtHead,
   remoteCommitPatchIds,
   sameRemoteCandidatePatch,
   validateRemoteCandidateAttribution,
@@ -1169,10 +1167,6 @@ export class Orchestrator {
   private executionAgain = false;
   private readonly heldFlushes = new Set<ReturnType<typeof setTimeout>>();
   private readonly handMergeSweep: HandMergeSweep = { after: null, journaled: new Map() };
-  private readonly statusLines = new StatusLines(
-    () => this.now(),
-    (itemId, wait, since) => postStatusLine(this.progressPostState(), itemId, wait, since),
-  );
   private readonly leasedJobs = new Map<string, Job>();
   private readonly jobContexts = new Map<string, JobContext>();
   private readonly mergeTurnNotes = new Map<string, number>();
@@ -1319,7 +1313,6 @@ export class Orchestrator {
     ]);
     for (const held of this.heldFlushes) clearTimeout(held);
     this.heldFlushes.clear();
-    this.statusLines.close();
     await Promise.allSettled([
       ...(this.executionPass === null ? [] : [this.executionPass]),
       ...this.sessionEvents.values(),
@@ -1569,9 +1562,7 @@ export class Orchestrator {
         await this.mergeAttempt(job, context, (wait) => {
           waiting = wait;
         });
-        if (ownerId !== null) await noteMergeWait(this.sessionActivityState(), ownerId, waiting);
       } catch (error) {
-        if (ownerId !== null) this.statusLines.end(ownerId, "merge");
         if (
           !this.shuttingDown &&
           (await context.isCurrent()) &&
@@ -5502,18 +5493,15 @@ export class Orchestrator {
       ? publishingCloseoutProgress(recorded, (paths) => this.pushCloseoutEvidence(item, paths))
       : null;
     const recordedProgress = publishing ?? recorded;
-    let gateOpen = true;
     const progress = {
       ...recordedProgress,
       step: async (...args: Parameters<typeof recorded.step>) => {
         await recordedProgress.step(...args);
         await live?.refreshCloseout?.();
-        await noteCloseoutWait(this.sessionActivityState(), item.id, head, () => gateOpen);
       },
       finish: async (...args: Parameters<typeof recorded.finish>) => {
         await recordedProgress.finish(...args);
         await live?.refreshCloseout?.();
-        await noteCloseoutWait(this.sessionActivityState(), item.id, head, () => gateOpen);
       },
     };
     const reportDir = `${this.options.pawsRoot}/runs/${itemPathId(item)}`;
@@ -5645,8 +5633,6 @@ export class Orchestrator {
       });
     } finally {
       stopKeepalive?.();
-      gateOpen = false;
-      this.statusLines.end(item.id, "closeout");
       recordDuration("closeout.agent_turns", {}, agentTurns);
       if (live) live.progress = null;
       await publishing?.settled();
@@ -6515,11 +6501,10 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         now: () => this.now(),
         ...(this.options.ciRecheckWait ?? {}),
         onWait: (message) => {
-          this.statusLines.note(item.id, { phase: "recheck", head, message });
           this.options.journal?.(`item ${item.key} re-check at ${short} waits for CI: ${message}`);
         },
       }),
-    ).finally(() => this.statusLines.end(item.id, "recheck"));
+    );
   }
 
   private async sendBackForConflict(
@@ -7849,6 +7834,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 { cwd: worktree },
               )
             ).trim();
+    if (await this.refusedInputFiles(item, repository, worktree, base, candidateHead))
+      return { kind: "returned" };
     run.publicationCandidate = { sha: candidateHead, baseSha: base };
     const {
       risk,
@@ -8158,7 +8145,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         };
         return reads;
       },
-      "ordered",
     );
     const sessionProgress = await openSessionProgress(this.sessionActivityState(), item);
     await sessionProgress?.link("Pull request", published.pull.url);
@@ -8727,11 +8713,11 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     body: string,
     key: string,
     details: Pick<ProgressUpdate, "id">,
-  ): Steps<number | undefined> {
+  ): Steps<void> {
     if (!(yield* this.jobCurrentSteps(q, item.id))) return;
     if (yield* this.stoppedSteps(q, item.id)) return;
     const state = this.progressPostState();
-    return yield* postSteps(state, q, item, "response", body, key, details, "ordered");
+    yield* postSteps(state, q, item, "response", body, key, details);
   }
 
   private queueStartTimeoutHours(): number {
@@ -9239,6 +9225,41 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       reason: "review",
       freshRun: true,
       body: `The change no longer fits routing rule ${exceeded.rule}: ${exceeded.reason} Paws starts a fresh run on the unrouted implementer. Continue the task from the current branch.`,
+      now: this.now(),
+    });
+    return true;
+  }
+
+  private async refusedInputFiles(
+    item: WorkItemRecord,
+    repository: RepositoryBinding,
+    repo: string,
+    base: string,
+    head: string,
+  ) {
+    const paths = this.storedCandidates()
+      ? await readRemoteChangedPathsAtHead(this.requiredSource(repository), base, head)
+      : (
+          await git(
+            [
+              "--no-replace-objects",
+              "diff",
+              "--diff-filter=d",
+              "--no-renames",
+              "--name-only",
+              "-z",
+              base,
+              head,
+              "--",
+              INPUT_DIRECTORY,
+            ],
+            { cwd: repo },
+          )
+        ).split("\0");
+    if (!paths.some((path) => path.startsWith(`${INPUT_DIRECTORY}/`))) return false;
+    await restart(this.store, item, {
+      reason: "follow_up",
+      body: `${INPUT_DIRECTORY}/ is Paws' attachment folder and can't be committed`,
       now: this.now(),
     });
     return true;
@@ -9934,7 +9955,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       store: this.store,
       waitFaces: () => this.waitFaces,
       now: () => this.now(),
-      tracker: () => null,
       jobCurrentSteps: (q, itemId) => this.jobCurrentSteps(q, itemId),
       askMissingModelSteps: (q, item, missing) => this.askMissingModelSteps(q, item, missing),
       fixAttemptLimitSteps: (q, item, reason) => this.fixAttemptLimitSteps(q, item, reason),
@@ -10560,9 +10580,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
     return {
       store: this.store,
       options: this.options,
-      tracker: () => null,
       activitySeqs: this.activitySeqs,
-      statusLines: this.statusLines,
       now: () => this.now(),
     };
   }
@@ -10739,14 +10757,14 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         const key = origin
           ? `reply:${item.id}:${origin.runId}:${origin.generation}:${origin.sequence}`
           : activityKey(this.sessionActivityState(), item.id, `reply:${item.id}`);
-        await this.post(item, "response", publicToolText(text), key, {}, "ordered");
+        await this.post(item, "response", publicToolText(text), key);
         await this.flush();
         return { posted: true };
       },
     };
   }
 
-  private post(...args: PostArgs): Promise<number | undefined> {
+  private post(...args: PostArgs): Promise<void> {
     return postActivity(this.progressPostState(), ...args);
   }
 
@@ -10772,7 +10790,6 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       now: () => this.now(),
       flush: () => this.flush(),
       jobCurrentSteps: (q, itemId) => this.jobCurrentSteps(q, itemId),
-      tracker: () => null,
     };
   }
 
@@ -11583,7 +11600,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
   /* Invariant: Work with no issue keeps what the agent publishes as files of the item, never in Linear. */
   private async workFilePublisher(item: WorkItemRecord) {
     const storage = this.options.workFiles;
-    if (!storage || !pawsOnlyItem(item)) return undefined;
+    if (!storage) return undefined;
     const files = createWorkFileArtifactPublisher({
       store: this.store,
       storage,
@@ -12039,7 +12056,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
 
   private withWorkFileInputs(item: WorkItemRecord) {
     const storage = this.options.workFiles;
-    if (!storage || !pawsOnlyItem(item)) return undefined;
+    if (!storage) return undefined;
     const mcpLive = this.options.mcpConnectionLive;
     return createWorkFileInputLoader({
       store: this.store,
@@ -14191,10 +14208,6 @@ function completedDependencies(
     return `${identifier}: ${typeof result === "string" && result.trim() ? result : "Completed."}`;
   });
   return `Completed dependencies:\n${results.join("\n\n")}`;
-}
-
-function pawsOnlyItem(item: WorkItemRecord): boolean {
-  return true;
 }
 
 function waitsForSignIn(hold: RunnerSetupHold): boolean {

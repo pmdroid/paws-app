@@ -93,6 +93,16 @@ export async function sameRemoteCandidatePatch(
   });
 }
 
+export function readRemoteChangedPathsAtHead(
+  source: RepositorySource,
+  base: string,
+  head: string,
+): Promise<string[]> {
+  return readRepositoryCopy(source, readTimeout(), async (copy) =>
+    copyChangedPaths(copy, await copyMergeBase(copy, base, head), head, ["--diff-filter=d"]),
+  );
+}
+
 export function readRemoteChangedLines(
   source: RepositorySource,
   base: string,
