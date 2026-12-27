@@ -4,10 +4,14 @@ import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { packagedPlugin } from "./packaged-plugin";
 import { createPluginRegistry, vmCapabilityProblem, vmKeyOf } from "../src/plugins";
-import { createBoatPackage, createBoatVmPlugin } from "../packages/plugin-boat/src/plugin";
+import {
+  BOAT_ENDPOINT,
+  createBoat,
+  createBoatPackage,
+  createBoatVmPlugin,
+} from "../packages/plugin-boat/src/plugin";
 import { isProvisioningError } from "../src/provisioning";
 import { type ExeDevFetch } from "../packages/plugin-exe-dev/src/client";
-import { BOAT_ENDPOINT, createBoat } from "../src/plugins";
 
 const name = "paws-boat-fixture";
 const id = "bx_fixture";
