@@ -8,6 +8,8 @@ import {
   openVmAllocationsSteps,
   pluginPackageSteps,
   putWorkspaceUser,
+  recordRunnerHostStatusSteps,
+  saveVmHostSteps,
   type Db,
 } from "../src/db";
 import {
@@ -80,7 +82,7 @@ async function fixture(
 ) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
-  const { workspace, userId } = await workspaceWithRunners(db);
+  const { workspace, userId, pair } = await workspaceWithRunners(db);
   const npm = createFakeNpmRegistry();
   const files = new Map<string, () => Response>();
   const downloads: string[] = [];
@@ -109,7 +111,7 @@ async function fixture(
     );
   };
   const actor = { workspaceId: workspace.id, userId };
-  return { db, actor, npm, files, downloads, packages, publish };
+  return { db, actor, npm, files, downloads, packages, publish, pair };
 }
 const stored = (db: Db, version = "1.0.0") => db.run((q) => pluginPackageSteps(q, NAME, version));
 const audits = (db: Db) =>
@@ -428,6 +430,79 @@ test("a moved plugin is offered only while it is used and its package isn't inst
     const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
     expect(kept.map(({ state }) => state)).toEqual(["connected"]);
   }
+});
+
+test("the agents' notice names the VMs and VM hosts whose runner can't take packages", async () => {
+  const claude = {
+    kind: "agent-provider",
+    id: "claude",
+    label: "Claude",
+    package: "@pmdroid/paws-plugin-claude",
+  } as const;
+  const { db, actor, packages, pair } = await fixture({
+    moved: [{ ...claude, release: { version: "1.0.0", integrity } }],
+    bundled: [claude],
+  });
+  await withoutForeignKeys(db);
+  const other = workspaceId();
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workspace).values({ id: other, name: "Other", createdAt: NOW }),
+  );
+  const old = "0.1.149";
+  const add = async (
+    name: string,
+    version: string | null,
+    isolation: "none" | "issue_vm" = "issue_vm",
+    change: { workspaceId?: string; revokedAt?: number } = {},
+  ) => {
+    const id = await pair(name, 1, null, isolation);
+    const sample = version ? { runnerVersion: version } : {};
+    await db.transaction((q) => recordRunnerHostStatusSteps(q, id, sample, NOW));
+    if (Object.keys(change).length)
+      await seed(db, (q) => q.orm.update(q.t.runner).set(change).where(eq(q.t.runner.id, id)));
+    return id;
+  };
+  await add("vm", old);
+  await add("new-vm", "0.1.150");
+  await add("silent", null);
+  await add("personal", old, "none");
+  await add("deleted", old, "issue_vm", { revokedAt: NOW });
+  await add("elsewhere", old, "issue_vm", { workspaceId: other });
+  const host = await add("host", old, "none");
+  await db.run((q) =>
+    saveVmHostSteps(q, {
+      vmVcpus: 2,
+      vmMemoryGb: 4,
+      vmDiskGb: 40,
+      reserveVcpus: 1,
+      reserveMemoryGb: 1,
+      slotCap: null,
+      runnerId: host,
+      updatedAt: NOW,
+      updatedBy: actor.userId,
+    }),
+  );
+  const response = await handlePluginPackages(
+    new Request("http://127.0.0.1/api/settings/plugin-packages"),
+    {
+      store: db,
+      packages,
+      installed: {
+        off: false,
+        issueSources: [],
+        agentProviders: [],
+        vmProviders: [],
+        exporters: [],
+        starts: new Map(),
+      },
+      csrfToken: "token",
+      principal: actor as Parameters<typeof handlePluginPackages>[1]["principal"],
+    },
+  );
+  expect(await response.json()).toMatchObject({
+    moved: [{ id: "claude", version: "1.0.0", bundled: true }],
+    outdatedRunners: ["host", "vm"],
+  });
 });
 
 test("a moved plugin without a release is named only once Paws no longer ships it", async () => {
