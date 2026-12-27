@@ -2,7 +2,10 @@ import { chromium } from "playwright-core";
 import { existsSync } from "node:fs";
 import type { RunnerBrowser } from "../../runner-protocol";
 
-const request = (await Bun.file("/scratch/request.json").json()) as RunnerBrowser;
+const request = (await Bun.file("/scratch/request.json").json()) as Omit<
+  RunnerBrowser,
+  "scriptGzip"
+> & { script: string };
 const origin = `http://127.0.0.1:${request.preview.port}`;
 const mounts = [
   "/usr",
