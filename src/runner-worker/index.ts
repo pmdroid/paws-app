@@ -1865,9 +1865,13 @@ export async function executeRunnerCommand(
         ]);
       }
     }
+    if (checks && command.tool?.stage?.on === "base") {
+      const base = command.repository.mainSha ?? command.repository.baseSha;
+      await invokeGit(["-C", worktree, "checkout", "--detach", base]);
+    }
     phase("checkout");
     enterPhase("mise");
-    const installed = options.preserveStalled
+    const installed = options.preserveStalled || (checks && command.tool !== undefined)
       ? { binPaths: [] }
       : await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
