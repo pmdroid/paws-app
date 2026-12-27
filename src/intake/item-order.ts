@@ -1,29 +1,26 @@
-import { isBlockerSatisfied, isTerminalWorkItemState, type BlockerHold } from "../core";
+import { isBlockerSatisfied, type BlockerHold } from "../core";
 import {
   dependencyNodeKey,
   getConfirmedRemoteMergeSteps,
   listDependencyBlockerItemsSteps,
   listItemBlockerNodesSteps,
   meetBlockerHoldSteps,
-  readItemDependencyTargetSteps,
   type Db,
   type DependencyBlockerItem,
   type DependencyNode,
   type ItemDependencyTarget,
   type Q,
-  type ReadinessInputs,
   type Steps,
 } from "../db";
 import { itemRunnerOnReleaseSteps } from "../runner-placement";
-import type { DependencyReadiness, RunnerReleases, RunningDeploy } from "./dependencies";
 
-type Target = { itemId: string; inputs?: ReadinessInputs };
+export type RunningDeploy = (mergeSha: string, signal?: AbortSignal) => Promise<boolean | string>;
 
-export function* itemOrderTargetSteps(q: Q, target: Target): Steps<ItemDependencyTarget | null> {
-  const known = target.inputs?.items.get(target.itemId);
-  if (known && known.issueId !== null) return null;
-  return yield* readItemDependencyTargetSteps(q, target.itemId);
-}
+export type RunnerReleases = (
+  repository: string,
+  mergeSha: string,
+  signal?: AbortSignal,
+) => Promise<string | null>;
 
 export type ItemOrderBlocker = { node: DependencyNode; key: string };
 
@@ -96,25 +93,8 @@ export async function checkBlockerHolds(
   }
 }
 
-/* Why: The newest work item behind a dependency end that is still meant to finish. A cancelled one counts only when nothing newer holds the same end, so a cancelled blocker keeps holding its dependents, as a cancelled Linear sibling does. */
+/* Why: The newest work item behind a dependency end that is still meant to finish. A cancelled one counts only when nothing newer holds the same end, so a cancelled blocker keeps holding its dependents. */
 function activeBlocker(items: readonly DependencyBlockerItem[]): DependencyBlockerItem | null {
   const active = items.filter((item) => item.state !== "cancelled" && !item.cancelRequested);
   return (active.length > 0 ? active : items).at(-1) ?? null;
-}
-
-export function* itemOrderReadinessSteps(
-  q: Q,
-  item: ItemDependencyTarget,
-  includeHeld: boolean,
-): Steps<DependencyReadiness> {
-  const candidate =
-    !item.cancelRequested &&
-    (item.state === "queued" || (includeHeld && !isTerminalWorkItemState(item.state)));
-  const ready = candidate && (yield* itemOrderBlockersSteps(q, item)).length === 0;
-  return {
-    generation: 0,
-    readyItemIds: ready ? [item.id] : [],
-    heldItemIds: candidate && !ready ? [item.id] : [],
-    cycleHeldItemIds: [],
-  };
 }

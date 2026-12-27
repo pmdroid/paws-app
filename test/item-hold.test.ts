@@ -2,15 +2,9 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { setJournalSink } from "../src/journal";
 import { listItemHolds, syncSteps, type Db } from "../src/db";
-import { recordItemDependenciesSteps } from "../src/intake";
 import { createAdmission, dispatch, type ItemAdmission } from "../src/scheduler";
 import { createLiveStatusProvider } from "../src/dashboard";
-import {
-  confirmFakeMergePg,
-  joinFakeWorkspacePg,
-  workspaceAdmission,
-  workspaceDispatchPg,
-} from "./fake-workspace";
+import { confirmFakeMergePg, workspaceAdmission, workspaceDispatchPg } from "./fake-workspace";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -33,10 +27,10 @@ function item(db: Db, id: string, state = "queued", position = 0) {
 function block(db: Db, blocker: string, blocked: string) {
   return seed(db, (q) =>
     q.orm.insert(q.t.workDependency).values({
-      blockerKind: "linear",
-      blockerRef: `issue-${blocker}`,
-      blockedKind: "linear",
-      blockedRef: `issue-${blocked}`,
+      blockerKind: "item",
+      blockerRef: blocker,
+      blockedKind: "item",
+      blockedRef: blocked,
     }),
   );
 }
@@ -111,57 +105,32 @@ test("a blocked item names its blocker once in the journal and once more when it
   }
 });
 
-async function externalBlocker(db: Db, state: string) {
-  await item(db, "PAS-840");
-  await joinFakeWorkspacePg(db, "delegation");
-  await db.transaction(function* (q) {
-    const { id: workspaceId } = (yield* q.one(
-      q.orm.select({ id: q.t.workspace.id }).from(q.t.workspace),
-    ))!;
-    const snapshot = yield* q.one(
-      q.orm
-        .select({ generation: q.t.itemDependencySnapshot.generation })
-        .from(q.t.itemDependencySnapshot)
-        .where(eq(q.t.itemDependencySnapshot.itemId, "PAS-840")),
+test("an item blocked by an issue Paws does not run names that issue", async () => {
+  const { db, close } = await tempStore();
+  const journaled: string[] = [];
+  const restore = setJournalSink((line) => journaled.push(line));
+  try {
+    await item(db, "PAS-840");
+    await seed(db, (q) =>
+      q.orm.insert(q.t.workDependency).values({
+        blockerKind: "tracker",
+        blockerRef: "OPS-12",
+        blockedKind: "item",
+        blockedRef: "PAS-840",
+      }),
     );
-    const generation = snapshot?.generation ?? 0;
-    return yield* recordItemDependenciesSteps(
-      q,
-      { itemId: "PAS-840", workspaceId, expectedGeneration: generation },
-      {
-        edges: [{ blockerLinearIssueId: "issue-OPS-12", blockedLinearIssueId: "issue-PAS-840" }],
-        states: new Map([["issue-OPS-12", state]]),
-        identifiers: new Map([["issue-OPS-12", "OPS-12"]]),
-      },
-    );
-  });
-}
-
-for (const state of ["started", "unstarted"])
-  test(`an item blocked by a ${state} issue Paws does not run names that issue`, async () => {
-    const { db, close } = await tempStore();
-    const journaled: string[] = [];
-    const restore = setJournalSink((line) => journaled.push(line));
-    try {
-      await externalBlocker(db, state);
-      const { lines, log } = journal();
-      expect(
-        await dispatch(db, {
-          now: 1,
-          log,
-          admission: createAdmission({ db }),
-        }),
-      ).toEqual([]);
-      expect(await listItemHolds(db)).toEqual([
-        { itemId: "PAS-840", reason: "blocked", blockers: ["OPS-12"] },
-      ]);
-      expect(lines).toEqual(["item PAS-840 held: blocked by OPS-12"]);
-      expect(journaled).toEqual([]);
-    } finally {
-      restore();
-      await close();
-    }
-  });
+    const { lines, log } = journal();
+    expect(await dispatch(db, { now: 1, log, admission: createAdmission({ db }) })).toEqual([]);
+    expect(await listItemHolds(db)).toEqual([
+      { itemId: "PAS-840", reason: "blocked", blockers: ["OPS-12"] },
+    ]);
+    expect(lines).toEqual(["item PAS-840 held: blocked by OPS-12"]);
+    expect(journaled).toEqual([]);
+  } finally {
+    restore();
+    await close();
+  }
+});
 
 test("a blocked hold without an open blocker is journaled as an inconsistency", async () => {
   const { db, close } = await tempStore();
@@ -170,11 +139,10 @@ test("a blocked hold without an open blocker is journaled as an inconsistency", 
   try {
     await item(db, "PAS-841");
     const blocked: ItemAdmission = {
-      canDispatchDelegation: async () => true,
+      canDispatchDelegation: () => true,
       canStart: async () => ({ ok: false, held: "blocked" }),
       canMerge: async () => ({ ok: false, held: "blocked" }),
       steps: {
-        canDispatchDelegation: () => syncSteps(() => true),
         canStart: () => syncSteps(() => ({ ok: false, held: "blocked" })),
         canMerge: () => syncSteps(() => ({ ok: false, held: "blocked" })),
       },
@@ -277,19 +245,6 @@ test("the status API carries the held reason of a queued item", async () => {
       blockers: ["PAS-367"],
     });
     expect(items.find((entry) => entry.id === "PAS-367")?.held).toBeUndefined();
-  } finally {
-    await close();
-  }
-});
-
-test("an item blocked only by an issue canceled in Linear is not held", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await externalBlocker(db, "canceled");
-    const { lines, log } = journal();
-    await dispatch(db, { now: 1, log, admission: createAdmission({ db }) });
-    expect(await listItemHolds(db)).toEqual([]);
-    expect(lines).toEqual([]);
   } finally {
     await close();
   }

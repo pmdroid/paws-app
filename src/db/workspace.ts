@@ -1,16 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  exists,
-  gt,
-  isNull,
-  lt,
-  notExists,
-  notInArray,
-  sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { endRevokedRunnerAuthoritySteps } from "./runner-lease";
 import type { workspaceSession } from "./schema-pg";
@@ -133,6 +121,30 @@ export async function standaloneWorkspace(store: Db): Promise<WorkspaceRecord | 
   return store.run((q) => standaloneWorkspaceSteps(q));
 }
 
+/* Invariant: The one stored workspace that belongs to a Linear organization. Null when there is none, more than one, or it belongs to another organization than the expected one. */
+export async function storedLinearWorkspace(
+  store: Db,
+  expected: string | null = null,
+): Promise<{ id: string; name: string } | null> {
+  const rows = await store.run((q) => {
+    const { workspace: w } = q.t;
+    return q.all(
+      q.orm
+        .select({ id: w.linearOrganizationId, name: w.name })
+        .from(w)
+        .where(
+          expected === null
+            ? isNotNull(w.linearOrganizationId)
+            : eq(w.linearOrganizationId, expected),
+        )
+        .limit(2),
+    );
+  });
+  const [row] = rows;
+  if (rows.length !== 1 || row?.id == null) return null;
+  return { id: row.id, name: row.name };
+}
+
 export async function workspaceForOrganization(
   store: Db,
   organizationId: string,
@@ -226,10 +238,6 @@ export async function workspaceMember(
 export function* workspaceLinearMemberSteps(q: Q, workspaceId: string, linearUserId: string) {
   const userId = yield* workspaceUserIdForLinearUserSteps(q, linearUserId);
   return userId === null ? null : yield* workspaceMemberSteps(q, workspaceId, userId);
-}
-
-export async function workspaceLinearMember(store: Db, workspaceId: string, linearUserId: string) {
-  return store.run((q) => workspaceLinearMemberSteps(q, workspaceId, linearUserId));
 }
 
 type WorkspaceMemberSync = {
@@ -629,6 +637,11 @@ export async function firstWorkspaceId(store: Db): Promise<string | null> {
   return store.run((q) => firstWorkspaceIdSteps(q));
 }
 
+export function* workspaceNameSteps(q: Q, id: string) {
+  const { workspace: w } = q.t;
+  return (yield* q.one(q.orm.select({ name: w.name }).from(w).where(eq(w.id, id))))?.name ?? null;
+}
+
 export function* oldestWorkspaceNameSteps(q: Q) {
   const { workspace: w } = q.t;
   const row = yield* q.one(
@@ -656,34 +669,4 @@ export function* listWorkspaceIdsSteps(q: Q) {
 
 export async function listWorkspaceIds(store: Db): Promise<string[]> {
   return store.run((q) => listWorkspaceIdsSteps(q));
-}
-
-export function* openDelegationWorkspaceIdSteps(
-  q: Q,
-  organizationId: string,
-  delegationId: string,
-) {
-  const { workspace: w, workItem: i } = q.t;
-  const openWork = q.orm
-    .select({ one: sql`1` })
-    .from(i)
-    .where(
-      and(
-        eq(i.delegationId, delegationId),
-        notInArray(i.state, ["completed", "merged", "cancelled"]),
-      ),
-    );
-  const row = yield* q.one(
-    q.orm
-      .select({ id: w.id })
-      .from(w)
-      .where(and(eq(w.linearOrganizationId, organizationId), exists(openWork))),
-  );
-  return row?.id ?? null;
-}
-
-export function* workspaceUserLinearIdSteps(q: Q, userId: string) {
-  const { workspaceUser: u } = q.t;
-  const row = yield* q.one(q.orm.select({ id: u.linearUserId }).from(u).where(eq(u.id, userId)));
-  return row?.id ?? null;
 }

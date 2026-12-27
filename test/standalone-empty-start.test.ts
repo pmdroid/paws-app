@@ -14,7 +14,8 @@ import {
 import { startPaws } from "../src/index";
 import { itemAgentSteps, itemAgentWaitSteps } from "../src/loop/workspace-agent";
 import { openRunnerDaemon } from "../src/runner-daemon";
-import { migratedHome } from "./helpers";
+import { migratedHome, withHomeStore } from "./helpers";
+import { installPackagedPlugin } from "./packaged-plugin";
 import { createRunnerCaFixture } from "./local/runner-ca";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { seed, seedCredential } from "./pglite-fixtures";
@@ -140,7 +141,7 @@ const SAMPLE_AGENT = `
   const agent = createFakeAgentProvider();
   export default () => ({
     ...agent,
-    definition: { ...agent.definition, configuration: { schemaVersion: 1, repoOverrideKeys: [] } },
+    definition: { ...agent.definition, settings: { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: {} } } },
   });`;
 
 async function installSampleAgent(store: Db, change: object = {}, code = SAMPLE_AGENT) {
@@ -176,8 +177,7 @@ async function installSampleAgent(store: Db, change: object = {}, code = SAMPLE_
 test("work saved in a Paws without a coding agent waits, and the first installed agent takes it", async () => {
   const home = await migratedHome();
   const env = localEnv(home);
-  const bare = { bundledAgents: [] };
-  const first = await started(env, bare);
+  const first = await started(env);
   const setup = async ({ read }: typeof first) =>
     ((await read("/api/setup")).body.plugins as { agent: string }).agent;
   expect(await setup(first)).toBe("missing");
@@ -199,7 +199,7 @@ test("work saved in a Paws without a coding agent waits, and the first installed
   expect(await setup(first)).toBe("restart");
   await first.stop();
 
-  const again = await started(env, bare);
+  const again = await started(env);
   expect(await setup(again)).toBe("ready");
   expect((await again.read("/api/agents")).body.agents).toMatchObject([
     { id: "sample-agent", supports: { presets: false, sharedKeys: false } },
@@ -223,7 +223,9 @@ test("work saved in a Paws without a coding agent waits, and the first installed
 }, 90_000);
 
 test("a workspace on Claude keeps it next to an installed agent until an admin chooses the other", async () => {
-  const env = localEnv(await migratedHome());
+  const home = await migratedHome();
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
+  const env = localEnv(home);
   const first = await started(env);
   const { workspaceId, userId } = first.session;
   const selected = async ({ store }: typeof first) =>
@@ -245,12 +247,14 @@ test("a workspace on Claude keeps it next to an installed agent until an admin c
 
   const off = await started({ ...env, PAWS_PLUGINS: "off" });
   const choice = await off.store.run((q) => workspaceAgentChoiceSteps(q, workspaceId));
-  expect(choice.agents.map(({ id }) => id)).toEqual(["claude", "codex", "opencode"]);
+  expect(choice.agents).toEqual([]);
   expect(choice.reason).toBeString();
 }, 90_000);
 
 test("our package for Claude or Codex leaves one agent per ID, the admin's choice and no agent that was gone", async () => {
-  const env = localEnv(await migratedHome());
+  const home = await migratedHome();
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "opencode"));
+  const env = localEnv(home);
   const first = await started(env);
   const { workspaceId, userId } = first.session;
   await first.store.transaction(function* (q) {
@@ -268,22 +272,19 @@ test("our package for Claude or Codex leaves one agent per ID, the admin's choic
 
   const again = await started(env);
   const choice = await again.store.run((q) => workspaceAgentChoiceSteps(q, workspaceId));
-  expect(choice.agents.map(({ id }) => id)).toEqual(["claude", "codex", "opencode"]);
+  expect(choice.agents.map(({ id }) => id)).toEqual(["claude", "opencode"]);
   expect(choice.selected?.agent).toBe("opencode");
-  const { plugins, bundled } = (await again.read("/api/settings/plugin-packages")).body as {
+  const { plugins } = (await again.read("/api/settings/plugin-packages")).body as {
     plugins: { id: string }[];
-    bundled: { id: string }[];
   };
   expect(plugins.toSorted((a, b) => a.id.localeCompare(b.id))).toMatchObject([
-    { id: "claude", state: "running", bundledCopy: "1.0.0" },
-    { id: "codex", state: "failed", bundledCopy: "1.0.0" },
-  ]);
-  expect(bundled.filter(({ id }) => ["claude", "codex", "opencode"].includes(id))).toMatchObject([
-    { id: "opencode", version: "1.0.0" },
+    { id: "claude", state: "running", runnerCopy: true },
+    { id: "codex", state: "failed", runnerCopy: false },
+    { id: "opencode", state: "running", runnerCopy: true },
   ]);
   await again.stop();
 
-  const without = await started(env, { bundledAgents: [] });
+  const without = await started({ ...env, PAWS_PLUGINS: "off" });
   expect((await without.read("/api/agents")).body.agents).toEqual([]);
 }, 90_000);
 

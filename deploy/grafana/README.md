@@ -30,7 +30,7 @@ A runner with the node exporter sends its CPU, memory, root disk, load, network,
 
 ## Connect Paws
 
-In the dashboard, open Workspace › Telemetry, set the endpoint to `http://127.0.0.1:4318`, choose OTLP/HTTP protobuf, leave the header empty, turn export on and send a test.
+[Install the OpenTelemetry plugin](../../docs/plugins.md#install-a-plugin), `@pmdroid/paws-plugin-opentelemetry`, and restart Paws. Then open Workspace › Telemetry in the dashboard, set the endpoint to `http://127.0.0.1:4318`, choose OTLP/HTTP protobuf, leave the header empty, turn export on and send a test.
 
 ## Import the dashboards
 

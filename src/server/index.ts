@@ -5,6 +5,7 @@ export {
   createHootIntegration,
   hootChecks,
   retireHootSignIns,
+  hootSetup,
   loadHootIntegration,
 } from "./hoot-integration";
 export { codeHostChecks } from "./code-host-health";

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureLayout, pawsPaths, readExeDevToken } from "../src/config";
+import { ensureLayout, pawsPaths, readVmProviderToken } from "../src/config";
 import { saveSecret } from "../src/credentials";
 import {
   BROWSER_SETUP_LINE,
@@ -92,7 +92,7 @@ test("secrets already on disk stay as they are", async () => {
   const before = readFileSync(path, "utf8");
   run();
   expect(readFileSync(path, "utf8")).toBe(before);
-  expect(readExeDevToken(home)).toBe("exe-dev-token-ee4");
+  expect(readVmProviderToken(home, "exe-dev")).toBe("exe-dev-token-ee4");
 });
 
 test("the default env file is the user unit's EnvironmentFile", () => {
@@ -117,7 +117,7 @@ async function cli(envFile: string): Promise<string> {
 
 test("install secrets with stdin closed reads --env-file and leaves its bytes unchanged", async () => {
   const envFile = join(home, "..", "https.env");
-  const text = `PAWS_HOME=${home}\nPAWS_PUBLIC_URL="https://paws.example.ts.net/"\n# kept`;
+  const text = `PAWS_HOME=${home}\nPAWS_SIGN_IN=linear\nPAWS_PUBLIC_URL="https://paws.example.ts.net/"\n# kept`;
   writeFileSync(envFile, text);
   const missing = await cli(envFile);
   expect(missing).toBe(
@@ -129,18 +129,15 @@ test("install secrets with stdin closed reads --env-file and leaves its bytes un
   expect(readFileSync(envFile, "utf8")).toBe(text);
 });
 
-test("install secrets reads PAWS_SIGN_IN=github from --env-file", async () => {
+test("install secrets covers both sign-ins when --env-file names none", async () => {
   const envFile = join(home, "..", "https.env");
-  writeFileSync(
-    envFile,
-    `PAWS_HOME=${home}\nPAWS_PUBLIC_URL=https://paws.example.ts.net\nPAWS_SIGN_IN=github\n`,
-  );
+  writeFileSync(envFile, `PAWS_HOME=${home}\nPAWS_PUBLIC_URL=https://paws.example.ts.net\n`);
   await saveSecret(join(pawsPaths(home).secretsDir, "setup-token"), "token-4711");
   expect(await cli(envFile)).toBe(
     [
       "Public URL: https://paws.example.ts.net",
       "https://paws.example.ts.net/setup?token=token-4711",
-      GITHUB_SIGN_IN_BROWSER_SETUP_LINE,
+      BROWSER_SETUP_LINE,
       "GitHub sign-in callback URL: https://paws.example.ts.net/auth/github/callback",
       "",
     ].join("\n"),

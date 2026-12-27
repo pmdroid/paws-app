@@ -13,7 +13,6 @@ const definition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
   needs: ["readTask", "runImplementer"],
-  configSchema: { type: "object", additionalProperties: false },
 });
 
 type Need = (typeof definition.needs)[number];

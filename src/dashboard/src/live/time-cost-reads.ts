@@ -1,4 +1,4 @@
-import { issueVmHourlyUsd } from "../../../issue-vm";
+import { issueVmAwakeRate } from "../../../issue-vm";
 import {
   listItemAgentUsageSteps,
   listItemInfraCostsSteps,
@@ -13,10 +13,15 @@ import { timeCostFor, type TimeCostSubject, type VmRate } from "./time-costs";
 
 const HISTORY_LIMIT = 100_000;
 
-export const issueVmRate: VmRate = (vm, interval) => {
-  if (vm.provider !== "exe-dev" && vm.provider !== "boat") return null;
-  return interval.hourlyUsd ?? issueVmHourlyUsd({ ...vm, provider: vm.provider });
-};
+/* Why: A VM billed for as long as it exists is in the ledger already, so its running time has no price of its own. */
+export function issueVmRate(
+  vm: Parameters<VmRate>[0],
+  { hourlyUsd }: Parameters<VmRate>[1],
+  providers?: Parameters<typeof issueVmAwakeRate>[1],
+): number | null {
+  const rate = issueVmAwakeRate({ ...vm, hourlyUsd }, providers);
+  return rate === "allocation" ? null : rate;
+}
 
 const publicKey = (record: WorkItemRecord) => record.key.trim() || record.id;
 
@@ -49,12 +54,13 @@ export async function readIssueTimeCost(
   const fromDay = new Date(Math.min(...scoped.map(({ record }) => createdAt(record))))
     .toISOString()
     .slice(0, 10);
-  const { events, agent, vms, ledger } = await store.run(function* (q) {
+  const { events, agent, vms, ledger, providers } = await store.run(function* (q) {
     return {
       events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
       agent: yield* listItemAgentUsageSteps(q, ids),
       vms: yield* listItemIssueVmRuntimeSteps(q, ids),
       ledger: yield* listItemInfraCostsSteps(q, ids, fromDay),
+      providers: q.vmProviders,
     };
   });
   const subjects: TimeCostSubject[] = scoped.map(({ record, role }) => ({
@@ -70,6 +76,6 @@ export async function readIssueTimeCost(
     subjects,
     { agent, vms, ledger: ledger.rows, ledgerDays: ledger.days },
     now,
-    issueVmRate,
+    (vm, interval) => issueVmRate(vm, interval, providers),
   );
 }

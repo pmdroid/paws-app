@@ -1,4 +1,5 @@
 import type { SetupResponse } from "../contract";
+import { pastAgentName } from "./agents";
 import { esc } from "./format";
 import { setupStep } from "./page-states";
 import { routeHref } from "./route";
@@ -72,6 +73,19 @@ const PLUGINS_ACTION = {
 };
 
 const RESTART = "It's installed. Restart Paws to start it.";
+
+function gitHubPluginStep(state: "restart" | "missing"): Step {
+  return {
+    title: "Install the GitHub plugin",
+    hint:
+      state === "restart"
+        ? RESTART
+        : "Needed to read repositories and open pull requests. Then connect the GitHub App.",
+    done: () => false,
+    result: () => "",
+    ...(state === "missing" ? { action: PLUGINS_ACTION } : {}),
+  };
+}
 
 function agentPluginStep(state: "restart" | "missing", admin: boolean): Step {
   return {
@@ -161,11 +175,6 @@ const LOCAL_STEPS: readonly Step[] = [
   },
 ];
 
-const ACCOUNT_NAMES: Record<string, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-};
 const TYPES = {
   either: "a subscription or API key",
   api_key: "an API key",
@@ -184,10 +193,10 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
   const [all, own] = setup.linear
     ? [STEPS, AGENT_STEP]
     : [setup.local ? LOCAL_STEPS : STANDALONE_STEPS, STANDALONE_AGENT_STEP];
-  const { agent: agentPlugin = "ready", place = "ready" } = setup.plugins ?? {};
+  const { codeHost = "ready", agent: agentPlugin = "ready", place = "ready" } = setup.plugins ?? {};
   const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => ({
     ...own,
-    title: "Connect " + (ACCOUNT_NAMES[agent] ?? agent),
+    title: "Connect " + pastAgentName(agent),
     hint: REASONS[state] + "Sign in with " + TYPES[type] + ".",
     action: { ...own.action!, label: state === "expired" ? "Sign in again" : "Add account" },
     done: () => false,
@@ -201,6 +210,7 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
       if (agentPlugin !== "ready") return [agentPluginStep(agentPlugin, admin)];
       return setup.workspacePays ? [] : (needs ?? [step]);
     }
+    if (step.done === GITHUB_STEP.done && codeHost !== "ready") return [gitHubPluginStep(codeHost)];
     if (step.title === ISSUE_VM_STEP.title && place !== "ready" && !setup.issueVms)
       return [placePluginStep(place)];
     return [step];

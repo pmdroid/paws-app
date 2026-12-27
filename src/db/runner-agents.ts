@@ -1,11 +1,13 @@
 import { legacyAgent } from "../runner-protocol";
-import { requireAgentId } from "./agent-id";
+import { agentIdProblem, requireAgentId } from "./agent-id";
 import { and, eq, exists, inArray, ne, isNull, sql } from "drizzle-orm";
-import { type Q, type Db, type Steps } from "./db";
+import { type ApprovedAgentPackage, type Q, type Db, type Steps } from "./db";
+import { workspaceAgent } from "./workspace-agents";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { agentCatalogSummarySteps, readAgentVersionSteps } from "./agent-versions";
 
-type ReportedStatus = "current" | "installing" | "waiting" | "failed";
+/* Invariant: "previous" is the copy that ships with the runner, kept beside the "current" program of an installed package. */
+type ReportedStatus = "current" | "previous" | "installing" | "waiting" | "failed";
 
 type RunnerAgentReport = {
   agent: string;
@@ -45,6 +47,8 @@ export type RunnerAgentView = {
     sessions: number | null;
     error: string | null;
     requestedAt: number;
+    /* Why: Work waits for a plugin's program or uses the runner's own copy, while it goes on during any other update. */
+    plugin?: true;
   } | null;
   reportedAt: number | null;
 };
@@ -150,13 +154,72 @@ export function* recordRunnerAgentsSteps(
   );
 }
 
+const AGENT_PACKAGE_INSTALL_MS = 15 * 60_000;
+
+export function* storedRunnerAgentReportsSteps(q: Q, runnerId: string) {
+  const { runnerAgent: a } = q.t;
+  const rows = yield* q.all(q.orm.select().from(a).where(eq(a.runnerId, runnerId)));
+  // Why: A plugin agent can be gone since its last report.
+  const known = rows.filter((row) => agentIdProblem(q, row.agent, "report") === null);
+  return known.map(({ agent, version, status, error, sessions, targetId }) => ({
+    ...{ agent, version, status: status as ReportedStatus },
+    ...(error !== null && { error }),
+    ...(sessions !== null && { sessions }),
+    ...(targetId !== null && { target: targetId }),
+  }));
+}
+
+/* Invariant: What Paws records for each package that this runner reports as neither installed nor
+ * failed. The "installing" row keeps the time of the first heartbeat that lacked the outcome, also
+ * across a restart. After the limit the package
+ * counts as failed, so work uses the runner's own copy. A later success replaces both rows.
+ */
+export function* awaitedAgentPackagesSteps(
+  q: Q,
+  runnerId: string,
+  workspaceId: string,
+  reports: readonly RunnerAgentReport[],
+  at: number,
+) {
+  const { runnerAgent: a } = q.t;
+  const rows: RunnerAgentReport[] = [];
+  for (const { packageTarget } of q.workspaceAgents?.(workspaceId) ?? []) {
+    if (!packageTarget) continue;
+    const { id: target, agent, version } = packageTarget;
+    if (reports.some((r) => r.target === target && ["current", "failed"].includes(r.status)))
+      continue;
+    const installing = { agent, version, target, status: "installing" as const };
+    rows.push(installing);
+    const own = and(eq(a.runnerId, runnerId), eq(a.agent, agent), eq(a.targetId, target));
+    const stored = yield* q.all(
+      q.orm.select({ status: a.status, at: a.reportedAt }).from(a).where(own),
+    );
+    const since = stored.find((row) => row.status === "installing")?.at;
+    if (since === undefined) continue;
+    const late = stored.some((row) => row.status === "failed");
+    if (late || at - since >= AGENT_PACKAGE_INSTALL_MS)
+      rows.push({
+        ...installing,
+        status: "failed",
+        error: "The runner didn't finish the install within 15 minutes.",
+      });
+  }
+  return rows;
+}
+
+/* Why: An installed package brings its own program version, so the runner gets no catalog version of that agent. */
+export function agentPackage(q: Q, workspaceId: string, agent: string) {
+  return q.workspaceAgents?.(workspaceId).find((a) => a.id === agent)?.packageTarget;
+}
+
 type TargetRecord = RunnerAgentTargetRow & { requestedAt: number };
 
 function* targets(q: Q, runnerId: string) {
-  const { runnerAgentTarget } = q.t;
+  const { runner, runnerAgentTarget } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
+        workspaceId: runner.workspaceId,
         id: runnerAgentTarget.id,
         agent: runnerAgentTarget.agent,
         version: runnerAgentTarget.version,
@@ -166,13 +229,16 @@ function* targets(q: Q, runnerId: string) {
         requestedAt: runnerAgentTarget.requestedAt,
       })
       .from(runnerAgentTarget)
+      .innerJoin(runner, eq(runner.id, runnerAgentTarget.runnerId))
       .where(eq(runnerAgentTarget.runnerId, runnerId))
       .orderBy(runnerAgentTarget.agent),
   );
-  return rows.map((row): TargetRecord => ({
-    ...row,
-    packages: row.packages as CatalogPackage[],
-  }));
+  return rows
+    .filter((row) => !agentPackage(q, row.workspaceId, row.agent))
+    .map(({ workspaceId: _, packages, ...row }): TargetRecord => ({
+      ...row,
+      packages: packages as CatalogPackage[],
+    }));
 }
 
 /* Invariant: Why Paws no longer sends a target, or null. It must still be eligible in the catalog
@@ -200,12 +266,13 @@ export async function listRunnerAgents(store: Db, runnerId: string): Promise<Run
 }
 
 export function* listRunnerAgentsSteps(q: Q, runnerId: string) {
-  const { runnerAgent } = q.t;
+  const { runner, runnerAgent } = q.t;
   const rows = yield* q.all(
     q.orm
       .select({
         agent: runnerAgent.agent,
         version: runnerAgent.version,
+        workspaceId: runner.workspaceId,
         status: sql<ReportedStatus>`${runnerAgent.status}`,
         error: runnerAgent.error,
         sessions: runnerAgent.sessions,
@@ -213,6 +280,7 @@ export function* listRunnerAgentsSteps(q: Q, runnerId: string) {
         reportedAt: runnerAgent.reportedAt,
       })
       .from(runnerAgent)
+      .innerJoin(runner, eq(runner.id, runnerAgent.runnerId))
       .where(eq(runnerAgent.runnerId, runnerId)),
   );
   const views = new Map<string, RunnerAgentView>();
@@ -242,6 +310,13 @@ export function* listRunnerAgentsSteps(q: Q, runnerId: string) {
       error: refusal ?? (reported?.status === "failed" ? reported.error : null),
       requestedAt: target.requestedAt,
     };
+  }
+  for (const row of rows) {
+    const entry = view(row.agent);
+    if (row.status !== "failed" && (row.status !== "installing" || entry.pending)) continue;
+    if (row.targetId !== agentPackage(q, row.workspaceId, row.agent)?.id) continue;
+    const { version, status, error, reportedAt: requestedAt } = row;
+    entry.pending = { version, status, sessions: null, error, requestedAt, plugin: true };
   }
   return [...views.values()]
     .filter((entry) => legacyAgent(entry.agent) && entry.agent !== "grok")
@@ -292,6 +367,95 @@ export function* runnerAgentCurrentVersionSteps(
   return targetId && row?.targetId !== targetId ? null : (row?.version ?? null);
 }
 
+export function* runnerAgentReportSteps(q: Q, runnerId: string, agent: string, targetId: string) {
+  const { runnerAgent: a } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ status: a.status, version: a.version, error: a.error })
+      .from(a)
+      .where(and(eq(a.runnerId, runnerId), eq(a.agent, agent), eq(a.targetId, targetId))),
+  );
+  const by = (status: ReportedStatus) => rows.find((row) => row.status === status);
+  return by("current") ?? by("failed") ?? rows[0] ?? null;
+}
+
+/* Why: The version of the copy that ships with the runner, also when a package of the same agent is installed. */
+export function* runnerAgentBuiltinVersionSteps(q: Q, runnerId: string, agent: string) {
+  const { runnerAgent } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ version: runnerAgent.version, status: runnerAgent.status })
+      .from(runnerAgent)
+      .where(
+        and(
+          eq(runnerAgent.runnerId, runnerId),
+          eq(runnerAgent.agent, agent),
+          inArray(runnerAgent.status, ["current", "previous"]),
+        ),
+      ),
+  );
+  return (rows.find((row) => row.status === "previous") ?? rows[0])?.version ?? null;
+}
+
+/* Why: "failed" is the runner's own report that it can't install the package, or that it reported nothing in time. */
+export function* runnerAgentPackageStateSteps(
+  q: Q,
+  runnerId: string,
+  { id, agent, version }: ApprovedAgentPackage,
+): Steps<"ready" | "failed" | "waiting"> {
+  if ((yield* runnerAgentCurrentVersionSteps(q, runnerId, agent, id)) === version) return "ready";
+  const { runnerAgent } = q.t;
+  const failed = yield* q.one(
+    q.orm
+      .select({ version: runnerAgent.version })
+      .from(runnerAgent)
+      .where(
+        and(
+          eq(runnerAgent.runnerId, runnerId),
+          eq(runnerAgent.agent, agent),
+          eq(runnerAgent.status, "failed"),
+          eq(runnerAgent.targetId, id),
+        ),
+      ),
+  );
+  return failed ? "failed" : "waiting";
+}
+
+const ISSUE_VM_AGENT_RETRY_MS = 2 * 60_000;
+const ISSUE_VM_AGENT_HOLD_MS = 30_000;
+
+/* Invariant: The failed report of the agent that a new issue VM waits for, during the time Paws
+ * leaves that agent out of its replies. The installer runs a request once and notices a missing
+ * one only when it starts, so the agent stays out long enough for that. A VM past its creation is
+ * never touched, because leaving an agent out also removes the version that is there.
+ */
+export function* heldIssueVmAgentSteps(q: Q, runnerId: string, at: number) {
+  const { runnerAgent: a, issueVm: v } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ report: a, vm: v })
+      .from(a)
+      .innerJoin(v, and(eq(v.runnerId, a.runnerId), eq(v.state, "creating")))
+      .where(and(eq(a.runnerId, runnerId), eq(a.status, "failed"))),
+  );
+  const row = rows.find(
+    ({ report, vm }) =>
+      report.agent === vm.spec?.probeAgent &&
+      report.targetId === workspaceAgent(q, vm.workspaceId, report.agent)?.program?.id,
+  )?.report;
+  if (!row) return null;
+  const age = (at - row.reportedAt) % (ISSUE_VM_AGENT_RETRY_MS + ISSUE_VM_AGENT_HOLD_MS);
+  if (age < ISSUE_VM_AGENT_RETRY_MS) return null;
+  const { agent, version, error, targetId } = row;
+  return {
+    agent,
+    status: "failed" as const,
+    version,
+    ...(error !== null && { error }),
+    ...(targetId !== null && { target: targetId }),
+  };
+}
+
 const AGENT_UPDATE_STALL_MS = 2 * 60 * 60 * 1000;
 
 type PendingRunnerAgentUpdate = {
@@ -314,6 +478,7 @@ export function* pendingRunnerAgentUpdatesSteps(
       .select({
         runnerId: runnerAgentTarget.runnerId,
         runner: runner.name,
+        workspaceId: runner.workspaceId,
         agent: runnerAgentTarget.agent,
         id: runnerAgentTarget.id,
         version: runnerAgentTarget.version,
@@ -332,6 +497,7 @@ export function* pendingRunnerAgentUpdatesSteps(
   );
   const pending: PendingRunnerAgentUpdate[] = [];
   for (const row of rows) {
+    if (agentPackage(q, row.workspaceId, row.agent)) continue;
     const current = yield* runnerAgentCurrentVersionSteps(q, row.runnerId, row.agent);
     if (current === null || Bun.semver.order(row.version, current) <= 0) continue;
     if ((yield* blocked(q, row)) !== null) continue;
@@ -411,6 +577,10 @@ export function* requestRunnerAgentUpdateSteps(q: Q, input: UpdateRequest) {
   if (!legacyAgent(input.agent))
     throw new RunnerAgentUpdateError("Agent updates are only available for built-in agents.");
   if (input.agent === "grok") throw new RunnerAgentUpdateError("Grok is no longer supported.");
+  if (agentPackage(q, input.workspaceId, input.agent))
+    throw new RunnerAgentUpdateError(
+      `${name(input.agent)} comes from its installed plugin. Update the plugin under Workspace › Plugins instead.`,
+    );
   const current = yield* runnerAgentCurrentVersionSteps(q, input.runnerId, input.agent);
   if (current === null)
     throw new RunnerAgentUpdateError(
@@ -478,6 +648,7 @@ export function* requestAllRunnerAgentUpdatesSteps(q: Q, input: UpdateAllRequest
   let count = 0;
   for (const row of rows) {
     if (!legacyAgent(row.agent) || row.agent === "grok") continue;
+    if (agentPackage(q, input.workspaceId, row.agent)) continue;
     const version = offered.get(row.agent);
     /* Invariant: Only forward: a runner already on a newer version (one still inside its 48
      * hours, say) is never moved back to the catalog's newest eligible one.

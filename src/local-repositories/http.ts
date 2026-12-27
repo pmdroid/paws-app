@@ -9,12 +9,14 @@ export const LOCAL_REPOSITORIES_PATH = "/api/local-repositories";
 
 export const LOCAL_CHANGE_PATH = "/api/work/local-change";
 
+const BROWSE = "browse";
+
 const MAX_BODY = 16 * 1024;
 
 export const isLocalRepositoriesPath = (path: string): boolean =>
   path === LOCAL_REPOSITORIES_PATH || path.startsWith(`${LOCAL_REPOSITORIES_PATH}/`);
 
-// Security: No answer holds the folder's path, not even the one to the request that sent it.
+// Security: This holds no path, not even in the answer to the request that sent it. Only the list to pick from does.
 const folderView = ({ id, name, branch }: LocalRepository) => ({ id, name, branch });
 
 function folderInput(body: unknown) {
@@ -27,10 +29,16 @@ function folderInput(body: unknown) {
     : null;
 }
 
+function browsedPath(body: unknown): string | null | undefined {
+  if (typeof body !== "object" || body === null || !("path" in body)) return undefined;
+  const { path } = body;
+  return path === null || typeof path === "string" ? path : undefined;
+}
+
 export async function handleLocalRepositoriesRequest(
   request: Request,
   options: {
-    folders: Pick<LocalRepositories, "register" | "remove"> | undefined;
+    folders: Pick<LocalRepositories, "browse" | "register" | "remove"> | undefined;
     principal: WorkspacePrincipal | undefined;
     session?: WorkspaceSession | undefined;
   },
@@ -38,7 +46,7 @@ export async function handleLocalRepositoriesRequest(
   const { folders, principal, session } = options;
   if (principal === undefined) return jsonResponse({ error: "Sign in to Paws." }, 401);
   const [, id] = new URL(request.url).pathname.split(`${LOCAL_REPOSITORIES_PATH}/`);
-  const allowed = id === undefined ? "POST" : "DELETE";
+  const allowed = id === undefined || id === BROWSE ? "POST" : "DELETE";
   if (request.method !== allowed)
     return new Response(null, { status: 405, headers: { allow: allowed } });
   if (session !== undefined && !validWorkspaceCsrf(request, session))
@@ -47,6 +55,18 @@ export async function handleLocalRepositoriesRequest(
     return jsonResponse({ error: "Only the owner of a local Paws can change its folders." }, 403);
   const { workspaceId, userId } = principal;
   const actor = { workspaceId, userId };
+  if (id === BROWSE) {
+    const body = await readBoundedJson(request, MAX_BODY).catch(() => null);
+    const path = browsedPath(body);
+    if (path === undefined) return jsonResponse({ error: "Send the folder's path as JSON." }, 400);
+    try {
+      const listed = await folders.browse(workspaceId, path);
+      return listed.ok ? jsonResponse(listed) : jsonResponse({ error: listed.message }, 400);
+    } catch (error) {
+      journalCaught(error, "local-repositories.browse", null);
+      return jsonResponse({ error: "Paws couldn't list the folders. Try again." }, 500);
+    }
+  }
   if (id !== undefined) {
     // Why: Clients may send the colon of an ID encoded. No ID holds any other special character.
     const removed = await folders.remove(actor, id.replace(/%3a/i, ":"));

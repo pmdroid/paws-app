@@ -1,3 +1,4 @@
+import { testVm } from "./vm-providers";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -5,14 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   enrollRunnerSteps,
+  liveHostIssueVmsSteps,
   recordRunnerHostStatusSteps,
   saveVmHostSteps,
   type Db,
   type IssueVm,
 } from "../src/db";
 import {
-  createBoatIssueVmDriver,
-  createBoatIssueVms,
+  createProviderIssueVmDriver,
+  createPreparedIssueVms,
   createHostIssueVmDriver,
   createIssueVmLifecycle,
   createStartQueue,
@@ -66,7 +68,8 @@ function boatSubject(store: Db): Subject {
   const clock = fakeClock();
   const ids = new Map<string, string>();
   const boat = createFakeBoat({ now: clock.now, lookup: (name) => ids.get(name) ?? null });
-  const vms = createBoatIssueVms({
+  const vms = createPreparedIssueVms({
+    provider: "boat",
     adapter: fakeBoatAdapter(boat),
     bootstrap: createFakeBootstrap(),
     queue: createStartQueue({ startsPerMinute: 10, clock }),
@@ -74,7 +77,7 @@ function boatSubject(store: Db): Subject {
     remember: (name, id) => void ids.set(name, id),
     clock,
   });
-  const driver = createBoatIssueVmDriver(vms, {
+  const driver = createProviderIssueVmDriver(testVm("boat"), vms, {
     store,
     getVm: (name) => boat.getVm(name),
     snapshot: () => "paws-issue-vm",
@@ -228,6 +231,55 @@ async function row(db: Db): Promise<IssueVm> {
 const call = { generation: 0, signal: new AbortController().signal };
 
 describePglite((connect) => {
+  test("a wake request during host sleep keeps both operations in order", async () => {
+    const db = await open(connect);
+    const subject = await hostSubject(db);
+    const awake = () =>
+      db.transaction((q) =>
+        requestIssueVmAwakeSteps(q, {
+          workspaceId: "acme",
+          itemId: "item-1",
+          memberUserId: "ada",
+          provider: "host",
+          hostRunnerId: HOST,
+          spec: { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] },
+          now: NOW,
+        }),
+      );
+    const observed: string[] = [];
+    const driver: IssueVmDriver = {
+      ...subject.driver,
+      async sleep(id, request) {
+        await awake();
+        const [view] = await db.run((q) => liveHostIssueVmsSteps(q, HOST));
+        if (view?.want !== "asleep") throw new Error("The host skipped pending sleep");
+        await subject.driver.sleep(id, request);
+        observed.push("slept");
+      },
+      async wake(id, request) {
+        observed.push((await row(db)).state);
+        await subject.driver.wake(id, request);
+        observed.push("woke");
+      },
+    };
+    const lifecycle = createIssueVmLifecycle(db, { drivers: { host: driver } });
+    await awake();
+    await lifecycle.sweep();
+    const created = await row(db);
+    await db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId: "item-1" }));
+    await lifecycle.sweep();
+    expect(observed).toEqual(["slept", "asleep", "woke"]);
+    expect(await row(db)).toMatchObject({
+      id: created.id,
+      state: "awake",
+      want: "awake",
+      runnerId: GUEST,
+      operation: null,
+      failure: null,
+    });
+    expect(subject.stateOf(created.id)).toBe("running");
+  });
+
   for (const provider of ["boat", "host"] as const) {
     test(`the ${provider} driver creates, sleeps, wakes, reconciles and deletes its VM`, async () => {
       const db = await open(connect);

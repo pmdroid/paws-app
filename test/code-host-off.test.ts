@@ -7,9 +7,11 @@ import { JOB_KIND } from "../src/core";
 import { createAgentAccount, getWorkItem, setJournalSink, type JobLoop } from "../src/db";
 import { startPaws } from "../src/index";
 import * as loop from "../src/loop";
-import { migratedHome } from "./helpers";
+import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
+import { installPackagedPlugin } from "./packaged-plugin";
 import { seed, seedCredential } from "./pglite-fixtures";
+import { ownAgents } from "./plugin-sources";
 import { waitFor } from "./wait-for";
 
 const ANSWER = "Use Postgres.";
@@ -48,10 +50,11 @@ function runAgentsHere(home: string, answer: string) {
 test("without a code host Paws starts, answers a question and says what is missing", async () => {
   const home = await migratedHome();
   closers.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "github-issues"));
   const lines: string[] = [];
   closers.push(setJournalSink((line) => lines.push(line)));
   const tick = runAgentsHere(home, ANSWER);
-  const paws = await startPaws(localEnv(home), { codeHosts: [] });
+  const paws = await startPaws(localEnv(home), { ownAgents: ownAgents() });
   closers.push(() => paws.stop());
   const { origin, request, session } = await openLocalPaws(paws.server);
   expect((await fetch(`${origin}/health`)).status).toBe(200);
@@ -63,12 +66,16 @@ test("without a code host Paws starts, answers a question and says what is missi
     {
       name: "github",
       ok: true,
-      detail:
-        "this Paws has no GitHub plugin (@pmdroid/paws-plugin-github), so it can't deliver code to GitHub",
+      detail: "not connected; a local Paws can't connect it yet",
       note: true,
     },
   ]);
-  expect(checks.filter(({ ok }) => !ok)).toEqual([]);
+  expect(checks.filter(({ ok }) => !ok)).toMatchObject([
+    {
+      name: "Plugin @pmdroid/paws-plugin-github-issues",
+      detail: expect.stringContaining("GitHub Issues needs the GitHub plugin"),
+    },
+  ]);
 
   await chooseAgent(paws.store, session.workspaceId, session.userId);
   const account = await createAgentAccount(paws.store, {

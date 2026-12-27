@@ -1,8 +1,8 @@
-import { openVmAllocationsSteps, type Db, type Q } from "../src/db";
+import { insertPluginPackageSteps, openVmAllocationsSteps, type Db, type Q } from "../src/db";
 import { createVmPluginHost, vmSetupCurrentSteps } from "../src/issue-vm/plugin-setup";
 import type { SetupVmPlugin, VmProviderPlugin } from "../src/plugins";
-import { hetznerVmSettings } from "../src/plugins/builtins/hetzner";
-import { openHetznerSetup, type HetznerEndpoints } from "../src/plugins/builtins/hetzner/setup";
+import { hetznerVmSettings } from "../packages/plugin-hetzner/src/plugin";
+import { openHetznerSetup, type HetznerEndpoints } from "../packages/plugin-hetzner/src/setup";
 
 type Source = { PAWS_HETZNER_ISSUE_VM?: string };
 
@@ -23,6 +23,21 @@ export function hetznerHost(
     ...options,
   });
 }
+
+/* Why: Paws reserves a server only while the package is installed. */
+export const insertHetznerPackageSteps = (q: Q) =>
+  insertPluginPackageSteps(q, {
+    package: "@pmdroid/paws-plugin-hetzner",
+    version: "1.0.0",
+    kind: "vm-provider",
+    pluginId: "hetzner",
+    manifest: {},
+    integrity: "sha512-test",
+    sha256: "test",
+    code: new Uint8Array(),
+    installedBy: "owner",
+    installedAt: 0,
+  });
 
 export async function openHetznerUiSetup(
   store: Db,
@@ -46,9 +61,8 @@ export function withHetznerSetup(
 ) {
   return {
     ...plugin,
-    definition: { ...plugin.definition, name: "hetzner" },
+    definition: { ...plugin.definition, name: "hetzner", settings: hetznerVmSettings },
     setup: {
-      description: hetznerVmSettings,
       firstKeyOnly: false,
       ready: true,
       size: null,

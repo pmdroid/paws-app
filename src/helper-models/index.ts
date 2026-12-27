@@ -3,13 +3,23 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText, Output, APICallError, NoObjectGeneratedError, type LanguageModel } from "ai";
 import { z } from "zod";
-import { checkApiKey } from "../agent-auth";
 import { ulid } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import * as data from "../db";
+import { defineApiKeySignIn } from "../plugins";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
-const agents = { anthropic: "claude", openai: "codex", openrouter: "opencode" } as const;
+const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
+const keys = {
+  anthropic: defineApiKeySignIn("Anthropic", "https://api.anthropic.com/v1/models", (key) => ({
+    "x-api-key": key,
+    "anthropic-version": "2023-06-01",
+  })),
+  openai: defineApiKeySignIn("OpenAI", "https://api.openai.com/v1/models", bearer),
+  openrouter: defineApiKeySignIn("OpenRouter", "https://openrouter.ai/api/v1/key", bearer),
+} as const;
+type Provider = keyof typeof keys;
+const checkKey = (provider: Provider, key: string) => keys[provider].check(key);
 const change = z.strictObject({
   revision: z.int().nonnegative(),
   enabled: z.boolean().optional(),
@@ -24,7 +34,7 @@ const change = z.strictObject({
 type Settings = {
   revision: number;
   enabled: boolean;
-  provider: keyof typeof agents;
+  provider: Provider;
   model: string;
   limit: number;
   refused: boolean;
@@ -40,7 +50,7 @@ const defaults: Settings = {
 type Host = {
   store: data.Db;
   secretsDir: string;
-  check?: typeof checkApiKey;
+  check?: typeof checkKey;
   model?: Exclude<LanguageModel, string>;
   fetch?: typeof fetch;
 };
@@ -120,7 +130,7 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
       const token = recheck ? current : key;
       if (!token) return response({ error: "no-key" }, 400);
       if (next.model.includes(token)) return response({ error: "invalid" }, 400);
-      next.refused = !(await (host.check ?? checkApiKey)(agents[next.provider], token));
+      next.refused = !(await (host.check ?? checkKey)(next.provider, token));
       if (next.refused && !recheck) return response({ error: "refused" }, 400);
       if (!next.refused) value = sealSecret(secretsDir, name(id), token);
     }

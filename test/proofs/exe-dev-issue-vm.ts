@@ -1,7 +1,8 @@
 import { fakeBoatAdapter } from "../fake-boat-plugin";
-import { createExeDevVmPlugin } from "../../src/plugins";
+import { createExeDevVmPlugin, exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
+import { TEST_VMS, testOwnVms } from "../vm-providers";
 import { eq } from "drizzle-orm";
-import { boatTokenPath, exeDevTokenPath } from "../../src/config";
+import { vmProviderTokenPath } from "../../src/config";
 import { FakeClock } from "../../src/core";
 import { writeSecretFile } from "../../src/credentials";
 import {
@@ -24,13 +25,14 @@ import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
   createFakeBoat,
   createFakeBootstrap,
-  createFakeExeDev,
 } from "../../src/provisioning";
+import { createFakeExeDev } from "../fake-exe-dev";
 import { setJournalSink } from "../../src/journal";
 import { reportIssueVmPhaseSteps } from "../../src/loop";
 import { dispatch } from "../../src/scheduler";
 import { workspaceAdmission } from "../fake-workspace";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
+import { savePluginValues } from "../plugin-values";
 import { seedSettings } from "../saved-settings";
 import type { Proof } from "./harness";
 
@@ -42,6 +44,7 @@ export default {
     "src/loop/issue-vm-progress.ts",
     "src/db/issue-vms.ts",
     "src/provisioning/names.ts",
+    "packages/plugin-exe-dev/src/**/*.ts",
     "src/provisioning/bootstrap.ts",
   ],
   summary:
@@ -56,7 +59,7 @@ export default {
       '[issue_vm]\nper_member = 5\n[vm_sizes.exe-dev]\ncpu = 8\nmemory_gb = 16\ndisk_gb = 256\npool = "schnell"\n',
     );
     const home = process.env.PAWS_HOME!;
-    writeSecretFile(exeDevTokenPath(home), "fake-token");
+    writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-token");
     const exeDev = createFakeExeDev();
     const runnerVersion = "1.2.3";
     const bootstrap = createFakeBootstrap({
@@ -78,10 +81,12 @@ export default {
       yield* reportIssueVmPhaseSteps(q, itemId, at);
     };
     const drivers = createIssueVmDrivers(db, undefined, {
-      exeDevVmAdapter: createExeDevVmPlugin(exeDev, () => false).adapter,
+      ...testOwnVms({
+        exeDev: createExeDevVmPlugin(exeDev, () => false).adapter,
+        boat: fakeBoatAdapter(createFakeBoat()),
+      }),
       now: () => now,
       onPhase,
-      boatVmAdapter: fakeBoatAdapter(createFakeBoat()),
 
       bootstrap: async () => ({
         ...bootstrap,
@@ -221,11 +226,12 @@ export default {
     );
     const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
     proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
-    writeSecretFile(boatTokenPath(home), "fake-boat-token");
-    await seedSettings(
-      db,
-      "[issue_vm]\nper_member = 5\nexe_dev_image = true\nexe_dev_standalone = true\n",
-    );
+    writeSecretFile(vmProviderTokenPath(home, "boat"), "fake-boat-token");
+    await seedSettings(db, "[issue_vm]\nper_member = 5\n");
+    await savePluginValues(db, exeDevVmDefinition, null, {
+      exeDevImage: true,
+      exeDevStandalone: true,
+    });
     await queue("third");
     await place(40, []);
     const third = await vm("third");
@@ -264,7 +270,7 @@ export default {
         Bun.deepEquals(larger.provisionedSize, { vcpus: 4, memoryGb: 8, diskGb: 40 }) &&
         createLarger?.vm === thirdName &&
         createLarger?.command?.includes("--disk=40GB") === true &&
-        issueVmHourlyUsd(larger) === 0.21 + (15 * 0.08) / 730.5,
+        issueVmHourlyUsd(larger, TEST_VMS) === 0.21 + (15 * 0.08) / 730.5,
       { larger, createLarger },
     );
     proof.expect(
@@ -309,7 +315,7 @@ export default {
     }
     for (let index = 0; index < provisioned.length; index += 1) {
       clock.advance(31_000);
-      await proof.flushLinear();
+      await proof.flushPosts();
     }
     for (const [itemId, count] of [
       ["first", 1],
@@ -317,14 +323,14 @@ export default {
       ["boat-packages", 1],
       ["boat-plain", 0],
     ] as const) {
-      const lines = proof.linear.progress.filter(
-        ({ sessionId, kind, body }) =>
-          sessionId === `session-${itemId}` &&
+      const lines = (await proof.posts()).filter(
+        ({ itemId: posted, kind, body }) =>
+          posted === itemId &&
           kind === "thought" &&
           body === "Installing the repository's packages on the issue VM.",
       );
       proof.expect(
-        `Linear posts the package phase ${count} time(s) for ${itemId}`,
+        `The session gets the package phase ${count} time(s) for ${itemId}`,
         lines.length === count,
         lines,
       );

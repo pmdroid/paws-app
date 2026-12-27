@@ -5,11 +5,10 @@ import {
   BOOTSTRAP_TAILNET_KEY,
   BootstrapError,
   createRunnerBootstrap,
-  createFakeExeDev,
   PINNED_TAILSCALE,
   type RunnerBootstrapOptions,
-  type FakeExeDev,
 } from "../src/provisioning";
+import { createFakeExeDev, type FakeExeDev } from "./fake-exe-dev";
 import { detaching, fakeClock } from "./provisioning-detached";
 
 const VM = "ada-paws";

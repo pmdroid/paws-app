@@ -16,6 +16,7 @@ import {
   type Db,
 } from "../db";
 import {
+  createLinearBrowserSignIn,
   createLinearClient,
   createLinearMembershipReads,
   exchangeLinearCode,
@@ -25,6 +26,7 @@ import {
   linearSignInSecrets,
   saveLinearSignInSteps,
 } from "../linear";
+import type { IssueSourcePerson } from "../plugins";
 import {
   beginWorkspaceOAuth,
   completeWorkspaceOAuth,
@@ -37,11 +39,14 @@ import {
   workspaceSecret,
   workspaceSessionCookie,
   workspaceTokenHash,
-  type LinearBrowserIdentity,
   type WorkspaceClient,
 } from "../workspace";
 import { linearSetupPage, handleStatusRequest } from "../dashboard";
-import { createLinearReconnect, type LinearReconnectSnapshot } from "./reconnect";
+import {
+  connectLinearInstallSteps,
+  createLinearReconnect,
+  type LinearReconnectSnapshot,
+} from "./reconnect";
 import { forgetSetupToken, setupNeededPage } from "./setup-token";
 import { dashboardPath, isDashboardPage } from "../dashboard-links";
 
@@ -69,6 +74,10 @@ export function createBrowserOnboarding(options: {
   const now = options.now ?? Date.now;
   const startsPerIp = createRateLimiter(ONBOARDING_RATE_LIMITS.startsPerIp, now);
   const fetchImpl = options.fetch ?? fetch;
+  const signIn = createLinearBrowserSignIn({
+    clientId: async () => options.clientId!,
+    fetch: fetchImpl,
+  });
   const secretsDir = join(home, "secrets");
   const clientFile = join(
     secretsDir,
@@ -114,7 +123,7 @@ export function createBrowserOnboarding(options: {
           const response =
             options.environmentClient && options.clientId && options.clientSecret
               ? await beginWorkspaceOAuth(db, {
-                  clientId: options.clientId,
+                  signIn,
                   origin,
                   now: now(),
                   bootstrap: null,
@@ -149,7 +158,7 @@ export function createBrowserOnboarding(options: {
           options.clientId = values[0]!;
           options.clientSecret = values[1]!;
           const response = await beginWorkspaceOAuth(db, {
-            clientId: options.clientId!,
+            signIn,
             origin,
             now: now(),
             bootstrap: null,
@@ -206,7 +215,7 @@ export function createBrowserOnboarding(options: {
           { status: 503, headers: { "cache-control": "no-store" } },
         );
       return beginWorkspaceOAuth(db, {
-        clientId: options.clientId!,
+        signIn,
         origin,
         now: now(),
         bootstrap: null,
@@ -215,10 +224,9 @@ export function createBrowserOnboarding(options: {
     if (url.pathname === "/auth/linear/callback") {
       try {
         const { identity } = await completeWorkspaceOAuth(db, request, {
-          clientId: options.clientId!,
+          signIn,
           origin,
           now: now(),
-          fetch: fetchImpl,
         });
         if (!identity.admin || !identity.active || identity.guest) return retry("admin-required");
         if (!(await organizationMatches(identity.organizationId)))
@@ -285,7 +293,7 @@ export function createBrowserOnboarding(options: {
       if (!saved || url.searchParams.has("error") || !code || code.length > 4096)
         return retry("failed");
       const { identity, reconnect } = JSON.parse(saved) as {
-        identity: LinearBrowserIdentity;
+        identity: IssueSourcePerson;
         reconnect: LinearReconnectSnapshot | null;
       };
       if (!!reconnect !== !!options.reconnect) return retry("failed");
@@ -371,10 +379,14 @@ export function createBrowserOnboarding(options: {
             return false;
           const found = yield* issueSourceInstallSteps(q, target, "linear");
           const installId =
-            found?.state === "connected"
-              ? found.id
-              : yield* copyLinearStateToPluginSteps(q, target, timestamp);
+            found?.id ?? (yield* copyLinearStateToPluginSteps(q, target, timestamp));
           if (installId === null) return false;
+          if (found && found.state !== "connected")
+            yield* connectLinearInstallSteps(q, installId, {
+              account: { id: organization.id, name: organization.name },
+              userId,
+              now: timestamp,
+            });
           yield* saveLinearSignInSteps(q, {
             installId,
             token,

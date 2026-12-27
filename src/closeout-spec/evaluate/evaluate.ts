@@ -1,7 +1,10 @@
+import { evidenceModel } from "../../core";
 import {
   SPEC_VERSION,
   STALE_POLICY_EVIDENCE,
   type CandidateIdentity,
+  type Independence,
+  type ReviewProducer,
   type CommandExec,
   type CiProvenance,
   type CommandRecord,
@@ -656,8 +659,8 @@ function judgeReview(
       attempt,
     );
   }
-  const independence = independenceFailure(item, record, request.candidate);
-  if (independence !== undefined) return row(item, "independence", independence, attempt);
+  const failure = reviewIndependenceFailure(item.independence, request.candidate, record.producer);
+  if (failure) return row(item, "independence", `reviewer does not satisfy ${failure}`, attempt);
   if (record.carried) return row(item, "passed", carriedMessage(record.carried.head), attempt);
   return row(item, "passed", `review findings satisfy the policy${preExisting}`, attempt);
 }
@@ -686,26 +689,29 @@ function failingFinding(findings: readonly Finding[], failOn: Severity): Finding
   return worst;
 }
 
-function independenceFailure(
-  item: ResolvedReview,
-  record: ReviewRecord,
+export function reviewIndependenceFailure(
+  rule: Independence,
   candidate: CandidateIdentity,
-): string | undefined {
-  if (item.independence.differentSession && !distinct(candidate.session, record.producer.session)) {
-    return "reviewer does not satisfy differentSession";
+  producer: ReviewProducer,
+): keyof Independence | undefined {
+  if (rule.differentSession) {
+    const implementation = candidate.session.trim();
+    const review = producer.session.trim();
+    if (!implementation || !review || implementation === review) return "differentSession";
   }
-  if (
-    item.independence.differentModel &&
-    record.producer.fallback !== true &&
-    !distinct(candidate.model, record.producer.model)
-  ) {
-    return "reviewer does not satisfy differentModel";
+  if (rule.differentModel) {
+    const implementation = evidenceModel(candidate)?.trim();
+    const review = evidenceModel(producer)?.trim();
+    if (
+      !candidate.provider.trim() ||
+      !producer.provider.trim() ||
+      !implementation ||
+      !review ||
+      (producer.fallback !== true && implementation === review)
+    )
+      return "differentModel";
   }
   return undefined;
-}
-
-function distinct(left: string, right: string): boolean {
-  return left.trim().length > 0 && right.trim().length > 0 && left !== right;
 }
 
 function severityRank(severity: Severity): number {

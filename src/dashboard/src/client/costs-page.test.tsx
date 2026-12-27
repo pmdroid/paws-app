@@ -22,6 +22,7 @@ async function withCostsPage(
     window,
     document: window.document,
     HTMLElement: window.HTMLElement,
+    FormData: window.FormData,
     MutationObserver: window.MutationObserver,
     requestAnimationFrame: window.requestAnimationFrame.bind(window),
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
@@ -335,6 +336,98 @@ async function openSettings(window: Window) {
   await act(async () => tab!.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
   return window.document.querySelector('section[aria-label="Model prices"]');
 }
+
+test("Send test is only offered for the saved chat address, which the page never shows", async () => {
+  const writes: unknown[] = [];
+  const saved = { chat: { service: "slack", enabled: true, last: null }, email: null };
+  await withCostsPage(
+    true,
+    async (url, init) => {
+      if (url === "/api/settings/alert-destinations") {
+        if (init?.method === "PUT") writes.push(JSON.parse(String(init.body)));
+        return Response.json(init?.method === "POST" ? { sent: true } : saved);
+      }
+      if (url.startsWith("/api/settings/"))
+        return Response.json({ seenModels: [], prices: [], runners: [], runs: [] });
+      return Response.json({ total, entries: [] });
+    },
+    async (window) => {
+      await openSettings(window);
+      const form = window.document.querySelector('form[aria-label="Chat alerts"]')!;
+      const button = [...form.querySelectorAll("button")].find(
+        (b) => b.textContent === "Send test",
+      )!;
+      await press(window, button);
+      expect(form.textContent).toContain("Test message sent.");
+      const address = form.querySelector<HTMLInputElement>("#alert-chat-url")!;
+      expect([address.value, address.placeholder]).toEqual(["", "Saved"]);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(
+          address,
+          "https://hooks.example.com/new",
+        );
+        address.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      expect(button.disabled).toBe(true);
+      await act(async () =>
+        form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })),
+      );
+      const chat = { service: "slack", enabled: true, url: "https://hooks.example.com/new" };
+      expect(writes).toEqual([{ chat }]);
+      expect([address.value, button.disabled]).toEqual(["", false]);
+    },
+  );
+});
+
+test("the email form saves the mail server, and offers a test only for what is saved", async () => {
+  const writes: unknown[] = [];
+  const email = {
+    ...{ host: "smtp.example.com", port: 587, user: "paws", sender: "paws@example.com" },
+    ...{ recipients: ["ana@example.com"], enabled: true, last: null },
+  };
+  await withCostsPage(
+    true,
+    async (url, init) => {
+      if (url === "/api/settings/alert-destinations") {
+        const body = init?.body ? JSON.parse(String(init.body)) : null;
+        if (body) writes.push(body);
+        const recipients = body?.email?.recipients ?? email.recipients;
+        return Response.json(
+          init?.method === "POST"
+            ? { sent: true }
+            : { chat: null, email: { ...email, recipients } },
+        );
+      }
+      if (url.startsWith("/api/settings/"))
+        return Response.json({ seenModels: [], prices: [], runners: [], runs: [] });
+      return Response.json({ total, entries: [] });
+    },
+    async (window) => {
+      await openSettings(window);
+      const form = window.document.querySelector('form[aria-label="Email alerts"]')!;
+      const testButton = () =>
+        [...form.querySelectorAll("button")].find((b) => b.textContent === "Send test")!;
+      const field = (name: string) => form.querySelector<HTMLInputElement>(`#alert-email-${name}`)!;
+      expect([field("password").value, field("password").placeholder]).toEqual(["", "Saved"]);
+      await press(window, testButton());
+      await act(async () => {
+        field("recipients").value = "ana@example.com, ben@example.com";
+        field("recipients").dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+      expect(testButton().disabled).toBe(true);
+      await act(async () =>
+        form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })),
+      );
+      const { last: _, ...saved } = email;
+      const recipients = ["ana@example.com", "ben@example.com"];
+      expect(writes).toEqual([{ test: "email" }, { email: { ...saved, recipients } }]);
+      expect([field("recipients").value, testButton().disabled]).toEqual([
+        recipients.join(", "),
+        false,
+      ]);
+    },
+  );
+});
 
 test("an admin edits a Codex model price and saves USD rates as integer micros", async () => {
   const price = {

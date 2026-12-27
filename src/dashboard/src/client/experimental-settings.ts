@@ -9,9 +9,7 @@ import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup
 
 type Flags = {
   prLabelTool: boolean;
-  linkedPullRequests: boolean;
   pullRequestArtifacts: boolean;
-  pluginSystem?: boolean;
 };
 type Switch = {
   id: string;
@@ -19,53 +17,24 @@ type Switch = {
   label: string;
   hint: string;
   choice: string;
-  saved: string;
 };
 type Note = { text: string; id?: string; state?: "ok" | "bad" };
 
-const GROUPS: readonly (readonly [string, readonly Switch[]])[] = [
-  [
-    "Pull requests",
-    [
-      {
-        id: "experimental-pr-label-tool",
-        key: "prLabelTool",
-        label: "Pull request label tool",
-        hint: "The agent can change labels at any time, not only when it opens the pull request. Agents get it with the runner release that ships it.",
-        choice: "Let agents add and remove labels",
-        saved: "Saved",
-      },
-      {
-        id: "experimental-linked-pull-requests",
-        key: "linkedPullRequests",
-        label: "Continue linked pull requests",
-        hint: "When a Linear issue links an open pull request in the same repository, Paws does not open a new one.",
-        choice: "Keep working on the linked pull request",
-        saved: "Saved",
-      },
-      {
-        id: "experimental-pull-request-artifacts",
-        key: "pullRequestArtifacts",
-        label: "Pull request artifacts",
-        hint: "Puts the Closeout report, checks and evidence on the pull request's Artifacts tab. The description keeps a one-line result with a link. GitHub's artifacts are in public preview.",
-        choice: "Publish the Closeout report as an artifact",
-        saved: "Saved",
-      },
-    ],
-  ],
-  [
-    "Plugins",
-    [
-      {
-        id: "experimental-plugin-system",
-        key: "pluginSystem",
-        label: "Plugin system",
-        hint: "Applies after Paws restarts. Built-in VM providers stay available and keep cleaning up existing VMs when this is off.",
-        choice: "Load experimental plugins",
-        saved: "Saved. Restart Paws to apply it.",
-      },
-    ],
-  ],
+const SWITCHES: readonly Switch[] = [
+  {
+    id: "experimental-pr-label-tool",
+    key: "prLabelTool",
+    label: "Pull request label tool",
+    hint: "The agent can change labels at any time, not only when it opens the pull request. Agents get it with the runner release that ships it.",
+    choice: "Let agents add and remove labels",
+  },
+  {
+    id: "experimental-pull-request-artifacts",
+    key: "pullRequestArtifacts",
+    label: "Pull request artifacts",
+    hint: "Puts the Closeout report, checks and evidence on the pull request's Artifacts tab. The description keeps a one-line result with a link. GitHub's artifacts are in public preview.",
+    choice: "Publish the Closeout report as an artifact",
+  },
 ];
 
 async function request<T>(engine: string, path: string, body?: unknown): Promise<T> {
@@ -121,16 +90,15 @@ export function createExperimentalSettings() {
     if (!root) return;
     paintSettingsActions(settingsAreEditable() ? "" : settingsTag("View only"));
     const values = flags;
-    const allSwitches = GROUPS.flatMap(([, features]) => features);
-    const enabled = allSwitches.filter((feature) => values?.[feature.key] === true);
+    const enabled = SWITCHES.filter((feature) => values?.[feature.key] === true);
     workspaceContext(
       root,
       values
         ? contextSection(
             "Enabled features",
-            contextTotal(enabled.length, "of " + allSwitches.length) +
-              contextMeter("Enabled features", enabled.length, allSwitches.length) +
-              "<p>Changes save automatically. Restart Paws after changing the plugin system.</p>",
+            contextTotal(enabled.length, "of " + SWITCHES.length) +
+              contextMeter("Enabled features", enabled.length, SWITCHES.length) +
+              "<p>Changes save automatically.</p>",
           )
         : "",
     );
@@ -145,15 +113,12 @@ export function createExperimentalSettings() {
     }
     renderMarkup(
       root,
-      `<div>${GROUPS.map(
-        ([title, switches]) =>
-          `${settingsSection(title)}${switches.map((entry) => row(entry, values)).join("")}`,
-      ).join(
+      `<div>${settingsSection("Pull requests")}${SWITCHES.map((entry) => row(entry, values)).join(
         "",
       )}</div>${settingsAreEditable() ? "" : '<p class="settings-empty" id="experimental-admin">Only a workspace admin can change this.</p>'}`,
     );
     if (!busy)
-      for (const entry of GROUPS.flatMap(([, switches]) => switches)) {
+      for (const entry of SWITCHES) {
         const input = root.querySelector<HTMLInputElement>(`#${entry.id}`);
         if (input) input.checked = values[entry.key] === true;
       }
@@ -171,16 +136,16 @@ export function createExperimentalSettings() {
   };
   const change = (event: Event) => {
     const input = event.target as HTMLInputElement;
-    const entry = GROUPS.flatMap(([, switches]) => switches).find(({ id }) => id === input.id);
+    const entry = SWITCHES.find(({ id }) => id === input.id);
     if (!entry || !engine || busy || !settingsAreEditable()) return;
-    const { id, key, saved } = entry;
+    const { id, key } = entry;
     busy = true;
     note = { id, text: "Saving…" };
     paint();
     void request<Flags>(engine, "/api/settings/experimental", { [key]: input.checked })
       .then((next) => {
         flags = { ...flags!, ...next };
-        note = { id, text: saved, state: "ok" };
+        note = { id, text: "Saved", state: "ok" };
       })
       .catch((error: unknown) => fail(error, id.replace("experimental-", ""), id))
       .finally(() => {

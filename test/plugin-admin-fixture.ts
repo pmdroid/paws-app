@@ -1,38 +1,38 @@
-import { createFakeGitReader } from "../src/closeout-spec";
 import { replaceWorkspaceRepositories } from "../src/db";
 import { pluginSettings } from "../src/loop";
 import { definePlugin, type PluginInstallation } from "../src/plugins";
-import { readMirrorRepositoryConfig } from "../src/repository-config";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { fakeVmProvider } from "./fake-vm-provider";
 
-export async function pluginFixture(enabled = true) {
+export async function pluginFixture() {
   const fake = fakeVmProvider();
   const definition = definePlugin({
     ...fake.plugin.definition,
-    configuration: {
+    settings: {
       schemaVersion: 1,
+      scope: "workspace",
+      schema: {
+        type: "object",
+        properties: {
+          allow: { type: "boolean", title: "Make new VMs here" },
+          count: { type: "integer", minimum: 1 },
+          region: { type: "string", enum: ["eu", "us"] },
+        },
+        additionalProperties: false,
+      },
       defaults: { allow: true, count: 2, region: "eu" },
       repoOverrideKeys: ["count"],
-      secretSlots: [{ id: "access", credentialKind: "api-key" }],
-    },
-    configSchema: {
-      type: "object",
-      properties: {
-        allow: { type: "boolean", title: "Make new VMs here" },
-        count: { type: "integer", minimum: 1 },
-        region: { type: "string", enum: ["eu", "us"] },
-      },
-      additionalProperties: false,
+      secrets: [
+        ...fake.plugin.definition.settings.secrets,
+        { id: "access", credentialKind: "api-key", label: "Access key" },
+      ],
     },
   });
   const installations: PluginInstallation[] = [{ definition }];
   const repositories = new Set<string>();
   const site = await startDashboardFixture({
     agentSettings: true,
-    initialSettings: "[experimental]\nplugin_system = " + enabled + "\n",
-    plugins: (db, home) => ({
-      loaded: enabled,
+    plugins: (db) => ({
       installations,
       githubIssues: {
         async enabled() {
@@ -44,7 +44,7 @@ export async function pluginFixture(enabled = true) {
           return true;
         },
       },
-      forWorkspace: (id) => pluginSettings(db, home, async () => id, { installations }),
+      forWorkspace: (id) => pluginSettings(db, async () => id, { installations }),
       checks: new Map([
         [
           "vm-provider:fake",
@@ -58,13 +58,9 @@ export async function pluginFixture(enabled = true) {
         ],
       ]),
     }),
-    readRepositoryConfig: () =>
-      readMirrorRepositoryConfig(
-        "fixture",
-        createFakeGitReader({
-          ".agents/paws.yaml": "version: 1\nplugins:\n  vm-provider:fake:\n    count: 4\n",
-        }),
-      ),
+    readRepositoryConfig: () => {
+      throw new Error("the plugin pages read no repository files");
+    },
   });
   await replaceWorkspaceRepositories(site.db, {
     workspaceId: "workspace",

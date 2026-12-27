@@ -36,9 +36,8 @@ const definition = definePlugin({
   kind: "code-host",
   name: "github",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "1",
+  implementationVersion: "0.1.0",
   needs: [],
-  configSchema: true,
 });
 
 const repositorySchema = z.object({ default_branch: z.string() });

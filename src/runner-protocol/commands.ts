@@ -7,6 +7,7 @@ import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
 import { HostToolDefinitionsSchema } from "./host-tools";
 import { RunnerLivePreviewSchema } from "./preview";
+import { RunnerBrowserSchema } from "./browser";
 import { RunnerProbePathSchema } from "./probes";
 import { RunnerStorageCleanupFields } from "./storage";
 
@@ -253,6 +254,16 @@ export const RUNNER_TOOL_LIMITS = {
 } as const;
 
 /* Security: One executable, bound to its checksum. The runner starts it by path with these arguments and never through a shell. */
+const toolFile = z
+  .string()
+  .regex(/^[a-zA-Z0-9._-]{1,100}$/)
+  .refine((value) => value !== "." && value !== "..");
+const toolDownload = z.strictObject({
+  url: z.url({ protocol: /^https$/ }).max(2048),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  archiveMember: toolFile.optional(),
+});
+
 export const RunnerToolSchema = z.strictObject({
   name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
   url: z.url({ protocol: /^https$/ }).max(2048),
@@ -266,6 +277,41 @@ export const RunnerToolSchema = z.strictObject({
     )
     .max(64),
   timeoutSeconds: z.number().int().min(1).max(RUNNER_TOOL_LIMITS.seconds),
+  stage: z
+    .strictObject({
+      downloads: z.strictObject({ x64: toolDownload, arm64: toolDownload }),
+      on: z.enum(["base", "head"]),
+      trustedFiles: z
+        .array(z.strictObject({ path: toolFile, content: z.string().max(65536) }))
+        .max(8)
+        .optional(),
+      discardStderr: z.boolean().optional(),
+      outputJsonFields: z
+        .array(
+          z.strictObject({
+            name: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/),
+            type: z.enum(["string", "integer"]),
+          }),
+        )
+        .min(1)
+        .max(16)
+        .refine((fields) => new Set(fields.map(({ name }) => name)).size === fields.length)
+        .optional(),
+      httpsHosts: z
+        .array(
+          z
+            .string()
+            .max(253)
+            .regex(
+              /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+            ),
+        )
+        .max(8)
+        .optional(),
+      requiresFullHistory: z.boolean().optional(),
+      refuseCandidateFiles: z.array(toolFile).max(16).optional(),
+    })
+    .optional(),
 });
 export type RunnerTool = z.infer<typeof RunnerToolSchema>;
 
@@ -346,6 +392,7 @@ export const RunnerCommandSchema = z
       ...work,
       // Why: With a tool, the command runs only that tool on the commit and no Closeout.
       tool: RunnerToolSchema.optional(),
+      browser: RunnerBrowserSchema.optional(),
       ...closeoutFields,
       closeoutRulesFirst: z.literal(true),
       rulecheckMode: z.enum(["shadow", "enforce"]),
@@ -475,6 +522,23 @@ export const RunnerCommandSchema = z
     }),
   ])
   .refine((command) => {
+    if (!("account" in command) || !command.account?.route) return true;
+    const route = command.account.route;
+    if (command.type !== "run" && command.type !== "review") return false;
+    if (command.profile.agent !== route.agent || command.profile.model !== route.model)
+      return false;
+    return command.type === "run"
+      ? !command.provider &&
+          !command.hooks?.length &&
+          !command.resumeSessionId &&
+          !command.restoreSession &&
+          !command.profile.effort
+      : route.agent === "codex" &&
+          !!command.reviewCommand &&
+          !command.agentPackage &&
+          !command.fallback;
+  })
+  .refine((command) => {
     const pin = "agentPackage" in command ? command.agentPackage : undefined;
     if (!pin) return true;
     const starts =
@@ -526,6 +590,16 @@ export const RunnerCommandSchema = z
       ((command.profile.agent === "codex" || command.profile.agent === "claude") &&
         command.profile.model !== null &&
         command.reviewCommand.base !== command.repository.baseSha),
+  )
+  .refine(
+    (command) =>
+      command.type !== "checks" ||
+      !command.browser ||
+      (!command.tool &&
+        command.browser.head ===
+          (command.browser.on === "base"
+            ? (command.repository.mainSha ?? command.repository.baseSha)
+            : command.repository.baseSha)),
   )
   .refine((command) => command.expiresAt > command.issuedAt)
   .refine(

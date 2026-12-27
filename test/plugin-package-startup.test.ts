@@ -1,4 +1,3 @@
-import { seedSettings } from "./saved-settings";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -6,20 +5,31 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { insertPluginPackageSteps, pluginPackagesSteps, type Db } from "../src/db";
 import { startPaws } from "../src/index";
-import { builtinAgentProviders } from "../src/plugins";
 import {
   installedPluginChecks,
-  keepBundledAgents,
+  takeOwnAgents,
+  missingStage,
   pluginSetup,
   pluginState,
   runPluginCli,
   startInstalledPlugins,
 } from "../src/plugin-packages";
+
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
+import { installPackagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
 const NOW = Date.UTC(2026, 11, 25);
+const stateOf = (
+  installed: Awaited<ReturnType<typeof startInstalledPlugins>>,
+  name: string,
+  version: string,
+) => {
+  const started = installed.starts.get(name)?.find((entry) => entry.version === version);
+  return pluginState(installed, name, version, started?.sha256 ?? "");
+};
+
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
@@ -31,6 +41,9 @@ function folder(path: string) {
 }
 
 const NAME = "@acme/paws-tracker";
+const connectedApp = (code: string) =>
+  code.replace("issue-provider", "connected-app").replace(/configSchema: .*,/, "");
+
 const tracker = (version: string, before = "", id = "acme-tracker") => `
   ${before}
   export default () => ({
@@ -43,6 +56,15 @@ const tracker = (version: string, before = "", id = "acme-tracker") => `
     },
   });`;
 
+const checkPlugin = (id: string, change = "", needs: string[] = []) => `
+  export default () => ({
+    phase: "verify", run: async () => ({ kind: "pass", evidence: [] }),
+    definition: {
+      kind: "stage", name: "${id}", apiVersion: 1, implementationVersion: "1.0.0",
+      needs: ${JSON.stringify(needs)}, configSchema: { type: "object" },
+    }, ${change}
+  });`;
+
 async function store(
   db: Db,
   code: string,
@@ -52,6 +74,7 @@ async function store(
     id?: string;
     kind?: string;
     apiVersion?: number;
+    needs?: string[];
   } = {},
   installedAt = NOW,
   stored = code,
@@ -89,9 +112,7 @@ async function fixture() {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const scratch = folder(join(tmpdir(), "paws-plugin-start-"));
-  const start = (
-    options: { off?: boolean; timeoutMs?: number; integrations?: Record<string, unknown> } = {},
-  ) =>
+  const start = (options: Partial<Parameters<typeof startInstalledPlugins>[0]> = {}) =>
     startInstalledPlugins({ store: db, folder: scratch, off: false, integrations: {}, ...options });
   const versions = async () =>
     (await db.run(pluginPackagesSteps)).map(({ package: name, version }) => `${name}@${version}`);
@@ -107,8 +128,8 @@ test("the newest version runs, and the older one goes once it has started", asyn
     "1.1.0",
   ]);
   expect(await versions()).toEqual([`${NAME}@1.1.0`]);
-  expect(pluginState(installed, NAME, "1.1.0").state).toBe("running");
-  expect(pluginState(installed, NAME, "2.0.0").state).toBe("waiting_for_restart");
+  expect(stateOf(installed, NAME, "1.1.0").state).toBe("running");
+  expect(stateOf(installed, NAME, "2.0.0").state).toBe("waiting_for_restart");
   expect(readdirSync(scratch)).toEqual([]);
 });
 
@@ -124,7 +145,7 @@ test("when a new version fails, the version before it runs and stays stored", as
   const installed = await start();
   expect(installed.issueSources[0]!.definition.implementationVersion).toBe("1.0.0");
   expect(await versions()).toHaveLength(2);
-  expect(pluginState(installed, NAME, "1.1.0")).toEqual({
+  expect(stateOf(installed, NAME, "1.1.0")).toEqual({
     state: "failed",
     problem: "The plugin failed to start.",
   });
@@ -146,25 +167,32 @@ test("each broken plugin is left out with its reason, and the others start", asy
   await add(
     "agent",
     `export default () => ({
-      label: "Agent", signIns: [], defaultSignIn: "x", settings: {},
+      label: "Agent", signIns: [], defaultSignIn: "x",
       definition: { kind: "agent-provider", name: "agent", apiVersion: 1,
-        implementationVersion: "1.0.0", needs: [], configSchema: { type: "object" } },
+        implementationVersion: "1.0.0", needs: [] },
     });`,
     { kind: "agent-provider" },
+  );
+  await add(
+    "older",
+    tracker("1.0.0", "", "older").replace("needs: [],", "needs: [], configuration: {},"),
   );
   const installed = await start({ timeoutMs: 1_000 });
   expect(installed.issueSources.map(({ definition }) => definition.name)).toEqual(["good"]);
   expect(installed.agentProviders).toEqual([]);
-  const problem = (name: string) => pluginState(installed, name, "1.0.0").problem;
+  const problem = (name: string) => stateOf(installed, name, "1.0.0").problem;
   expect(problem("changed")).toContain("doesn't match the checksum");
   expect(problem("newer-api")).toContain("needs plugin API version 2");
   expect(problem("other-id")).toContain("differ in: ID");
   expect(problem("slow")).toContain("took too long");
   expect(problem("agent")).toBe("The plugin failed to start.");
+  expect(problem("older")).toBe(
+    'Plugin "older" declares its settings in "configuration", which this Paws doesn\'t read. Declare them in "settings" and build the plugin again.',
+  );
   expect(globalThis).not.toHaveProperty("ranChanged");
 });
 
-test("only our own package may carry Claude's, Codex's or OpenCode's ID, and work stays on the copy in Paws", async () => {
+test("only our own package may carry Claude's, Codex's or OpenCode's ID, and runners keep their own copy for now", async () => {
   const { db, start } = await fixture();
   const agent = (id: string, before = "") => `
     ${before}
@@ -185,7 +213,7 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and wor
   await add("@acme/paws-sample", "sample-agent");
 
   const started = await start({ integrations: { codex: {} } });
-  const problem = (name: string) => pluginState(started, name, "3.0.0").problem;
+  const problem = (name: string) => stateOf(started, name, "3.0.0").problem;
   expect(problem(ours("claude"))).toBeNull();
   expect(problem(ours("codex"))).toBe("The plugin failed to start.");
   expect(problem(ours("opencode"))).toContain("doesn't match the checksum");
@@ -195,16 +223,73 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and wor
     [ours("codex-copy"), "codex"],
     [ours("grok"), "grok"],
   ] as const)
-    expect(problem(name)).toBe(`The ID "${id}" belongs to a plugin that ships with Paws.`);
+    expect(problem(name)).toBe(`The ID "${id}" belongs to one of Paws' own plugins.`);
 
-  const kept = keepBundledAgents(started, builtinAgentProviders());
+  const kept = takeOwnAgents(started);
+  expect(kept.ownAgents.map(({ definition }) => definition.name)).toEqual(["claude"]);
   expect(kept.agentProviders.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
   const details = installedPluginChecks(kept).map(({ detail }) => detail);
-  expect(details).toContain("Version 3.0.0 can start. Paws uses its own copy, version 1.0.0.");
   expect(details).toContain(
-    "Version 3.0.0: The plugin failed to start. Paws uses its own copy, version 1.0.0.",
+    "Version 3.0.0 is running. Runners use their own copy of this agent for now.",
   );
+  expect(details).toContain("Version 3.0.0: The plugin failed to start.");
   expect(details).toContain("Version 3.0.0 is running.");
+});
+
+test("only GitHub Issues works through GitHub's connection, and only that way", async () => {
+  const { db, start } = await fixture();
+  const own = tracker("1.0.0", "", "github-issues");
+  const other = tracker("1.0.0").replace("label:", 'codeHost: "github", create() {}, label:');
+  const name = "@pmdroid/paws-plugin-github-issues";
+  await store(db, own, { package: name, id: "github-issues" });
+  await store(db, other, { package: "other" });
+  const installed = await start({ githubSignIn: true, codeHost: true });
+  expect(installed.repositoryTracker).toBeUndefined();
+  expect(installed.issueSources).toEqual([]);
+  const problem = (plugin: string) => stateOf(installed, plugin, "1.0.0").problem;
+  expect(problem(name)).toBe("The plugin doesn't work through GitHub's connection.");
+  expect(problem("other")).toBe("Only GitHub Issues can work through GitHub's connection.");
+});
+
+test("a check runs from its package, and work that needs one that doesn't run is told why", async () => {
+  const { db, start } = await fixture();
+  const add = (name: string, code: string, change = {}, at = NOW) =>
+    store(db, code, { package: name, id: name, kind: "stage", ...change }, at);
+  await add("good", checkPlugin("good", "", ["storeEvidence"]), { needs: ["storeEvidence"] });
+  await add("same", checkPlugin("good"), { id: "good" }, NOW - 1);
+  await add("work", checkPlugin("work", 'phase: "work",'));
+  await add("commands", checkPlugin("commands", "", ["runChecks"]), { needs: ["runChecks"] });
+  const installed = await start();
+  expect(installed.stages.map(({ plugin }) => plugin.definition.name)).toEqual(["good"]);
+  expect(installed.stages[0]?.displayName).toBe("Acme");
+  expect(installedPluginChecks(installed).filter(({ ok }) => !ok)).toEqual([
+    {
+      name: "Plugin commands",
+      ok: false,
+      detail: "Version 1.0.0: This plugin needs runChecks. Paws can't give a check that yet.",
+    },
+    {
+      name: "Plugin work",
+      ok: false,
+      detail: "Version 1.0.0: Paws only runs plugins that check finished work.",
+    },
+    {
+      name: "Plugin same",
+      ok: false,
+      detail: "Version 1.0.0: Another installed plugin has the same ID.",
+    },
+  ]);
+
+  await add("later", checkPlugin("later"));
+  const stored = await db.run(pluginPackagesSteps);
+  expect(missingStage(installed, stored, "work")).toBe(
+    "which didn't start: Paws only runs plugins that check finished work.",
+  );
+  expect(missingStage(installed, stored, "later")).toContain("only after Paws restarts");
+  expect(missingStage(installed, stored, "absent")).toContain("isn't installed");
+  const off = await start({ off: true });
+  expect(off.stages).toEqual([]);
+  expect(missingStage(off, stored, "good")).toContain("PAWS_PLUGINS=off");
 });
 
 test("with plugins off, nothing is loaded", async () => {
@@ -212,7 +297,7 @@ test("with plugins off, nothing is loaded", async () => {
   await store(db, tracker("1.0.0", "globalThis.ranWhileOff = true;"));
   const installed = await start({ off: true });
   expect(installed.issueSources).toEqual([]);
-  expect(pluginState(installed, NAME, "1.0.0").state).toBe("off");
+  expect(stateOf(installed, NAME, "1.0.0").state).toBe("off");
   expect(globalThis).not.toHaveProperty("ranWhileOff");
 });
 
@@ -238,51 +323,80 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
     }),
   );
   const env = localEnv(home);
-  const check = async (extra: Record<string, string>) => {
+  const check = async (
+    extra: Record<string, string>,
+    name = "Plugin @acme/paws-sample-tracker",
+  ) => {
     const paws = await startPaws({ ...env, ...extra });
     try {
       const { request } = await openLocalPaws(paws.server);
       const response = await request("/api/settings/doctor");
       const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
-      return checks.find(({ name }) => name === "Plugin @acme/paws-sample-tracker")?.detail;
+      return checks.find((row) => row.name === name)?.detail;
     } finally {
       await paws.stop();
     }
   };
   expect(await check({})).toBe("Version 1.2.0 is running.");
-  expect(await check({ PAWS_PLUGINS: "off" })).toBeUndefined();
+  expect(await check({}, "Installed plugins")).toBeUndefined();
+  expect(await check({ PAWS_PLUGINS: "off" }, "Installed plugins")).toContain(
+    "PAWS_PLUGINS=off keeps these plugins from running: ",
+  );
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
 });
 
-test("a Paws without bundled agents asks for one, then for a restart, and then it's ready", async () => {
+test("Paws starts with an installed agent package, and runners keep their own copy until they can install it", async () => {
+  const home = await migratedHome();
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
+  const check = async (options?: Parameters<typeof startPaws>[1]) => {
+    const paws = await startPaws(localEnv(home), options);
+    try {
+      const { request } = await openLocalPaws(paws.server);
+      const response = await request("/api/settings/doctor");
+      const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
+      return checks.find(({ name }) => name === "Plugin @pmdroid/paws-plugin-claude")?.detail;
+    } finally {
+      await paws.stop();
+    }
+  };
+  expect(await check({ startAgentPackages: false })).toBe(
+    "Version 1.1.0 is running. Runners use their own copy of this agent for now.",
+  );
+  expect(await check({ startAgentPackages: true })).toBe("Version 1.1.0 is running.");
+});
+
+test("a new Paws asks for a coding agent, then for a restart, and then it's ready", async () => {
   const { start } = await fixture();
   const empty = await start();
-  const row = { manifest: { kind: "agent-provider", package: NAME, version: "1.0.0" } };
+  const row = {
+    manifest: { kind: "agent-provider" as const, package: NAME, version: "1.0.0", sha256: "a" },
+  };
   const setup = (installed: typeof empty, stored: (typeof row)[]) =>
-    pluginSetup(installed, stored, "agent-provider", []);
+    pluginSetup(installed, stored, "agent-provider");
   expect(setup(empty, [])).toBe("missing");
   expect(setup(empty, [row])).toBe("restart");
-  expect(pluginSetup(empty, [row], "vm-provider", [])).toBe("missing");
-  const failed = new Map([[NAME, [{ version: "1.0.0", problem: "broken" }]]]);
+  expect(pluginSetup(empty, [row], "vm-provider")).toBe("missing");
+  const failed = new Map([[NAME, [{ version: "1.0.0", sha256: "a", problem: "broken" }]]]);
   expect(setup({ ...empty, starts: failed }, [row])).toBe("missing");
   const running = { ...empty, agentProviders: [{} as (typeof empty.agentProviders)[number]] };
   expect(setup(running, [row])).toBe("ready");
-  expect(pluginSetup(empty, [], "agent-provider")).toBe("ready");
 });
 
 test("an upgrade lacking a promised VM operation leaves the working version in place", async () => {
   const { db, start, versions } = await fixture();
   for (const [offset, version] of ["1.0.0", "2.0.0"].entries()) {
     const code = `export default () => ({
-      definition:{kind:"vm-provider",name:"acme-cloud",apiVersion:1,implementationVersion:"${version}",needs:[],configSchema:{type:"object"}},
-      secret:{name:"acme",label:"Acme"}, capabilities:{sleep:true,exec:false,snapshot:false},
+      definition:{kind:"vm-provider",name:"acme-cloud",apiVersion:1,implementationVersion:"${version}",needs:[],
+        settings:{schemaVersion:1,scope:"workspace",schema:{type:"object"},secrets:[{id:"token",credentialKind:"api-token",label:"Acme"}]}},
+      capabilities:{sleep:true,exec:false,snapshot:false},
       adapter:{create(){},status(){},delete(){},sleep(){},${offset === 0 ? "wake(){}" : ""}},
       runnerBootstrap:null,catalogue:{pricesCheckedOn:null,billedWhile:"awake",sizes:()=>[],smallest:()=>null,price:()=>null}
     });`;
     await store(db, code, { kind: "vm-provider", id: "acme-cloud", version }, NOW + offset);
   }
   const installed = await start();
-  expect(pluginState(installed, NAME, "2.0.0")).toMatchObject({
+  expect(stateOf(installed, NAME, "2.0.0")).toMatchObject({
     state: "failed",
     problem: expect.stringContaining("lacks wake()"),
   });
@@ -292,35 +406,33 @@ test("an upgrade lacking a promised VM operation leaves the working version in p
 
 test("a connected app starts under its installed identity and requires a handler", async () => {
   const { db, start } = await fixture();
-  const code = tracker("1.0.0")
-    .replace("issue-provider", "connected-app")
-    .replace("provider()", "handle()");
+  const code = connectedApp(tracker("1.0.0")).replace("provider()", "handle()");
   await store(db, code, { kind: "connected-app" });
   const started = await start();
   expect(started.connectedApps?.[0]?.id).toBe("acme-tracker");
   expect(await started.connectedApps?.[0]?.current()).toBe(true);
   expect((await start({ off: true })).connectedApps).toEqual([]);
-  const bad = tracker("1.0.0", "", "other").replace("issue-provider", "connected-app");
+  const bad = connectedApp(tracker("1.0.0", "", "other"));
   await store(db, bad, { package: "other", kind: "connected-app", id: "other" });
   const checked = await start();
   expect(checked.connectedApps).toHaveLength(1);
-  expect(pluginState(checked, "other", "1.0.0").problem).toContain("handle");
+  expect(stateOf(checked, "other", "1.0.0").problem).toContain("handle");
 });
 
 test("installed VM cards explain unsupported billing and missing inbound checks", async () => {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, async (db) => {
-    await seedSettings(db, "[experimental]\nplugin_system = true\n");
     for (const id of ["safe", "unverified", "metered"]) {
       const code = `
         import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
-        import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
+        import { boatCatalogue } from "${import.meta.resolve("../packages/plugin-boat/src/catalogue")}";
         export default () => {
           const { plugin } = fakeVmProvider();
           return { ...plugin, catalogue: { ...boatCatalogue, billedWhile: "${id === "metered" ? "exists" : "awake"}" },
-            definition: { ...plugin.definition, name: "${id}" },
-            secret: { name: "${id}", label: "Key" },
+            definition: { ...plugin.definition, name: "${id}",
+              settings: { ...plugin.definition.settings,
+                secrets: [{ id: "token", credentialKind: "api-token", label: "${id} key", help: "From its site." }] } },
             adapter: { ...plugin.adapter, ${id !== "unverified" ? "async verifyInbound() {}" : ""} },
           };
         };`;
@@ -333,7 +445,11 @@ test("installed VM cards explain unsupported billing and missing inbound checks"
     const response = await request("/api/settings/vm-providers");
     expect(await response.json()).toMatchObject({
       plugins: expect.arrayContaining([
-        expect.objectContaining({ id: "safe", canPlace: true }),
+        expect.objectContaining({
+          id: "safe",
+          canPlace: true,
+          credential: { key: "safe", label: "safe key", help: "From its site." },
+        }),
         expect.objectContaining({
           id: "metered",
           canPlace: false,

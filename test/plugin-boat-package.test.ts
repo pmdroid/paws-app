@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setIssueVmProviderIdSteps, type Db } from "../src/db";
@@ -10,29 +10,25 @@ import {
   pluginVmId,
   recordIssueVmSteps,
   WakeCheckError,
+  type BoatVm,
 } from "../src/issue-vm";
-import { startInstalledPlugins, takeInstalledBoat } from "../src/plugin-packages";
+import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
+import { testOwnVms } from "./vm-providers";
 import {
   BOAT_ENDPOINT,
   createBoat,
+  createBoatPackage,
   createBoatVmPlugin,
-  createExeDevVmPlugin,
-  isVmProviderError,
-  type BoatVmPlugin,
-} from "../src/plugins";
-import {
-  createExeDev,
-  createFakeBoat,
-  createFakeBootstrap,
-  isProvisioningError,
-  ProvisioningError,
-} from "../src/provisioning";
-import { fakeBoatPlugin } from "./fake-boat-plugin";
+} from "../packages/plugin-boat/src/plugin";
+import { isVmProviderError } from "../src/plugins";
+import { createFakeBootstrap, isProvisioningError, ProvisioningError } from "../src/provisioning";
+import { createExeDev } from "../packages/plugin-exe-dev/src/client";
+import { BOAT_SANDBOX as SANDBOX, createFakeBoatApi } from "./fake-boat-api";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { insertWorkItem, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
-const SANDBOX = "bx_fixture";
 const closers: (() => unknown)[] = [];
 afterEach(async () => {
   for (const close of closers.splice(0)) await close();
@@ -40,24 +36,8 @@ afterEach(async () => {
 
 /* Why: The installed copy uses the global fetch, like in a running Paws. */
 function boatApi() {
-  const api = { state: "ready", deleted: false, allow: [] as string[], keys: new Set<string>() };
-  const respond = async (input: unknown, init?: RequestInit) => {
-    const url = String(input);
-    if (!url.startsWith(BOAT_ENDPOINT)) throw new Error(`Unexpected request to ${url}`);
-    api.keys.add(new Headers(init?.headers).get("authorization") ?? "");
-    const path = url.slice(BOAT_ENDPOINT.length);
-    if (api.deleted) return Response.json({}, { status: 404 });
-    if (init?.method === "DELETE") api.deleted = true;
-    if (path.endsWith("/stop")) api.state = "archived";
-    if (path.endsWith("/resume")) api.state = "ready";
-    if (path.endsWith("/commands")) return Response.json({ exitCode: 0, stdout: "", stderr: "" });
-    if (path.includes("/network"))
-      return Response.json({
-        network: { inbound: "boat-only", inboundAllow: api.allow, status: "enforced" },
-      });
-    return Response.json({ sandbox: { id: SANDBOX, state: api.state } });
-  };
-  const spy = spyOn(globalThis, "fetch").mockImplementation(respond as typeof fetch);
+  const api = createFakeBoatApi();
+  const spy = spyOn(globalThis, "fetch").mockImplementation(api.fetch as typeof fetch);
   closers.push(() => spy.mockRestore());
   return api;
 }
@@ -66,7 +46,7 @@ async function installedBoat(db: Db) {
   await installPackagedPlugin(db, "boat");
   const folder = mkdtempSync(join(tmpdir(), "paws-plugin-boat-"));
   closers.push(() => rmSync(folder, { recursive: true, force: true }));
-  return takeInstalledBoat(
+  return takeInstalledVms(
     await startInstalledPlugins({
       store: db,
       folder,
@@ -80,11 +60,10 @@ async function installedBoat(db: Db) {
   );
 }
 
-function boatDriver(db: Db, plugin: BoatVmPlugin) {
+function boatDriver(db: Db, plugin: Pick<BoatVm, "adapter">) {
   const exeDev = createExeDevVmPlugin(createExeDev({ readToken: () => null }), () => false);
   return createIssueVmDrivers(db, undefined, {
-    exeDevVmAdapter: exeDev.adapter,
-    boatVmAdapter: plugin.adapter,
+    ...testOwnVms({ exeDev: exeDev.adapter, boat: plugin.adapter }),
     readToken: () => "boat-key",
     bootstrap: async () => createFakeBootstrap(),
     clock: { now: Date.now, sleep: async () => undefined },
@@ -110,10 +89,10 @@ async function world() {
   return { db, id };
 }
 
-test("a VM of the bundled copy sleeps, and the installed copy wakes and deletes it", async () => {
+test("a VM that Paws' earlier copy made sleeps, and the installed copy wakes and deletes it", async () => {
   const { db, id } = await world();
   const api = boatApi();
-  const bundled = createBoatVmPlugin(
+  const earlier = createBoatVmPlugin(
     createBoat({
       readToken: () => "boat-key",
       lookup: (name) => issueVmProviderVmId(db, name),
@@ -121,7 +100,7 @@ test("a VM of the bundled copy sleeps, and the installed copy wakes and deletes 
     (error) => isProvisioningError(error) && error.code === "missing",
   );
   const call = { generation: 1, signal: new AbortController().signal };
-  await boatDriver(db, bundled).sleep(id, call);
+  await boatDriver(db, earlier).sleep(id, call);
 
   const { boat, vmProviders } = await installedBoat(db);
   expect(boat).not.toBeNull();
@@ -137,8 +116,6 @@ test("a VM of the bundled copy sleeps, and the installed copy wakes and deletes 
   api.allow = ["192.0.2.1/32"];
   await expect(driver.recheckWake!(id)).rejects.toBeInstanceOf(WakeCheckError);
 
-  // Why: Both directions of the switch: the bundled copy still finds the VM.
-  expect(await boatDriver(db, bundled).reconcile(id, call)).toBe("awake");
   await driver.delete(id, call);
   expect(api.deleted).toBe(true);
   expect(await driver.reconcile(id, call)).toBe("missing");
@@ -169,12 +146,29 @@ test("a plugin reads only the IDs of its own provider's VMs", async () => {
   expect(await pluginVmId(db, "boat", "paws-other")).toBeNull();
 });
 
-test("an incomplete installed Boat leaves the bundled copy in place", () => {
-  const plugin = fakeBoatPlugin(createFakeBoat());
-  expect(takeInstalledBoat({ vmProviders: [plugin] }).boat).toBe(plugin);
+test("an incomplete installed Boat is not used", () => {
+  const plugin = createBoatPackage({
+    apiVersion: 1,
+    vm: { readKey: async () => null, vmId: async () => null },
+  });
+  expect(takeInstalledVms({ vmProviders: [plugin] }).boat).toBe(plugin as BoatVm);
   const adapter = { ...plugin.adapter, inspect: undefined };
-  expect(takeInstalledBoat({ vmProviders: [{ ...plugin, adapter }] })).toEqual({
+  expect(takeInstalledVms({ vmProviders: [{ ...plugin, adapter }] })).toEqual({
     boat: null,
+    exeDev: null,
+    setupVms: [],
     vmProviders: [],
   });
+});
+
+test("only the plugin's own code calls Boat's API", async () => {
+  const root = join(import.meta.dir, "..");
+  const { host } = new URL(BOAT_ENDPOINT);
+  const callers = [...new Bun.Glob("{src,packages}/**/*.{ts,tsx}").scanSync(root)].filter(
+    (file) =>
+      !file.includes("node_modules") &&
+      !file.includes("/dist/") &&
+      readFileSync(join(root, file), "utf8").includes(host),
+  );
+  expect(callers).toEqual(["packages/plugin-boat/src/client.ts"]);
 });

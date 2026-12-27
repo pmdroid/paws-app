@@ -5,14 +5,14 @@ import { loadEnv, loadRunnerControl } from "../src/config";
 import {
   createFakeBoat,
   createFakeBootstrap,
-  createFakeExeDev,
   isBootstrapError,
   latestRunnerRelease,
   PINNED_MISE,
   PINNED_TAILSCALE,
 } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import { setJournalSink } from "../src/journal";
-import { createBoatVmPlugin } from "../src/plugins";
+import { createBoatVmPlugin } from "../packages/plugin-boat/src/plugin";
 
 const INSTALLER = readFileSync(new URL("../deploy/linux/install.sh", import.meta.url), "utf8");
 const VM = "ada-paws";
@@ -30,7 +30,7 @@ function source(overrides: Partial<IssueVmBootstrapSource> = {}) {
     publicUrl: "https://paws.example.invalid",
     runnerControl: async () => control,
     latestRelease: async () => null,
-    exeDev,
+    providers: [exeDev],
     ...overrides,
   };
   return { value, exeDev, control };
@@ -274,14 +274,15 @@ test("Boat's install guard is used again after the bootstrap is reconstructed", 
 
 test("a worker without the runner listener needs PAWS_RUNNER_URL and points the VM at it", async () => {
   for (const provider of ["exe-dev", "boat"] as const) {
+    const unused = createFakeExeDev();
     const refused = source({
-      providers: [createFakeBoat()],
+      providers: [unused, createFakeBoat()],
       runnerControl: async () => ({ serverVersion: "1.4.0" }),
     });
     await expect(createIssueVmBootstrap(refused.value)(provider)).rejects.toThrow(
       "PAWS_RUNNER_URL",
     );
-    expect(refused.exeDev.calls).toHaveLength(0);
+    expect(unused.calls).toHaveLength(0);
   }
   const runnerUrl = "https://runner.example.invalid";
   const { value, exeDev } = source({

@@ -31,7 +31,7 @@ export default {
   covers: [
     "src/closeout/**",
     "src/closeout-spec/**",
-    "src/loop/closeout-round.ts",
+    "src/loop/closeout-recovery.ts",
     "src/loop/closeout-focus.ts",
     "src/loop/operations.ts",
     "src/loop/orchestrator.ts",
@@ -86,14 +86,14 @@ items:
         : commit(input.worktree, "shelf a: 12\n", "Count widgets per shelf")
       : [],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const merged = await proof.waitFor(
       "the item is merged",
       async () =>
         ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
       120_000,
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     const turns = proof.launches.filter((launch) => ["implement", "fix"].includes(launch.purpose));
     const purposes = proof.launches.map((launch) => launch.purpose);
     proof.expect(

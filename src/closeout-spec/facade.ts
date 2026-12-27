@@ -538,8 +538,15 @@ export type PolicySummaryCheck = {
 };
 
 export type PolicySummary =
-  | { ok: true; commit: string; rerun: RerunPolicy | null; checks: PolicySummaryCheck[] }
-  | { ok: false; commit?: string; message: string };
+  | {
+      ok: true;
+      commit: string;
+      rerun: RerunPolicy | null;
+      checks: PolicySummaryCheck[];
+      /* Why: The stages that the policy names, so that a plugin still in use isn't removed. */
+      stages: string[];
+    }
+  | { ok: false; commit?: string; message: string; stages?: string[] };
 
 const NOT_FETCHED_MESSAGE = "Paws hasn't fetched this repository yet";
 
@@ -566,6 +573,9 @@ export async function policySummary(
     ok: true,
     commit,
     rerun: policy.source === "none" ? null : (policy.rerun ?? null),
+    stages: policy.items.flatMap((item) =>
+      item.kind === "verify" && !("supported" in item) ? [item.stageId] : [],
+    ),
     checks: policy.items.flatMap((item) =>
       item.kind === "command" && !("supported" in item)
         ? [
@@ -955,6 +965,7 @@ export type PolicyUnreadable = PolicyReadError & {
   path: string;
   main: string;
   commit: string | null;
+  probes?: boolean;
 };
 
 export async function readMainPolicy(
@@ -973,6 +984,7 @@ export async function readMainPolicy(
     kind: loaded.ok ? "not_found" : (loaded.kind ?? "invalid"),
     retryAfterMs: loaded.ok ? undefined : loaded.retryAfterMs,
     commit: loaded.ok ? null : await lastPolicyChange(repo, main),
+    ...(!loaded.ok && loaded.probes ? { probes: true } : {}),
   };
 }
 
@@ -1289,18 +1301,6 @@ async function finish(
   evidenceDir: string,
   execute = false,
 ): Promise<DecisionDocument> {
-  const pipeline = input.verifyStages?.pipeline;
-  if (pipeline?.length && policy.source === "repo" && input.gate === "beforePR") {
-    const reserved = new Set(
-      [...policy.items, ...policy.setup, ...(policy.rules ?? [])].map((item) => item.id),
-    );
-    const extra = pipeline.map(({ stageId, config }, index) => {
-      let id = "pipeline-" + (index + 1);
-      while (reserved.has(id)) id += "-";
-      return { kind: "verify" as const, gate: "beforePR" as const, id, stageId, config };
-    });
-    policy = { ...policy, items: [...policy.items, ...extra] };
-  }
   const evidence = createEvidenceStore({ root: evidenceDir });
   const snapshot = await evidence.load();
   if (snapshot.invalid !== undefined) {

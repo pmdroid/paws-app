@@ -152,7 +152,10 @@ async function looksBare(path: string): Promise<boolean> {
 /* Security: Everything Git reads to find out what the repository is. A link here can lead to
  * another user's data, and an unknown kind of file can keep Git waiting.
  */
-async function placeRefusal(path: string, uid: number | undefined): Promise<FolderRefusal | null> {
+export async function placeRefusal(
+  path: string,
+  uid: number | undefined,
+): Promise<FolderRefusal | null> {
   const folder = await stats(path);
   if (!folder) return "not_a_repository";
   if (folder.isSymbolicLink() || (await realpath(path)) !== path) return "git_is_a_link";

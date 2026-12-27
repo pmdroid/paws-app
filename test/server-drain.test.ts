@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { databaseProbeSteps } from "../src/db";
 import { startPaws } from "../src/index";
-import { migratedHome } from "./helpers";
+import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
+import { installPackagedPlugin } from "./packaged-plugin";
 import { sqlRows, sqlRun, tempStore } from "./pglite";
 import { startServer } from "../src/server";
 
@@ -66,6 +67,7 @@ test("HTTP shutdown drains an accepted artifact read before SQLite closes", asyn
 
 test("Paws shutdown joins an accepted HTTP operation before closing SQLite", async () => {
   const home = await migratedHome();
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "opentelemetry"));
   const entered = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
   const collector = Bun.serve({

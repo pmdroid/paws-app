@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { AGENT_PACKAGES } from "../agent-catalog";
+import type { ApprovedAgentPackage } from "../db";
 import {
   createPluginRegistry,
   type createAgentProviderRegistry,
+  pluginInputOutdated,
   validatePluginInput,
   type PluginInputs,
   type AgentProvider,
@@ -50,8 +52,8 @@ function programId(target: RunnerPluginAgentTarget) {
 
 export function providerProgramPin(provider: AgentProvider) {
   // Invariant: Provider launches require one frozen configuration and cannot accept secret slots.
-  const { name, configuration } = provider.definition;
-  if (!legacyAgent(name) && (!configuration || configuration.secretSlots?.length))
+  const { settings } = provider.definition;
+  if (!legacyAgent(provider.definition.name) && (!settings || settings.secrets?.length))
     return { program: null };
   if (!provider.program) return {};
   const result = RunnerPluginAgentTargetSchema.safeParse(provider.program);
@@ -96,6 +98,30 @@ export function programTargets(
   };
 }
 
+/* Invariant: The programs of the installed Claude, Codex and OpenCode packages, by agent. */
+export function agentPackageTargets(approved: NonNullable<ProviderPilot["approved"]>) {
+  return new Map<string, ApprovedAgentPackage>(
+    [...approved].map(([provider, implementation]) => [
+      provider.definition.name,
+      { ...targetFor({ approved, forWorkspace: () => undefined }, provider), implementation },
+    ]),
+  );
+}
+
+/* Why: A package without settings has nothing to freeze, so every launch of it carries the same digest. */
+const NO_SETTINGS = createHash("sha256").update("{}").digest("hex");
+
+export function agentPackageLaunch(target: ApprovedAgentPackage) {
+  return ProviderLaunchRefSchema.parse({
+    implementation: target.implementation,
+    providerId: target.agent,
+    runnerIntegrationId: "plugin",
+    implementationVersion: target.implementation.version,
+    program: target,
+    settingsSnapshotId: NO_SETTINGS,
+  });
+}
+
 /* Invariant: The same bytes per agent as the file a runner writes from a heartbeat. The installer
  * refuses a known request ID whose content changed.
  */
@@ -135,20 +161,22 @@ export function resolveProviderLaunch(
     saved?.profiles?.implementer?.agent !== providerId ||
     inputs?.length !== 1 ||
     !settings ||
-    provider.definition.configuration?.secretSlots?.length
+    provider.definition.settings?.secrets?.length
   )
     throw new Error("Provider or saved settings unavailable.");
-  // Invariant: A turn that a runner already has keeps the version it started with after an update.
+  const installed = createPluginRegistry([provider]);
+  // Invariant: A turn that a runner already has keeps the build it started with after an update, also when a file brought the same version again.
   const started = delivered ? command.provider : undefined;
   if (
     started?.providerId === providerId &&
-    [provider.definition, settings].some(
-      ({ implementationVersion }) => implementationVersion !== started.implementationVersion,
-    ) &&
+    (provider.definition.implementationVersion !== started.implementationVersion ||
+      settings.implementationVersion !== started.implementationVersion ||
+      pluginInputOutdated(installed, settings) ||
+      started.program?.id !== (provider.program && targetFor(pilot, provider).id)) &&
     started.implementation?.package === pilot.approved?.get(provider)?.package
   )
     return started;
-  validatePluginInput(createPluginRegistry([provider]), settings);
+  validatePluginInput(installed, settings);
   if (provider.program && !provider.program.program.restoresSessions) {
     delete command.resumeSessionId;
     delete command.restoreSession;

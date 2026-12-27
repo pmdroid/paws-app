@@ -10,17 +10,18 @@ import {
 import { createIssueVmLifecycle, createIssueVmSweep, recordIssueVmSteps } from "../src/issue-vm";
 import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
 import { DEFAULT_ISSUE_VM } from "../src/issue-vm/resources";
-import { createHetznerVmPlugin } from "../src/plugins";
-import { loadHetznerIssueVmConfig as loadProfile } from "../src/plugins/builtins/hetzner/profile";
+import { createHetznerVmPlugin } from "../packages/plugin-hetzner/src/plugin";
+import { loadHetznerIssueVmConfig as loadProfile } from "../packages/plugin-hetzner/src/profile";
 import {
   hetznerEndpoints,
   HetznerSetupRefused,
   type HetznerSetupDeps,
-} from "../src/plugins/builtins/hetzner/setup";
+} from "../packages/plugin-hetzner/src/setup";
 import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import {
   hasOpenHetznerAllocationSteps,
+  insertHetznerPackageSteps,
   openHetznerUiSetup,
   withHetznerSetup,
 } from "./hetzner-setup";
@@ -72,7 +73,7 @@ const endpoints = {
   runnerApiUrl: "https://paws.example.com:8788",
 };
 const form = {
-  apiToken: "fixture-token",
+  token: "fixture-token",
   location: "fsn1",
   serverType: "cpx31",
   serverHourlyUsd: "0.04",
@@ -128,7 +129,7 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
     expect(empty.config).toBeNull();
     expect(await empty.values()).toMatchObject({ location: null, placement: false });
     const { deps, calls } = setupDeps();
-    await expect(empty.save({ ...form, apiToken: "" }, deps)).rejects.toThrow(HetznerSetupRefused);
+    await expect(empty.save({ ...form, token: "" }, deps)).rejects.toThrow(HetznerSetupRefused);
     await expect(empty.save({ ...form, serverHourlyUsd: "0" }, deps)).rejects.toThrow(
       "server price per hour",
     );
@@ -164,6 +165,7 @@ test("an admin sets up Hetzner from the dashboard with nothing else configured",
       ipv4HourlyUsd: "0.002",
       firewallId: "",
       placement: true,
+      installationId: saved.config!.installationId,
     });
 
     const unreachable = await openHetznerUiSetup(db, {}, "Needs a public address.");
@@ -256,8 +258,8 @@ const driverOptions = (
   now = () => NOW,
 ): Parameters<typeof createCloudIssueVmDrivers>[0] => ({
   store,
-  exeDevVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["exeDevVmAdapter"],
-  boatVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["boatVmAdapter"],
+  remoteVms: [],
+  preparedVms: [],
   readToken: () => null,
   bootstrap: unused,
   now,
@@ -278,6 +280,7 @@ function hetznerDriver(
 async function queuedHetznerVm(db: Db, spec?: Parameters<typeof recordIssueVmSteps>[1]["spec"]) {
   const { queue, workspace, userId } = await workspaceWithRunners(db);
   await queue("PAS-1");
+  await db.transaction(insertHetznerPackageSteps);
   return db.transaction((q) =>
     recordIssueVmSteps(q, {
       workspaceId: workspace.id,
@@ -528,7 +531,7 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
       primaryIpv6Id: "12",
     });
     await expect(active.save({ location: "nbg1" }, deps)).rejects.toThrow("still open");
-    await expect(active.save({ apiToken: "other-project" }, deps)).rejects.toThrow("still open");
+    await expect(active.save({ token: "other-project" }, deps)).rejects.toThrow("still open");
     await active.save({ placement: false }, deps);
     const restarted = await openHetznerUiSetup(db, {}, endpoints);
     const paused = plugin({ ...restarted.config!, serverType: "cpx41" });

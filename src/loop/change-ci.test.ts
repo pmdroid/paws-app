@@ -175,7 +175,11 @@ test("a conflict is told apart from CI, and a moved head gives no result", async
   const moved = "f".repeat(40);
   remote.branches.set("paws/contract", moved);
   expect(await readChangeCi(host, ref, head, NOW)).toEqual({
-    ci: { state: "unknown", message: `the pull request moved from ${head.slice(0, 7)} to fffffff` },
+    ci: {
+      state: "unknown",
+      message: `the pull request moved from ${head.slice(0, 7)} to fffffff`,
+      moved: true,
+    },
     conflicts: false,
   });
 });

@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import {
-  putWorkspaceUserSteps,
-  replaceLinearProjectTeamsSteps,
-  syncWorkspaceMemberSteps,
-  type Db,
-} from "../db";
+import { putWorkspaceUserSteps, syncWorkspaceMemberSteps, type Db } from "../db";
 import { insertWorkItemSteps, withoutForeignKeys } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
 import { createNotebookHttp, notebookChanges } from "./index";
@@ -74,9 +69,14 @@ const ADD = (content: string) => ({ operations: [{ action: "add", content }] });
 const names = async (userId: string) =>
   (await call(userId, "/api/notebooks")).body.notebooks.map((notebook) => notebook.name);
 const projectTeams = (teamIds: string[]) =>
-  db.run((q) =>
-    replaceLinearProjectTeamsSteps(q, { workspaceId: "ws", projectId: "p1", teamIds, now: 1 }),
-  );
+  db.run(function* (q) {
+    const table = q.t.linearProjectTeam;
+    yield* q.exec(q.orm.delete(table));
+    for (const teamId of teamIds)
+      yield* q.exec(
+        q.orm.insert(table).values({ workspaceId: "ws", projectId: "p1", teamId, seenAt: 1 }),
+      );
+  });
 
 test("a member with the repository sees its notebook and others, admins included, get 404", async () => {
   expect((await call("ann", `${REPO}/edits`, ADD("use bun"))).status).toBe(200);
@@ -101,7 +101,7 @@ test("a member with the repository sees its notebook and others, admins included
   expect((await call("nobody", "/api/notebooks")).body.notebooks).toEqual([]);
 });
 
-test("a project notebook belongs to members who share a Linear team with the project", async () => {
+test("a project notebook belongs to members who share a team with the project", async () => {
   expect((await call("ann", PROJECT)).status).toBe(404);
   expect((await call("ann", `${PROJECT}/edits`, ADD("early"))).status).toBe(404);
   await projectTeams(["eng", "design"]);

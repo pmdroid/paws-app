@@ -3,14 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { runAgent } from "../src/acp";
 import { startInstalledPlugins } from "../src/plugin-packages";
-import {
-  readSettingSections,
-  saveVmPluginOptions,
-  useSettingsStore,
-  boatTokenPath,
-  exeDevTokenPath,
-  vmProviderTokenPath,
-} from "../src/config";
+import { useSettingsStore, vmProviderTokenPath } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
 import { tempHome } from "./helpers";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
@@ -33,7 +26,6 @@ import {
   setIssueVmRunnerSteps,
   type Db,
   type IssueVm,
-  type IssueVmSpendSettings,
   type Q,
 } from "../src/db";
 import {
@@ -54,25 +46,30 @@ import {
   issueVmName,
   markIssueVmAwakeSteps,
   recordIssueVmSteps,
-  ISSUE_VM_CATALOG,
+  issueVmSizes,
   type IssueVmDrivers,
 } from "../src/issue-vm";
+import { movePluginSettingsSteps, startupPluginSettingsSteps } from "../src/plugin-settings";
 import { fakeVmProvider } from "./fake-vm-provider";
-import { createExeDevVmPlugin, boatCatalogue, type VmProviderPlugin } from "../src/plugins";
+import { createExeDevVmPlugin, exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
+import { TEST_VMS, testOwnVms } from "./vm-providers";
+import { boatCatalogue } from "../packages/plugin-boat/src/catalogue";
+import { type PluginSettingsDeclaration, type VmProviderPlugin } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import {
-  createExeDev,
   createFakeBoat,
   createFakeBootstrap,
-  createFakeExeDev,
   ProvisioningError,
   isProvisioningError,
 } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
+import { createExeDev } from "../packages/plugin-exe-dev/src/client";
 import type { RepositoryVm } from "../src/repository-config";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { sectionSettings, seedSettings } from "./saved-settings";
+import { saveOldSnapshots, savePluginValues } from "./plugin-values";
+import { sectionSettings } from "./saved-settings";
 
 const GIB = 1024 ** 3;
 const closers: (() => Promise<void>)[] = [];
@@ -162,8 +159,7 @@ function cloud(bootstrap = createFakeBootstrap(), boat = createFakeBoat()) {
   return {
     exeDev,
     boat,
-    exeDevVmAdapter: exeDevAdapter(exeDev),
-    boatVmAdapter: fakeBoatAdapter(boat),
+    ...testOwnVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(boat) }),
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,
     clock: { now: Date.now, sleep: async () => undefined },
@@ -177,6 +173,12 @@ test("production startup builds the VM-host and all cloud drivers", async () => 
     "exe-dev",
     "boat",
   ]);
+  // Why: A new Paws has no VM plugin, and work still runs on its own KVM machine.
+  expect(
+    Object.keys(
+      createIssueVmDrivers(db, undefined, { ...cloud(), remoteVms: [], preparedVms: [] }),
+    ),
+  ).toEqual(["host"]);
   const host = createFakeIssueVmDriver();
   expect(createIssueVmDrivers(db, { host }, cloud())).toEqual({ host });
 });
@@ -186,7 +188,7 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
   await member(db);
   const { plugin } = fakeVmProvider();
   const adapter = { ...plugin.adapter, async verifyInbound() {} };
-  const vm = { label: "Test", secret: plugin.secret, namePrefix: "demo-" };
+  const vm = { label: "Test", namePrefix: "demo-" };
   const provider = {
     ...plugin,
     definition: { ...plugin.definition, vm },
@@ -291,6 +293,37 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
 });
 
+test("Stop keeps the guest available for checkpoint and confirmed teardown", async () => {
+  const db = await world();
+  await vmHost(db);
+  const drivers = { host: createFakeIssueVmDriver() };
+  const sweep = createIssueVmSweep(db, { drivers });
+  await tick(db, drivers);
+  await sweep();
+  const [vm] = await vms(db);
+  await db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "runner" }));
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runnerWork).values({
+      runId: "run",
+      runnerId: "runner",
+      workspaceId: "ws",
+      generation: 1,
+      runnerFence: 1,
+      commandId: "command",
+      leaseUntil: Date.now() + 60_000,
+    }),
+  );
+  await setState(db, "cancelled");
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: Date.now() }));
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ teardownConfirmedAt: Date.now() }));
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "asleep", want: "asleep" });
+});
+
 const member = (db: Db) =>
   seed(
     db,
@@ -312,17 +345,6 @@ const member = (db: Db) =>
       }),
   );
 
-const spendSettings = (db: Db, changes: Partial<IssueVmSpendSettings>) =>
-  db.run((q) =>
-    saveIssueVmSpendSettingsSteps(q, {
-      workspaceId: "ws",
-      changes,
-      defaultLimitUsd: 50,
-      updatedBy: "owner",
-      now: Date.now(),
-    }),
-  );
-
 test.each([
   [undefined, 25],
   [12, 25],
@@ -336,7 +358,7 @@ test.each([
   const drivers = { "exe-dev": createIssueVmDrivers(db, undefined, options)["exe-dev"]! };
   await tick(db, drivers, repository(3, 5, requested));
   const hourlyUsd = 0.21 + ((diskGb - 25) * 0.08) / 730.5;
-  expect(issueVmHourlyUsd((await vms(db))[0]!)).toBeCloseTo(hourlyUsd, 12);
+  expect(issueVmHourlyUsd((await vms(db))[0]!, TEST_VMS)).toBeCloseTo(hourlyUsd, 12);
   await createIssueVmSweep(db, { drivers })();
   expect((await vms(db))[0]).toMatchObject({
     provider: "exe-dev",
@@ -348,7 +370,7 @@ test.each([
   const [interval] = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
   expect(interval?.hourlyUsd).toBeCloseTo(hourlyUsd, 12);
   if (requested === undefined)
-    expect(ISSUE_VM_CATALOG.sizes["exe-dev"][2]?.stoppedHourlyUsd).toBeCloseTo(
+    expect(issueVmSizes(TEST_VMS)["exe-dev"]?.[2]?.stoppedHourlyUsd).toBeCloseTo(
       (25 * 0.08) / 730.5,
       12,
     );
@@ -364,10 +386,10 @@ test.each(imageCases)("exe.dev plugin runner image outcome=%s", async (scenario)
   const db = await world();
   await member(db);
   const standalone = scenario === "fallback";
-  await seedSettings(
-    db,
-    `[issue_vm]\nexe_dev_image = ${scenario !== "off"}\nexe_dev_standalone = ${standalone}\n`,
-  );
+  await savePluginValues(db, exeDevVmDefinition, null, {
+    exeDevImage: scenario !== "off",
+    exeDevStandalone: standalone,
+  });
   const release = "3.4.5";
   const bootstrap = createFakeBootstrap({ runnerVersion: release });
   const options = cloud(bootstrap);
@@ -425,7 +447,10 @@ test.each(imageCases)("exe.dev plugin runner image outcome=%s", async (scenario)
 test("a standalone refusal fails issue VM creation without trying pool placement", async () => {
   const db = await world();
   await member(db);
-  await seedSettings(db, "[issue_vm]\nexe_dev_image = true\nexe_dev_standalone = true\n");
+  await savePluginValues(db, exeDevVmDefinition, null, {
+    exeDevImage: true,
+    exeDevStandalone: true,
+  });
   const bootstrap = createFakeBootstrap({ runnerVersion: "3.4.5" });
   const attempts: string[] = [];
   const exeDev = createExeDev({
@@ -438,7 +463,7 @@ test("a standalone refusal fails issue VM creation without trying pool placement
   const drivers = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...cloud(bootstrap),
-      exeDevVmAdapter: exeDevAdapter(exeDev),
+      ...testOwnVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(createFakeBoat()) }),
     })["exe-dev"]!,
   };
   await tick(db, drivers);
@@ -464,7 +489,7 @@ test("exe.dev plugin refusal holds the provider", async () => {
   const drivers = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...cloud(),
-      exeDevVmAdapter: exeDevAdapter(exeDev),
+      ...testOwnVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(createFakeBoat()) }),
     })["exe-dev"]!,
   };
   await tick(db, drivers);
@@ -511,7 +536,7 @@ test("reconcile a lost exe.dev response after rebuilding the plugin driver", asy
   const after = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...options,
-      exeDevVmAdapter: exeDevAdapter(provider),
+      ...testOwnVms({ exeDev: exeDevAdapter(provider), boat: fakeBoatAdapter(createFakeBoat()) }),
     })["exe-dev"]!,
   };
   await createIssueVmSweep(db, { drivers: after })();
@@ -544,7 +569,9 @@ test.each([
   async (_, boatSnapshot) => {
     const db = await world();
     await member(db);
-    if (boatSnapshot) await spendSettings(db, { snapshots: { boat: boatSnapshot } });
+    // Why: An admin saved this one before Boat had settings of its own.
+    if (boatSnapshot) await saveOldSnapshots(db, "ws", { boat: boatSnapshot });
+    await db.transaction((q) => movePluginSettingsSteps(q));
     const options = cloud();
     const drivers = { boat: createIssueVmDrivers(db, undefined, options).boat! };
     const sweep = createIssueVmSweep(db, { drivers });
@@ -1108,8 +1135,8 @@ test.each([
   const db = await world();
   const home = tempHome();
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
-  writeSecretFile(exeDevTokenPath(home), "fake-key");
-  if (scenario !== "missing key") writeSecretFile(boatTokenPath(home), "fake-key");
+  writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-key");
+  if (scenario !== "missing key") writeSecretFile(vmProviderTokenPath(home, "boat"), "fake-key");
   if (scenario !== "default") expect((await orderRequest(db, boatFirst))!.status).toBe(200);
   if (scenario === "held")
     await db.run((q) =>
@@ -1186,19 +1213,23 @@ test("an intake VM accounts for each candidate's test needs within Boat limits",
 
 async function installFake(db: Db, folder: string, small = false) {
   const settings = {
+    schemaVersion: 1,
     scope: "workspace",
-    restartRequired: false,
-    fields: [{ id: "zone", type: "text", label: "Zone", required: true, pattern: "^zone-[0-9]+$" }],
-  } as const;
-
+    schema: {
+      type: "object",
+      properties: small ? { zone: { type: "string", pattern: "^zone-[0-9]+$" } } : {},
+      required: small ? ["zone"] : [],
+    },
+    secrets: [{ id: "token", credentialKind: "api-token", label: "Test key" }],
+  };
   const code = `
     import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
-    import { boatCatalogue } from "${import.meta.resolve("../src/plugins")}";
+    import { boatCatalogue } from "${import.meta.resolve("../packages/plugin-boat/src/catalogue")}";
     export default () => {
       const { plugin } = fakeVmProvider();
       return {
         ...plugin,
-        definition: { ...plugin.definition, vm: { label: "Test",secret:plugin.secret,settings:${JSON.stringify(small ? settings : null)} ?? undefined } },
+        definition: { ...plugin.definition, vm: { label: "Test" }, settings: ${JSON.stringify(settings)} },
         catalogue: !${small} ? boatCatalogue : {
           ...boatCatalogue,
           sizes: () => boatCatalogue.sizes().slice(0,1),
@@ -1247,7 +1278,6 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
   const original = await world();
   const providers = await installFake(original, home, true);
   const plugin = providers[0]!;
-  const settings = plugin.definition.vm!.settings!;
   const saved = await useSettingsStore(home, sectionSettings(original));
   closers.push(async () => saved.release());
   const create = plugin.adapter.create;
@@ -1285,8 +1315,8 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
   expect(await tickCandidates(db, fake, [small.source])).toEqual([]);
   const [vm] = await vms(db);
   expect(vm).toMatchObject({ provider: "fake", spec: { vcpus: 2, memoryGb: 4 } });
-  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-1" }, "ws");
-  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-2" }, "other");
+  await savePluginValues(original, plugin.definition, "ws", { zone: "zone-1" });
+  await savePluginValues(original, plugin.definition, "other", { zone: "zone-2" });
   const name = issueVmName(vm!.id);
   bootstrap.installed.add(name);
   await sweep();
@@ -1349,7 +1379,7 @@ test("only bundled exe.dev stays eligible without an inbound check", async () =>
     ...options,
     installed: { providers: unsafe, bootstrap: options.bootstrap },
   });
-  writeSecretFile(exeDevTokenPath(home), "fake-key");
+  writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-key");
   writeSecretFile(vmProviderTokenPath(home, "fake"), "fake-key");
   expect(enabledIssueVmProviders(drivers, home)).toEqual(["host", "exe-dev"]);
   expect(drivers.fake).toBeUndefined();
@@ -1374,7 +1404,8 @@ test("a packaged provider quota refusal holds only that provider", async () => {
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
   const providers = await installFake(original, home);
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const catalogues = [...TEST_VMS, ...buildIssueVmProviders(providers)];
+  const db = postgresDb(original.orm, undefined, catalogues);
   await member(db);
   providers[0]!.adapter.create = async () => {
     throw Object.assign(new Error("quota"), { status: 402 });
@@ -1479,17 +1510,13 @@ test("first boot receives only options from the workspace that claimed the VM", 
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
   const [provider] = await installFake(original, home, true);
-  const settings = provider!.definition.vm!.settings!;
-  const saved = await useSettingsStore(home, sectionSettings(original));
-  closers.push(async () => saved.release());
-  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-3" }, "ws");
-  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-4" }, "other");
+  const settings = provider!.definition.settings;
   const configurations: unknown[] = [];
   const plugin: VmProviderPlugin = {
     ...provider!,
     definition: {
       ...provider!.definition,
-      vm: { ...provider!.definition.vm!, settings: { ...settings, restartRequired: true } },
+      settings: { ...settings, restartRequired: true },
     },
     runnerBootstrap: {
       kind: "first-boot",
@@ -1509,22 +1536,34 @@ test("first boot receives only options from the workspace that claimed the VM", 
   const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
   await member(db);
   const setup = cloud();
+  await savePluginValues(original, plugin.definition, "ws", { zone: "zone-3" });
+  await savePluginValues(original, plugin.definition, "other", { zone: "zone-4" });
   const drivers = createIssueVmDrivers(db, undefined, {
     ...setup,
     installed: {
       providers,
       bootstrap: setup.bootstrap,
       runnerVersion: "3.4.5",
-      startupVmOptions: readSettingSections(home).vm_options,
+      startupSettings: await original.run(startupPluginSettingsSteps),
     },
   });
-  await saveVmPluginOptions(home, "fake", settings, { zone: "zone-5" }, "ws");
+  await savePluginValues(original, plugin.definition, "ws", { zone: "zone-5" });
   await tick(db, { fake: drivers.fake }, repository(2, 4));
   await createIssueVmSweep(db, { drivers })();
   expect(configurations).toEqual([
     { zoneSettings: { zone: "zone-3" }, startupData: "fixture startup data" },
   ]);
 });
+
+const snapshotSettings: PluginSettingsDeclaration = {
+  schemaVersion: 1,
+  scope: "workspace",
+  schema: {
+    type: "object",
+    properties: { snapshot: { type: "string" }, prepareSnapshot: { type: "boolean" } },
+  },
+  secrets: [{ id: "token", credentialKind: "api-token", label: "Key" }],
+};
 
 async function snapshotProvider() {
   const db = await world();
@@ -1543,7 +1582,7 @@ async function snapshotProvider() {
     ...plugin,
     definition: {
       ...plugin.definition,
-      configSchema: { type: "object", properties: { snapshot: { type: "string" } } },
+      settings: snapshotSettings,
     },
     catalogue: boatCatalogue,
     capabilities: { ...plugin.capabilities, snapshot: true },
@@ -1660,7 +1699,7 @@ test("an installed provider seals, restores, checks and prunes only its own imag
 test("an installed provider honors the workspace snapshot and skips further builds", async () => {
   const w = await snapshotProvider();
   await w.run();
-  await spendSettings(w.db, { snapshots: { fake: "admin-image" } });
+  await savePluginValues(w.db, w.provider.definition, "ws", { snapshot: "admin-image" });
   await w.create();
   expect(w.creates.at(-1)?.snapshot).toBe("admin-image");
   w.versions.runnerVersion = "1.2.4";
@@ -1723,16 +1762,14 @@ test("a missing prepared image on a package provider retries from the base VM", 
 
 test("the builder keeps the startup snapshot preference until restart", async () => {
   const w = await snapshotProvider();
-  const settings = {
-    scope: "workspace",
-    restartRequired: true,
-    fields: [{ id: "prepareSnapshot", type: "boolean", label: "Prepare" }],
-  } as const;
-  const definition = { ...w.provider.definition, vm: { ...w.provider.definition.vm!, settings } };
-  const plugin = { ...w.provider, definition };
-  const startupVmOptions = { "workspace:ws": { fake: { prepareSnapshot: false } } };
-  const job = createVmSnapshots({ ...w.options, plugin, startupVmOptions })!;
-  await job.run(new AbortController().signal);
+  const settings = { ...w.provider.definition.settings!, restartRequired: true };
+  const definition = { ...w.provider.definition, settings };
+  await savePluginValues(w.db, definition, "ws", { prepareSnapshot: false });
+  const startupSettings = await w.db.run(startupPluginSettingsSteps);
+  await savePluginValues(w.db, definition, "ws", { prepareSnapshot: true });
+  const job = () =>
+    createVmSnapshots({ ...w.options, plugin: { ...w.provider, definition }, startupSettings })!;
+  await job().run(new AbortController().signal);
   expect(w.creates).toEqual([]);
 });
 
@@ -1791,7 +1828,7 @@ test.each(["deadline", "live image", "live VM"])(
   },
 );
 
-async function lifetimeVm() {
+async function lifetimeVm(listsSizes = true) {
   const home = tempHome();
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
@@ -1818,7 +1855,7 @@ async function lifetimeVm() {
       billedWhile: "exists",
       price: () => size,
       smallest: () => size,
-      sizes: () => [size],
+      sizes: () => (listsSizes ? [size] : []),
     },
     adapter: {
       ...base!.adapter,
@@ -1937,27 +1974,38 @@ test("an unaffordable installation never makes a provider request", async () => 
   expect(await rows()).toEqual([]);
 });
 
-test("a first-boot plugin receives the reservation before its callback, even when it never allocates", async () => {
-  const { plugin, billing, seen, rows, queue, sweep } = await lifetimeVm();
-  let held = false;
-  plugin.runnerBootstrap = {
-    kind: "first-boot",
-    plan: () => ({ image: "fixture", startPoweredOff: true }),
-    render: () => "fixture startup data",
-  };
-  plugin.adapter.createFirstBoot = async () => {
-    held = (await rows())[0]?.endedAt === null;
-    throw Object.assign(new Error("refused"), { status: 402 });
-  };
-  billing.listOwned = async () => "not_allocated";
-  await queue();
-  await sweep();
-  expect(held).toBe(true);
-  expect((await rows())[0]?.endedAt).toBeNull();
-  await sweep();
-  expect(seen.deleted).toEqual([]);
-  expect((await rows())[0]?.cleanup).toBe("not_allocated");
-});
+test.each([
+  ["that lists its sizes", true],
+  ["that lists no sizes", false],
+])(
+  "a first-boot plugin %s receives the reservation before its callback, even when it never allocates",
+  async (_name, listsSizes) => {
+    const { plugin, billing, seen, rows, queue, sweep } = await lifetimeVm(listsSizes);
+    let held = false;
+    plugin.runnerBootstrap = {
+      kind: "first-boot",
+      plan: () => ({ image: "fixture", startPoweredOff: true }),
+      render: () => "fixture startup data",
+    };
+    plugin.adapter.createFirstBoot = async () => {
+      held = (await rows())[0]?.endedAt === null;
+      throw Object.assign(new Error("refused"), { status: 402 });
+    };
+    billing.listOwned = async () => "not_allocated";
+    const { catalogue } = plugin;
+    plugin.catalogue = { ...catalogue, sizes: () => [], smallest: () => null };
+    expect(issueVmDriverProblem(plugin)).toBe("The plugin offers no VM sizes.");
+    plugin.catalogue = catalogue;
+    expect(issueVmDriverProblem(plugin)).toBeNull();
+    await queue();
+    await sweep();
+    expect(held).toBe(true);
+    expect((await rows())[0]?.endedAt).toBeNull();
+    await sweep();
+    expect(seen.deleted).toEqual([]);
+    expect((await rows())[0]?.cleanup).toBe("not_allocated");
+  },
+);
 
 test("an open allocation stays with its installation when a provider changes accounts", async () => {
   const { db, plugin, seen, rows, queue, sweep, advance } = await lifetimeVm();
@@ -2012,8 +2060,9 @@ test("a stale process cannot reserve with an uninstalled package", async () => {
 test("a lifetime provider cannot create from a withdrawn workspace image", async () => {
   const { db, plugin, seen, rows, queue, sweep } = await lifetimeVm();
   plugin.capabilities = { ...plugin.capabilities, snapshot: true };
+  plugin.definition = { ...plugin.definition, settings: snapshotSettings };
   await queue();
-  await spendSettings(db, { snapshots: { fake: "previous" } });
+  await savePluginValues(db, plugin.definition, "ws", { snapshot: "previous" });
   const run = db.run;
   let changed = false;
   db.run = async (query) => {
@@ -2026,7 +2075,7 @@ test("a lifetime provider cannot create from a withdrawn workspace image", async
     ) {
       changed = true;
       db.run = run;
-      await spendSettings(db, { snapshots: { fake: null } });
+      await savePluginValues(db, plugin.definition, "ws", { snapshot: "" });
     }
     return result;
   };

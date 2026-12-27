@@ -1,11 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { appResponse, appState } from "./app-state";
-import {
-  loadHootIntegration as parseHootConfig,
-  createHootApp,
-  type HootConfig,
-  type ConnectedApp,
-} from "../plugins";
+import type { ConnectedApp } from "../plugins";
+import { loadHootIntegration as parseHootConfig, type HootConfig } from "./hoot-settings";
 import { openSecret } from "../credentials";
 import {
   hootItemState,
@@ -47,6 +43,27 @@ const servicePath = (path: string) =>
 export const APP_CALLBACK_PATH = "/auth/paws/callback";
 export const loadHootIntegration = (env: Record<string, string | undefined>) =>
   parseHootConfig(env, APP_CALLBACK_PATH);
+
+export type HootSetup = Readonly<{ config: HootConfig | null; problem: string | null }>;
+
+/* Invariant: Settings that can't be used never stop Paws. Hoot's paths then answer 404 and the prerequisite checks say what to do. */
+export function hootSetup(env: Record<string, string | undefined>, installed: boolean): HootSetup {
+  try {
+    const config = loadHootIntegration(env);
+    if (!config || installed) return { config, problem: null };
+  } catch (error) {
+    if (installed)
+      return {
+        config: null,
+        problem: `Hoot is off. ${error instanceof Error ? error.message : "Check its settings."} Then restart Paws.`,
+      };
+  }
+  return {
+    config: null,
+    problem:
+      "The PAWS_HOOT settings are set, but the Hoot plugin isn't running. Its links stay saved. An admin has to install @pmdroid/paws-plugin-hoot, or see under Workspace › Plugins why it isn't running, and restart Paws.",
+  };
+}
 
 // Security: Old service bearers bind these exact fields. Dropping one would widen their scope.
 function scopedTokenDigest(config: HootConfig, token: string) {
@@ -109,8 +126,9 @@ export async function retireHootSignIns(store: Db, secretsDir: string, send = fe
   if (claimed && ok) await store.transaction((q) => deleteSettingSteps(q, revokeWarning));
 }
 
-export async function hootChecks(store: Db, config: HootConfig | null) {
+export async function hootChecks(store: Db, { config, problem }: HootSetup) {
   const rows = [];
+  if (problem !== null) rows.push({ name: "Hoot", ok: false, detail: problem });
   if (config?.creates === null) rows.push({ name: "Hoot", ok: false, detail: hootDisabled });
   if (await readSetting(store, revokeWarning))
     rows.push({
@@ -125,7 +143,7 @@ export async function hootChecks(store: Db, config: HootConfig | null) {
 export function createHootIntegration(options: {
   config: HootConfig;
   secretsDir?: string;
-  app?: { app: ConnectedApp; current(): Promise<boolean> } | undefined;
+  app: { app: ConnectedApp; current(): Promise<boolean> };
   tracker: LinearProjectIssues | null;
   store: Db;
   enabled: () => Promise<boolean>;
@@ -136,7 +154,7 @@ export function createHootIntegration(options: {
   ) => Promise<HootIssueActor | null>;
 }) {
   const { config, tracker, store } = options;
-  const bundled = createHootApp();
+  const { app } = options.app;
   const scope = config.linear?.scope ?? null;
   const links = createHootLinks({ config, store, member: options.member });
   const work = createHootWork({
@@ -212,7 +230,7 @@ export function createHootIntegration(options: {
     active++;
     try {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
-      const installed = async () => !options.app || (await options.app.current());
+      const installed = () => options.app.current();
       if (!(await installed())) return fail(404, "Not found.");
       if (!(await options.enabled())) return unavailable();
       if (browser) return await links.browser(request, location, signal);
@@ -246,7 +264,6 @@ export function createHootIntegration(options: {
           const limited = overBudget();
           if (limited) return limited;
         }
-        const app = options.app?.app ?? bundled;
         let open = true;
         let used = false;
         const member = async () =>

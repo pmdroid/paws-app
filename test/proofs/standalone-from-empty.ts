@@ -1,3 +1,4 @@
+import { ownAgents } from "../plugin-sources";
 import { runner } from "./candidate-ci-shards";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -33,8 +34,7 @@ export default {
   summary:
     "From an empty GitHub workspace, answer a question after restart and merge on an issue VM.",
   env: { PAWS_SIGN_IN: "github" },
-  forbidLinear: true,
-  startupGates: merged.startupGates,
+  admission: merged.admission,
   runnerSetup: () => ({
     eligibleRunner: async () => null,
     issueVm: function* (q, itemId, now, options) {
@@ -91,8 +91,11 @@ export default {
     const api = createAccountManagement({
       store: db,
       secretsDir: join(root, "secrets"),
-      checkApiKey: async () => true,
-      checkClaudeToken: async () => true,
+      providers: ownAgents(
+        undefined,
+        async () => true,
+        async () => new Response(),
+      ),
     });
     for (const [agent, action, body] of [
       ["codex", "api-key", { key: "fake-codex-key" }],

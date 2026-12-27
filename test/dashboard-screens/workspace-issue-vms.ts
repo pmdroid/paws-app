@@ -1,4 +1,5 @@
-import { ISSUE_VM_CATALOG } from "../../src/issue-vm";
+import { TEST_VMS } from "../vm-providers";
+import { issueVmCatalog } from "../../src/issue-vm/resources";
 import { statusApi, type Screen } from "./screen";
 
 const now = "2026-12-21T22:15:00.000Z";
@@ -24,6 +25,7 @@ const own = [
   {
     ...vm,
     provider: "boat",
+    providerLabel: "Boat",
     state: "asleep",
     phase: "asleep",
     identifier: "ACME-2476",
@@ -36,6 +38,7 @@ const theirs = {
   ...vm,
   memberName: "Jonas Weber",
   provider: "exe-dev",
+  providerLabel: "exe.dev",
   state: "creating",
   phase: "booting",
   identifier: "ACME-3133",
@@ -98,7 +101,7 @@ const shared = {
     spentUsd: 128.4,
     monthlyLimitUsd: 500,
     prices: { "exe-dev": 0.21, boat: 0.036 },
-    catalog: ISSUE_VM_CATALOG,
+    catalog: issueVmCatalog(TEST_VMS),
   },
 };
 const admin = {

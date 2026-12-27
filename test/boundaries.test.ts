@@ -30,6 +30,20 @@ describe("module boundaries", () => {
     expect(nodeImports).toEqual([]);
   });
 
+  test("only the settings migration and the drivers of its own VMs name a VM provider of Paws", () => {
+    const named = ["config", "settings", "issue-vm", "dashboard"]
+      .flatMap((module) => walk(join(SRC, module)))
+      .filter((file) => !relative(SRC, file).startsWith(join("dashboard", "dist")))
+      .filter((file) => /boat|exe-?_?\.?dev/i.test(`${file}\n${readFileSync(file, "utf8")}`))
+      .map((file) => relative(SRC, file))
+      .sort();
+    expect(named).toEqual([
+      join("config", "vm-options-migration.ts"),
+      join("issue-vm", "index.ts"),
+      join("issue-vm", "own-vms.ts"),
+    ]);
+  });
+
   test("every src directory has a boundary file and every boundary file names a src directory", () => {
     const directories = readdirSync(SRC)
       .filter((entry) => statSync(join(SRC, entry)).isDirectory())
@@ -295,58 +309,102 @@ describe("plugin import boundary", () => {
     }
     expect(violations).toEqual([]);
   });
+
+  test("a plugin package only imports the API and its own files", () => {
+    const violations = pluginPackages().flatMap((root) =>
+      walk(join(root, "src"))
+        .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !file.endsWith(".test.ts"))
+        .flatMap((file) => pluginImportViolations(root, file, readFileSync(file, "utf8"))),
+    );
+    expect(violations).toEqual([]);
+  });
+
+  test("the core imports the plugin packages only through src/plugins/index.ts", () => {
+    const packages = pluginPackages();
+    const importers = coreSources({ tests: true })
+      .filter(({ file, source }) => packages.some((root) => packageReferences(root, file, source)))
+      .map(({ file }) => relative(SRC, file));
+    expect(importers).toEqual(["plugins/index.ts"]);
+  });
+
+  test("Paws ships none of its plugins", () => {
+    const file = join(SRC, "plugins/index.ts");
+    let source = readFileSync(file, "utf8");
+    // Why: Runners still start their own copy of each agent, and it needs these parts.
+    for (const part of [
+      "claude/src/session",
+      "codex/src/session",
+      "opencode/src/session",
+      "codex/src/plugin",
+    ]) {
+      expect(source).toContain(`"../../packages/plugin-${part}"`);
+      source = source.replace(`"../../packages/plugin-${part}"`, `"runner"`);
+    }
+    const shipped = pluginPackages()
+      .filter((root) => packageReferences(root, file, source))
+      .map((root) => relative(PACKAGES, root).replace(/^plugin-/, ""));
+    expect(shipped).toEqual([]);
+  });
 });
 
 const GITHUB = join(PACKAGES, "plugin-github");
-const GITHUB_REGISTRATION = "code-host/bundled.ts";
-const GITHUB_EXCEPTIONS = [
-  // Why: Sign-in with GitHub has no plugin interface yet. PAS-4608 gives it one and removes this entry.
-  "auth/hosted-app.ts",
+
+/* Why: These reach more of Paws than a plugin may, so each has its own checks. */
+const HOSTED_PACKAGES = ["plugin-github", "plugin-linear"];
+
+function pluginPackages(): string[] {
+  return readdirSync(PACKAGES)
+    .filter((name) => !HOSTED_PACKAGES.includes(name))
+    .map((name) => join(PACKAGES, name))
+    .filter((root) => existsSync(join(root, "src")));
+}
+
+function coreSources({ tests = false } = {}) {
+  return walk(SRC)
+    .filter((file) => /\.[cm]?tsx?$/.test(file) && (tests || !/\.test\.tsx?$/.test(file)))
+    .map((file) => ({ file, source: readFileSync(file, "utf8") }));
+}
+
+const GITHUB_ENGINE = "code-host/engine.ts";
+/* Why: Paws knows the package's types and the version it can run, but takes the code from the installed package. */
+const ENGINE_IMPORTS = [
+  'import type { gitHub } from "../../packages/plugin-github/src";\n',
+  'import { GITHUB_ENGINE_VERSION } from "../../packages/plugin-github/src/engine-version";\n',
 ];
 
 /* Why: Every relative path in the file counts, so a dynamic import and a require are found too. */
-function gitHubReferences(file: string, source: string): number {
+function packageReferences(root: string, file: string, source: string): number {
   const paths = [...source.matchAll(/["'`](\.[^"'`\n]+)["'`]/g)].filter(([, path]) =>
-    isWithin(GITHUB, resolve(dirname(file), path!)),
+    isWithin(root, resolve(dirname(file), path!)),
   );
-  const names = source.matchAll(
-    /(?:from|import|require)\s*\(?\s*["'`]@pmdroid\/paws-plugin-github\b/g,
-  );
-  return paths.length + [...names].length;
+  const names = [
+    ...source.matchAll(/(?:from|import|require)\s*\(?\s*["'`]@pmdroid\/paws-([^"'`/]+)/g),
+  ].filter(([, name]) => name === relative(PACKAGES, root));
+  return paths.length + names.length;
 }
 
-function gitHubImportViolations(
-  sources: readonly { file: string; source: string }[],
-  exceptions: readonly string[] = GITHUB_EXCEPTIONS,
-): string[] {
-  const found = new Map(
-    sources.map(({ file, source }) => [relative(SRC, file), gitHubReferences(file, source)]),
-  );
-  const violations = [...found]
-    .filter(([file, count]) => {
-      if (file === GITHUB_REGISTRATION) return count !== 1;
-      return count > 0 && !exceptions.includes(file);
-    })
-    .map(([file, count]) =>
-      file === GITHUB_REGISTRATION
-        ? `${file} must import packages/plugin-github once, not ${count} times`
-        : `${file} must not import packages/plugin-github; ask the active code host`,
-    );
-  for (const file of exceptions)
-    if (!found.get(file))
-      violations.push(`${file} no longer imports GitHub; remove it from GITHUB_EXCEPTIONS`);
-  return violations;
+function gitHubReferences(file: string, source: string): number {
+  return packageReferences(GITHUB, file, source);
+}
+
+function gitHubImportViolations(sources: readonly { file: string; source: string }[]): string[] {
+  return sources.flatMap(({ file, source }) => {
+    const name = relative(SRC, file);
+    if (name === GITHUB_ENGINE) {
+      const other = ENGINE_IMPORTS.reduce((rest, line) => rest.replace(line, ""), source);
+      return gitHubReferences(file, other)
+        ? [`${name} may take only types and the engine version from packages/plugin-github`]
+        : [];
+    }
+    return gitHubReferences(file, source)
+      ? [`${name} must not import packages/plugin-github; ask the active code host`]
+      : [];
+  });
 }
 
 describe("GitHub package", () => {
-  const core = () =>
-    walk(SRC)
-      .filter((file) => /\.[cm]?tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
-      .map((file) => ({ file, source: readFileSync(file, "utf8") }));
-
-  test("only the line that registers it and sign-in import it", () => {
-    expect(GITHUB_EXCEPTIONS).toHaveLength(1);
-    expect(gitHubImportViolations(core())).toEqual([]);
+  test("only the engine check knows it", () => {
+    expect(gitHubImportViolations(coreSources())).toEqual([]);
   });
 
   test("a trial import in the core fails, however it is written", () => {
@@ -360,27 +418,25 @@ describe("GitHub package", () => {
       'const loaded = require("../../packages/plugin-github");',
       'import { gitHub } from "@pmdroid/paws-plugin-github/src";',
     ])
-      expect(gitHubImportViolations([...core(), { file, source }]), source).toEqual([
+      expect(gitHubImportViolations([...coreSources(), { file, source }]), source).toEqual([
         "merge/example.ts must not import packages/plugin-github; ask the active code host",
       ]);
     expect(gitHubReferences(file, 'import { gitHub } from "../code-host/github";')).toBe(0);
   });
 
-  test("names a second registration and a stale exception", () => {
+  test("the engine check can't bring its code into Paws", () => {
     const line = 'import { gitHub } from "../../packages/plugin-github/src";\n';
     expect(
-      gitHubImportViolations(
-        [{ file: join(SRC, GITHUB_REGISTRATION), source: line.repeat(2) }],
-        ["auth/gone.ts"],
-      ),
+      gitHubImportViolations([
+        { file: join(SRC, GITHUB_ENGINE), source: ENGINE_IMPORTS.join("") + line },
+      ]),
     ).toEqual([
-      "code-host/bundled.ts must import packages/plugin-github once, not 2 times",
-      "auth/gone.ts no longer imports GitHub; remove it from GITHUB_EXCEPTIONS",
+      "code-host/engine.ts may take only types and the engine version from packages/plugin-github",
     ]);
   });
 
-  // Why: The runner's archive holds src and not packages, so an import from there would stop it from starting.
-  test("the runner needs none of the packages", async () => {
+  // Why: deploy/linux/package.py leaves this package out of the runner's archive, so an import would stop the runner from starting.
+  test("the runner doesn't load it", async () => {
     const loaded: string[] = [];
     await Bun.build({
       entrypoints: ["runner-cli/main.ts", "acp/ask-team-mcp.ts", "process/process-anchor.ts"].map(
@@ -392,9 +448,10 @@ describe("GitHub package", () => {
         {
           name: "record",
           setup(builder) {
-            builder.onLoad({ filter: /\.ts$/ }, async ({ path }) => {
+            builder.onLoad({ filter: /\.(ts|json)$/ }, async ({ path }) => {
               loaded.push(path);
-              return { loader: "ts", contents: await Bun.file(path).text() };
+              const loader = path.endsWith(".json") ? "json" : "ts";
+              return { loader, contents: await Bun.file(path).text() };
             });
           },
         },
@@ -402,7 +459,13 @@ describe("GitHub package", () => {
     });
     expect(loaded).toContain(join(SRC, "runner-cli", "main.ts"));
     expect(loaded.length).toBeGreaterThan(100);
-    expect(loaded.filter((path) => isWithin(PACKAGES, path))).toEqual([]);
+    expect(loaded.filter((path) => isWithin(GITHUB, path))).toEqual([]);
+    // Why: The archive holds only src of each plugin package.
+    expect(
+      loaded
+        .filter((path) => isWithin(PACKAGES, path))
+        .filter((path) => relative(PACKAGES, path).split(sep)[1] !== "src"),
+    ).toEqual([]);
   });
 
   test("it imports only the plugin interface and its own files", () => {
@@ -422,47 +485,47 @@ describe("GitHub package", () => {
   });
 });
 
+describe("Linear package", () => {
+  const LINEAR = join(PACKAGES, "plugin-linear");
+
+  test("only src/linear imports it", () => {
+    const importers = walk(SRC)
+      .filter((file) => file.endsWith(".ts") && moduleOf(file) !== "linear")
+      .filter((file) => packageReferences(LINEAR, file, readFileSync(file, "utf8")) > 0)
+      .map((file) => relative(SRC, file));
+    expect(importers).toEqual([]);
+    const loaded = 'await import("../../packages/plugin-linear/src/index.ts");';
+    expect(packageReferences(LINEAR, join(SRC, "merge", "example.ts"), loaded)).toBe(1);
+  });
+
+  test("it imports only the plugin interface and its own files", () => {
+    const interfaces = [join(PLUGINS, "api"), join(PLUGINS, "bundled-host")];
+    const own = walk(join(LINEAR, "src")).filter((file) => !file.endsWith(".test.ts"));
+    expect(own.length).toBeGreaterThan(0);
+    expect(
+      own.flatMap((file) =>
+        pluginImportViolations(LINEAR, file, readFileSync(file, "utf8"), interfaces),
+      ),
+    ).toEqual([]);
+  });
+});
+
 const LINEAR_IMPORTERS = [
   "index.ts",
-  "intake/dependencies.ts",
-  "intake/intake.ts",
-  "intake/parent-delegation.ts",
-  "intake/reconciliation.ts",
-  "loop/artifacts.ts",
-  "loop/dispatch.ts",
-  "loop/failed-issue-sweep.ts",
-  "loop/github-integration.ts",
-  "loop/input-files.ts",
-  "loop/issue-split.ts",
-  "loop/linear-administration.ts",
-  "loop/linear-comments.ts",
-  "loop/linear-link-ask.ts",
-  "loop/linear-notification-context.ts",
-  "loop/linear-routing.ts",
-  "loop/linear-task-access.ts",
-  "loop/linear-tools.ts",
-  "loop/linked-pull.ts",
   "loop/orchestrator.ts",
-  "loop/progress-posts.ts",
-  "loop/project-teams.ts",
   "loop/session-activity.ts",
-  "loop/untrusted-feedback.ts",
-  "loop/wait-notes.ts",
   "onboarding/reconnect.ts",
   "onboarding/route.ts",
   "server/hoot-integration.ts",
   "server/hoot-links.ts",
   "server/issue-vm-debug.ts",
   "server/serve.ts",
-  "source-wiring/adopt-linear.ts",
+  "source-wiring/linear-sign-in-auth.ts",
   "source-wiring/wiring.ts",
   "workspace/access.ts",
-  "workspace/administration.ts",
-  "workspace/assignments.ts",
   "workspace/eligibility.ts",
   "workspace/linear-actions.ts",
   "workspace/member-sync.ts",
-  "workspace/runtime.ts",
 ];
 
 function importsLinear(file: string, source: string): boolean {
@@ -507,8 +570,8 @@ describe("Linear imports", () => {
 
 /* Invariant: Export libraries stay inside their exporters so they can leave core. */
 const EXPORT_LIBRARIES: readonly { pattern: RegExp; owners: readonly string[] }[] = [
-  { pattern: /^hyparquet/, owners: ["plugins/builtins/parquet/"] },
-  { pattern: /^@(opentelemetry|grpc)\//, owners: ["plugins/builtins/opentelemetry/"] },
+  { pattern: /^hyparquet/, owners: ["../packages/plugin-cost-export/"] },
+  { pattern: /^@(opentelemetry|grpc)\//, owners: ["../packages/plugin-opentelemetry/"] },
 ];
 
 function exportLibraryViolations(file: string, source: string): string[] {
@@ -533,7 +596,7 @@ describe("export library boundary", () => {
     ).toEqual(["loop/a.ts imports @opentelemetry/api"]);
     expect(
       exportLibraryViolations(
-        at("plugins/builtins/parquet/index.ts"),
+        at("../packages/plugin-cost-export/src/plugin.ts"),
         'import "hyparquet-writer";',
       ),
     ).toEqual([]);
@@ -560,7 +623,7 @@ describe("export library boundary", () => {
           loaded.push(`${relative(SRC, file)} loads ${path}`);
       }
     }
-    expect(files).toContain(join(SRC, "plugins/builtins/opentelemetry/index.ts"));
+    expect(files).toContain(join(SRC, "plugins/shipped.ts"));
     expect(loaded).toEqual([]);
   });
 });

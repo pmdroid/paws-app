@@ -2,15 +2,17 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { getWorkItemSteps, sessionActivitySteps } from "../../src/db";
 import { listWorkItemFiles, WORK_FILES_API_PATH } from "../../src/work-files";
-import { migratedHome } from "../helpers";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
   addVmHost,
+  homeWithClaude,
   filesHolding,
   machineEnv,
   openPaws,
   reachable,
   say,
+  spaced,
+  waitCalmly,
 } from "./fixtures/standalone-paws";
 import type { Proof } from "./harness";
 
@@ -54,7 +56,7 @@ export default {
     const network = refuseNetwork(root, reachable);
     const closers: (() => Promise<unknown>)[] = [];
     try {
-      const home = await migratedHome(join(root, "paws"));
+      const home = await homeWithClaude(root);
       const env = machineEnv(root, home, network.path);
 
       const first = await openPaws(env);
@@ -91,10 +93,12 @@ export default {
         Object.fromEntries(
           await Promise.all(MODES.map(async (mode) => [mode, (await read(work[mode]))?.state])),
         );
-      await proof.waitFor(
+      const look = spaced(first.look);
+      await waitCalmly(
+        proof,
         "the three pieces of work settle",
         async () => {
-          await first.look();
+          await look();
           return Object.values(await states()).every((state) => SETTLED.includes(String(state)));
         },
         120_000,

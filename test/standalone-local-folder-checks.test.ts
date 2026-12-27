@@ -12,6 +12,7 @@ import {
   rmSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -520,6 +521,8 @@ test("no program that the folder names ever runs", async () => {
     return `[${section}${rest.length ? ` "${rest.join(".")}"` : ""}]\n\t${key.slice(at + 1)} = ${value}\n`;
   });
   appendFileSync(join(path, ".git/config"), text.join(""));
+  // Why: Git reads a file for sure, and so runs its filter, when its time isn't the one that Git keeps.
+  utimesSync(join(path, "staged.txt"), 1, 1);
 
   const state = folderState(path);
   const local = folders();

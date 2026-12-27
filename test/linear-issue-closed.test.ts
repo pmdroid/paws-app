@@ -5,29 +5,16 @@ import {
   beginMergeCall,
   endMergeCall,
   drainCommands,
-  bindLinearSessionTask,
   getWorkItem,
   listJobs,
-  listOutbox,
   recordConfirmedRemoteMerge,
-  recordLinearInstallation,
   setJournalSink,
 } from "../src/db";
-import { intakeDelegatedIssue } from "../src/intake";
-import {
-  createFakeTracker,
-  createInboxStore,
-  linearIssueClosedEvent,
-  parseAgentEvent,
-  parseLinearIssueClosed,
-  parsePolledUndelegation,
-  startCatchUpPoller,
-  type AcceptedLinearEvent,
-  type IntakeSighting,
-} from "../src/linear";
-import { closeClosedIssueTasks, issueClosedResponse, stopUndelegatedIssue } from "../src/loop";
-import { tempHome } from "./helpers";
+import { linearIssueClosedEvent, parseAgentEvent, parseLinearIssueClosed } from "../src/linear";
+import { closeClosedIssueTasks, issueClosedResponse } from "../src/loop";
+import { saveAndStartWork } from "../src/work-start";
 import { tempStore } from "./pglite";
+import { TEST_STARTER, TEST_WORKSPACE, postedTexts, seedTestWorkspace } from "./start-work";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -36,31 +23,22 @@ afterEach(async () => {
 const scope = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
 
 async function fixture() {
-  const home = tempHome();
   const { db, close } = await tempStore();
   cleanup.push(close);
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "issue",
-      identifier: "ENG-1",
-      title: "Task",
-      description: null,
-      subIssues: [],
-    },
-  ]);
-  const task = await intakeDelegatedIssue(db, tracker, { linearIssueId: "issue" });
-  if (!task.ok) throw new Error("Unexpected issue cycle");
-  await recordLinearInstallation(db, {
-    ...scope,
-    sessionId: "session",
-    teamId: "team",
-    observedAtMs: 1,
+  await seedTestWorkspace(db);
+  const started = await saveAndStartWork(db, {
+    actor: { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER },
+    title: "Task",
+    brief: "Task",
+    mode: "code",
+    source: { provider: "linear", externalId: "issue", key: "ENG-1" },
+    idempotencyKey: "start:issue",
   });
-  await bindLinearSessionTask(db, "session", task.delegation.id, { actorId: "human" });
+  if (!started.ok) throw new Error(started.refusal.message);
   const journal: string[] = [];
   const restore = setJournalSink((line) => journal.push(line));
   cleanup.push(restore);
-  return { home, db, task, item: task.items[0]!, journal };
+  return { db, item: started.item, journal };
 }
 
 function issueUpdate(stateType: string, updatedFrom: Record<string, unknown> = { stateId: "old" }) {
@@ -98,10 +76,7 @@ test("an issue moved to Canceled cancels a queued task", async () => {
   expect(outcomes).toEqual([{ itemId: f.item.id, outcome: "cancelled" }]);
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("cancelled");
   expect(notified).toEqual([f.item.id]);
-  const responses = (await listOutbox(f.db)).filter(
-    (row) => (row.payload as { kind?: string }).kind === "response",
-  );
-  expect(responses.map((row) => (row.payload as { body: string }).body)).toEqual([
+  expect((await postedTexts(f.db, "response")).map((text) => text.body)).toEqual([
     issueClosedResponse("cancelled", "Linear"),
   ]);
   expect(f.journal.some((line) => line.includes("ENG-1 cancelled"))).toBe(true);
@@ -119,10 +94,7 @@ test("a failed task whose issue moves to Duplicate is cancelled with the cancele
     await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), { notify: () => {} }),
   ).toEqual([{ itemId: f.item.id, outcome: "cancelled" }]);
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("cancelled");
-  const responses = (await listOutbox(f.db)).filter(
-    (row) => (row.payload as { kind?: string }).kind === "response",
-  );
-  expect(responses.map((row) => (row.payload as { body: string }).body)).toEqual([
+  expect((await postedTexts(f.db, "response")).map((text) => text.body)).toEqual([
     issueClosedResponse("cancelled", "Linear"),
   ]);
 });
@@ -161,10 +133,7 @@ test("Done cancels a merge-queue task without a confirmed merge and completes it
     await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), { notify: () => {} }),
   ).toEqual([{ itemId: f.item.id, outcome: "cancelled" }]);
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("cancelled");
-  const responses = (await listOutbox(f.db)).filter(
-    (row) => (row.payload as { kind?: string }).kind === "response",
-  );
-  expect(responses.map((row) => (row.payload as { body: string }).body)).toEqual([
+  expect((await postedTexts(f.db, "response")).map((text) => text.body)).toEqual([
     issueClosedResponse("completed", "Linear"),
   ]);
   expect(
@@ -176,7 +145,7 @@ test("Done cancels a merge-queue task without a confirmed merge and completes it
   ).toBe(true);
 });
 
-test("a task created after the issue closed is a later delegation and stays", async () => {
+test("a task created after the issue closed belongs to a later start and stays", async () => {
   const f = await fixture();
   const outcomes = await closeClosedIssueTasks(
     f.db,
@@ -190,139 +159,6 @@ test("a task created after the issue closed is a later delegation and stays", as
     { notify: () => {} },
   );
   expect(outcomes).toEqual([]);
-  expect((await getWorkItem(f.db, f.item.id))?.state).toBe("queued");
-});
-
-test("the catch-up poll closes the tasks of an issue whose webhook was missed", async () => {
-  const f = await fixture();
-  await applyWorkItemEvent(f.db, f.item.id, "start_timed_out");
-  const store = createInboxStore(f.db);
-  const closedAtMs = Date.now() + 1_000;
-  const sighting: IntakeSighting = {
-    sessions: [],
-    issues: [
-      {
-        id: "issue",
-        identifier: "ENG-1",
-        updatedAtMs: closedAtMs,
-        labeled: false,
-        delegated: false,
-        closed: { stateType: "completed", closedAtMs },
-      },
-      {
-        id: "unrelated",
-        identifier: "ENG-9",
-        updatedAtMs: closedAtMs,
-        labeled: false,
-        delegated: false,
-        closed: { stateType: "completed", closedAtMs },
-      },
-    ],
-    comments: [],
-    activities: [],
-    budget: null,
-    caughtUp: true,
-    queried: true,
-  };
-  const seen: AcceptedLinearEvent[] = [];
-  const poller = startCatchUpPoller({
-    source: { poll: async () => sighting },
-    store,
-    db: f.db,
-    onEvent: async (event) => {
-      seen.push(event);
-      const closed = parseLinearIssueClosed(event);
-      if (closed)
-        await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), { notify: () => {} });
-      return false;
-    },
-    sleeper: { wait: () => new Promise(() => {}), wake: () => {} },
-  });
-  cleanup.push(() => void poller.stop());
-  await poller.pollNow();
-  expect(seen.map((event) => event.issueId)).toEqual(["issue"]);
-  expect((await getWorkItem(f.db, f.item.id))?.state).toBe("cancelled");
-  expect(await store.get(seen[0]!.dedupeKey)).not.toBeNull();
-  expect((await store.listUnhandled()).map((event) => event.dedupeKey)).not.toContain(
-    seen[0]!.dedupeKey,
-  );
-});
-
-test("the catch-up poll stops the queued task of an issue no longer delegated to Paws", async () => {
-  const f = await fixture();
-  const store = createInboxStore(f.db);
-  const updatedAtMs = Date.now() + 1_000;
-  const issue = { identifier: "ENG-1", updatedAtMs, delegated: false, closed: null };
-  const sighting: IntakeSighting = {
-    sessions: [],
-    issues: [
-      { ...issue, id: "issue", labeled: false, undelegated: true },
-      { ...issue, id: "unrelated", labeled: false, undelegated: true },
-    ],
-    comments: [],
-    activities: [],
-    budget: null,
-    caughtUp: true,
-    queried: true,
-  };
-  const seen: AcceptedLinearEvent[] = [];
-  const stopped: string[] = [];
-  const poller = startCatchUpPoller({
-    source: { poll: async () => sighting },
-    store,
-    db: f.db,
-    onEvent: async (event) => {
-      seen.push(event);
-      const undelegation = parsePolledUndelegation(event, scope.appUserId, scope.organizationId);
-      if (undelegation)
-        await stopUndelegatedIssue(f.db, undelegation, {
-          notify: (command) => stopped.push(command.itemId),
-        });
-      return false;
-    },
-    sleeper: { wait: () => new Promise(() => {}), wake: () => {} },
-  });
-  cleanup.push(() => void poller.stop());
-  await poller.pollNow();
-  expect(seen.map((event) => event.issueId)).toEqual(["issue"]);
-  expect(stopped).toEqual([f.item.id]);
-  expect((await getWorkItem(f.db, f.item.id))?.state).toBe("cancelled");
-  expect(await store.listUnhandled()).toEqual([]);
-});
-
-test("the catch-up poll leaves a task alone while its issue is delegated or labeled", async () => {
-  const f = await fixture();
-  const updatedAtMs = Date.now() + 1_000;
-  const issue = { id: "issue", identifier: "ENG-1", updatedAtMs, closed: null };
-  const seen: AcceptedLinearEvent[] = [];
-  for (const state of [
-    { delegated: true, undelegated: false, labeled: false },
-    { delegated: false, undelegated: true, labeled: true },
-  ]) {
-    const poller = startCatchUpPoller({
-      source: {
-        poll: async () => ({
-          sessions: [],
-          issues: [{ ...issue, ...state }],
-          comments: [],
-          activities: [],
-          budget: null,
-          caughtUp: true,
-          queried: true,
-        }),
-      },
-      store: createInboxStore(f.db),
-      db: f.db,
-      onEvent: async (event) => {
-        if (parsePolledUndelegation(event, scope.appUserId, scope.organizationId)) seen.push(event);
-        return false;
-      },
-      sleeper: { wait: () => new Promise(() => {}), wake: () => {} },
-    });
-    cleanup.push(() => void poller.stop());
-    await poller.pollNow();
-  }
-  expect(seen).toEqual([]);
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("queued");
 });
 
@@ -340,7 +176,7 @@ describe("parseLinearIssueClosed", () => {
   });
 });
 
-for (const exit of ["closed", "undelegated"] as const) {
+for (const exit of ["closed", "withdrawn"] as const) {
   test(`an issue ${exit} during a merge records a deferred cancel without interrupting the call`, async () => {
     const f = await fixture();
     await applyWorkItemEvent(f.db, f.item.id, "dispatched");
@@ -349,39 +185,25 @@ for (const exit of ["closed", "undelegated"] as const) {
     const now = Date.now() + 1_000;
     await beginMergeCall(f.db, f.item.id, "head", now);
     let notified = 0;
-    const interrupted: string[] = [];
     const options = {
       notify: () => {
         notified++;
       },
-      interrupt: async (id: string) => {
-        interrupted.push(id);
-      },
+      now: () => now,
     };
-    if (exit === "closed") {
-      const closed = parseLinearIssueClosed(
+    const closed = linearIssueClosedEvent(
+      parseLinearIssueClosed(
         parseAgentEvent(JSON.stringify(issueUpdate("canceled")), "closed", now)!,
-      )!;
-      expect(
-        await closeClosedIssueTasks(f.db, linearIssueClosedEvent(closed), {
-          ...options,
-          now: () => now,
-        }),
-      ).toEqual([]);
-    } else {
-      await stopUndelegatedIssue(
+      )!,
+    );
+    expect(
+      await closeClosedIssueTasks(
         f.db,
-        {
-          organizationId: scope.organizationId,
-          appUserId: scope.appUserId,
-          issueId: "issue",
-          createdAtMs: now,
-        },
+        exit === "closed" ? closed : { ...closed, outcome: "withdrawn" },
         options,
-      );
-    }
+      ),
+    ).toEqual([]);
     expect(notified).toBe(0);
-    expect(interrupted).toEqual([]);
     expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
       state: "merge_queue",
       cancelRequested: false,

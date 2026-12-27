@@ -115,7 +115,8 @@ export function* recordRunnerResultSteps(
       workspaceId: command.workspaceId,
       repository: command.repository?.id ?? null,
       agent: command.profile.agent,
-      model: result.identity?.model ?? command.profile.model ?? null,
+      model: command.profile.model ?? null,
+      identity: result.identity,
       accountId: command.account?.accountId ?? null,
       observedAt: at,
       review: command.type === "review",
@@ -195,7 +196,8 @@ export function createRunnerResults(options: {
           (command.type === "checks" &&
             (result.candidateSha !== undefined || result.reviewText !== undefined)) ||
           (result.toolReport !== undefined &&
-            (command.type !== "checks" || result.toolReport.name !== command.tool?.name)) ||
+            (command.type !== "checks" ||
+              result.toolReport.name !== (command.browser ? "browser" : command.tool?.name))) ||
           (command.type === "run" && result.reviewText !== undefined) ||
           (command.type === "review" && result.candidateSha !== undefined) ||
           (result.candidateSha !== undefined && result.cancelled) ||

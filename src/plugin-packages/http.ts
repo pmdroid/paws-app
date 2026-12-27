@@ -3,17 +3,48 @@ import type { Db } from "../db";
 import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { BUNDLED_PLUGINS } from "../plugins";
-import { PluginInstallDenied, type PluginPackages } from "./install";
-import { PluginPackageError } from "./manifest";
-import { bundledCopy, pluginState, type InstalledPlugins } from "./startup";
+import { createBodyReader } from "../webhook-body";
+import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
+import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
+import { pluginState, runnersUseOwnCopy, type InstalledPlugins } from "./startup";
 
-const install = z.strictObject({
-  package: z.string().max(214),
-  version: z.string().max(64),
-  preview: z.literal(true).optional(),
-});
+const install = z.union([
+  z.strictObject({ package: z.string().max(214), source: z.literal("clone") }),
+  z.strictObject({
+    package: z.string().max(214),
+    version: z.string().max(64),
+    preview: z.literal(true).optional(),
+  }),
+]);
 const remove = z.strictObject({ package: z.string().max(214) });
+
+const readFile = createBodyReader({ slots: 2 });
+const shown = ({ package: name, version, id, kind, label, needs }: PluginManifest) => ({
+  package: name,
+  version,
+  id,
+  kind,
+  label,
+  needs,
+});
+
+async function installFromFile(request: Request, packages: PluginPackages, actor: PluginActor) {
+  const file = await readFile(request, MAX_PLUGIN_BYTES, 60_000);
+  if (file instanceof Response)
+    return json(
+      {
+        error:
+          file.status === 413
+            ? "The file is larger than 10 MB."
+            : "Paws could not read the file. Try again.",
+      },
+      file.status,
+    );
+  if (new URL(request.url).searchParams.get("preview") === "1")
+    return json({ preview: shown(await packages.previewFile(actor, file)) });
+  const { package: name, version } = await packages.installFile(actor, file);
+  return json({ installed: { package: name, version } });
+}
 
 export async function handlePluginPackages(
   request: Request,
@@ -38,29 +69,23 @@ export async function handlePluginPackages(
     const admin = isWorkspaceAdmin(member.role);
     const plugins = await packages.list();
     const moved = await packages.moved();
+    const rebuildable = await packages.rebuildable();
     return json({
-      moved: moved.inUse,
+      moved: moved.inUse.map(({ vms: _vms, ...plugin }) => plugin),
       available: moved.available,
       canInstall: admin && (await packages.mayInstall(actor)),
-      bundled: BUNDLED_PLUGINS.filter(
-        ({ kind, id }) =>
-          !plugins.some(({ manifest }) => manifest.kind === kind && manifest.id === id),
-      ).map((plugin) => ({
-        ...plugin,
-        version:
-          (plugin.kind === "agent-provider" && options.installed.bundledAgents?.get(plugin.id)) ||
-          null,
-      })),
-      plugins: plugins.map(({ manifest, installedAt }) => ({
+      plugins: plugins.map(({ manifest, source, installedAt }) => ({
         package: manifest.package,
         version: manifest.version,
         id: manifest.id,
         kind: manifest.kind,
         label: manifest.label,
         needs: manifest.needs,
+        source,
+        rebuildable: source === "clone" && rebuildable.has(manifest.package),
         installedAt,
-        ...pluginState(options.installed, manifest.package, manifest.version),
-        bundledCopy: bundledCopy(options.installed, manifest.package),
+        ...pluginState(options.installed, manifest.package, manifest.version, manifest.sha256),
+        runnerCopy: runnersUseOwnCopy(options.installed, manifest.package),
         // Security: The reason can quote a plugin's own text, so only admins get it.
         ...(admin ? {} : { problem: null }),
       })),
@@ -70,22 +95,21 @@ export async function handlePluginPackages(
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken)) return denied();
   if (request.method !== "POST" && request.method !== "DELETE")
     return json({ error: "Method not allowed." }, 405);
-  const body = await readJson(request).catch(() => null);
   try {
+    if (request.method === "POST" && request.headers.get("content-type") === "application/gzip")
+      return await installFromFile(request, packages, actor);
+    const body = await readJson(request).catch(() => null);
     if (request.method === "POST") {
       const input = install.safeParse(body);
       if (!input.success) return json({ error: "Enter a package name and an exact version." }, 400);
+      if ("source" in input.data) {
+        const { manifest, unchanged } = await packages.installClone(actor, input.data.package);
+        const { package: name, version } = manifest;
+        return json({ installed: { package: name, version }, unchanged });
+      }
       const { preview, ...wanted } = input.data;
       if (preview) {
-        const {
-          package: name,
-          version,
-          id,
-          kind,
-          label,
-          needs,
-        } = await packages.preview(actor, wanted);
-        return json({ preview: { package: name, version, id, kind, label, needs } });
+        return json({ preview: shown(await packages.preview(actor, wanted)) });
       }
       const manifest = await packages.install(actor, wanted);
       return json({ installed: { package: manifest.package, version: manifest.version } });

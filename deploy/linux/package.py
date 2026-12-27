@@ -16,7 +16,7 @@ spec = importlib.util.spec_from_file_location("paws_release", pathlib.Path(__fil
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 SAFE_NAME = re.compile(r"[A-Za-z0-9@._+-]+")
-CONTROL_PLANE_ONLY = frozenset({("dashboard",)})
+CONTROL_PLANE_ONLY = frozenset({"src/dashboard", "packages/plugin-github/src", "packages/plugin-linear/src"})
 
 
 def read_package_file(path, limit):
@@ -140,11 +140,7 @@ def pack(arguments):
 
 
 def pack_with(arguments, source, bun, runtime, manifest, development, modules):
-    agents = release.parse_agent_manifest(read_package_file(source / "deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
-    pins = json.loads(manifest).get("dependencies") or {}
-    for agent, entry in agents["agents"].items():
-        if pins.get(entry["package"]) != entry["version"]:
-            raise ValueError(f"deploy/linux/agents.json pins {entry['package']}@{entry['version']} but package.json has {pins.get(entry['package'])}; run deploy/linux/agent-manifest.py")
+    release.parse_agent_manifest(read_package_file(source / "deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
     runner = runner_packages(manifest, modules)
     output = pathlib.Path(arguments.output)
     output.mkdir(mode=0o700)
@@ -165,7 +161,8 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
         add_content(archive, "app/package.json", manifest)
         add_content(archive, "app/bun.lock", read_package_file(source / "bun.lock", 16_777_216))
         required_by_packed = set()
-        for directory, base in (("src", source / "src"), ("node_modules", modules)):
+        plugins = sorted(path.relative_to(source).as_posix() for path in source.glob("packages/plugin-*/src"))
+        for directory, base in (("src", source / "src"), *((name, source / name) for name in plugins if name not in CONTROL_PLANE_ONLY), ("node_modules", modules)):
             if base.is_symlink() or not base.is_dir():
                 raise ValueError("Runtime source and dependencies must be directories")
             bin_directory = base / ".bin"
@@ -175,7 +172,7 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
                     name
                     for name in directories
                     if (not name.startswith(".") or name == ".bin")
-                    and (directory == "src" and (current / name).relative_to(base).parts not in CONTROL_PLANE_ONLY or directory == "node_modules" and SAFE_NAME.fullmatch(name) and not left_out((current / name).relative_to(base).parts, development, runner))
+                    and (directory != "node_modules" and f"{directory}/{(current / name).relative_to(base).as_posix()}" not in CONTROL_PLANE_ONLY or directory == "node_modules" and SAFE_NAME.fullmatch(name) and not left_out((current / name).relative_to(base).parts, development, runner))
                 )
                 for name in directories:
                     if (current / name).is_symlink():

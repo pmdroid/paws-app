@@ -9,7 +9,6 @@ import {
   getWorkItemSteps,
   linearSessionForQuestionSteps,
   openPawsStore,
-  pawsSessionForLinearSessionSteps,
   PG_MIGRATIONS_FOLDER,
   pgSchema,
   postgresDb,
@@ -121,9 +120,10 @@ test("work bound to a Linear agent session asks there, and the Linear session fi
       { now: 10 },
     ),
   );
-  const paws = await db.run((q) => pawsSessionForLinearSessionSteps(q, "linear-session-1"));
-  expect(paws).toBe(item.sessionId);
-  expect((await db.run((q) => findOpenQuestionSteps(q, paws)))?.id).toBe(asked.question.id);
+  expect(item.sessionId).toBe("linear-session-1");
+  expect((await db.run((q) => findOpenQuestionSteps(q, "linear-session-1")))?.id).toBe(
+    asked.question.id,
+  );
   expect(await db.run((q) => linearSessionForQuestionSteps(q, asked.question))).toBe(
     "linear-session-1",
   );
@@ -193,16 +193,6 @@ test("migrating keeps Linear links, open questions and in-flight runs, and gives
     expect((await store.run((q) => findOpenQuestionSteps(q, running.sessionId)))?.id).toBe(
       "question-7",
     );
-    expect(
-      (
-        await store.run(function* (q) {
-          return yield* findOpenQuestionSteps(
-            q,
-            yield* pawsSessionForLinearSessionSteps(q, "linear-session-7"),
-          );
-        })
-      )?.id,
-    ).toBe("question-7");
 
     const completed = (await store.run((q) => getWorkItemSteps(q, "old-item")))!;
     expect(completed.sessionId).toBe("old-item");

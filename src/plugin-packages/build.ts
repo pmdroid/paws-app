@@ -3,11 +3,14 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { PLUGIN_API_VERSION } from "../plugins";
+import { readPluginArchive, writePluginArchive } from "./archive";
+import { bundledLicenses, PLUGIN_LICENSES } from "./licenses";
 import { startPlugin } from "./load";
 import {
   exactVersion,
   MAX_PLUGIN_BYTES,
   packageName,
+  parsePluginManifest,
   PLUGIN_MANIFEST,
   pluginLabel,
   PluginPackageError,
@@ -57,7 +60,7 @@ export async function readPluginSource(folder: string) {
   };
 }
 
-async function bundle(entry: string): Promise<Uint8Array<ArrayBuffer>> {
+async function bundle(entry: string) {
   const result = await Bun.build({
     entrypoints: [entry],
     target: "bun",
@@ -65,6 +68,7 @@ async function bundle(entry: string): Promise<Uint8Array<ArrayBuffer>> {
     minify: true,
     // Why: A bundled CommonJS library would otherwise carry the build machine's folder into the package.
     define: { __dirname: '"/"', __filename: '"/index.js"' },
+    metafile: true,
     throw: false,
   });
   const [output, ...more] = result.outputs;
@@ -77,15 +81,17 @@ async function bundle(entry: string): Promise<Uint8Array<ArrayBuffer>> {
   const code = new Uint8Array(await output.arrayBuffer());
   if (code.byteLength > MAX_PLUGIN_BYTES)
     throw new PluginPackageError("The built plugin is larger than 10 MB.");
-  return code;
+  if (!result.metafile) throw new PluginPackageError("The build doesn't say what it bundled.");
+  const inputs = Object.values(result.metafile.outputs).flatMap((file) => Object.keys(file.inputs));
+  return { code, licenses: await bundledLicenses(inputs) };
 }
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 
 /* Invariant: Writes a package to `dist` that can be published as it is: no scripts, no dependencies. The same source gives the same bytes. */
-export async function buildPluginPackage(folder: string) {
+export async function buildPluginPackage(folder: string, output = join(folder, "dist")) {
   const source = await readPluginSource(folder);
-  const code = await bundle(source.entry);
+  const { code, licenses } = await bundle(source.entry);
   const scratch = await mkdtemp(join(tmpdir(), "paws-plugin-build-"));
   let manifest: PluginManifest;
   try {
@@ -97,25 +103,31 @@ export async function buildPluginPackage(folder: string) {
       throw new PluginPackageError(
         `package.json has version ${source.version}, but the plugin says ${definition.implementationVersion}.`,
       );
-    manifest = {
-      format: 1,
-      package: source.name,
-      version: source.version,
-      id: definition.name,
-      kind: definition.kind,
-      label: source.label,
-      apiVersion: PLUGIN_API_VERSION,
-      needs: [...definition.needs].sort(),
-      entry: "plugin.js",
-      sha256: sha256(code),
-    };
+    manifest = parsePluginManifest(
+      Buffer.from(
+        json({
+          format: 1,
+          package: source.name,
+          version: source.version,
+          id: definition.name,
+          kind: definition.kind,
+          label: source.label,
+          apiVersion: PLUGIN_API_VERSION,
+          needs: [...definition.needs].sort(),
+          ...(definition.tools ? { tools: definition.tools } : {}),
+          entry: "plugin.js",
+          sha256: sha256(code),
+        }),
+      ),
+    );
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
-  const output = join(folder, "dist");
   await mkdir(output, { recursive: true });
   await writeFile(join(output, "plugin.js"), code);
   await writeFile(join(output, PLUGIN_MANIFEST), json(manifest));
+  if (licenses === null) await rm(join(output, PLUGIN_LICENSES), { force: true });
+  else await writeFile(join(output, PLUGIN_LICENSES), licenses);
   await writeFile(
     join(output, "package.json"),
     json({
@@ -124,8 +136,24 @@ export async function buildPluginPackage(folder: string) {
       ...(source.description === undefined ? {} : { description: source.description }),
       ...(source.license === undefined ? {} : { license: source.license }),
       type: "module",
-      files: ["plugin.js", PLUGIN_MANIFEST],
+      files: ["plugin.js", PLUGIN_MANIFEST, ...(licenses === null ? [] : [PLUGIN_LICENSES])],
     }),
   );
   return { folder: output, manifest, bytes: code.byteLength };
+}
+
+/* Invariant: Packs the files that npm would publish from `dist`, and reads the archive back the way Paws does. */
+export async function packPluginPackage(folder: string, dist = join(folder, "dist")) {
+  const { files } = z
+    .object({ files: z.array(z.string()) })
+    .parse(JSON.parse(await readFile(join(dist, "package.json"), "utf8")));
+  const contents = new Map<string, Uint8Array>();
+  for (const name of ["package.json", ...files])
+    contents.set(name, await readFile(join(dist, name)));
+  const archive = writePluginArchive(contents);
+  const { manifest } = readPluginArchive(archive);
+  const name = manifest.package.replace("@", "").replace("/", "-");
+  const path = join(dist, `${name}-${manifest.version}.tgz`);
+  await writeFile(path, archive);
+  return { path, archive, manifest };
 }

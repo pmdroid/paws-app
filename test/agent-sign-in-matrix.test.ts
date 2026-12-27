@@ -1,6 +1,7 @@
-import { runnerAgentSignInRefusal, runnerAgentSignIns, accountProvider } from "../src/agent-auth";
+import { ownAgent, ownAgents } from "./plugin-sources";
+import { runnerAgentSignInRefusal, runnerAgentSignIns } from "../src/agent-auth";
 const modes = (agent: string) =>
-  agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(accountProvider(agent));
+  agent === "grok" ? (["central", "api_key"] as const) : runnerAgentSignIns(ownAgent(agent));
 import { SUPPORTED_AGENTS } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
@@ -177,7 +178,7 @@ test("the matrix names every agent, sign-in and command type that carries an acc
         expect(RUNNER_AGENT_CREDENTIAL_FILES[agent]).toContain(file.path);
   }
   expect(Object.keys(LAUNCH_PATHS).sort()).toEqual(launchPaths.toSorted());
-  expect(runnerAgentSignInRefusal(accountProvider("claude"), "central")).toBe(
+  expect(runnerAgentSignInRefusal(ownAgent("claude"), "central")).toBe(
     "Claude accounts can't sign in with a browser sign-in. Use a setup token or an API key.",
   );
 });
@@ -226,6 +227,7 @@ describePglite((connect) => {
       eventKey: randomBytes(32),
       secretsDir,
       now: () => NOW,
+      agents: ownAgents(),
     });
     const privateKey = readFileSync(key.keyPath, "utf8");
     const cells: {
@@ -330,6 +332,7 @@ describePglite((connect) => {
         command: command as unknown as RunnerCommand,
       });
 
+    const pending: SignedRunnerCommand[] = [];
     for (const [row, path] of launchPaths.entries())
       for (const { agent, mode, accountId, bindingId } of cells) {
         const cell = `${path} ${agent} ${mode}`;
@@ -366,6 +369,7 @@ describePglite((connect) => {
           );
         const [sent] = await host.attachCredentials("runner", [envelope]);
         expect(sent?.credential?.sealed, cell).toBeDefined();
+        if (mode === "api_key" && (agent === "claude" || agent === "codex")) pending.push(envelope);
         const delivered = RunnerAgentCredentialFilesSchema.parse(
           JSON.parse(
             openForRunner(
@@ -460,5 +464,24 @@ describePglite((connect) => {
           }
         }
       }
+    for (const { agent, mode, accountId } of cells) {
+      if (mode !== "api_key" || (agent !== "claude" && agent !== "codex")) continue;
+      expect(
+        await db.transaction((q) =>
+          writeAgentCredentialSteps(q, secretsDir, {
+            accountId,
+            runnerId: null,
+            version: 2,
+            now: NOW,
+            blob: JSON.stringify(apiKey(agent)),
+            auth: "api_key",
+            signInMethod: "openrouter",
+            modelPin: "vendor/test:free",
+          }),
+        ),
+      ).toBe("written");
+    }
+    expect(pending).toHaveLength(2 * launchPaths.length);
+    expect(await host.attachCredentials("runner", pending)).toEqual([]);
   }, 60_000);
 });

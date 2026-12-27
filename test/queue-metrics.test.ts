@@ -134,7 +134,6 @@ describe("queue metrics", () => {
     expect(gauges("job.oldest_age_ms")).toEqual({ report: 10_000, sweep: 1_000 });
     expect(gauges("outbox.depth")).toEqual({ progress: 1 });
     expect(gauges("outbox.oldest_age_ms")).toEqual({ progress: 7_000 });
-    expect(rows.find((row) => row.name === "intake.depth")?.gauge).toBe(0);
   });
 
   test("the queue job samples runner slots, liveness and enabled account windows", async () => {

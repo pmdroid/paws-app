@@ -1,5 +1,6 @@
 import { fakeBoatAdapter } from "./fake-boat-plugin";
-import { createExeDevVmPlugin } from "../src/plugins";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
+import { testOwnVms } from "./vm-providers";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { IssueVm } from "../src/db";
@@ -15,10 +16,10 @@ import { setJournalSink } from "../src/journal";
 import {
   createFakeBoat,
   createFakeBootstrap,
-  createFakeExeDev,
   type RunnerBootstrap,
   type FakeBootstrap,
 } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -85,8 +86,10 @@ async function world(
   ) as unknown as RunnerBootstrap;
   const exeDev = createFakeExeDev();
   const drivers = createIssueVmDrivers(db, undefined, {
-    exeDevVmAdapter: createExeDevVmPlugin(exeDev, () => false).adapter,
-    boatVmAdapter: fakeBoatAdapter(createFakeBoat()),
+    ...testOwnVms({
+      exeDev: createExeDevVmPlugin(exeDev, () => false).adapter,
+      boat: fakeBoatAdapter(createFakeBoat()),
+    }),
 
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,

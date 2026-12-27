@@ -210,7 +210,7 @@ function vmRow(vm: IssueVmRow, now: number) {
       `<span title="${esc(label)}">${statusGlyph({ state: glyph, label, glyphOnly: true })}</span>`,
       `<a href="${href}" data-issue-link>${esc(vm.identifier)}</a>`,
       `<span title="${esc(vm.title)}">${esc(vm.title)}</span>${failure ? `<small title="${esc(failure)}">${esc(failure)}</small>` : ""}`,
-      esc(vm.hostRunnerName ?? vm.providerLabel ?? issueVmProviderLabel(vm.provider)),
+      esc(vm.hostRunnerName ?? issueVmProviderLabel(vm)),
       vm.spec ? `${vm.spec.vcpus} vCPU / ${vm.spec.memoryGb} GB` : "Not known",
       since(now - vm.stateSince),
     ],
@@ -315,13 +315,18 @@ export function createIssueVmSettings() {
     return rows.length ? `${settingsSection("Who may use them")}${rows.join("")}` : "";
   };
 
+  const providerName = (id: string) =>
+    providers?.plugins.find((plugin) => plugin.id === id)?.label ??
+    spend?.catalog?.labels?.[id] ??
+    id;
   const providerNames = (): [string, string][] =>
-    providers
-      ? providers.plugins.map(({ id, label }) => [id, label])
-      : Object.keys(spend?.catalog?.sizes ?? {}).map((id) => [
-          id,
-          spend?.catalog?.labels?.[id] ?? issueVmProviderLabel(id),
-        ]);
+    (providers?.plugins.map(({ id }) => id) ?? Object.keys(spend?.catalog?.sizes ?? {})).map(
+      (id) => [id, providerName(id)],
+    );
+  const placeable = (id: string) =>
+    providers?.plugins.some(
+      (plugin) => plugin.id === id && plugin.canPlace && plugin.status.set && !plugin.status.off,
+    ) ?? false;
   const pricesRow = ({ catalog, prices }: Spend) => {
     if (!catalog) return "";
     const rows = providerNames().flatMap(([id, label]) =>
@@ -336,7 +341,13 @@ export function createIssueVmSettings() {
         ],
       })),
     );
-    if (rows.length === 0) return "";
+    // Why: Paws still places VMs with a provider that lists no sizes, so a missing row would read as a provider left out.
+    const unlisted = providerNames()
+      .filter(([id]) => placeable(id) && !catalog.sizes[id]?.length)
+      .map(([id, label]) =>
+        settingsRow({ label }, `<p data-no-sizes="${esc(id)}">Sizes not listed</p>`),
+      )
+      .join("");
     const usual = providerNames().flatMap(([id, label]) => {
       const price = prices?.[id];
       return typeof price === "number"
@@ -346,7 +357,11 @@ export function createIssueVmSettings() {
     const hint = admin()
       ? "What the ledger charges for cloud issue VMs of the usual size."
       : undefined;
-    return `${usual.length ? settingsRow({ label: "Hourly prices", hint }, usual.map(list).join("")) : ""}${settingsFold(
+    const hourly = usual.length
+      ? settingsRow({ label: "Hourly prices", hint }, usual.map(list).join(""))
+      : "";
+    if (rows.length === 0) return `${hourly}${unlisted}`;
+    return `${hourly}${settingsFold(
       {
         id: "issue-vm-prices",
         label: "All sizes and prices",
@@ -364,7 +379,7 @@ export function createIssueVmSettings() {
         rows,
         empty: "",
       }),
-    )}`;
+    )}${unlisted}`;
   };
   const spendSection = () => {
     if (!spend)
@@ -585,7 +600,7 @@ export function createIssueVmSettings() {
       (runner) => runner.ownerUserId === viewer && hosts.get(runner.id)?.vmHost === false,
     );
     const add = others.length
-      ? `<details id="vm-host-add-open"><summary class="btn compact">Turn into a VM host</summary><p class="muted">KVM: not known. Check /dev/kvm before converting an idle runner. Without KVM, use exe.dev, Boat or Hetzner for cloud issue VMs.</p><div class="settings-vm-fields"><div><label for="vm-host-add">Runner</label><select id="vm-host-add" name="runnerId" form="${HOST_FORM}">${others.map((runner) => `<option value="${esc(runner.id)}">${esc(runner.name)}</option>`).join("")}</select></div><div class="settings-buttons"><button class="btn compact" type="submit" form="${HOST_FORM}"${off()}>Host issue VMs on this runner</button></div></div></details>`
+      ? `<details id="vm-host-add-open"><summary class="btn compact">Turn into a VM host</summary><p class="muted">KVM: not known. Check /dev/kvm before converting an idle runner. Without KVM, use a cloud provider for issue VMs.</p><div class="settings-vm-fields"><div><label for="vm-host-add">Runner</label><select id="vm-host-add" name="runnerId" form="${HOST_FORM}">${others.map((runner) => `<option value="${esc(runner.id)}">${esc(runner.name)}</option>`).join("")}</select></div><div class="settings-buttons"><button class="btn compact" type="submit" form="${HOST_FORM}"${off()}>Host issue VMs on this runner</button></div></div></details>`
       : "";
     const none = shownHosts.length
       ? ""
@@ -612,7 +627,7 @@ export function createIssueVmSettings() {
   };
   const orderRow = () => {
     const rows = order.map((provider, index) => {
-      const name = esc(issueVmProviderLabel(provider));
+      const name = esc(providerName(provider));
       const move = (direction: string, offset: number) =>
         `<button class="btn compact" data-variant="ghost" type="button" data-move="${offset}" data-index="${index}" aria-label="Move ${name} ${direction}"${off()}>Move ${direction}</button>`;
       const actions = admin()
@@ -631,7 +646,6 @@ export function createIssueVmSettings() {
     );
   };
   const providersSection = () => {
-    const link = `<a href="${routeHref({ view: "workspace", page: "runner-vms" })}">Workspace › Runner VMs</a>`;
     const rows = (providers?.plugins ?? []).map((plugin) => {
       const lines = plugin.installed === false ? "" : vmSizeLines(plugin.id);
       return settingsRow(
@@ -639,21 +653,15 @@ export function createIssueVmSettings() {
           label: plugin.label,
           hint:
             plugin.installed === false
-              ? "Reinstall the plugin to manage existing VMs. Remove saved settings under Runner VMs."
+              ? "Reinstall the plugin to manage existing VMs. Remove its key under Runner VMs."
               : lines
                 ? `Usual size for issue VMs on ${plugin.label}. Paws picks the smallest one that fits the repository.`
                 : `Issue VMs on ${plugin.label}.`,
         },
-        `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}</div>`,
+        `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}${plugin.installed === false ? "" : `<p><a href="${routeHref({ view: "workspace", page: "plugins", plugin: `vm-provider:${plugin.id}` })}" aria-label="Settings of ${esc(plugin.label)}">Settings</a></p>`}</div>`,
       );
     });
-    return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${settingsRow(
-      {
-        label: "Provider plugins",
-        hint: "Turn a provider on or off, save its key and choose a snapshot.",
-      },
-      `<p>${link}</p>${note("plugins")}`,
-    )}</section>`;
+    return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;
   };
   const memberSizesSection = () => {
     const lines = providerNames().map(([id, label]) => vmSizeLines(id, label));
@@ -1006,13 +1014,9 @@ export function createIssueVmSettings() {
       const provider = next[from]!;
       next.splice(from, 1);
       next.splice(to, 0, provider);
-      void run(
-        "order",
-        `${issueVmProviderLabel(provider)} moved to position ${to + 1}.`,
-        async () => {
-          order = await request<string[]>(engine!, ORDER_PATH, "PUT", next);
-        },
-      ).then(() => {
+      void run("order", `${providerName(provider)} moved to position ${to + 1}.`, async () => {
+        order = await request<string[]>(engine!, ORDER_PATH, "PUT", next);
+      }).then(() => {
         const index = order.indexOf(provider);
         root
           ?.querySelector<HTMLElement>(

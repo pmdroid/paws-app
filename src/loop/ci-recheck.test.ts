@@ -30,7 +30,7 @@ const job = (name: string, state: HostCheck["state"], id: number): HostCheck =>
     run: { runId: "77", jobId: String(id) },
   });
 
-type Poll = readonly HostCheck[] | Extract<Known<never>, { known: false }>;
+type Poll = "old head" | readonly HostCheck[] | Extract<Known<never>, { known: false }>;
 type Merges = ChangeState["merges"];
 const clean: Merges = { known: true, value: "clean" };
 const conflict: Merges = { known: true, value: "conflict" };
@@ -64,6 +64,7 @@ function ciHost(polls: Poll[], merges: Merges[] = [clean]) {
           async state(...input) {
             const read = await host.state(...input);
             if (read.outcome !== "ready") return read;
+            if (poll === "old head") return { outcome: "head_moved", head: "b".repeat(40) };
             const checks = "known" in poll ? poll : ({ known: true, value: poll } as const);
             return { ...read, state: { ...read.state, checks, merges: at } };
           },
@@ -206,6 +207,19 @@ test("a read that hits a limit waits until the host answers again", async () => 
   expect(wait.sleeps).toEqual([resetAt]);
   expect(wait.deliveryWaits).toEqual([]);
   expect(fake.reads()).toBe(2);
+});
+
+test("a pull request that still shows its old head is read again for a moment", async () => {
+  const green = [job("test (0/4)", "passed", 1), job(CHECK_JOB, "passed", 3)];
+  const late = ciHost(["old head", "old head", green]);
+  const result = await waiting(late).result;
+  expect(result.kind === "check" && result.fromCi.map(({ id }) => id)).toEqual(["lint", "test"]);
+  expect(late.reads()).toBe(3);
+
+  const moved = ciHost(["old head"]);
+  const wait = waiting(moved);
+  expect(await wait.result).toEqual({ kind: "check", fromCi: [] });
+  expect(wait.sleeps).toEqual([2_000, 2_000, 2_000, 2_000, 2_000]);
 });
 
 test("red CI goes to the CI fix", async () => {

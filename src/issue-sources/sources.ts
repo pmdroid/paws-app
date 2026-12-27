@@ -3,6 +3,9 @@ import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import { createHash, randomBytes } from "node:crypto";
 import {
   activeMemberOfWorkspaceByEmailSteps,
+  lockWorkspacePluginSwitchesSteps,
+  workspacePluginOffSteps,
+  workspacePluginSwitchesSteps,
   beginIssueSourceConnectSteps,
   completeIssueSourceConnectSteps,
   disconnectIssueSourceSteps,
@@ -55,6 +58,8 @@ export type IssueSourcesOptions = {
   /* Security: Without it a plugin can't keep a secret, and says so when it tries. */
   secrets?: IssueSourceSecrets;
   publicUrl?: string | null;
+  /* Security: The source people sign in with. Disconnecting it would lock everyone out. */
+  signIn?: { source: string; reconnectUrl: string };
   now?: () => number;
 };
 
@@ -80,7 +85,13 @@ export type IssueSourceListing = {
 
 export type IssueSourceFailure = {
   ok: false;
-  reason: "unknown_source" | "invalid_settings" | "already_connected" | "expired" | "failed";
+  reason:
+    | "unknown_source"
+    | "invalid_settings"
+    | "already_connected"
+    | "in_use"
+    | "expired"
+    | "failed";
   message: string;
 };
 
@@ -154,7 +165,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
     if (sources.has(name)) throw new Error(`Duplicate source plugin "${name}".`);
     let validate;
     try {
-      validate = ajv.compile(source.definition.configSchema);
+      validate = ajv.compile(source.definition.configSchema ?? false);
     } catch (error) {
       throw new Error(`Source plugin "${name}" has an invalid config schema.`, { cause: error });
     }
@@ -247,7 +258,10 @@ export function createIssueSources(options: IssueSourcesOptions) {
           ? connection
           : {
               connected: false,
-              reason: `${source.label} removed Paws. Disconnect and connect ${source.label} again.`,
+              reason:
+                options.signIn?.source === install.source
+                  ? `${source.label} removed Paws. A ${source.label} admin reconnects it at ${options.signIn.reconnectUrl}.`
+                  : `${source.label} removed Paws. Disconnect and connect ${source.label} again.`,
             };
       },
     };
@@ -476,13 +490,24 @@ export function createIssueSources(options: IssueSourcesOptions) {
       for (const instance of [...active.keys()]) deactivate(instance);
     },
 
+    available: () =>
+      [...sources.values()].map((source) => ({
+        id: "issue-provider:" + source.definition.name,
+        label: source.label,
+      })),
+
     async list(workspaceId: string): Promise<IssueSourceListing[]> {
-      const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId));
+      const { installs, off } = await db.run(function* (q) {
+        return {
+          installs: yield* issueSourceInstallsSteps(q, workspaceId),
+          off: (yield* workspacePluginSwitchesSteps(q, workspaceId)).off,
+        };
+      });
       const bySource = new Map(installs.map((install) => [install.source, install]));
       const listings = await Promise.all(
-        [...sources.values()].map((source) =>
-          listingOf(source, bySource.get(source.definition.name) ?? null),
-        ),
+        [...sources.values()]
+          .filter((source) => !off.includes("issue-provider:" + source.definition.name))
+          .map((source) => listingOf(source, bySource.get(source.definition.name) ?? null)),
       );
       return listings.sort((a, b) => a.label.localeCompare(b.label));
     },
@@ -543,6 +568,8 @@ export function createIssueSources(options: IssueSourcesOptions) {
     ): Promise<IssueSourceConnectOutcome> {
       const source = sources.get(name);
       if (source === undefined) return failure("unknown_source", `Paws has no source "${name}".`);
+      if (await db.run((q) => workspacePluginOffSteps(q, workspaceId, "issue-provider:" + name)))
+        return failure("in_use", source.label + " is off for this workspace.");
       const install = await db.transaction((q) =>
         ensureIssueSourceInstallSteps(q, { workspaceId, source: name, now: now() }),
       );
@@ -562,14 +589,17 @@ export function createIssueSources(options: IssueSourcesOptions) {
         return failure("invalid_settings", `Save the ${source.label} settings first: ${problem}`);
       const state = randomBytes(32).toString("base64url");
       const stateHash = hashState(state);
-      const began = await db.run((q) =>
-        beginIssueSourceConnectSteps(q, install.id, {
+      const began = await db.transaction(function* (q) {
+        yield* lockWorkspacePluginSwitchesSteps(q, workspaceId);
+        if (yield* workspacePluginOffSteps(q, workspaceId, "issue-provider:" + name)) return "off";
+        return yield* beginIssueSourceConnectSteps(q, install.id, {
           stateHash,
           expiresAt: now() + CONNECT_STATE_TTL_MS,
           userId: request.userId,
           now: now(),
-        }),
-      );
+        });
+      });
+      if (began === "off") return failure("in_use", source.label + " is off for this workspace.");
       if (!began) return failure("already_connected", `${source.label} is already connected.`);
       connectFailures.delete(install.id);
       const connecting = { ...install, state: "connecting" as const, connectedBy: request.userId };
@@ -642,6 +672,11 @@ export function createIssueSources(options: IssueSourcesOptions) {
       if (source === undefined) return failure("unknown_source", `Paws has no source "${name}".`);
       const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
       if (install === null || install.state === "disconnected") return { ok: true };
+      if (options.signIn?.source === name && install.state === "connected")
+        return failure(
+          "in_use",
+          `People sign in to Paws with ${source.label}, so it can't be disconnected here. If it stopped working, a ${source.label} admin reconnects it at ${options.signIn.reconnectUrl}.`,
+        );
       deactivate(install.instance);
       // Security: A legacy site mismatch must not send a webhook deletion to the replacement site.
       const originalSite =

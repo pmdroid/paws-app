@@ -78,16 +78,15 @@ function sessionsById(tracker: ReturnType<typeof createFakeTracker>) {
 export function linearPluginProof(mirrorOn: boolean, file: string): Proof {
   return {
     covers: [
-      "src/linear/issue-provider.ts",
-      "src/linear/session-mirror.ts",
+      "packages/plugin-linear/src/linear/issue-provider.ts",
+      "packages/plugin-linear/src/linear/session-mirror.ts",
       "src/source-wiring/**",
       "src/session-mirror/**",
       "test/proofs/fixtures/linear-plugin.ts",
       `test/proofs/${file}.ts`,
     ],
-    summary: `A delegated Linear issue runs through the plugin to a merge with the session mirror ${mirrorOn ? "on" : "off"}. The built-in Linear path is never called.`,
-    forbidLinear: true,
-    startupGates: nativeWork.startupGates,
+    summary: `A delegated Linear issue runs through the plugin to a merge with the session mirror ${mirrorOn ? "on" : "off"}.`,
+    admission: nativeWork.admission,
     agent(input) {
       if (input.purpose === "implement" && !input.prompt.includes(ANSWER))
         return [{ type: "ask_team", question: QUESTION }];

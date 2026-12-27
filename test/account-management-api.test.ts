@@ -1,3 +1,4 @@
+import { ownAgent, ownAgents } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { createFakeAgentProvider } from "../src/plugins";
@@ -10,6 +11,7 @@ import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../src/cred
 import {
   agentCredentialCiphertextSteps,
   agentAccountSignInMethodSteps,
+  agentAccountRouteSteps,
   bindAgentAccountSteps,
   centralAgentAccountsSteps,
   createAgentAccountSteps,
@@ -288,7 +290,7 @@ describePglite((connect) => {
         store,
         secretsDir,
         now: () => NOW,
-        provider: () => provider,
+        plugins: () => provider,
       });
       const send = async (method: string, path = "", body?: unknown, as = principal) => {
         const response = (await api(
@@ -373,8 +375,8 @@ describePglite((connect) => {
           now: NOW,
         }),
       );
-      const provider = createFakeAgentProvider();
-      const api = createAccountManagement({ store: db, secretsDir, provider: () => provider });
+      const provider = createFakeAgentProvider("codex");
+      const api = createAccountManagement({ store: db, secretsDir, providers: [provider] });
       for (const [path, body, id] of [
         ["token", { token: "sample" }, "plan"],
         ["api-key", { key: "sample" }, "key"],
@@ -391,6 +393,100 @@ describePglite((connect) => {
       await close();
     }
   });
+
+  test.each(["claude", "codex"] as const)(
+    "%s keys follow the stored vendor and revision",
+    async (agent) => {
+      const { db, close } = await connect();
+      const secretsDir = mkdtempSync(join(tmpdir(), "account-route-"));
+      try {
+        await withoutForeignKeys(db);
+        await seed(db, (q) =>
+          q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
+        );
+        const { id } = await db.transaction((q) =>
+          createAgentAccountSteps(q, {
+            workspaceId: "acme",
+            ownerUserId: "ada",
+            agent,
+            label: "One",
+            now: NOW,
+          }),
+        );
+        const x = "example/one:free";
+        const y = "example/two:free";
+        const checks = fakeApiKeyProvider(["first", "second", "native"]);
+        const checking = Promise.withResolvers<void>();
+        const resume = Promise.withResolvers<void>();
+        let pause = false;
+        const options = {
+          store: db,
+          secretsDir,
+          providers: ownAgents(undefined, undefined, async (url, init) => {
+            if (pause) {
+              checking.resolve();
+              await resume.promise;
+            }
+            return checks.request(url, init);
+          }),
+        };
+        const route = () => db.run((q) => agentAccountRouteSteps(q, id));
+        const credential = () => db.run((q) => agentCredentialCiphertextSteps(q, id));
+        const put = async (body: unknown, enabled = true) => {
+          const api = createAccountManagement({
+            ...options,
+            openRouterModelAllowed: enabled
+              ? (client, model) => client === agent && [x, y].includes(model)
+              : undefined,
+          });
+          const result = await api(
+            new Request("http://localhost/api/runners/agent-accounts/" + id + "/api-key", {
+              method: "PUT",
+              body: JSON.stringify(body),
+            }),
+            principal,
+          );
+          return result!.status;
+        };
+        const first = { key: "first", method: "openrouter", model: x, revision: 0 };
+        expect(await put(first, false)).toBe(503);
+        expect(await put({ ...first, baseUrl: "https://example.invalid" })).toBe(400);
+        expect(await put({ ...first, model: "example/paid" })).toBe(400);
+        expect(checks.calls).toHaveLength(0);
+        expect(await credential()).toBeNull();
+        expect(await put(first)).toBe(200);
+        expect(await route()).toMatchObject({ method: "openrouter", model: x, revision: 1 });
+        const original = await credential();
+        expect(await put({ key: "second" }, false)).toBe(503);
+        expect(await put({ key: "second", revision: 0 })).toBe(409);
+        expect(checks.calls).toHaveLength(1);
+        expect(await put({ key: "invalid", revision: 1 })).toBe(400);
+        pause = true;
+        const delayed = put({ key: "second", revision: 1 });
+        await checking.promise;
+        expect(await put({ model: y, revision: 1 })).toBe(200);
+        resume.resolve();
+        expect(await delayed).toBe(409);
+        pause = false;
+        expect(await credential()).toEqual(original);
+        expect(await route()).toMatchObject({ method: "openrouter", model: y, revision: 2 });
+        expect(await put({ key: "second", revision: 2 })).toBe(200);
+        expect(await route()).toMatchObject({ method: "openrouter", model: y, revision: 3 });
+        expect((await credential())?.version).toBe(2);
+        expect(checks.calls.map((request) => request.url)).toEqual(
+          Array(4).fill("https://openrouter.ai/api/v1/key"),
+        );
+        expect(await put({ key: "native", method: "api-key", revision: 3 })).toBe(200);
+        expect(await route()).toMatchObject({ method: "api-key", model: null, revision: 4 });
+        expect(new URL(checks.calls[4]!.url).hostname).toBe(
+          agent === "claude" ? "api.anthropic.com" : "api.openai.com",
+        );
+      } finally {
+        rmSync(secretsDir, { recursive: true, force: true });
+        await close();
+      }
+    },
+  );
 
   test("a pasted Claude setup token is checked, stored centrally and bound to the owner's runners", async () => {
     const handle = await connect();
@@ -410,7 +506,10 @@ describePglite((connect) => {
         store: db,
         secretsDir,
         now: () => NOW,
-        checkClaudeToken: async (token) => accepted.has(token),
+        providers: ownAgents(
+          () => NOW,
+          async (token) => accepted.has(token),
+        ),
         agentAuth: {
           device: async () => {
             throw new Error("device sign-in started");
@@ -541,7 +640,7 @@ describePglite((connect) => {
         store: db,
         secretsDir,
         now: () => NOW,
-        checkApiKey: provider.check,
+        providers: ownAgents(undefined, undefined, provider.request),
       });
       const send = (method: string, path: string, body?: unknown) =>
         api(
@@ -608,7 +707,8 @@ describePglite((connect) => {
         store: db,
         secretsDir,
         now: () => NOW,
-        provider: () => ({
+        provider: (name) => ({
+          ...ownAgent(name),
           usage: async () => {
             reads++;
             return { state: "ok", limits: [] };
@@ -649,7 +749,11 @@ describePglite((connect) => {
           { runnerId: "R2", runnerVersion: "9.0.0", reportedAt: NOW },
         ]),
       );
-      const api = createAccountManagement({ store: db, now: () => NOW });
+      const api = createAccountManagement({
+        store: db,
+        now: () => NOW,
+        providers: ownAgents(() => NOW),
+      });
       const send = (method: string, path: string, body?: unknown, who = principal) =>
         api(
           new Request(`http://127.0.0.1:8787/api/runners/agent-accounts${path}`, {
@@ -850,7 +954,11 @@ describePglite((connect) => {
           }),
         sealedCredentialSecret(signedIn.id, NOW),
       );
-      const api = createAccountManagement({ store: db, now: () => NOW });
+      const api = createAccountManagement({
+        store: db,
+        now: () => NOW,
+        providers: ownAgents(() => NOW),
+      });
       const putEnabled = (id: string, enabled: boolean) =>
         api(
           new Request(`http://127.0.0.1:8787/api/runners/agent-accounts/${id}/enabled`, {
@@ -931,7 +1039,11 @@ describePglite((connect) => {
           resetsAt: NOW + 3_600_000,
         });
       });
-      const api = createAccountManagement({ store: db, now: () => NOW });
+      const api = createAccountManagement({
+        store: db,
+        now: () => NOW,
+        providers: ownAgents(() => NOW),
+      });
       const response = await api(
         new Request(`http://127.0.0.1:8787/api/runners/agent-accounts/${account.id}/extra-usage`, {
           method: "PUT",

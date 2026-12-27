@@ -76,6 +76,7 @@ import {
   type CloseoutView,
 } from "./closeout";
 import { renderRuleResults } from "./rules";
+import { pastAgentName } from "./agents";
 import { ciWaitLine } from "./closeout-activity";
 import { issueChecks } from "./issue-view-checks";
 import { closeoutSummary, isCloseoutQuestion } from "./closeout-section";
@@ -176,7 +177,10 @@ export function render(model: RenderModel): Rendered {
             : PAGE_ROOTS[model.route.view]
               ? PAGE_ROOTS[model.route.view]!
               : settingsPage
-                ? renderSettingsPage(settingsPage)
+                ? renderSettingsPage(
+                    settingsPage,
+                    route.view === "workspace" ? route.plugin : undefined,
+                  )
                 : model.route.view === "evidence"
                   ? renderEvidence(model)
                   : model.route.view === "overview"
@@ -270,7 +274,7 @@ function viewIssues(
   const agents = new Map<string, string>();
   for (const item of list.issues) {
     if (item.project) projects.set(item.project.id, item.project.name);
-    if (item.agent) agents.set(item.agent, agentName(item.agent));
+    if (item.agent) agents.set(item.agent, pastAgentName(item.agent));
   }
   if (projects.size && list.issues.some((item) => !item.project))
     projects.set(NO_PROJECT_FILTER, "No project");
@@ -356,15 +360,6 @@ function issuePicker(kind: "project" | "agent", choices: Map<string, string>): s
   return `${filterChip(`+ ${label}`, { id: `${id}-chip`, popoverTarget: `${id}-picker` })}
     <div class="issue-picker" id="${id}-picker" popover>${settingsRow({ label, controlId: id }, select)}</div>`;
 }
-
-const AGENT_NAMES: Record<string, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  grok: "Grok",
-  opencode: "OpenCode",
-};
-
-const agentName = (agent = ""): string => AGENT_NAMES[agent] ?? agent;
 
 export function issueStatusText(
   item: IssueListItem & { mergePhase: StatusItem["mergePhase"] },
@@ -473,7 +468,7 @@ function issueRow(
     <span role="cell" class="issue-id"><a href="${href}" data-issue-link data-issue-open>${esc(item.id)}</a></span>
     <span role="cell" class="issue-title" title="${esc(item.title)}"><a href="${href}" tabindex="-1" data-issue-link>${esc(item.title)}</a>${originMark(item)}</span>
     <span role="cell" class="issue-meta" title="${esc(item.project?.name ?? "")}">${esc(item.project?.name ?? "—")}</span>
-    <span role="cell" class="issue-meta">${esc(agentName(item.agent) || "—")}</span>
+    <span role="cell" class="issue-meta">${esc(item.agent ? pastAgentName(item.agent) : "—")}</span>
     <span role="cell" class="issue-detail${time ? " phase-cell" : ""}${waiting ? " issue-wait" : ""}" title="${esc(full)}" data-wait-reason>${detail}</span>
     <span role="cell" class="issue-action">${pick}${archiveAction}</span>
     <span role="cell" class="issue-age" title="${esc(itemTimingDetail(item, now) ?? age)}">${age}</span>`,
@@ -883,7 +878,7 @@ function issuePage(
       controls: settled || run?.usagePause ? "" : executionControls(item),
       main: splitParked
         ? asks
-        : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}
+        : `${subIssueSections(snapshot)}${mcpStartRequestSlot(item)}${outcomeSection(outcome)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item)}
         ${conversation}
         ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
         <div id="issue-visual-review">${visualReviewSection(snapshot, item, engineUrl, run?.itemId)}</div>
@@ -940,7 +935,7 @@ function issuePage(
     ${closeoutBlocked && !decisionCard ? verification : ""}
     ${hostDiskFullNotice(item)}
     ${usageWaitLine(item)}
-    ${queueNotice(item, snapshot.generatedAt)}
+    ${queueNotice(item)}
     ${issueVmSetupSection(vmSetup, false)}
     ${requestSection(snapshot.request)}${deadDeliveriesSection(snapshot, item.id)}
     ${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}
@@ -1088,7 +1083,7 @@ function issueVmLayout(
 ) {
   return {
     ...slots,
-    main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item, snapshot.generatedAt)}${slots.main}${localChangeSlot(snapshot, item)}
+    main: `${asks}${mcpStartRequestSlot(item)}${hostDiskFullNotice(item)}${usageWaitLine(item)}${queueNotice(item)}${slots.main}${localChangeSlot(snapshot, item)}
         ${deadDeliveriesSection(snapshot, item.id)}${untrustedFeedbackSection(snapshot.untrustedFeedback, snapshot.generatedAt)}${sessionSection(snapshot.session)}${workFilesSlot(snapshot)}`,
   };
 }
@@ -1142,7 +1137,8 @@ function issueProperties(
       ["Delegated by", esc(item.owner ?? (item.origin ? "Not started yet" : "Unknown"))],
       [
         "Agent",
-        esc(run?.agent ?? item.agent) + (run?.reviewer ? ` · reviewer ${esc(run.reviewer)}` : ""),
+        esc(pastAgentName(run?.agent ?? item.agent)) +
+          (run?.reviewer ? ` · reviewer ${esc(pastAgentName(run.reviewer))}` : ""),
       ],
       ...(run?.route ? [["Route", runRouteValue(run.route)] as const] : []),
       [
@@ -1574,7 +1570,7 @@ function usagePauseSection(item: StatusItem, run: StatusRun, pause: StatusUsageP
   const at = utcClock(pause.resumeAt);
   return `<section class="usage-pause" aria-labelledby="usage-pause-heading">
     <div class="between"><h2 id="usage-pause-heading">Paused</h2>${executionControls(item)}</div>
-    <div class="closeout-result usage-pause-card"><span class="result-icon" aria-hidden="true">II</span><div class="min-w-0"><p><b>${esc(pause.agent)} usage limit reached; resumes at ${esc(pause.resumeAt.slice(0, 10))} ${esc(at)} UTC.</b></p><p>The work so far is kept: branch, worktree and the agent conversation. At ${esc(at)} Paws continues the item${run.runner ? ` on runner ${esc(run.runner)}` : ""}.</p></div></div>
+    <div class="closeout-result usage-pause-card"><span class="result-icon" aria-hidden="true">II</span><div class="min-w-0"><p><b>${esc(pastAgentName(pause.agent))} usage limit reached; resumes at ${esc(pause.resumeAt.slice(0, 10))} ${esc(at)} UTC.</b></p><p>The work so far is kept: branch, worktree and the agent conversation. At ${esc(at)} Paws continues the item${run.runner ? ` on runner ${esc(run.runner)}` : ""}.</p></div></div>
   </section>`;
 }
 
@@ -1585,7 +1581,7 @@ function usageWaitLine(item: StatusItem): string {
     ? ` until ${new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(wait.until))} ${utcClock(wait.until)} UTC`
     : "";
   const checked = wait.checkedAt ? ` (checked ${utcClock(wait.checkedAt)})` : "";
-  return `<p class="sub" data-usage-wait>${esc(`Waiting for ${wait.agent}: usage limit reached${until}${checked}`)}</p>`;
+  return `<p class="sub" data-usage-wait>${esc(`Waiting for ${pastAgentName(wait.agent)}: usage limit reached${until}${checked}`)}</p>`;
 }
 
 function hostDiskFullNotice(item: StatusItem): string {
@@ -1593,13 +1589,12 @@ function hostDiskFullNotice(item: StatusItem): string {
   return `<section class="closeout-result blocked" aria-labelledby="disk-${esc(item.id)}" data-host-disk-full><span class="result-icon" aria-hidden="true">!</span><div><h3 id="disk-${esc(item.id)}">${esc(item.hostDiskFull)}</h3><p>Paws retries when space is free.</p></div></section>`;
 }
 
-function queueNotice(item: StatusItem, generatedAt: string): string {
+function queueNotice(item: StatusItem): string {
   if (item.state !== "queued") return "";
   const held = heldLine(item);
-  const check = blockerCheck(item, generatedAt);
   if (!item.queue)
     return held
-      ? `<section class="closeout-result queue-notice" aria-labelledby="queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">II</span><div><h3 id="queue-${esc(item.id)}">${esc(held)}</h3><p>It holds no runner slot while it waits.</p>${check}</div></section>`
+      ? `<section class="closeout-result queue-notice" aria-labelledby="queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">II</span><div><h3 id="queue-${esc(item.id)}">${esc(held)}</h3><p>It holds no runner slot while it waits.</p></div></section>`
       : "";
   const kind = item.queue.waitingFor?.kind ?? "slots";
   const detail =
@@ -1608,15 +1603,7 @@ function queueNotice(item: StatusItem, generatedAt: string): string {
       : kind === "quota"
         ? `<p><a href="${esc(routeHref({ view: "settings", page: "agent-accounts" }))}">Manage agent accounts</a></p>`
         : "";
-  return `<section class="closeout-result queue-notice" aria-labelledby="queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">${item.queue.position}</span><div><h3 id="queue-${esc(item.id)}">${esc(queueHeading(item.queue))}</h3>${detail}${check}</div></section>`;
-}
-
-function blockerCheck(item: StatusItem, generatedAt: string): string {
-  if (item.held?.reason !== "blocked") return "";
-  const checked = item.held.checkedAt
-    ? `Blockers last checked ${ago(item.held.checkedAt, generatedAt)}`
-    : "Blockers not checked yet";
-  return `<div id="blocker-check" class="row wrap"><span class="muted" data-blocker-checked>${esc(`${checked}; checked every minute while blocked, every 5 minutes while Linear's request budget is low.`)}</span><button class="btn sm" type="button" data-check-blockers="${esc(item.id)}" hidden>Check blockers now</button><span class="muted" role="status" data-blocker-message></span></div>`;
+  return `<section class="closeout-result queue-notice" aria-labelledby="queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">${item.queue.position}</span><div><h3 id="queue-${esc(item.id)}">${esc(queueHeading(item.queue))}</h3>${detail}</div></section>`;
 }
 
 function activityActions(transcriptHref: string | null, links: StatusLink[]): string {

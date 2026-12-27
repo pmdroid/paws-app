@@ -8,10 +8,20 @@ import {
   type Db,
   type WorkItemRecord,
 } from "../db";
-import type { StageNeed, StagePlugin, VerifyInput } from "../plugins";
+import {
+  checksStage,
+  type JsonValue,
+  missingStageNeeds,
+  reviewStage,
+  type StageNeed,
+  type StagePlugin,
+  type VerifyInput,
+} from "../plugins";
 import type { EvidenceSink } from "./artifacts";
 import { worktreeBranch } from "./sources";
 import { installStage, type StageHost } from "./stage-context";
+import { stageReviewApprovedSteps } from "./stage-review";
+import { StageToolBlocked } from "./stage-tool";
 
 type Attempt = Omit<VerifyInput, "config">;
 
@@ -19,11 +29,37 @@ export type VerifyRegistration = {
   plugin: StagePlugin<StageNeed>;
   displayName?: string;
   approvedScenarioDigest?(itemId: string): Promise<string>;
-  capabilities?(input: Attempt, checkId: string): Pick<StageHost, "candidate" | "isolatedVerifier">;
+  capabilities?(
+    input: Attempt,
+    checkId: string,
+  ): Pick<StageHost, "candidate" | "isolatedVerifier" | "tools" | "pages">;
 };
 
+export const BUILTIN_VERIFY_STAGES: readonly VerifyRegistration[] = [
+  { plugin: checksStage },
+  { plugin: reviewStage },
+];
+
+/* Invariant: One stage has one name, so a check can't run another plugin's code. */
+export function verifyRegistrations(
+  ...groups: readonly (readonly VerifyRegistration[])[]
+): VerifyRegistration[] {
+  const all = groups.flat();
+  const names = new Set<string>();
+  for (const { plugin } of all) {
+    const { name } = plugin.definition;
+    if (names.has(name)) throw new Error(`Two verify stages are named ${name}`);
+    names.add(name);
+  }
+  return all;
+}
+
 type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
-  pipeline?: VerifyStages["pipeline"];
+  tools?: StageHost["tools"];
+  pages?(config: JsonValue): StageHost["pages"];
+  pageBlocked?: string;
+  /* Why: The reason that a stage isn't registered, as the end of a sentence about its plugin. */
+  missing?(stageId: string): Promise<string>;
   signal?: AbortSignal;
   store: Db;
   evidence?: EvidenceSink;
@@ -43,13 +79,33 @@ export function closeoutStages(
 ): VerifyStages {
   const signal = host.signal ?? new AbortController().signal;
   return {
-    pipeline: host.pipeline,
-    async resolve(stageId, config) {
-      const matches = registrations.filter((entry) => entry.plugin.definition.name === stageId);
-      const entry = matches[0];
-      if (matches.length !== 1 || !entry || entry.plugin.phase !== "verify")
-        throw new Error("Expected one registered verify stage");
-      const invoke = installStage(entry.plugin, config);
+    async resolve(stageId, config, checkId) {
+      const hold = (reason: string) => ({
+        hold: `${checkId} needs the ${stageId} plugin, ${reason}`,
+      });
+      const entry = registrations.find(({ plugin }) => plugin.definition.name === stageId);
+      if (!entry || entry.plugin.phase !== "verify")
+        return hold((await host.missing?.(stageId)) ?? "which isn't installed.");
+      const { needs } = entry.plugin.definition;
+      if (!entry.capabilities && needs.includes("visitPages") && host.pageBlocked)
+        return hold(host.pageBlocked);
+      const lacking = entry.capabilities
+        ? []
+        : missingStageNeeds(needs).filter(
+            (need) =>
+              !(need === "runTool" && host.tools) &&
+              !((need === "visitPages" || need === "launchTrustedCandidate") && host.pages),
+          );
+      if (lacking.length)
+        return hold(`which needs ${lacking.join(" and ")}. Paws can't give a check that yet.`);
+      if (needs.includes("storeEvidence") && !host.evidence)
+        return hold("which saves evidence. Paws can't store that without a public address.");
+      let invoke: ReturnType<typeof installStage>;
+      try {
+        invoke = installStage(entry.plugin, config);
+      } catch {
+        return hold("which doesn't accept this check's settings. Correct them on main.");
+      }
       const repository = host.repository;
       if (!repository) throw new Error("Missing verifier repository");
       signal.throwIfAborted();
@@ -92,6 +148,13 @@ export function closeoutStages(
           ]),
           target: digest([item.id, repository, branch]),
         },
+        async reviewed(head, evidence) {
+          await host.assertCurrent();
+          if (head !== host.head) return false;
+          return host.store.run((q) =>
+            stageReviewApprovedSteps(q, item.id, checkId, head, evidence),
+          );
+        },
         async run(candidate) {
           if (candidate.base !== host.base || candidate.head !== host.head)
             throw new Error("Obsolete verifier candidate");
@@ -125,10 +188,16 @@ export function closeoutStages(
                 return saved;
               },
             },
+            ...(host.tools ? { tools: host.tools } : {}),
+            ...(host.pages && needs.includes("visitPages") ? { pages: host.pages(config) } : {}),
             ...entry.capabilities?.(input, candidate.itemId),
             signal,
             assertCurrent: host.assertCurrent,
             reportProgress: host.reportProgress,
+          }).catch((error: unknown) => {
+            if (error instanceof StageToolBlocked)
+              return { kind: "blocked" as const, reason: error.message };
+            throw error;
           });
           return verdict.kind === "needs_input"
             ? { kind: "blocked", reason: "Verifier needs input" }

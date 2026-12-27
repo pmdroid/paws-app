@@ -1,3 +1,10 @@
+import {
+  createJiraIssueSource,
+  jiraIssueSourceDefinition,
+  type JiraIssueSourceOptions,
+  JIRA_DELIVERY_HEADER,
+  JIRA_SIGNATURE_HEADER,
+} from "./plugin-sources";
 import { checkSourceFollowUps, sourceCases } from "./source-follow-ups";
 import { createHmac } from "node:crypto";
 import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -12,13 +19,7 @@ import { type IssueIntake, type IssueStartRequest } from "../src/issue-intake";
 import type { IssueSources } from "../src/issue-sources";
 import { runPluginCli } from "../src/plugin-packages";
 import {
-  builtinIssueSources,
-  createJiraIssueSource,
   createPluginRegistry,
-  jiraIssueSourceDefinition,
-  type JiraIssueSourceOptions,
-  JIRA_DELIVERY_HEADER,
-  JIRA_SIGNATURE_HEADER,
   runIssueProviderContract,
   type IssueProviderContractCheck,
   type IssueSource,
@@ -455,7 +456,7 @@ beforeAll(async () => {
 });
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
-test("a connection made by the bundled copy continues with the installed package", async () => {
+test("a connection made by the copy that shipped with Paws waits, then continues with the installed package", async () => {
   const jira = fakeJira();
   seedIssues(jira);
   createSource = createJiraIssueSource;
@@ -467,7 +468,6 @@ test("a connection made by the bundled copy continues with the installed package
   const installed = packaged({ fetch: (url, init) => jira.fetch(url, init) });
   const starts: IssueStartRequest[] = [];
   const { intake, host } = await wireSourceHost(store.db, {
-    issueSources: [createJiraIssueSource({ fetch: () => Promise.reject(new Error("bundled")) })],
     installedIssueSources: [installed],
     handlers: {
       async start(request) {
@@ -492,7 +492,7 @@ test("a connection made by the bundled copy continues with the installed package
 });
 
 describe.each([
-  ["the bundled Jira source", createJiraIssueSource],
+  ["the Jira source", createJiraIssueSource],
   ["the Jira package", packaged],
 ] as const)("%s", (_name, create) => {
   beforeEach(() => {
@@ -504,7 +504,6 @@ describe.each([
       { definition: jiraIssueSourceDefinition, config: SETTINGS },
     ]);
     expect(registry.resolveInstalled("issue-provider", "jira")?.name).toBe("jira");
-    expect(builtinIssueSources().map((source) => source.definition.name)).toEqual(["jira"]);
   });
 
   test("issue contract / jira, including connection and signed webhook registration", async () => {

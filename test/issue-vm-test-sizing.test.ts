@@ -1,3 +1,4 @@
+import { TEST_VMS } from "./vm-providers";
 import { ok } from "node:assert/strict";
 import { expect, test } from "bun:test";
 import { createFakeGitReader } from "../src/closeout-spec";
@@ -5,7 +6,7 @@ import { createRepositoryVmReader } from "../src/repository-config";
 import { waitFor } from "./wait-for";
 import {
   DEFAULT_ISSUE_VM,
-  ISSUE_VM_CATALOG,
+  issueVmSizes,
   limitTestGrowth,
   resolveIssueVm,
   requireIssueVmSize,
@@ -43,7 +44,7 @@ items:
   expect(git.calls.filter((c) => c === "fetch mirror")).toHaveLength(1);
   const spec = resolveIssueVm(file, need);
   expect(spec).toMatchObject({ vcpus: 6, memoryGb: 15 });
-  expect(requireIssueVmSize(ISSUE_VM_CATALOG.sizes.boat, spec)).toMatchObject({
+  expect(requireIssueVmSize(issueVmSizes(TEST_VMS).boat!, spec)).toMatchObject({
     vcpus: 8,
     memoryGb: 16,
   });

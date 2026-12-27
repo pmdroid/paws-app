@@ -6,7 +6,7 @@
     "src/dashboard/src/client/main.ts!",
     "src/dashboard/src/client/transcript.tsx!",
     "src/plugins/sdk.ts",
-    "packages/*/src/index.ts",
+    "packages/*/src/index.ts!",
     "scripts/*.ts",
     "test/**/*.test.ts",
     "test/boundaries/*.ts",
@@ -18,11 +18,6 @@
   ],
   "project": ["src/**/*.{ts,tsx}!", "packages/*/src/**/*.ts!", "scripts/**/*.ts", "test/**/*.ts"],
   "ignore": ["test/fixtures/**"],
-  "ignoreDependencies": [
-    "@agentclientprotocol/claude-agent-acp",
-    "@agentclientprotocol/codex-acp",
-    "@opencode/cli",
-    "@tailwindcss/cli"
-  ],
+  "ignoreDependencies": ["@tailwindcss/cli"],
   "ignoreExportsUsedInFile": true
 }

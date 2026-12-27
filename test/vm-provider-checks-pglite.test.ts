@@ -2,12 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boatTokenPath, exeDevTokenPath, vmProviderTokenPath } from "../src/config";
+import { vmProviderTokenPath } from "../src/config";
 import { removeSecret, saveSecret } from "../src/credentials";
 import { vmProviderChecksSteps, type Db } from "../src/db";
 import { setJournalSink } from "../src/journal";
-import { createExeDevVmPlugin } from "../src/plugins";
-import { createFakeExeDev } from "../src/provisioning";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
+import { createFakeExeDev } from "./fake-exe-dev";
 import {
   createVmProviderChecks,
   vmPluginKeyChecks,
@@ -42,23 +42,19 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
 const rows = (db: Db) => db.run((q) => vmProviderChecksSteps(q));
 
 describePglite((connect) => {
-  test("disabled plugins and plugins claiming another credential cannot check a saved key", async () => {
+  test("only a saved key of an installed plugin is checked", async () => {
     const { db, home } = await setup(connect);
     const { plugin, check } = fakeVmProvider("limited");
-    const other = { ...plugin, secret: { ...plugin.secret, name: "boat" }, checkKey: check };
-    expect(vmPluginKeyChecks(home, [], [other])).toEqual({});
-    let enabled = false;
     const checks = createVmProviderChecks({
       db,
       home,
       checks: vmPluginKeyChecks(home, [], [{ ...plugin, checkKey: check }]),
-      enabled: () => enabled,
     });
-    await saveSecret(vmProviderTokenPath(home, "fake"), "synthetic");
-    expect(checks.canCheck("fake")).toBe(false);
+    expect(checks.canCheck("fake")).toBe(true);
+    expect(checks.canCheck("other")).toBe(false);
     await checks.runVmProviderChecks();
     expect(await rows(db)).toEqual([]);
-    enabled = true;
+    await saveSecret(vmProviderTokenPath(home, "fake"), "synthetic");
     await checks.runVmProviderChecks();
     expect(await rows(db)).toMatchObject([{ name: "fake", state: "limited" }]);
   });
@@ -102,7 +98,7 @@ describePglite((connect) => {
 
   test("a working ls stores working, a 401 keeps last_working_at, a timeout is unreachable", async () => {
     const { db, home, exe, checks, tick } = await setup(connect);
-    await saveSecret(exeDevTokenPath(home), "exe-token");
+    await saveSecret(vmProviderTokenPath(home, "exe-dev"), "exe-token");
     exe.addVm("one");
     exe.addVm("two", { status: "stopped" });
 
@@ -145,7 +141,7 @@ describePglite((connect) => {
     opened.push(handle);
     const home = mkdtempSync(join(tmpdir(), "paws-vm-checks-"));
     homes.push(home);
-    await saveSecret(boatTokenPath(home), "boat-token");
+    await saveSecret(vmProviderTokenPath(home, "boat"), "boat-token");
     const hang: VmProviderKeyCheck = () => new Promise(() => {});
     const checks = createVmProviderChecks({
       db: handle.db,
@@ -165,11 +161,11 @@ describePglite((connect) => {
     expect(exe.calls).toEqual([]);
     expect(await rows(db)).toEqual([]);
 
-    await saveSecret(exeDevTokenPath(home), "exe-token");
+    await saveSecret(vmProviderTokenPath(home, "exe-dev"), "exe-token");
     await checks.runVmProviderCheck("exe-dev");
     expect(await rows(db)).toHaveLength(1);
 
-    await removeSecret(exeDevTokenPath(home));
+    await removeSecret(vmProviderTokenPath(home, "exe-dev"));
     await checks.runVmProviderChecks();
     expect(await rows(db)).toEqual([]);
     expect(exe.calls).toHaveLength(1);
@@ -180,8 +176,8 @@ describePglite((connect) => {
     opened.push(handle);
     const home = mkdtempSync(join(tmpdir(), "paws-vm-checks-"));
     homes.push(home);
-    await saveSecret(exeDevTokenPath(home), "exe-token");
-    await saveSecret(boatTokenPath(home), "boat-token");
+    await saveSecret(vmProviderTokenPath(home, "exe-dev"), "exe-token");
+    await saveSecret(vmProviderTokenPath(home, "boat"), "boat-token");
     const ran: string[] = [];
     const stub =
       (name: string): VmProviderKeyCheck =>
@@ -201,7 +197,7 @@ describePglite((connect) => {
 
   test("the journal has one line per state change and none for an unchanged state", async () => {
     const { home, exe, checks } = await setup(connect);
-    await saveSecret(exeDevTokenPath(home), "exe-token");
+    await saveSecret(vmProviderTokenPath(home, "exe-dev"), "exe-token");
     const lines: string[] = [];
     const restore = setJournalSink((line) => lines.push(line));
     try {

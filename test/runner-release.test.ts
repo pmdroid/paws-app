@@ -320,7 +320,7 @@ write(source / "deploy/linux/agents.json", open(sys.argv[1] + "agents.json", "rb
 write(source / "mise.toml", open(sys.argv[1] + "../../mise.toml", "rb").read())
 root_manifest = json.load(open(sys.argv[3]))
 development = root_manifest["devDependencies"]
-agents = {package: root_manifest["dependencies"][package] for package in release.AGENT_PACKAGES.values()}
+agents = dict.fromkeys(release.AGENT_PACKAGES.values(), "1")
 write(source / "package.json", json.dumps({"dependencies": {"left-pad": "1", "shared": "1", **agents}, "devDependencies": development}).encode())
 # Agent packages and what only they need stay out; a dependency the runner also needs stays in.
 for package in agents:
@@ -335,7 +335,7 @@ for name in development:
 for name in (f"@anthropic-ai/claude-agent-sdk-linux-{arch}-musl", f"@oxlint/binding-linux-{arch}-musl", f"lightningcss-linux-{arch}-musl", "left-pad/node_modules/helper-linux-musl"):
     write(modules / name / "index.js")
 write(modules / "left-pad/index.js")
-for name in ("src/dashboard/index.ts", "src/dashboard/src/client/main.ts", "src/dashboard/dist/index.html", "src/dashboards/keep.ts"):
+for name in ("src/dashboard/index.ts", "src/dashboard/src/client/main.ts", "src/dashboard/dist/index.html", "src/dashboards/keep.ts", "packages/plugin-example/src/plugin.ts", "packages/plugin-example/dist/plugin.js", "packages/plugin-github/src/index.ts"):
     write(source / name)
 write(root / "bun")
 installs = []
@@ -407,6 +407,9 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
       ).toEqual([]);
     expect(result.members.filter((name) => name.startsWith("app/src/dashboard/"))).toEqual([]);
     expect(result.members).toContain("app/src/dashboards/keep.ts");
+    expect(result.members.filter((name) => name.startsWith("app/packages/"))).toEqual([
+      "app/packages/plugin-example/src/plugin.ts",
+    ]);
     const dashboard = ["@base-ui/react", "lucide-react", "react", "react-dom", "video.js"];
     for (const name of dashboard) expect(result.development).toContain(name);
     const packages = result.members

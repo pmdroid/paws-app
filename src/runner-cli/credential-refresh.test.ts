@@ -1,3 +1,4 @@
+import { createCodexProvider } from "../../test/plugin-sources";
 import { expect, test } from "bun:test";
 import {
   existsSync,
@@ -12,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { createCodexProvider } from "../plugins";
+
 import { accessCredentialExpiry, rotatingRunnerCredential } from "../runner-protocol";
 import { onTmpfs } from "../runner-execution";
 import { refreshAgentCredential } from "./credential-refresh";

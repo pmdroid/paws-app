@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { ExportResultCode, hrTimeToMilliseconds, type ExportResult } from "@opentelemetry/core";
 import { InMemorySpanExporter, type ReadableSpan } from "@opentelemetry/sdk-trace";
+import { createOpenTelemetryExporter, type ExporterSet } from "./plugin-sources";
 import type { Db, Q } from "../src/db";
 import {
   createTelemetry,
@@ -13,7 +14,6 @@ import {
 } from "../src/telemetry";
 import { insertWorkItemSteps } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { createOpenTelemetryExporter, type ExporterSet } from "../src/plugins";
 
 const MINUTE = 60_000;
 const START = Date.UTC(2026, 10, 25, 8, 0, 0);

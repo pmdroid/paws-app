@@ -1,6 +1,6 @@
 import type { PluginDefinition } from "./api";
 
-/* Security: IDs of what ships with Paws. A package may not stand in for one of them. */
+/* Security: IDs of Paws' own plugins, whether they still ship with Paws or not. No other package may use one. */
 export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "agent-provider": ["claude", "codex", "grok", "opencode"],
   "code-host": ["github"],
@@ -20,7 +20,7 @@ export type MovedPlugin = Readonly<{
   release: Readonly<{ version: string; integrity: string }> | null;
 }>;
 
-/* Security: Built-ins that have their own package. Only that package may replace the bundled copy. An entry stays here after Paws stops shipping its copy. */
+/* Security: Paws' own plugins that have a package. Only that package may use the ID, also after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "exporter",
@@ -59,6 +59,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   },
   {
     kind: "vm-provider",
+    id: "exe-dev",
+    label: "exe.dev",
+    package: "@pmdroid/paws-plugin-exe-dev",
+    release: null,
+  },
+  {
+    kind: "vm-provider",
     id: "hetzner",
     label: "Hetzner",
     package: "@pmdroid/paws-plugin-hetzner",
@@ -66,9 +73,23 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   },
   {
     kind: "issue-provider",
+    id: "github-issues",
+    label: "GitHub Issues",
+    package: "@pmdroid/paws-plugin-github-issues",
+    release: null,
+  },
+  {
+    kind: "issue-provider",
     id: "jira",
     label: "Jira",
     package: "@pmdroid/paws-plugin-jira",
+    release: null,
+  },
+  {
+    kind: "issue-provider",
+    id: "linear",
+    label: "Linear",
+    package: "@pmdroid/paws-plugin-linear",
     release: null,
   },
   {
@@ -92,25 +113,4 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     package: "@pmdroid/paws-plugin-opencode",
     release: null,
   },
-];
-
-/* Why: What people can recognise as a plugin and that still ships with Paws. The built-in stages always run, so they aren't listed. */
-export const BUNDLED_PLUGINS: readonly {
-  id: string;
-  kind: PluginDefinition["kind"];
-  label: string;
-}[] = [
-  { id: "github", kind: "code-host", label: "GitHub" },
-  { id: "linear", kind: "issue-provider", label: "Linear" },
-  { id: "hoot", kind: "connected-app", label: "Hoot" },
-  { id: "jira", kind: "issue-provider", label: "Jira" },
-  { id: "github-issues", kind: "issue-provider", label: "GitHub Issues" },
-  { id: "claude", kind: "agent-provider", label: "Claude" },
-  { id: "codex", kind: "agent-provider", label: "Codex" },
-  { id: "opencode", kind: "agent-provider", label: "OpenCode" },
-  { id: "exe-dev", kind: "vm-provider", label: "exe.dev" },
-  { id: "boat", kind: "vm-provider", label: "Boat" },
-  { id: "hetzner", kind: "vm-provider", label: "Hetzner" },
-  { id: "parquet", kind: "exporter", label: "Cost export" },
-  { id: "opentelemetry", kind: "exporter", label: "OpenTelemetry" },
 ];

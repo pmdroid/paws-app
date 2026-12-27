@@ -5,7 +5,6 @@ import {
   legacyAgentCredentialsSteps,
   putAgentCredentialSecretSteps,
   resumeAccountCredentialSteps,
-  setAgentAccountSignInMethodSteps,
   writeAgentCredentialCiphertextSteps,
   type AgentCredentialCiphertext,
   type AgentCredentialWrite,
@@ -56,20 +55,16 @@ export function* writeAgentCredentialSteps(
     now: number;
     replaced?: boolean;
     signInMethod?: string;
+    modelPin?: string;
     auth?: "subscription" | "api_key";
   },
 ): Steps<AgentCredentialWrite> {
   const { blob, replaced, signInMethod, ...write } = input;
   const result = yield* writeAgentCredentialCiphertextSteps(q, {
     ...write,
+    signInMethod: signInMethod ?? (blob.includes(GOOGLE_AI_PLAN_FILE) ? "google-ai-plan" : null),
     ciphertext: sealSecret(secretsDir, agentCredentialSecretName(input.accountId), blob),
   });
-  if (result === "written")
-    yield* setAgentAccountSignInMethodSteps(
-      q,
-      input.accountId,
-      signInMethod ?? (blob.includes(GOOGLE_AI_PLAN_FILE) ? "google-ai-plan" : null),
-    );
   if (result === "written" && replaced)
     yield* resumeAccountCredentialSteps(q, input.accountId, input.now);
   return result;

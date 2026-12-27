@@ -19,19 +19,27 @@ import {
   runnerAgentCredentials,
   type RunnerBrokerClient,
 } from "../../../src/runner-execution";
-import { readRunnerAnswer } from "../../../src/runner-answers";
+import {
+  readRunnerAnswer,
+  runnerCheckpointPublishedId,
+  runnerCheckpointRequestId,
+} from "../../../src/runner-answers";
 import { openRunnerHealthRuntime } from "../../../src/runner-health-runtime";
 import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../../src/runner-protocol";
-import { openRunnerRuntime } from "../../../src/runner-runtime";
-import { executeRunnerCommand } from "../../../src/runner-worker";
+import { openRunnerRuntime, type RunnerAgents } from "../../../src/runner-runtime";
+import { executeRunnerCommand, type RunnerWorkerOptions } from "../../../src/runner-worker";
 
 export type PawsAddresses = { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
 export type AgentSteps = (command: RunnerCommand) => FakeStep[];
+export type AgentPrograms = (
+  command: RunnerCommand,
+  home: string,
+) => Pick<RunnerWorkerOptions, "launch" | "providerCli">;
 
 /* Why: A runner saves unfinished work every 20 minutes. A proof can't wait that long. */
 const CHECKPOINT_EVERY_MS = 2_000;
 
-const TICK_MS = 200;
+const TICK_MS = 1_000;
 const fakeAgent = new URL("../../../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
 function every(work: () => Promise<unknown>, failed: (error: unknown) => void) {
@@ -71,6 +79,8 @@ async function startVm(input: {
   token: string;
   paws: PawsAddresses;
   steps: AgentSteps;
+  programs?: AgentPrograms;
+  agents?: (root: string) => RunnerAgents;
   ran: (command: RunnerCommand) => void;
   failed: (error: unknown) => void;
 }) {
@@ -113,6 +123,7 @@ async function startVm(input: {
       input.ran(command);
       // Why: On a VM the root supervisor makes this folder before the agent's user starts.
       if (command.type === "task") privateFolder(join(workRoot, executionId), 0o770);
+      const programs = input.programs?.(command, home);
       const model = "profile" in command ? (command.profile.model ?? "test-model") : "test-model";
       const script = join(scripts, `${executionId}.json`);
       writeFileSync(
@@ -127,6 +138,14 @@ async function startVm(input: {
       const abort = new AbortController();
       const hasBundle = ["run", "review", "checks"].includes(command.type);
       const blobs = hasBundle ? runnerRepositoryBlobsPath(spool, executionId) : undefined;
+      async function waitForAnswer(requestId: string, signal: AbortSignal) {
+        for (;;) {
+          signal.throwIfAborted();
+          const found = readRunnerAnswer(spool, executionId, requestId);
+          if (found) return { answer: found.answer };
+          await Bun.sleep(TICK_MS);
+        }
+      }
       const work = executeRunnerCommand({
         ...(hasBundle ? { repositoryBundle: runnerRepositoryBundlePath(spool, executionId) } : {}),
         ...(blobs ? { repositoryBlobs: blobs } : {}),
@@ -139,18 +158,21 @@ async function startVm(input: {
         owners,
         checkpointIntervalMs: CHECKPOINT_EVERY_MS,
         signal: abort.signal,
-        async answer(requestId, signal) {
-          for (;;) {
-            signal.throwIfAborted();
-            const found = readRunnerAnswer(spool, executionId, requestId);
-            if (found) return { answer: found.answer };
-            await Bun.sleep(TICK_MS);
-          }
+        checkpointPublished(sequence) {
+          return (
+            readRunnerAnswer(spool, executionId, runnerCheckpointPublishedId(sequence))?.answer ??
+            null
+          );
         },
-        launch: {
+        async checkpoint(sequence, signal) {
+          await waitForAnswer(runnerCheckpointRequestId(sequence), signal);
+        },
+        answer: waitForAnswer,
+        launch: programs?.launch ?? {
           command: process.execPath,
           args: ["--no-env-file", fakeAgent, `${script}.log`, script],
         },
+        providerCli: programs?.providerCli,
         loginCommand: async () => ({ exitCode: 0, stdout: '{"loggedIn":true}', stderr: "" }),
       });
       const done = work.then(() => undefined, failed).finally(() => running.delete(executionId));
@@ -168,6 +190,7 @@ async function startVm(input: {
   const runtime = await openRunnerRuntime({
     ...shared,
     root: privateFolder(join(root, "runtime")),
+    agents: input.agents?.(privateFolder(join(root, "agents"))),
     repositoryRoot: privateFolder(join(root, "repositories")),
     home,
   });
@@ -196,6 +219,8 @@ export async function startVmHost(input: {
   token: string;
   paws: PawsAddresses;
   steps: AgentSteps;
+  programs?: AgentPrograms;
+  agents?: (root: string) => RunnerAgents;
 }) {
   const failures: string[] = [];
   const failed = (error: unknown) =>
@@ -224,6 +249,8 @@ export async function startVmHost(input: {
         token: readFileSync(join(tokens, id), "utf8").split("\n")[0]!,
         paws: input.paws,
         steps: input.steps,
+        programs: input.programs,
+        agents: input.agents,
         ran: (command) => void ran.push({ vm: id, command }),
         failed,
       });

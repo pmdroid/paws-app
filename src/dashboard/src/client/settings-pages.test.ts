@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { bundledAgents } from "../../../../test/installed-agents-fixture";
 import { createBriefSettings } from "./brief-settings";
 import { createHookSettings, type HookListing } from "./hooks";
 import { render } from "./render";
-import { parseRoute } from "./route";
+import { parseRoute, routeHref } from "./route";
 import {
   SETTINGS_PAGES,
   USER_SETTINGS_PAGES,
@@ -102,6 +103,29 @@ test("settings search keeps the query in ?q= and opens the page holding a matche
   expect(parseRoute("/workspace/merging")).toEqual({ view: "workspace", page: "merging" });
 });
 
+test("each plugin has its own page under Workspace › Plugins", () => {
+  const route = { view: "workspace", page: "plugins", plugin: "vm-provider:harbor" } as const;
+  expect(parseRoute("/workspace/plugins/vm-provider/harbor")).toEqual(route);
+  expect(routeHref(route)).toEndWith("/workspace/plugins/vm-provider/harbor");
+  expect(parseRoute("/workspace/plugins/vm-provider")).toEqual({
+    view: "workspace",
+    page: "plugins",
+  });
+  const page = () => {
+    const doc = new Window().document;
+    doc.body.innerHTML = render({ route, phase: "ready", error: null, engineUrl: ENGINE }).content;
+    return doc;
+  };
+  setSettingsAdmin(true);
+  expect(page().querySelector("#plugin-page")?.getAttribute("data-plugin")).toBe(route.plugin);
+  expect(page().querySelector("#plugin-connection")).not.toBeNull();
+  expect(page().querySelector("#plugin-packages")).toBeNull();
+  setSettingsAdmin(false);
+  expect(page().querySelector("#plugin-page")).not.toBeNull();
+  expect(page().querySelector("#plugin-connection")).toBeNull();
+  setSettingsAdmin(true);
+});
+
 test("Agent instructions holds the brief, then skills, then hooks", () => {
   expect(SETTINGS_PAGES.find((page) => page.id === "brief")).toMatchObject({
     id: "brief",
@@ -119,7 +143,6 @@ test("Agent instructions holds the brief, then skills, then hooks", () => {
 
 test("every Settings and Workspace page shows its title and description with tabs on directory pages", () => {
   setSettingsAdmin(true);
-  setSettingsAdmin(true, true);
   for (const page of SETTINGS_PAGES) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);
@@ -207,7 +230,6 @@ const BRIEF = {
   projects: [],
 };
 const SKILLS: SkillListing = {
-  agents: ["claude"],
   limitBytes: 1024,
   skills: [
     {
@@ -223,7 +245,6 @@ const SKILLS: SkillListing = {
 };
 const HOOKS: HookListing = {
   events: [{ id: "after_edit", label: "After a file edit" }],
-  agents: ["claude"],
   skills: [],
   limit: 20,
   hooks: [
@@ -263,6 +284,7 @@ beforeEach(() => {
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const path = new URL(String(url)).pathname;
     requests.push({ method: init.method ?? "GET", path });
+    if (path === "/api/agents") return Response.json({ admin: true, agents: bundledAgents });
     return Response.json(
       path.endsWith("/brief") ? BRIEF : path.endsWith("/skills") ? SKILLS : HOOKS,
     );
@@ -319,7 +341,9 @@ test("the brief, skills and hooks load and save from Agent instructions", async 
   expect(requests).toEqual([
     { method: "GET", path: "/api/settings/brief" },
     { method: "GET", path: "/api/settings/skills" },
+    { method: "GET", path: "/api/agents" },
     { method: "GET", path: "/api/settings/hooks" },
+    { method: "GET", path: "/api/agents" },
   ]);
   expect(root("brief-settings").textContent).toContain("Customized for this workspace");
   expect(root("brief-settings").querySelector("[data-brief='reset']")).not.toBeNull();
@@ -343,6 +367,7 @@ test("Agent instructions leads with the brief source and keeps Hooks usable when
   const posts: unknown[] = [];
   globalThis.fetch = (async (url: URL | string, init: RequestInit) => {
     const path = new URL(String(url)).pathname;
+    if (path === "/api/agents") return Response.json({ admin: true, agents: [bundledAgents[0]!] });
     if (init.method === "POST") posts.push(JSON.parse(String(init.body)));
     if (path.endsWith("/skills"))
       return Response.json({ error: "Skills could not be read" }, { status: 503 });

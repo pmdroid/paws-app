@@ -1,16 +1,17 @@
+import { isBoatVm } from "../src/issue-vm";
 import { vmContract } from "./vm-provider-contract";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { packagedPlugin } from "./packaged-plugin";
-import { createPluginRegistry, vmCapabilityProblem } from "../src/plugins";
+import { createPluginRegistry, vmCapabilityProblem, vmKeyOf } from "../src/plugins";
 import {
-  boatVmSettings,
+  BOAT_ENDPOINT,
+  createBoat,
   createBoatPackage,
   createBoatVmPlugin,
-  isBoatVmPlugin,
-} from "../src/plugins/builtins/boat";
-import { isProvisioningError, type ExeDevFetch } from "../src/provisioning";
-import { BOAT_ENDPOINT, createBoat } from "../src/plugins";
+} from "../packages/plugin-boat/src/plugin";
+import { isProvisioningError } from "../src/provisioning";
+import { type ExeDevFetch } from "../packages/plugin-exe-dev/src/client";
 
 const name = "paws-boat-fixture";
 const id = "bx_fixture";
@@ -57,7 +58,7 @@ function fixture(respond: (request: RequestLog) => Response, kind: Kind = "bundl
           client,
           (error) => isProvisioningError(error) && error.code === "missing",
         );
-  expect(isBoatVmPlugin(plugin)).toBe(true);
+  expect(isBoatVm(plugin)).toBe(true);
   return { ids, requests, client, plugin, vm: plugin.adapter };
 }
 
@@ -119,7 +120,7 @@ describe.each(["bundled", "package"] as const)("Boat, %s", (kind) => {
       closeInbound: true,
       inbound: "provider-only",
     });
-    expect(plugin.secret.name).toBe("boat");
+    expect(vmKeyOf(plugin.definition)?.label).toBe("Boat API token");
     expect(await vm.status(name)).toBe("missing");
     expect(await vm.create(name, { snapshot: "bsh_fixture" }, "stable-create")).toEqual({
       name,
@@ -322,7 +323,6 @@ describe.each(["bundled", "package"] as const)("Boat, %s", (kind) => {
     return {
       plugin,
       name,
-      settings: boatVmSettings,
       spec: { snapshot: "bsh_fixture" },
       remember(sandboxId) {
         ids.set(name, sandboxId);

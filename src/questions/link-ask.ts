@@ -1,7 +1,4 @@
 import {
-  enqueueOutboxOnceSteps,
-  getLinkAskSteps,
-  getWorkItemSteps,
   insertLinkAskSteps,
   type Q,
   type Steps,
@@ -12,8 +9,7 @@ import {
   type LinkAskSpend,
 } from "../db";
 import { askSteps as askQuestionSteps, type QuestionAsker } from "./lifecycle";
-import { getQuestionSteps, type StoredQuestion } from "./store";
-import { pawsOnlySession } from "./answer-route";
+import { type StoredQuestion } from "./store";
 
 export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   bypass: "Review bypass",
@@ -35,7 +31,7 @@ export const LINK_ASK_ANCHORS: Record<LinkAskKind, string> = {
   spend: "spend-budget",
 };
 
-export const LINK_ASK_REPLY = "Choose an option above, or reply to send the agent guidance.";
+const LINK_ASK_REPLY = "Choose an option above, or reply to send the agent guidance.";
 
 type LinkAskChoice = {
   label: string;
@@ -43,7 +39,7 @@ type LinkAskChoice = {
   checks?: readonly string[];
 };
 
-export function linkAskChoices(
+function linkAskChoices(
   kind: LinkAskKind,
   head: string,
   checks: readonly string[] = [],
@@ -146,8 +142,6 @@ function spendDetail(spend: LinkAskSpend): string {
   return `${turns}Agent spend so far is ${dollars(spend.spentUsd)} across ${spend.runs} ${spend.runs === 1 ? "run" : "runs"}${budget}.${diff} Paws starts no new agent turn until you keep going (+${raises(spend).join(", +")})${spend.split ? ", split the issue," : ""} or stop.`;
 }
 
-export const LINK_ASK_REMINDER_MS = 24 * 60 * 60 * 1000;
-
 export function linkAskTitle(kind: LinkAskKind, head: string): string {
   const commit = shortCommit(head);
   switch (kind) {
@@ -172,14 +166,6 @@ export function linkAskBody(input: { title: string; detail: string; link: string
   return [
     `**${input.title}**${input.detail.trim() ? `\n${input.detail.trim()}` : ""}`,
     ...(input.link ? [`Decide in Paws: ${input.link}`] : []),
-    LINK_ASK_REPLY,
-  ].join("\n\n");
-}
-
-export function linkAskReminderBody(ask: LinkAsk): string {
-  return [
-    `**Still waiting for your decision${ask.headCommit ? ` on ${shortCommit(ask.headCommit)}` : ""}.**`,
-    ...(ask.link ? [`Decide in Paws: ${ask.link}`] : []),
     LINK_ASK_REPLY,
   ].join("\n\n");
 }
@@ -242,7 +228,7 @@ export function linkAskHandoff(
     ].join("\n");
   const lead =
     input.decision === "guidance"
-      ? `A person replied in Linear while Paws waited for a decision on ${shortCommit(ask.headCommit)} (${LINK_ASK_ACTIONS[ask.kind].toLowerCase()}). The reply is guidance and approves nothing:`
+      ? `A person replied on the issue while Paws waited for a decision on ${shortCommit(ask.headCommit)} (${LINK_ASK_ACTIONS[ask.kind].toLowerCase()}). The reply is guidance and approves nothing:`
       : input.decision === "answer"
         ? `A person answered in Paws: ${ask.title}`
         : `A person ${decided(ask, input.decision)}${note ? ":" : "."}`;
@@ -409,46 +395,4 @@ export function* openLinkAskSteps(
     ...(input.spend === undefined ? {} : { spend: input.spend }),
   });
   return { question, linkAsk };
-}
-
-export function* addLinkAskUrlSteps(q: Q, question: StoredQuestion, now: number): Steps<void> {
-  const shown = linkAskShown(question);
-  if (shown === null || (yield* noLinearSessionSteps(q, question.itemId))) return;
-  yield* enqueueOutboxOnceSteps(q, {
-    target: "linear",
-    op: "linear.session.links",
-    orderingKey: question.sessionId,
-    priority: 5,
-    idempotencyKey: `link-ask-url:${question.id}`,
-    payload: { sessionId: question.sessionId, addedExternalUrls: [shown] },
-    now,
-  });
-}
-
-export function* removeLinkAskUrlSteps(q: Q, questionId: string, now: number): Steps<void> {
-  const ask = yield* getLinkAskSteps(q, questionId);
-  const sessionId = (yield* getQuestionSteps(q, questionId))?.sessionId;
-  if (ask === null || !ask.link || sessionId === undefined) return;
-  if (yield* noLinearSessionSteps(q, ask.itemId)) return;
-  yield* enqueueOutboxOnceSteps(q, {
-    target: "linear",
-    op: "linear.session.links",
-    orderingKey: sessionId,
-    priority: 5,
-    idempotencyKey: `link-ask-url-removed:${questionId}`,
-    payload: { sessionId, removedExternalUrls: [ask.link] },
-    now,
-  });
-}
-
-function* noLinearSessionSteps(q: Q, itemId: string): Steps<boolean> {
-  const item = yield* getWorkItemSteps(q, itemId);
-  return item !== null && pawsOnlySession(item);
-}
-
-function linkAskShown(question: StoredQuestion): { label: string; url: string } | null {
-  const context = JSON.parse(question.context ?? "{}") as { link?: unknown; label?: unknown };
-  return typeof context.link === "string" && context.link && typeof context.label === "string"
-    ? { label: context.label, url: context.link }
-    : null;
 }

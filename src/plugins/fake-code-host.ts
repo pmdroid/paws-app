@@ -53,7 +53,6 @@ const definition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "1",
   needs: [],
-  configSchema: true,
 });
 
 const answer = <T>(value: T): HostAnswer<T> => ({ state: "ready", value });

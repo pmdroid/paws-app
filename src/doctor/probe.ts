@@ -1,6 +1,5 @@
 import { journalCaught } from "../journal";
-import { existsSync } from "node:fs";
-import { mirrorPath, resolveAdapter } from "../acp";
+import { mirrorPath } from "../acp";
 import type { GitReader } from "../closeout-spec";
 import {
   gitHubWebhookSecret,
@@ -10,24 +9,23 @@ import {
   tailscaleAuthKeyStatus,
   vmProviderTokenStatus,
   pawsPaths,
-  type AgentProfiles,
   type EnvSource,
   type VmProviderTokenStatus,
-  vmProviders,
   type RuntimeConfig,
   type TailscaleAuthKeyStatus,
 } from "../config";
+import { KNOWN_VMS } from "../plugins";
 import {
   distinctWorkspaceRepositoriesSteps,
   issueSourceInstallsSteps,
   latestGitHubDeliverySteps,
   oldestWorkspaceNameSteps,
+  storedSignInSteps,
   storedWorkspaceModeSteps,
   type Db,
 } from "../db";
 import { resolveLinearClient, type LinearClientResolution } from "../onboarding";
 import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
-import { doctorAgentProfiles } from "./agents";
 import type { DoctorCheck } from "./doctor";
 
 export type GitHubDoctorFacts = {
@@ -45,7 +43,6 @@ export type ProbeFacts = {
     stored: string[] | null;
     files?: { kept: number; retired: string[] };
   };
-  agentProfiles?: AgentProfiles[];
   githubDoctor: GitHubDoctorFacts;
   /* Invariant: The code host's own health rows. null when Paws has no code host. */
   codeHost: readonly DoctorCheck[] | null;
@@ -56,8 +53,6 @@ export type ProbeFacts = {
   tailscaleAuthKey?: TailscaleAuthKeyStatus;
   publicUrl: string | null;
   repos: string[];
-  claudeAdapter: { ok: boolean; detail: string };
-  codexAdapter: { ok: boolean; detail: string };
   closeout: {
     ok: boolean;
     detail: string;
@@ -92,11 +87,6 @@ export async function realProbeFacts(
 ): Promise<ProbeFacts> {
   const runtime = loadRuntime(env);
   const repos = await chosenRepositories(runtime, store);
-  const agentProfiles = doctorAgentProfiles(runtime.file);
-  const agents = new Set(
-    agentProfiles.flatMap((profile) => [profile.implementer.agent, profile.reviewer.agent]),
-  );
-  const unused = { ok: true, detail: "not required by configured agent profiles" };
   const [codeHostRows, pawsConfig] = await Promise.all([
     codeHost(repos),
     pawsConfigFact(runtime.env.home, repos, git),
@@ -116,14 +106,18 @@ export async function realProbeFacts(
     );
     return { client, webhook, error };
   });
+  // Invariant: Without the public dashboard nobody signs in, so nothing says yet that this Paws runs without Linear.
+  const signIn =
+    signInModeOf(env) ??
+    (await readPawsDb(store, (db) => db.run(storedSignInSteps))) ??
+    (env.PAWS_PUBLIC_DASHBOARD === "1" ? "github" : null);
   return {
     configError: runtime.configError,
     linearConnected:
-      signInModeOf(env) !== "github" ||
+      signIn !== "github" ||
       linearInstalled ||
       runtime.linearClientId !== null ||
       (linearClient?.client ?? "unset") !== "unset",
-    agentProfiles,
     githubDoctor: {
       appId: runtime.env.githubAppId,
       privateKeyPath: runtime.env.githubAppPrivateKeyPath,
@@ -136,8 +130,6 @@ export async function realProbeFacts(
     workspace: await readPawsDb(store, (db) => db.run(oldestWorkspaceNameSteps)),
     publicUrl: runtime.publicUrl,
     repos,
-    claudeAdapter: agents.has("claude") ? adapterFact("implementer") : unused,
-    codexAdapter: agents.has("codex") ? adapterFact("reviewer") : unused,
     closeout: CLOSEOUT_POLICY_FACT,
     pawsConfig,
     linearClient,
@@ -149,13 +141,10 @@ export async function realProbeFacts(
 }
 
 export function vmProviderKeyFacts(home: string): Pick<ProbeFacts, "vmKeys"> {
-  const providers = vmProviders();
-  const defaultProvider = providers.find((p) => "member" in p && p.member);
   return {
-    vmKeys: providers.flatMap((provider) => {
-      const { id, label } = provider;
+    vmKeys: KNOWN_VMS.flatMap(({ id, label }) => {
       const status = vmProviderTokenStatus(home, id);
-      return provider === defaultProvider || status !== "absent" ? [{ id, label, status }] : [];
+      return status === "absent" ? [] : [{ id, label, status }];
     }),
   };
 }
@@ -167,21 +156,6 @@ async function readPawsDb<T>(store: Db | null, read: (db: Db) => Promise<T>): Pr
   } catch (error) {
     journalCaught(error, "probe.readPawsDb.read", null);
     return null;
-  }
-}
-
-function adapterFact(role: "implementer" | "reviewer"): { ok: boolean; detail: string } {
-  const bin = role === "implementer" ? "claude-agent-acp" : "codex-acp";
-  try {
-    const command = resolveAdapter(role).command;
-    if (!existsSync(command)) {
-      return { ok: false, detail: `${bin} is not installed at ${command}` };
-    }
-    return { ok: true, detail: `${bin} at ${command}` };
-  } catch (error) {
-    journalCaught(error, "probe.adapterFact.resolveAdapter", null);
-    const message = error instanceof Error ? error.message : `${bin} is not installed`;
-    return { ok: false, detail: message };
   }
 }
 

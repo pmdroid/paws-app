@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   commentsWaitingLineSteps,
   enqueueOutboxOnceSteps,
-  lastOutboxSequenceSteps,
+  lastPostSequenceSteps,
   getWorkItemSteps,
   pendingChangeRequestsSteps,
   pendingPullCommentsSteps,
@@ -27,11 +27,11 @@ export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<voi
       id: randomUUID(),
       sessionId,
       itemId,
-      issueId: item.linearIssueId,
+      issueId: null,
       kind: "thought",
       body: line,
     };
-    const last = yield* lastOutboxSequenceSteps(q, prefix);
+    const last = yield* lastPostSequenceSteps(q, itemId, prefix);
     if (last > 0 && now - last < WAITING_EVERY_MS)
       yield* replaceUnsentOutboxPayloadSteps(q, `${prefix}${last}`, payload);
     else
@@ -72,7 +72,7 @@ export function* feedbackSeenSteps(q: Q, itemId: string, now: number): Steps<voi
       id: randomUUID(),
       sessionId,
       itemId,
-      issueId: item.linearIssueId,
+      issueId: null,
       kind: "thought",
       body: `Received review feedback on the pull request (${n} comment${n === 1 ? "" : "s"} from ${from}); Paws will address it when the current step finishes.`,
     },

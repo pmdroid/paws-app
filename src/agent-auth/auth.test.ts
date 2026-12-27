@@ -1,3 +1,9 @@
+import {
+  ownAgent,
+  ownAgents,
+  createClaudeProvider,
+  createCodexProvider,
+} from "../../test/plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -27,13 +33,7 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { createAccountUsage, createAgentAuth } from "./index";
-import {
-  agentSignIn,
-  createClaudeProvider,
-  createCodexProvider,
-  type AgentProvider,
-  type AgentUsageResult,
-} from "../plugins";
+import { agentSignIn, type AgentProvider, type AgentUsageResult } from "../plugins";
 import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -142,7 +142,7 @@ test("usage skips missing methods, methods removed mid-read and runner refresh l
   await usage.tick();
   expect(calls).toBe(0);
   await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, null));
-  provider.signIns = [...base.signIns, { ...base.signIns[0], id: "another" }];
+  provider.signIns = ["one", "two"].map((id) => ({ ...base.signIns[0], id }));
   await usage.tick();
   expect(calls).toBe(0);
   await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, "device"));
@@ -427,7 +427,8 @@ test("poll latency does not skip the next five-minute read and overlapping run c
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: () => ({
+    provider: (name) => ({
+      ...ownAgent(name),
       usage: async () => {
         calls++;
         if (calls === 2) {
@@ -505,7 +506,8 @@ test.each(["claude", "codex"] as const)(
       store: s.db,
       secretsDir: s.dir,
       now: () => clock.now(),
-      provider: () => ({
+      provider: (name) => ({
+        ...ownAgent(name),
         usage: async () => ({
           state: "sign-in-refused",
           retryAfterMs: agent === "codex" ? 300_000 : null,
@@ -539,7 +541,8 @@ for (const refused of [true, false])
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: () => ({
+      provider: (name) => ({
+        ...ownAgent(name),
         usage: async () => {
           if (fail) {
             entered.resolve();
@@ -606,7 +609,8 @@ test("every scheduled poll reads later accounts despite changing latency", async
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: () => ({
+    provider: (name) => ({
+      ...ownAgent(name),
       usage: async () => {
         if (++calls === 1) s.advance(1000);
         return { state: "ok", limits: [] };
@@ -646,7 +650,8 @@ test("a refused read stores the reason and the poll still reads the other accoun
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: () => ({
+    provider: (name) => ({
+      ...ownAgent(name),
       usage: async () => {
         if (++calls === 1 && refuse)
           return {
@@ -687,7 +692,8 @@ test("a read that fails without an HTTP status still stores that usage is unavai
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: () => ({
+    provider: (name) => ({
+      ...ownAgent(name),
       usage: async () => {
         throw new Error("The operation timed out.");
       },
@@ -705,7 +711,7 @@ test("an expired token leaves the account ready while a refused sign-in stops it
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: () => ({ usage: async () => result }),
+      provider: (name) => ({ ...ownAgent(name), usage: async () => result }),
     }).tick();
   const usable = async () =>
     (await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).length;
@@ -725,7 +731,7 @@ test("a usage reader that hangs, sends bad data or is missing marks only the rea
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: () => provider,
+      provider: (name) => ({ ...ownAgent(name), usage: undefined, ...provider }),
       readTimeoutMs: 1,
     }).tick();
     const row = await s.db.run((q) => providerUsageSteps(q, s.id));
@@ -836,12 +842,15 @@ test("backfill records old member and workspace methods once without replacing c
   const usage = createAccountUsage({
     store: s.db,
     secretsDir: s.dir,
-    provider: () => ({ usage: async () => ({ state: "ok", limits: [] }) }),
+    provider: (name) => ({
+      ...ownAgent(name),
+      usage: async () => ({ state: "ok", limits: [] }),
+    }),
   });
   await usage.tick("device");
   expect(await s.db.run((q) => providerUsageSteps(q, "device"))).toMatchObject({ state: "ok" });
   expect(await method("device")).toBeNull();
-  const auth = createAgentAuth({ store: s.db, secretsDir: s.dir });
+  const auth = createAgentAuth({ store: s.db, secretsDir: s.dir, providers: ownAgents() });
   await auth.backfillMethods();
   expect(await method(s.id)).toBe("device");
   for (const [id, , , expected] of cases) expect(await method(id)).toBe(expected);
@@ -899,7 +908,10 @@ test("a usage refusal cannot discard a rotating credential", async () => {
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: () => ({ usage: async () => ({ state: "sign-in-refused", retryAfterMs: null }) }),
+    provider: (name) => ({
+      ...ownAgent(name),
+      usage: async () => ({ state: "sign-in-refused", retryAfterMs: null }),
+    }),
   }).tick();
   release.resolve();
   expect(await refreshed).toBe(true);

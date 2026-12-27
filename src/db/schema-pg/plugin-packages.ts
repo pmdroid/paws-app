@@ -14,6 +14,8 @@ export const pluginPackage = pgTable(
     version: text().notNull(),
     kind: text().notNull(),
     pluginId: text("plugin_id").notNull(),
+    /* Security: Where the package came from. A file's name proves nothing about who made it. */
+    source: text().$type<"npm" | "file" | "clone">().notNull().default("npm"),
     manifest: jsonb().notNull(),
     integrity: text().notNull(),
     sha256: text().notNull(),

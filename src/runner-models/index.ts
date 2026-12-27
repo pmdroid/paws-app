@@ -1,6 +1,9 @@
 import { IMPLEMENTERS, isImplementer } from "../config";
 import {
   afterCommit,
+  getWorkItemSteps,
+  itemOwnerScopeRowSteps,
+  itemWorkspaceAgentOffSteps,
   agentAccountOverviewSteps,
   workAccountPolicySteps,
   agentModelSourcesSteps,
@@ -33,7 +36,7 @@ import {
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
-import { builtinAgentProviders, type AgentProvider } from "../plugins";
+import type { AgentProvider } from "../plugins";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
 import {
@@ -124,6 +127,14 @@ export function* repositoryProfileSteps(
   repository?: { owner: string; repo: string },
 ): Steps<AgentProfile | string> {
   const { agent, model, effort } = profile;
+  const item = yield* getWorkItemSteps(q, itemId);
+  const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
+  if (
+    !item?.currentRunId &&
+    workspaceId &&
+    (yield* itemWorkspaceAgentOffSteps(q, itemId, workspaceId, agent))
+  )
+    return "this agent is off for this workspace";
   const preview = placement?.previewSteps;
   if (!preview) return "no usable agent account";
   const request = { itemId, role, repository, purpose: "work" as const };
@@ -388,7 +399,7 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
   const { store, secretsDir } = options;
   const now = options.now ?? Date.now;
   const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
-  const agents = options.agents ?? builtinAgentProviders;
+  const { agents = () => [] } = options;
   let added: ReadonlyMap<string, readonly string[]> = new Map();
   let addedAt = 0;
   let openRouter: OpenRouterModel[] = [];

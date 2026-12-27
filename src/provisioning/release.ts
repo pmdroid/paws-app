@@ -1,18 +1,19 @@
 import { journal, journalCaught } from "../journal";
-import type { ExeDevFetch } from "./client";
+
+type ReleaseFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export const LATEST_RUNNER_RELEASE_URL = "https://github.com/pmdroid/paws-app/releases/latest";
 
 const RUNNER_PACKAGES_URL = "https://get.paws.boo/apt/dists/stable/main/binary-amd64/Packages";
 
 export async function latestRunnerRelease(
-  fetcher: ExeDevFetch = (url, init) => fetch(url, init),
+  fetcher: ReleaseFetch = (url, init) => fetch(url, init),
 ): Promise<string | null> {
   // Why: A Paws that never connected GitHub shouldn't call it to learn its own runner's version.
   return (await latestPackagedRunner(fetcher)) ?? (await latestGitHubRelease(fetcher));
 }
 
-async function latestPackagedRunner(fetcher: ExeDevFetch): Promise<string | null> {
+async function latestPackagedRunner(fetcher: ReleaseFetch): Promise<string | null> {
   try {
     const response = await fetcher(RUNNER_PACKAGES_URL, { signal: AbortSignal.timeout(10_000) });
     if (response.ok) {
@@ -31,7 +32,7 @@ async function latestPackagedRunner(fetcher: ExeDevFetch): Promise<string | null
   }
 }
 
-async function latestGitHubRelease(fetcher: ExeDevFetch): Promise<string | null> {
+async function latestGitHubRelease(fetcher: ReleaseFetch): Promise<string | null> {
   try {
     const response = await fetcher(LATEST_RUNNER_RELEASE_URL, {
       method: "HEAD",
@@ -59,7 +60,7 @@ const RELEASE_DOWNLOADS = "https://github.com/pmdroid/paws-app/releases/download
 export async function runnerPackageSha256(
   version: string,
   architecture: "amd64" | "arm64",
-  fetcher: ExeDevFetch = (url, init) => fetch(url, init),
+  fetcher: ReleaseFetch = (url, init) => fetch(url, init),
 ): Promise<string | null> {
   if (!/^\d+\.\d+\.\d+$/.test(version)) return null;
   const file = `paws-runner_${version}_${architecture}.deb`;

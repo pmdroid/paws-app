@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { JOB_KIND, publishedPullRequestBody } from "../core";
 import {
@@ -11,11 +10,9 @@ import {
   savePullRequestText,
 } from "../db";
 import { fakePull, type GitHubBinding } from "../../packages/plugin-github/src/github";
-import { intakeDelegatedIssue } from "../intake";
-import { createFakeTracker } from "../linear";
 import { applyPullRequestDraft } from "./pull-request-text";
-import { seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
+import { insertSavedWork } from "../../test/saved-work-item";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -38,21 +35,12 @@ async function fixture(
   const evidence = options.evidence ?? EVIDENCE;
   const { db, close } = await tempStore();
   closeStores.push(close);
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "issue",
-      identifier: "DEP-686",
-      title: "Grade release races",
-      description: null,
-      subIssues: [],
-    },
-  ]);
-  const task = await intakeDelegatedIssue(db, tracker, { linearIssueId: "issue" });
-  if (!task.ok) throw new Error("Unexpected dependency cycle");
-  const itemId = task.items[0]!.id;
-  await seed(db, (q) =>
-    q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, itemId)),
-  );
+  const { id: itemId } = await insertSavedWork(db, {
+    id: "item",
+    title: "Grade release races",
+    issueKey: "DEP-686",
+    set: { state: "running", issueProvider: "linear" },
+  });
   const published = publishedPullRequestBody({
     issue: "DEP-686",
     description: "Old",

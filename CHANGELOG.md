@@ -2,6 +2,33 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-27: GitHub no longer ships with Paws
+
+### Changed
+
+- **Install the GitHub plugin so Paws can change code, open pull requests and merge them.** Finish or stop running work before you update. Then install `@pmdroid/paws-plugin-github` [as a plugin](docs/plugins.md#install-our-plugins) and restart Paws. The App, the connection and the chosen repositories stay stored, so nothing has to be connected again. People keep signing in with GitHub without the plugin, and work without a repository still runs. The GitHub Issues plugin runs only while the GitHub plugin does.
+
+## 2026-12-27: Installed plugins always run
+
+### Changed
+
+- **The Plugin system switch under Workspace › Experimental is gone.** Every plugin that you installed runs from the next start, and its settings are always on its page under **Workspace › Plugins**. Paws ignores the saved switch. If you had it off, check two things first. Work now waits if a `plugins:` entry in a repository's `.agents/paws.yaml` names a plugin that isn't installed or sets something the plugin doesn't let a repository set, so remove such entries. And Paws can create VMs at an installed cloud VM provider from someone else once its key is saved. To start Paws without its plugins, set `PAWS_PLUGINS=off`.
+- **Doctor no longer checks for the Claude and Codex programs.** Agents run on runner VMs, so the computer that runs Paws doesn't need them.
+
+## 2026-12-27: exe.dev, Boat and Hetzner no longer ship with Paws
+
+### Changed
+
+- **Install the Hetzner plugin to use Hetzner servers.** The same steps as for exe.dev below apply, with `@pmdroid/paws-plugin-hetzner`. That also holds if you set `PAWS_HETZNER_ISSUE_VM`. The cost record of a server that still exists stays open and counts toward the month.
+- **Install the Boat plugin to use Boat VMs.** The same steps as for exe.dev below apply, with `@pmdroid/paws-plugin-boat`. Paws makes no new Boat snapshot until then either.
+- **Install the exe.dev plugin to use exe.dev VMs.** If you use them, finish or stop running work before you update, then install `@pmdroid/paws-plugin-exe-dev` [from a file](docs/plugins.md#build-our-plugins-as-files) and restart Paws. The saved token must also be allowed to run [`share show`](docs/create-vm.md#give-paws-an-exedev-token). Until then Doctor and the log name each exe.dev VM that still exists. Paws doesn't make, wake or delete any, and keeps its record of them. A VM that is on keeps costing money.
+
+## 2026-12-27: Plugin pages no longer show repository values
+
+### Changed
+
+- **`GET /api/settings/plugins` no longer answers `effective`, `sources` and `mainCommit`, and ignores `?repository=`.** A script that read them uses `workspace` and `defaults` instead. `repositories` is there only for an admin, beside `githubIssues`. A plugin's page under **Workspace › Plugins** shows the plugin defaults and the workspace values, and each setting that a repository can set for itself says so. What `.agents/paws.yaml` sets still applies to work in that repository; read it in that file.
+
 ## 2026-11-26: Paws no longer reads config.toml
 
 ### Changed

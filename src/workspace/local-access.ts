@@ -1,6 +1,5 @@
 import { localOwnerSteps, type Db } from "../db";
 import { createWorkspaceAccess, type WorkspaceAccess, type WorkspaceClient } from "./access";
-import type { OnboardingReadinessReader } from "./onboarding-page";
 import {
   issueWorkspaceSession,
   LOCAL_WORKSPACE_COOKIE,
@@ -10,6 +9,7 @@ import {
 
 const NOT_CONNECTABLE =
   "This Paws is local and has one owner. It can't connect Linear or GitHub, or invite people, until it can switch to sign-in.";
+const SIGN_IN_SOURCES = ["linear", "github", "github-issues"];
 const SOURCES_PATH = "/api/settings/issue-sources";
 const CONNECT_PATHS = [
   "/api/workspaces/github-app",
@@ -19,10 +19,13 @@ const CONNECT_PATHS = [
   "/api/workspaces/github-attribution",
   "/api/workspaces/invites",
   "/api/settings/linear-client",
-  ...["linear", "github", "github-issues"].map((source) => `${SOURCES_PATH}/${source}`),
+  ...SIGN_IN_SOURCES.map((source) => `${SOURCES_PATH}/${source}`),
 ];
 const SIGN_IN_PATH = /^\/(setup|auth|onboard)(\/|$)/;
 const SOURCE_CALLBACK = /^\/api\/settings\/issue-sources\/[a-z][a-z0-9-]*\/callback$/;
+/* Invariant: The routes above refuse to connect the same ones, so a local Paws doesn't offer them. */
+export const localRefusesPlugin = ({ kind, id }: Readonly<{ kind: string; id: string }>) =>
+  kind === "code-host" || (kind === "issue-provider" && SIGN_IN_SOURCES.includes(id));
 const under = (paths: readonly string[], path: string) =>
   paths.some((entry) => path === entry || path.startsWith(`${entry}/`));
 
@@ -40,7 +43,7 @@ export type LocalRequestFacts = Readonly<{
 }>;
 
 const REFUSALS = {
-  not_this_computer: "This Paws opens only on the computer that it runs on.",
+  not_this_computer: "This Paws opens only on the computer that it runs on and on its tailnet.",
   forwarded: "This Paws doesn't answer through a proxy.",
   wrong_host: "This Paws opens only at the address that it printed at its start.",
   missing_origin: "This Paws takes changes only from its own dashboard.",
@@ -54,16 +57,45 @@ export type LocalRequestCheck =
   | Readonly<{ allowed: false; reason: LocalRefusal }>;
 
 const LOOPBACK_PEERS = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
-/* Security: A name of another site can point at this computer, and pages of other sites and ports run in the owner's browser. So the address has to be the dashboard's own, and only its own pages read or write. */
-export function checkLocalRequest(facts: LocalRequestFacts, listening: URL): LocalRequestCheck {
-  const refuse = (reason: LocalRefusal) => ({ allowed: false, reason }) as const;
-  if (facts.peer === null || !LOOPBACK_PEERS.includes(facts.peer))
-    return refuse("not_this_computer");
-  if (facts.forwarded) return refuse("forwarded");
-  const byName = new URL(listening);
+const WILDCARD_HOSTS = ["0.0.0.0", "[::]"];
+
+function onTailnet(peer: string): boolean {
+  const v4 = peer.startsWith("::ffff:") ? peer.slice("::ffff:".length) : peer;
+  const octets = v4.split(".");
+  if (octets.length === 4) {
+    const second = Number(octets[1]);
+    return octets[0] === "100" && second >= 64 && second <= 127;
+  }
+  return peer.toLowerCase().startsWith("fd7a:115c:a1e0:");
+}
+
+function ownAddresses(listening: URL): URL[] {
+  const byAddress = new URL(listening);
+  if (WILDCARD_HOSTS.includes(byAddress.hostname)) byAddress.hostname = "127.0.0.1";
+  const byName = new URL(byAddress);
   byName.hostname = "localhost";
+  return [byAddress, byName];
+}
+/* Security: A name of another site can point at this computer, and pages of other sites and ports run in the owner's browser. So the address has to be the dashboard's own, and only its own pages read or write. */
+export function checkLocalRequest(
+  facts: LocalRequestFacts,
+  listening: URL,
+  published: URL | null = null,
+): LocalRequestCheck {
+  const refuse = (reason: LocalRefusal) => ({ allowed: false, reason }) as const;
+  if (facts.peer === null) return refuse("not_this_computer");
+  const loopback = LOOPBACK_PEERS.includes(facts.peer);
+  const tailnet =
+    !loopback &&
+    onTailnet(facts.peer) &&
+    listening.protocol === "https:" &&
+    published?.protocol === "https:";
+  if (!loopback && !tailnet) return refuse("not_this_computer");
+  if (facts.forwarded) return refuse("forwarded");
   const host = facts.host?.toLowerCase();
-  const own = [listening, byName].find((address) => address.host === host);
+  const own = (tailnet ? [published!] : ownAddresses(listening)).find(
+    (address) => address.host === host,
+  );
   if (own === undefined) return refuse("wrong_host");
   if (facts.origin === null && (facts.write || facts.upgrade)) return refuse("missing_origin");
   if (facts.origin !== null && facts.origin !== own.origin) return refuse("wrong_origin");
@@ -83,7 +115,7 @@ export function checkLocalRequest(facts: LocalRequestFacts, listening: URL): Loc
 /* Invariant: Every request of a local Paws passes this before anything reads or makes a session. `peer` and `listening` come from the server and never from a header. */
 export function refuseLocalRequest(
   request: Request,
-  server: { peer: string | null; listening: URL | undefined },
+  server: { peer: string | null; listening: URL | undefined; published?: URL | null },
 ): Response | null {
   const { headers, method } = request;
   const { pathname } = new URL(request.url);
@@ -108,6 +140,7 @@ export function refuseLocalRequest(
           : "page",
     },
     server.listening,
+    server.published ?? null,
   );
   return check.allowed ? null : refusal(REFUSALS[check.reason], 403);
 }
@@ -119,8 +152,7 @@ function isIssueSourceCallback(request: Request): boolean {
 /* Invariant: How a local Paws opens. The session route signs the one owner in, and every other request needs that session. */
 export function startLocalWorkspaceAccess(options: {
   store: Db;
-  pluginsEnabled?: () => boolean;
-  onboardingReadiness?: OnboardingReadinessReader;
+  linearMissing?: boolean;
   secretsDir?: string;
   interruptItem?: (itemId: string) => Promise<void>;
   now?: () => number;

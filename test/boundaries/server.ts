@@ -29,6 +29,7 @@ export default [
   "vm-hosts",
   "metrics",
   "alerts",
+  "alert-destinations",
   "costs",
   "webhook-body",
   "follow-ups",

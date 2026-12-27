@@ -11,8 +11,8 @@ export {
 export {
   createRepositoryVmReader,
   readMirrorRepositoryConfig,
+  probesError,
   trustedPluginOverrides,
-  trustedPipeline,
   readRepositoryConfig,
   type RepositoryConfigReader,
 } from "./read";

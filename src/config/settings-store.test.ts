@@ -39,7 +39,6 @@ const WRITER_SECTIONS = [
   "github_access",
   "findings",
   "vm_sizes",
-  "vm_sizes.boat",
   "issue_vm",
 ];
 const BODIES: Record<string, string> = {

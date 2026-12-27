@@ -14,8 +14,8 @@ function tailnetAddress(ip: { address: string; family: number }) {
   return false;
 }
 
-export function webhookUrl(raw: string): URL {
-  if (raw.length > 512) throw new Error("Use a public HTTPS endpoint.");
+export function webhookUrl(raw: string, { query = false } = {}): URL {
+  if (raw.length > (query ? 2048 : 512)) throw new Error("Use a public HTTPS endpoint.");
   const url = new URL(raw);
   const host = url.hostname;
   if (
@@ -23,7 +23,7 @@ export function webhookUrl(raw: string): URL {
     url.port !== "" ||
     url.username ||
     url.password ||
-    url.search ||
+    (url.search && !query) ||
     url.hash ||
     isIP(host.replace(/^\[|\]$/g, "")) !== 0 ||
     !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host) ||
@@ -37,7 +37,7 @@ type Resolve = (hostname: string) => Promise<{ address: string; family: number }
 type PinnedPost = (url: URL, init: RequestInit) => Promise<Response>;
 export type DeliveryTransport = { resolve?: Resolve; post?: PinnedPost };
 
-function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+export function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(signal.reason);
     if (signal.aborted) abort();
@@ -55,13 +55,14 @@ function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+// Why: A chat address carries its own key, so a null secret allows a query and sends no signature.
 export async function postWebhook(
   input: {
     url: string;
     id: string;
     timestamp: number;
     body: string;
-    secret: string;
+    secret: string | null;
     challenge?: string;
     subscriptionId?: string;
     beforeSend?: () => Promise<boolean>;
@@ -69,7 +70,7 @@ export async function postWebhook(
   },
   transport: DeliveryTransport = {},
 ) {
-  const url = webhookUrl(input.url);
+  const url = webhookUrl(input.url, { query: input.secret === null });
   if (Buffer.byteLength(input.body) > 8192)
     throw new Error("Webhook event exceeds its size limit.");
   if (!/^[A-Za-z0-9_-]{16,128}$/.test(input.id)) throw new Error("Invalid webhook event identity.");
@@ -89,7 +90,7 @@ export async function postWebhook(
   const pinned = new URL(url);
   pinned.hostname = address.family === 6 ? `[${address.address}]` : address.address;
   const timestamp = String(Math.floor(input.timestamp / 1000));
-  const signature = createHmac("sha256", input.secret)
+  const signature = createHmac("sha256", input.secret ?? "")
     .update(`${timestamp}.${input.id}.${input.body}`)
     .digest("hex");
   signal.throwIfAborted();
@@ -103,9 +104,11 @@ export async function postWebhook(
     headers: {
       host: url.host,
       "content-type": "application/json",
-      "paws-webhook-id": input.id,
-      "paws-webhook-timestamp": timestamp,
-      "paws-webhook-signature": `v1=${signature}`,
+      ...(input.secret !== null && {
+        "paws-webhook-id": input.id,
+        "paws-webhook-timestamp": timestamp,
+        "paws-webhook-signature": `v1=${signature}`,
+      }),
       ...(input.subscriptionId ? { "paws-webhook-subscription": input.subscriptionId } : {}),
       ...(input.challenge ? { "paws-webhook-challenge": input.challenge } : {}),
     },

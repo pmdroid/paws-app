@@ -9,7 +9,7 @@ import { checkDatabaseUrl } from "./database";
 import { parseRepositoryList } from "./repositories";
 
 export const LINEAR_WORKSPACE_REQUIRED =
-  "Paws needs a Linear workspace. Set PAWS_PUBLIC_DASHBOARD=1 with PAWS_PUBLIC_URL and the Linear app OAuth client, restart Paws, then sign in to the dashboard as a Linear workspace admin (docs/workspace-access.md).";
+  "Paws needs a Linear workspace. Set PAWS_PUBLIC_DASHBOARD=1 and PAWS_SIGN_IN=linear with PAWS_PUBLIC_URL and the Linear app OAuth client, restart Paws, then sign in to the dashboard as a Linear workspace admin (docs/workspace-access.md).";
 
 export type PawsRole = "all" | "web" | "worker";
 
@@ -20,12 +20,7 @@ export type RuntimeConfig = {
   role: PawsRole;
   file: PawsConfigFile;
   configError: string | null;
-  linearTeam: string | null;
-  linearTeamId: string | null;
   linearViewerId: string | null;
-  linearAccessToken: string | null;
-  linearRefreshToken: string | null;
-  linearTokenFile: string;
   linearClientId: string | null;
   linearClientSecret: string | null;
   linearOrganizationId: string | null;
@@ -98,12 +93,7 @@ export function loadRuntime(source: EnvSource = process.env): RuntimeConfig {
     role: readRole(optional(source, "PAWS_ROLE")),
     file,
     configError,
-    linearTeam: optional(source, "LINEAR_TEAM"),
-    linearTeamId: optional(source, "LINEAR_TEAM_ID"),
     linearViewerId: optional(source, "LINEAR_APP_USER_ID") ?? optional(source, "LINEAR_VIEWER_ID"),
-    linearAccessToken: optional(source, "LINEAR_ACCESS_TOKEN"),
-    linearRefreshToken: optional(source, "LINEAR_REFRESH_TOKEN"),
-    linearTokenFile: join(env.home, "secrets/linear-oauth.json"),
     linearClientId: optional(source, "LINEAR_CLIENT_ID"),
     linearClientSecret: optional(source, "LINEAR_CLIENT_SECRET"),
     linearOrganizationId: optional(source, "LINEAR_ORGANIZATION_ID"),
@@ -121,9 +111,11 @@ export function maxAwakeMsFrom(source: EnvSource = process.env): number {
 
 export type SignInSetting = "linear" | "github" | "local";
 
+/* Invariant: Null when it is not set. What Paws stored then decides, and GitHub is the default. */
 export function signInModeOf(source: EnvSource): SignInSetting | null {
-  const value = optional(source, "PAWS_SIGN_IN") ?? "linear";
-  return value === "linear" || value === "github" || value === "local" ? value : null;
+  const value = optional(source, "PAWS_SIGN_IN");
+  if (value === null || value === "linear" || value === "github" || value === "local") return value;
+  throw new Error('PAWS_SIGN_IN must be "linear", "github" or "local".');
 }
 
 export function roleOf(source: EnvSource): PawsRole {

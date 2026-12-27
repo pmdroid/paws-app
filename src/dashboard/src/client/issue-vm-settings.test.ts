@@ -70,9 +70,10 @@ beforeEach(() => {
     monthlyLimitUsd: 50,
     catalog: {
       checkedAt: "2026-12-06",
+      labels: { "acme-vm": "Acme VMs", harbor: "harbor", hetzner: "Hetzner Cloud" },
       sizes: {
-        "exe-dev": [{ vcpus: 1, memoryGb: 2, diskGb: 25, hourlyUsd: 0.0525 }],
-        boat: [
+        "acme-vm": [{ vcpus: 1, memoryGb: 2, diskGb: 25, hourlyUsd: 0.0525 }],
+        harbor: [
           { vcpus: 2, memoryGb: 4, diskGb: 51, hourlyUsd: 0.018 },
           { vcpus: 4, memoryGb: 8, diskGb: 51, hourlyUsd: 0.036 },
         ],
@@ -122,12 +123,12 @@ beforeEach(() => {
       return Response.json(limits);
     }
     if (path === "/api/settings/issue-vm/provider-order")
-      return Response.json(method === "PUT" ? body : ["exe-dev", "boat", "hetzner"]);
+      return Response.json(method === "PUT" ? body : ["acme-vm", "harbor", "hetzner"]);
     if (path === "/api/settings/vm-providers")
       return Response.json({
         plugins: [
-          { id: "exe-dev", label: "exe.dev", canPlace: true, status: { set: providerKeySet } },
-          { id: "boat", label: "boat", canPlace: true, status: { set: providerKeySet } },
+          { id: "acme-vm", label: "Acme VMs", canPlace: true, status: { set: providerKeySet } },
+          { id: "harbor", label: "harbor", canPlace: true, status: { set: providerKeySet } },
         ],
       });
     if (path === "/api/settings/issue-vm/spend") {
@@ -350,7 +351,7 @@ test("an issue VM Paws could not delete shows its failure, and none shows no sec
 test("Issue VMs in use lists each VM with its state, place, size and age", async () => {
   const now = Date.now();
   const vm = {
-    provider: "boat",
+    provider: "harbor",
     memberName: "Robin",
     hostRunnerName: null,
     failure: null,
@@ -385,8 +386,8 @@ test("Issue VMs in use lists each VM with its state, place, size and age", async
     ]),
   ).toEqual([
     ["Running", "ACME-1", "Add <b>export</b>", "goldbox", "2 vCPU / 4 GB", "40m"],
-    ["Asleep", "ACME-2", "Two", "boat", "2 vCPU / 4 GB", "6h"],
-    ["Failed", "ACME-3", "ThreeNo capacity", "boat", "Not known", "3d"],
+    ["Asleep", "ACME-2", "Two", "harbor", "2 vCPU / 4 GB", "6h"],
+    ["Failed", "ACME-3", "ThreeNo capacity", "harbor", "Not known", "3d"],
   ]);
   expect(table.querySelector("a")?.getAttribute("href")).toEndWith("/issues/ACME-1");
   vms = [];
@@ -528,7 +529,7 @@ test("Host issue VMs on this runner lists only the viewer's own runners", async 
 
 test("a member sees values, their own grant and VMs, and nothing to change", async () => {
   grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
-  spend = { ...spend, prices: { "exe-dev": 0.0525, boat: 0.036 } };
+  spend = { ...spend, prices: { "acme-vm": 0.0525, harbor: 0.036 } };
   const root = await mount(false);
   expect(sections(root)).toEqual([
     "Who may use them",
@@ -542,7 +543,7 @@ test("a member sees values, their own grant and VMs, and nothing to change", asy
   expect(row(root, "Sleeping VMs")).toBe("Deleted after 1 hour");
   expect(row(root, "Your grant")).toBe("4 at once until 2099-02-01");
   expect(row(root, "Workspace defaults")).toBe(
-    "exe.dev 1 vCPU / 2 GB / 25 GB disk$0.0525/hrboat 4 vCPU / 8 GB / 51 GB disk$0.036/hr",
+    "Acme VMs 1 vCPU / 2 GB / 25 GB disk$0.0525/hrharbor 4 vCPU / 8 GB / 51 GB disk$0.036/hr",
   );
   expect(root.textContent).toContain("Members only see their own issue VMs.");
   expect(window.document.querySelector("#settings-head-actions")?.textContent).toBe("View only");
@@ -561,22 +562,39 @@ test("a member sees values, their own grant and VMs, and nothing to change", asy
 });
 
 test("Cost shows the month against the limit, the usual prices and every size", async () => {
-  spend = { ...spend, prices: { "exe-dev": 0.0525, boat: 0.036 } };
+  spend = { ...spend, prices: { "acme-vm": 0.0525, harbor: 0.036 } };
   const root = await mount();
   expect(row(root, "This month")).toBe("November 2026$40.00 of $50.00");
   expect(root.querySelector(".settings-usage-fill")?.getAttribute("width")).toBe("80.00");
-  expect(row(root, "Hourly prices")).toBe("exe.dev$0.0525/hrboat$0.036/hr");
+  expect(row(root, "Hourly prices")).toBe("Acme VMs$0.0525/hrharbor$0.036/hr");
   const prices = root.querySelector("#issue-vm-prices")!;
   expect(prices.querySelector(".ds-fold-value")?.textContent).toBe("3 sizes, checked 2026-12-06");
   const rows = (provider: string) =>
     [...prices.querySelectorAll(`[data-price="${provider}"]`)].map((line) =>
       [...line.querySelectorAll("td")].map((cell) => cell.textContent),
     );
-  expect(rows("exe-dev")).toEqual([["exe.dev", "1", "2 GB", "25 GB", "$0.0525"]]);
-  expect(rows("boat")).toEqual([
-    ["boat", "2", "4 GB", "51 GB", "$0.018"],
-    ["boat", "4", "8 GB", "51 GB", "$0.036"],
+  expect(rows("acme-vm")).toEqual([["Acme VMs", "1", "2 GB", "25 GB", "$0.0525"]]);
+  expect(rows("harbor")).toEqual([
+    ["harbor", "2", "4 GB", "51 GB", "$0.018"],
+    ["harbor", "4", "8 GB", "51 GB", "$0.036"],
   ]);
+});
+
+test("Cost names a provider that can start a VM but lists no sizes", async () => {
+  const catalog = spend.catalog as { labels: object; sizes: object };
+  spend = { ...spend, catalog: { ...catalog, sizes: { ...catalog.sizes, harbor: [] } } };
+  const root = await mount();
+  expect(row(root, "harbor")).toBe("Sizes not listed");
+  expect(root.querySelectorAll("[data-no-sizes]")).toHaveLength(1);
+  expect(root.querySelector('[data-price="acme-vm"]')).not.toBeNull();
+  expect(root.querySelector('[data-price="harbor"]')).toBeNull();
+  spend = { ...spend, prices: { harbor: 0.036 }, catalog: { ...catalog, sizes: {} } };
+  const unlisted = await mount();
+  expect(row(unlisted, "Hourly prices")).toBe("harbor$0.036/hr");
+  expect(unlisted.querySelectorAll("[data-no-sizes]")).toHaveLength(2);
+  expect(unlisted.querySelector("#issue-vm-prices")).toBeNull();
+  providerKeySet = false;
+  expect((await mount()).querySelector("[data-no-sizes]")).toBeNull();
 });
 
 test("Cost keeps the prices when no VM provider plugin can start a VM", async () => {
@@ -585,7 +603,7 @@ test("Cost keeps the prices when no VM provider plugin can start a VM", async ()
   expect(root.querySelector("[data-spend-unavailable]")?.textContent).toBe(
     "No VM provider plugin is enabled for new cloud issue VMs.",
   );
-  expect(root.querySelector('[data-price="boat"]')).not.toBeNull();
+  expect(root.querySelector('[data-price="harbor"]')).not.toBeNull();
 });
 
 test("a spent budget stays visible to admins and members", async () => {
@@ -711,23 +729,27 @@ test("a search for a collapsed grant field opens Add grant", async () => {
 test("admins can change placement order without editing provider configuration", async () => {
   const root = await mount();
   const providers = root.querySelector("#vm-sizes")!;
-  expect(providers.querySelector("a")?.getAttribute("href")).toEndWith("/runner-vms");
+  expect(providers.querySelector('[data-vm-provider="harbor"] a')?.getAttribute("href")).toEndWith(
+    "/workspace/plugins/vm-provider/harbor",
+  );
   expect(providers.querySelector("select, input")).toBeNull();
-  await press(root, '[aria-label="Move boat up"]');
+  await press(root, '[aria-label="Move harbor up"]');
   expect(puts()).toEqual([
     {
       method: "PUT",
       path: "/api/settings/issue-vm/provider-order",
-      body: ["boat", "exe-dev", "hetzner"],
+      body: ["harbor", "acme-vm", "hetzner"],
     },
   ]);
-  expect(root.querySelector("ol li")?.textContent).toContain("1. boat");
+  expect(root.querySelector("ol li")?.textContent).toContain("1. harbor");
   expect(root.querySelector("[data-note=order]")?.textContent).toContain("moved to position 1");
-  expect(providers.querySelector('[data-vm-provider="boat"]')?.textContent).toBe("On for new VMs");
+  expect(providers.querySelector('[data-vm-provider="harbor"]')?.textContent).toBe(
+    "On for new VMsSettings",
+  );
   expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
   const memberView = await mount(false);
   expect(memberView.querySelector("#vm-sizes")).toBeNull();
-  expect(memberView.querySelector("ol li")?.textContent).toBe("1. exe.dev");
+  expect(memberView.querySelector("ol li")?.textContent).toBe("1. Acme VMs");
   expect(memberView.querySelector("[data-move]")).toBeNull();
 });
 
@@ -773,6 +795,7 @@ test("an admin checks and refreshes the real test issue status without starting 
             phase: {
               phase: "connecting",
               provider: "hetzner",
+              providerLabel: "Hetzner Cloud",
               since: Date.now(),
               detail: "Waiting for runner heartbeat",
             },
@@ -851,8 +874,8 @@ test("a refused order change keeps the current order and other unsaved edits", a
   const root = await mount();
   type(root, "#issue-vm-spend-limit", "41");
   failing.add("PUT /api/settings/issue-vm/provider-order");
-  await press(root, '[aria-label="Move exe.dev down"]');
-  expect(root.querySelector("ol li")?.textContent).toContain("1. exe.dev");
+  await press(root, '[aria-label="Move Acme VMs down"]');
+  expect(root.querySelector("ol li")?.textContent).toContain("1. Acme VMs");
   expect(root.querySelector("[data-note=order]")?.textContent).toContain("Paws is restarting.");
   expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("41");
   expect(puts()).toHaveLength(1);

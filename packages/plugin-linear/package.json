@@ -1,0 +1,12 @@
+{
+  "name": "@pmdroid/paws-plugin-linear",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Linear issues, sessions and sign-in for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Linear",
+    "entry": "src/index.ts",
+    "contract": "contract.ts"
+  }
+}

@@ -1,4 +1,4 @@
-import { createBoatVmPlugin } from "../src/plugins";
+import { createBoatVmPlugin } from "../packages/plugin-boat/src/plugin";
 import { isProvisioningError, type FakeBoat } from "../src/provisioning";
 
 export function fakeBoatPlugin(

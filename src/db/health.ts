@@ -1,4 +1,4 @@
-import { and, count, eq, isNull, lte, max, min, or, sql } from "drizzle-orm";
+import { and, count, eq, isNull, lte, max, min, ne, or, sql } from "drizzle-orm";
 import type { Q } from "./db";
 
 export function* databaseProbeSteps(q: Q) {
@@ -34,7 +34,11 @@ export function* deadJobCountSteps(q: Q) {
 export function* deadOutboxCountSteps(q: Q) {
   const outbox = q.t.outbox;
   const row = yield* q.one(
-    q.orm.select({ count: count() }).from(outbox).where(eq(outbox.status, "dead")),
+    q.orm
+      .select({ count: count() })
+      .from(outbox)
+      // Why: A deleted chat channel is for that workspace's admin to repair. Paws itself is healthy.
+      .where(and(eq(outbox.status, "dead"), ne(outbox.target, "alert"))),
   );
   return row?.count ?? 0;
 }

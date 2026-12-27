@@ -67,7 +67,7 @@ export default {
     proof.github.client.request = (input) =>
       Promise.resolve(github.respond(input) ?? request(input));
 
-    await proof.delegate();
+    await proof.start();
     const queued = await proof.waitFor(
       "the pull request waits on CI",
       async () => (await proof.itemState()) === "merge_queue" && proof.github.opened.length === 1,

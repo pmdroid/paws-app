@@ -6,18 +6,15 @@ import {
   type Q,
 } from "../db";
 
-import { vmProviders } from "../config";
-import { ISSUE_VM_CATALOG, issueVmAwakeRate, issueVmHourlyUsd } from "./resources";
+import { issueVmAwakeRate, issueVmHourlyUsd } from "./resources";
 
 export const DEFAULT_MONTHLY_LIMIT_USD = 50;
-export type PricedIssueVmProvider = keyof typeof ISSUE_VM_CATALOG.sizes;
 
 const HOUR = 3_600_000;
 const MICRO = 1_000_000;
 
 export type IssueVmSpendLimit = {
   monthlyLimitUsd: number;
-  snapshots: Record<string, string | null>;
 };
 
 export type IssueVmSpendCheck =
@@ -41,12 +38,10 @@ export function* issueVmSpendLimitSteps(q: Q, workspaceId: string) {
   const row = yield* issueVmSpendSettingsSteps(q, workspaceId);
   return {
     monthlyLimitUsd: row?.monthlyLimitUsd ?? DEFAULT_MONTHLY_LIMIT_USD,
-    snapshots: row?.snapshots ?? {},
   } satisfies IssueVmSpendLimit;
 }
 
 export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: string; at: number }) {
-  const providers = q.vmProviders ?? vmProviders();
   const limit = yield* issueVmSpendLimitSteps(q, workspaceId);
   const { month, from, to } = monthBounds(at);
   const until = Math.min(to, at);
@@ -58,7 +53,7 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
     const start = Math.max(interval.startedAt, from);
     const end = Math.min(interval.endedAt ?? until, until);
     if (end <= start) continue;
-    const price = issueVmAwakeRate(interval, providers);
+    const price = issueVmAwakeRate(interval, q.vmProviders);
     // Invariant: The interval query excludes every VM covered by an allocation.
     if (price === null || price === "allocation") incomplete = true;
     else spentUsd += ((end - start) / HOUR) * price;
@@ -83,9 +78,9 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
     month,
     spentUsd: incomplete ? null : Math.round(spentUsd * MICRO) / MICRO,
     prices: Object.fromEntries(
-      providers
+      (q.vmProviders ?? [])
         .filter((p) => p.catalogue.billedWhile === "awake")
-        .map(({ id: provider }) => [provider, issueVmHourlyUsd({ provider }, providers)]),
+        .map(({ id: provider }) => [provider, issueVmHourlyUsd({ provider }, q.vmProviders)]),
     ),
   };
 }

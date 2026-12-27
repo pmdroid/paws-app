@@ -32,6 +32,8 @@ export default {
   ],
   summary:
     "A pull request conflicts with main in the merge queue; closeout.yaml's rerun.conflict lists lint and typecheck with reviews: false, so the rebase turn lists only those, Closeout keeps proof's and both reviews' passes from the accepted commit, and the pull request merges after green CI.",
+  // Why: As in an installed Paws, the branch has the rebased commit before Closeout reads its CI.
+  forbidRepos: true,
   ciPending: true,
   ciReadDebounceMs: 0,
   files: {
@@ -71,7 +73,7 @@ export default {
     ];
   },
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     await proof.waitFor(
       "Closeout accepts and the item waits in the merge queue on CI",
       async () =>

@@ -60,6 +60,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError & {
   rulecheck?: RepositoryRulecheck;
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
+  browser_check?: { command: string; port: number };
   limits?: RepositoryLimits;
   merge?: RepositoryMerge;
   splits?: RepositorySplits;
@@ -70,7 +71,6 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError & {
 
 type ConfigDocument = {
   plugins?: Record<string, unknown>;
-  pipeline?: unknown;
   version: 1;
   description?: string;
   vm?: Partial<RepositoryVm>;
@@ -78,6 +78,7 @@ type ConfigDocument = {
   rulecheck?: RepositoryRulecheck;
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
+  browser_check?: { command: string; port: number };
   limits?: RepositoryLimits;
   merge?: unknown;
   splits?: unknown;
@@ -155,7 +156,6 @@ export function parseRepositoryConfig(
   text: string,
   scope: "all" | "probes" = "all",
   receivePlugins?: (value: Record<string, unknown>) => void,
-  receivePipeline?: (value: unknown) => void,
 ): RepositoryConfig {
   let value: unknown;
   try {
@@ -165,6 +165,11 @@ export function parseRepositoryConfig(
   }
   if (value && typeof value === "object" && "rules" in value)
     return invalidRepositoryConfig("replace rules with rulecheck.mode.");
+  // Security: Without this, a repository that still lists its plugin checks here would merge work that skipped them.
+  if (value && typeof value === "object" && "pipeline" in value)
+    return invalidRepositoryConfig(
+      "replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
+    );
   if (scope === "probes") {
     if (!value || typeof value !== "object" || !("probes" in value))
       return { vm: { packages: [] } };
@@ -179,7 +184,6 @@ export function parseRepositoryConfig(
     value.description = value.description.trim();
   if (!validate(value)) return invalidRepositoryConfig(schemaMessage(validate.errors?.[0]));
   if (value.plugins) receivePlugins?.(value.plugins);
-  if (value.pipeline !== undefined) receivePipeline?.(value.pipeline);
   const { max, pinned, packages = [] } = value.vm ?? {};
   for (const key of ["cpus", "memory_gb"] as const) {
     if ((pinned?.[key] ?? 0) > (max?.[key] ?? Infinity))
@@ -207,6 +211,7 @@ export function parseRepositoryConfig(
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
+    ...(value.browser_check === undefined ? {} : { browser_check: value.browser_check }),
     ...(value.limits === undefined ? {} : { limits: value.limits }),
     vm: { ...value.vm, packages },
     ...(agents.data === undefined ? {} : { agents: agents.data }),

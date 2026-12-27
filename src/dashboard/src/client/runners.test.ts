@@ -1011,6 +1011,33 @@ describe("simpler runner card", () => {
     expect(html).not.toContain("data-runner-extra-usage");
   });
 
+  test("an agent package that installs or failed says which copy work uses", () => {
+    const html = (status: "installing" | "failed", error: string | null) =>
+      runnerDetailMarkup(
+        {
+          ...runner,
+          codingAgents: [
+            {
+              agent: "codex",
+              current: "0.9.0",
+              pending: {
+                ...{ version: "1.0.0", status, error, sessions: null },
+                ...{ requestedAt: now, plugin: true },
+              },
+              reportedAt: now,
+            },
+          ],
+        },
+        view,
+      );
+    expect(html("installing", null)).toContain(
+      "Installing 1.0.0 from its plugin. New work waits for it, for at most 15 minutes.",
+    );
+    const failed = html("failed", "npm refused it.");
+    expect(failed).toContain('<span class="runner-state bad">Install failed</span>');
+    expect(failed).toContain("npm refused it. Work uses the copy that came with the runner.");
+  });
+
   test("a runner that reports no coding agents says so and still links to Agent accounts", () => {
     const { codingAgents: _, ...older } = runner;
     const html = runnerDetailMarkup(older, view);

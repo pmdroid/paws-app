@@ -18,24 +18,19 @@ export { createWorkspaceAccess } from "./access";
 export type { WorkspaceAccess, WorkspaceAccessOptions, WorkspaceClient } from "./access";
 export { createRateLimiter, ONBOARDING_RATE_LIMITS } from "./rate-limit";
 export type { RateLimiter, RateLimitRule } from "./rate-limit";
+export { ADMIN_LINK_MINUTES, ADMIN_LINK_PATH, createAdminLink } from "./admin-link";
 export { startWorkspaceAccess } from "./runtime";
-export { checkLocalRequest, refuseLocalRequest, startLocalWorkspaceAccess } from "./local-access";
+export {
+  checkLocalRequest,
+  localRefusesPlugin,
+  refuseLocalRequest,
+  startLocalWorkspaceAccess,
+} from "./local-access";
 export type { LocalRequestFacts } from "./local-access";
+export { defaultSignIn } from "./sign-in-choice";
 export { decideWorkspaceMode } from "./mode";
 export type { WorkspaceMode, WorkspaceModeAtStart } from "./mode";
 
-export {
-  createWorkspaceAssignments,
-  ONBOARDING_EXPIRED_BODY,
-  ONBOARDING_HOLD_MS,
-} from "./assignments";
-export { onboardingPage, onboardingSteps } from "./onboarding-page";
-export type {
-  OnboardingAgent,
-  OnboardingPageInput,
-  OnboardingReadiness,
-  OnboardingReadinessReader,
-} from "./onboarding-page";
 export { handleWorkspaceGitHubIntegration } from "./github-integration";
 export { GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
 export { delegatorCommitCredit, delegatorPullRequestToken } from "./commit-attribution";
@@ -43,7 +38,6 @@ export { delegatorCommitCredit, delegatorPullRequestToken } from "./commit-attri
 export { readWorkspaceJson } from "./administration";
 
 export { beginWorkspaceOAuth, completeWorkspaceOAuth } from "./oauth";
-export type { LinearBrowserIdentity } from "./oauth";
 
 export { canAct, canStartWork, isWorkspaceAdmin } from "./eligibility";
 export type { ActionActor } from "./eligibility";

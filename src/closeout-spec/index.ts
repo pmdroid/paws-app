@@ -137,7 +137,13 @@ export {
 } from "./facade";
 export { coversAnyPath, type SinceRun } from "./since";
 export type { CloseoutRoute } from "./evaluate/route";
-export { CARRIED_PREFIX, carriedMessage, POLICY_VALID_ID, policyUnread } from "./evaluate/evaluate";
+export {
+  CARRIED_PREFIX,
+  carriedMessage,
+  POLICY_VALID_ID,
+  policyUnread,
+  reviewIndependenceFailure,
+} from "./evaluate/evaluate";
 export { POLICY_SCHEMA_SUMMARY } from "./policy/schema-summary";
 export { approvalsAtHead, fixChangedPaths, samePatch } from "./published";
 export {
@@ -226,4 +232,3 @@ export { createFakeGitReader, type GitReader } from "./policy/git";
 
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export type { VerifyStages } from "./verify";
-export { isVerifyConfig } from "./policy/document";

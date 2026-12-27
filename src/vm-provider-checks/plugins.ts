@@ -1,15 +1,15 @@
-import { readVmProviderToken, vmProviderInfo } from "../config";
-import type { VmProviderPlugin } from "../plugins";
+import { readVmProviderToken } from "../config";
+import { knownVm, vmKeyOf, type VmProviderPlugin } from "../plugins";
 import { isProvisioningError } from "../provisioning";
 import type { VmProviderCheckResult, VmProviderKeyCheck } from "./checks";
 
 type Bundled = {
-  definition: { name: string; vm: { label: string } };
+  definition: { name: string; vm?: { label: string } };
   checkKey(): Promise<{ state: "working"; inventory: string }>;
 };
 
 export function bundledKeyCheck(plugin: Bundled): VmProviderKeyCheck {
-  const label = plugin.definition.vm.label.toLowerCase();
+  const label = (plugin.definition.vm?.label ?? plugin.definition.name).toLowerCase();
   return async () => {
     try {
       const { state, inventory } = await plugin.checkKey();
@@ -30,7 +30,7 @@ export function bundledKeyCheck(plugin: Bundled): VmProviderKeyCheck {
 export function vmPluginKeyChecks(
   home: string,
   bundled: readonly Bundled[],
-  installed: readonly Pick<VmProviderPlugin, "definition" | "secret" | "checkKey">[],
+  installed: readonly Pick<VmProviderPlugin, "definition" | "checkKey">[],
 ) {
   const checks = Object.fromEntries(
     bundled.map((plugin) => [plugin.definition.name, bundledKeyCheck(plugin)]),
@@ -39,9 +39,8 @@ export function vmPluginKeyChecks(
     const id = plugin.definition.name;
     if (
       typeof plugin.checkKey !== "function" ||
-      plugin.secret.name !== id ||
-      (plugin.definition.vm && plugin.definition.vm.secret?.name !== id) ||
-      vmProviderInfo(id) ||
+      !vmKeyOf(plugin.definition) ||
+      knownVm(id) ||
       ["host", "tailscale", "constructor"].includes(id)
     )
       continue;

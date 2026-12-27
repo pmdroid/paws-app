@@ -484,6 +484,7 @@ export type DecisionItem = {
   stage?: {
     displayName: string;
     stageId: string;
+    visualReview?: true;
     findings: Finding[];
     evidence: { id: string; sha256: string }[];
   };

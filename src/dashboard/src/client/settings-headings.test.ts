@@ -38,7 +38,6 @@ const GLOBALS = [
 
 const RESPONSES: Record<string, unknown> = {
   "/api/auth/session": {
-    pluginSystem: true,
     role: "admin",
     workspaceId: "w",
     csrfToken: "t",
@@ -49,8 +48,8 @@ const RESPONSES: Record<string, unknown> = {
   "/api/runners/agent-accounts/payer": { payer: "member", machines: true, keys: [] },
   "/api/settings/required-accounts": { requirements: {}, suggested: [], members: [] },
   "/api/settings/brief": { template: "", defaultTemplate: "", placeholders: [], projects: [] },
-  "/api/settings/skills": { agents: [], limitBytes: 1024, skills: [] },
-  "/api/settings/hooks": { events: [], agents: [], skills: [], limit: 20, hooks: [] },
+  "/api/settings/skills": { limitBytes: 1024, skills: [] },
+  "/api/settings/hooks": { events: [], skills: [], limit: 20, hooks: [] },
   "/api/settings/linear-session": { detail: null, workspaceDefault: "standard" },
   "/api/workspaces/github-app": { configured: true },
   "/api/settings/merging": {

@@ -9,7 +9,7 @@ export default {
   async run(proof) {
     proof.github.ci.required = ["ci"];
     proof.github.ci.failed = true;
-    await proof.delegate();
+    await proof.start();
     const merged = await proof.waitFor(
       "the pull request merges",
       async () =>
@@ -26,6 +26,10 @@ export default {
       proof.launches.length === 1,
       proof.launches.map((launch) => launch.purpose),
     );
-    proof.expect("nobody was asked", proof.linear.questions.length === 0, proof.linear.questions);
+    proof.expect(
+      "nobody was asked",
+      (await proof.questions()).length === 0,
+      await proof.questions(),
+    );
   },
 } satisfies Proof;

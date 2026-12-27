@@ -22,6 +22,7 @@ import { detailGlyph } from "./issue-detail";
 import { keyboardFooter, toolbar } from "./ui/design-markup";
 import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
+import { pastAgentName } from "./agents";
 import { livePoll } from "./poll";
 import { hostEnrollmentCommand } from "./host-command";
 import { RUNNER_HEARTBEAT_MS, runnerOnline } from "./runner-presence";
@@ -78,6 +79,7 @@ export type RunnerCodingAgent = {
     sessions: number | null;
     error: string | null;
     requestedAt: number;
+    plugin?: true;
   } | null;
   reportedAt: number | null;
 };
@@ -114,7 +116,7 @@ export type RunningSession = {
 };
 type Session = { userId: string; role: string };
 const KVM =
-  '<p class="muted">KVM: not known. Check that Linux exposes <code>/dev/kvm</code> before hosting microVMs. Without KVM, use exe.dev, Boat or Hetzner for cloud issue VMs.</p>';
+  '<p class="muted">KVM: not known. Check that Linux exposes <code>/dev/kvm</code> before hosting microVMs. Without KVM, use a cloud provider for issue VMs.</p>';
 const VM_HOST_FIELDS = [
   ["vmVcpus", "vCPUs per VM", 1, 32],
   ["vmMemoryGb", "Memory per VM (GB)", 1, 128],
@@ -148,13 +150,6 @@ export type HostEnrollment = {
     controlPlaneUrl: string;
     runnerApiUrl: string;
   } | null;
-};
-
-const AGENT_LABELS: Record<string, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  grok: "Grok",
-  opencode: "OpenCode",
 };
 
 export function compareVersions(a: string, b: string): number | null {
@@ -288,7 +283,7 @@ function agentUpdatesMarkup(
     ${toggle("newRunners", "Update new runners to the newest agents", values.newRunners)}
     ${toggle("daily", "Update all runners daily", values.daily)}
     <div class="flex w-full max-w-[400px] flex-col gap-2"><label for="agent-updates-hour">Daily update hour</label><select id="agent-updates-hour" name="hourUtc" data-focus="updates:hour" aria-describedby="agent-updates-local"${disabled}>${options}</select><span id="agent-updates-local" class="text-xs text-muted-foreground">${esc(local(selectedTime))} local time</span></div>
-    <div class="row wrap" role="group" aria-label="Agents to update">${saved.agentNames.map((agent) => toggle(`agent:${agent}`, AGENT_LABELS[agent] ?? agent, values.agents[agent] === true)).join("")}</div>
+    <div class="row wrap" role="group" aria-label="Agents to update">${saved.agentNames.map((agent) => toggle(`agent:${agent}`, pastAgentName(agent), values.agents[agent] === true)).join("")}</div>
     <p class="muted">Last daily run ${esc(saved.lastDaily ?? "never")} · ${esc(nextLabel)}</p>
     <div class="settings-actions"><button class="btn primary" type="submit"${busy || !agentUpdatesDirty(saved, values) ? " disabled" : ""}>Save</button></div>
     </form></section>`;
@@ -309,7 +304,7 @@ export function agentCatalogMarkup(
 ): string {
   const sections = entries
     .map((entry) => {
-      const name = AGENT_LABELS[entry.agent] ?? entry.agent;
+      const name = pastAgentName(entry.agent);
       const offered = entry.offered
         ? `Offered <span class="mono">${esc(entry.offered)}</span>`
         : '<span class="muted">No version is eligible yet</span>';
@@ -382,7 +377,7 @@ function codingAgentRows(
       let error = "";
       if (pending?.status === "failed") {
         tag = ["bad", "Install failed"];
-        error = `<p class="runner-skill-error" role="note">${esc(pending.error ?? "The runner did not report why.")}</p>`;
+        error = `<p class="runner-skill-error" role="note">${esc(pending.error ?? "The runner did not report why.")}${pending.plugin ? " Work uses the copy that came with the runner." : ""}</p>`;
       } else if (pending?.status === "waiting") {
         tag = ["running", "Waiting"];
         const sessions = pending.sessions === null ? "sessions" : sessionCount(pending.sessions);
@@ -392,7 +387,9 @@ function codingAgentRows(
         detail =
           pending.status === "requested"
             ? `Installing ${pending.version} at the runner's next heartbeat.`
-            : `Installing ${pending.version}. Sessions use ${current} until it is in place.`;
+            : pending.plugin
+              ? `Installing ${pending.version} from its plugin. New work waits for it, for at most 15 minutes.`
+              : `Installing ${pending.version}. Sessions use ${current} until it is in place.`;
       } else if (update) tag = ["warn", "Update available"];
       else tag = ["ok", "Up to date"];
       const newest =
@@ -459,14 +456,14 @@ function runnerState(runner: Runner, now: number): RowTag[] {
 
 function runnerAgentNames(runner: Runner): string {
   const agents = runner.agents?.length ? runner.agents : (runner.codingAgents ?? []);
-  return agents.map((entry) => AGENT_LABELS[entry.agent] ?? entry.agent).join(", ");
+  return agents.map((entry) => pastAgentName(entry.agent)).join(", ");
 }
 
 function runnerAgentNotes(runner: Runner): RowTag[] {
   if (runner.status === "revoked") return [];
   const accounts = routeHref({ view: "settings", page: "agent-accounts" });
   return (runner.agents ?? []).flatMap((entry): RowTag[] => {
-    const name = AGENT_LABELS[entry.agent] ?? entry.agent;
+    const name = pastAgentName(entry.agent);
     switch (entry.state) {
       case "signed-in":
         return [];
@@ -843,8 +840,7 @@ function lineRailMarkup(
     body ? `<div><dt>${label}</dt><dd>${body}</dd></div>` : "";
   const agents = runner
     ? (runner.codingAgents ?? []).map(
-        (entry) =>
-          `${esc(AGENT_LABELS[entry.agent] ?? entry.agent)} ${esc(entry.current ?? "not reported")}`,
+        (entry) => `${esc(pastAgentName(entry.agent))} ${esc(entry.current ?? "not reported")}`,
       )
     : [];
   const sessions = runner?.running ?? [];
@@ -969,7 +965,7 @@ export function runnerHistoryMarkup(usage: Usage[]): string {
       const work = entry.identifier
         ? `${issueLink(entry.identifier, entry.title ?? "")}<p class="muted">${purpose}</p>${account}`
         : `${purpose}${account}`;
-      const agent = entry.agent ? (AGENT_LABELS[entry.agent] ?? entry.agent) : "None";
+      const agent = entry.agent ? pastAgentName(entry.agent) : "None";
       const outcome =
         entry.outcome === null
           ? '<span class="runner-state running">Running</span>'
@@ -1302,7 +1298,7 @@ export function runnerAgentsMarkup(
   const rows = codingAgentRows(
     (runner.codingAgents ?? []).map((entry) => ({
       ...entry,
-      name: AGENT_LABELS[entry.agent] ?? entry.agent,
+      name: pastAgentName(entry.agent),
     })),
     { catalog },
   );

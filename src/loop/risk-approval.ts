@@ -2,7 +2,7 @@ import { automaticRiskApprovalSteps } from "./automatic-risk-approval";
 import { randomUUID } from "node:crypto";
 import { JOB_KIND, riskLine } from "../core";
 import {
-  applyLinearCommandSteps,
+  applyWorkCommandSteps,
   applyWorkItemEventSteps,
   deleteRiskFixSteps,
   emitJobReady,
@@ -30,19 +30,13 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import type { RiskApproval } from "../merge";
-import { LINK_ASK_REPLY, shortCommit } from "../questions";
+import { shortCommit } from "../questions";
 import { isWorkspaceAdmin } from "../workspace";
 import { askWithLinkSteps, closeLinkAsksOnHead, linkAskAvailable } from "./link-ask";
-import { questionSession } from "./item-reads";
 
 /* Invariant: Why Workspace › Merging shows the risk gate as off on a Paws without an https dashboard link. */
 export const RISK_GATE_NEEDS_PUBLIC_URL =
   "The risk gate is off: a high-risk pull request is approved on the issue page in Paws, so it needs a dashboard link a person can open. Set PAWS_PUBLIC_URL to an https address. Until then high-risk pull requests merge like any other.";
-
-export const RISK_REPLY_NOTE = LINK_ASK_REPLY;
-
-export const RISK_ANSWERERS =
-  "Only the person who delegated this issue or the Linear project's lead can answer this risk approval. The task keeps waiting.";
 
 export function riskGateOn(publicUrl: string | null | undefined): boolean {
   return linkAskAvailable(publicUrl);
@@ -233,8 +227,7 @@ export async function askRiskApproval(
   const item = await store.run((q) => getWorkItemSteps(q, input.item.id));
   if (item === null || item.cancelRequested || item.state !== "merge_queue") return "unavailable";
   const origin = await store.run((q) => mcpWorkOriginSteps(q, item.id));
-  if ((origin === null && !riskGateOn(input.publicUrl)) || questionSession(item) === null)
-    return "unavailable";
+  if (origin === null && !riskGateOn(input.publicUrl)) return "unavailable";
   await closeLinkAsksOnHead(store, item.id, input.head, input.now);
   if ((await openRiskAsk(store, item.id)) !== null) return "asked";
   const risk = await store.run((q) => getCandidateRiskSteps(q, item.id, input.head));
@@ -301,7 +294,7 @@ export function* stopForRiskSteps(
   self: string | undefined,
   notifications: { ready: boolean },
 ): Steps<boolean> {
-  return (yield* applyLinearCommandSteps(
+  return (yield* applyWorkCommandSteps(
     q,
     { type: "stop", source: "dashboard", itemId: item.id, requestedAt: now },
     now,
@@ -326,14 +319,6 @@ export function riskDecidedNote(
   return note ? `${what}\n\n${note}` : what;
 }
 
-export function riskReplyHandoff(linkAsk: LinkAsk, reply: string): string {
-  return [
-    "Handoff from the previous session.",
-    `A person replied in Linear while Paws waited for the risk approval of ${shortCommit(linkAsk.headCommit)}. Treat the reply as requested changes; it approves nothing:`,
-    reply.trim(),
-  ].join("\n");
-}
-
 type RiskActivity = {
   sessionId: string;
   item: WorkItemRecord;
@@ -354,7 +339,7 @@ export function* postRiskActivitySteps(q: Q, input: RiskActivity): Steps<void> {
       id: randomUUID(),
       sessionId: input.sessionId,
       itemId: input.item.id,
-      issueId: input.item.linearIssueId,
+      issueId: null,
       kind: input.kind,
       body: input.body,
     },

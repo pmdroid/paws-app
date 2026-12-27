@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getWorkItemSteps, sessionActivitySteps } from "../../src/db";
+import { getWorkItemSteps, listWorkItemEventRows, sessionActivitySteps } from "../../src/db";
 import { findOpenQuestion } from "../../src/questions";
 import {
   handleWorkFilesRequest,
@@ -38,7 +38,6 @@ export default {
   ],
   summary:
     "Work started in Paws with no issue, saved as an artifact, asks its person a question and then publishes a CSV file. The finished message links the file, which downloads byte for byte, also after a restart. A file over the limit or of a refused type leaves the work unfinished with a message that says why. No pull request opens.",
-  linearTaskModes: true,
   publicUrl: PUBLIC_URL,
   agent(input) {
     if (input.purpose !== "artifact") return [];
@@ -105,6 +104,14 @@ export default {
     await proof.waitFor(
       "the file work finishes",
       async () => (await read(itemId)).state === "completed",
+    );
+    const completions = (await listWorkItemEventRows(proof.store, itemId))
+      .filter((row) => row.toState === "completed")
+      .map((row) => row.event);
+    proof.expect(
+      "the file completes once with artifact_completed",
+      completions.length === 1 && completions[0] === "artifact_completed",
+      completions,
     );
     const launch = proof.launches.find((entry) => entry.purpose === "artifact");
     proof.expect(
@@ -180,11 +187,11 @@ export default {
     );
 
     proof.expect("no pull request opened", proof.github.opened.length === 0, proof.github.opened);
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
       "nothing was posted to Linear",
-      proof.linear.progress.length === 0 && proof.linear.questions.length === 0,
-      { progress: proof.linear.progress, questions: proof.linear.questions },
+      (await proof.rowsForLinear()).length === 0,
+      await proof.rowsForLinear(),
     );
   },
 } satisfies Proof;

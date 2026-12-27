@@ -3,25 +3,23 @@ import {
   clearSyncCursorSteps,
   deleteSettingSteps,
   readSetting,
-  readSettingSectionsSteps,
   updateSetting,
-  issueVmSpendSettingsSteps,
   recentIssueVmWorkspacesSteps,
   setSyncCursorSteps,
   syncCursorNamesSteps,
   syncCursorSteps,
   type Db,
+  type Q,
 } from "../db";
-import { readVmPluginOptions } from "../config";
 import { journal } from "../journal";
+import { vmPluginValuesSteps, type StartupPluginSettings } from "../plugin-settings";
 import { type BootstrapClock, type RunnerBootstrap, type VmTokenReader } from "../provisioning";
 import { workspaceSecret } from "../workspace";
-import type { VmProviderPlugin } from "../plugins";
-import { createRemoteVmLifecycle, type PreparedSnapshots } from "./boat";
+import { knownVm, type JsonValue, type VmProviderPlugin } from "../plugins";
+import { createRemoteVmLifecycle, type PreparedSnapshots } from "./prepared-vms";
 import { createStartQueue } from "./start-queue";
 
-export const BOAT_SNAPSHOT_JOB = "issue-vm.boat-snapshot";
-export const BOAT_SNAPSHOT_EVERY_MS = 5 * 60_000;
+export const VM_SNAPSHOT_EVERY_MS = 5 * 60_000;
 
 const HOUR = 3_600_000;
 const USED_WITHIN_MS = 14 * 24 * HOUR;
@@ -36,11 +34,11 @@ const TTL_SECONDS = 3_600;
 const KEEP = 2;
 const SIZE = { cpu: 2, memoryGb: 4 };
 
-type ImageOptions = Readonly<Record<string, string | boolean>>;
+type ImageOptions = Readonly<Record<string, JsonValue>>;
 
 type SnapshotOptions = {
   store: Db;
-  startupVmOptions?: unknown;
+  startupSettings?: StartupPluginSettings;
   plugin: VmProviderPlugin;
   bootstrap: () => Promise<RunnerBootstrap>;
   agents?: () => string | null;
@@ -74,9 +72,9 @@ export function createVmSnapshots(options: SnapshotOptions) {
   const holdCursor = (snapshot: string) => `${provider}-snapshot-hold:${snapshot}`;
   const clock = options.clock ?? SYSTEM_CLOCK;
   const ids = new Map<string, string>();
-  // Security: Two installations can share an account. Preserve Boat's existing origin hash.
+  // Security: Two installations can share an account, and their snapshots keep the origin hash they were named with.
   const origin = options.controlPlaneUrl;
-  const scope = provider === "boat" ? origin : `${provider}:${origin}`;
+  const scope = knownVm(provider)?.bareSnapshotScope ? origin : `${provider}:${origin}`;
   const prefix = `paws-runner-${digest(scope).slice(0, 8)}-`;
 
   const idKey = (vm: string) =>
@@ -84,7 +82,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
   const names = async (values: ImageOptions = {}) => {
     const { runnerVersion, installKey } = await options.bootstrap();
     const version = (runnerVersion ?? "0").replaceAll(".", "-");
-    // Invariant: Keep existing Boat names. A different provider configuration must never reuse this image.
+    // Invariant: Keep existing names. A different provider configuration must never reuse this image.
     const fields = Object.keys(values)
       .filter((key) => key !== "snapshot" && key !== "prepareSnapshot")
       .sort()
@@ -205,27 +203,17 @@ export function createVmSnapshots(options: SnapshotOptions) {
     }
   }
 
+  const savedSteps = (q: Q, workspaceId: string | null) =>
+    vmPluginValuesSteps(q, { definition: plugin.definition, workspaceId }, options.startupSettings);
+
   async function wanted(): Promise<ImageOptions | null> {
     if (!options.enabled() || !(await options.readToken())) return null;
     return store.run(function* (q) {
       const since = clock.now() - USED_WITHIN_MS;
       const workspaces = yield* recentIssueVmWorkspacesSteps(q, { provider, since });
-      const spec = plugin.definition.vm?.settings;
-      const sections = spec?.restartRequired
-        ? { vm_options: options.startupVmOptions }
-        : spec
-          ? yield* readSettingSectionsSteps(q, ["vm_options"])
-          : {};
-      for (const id of workspaces) {
-        const values = spec ? readVmPluginOptions(sections, provider, spec, id) : {};
-        if (
-          values.snapshot ||
-          values.prepareSnapshot === false ||
-          spec?.fields.some((field) => field.required && !Object.hasOwn(values, field.id))
-        )
-          continue;
-        const settings = yield* issueVmSpendSettingsSteps(q, id);
-        if (!settings?.snapshots[provider]) return values;
+      for (const workspaceId of workspaces) {
+        const { values, complete } = yield* savedSteps(q, workspaceId);
+        if (complete && !values.snapshot && values.prepareSnapshot !== false) return values;
       }
       return null;
     });
@@ -290,6 +278,8 @@ export function createVmSnapshots(options: SnapshotOptions) {
     async find(values) {
       if (!options.enabled()) return null;
       try {
+        const chosen = values ?? (await store.run((q) => savedSteps(q, null))).values;
+        if (chosen.prepareSnapshot === false) return null;
         const { base, name } = await names(values);
         const ready = await store.run((q) => syncCursorNamesSteps(q, readyCursor(base)));
         const usable = ready.map((cursor) => cursor.slice(readyCursor("").length));

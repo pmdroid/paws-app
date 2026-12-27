@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
+import { bundledAgents } from "../../../../test/installed-agents-fixture";
 import { renderToStaticMarkup } from "react-dom/server";
 import { themedMarkup } from "./theme";
 import { createHookSettings, renderHookSettings, type HookListing } from "./hooks";
@@ -14,7 +15,6 @@ const listing: HookListing = {
     { id: "stop", label: "When the agent stops" },
     { id: "session_start", label: "When a session starts" },
   ],
-  agents: ["claude", "codex"],
   skills: [{ name: "guard", agents: ["claude"] }],
   limit: 20,
   hooks: [
@@ -60,7 +60,15 @@ function classNames(html: string, marker: string): string[] {
 }
 
 describe("hooks section", () => {
-  const html = markup(renderHookSettings({ data: listing, busy: null, error: null, notice: null }));
+  const html = markup(
+    renderHookSettings({
+      data: listing,
+      agents: bundledAgents,
+      busy: null,
+      error: null,
+      notice: null,
+    }),
+  );
 
   test("lists each hook with its event, command, details and agents", () => {
     expect(html).toContain(">Hooks</h2>");
@@ -105,12 +113,36 @@ describe("hooks section", () => {
   test("an empty list says Closeout still runs, and errors are announced", () => {
     const empty = renderHookSettings({
       data: { ...listing, hooks: [] },
+      agents: bundledAgents,
       busy: null,
       error: "Enter the hook's command.",
       notice: null,
     });
     expect(markup(empty)).toContain("Every run still gets Paws&#x27;s Closeout hook.");
     expect(empty).toContain('role="alert"');
+  });
+
+  test("a removed agent keeps its hooks and is not offered for a new one", () => {
+    const agents = bundledAgents.filter((agent) => agent.id !== "codex");
+    const one = markup(
+      renderHookSettings({ data: listing, agents, busy: null, error: null, notice: null }),
+    );
+    expect(one).toContain("Claude, Codex (not installed)");
+    expect(one).toContain('name="hook-agent" checked="" value="claude"');
+    expect(one).not.toContain('value="codex"');
+  });
+
+  test("without an agent, or without its list, the hooks stay and none can be added", () => {
+    const view = { data: listing, busy: null, error: null, notice: null };
+    const none = markup(renderHookSettings({ ...view, agents: [] }));
+    expect(none).toContain('href="/workspace/plugins"');
+    const unread = markup(renderHookSettings({ ...view, agents: null }));
+    expect(unread).toContain("The installed agents could not be loaded.");
+    expect(unread).not.toContain("(not installed)");
+    for (const shown of [none, unread]) {
+      expect(shown).toContain("bun run fmt");
+      expect(shown).not.toContain('id="hook-add"');
+    }
   });
 });
 
@@ -126,7 +158,9 @@ test("Add hook opens in place, keeps a draft through a removal, and cancels to i
     HTMLElement: window.HTMLElement,
     Event: window.Event,
     confirm: () => true,
-    fetch: async (_url: URL, init?: RequestInit) => {
+    fetch: async (url: URL, init?: RequestInit) => {
+      if (url.pathname === "/api/agents")
+        return Response.json({ admin: true, agents: bundledAgents });
       if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
       return Response.json(listing);
     },
@@ -179,7 +213,9 @@ test("an uploaded hook script prefills the open Add hook draft for review", asyn
     Element: window.Element,
     HTMLElement: window.HTMLElement,
     Event: window.Event,
-    fetch: async (_url: URL, init?: RequestInit) => {
+    fetch: async (url: URL, init?: RequestInit) => {
+      if (url.pathname === "/api/agents")
+        return Response.json({ admin: true, agents: bundledAgents });
       if (init?.body instanceof FormData) uploads.push(init.body);
       return Response.json(
         init?.body instanceof FormData

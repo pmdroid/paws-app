@@ -44,6 +44,7 @@ export type ReviewCommandReply = {
   error?: string;
   // Why: Codex sends messages before its turn is over, so only this event proves the last one is the answer.
   finished?: true;
+  inspectionFailed?: true;
   usage?: ReviewCommandUsage;
 };
 
@@ -281,6 +282,7 @@ export function reaskArgv(input: {
 
 export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): ReviewCommandReply {
   const reply: ReviewCommandReply = { session: "", text: "" };
+  const failedCommands = new Set<string>();
   for (const line of stdout.split("\n")) {
     const event = eventOf(line);
     if (!event) continue;
@@ -293,9 +295,10 @@ export function parseReviewEvents(agent: ReviewCommandAgent, stdout: string): Re
       const usage = readReviewUsage(agent, event);
       if (usage) reply.usage = usage;
     }
-    if (agent === "codex") readCodexEvent(event, reply);
+    if (agent === "codex") readCodexEvent(event, reply, failedCommands);
     else readClaudeEvent(event, reply);
   }
+  if (failedCommands.size) reply.inspectionFailed = true;
   return reply;
 }
 
@@ -351,7 +354,11 @@ function sumTokenCounts(...counts: (number | undefined)[]): number | undefined {
   return tokenCount(total);
 }
 
-function readCodexEvent(event: Record<string, unknown>, reply: ReviewCommandReply): void {
+function readCodexEvent(
+  event: Record<string, unknown>,
+  reply: ReviewCommandReply,
+  failedCommands: Set<string>,
+): void {
   const type = event.type;
   if (type === "thread.started") {
     reply.session = stringField(event, "thread_id") ?? reply.session;
@@ -359,6 +366,17 @@ function readCodexEvent(event: Record<string, unknown>, reply: ReviewCommandRepl
   }
   if (type === "item.completed" && isRecord(event.item)) {
     const item = event.item;
+    if (item.type === "command_execution") {
+      const command = stringField(item, "command") ?? "";
+      const output = stringField(item, "aggregated_output") ?? "";
+      if (item.status === "failed" || (typeof item.exit_code === "number" && item.exit_code !== 0))
+        failedCommands.add(command);
+      else if (item.exit_code === 0 && failedCommands.size && output.trim()) {
+        if (/^diff --git /m.test(output) && /^@@ -\d+.* \+\d+.* @@/m.test(output))
+          failedCommands.clear();
+        else if (command) failedCommands.delete(command);
+      }
+    }
     if (item.type === "agent_message" && typeof item.text === "string") reply.text = item.text;
     return;
   }

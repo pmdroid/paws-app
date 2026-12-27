@@ -31,7 +31,6 @@ export default {
   ],
   summary:
     "Guidance written on work with no issue while it is queued survives a restart, waits until its native task agent is available, and reaches it once in order without resuming or answering anything.",
-  linearTaskModes: true,
   remoteFollowUp: async (itemId, body, key) => {
     const proof = activeProof;
     if (!proof) return false;
@@ -195,8 +194,8 @@ export default {
     );
     proof.expect(
       "nothing went to Linear",
-      proof.linear.progress.length === 0,
-      proof.linear.progress,
+      (await proof.rowsForLinear()).length === 0,
+      await proof.rowsForLinear(),
     );
   },
 } satisfies Proof;

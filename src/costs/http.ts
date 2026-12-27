@@ -3,10 +3,10 @@ import {
   COST_FILTERS,
   COST_GROUPS,
   COST_KINDS,
-  itemIdsWithLinearIdentifierSteps,
+  itemIdsWithKeySteps,
   type Db,
 } from "../db";
-import { RUNNER_CODING_AGENTS } from "../runner-protocol";
+import { RunnerAgentIdSchema } from "../runner-protocol";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { readCosts } from "./service";
 
@@ -45,7 +45,7 @@ function parseQuery(params: URLSearchParams, workspaceId: string, now: number) {
     }
     if (!value.trim() || parsedFilters[filter] !== undefined) return null;
     if (filter === "kind" && !COST_KINDS.some((kind) => kind === value)) return null;
-    if (filter === "agent" && !RUNNER_CODING_AGENTS.some((agent) => agent === value)) return null;
+    if (filter === "agent" && !RunnerAgentIdSchema.safeParse(value).success) return null;
     parsedFilters[filter] = value;
   }
   const { item, ...filters } = parsedFilters;
@@ -67,7 +67,7 @@ export function createCostsHandler(db: Db, now = Date.now) {
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     let itemIds: string[] | undefined;
     if (item !== undefined) {
-      const matches = await db.run((q) => itemIdsWithLinearIdentifierSteps(q, item));
+      const matches = await db.run((q) => itemIdsWithKeySteps(q, item));
       itemIds = matches.length > 0 ? matches : [item];
     }
     const result = await readCosts(db, { ...query, itemIds }, admin ? undefined : principal.userId);

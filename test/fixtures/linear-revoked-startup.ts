@@ -1,3 +1,4 @@
+import "../linear-engine";
 import "../quiet-journal";
 import { storeHomeLinearToken, withHomeStore } from "../helpers";
 import { recordLinearInstallation, revokeLinearInstallation } from "../../src/db";
@@ -39,6 +40,5 @@ const paws = await startPaws({
   LINEAR_CLIENT_ID: "client",
   LINEAR_CLIENT_SECRET: "fake-secret",
 });
-await paws.catchUp();
 paws.stop();
 console.log(JSON.stringify({ requests }));

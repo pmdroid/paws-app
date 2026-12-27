@@ -8,9 +8,7 @@ import {
   sessionActivitySteps,
 } from "../../src/db";
 import { handleVisualReviewChanges } from "../../src/evidence";
-import { createAdmission, workspaceAdmitsStarts } from "../../src/scheduler";
-import { createPublicationGate } from "../../src/intake";
-import { createLinearFileTransfer } from "../../src/linear";
+import { createAdmission } from "../../src/scheduler";
 import { findOpenQuestion, getQuestion, getVisualReview } from "../../src/questions";
 import { saveAndStartWorkSteps } from "../../src/work-start";
 import { ADMIN, seedStandaloneWorkspace, WORKSPACE } from "./fixtures/standalone-workspace";
@@ -19,7 +17,6 @@ import type { Proof } from "./harness";
 const NOTE = "Move the save button left 40 px";
 const SHOT1 = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("shot1")]);
 const MARKED = Buffer.concat([SHOT1, Buffer.from("marked")]);
-const uploads: boolean[] = [];
 
 export default {
   covers: [
@@ -49,41 +46,8 @@ items:
     minimum: 1
     approval: human
 `,
-  evidenceUploads: createLinearFileTransfer({
-    client: {
-      async query() {
-        uploads.push(true);
-        return {
-          fileUpload: {
-            success: true,
-            uploadFile: {
-              uploadUrl: "https://storage.example/upload",
-              assetUrl: "https://uploads.linear.app/proof",
-              headers: [],
-            },
-          },
-        };
-      },
-    },
-    auth: { ensureFresh: async () => "fake-token" },
-    fetch: async () => new Response(null, { status: 200 }),
-  }),
-  startupGates(db) {
-    const admission = createAdmission({
-      db,
-      workspace: workspaceAdmitsStarts({ workspace: true, githubSignIn: true, linear: null }),
-    });
-    const gate = createPublicationGate({
-      store: db,
-      linear: () => null,
-      canMerge: async (itemId) => (await admission.canMerge(itemId)).ok,
-    });
-    return {
-      admission,
-      publicationReady: (itemId, phase, signal, candidate) =>
-        gate.publicationReady(itemId, phase, signal, candidate),
-    };
-  },
+  storeEvidence: true,
+  admission: (db) => createAdmission({ db, workspace: true }),
   agent(input) {
     if (input.purpose !== "implement") return [];
     const second = input.prompt.includes("The reviewer requested changes");
@@ -125,7 +89,6 @@ Path("${shot}").write_bytes(bytes.fromhex("89504e470d0a1a0a") + b"${label}")
     ];
   },
   async run(proof) {
-    uploads.length = 0;
     await seedStandaloneWorkspace(proof);
     const started = await proof.store.transaction((q) =>
       saveAndStartWorkSteps(q, {
@@ -281,17 +244,11 @@ Path("${shot}").write_bytes(bytes.fromhex("89504e470d0a1a0a") + b"${label}")
       merged && (await proof.itemState()) === "merged" && proof.github.opened.length === 1,
       { state: await proof.itemState(), opened: proof.github.opened.length },
     );
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
-      "nothing was posted or uploaded to Linear",
-      proof.linear.questions.length === 0 &&
-        proof.linear.progress.length === 0 &&
-        uploads.length === 0,
-      {
-        questions: proof.linear.questions,
-        progress: proof.linear.progress,
-        uploads: uploads.length,
-      },
+      "nothing was posted to Linear",
+      (await proof.rowsForLinear()).length === 0,
+      await proof.rowsForLinear(),
     );
   },
 } satisfies Proof;

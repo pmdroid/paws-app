@@ -1,4 +1,5 @@
-import { migratedHome, withHomeStore } from "./helpers";
+import { withLinearSignIn } from "./linear-browser-sign-in";
+import { migratedHome, saveLinearSignIn, storeHomeLinearToken, withHomeStore } from "./helpers";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,6 +41,14 @@ async function freshInstance(
         }),
       ),
     );
+  if (accessToken)
+    await storeHomeLinearToken(home, {
+      accessToken,
+      refreshToken: null,
+      expiresAtMs: Date.now() + 3_600_000,
+      scope: null,
+      actor: "app",
+    });
   const cert = join(home, "server.crt");
   const key = join(home, "server.key");
   const generated = Bun.spawnSync(
@@ -73,10 +82,10 @@ async function freshInstance(
     PAWS_HOST: "127.0.0.1",
     PAWS_PORT: "0",
     PAWS_PUBLIC_DASHBOARD: "1",
+    PAWS_SIGN_IN: "linear",
     PAWS_PUBLIC_URL: "https://localhost:8787",
     PAWS_TLS_KEY_PATH: key,
     PAWS_TLS_CERT_PATH: cert,
-    LINEAR_ACCESS_TOKEN: accessToken,
     LINEAR_CLIENT_ID: setup ? undefined : "fixture-client",
     LINEAR_CLIENT_SECRET: setup ? undefined : "fixture-client-secret",
     LINEAR_ORGANIZATION_ID: expectedOrganizationId,
@@ -153,6 +162,7 @@ import {
   createBrowserOnboarding,
 } from "../src/onboarding";
 import {
+  disconnectIssueSourceSteps,
   issueSourceValueSteps,
   openPawsStore,
   workspaceForOrganization,
@@ -184,7 +194,6 @@ import {
   currentLinearSignInSteps,
   LINEAR_INSTALL_STATE,
   linearSignInInstallSteps,
-  writeStoredToken,
 } from "../src/linear";
 
 const readStoredToken = (db: Db, secretsDir: string) =>
@@ -370,11 +379,10 @@ test("browser sign-in creates an owner only in the operator's configured organiz
       const value = (key: string) => issueSourceValueSteps(q, found!.id, "value", key);
       return {
         workspaceId: found?.workspaceId,
-        ownToken: (yield* value(LINEAR_INSTALL_STATE.ownToken))?.value,
         installation: (yield* value(LINEAR_INSTALL_STATE.installation))?.value,
       };
     });
-    expect(saved).toMatchObject({ workspaceId: workspace.id, ownToken: true });
+    expect(saved).toMatchObject({ workspaceId: workspace.id });
     expect(saved.installation).toMatchObject({ organizationId: "org" });
     const again = await scene.request(
       `/auth/linear/install/callback?state=${install.state}&code=app-code`,
@@ -382,6 +390,30 @@ test("browser sign-in creates an owner only in the operator's configured organiz
     );
     expect(again.headers.get("location")).toContain("already-connected");
     expect(scene.state.exchanges).toBe(2);
+  } finally {
+    await scene.close();
+  }
+});
+
+test("signing in connects the workspace's disconnected Linear install again", async () => {
+  const scene = await fixture();
+  const signIn = async () => {
+    const install = await scene.installation();
+    const callback = `/auth/linear/install/callback?state=${install.state}&code=app-code`;
+    return (await scene.request(callback, install.cookie)).headers.get("location");
+  };
+  try {
+    expect(await signIn()).toBe("/dashboard/settings/integrations?connecting=1");
+    const first = (await scene.db.run(linearSignInInstallSteps))!;
+    await scene.db.transaction((q) => disconnectIssueSourceSteps(q, first.id, 1));
+    expect(await scene.db.run(linearSignInInstallSteps)).toBeNull();
+
+    expect(await signIn()).toBe("/dashboard/settings/integrations?connecting=1");
+    expect(await scene.db.run(linearSignInInstallSteps)).toMatchObject({
+      id: first.id,
+      account: { id: "org" },
+      state: "connected",
+    });
   } finally {
     await scene.close();
   }
@@ -679,24 +711,26 @@ for (const admin of [false, true]) {
   test(`an already installed app only lets a Linear admin create its first owner without a code: ${admin}`, async () => {
     const scene = await fixture();
     try {
-      const access = createWorkspaceAccess({
-        store: scene.db,
-        publicUrl: "https://paws.example",
-        clientId: "fixture-client",
-        installedOrganization: { id: "org", name: "Workspace" },
-        fetch: scene.fetch,
-        memberships: {
-          installation: async () => ({ id: "org", name: "Workspace" }),
-          member: async () => ({
-            userId: "admin",
-            organizationId: "org",
-            active: true,
-            guest: false,
-            admin,
-            teamIds: ["team"],
-          }),
-        },
-      });
+      const access = createWorkspaceAccess(
+        withLinearSignIn({
+          store: scene.db,
+          publicUrl: "https://paws.example",
+          clientId: "fixture-client",
+          installedOrganization: { id: "org", name: "Workspace" },
+          fetch: scene.fetch,
+          memberships: {
+            installation: async () => ({ id: "org", name: "Workspace" }),
+            member: async () => ({
+              userId: "admin",
+              organizationId: "org",
+              active: true,
+              guest: false,
+              admin,
+              teamIds: ["team"],
+            }),
+          },
+        }),
+      );
       const login = await scene.user();
       const response = await access.handle(
         new Request(
@@ -727,7 +761,7 @@ test("token protects setup and stores the client at the default path", async () 
   const scene = await fixture(true);
   try {
     scene.state.expectedOrganizationId = null;
-    await writeStoredToken(scene.db, join(scene.home, "secrets"), {
+    await saveLinearSignIn(scene.db, join(scene.home, "secrets"), {
       actor: "app",
       scope: null,
       accessToken: "old-token",
@@ -828,7 +862,6 @@ test("a process without a Linear client starts in token-protected setup mode", a
     processes.splice(processes.indexOf(paws), 1);
     writeSecretFile(join(secretsDir, "tailscale-authkey"), "tskey");
     const restarted = await startPaws({
-      LINEAR_ACCESS_TOKEN: "existing-token",
       PAWS_HOME: paws.paths.home,
       PAWS_HOST: "127.0.0.1",
       PAWS_PORT: "0",

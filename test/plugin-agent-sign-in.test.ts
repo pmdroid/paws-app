@@ -95,6 +95,7 @@ async function setup() {
     store,
     secretsDir,
     now,
+    providers: [],
     plugins: (id) => (on ? providers.get(id) : undefined),
   });
   const api = createAccountManagement({
@@ -102,7 +103,7 @@ async function setup() {
     secretsDir,
     now,
     agentAuth: auth,
-    provider: (id) => providers.get(id)!,
+    plugins: (id) => providers.get(id),
   });
   const answers: string[] = [];
   const send = async (method: string, path = "", body?: unknown, as = ada) => {

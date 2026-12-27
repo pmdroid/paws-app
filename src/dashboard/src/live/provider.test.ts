@@ -31,7 +31,6 @@ import {
   saveCloseoutRecovery,
   saveEvidence,
   saveTaskMode,
-  saveTaskBlocks,
   setCurrentRun,
   startCloseoutRound,
   upsertCloseoutStep,
@@ -43,7 +42,7 @@ import {
   saveRunProfileSteps,
 } from "../../../db";
 import { seedCommand, seedRunner, seedWork } from "../../../../test/runner-rows";
-import { seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
+import { blockIssues, seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 import {
   type IssueCheckLogResponse,
@@ -1711,11 +1710,7 @@ describe("live status provider", () => {
     });
     const blocked = await insertQueuedItem(db, { id: "ENG-9", sessionKey: "ses_8", now: now + 1 });
     await insertQueuedItem(db, { id: "ENG-10", sessionKey: "ses_other", now });
-    await saveTaskBlocks(
-      db,
-      [blocked.linearIssueId!],
-      [{ blockerLinearIssueId: item.linearIssueId!, blockedLinearIssueId: blocked.linearIssueId! }],
-    );
+    await blockIssues(db, [item.linearIssueId!, blocked.linearIssueId!]);
     await beginImplementRun(db, item.id, now);
     await enterMergeQueue(db, item.id, {
       phase: "merge_queue",
@@ -2365,16 +2360,7 @@ describe("live status provider", () => {
           mergeSha,
           confirmedAt: 30,
         });
-      await saveTaskBlocks(
-        db,
-        [blocked.linearIssueId!],
-        [
-          {
-            blockerLinearIssueId: blocker.linearIssueId!,
-            blockedLinearIssueId: blocked.linearIssueId!,
-          },
-        ],
-      );
+      await blockIssues(db, [blocker.linearIssueId!, blocked.linearIssueId!]);
       const list = await createLiveStatusProvider(db).issues();
       const item = list.issues.find((entry) => entry.id === "PAS-710")!;
       expect(item.blockers).toEqual(named ? ["PAS-709"] : []);
@@ -2393,19 +2379,10 @@ describe("live status provider", () => {
       linearIdentifier: "ENG-NEW",
     });
     await updateItem(db, blocked.id, { linearIdentifier: "ENG-BLOCK" });
-    await saveTaskBlocks(
+    await blockIssues(
       db,
-      [blocked.linearIssueId!],
-      [
-        {
-          blockerLinearIssueId: older.linearIssueId!,
-          blockedLinearIssueId: blocked.linearIssueId!,
-        },
-        {
-          blockerLinearIssueId: "lin-missing",
-          blockedLinearIssueId: blocked.linearIssueId!,
-        },
-      ],
+      [older.linearIssueId!, blocked.linearIssueId!],
+      ["lin-missing", blocked.linearIssueId!],
     );
     const provider = createLiveStatusProvider(db, { now: () => new Date(30) });
     const list = await provider.issues();
@@ -2414,40 +2391,8 @@ describe("live status provider", () => {
     expect(statusIntegrity(await listRecords(provider))).toEqual([]);
   });
 
-  test("intake queue and Linear budget come from the inbox and the ledger, scoped to the session", async () => {
+  test("the Linear budget comes from the ledger and stays out of a scoped view", async () => {
     const db = await database();
-    await inboxEvent(db, {
-      dedupeKey: "a",
-      sessionId: "s1",
-      issueId: "issue-a",
-      payload: { agentSession: { issue: { identifier: "ENG-1", title: "First" } } },
-      receivedAt: 1_000,
-      attempts: 2,
-      nextAttemptAt: 90_000,
-      lastError: "Linear GraphQL: RATELIMITED",
-    });
-    await inboxEvent(db, {
-      dedupeKey: "b",
-      sessionId: "s2",
-      issueId: "issue-b",
-      payload: { kind: "session" },
-      receivedAt: 2_000,
-    });
-    await inboxEvent(db, {
-      dedupeKey: "done",
-      sessionId: "s1",
-      payload: {},
-      receivedAt: 500,
-      handled: 1,
-    });
-    await inboxEvent(db, {
-      dedupeKey: "stop",
-      action: "prompted",
-      sessionId: "s1",
-      signal: "stop",
-      payload: {},
-      receivedAt: 600,
-    });
     const usage = async () => ({
       budget: { requestsRemaining: 0, requestsLimit: 1500, requestsResetMs: 3_600_000 },
       holdUntilMs: 300_000,
@@ -2460,24 +2405,6 @@ describe("live status provider", () => {
     const parsed = parseOverviewResponse(await response!.json());
     if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.response.issues).toEqual([]);
-    expect(parsed.response.intake).toEqual([
-      {
-        issue: "ENG-1",
-        title: "First",
-        receivedAt: new Date(1_000).toISOString(),
-        attempts: 2,
-        nextAttemptAt: new Date(90_000).toISOString(),
-        lastError: "Linear GraphQL: RATELIMITED",
-      },
-      {
-        issue: "issue-b",
-        title: null,
-        receivedAt: new Date(2_000).toISOString(),
-        attempts: 0,
-        nextAttemptAt: null,
-        lastError: null,
-      },
-    ]);
     expect(parsed.response.linearBudget).toEqual({
       requestsRemaining: 0,
       requestsLimit: 1500,
@@ -2485,11 +2412,10 @@ describe("live status provider", () => {
       holdUntil: new Date(300_000).toISOString(),
     });
     const scoped = await createLiveStatusProvider(db, { sessionIds: ["s2"] }).overview();
-    expect(scoped.intake.map((entry) => entry.issue)).toEqual(["issue-b"]);
     expect(scoped.linearBudget).toBeNull();
   });
 
-  test("the Intake section carries the warning when Linear may have disabled the webhook", async () => {
+  test("the overview carries the warning when Linear may have disabled the webhook", async () => {
     const db = await database();
     const overview = async (atMs: number) =>
       await createLiveStatusProvider(db, { now: () => new Date(atMs) }).overview();

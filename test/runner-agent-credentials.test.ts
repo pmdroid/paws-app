@@ -1,3 +1,4 @@
+import { ownAgents } from "./plugin-sources";
 import { runnerAccessFiles } from "../src/agent-auth";
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
@@ -1161,6 +1162,7 @@ test("central Codex credentials are access-only, replaced ten minutes before exp
     const expiry = plane.now + 3_600_000;
     const credential = (exp: number) =>
       runnerAccessFiles(
+        ownAgents(),
         "codex",
         JSON.stringify([
           {
@@ -1445,7 +1447,8 @@ test.each([true, false])(
 test("a busy binding defers a new key until the prior execution releases it", async () => {
   await withRunner(async ({ daemon, home, plane }) => {
     const path = ".paws/api-key.json";
-    const key = (value: string) => [{ path, data: Buffer.from(value).toString("base64") }];
+    const encoded = (key: string) => JSON.stringify({ agent: "claude", kind: "api_key", key });
+    const key = (value: string) => [{ path, data: Buffer.from(encoded(value)).toString("base64") }];
     plane.files = key("first");
     plane.commands = () => [command("current-key", "login_check")];
     expect((await daemon.pollCommands()).rejected).toEqual([]);
@@ -1458,10 +1461,10 @@ test("a busy binding defers a new key until the prior execution releases it", as
     plane.files = key("second");
     plane.commands = () => [command("replace-key", "login_check")];
     expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
-    expect(readFileSync(join(dir, path), "utf8")).toBe("first");
+    expect(readFileSync(join(dir, path), "utf8")).toBe(encoded("first"));
     rmSync(hold);
     expect((await daemon.pollCommands()).rejected).toEqual([]);
-    expect(readFileSync(join(dir, path), "utf8")).toBe("second");
+    expect(readFileSync(join(dir, path), "utf8")).toBe(encoded("second"));
   });
 });
 

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { pawsPaths } from "../config";
 import {
+  beginIssueSourceConnectSteps,
+  completeIssueSourceConnectSteps,
   issueSourceInstallSteps,
   isLinearAppRevokedSteps,
   linearWorkspaceForOrganizationSteps,
@@ -10,11 +12,10 @@ import {
   type Db,
   type LinearInstallationRevocation,
   type Q,
+  type Steps,
 } from "../db";
 import {
-  clearLinearRefreshSteps,
   currentLinearSignInSteps,
-  endOldLinearRefreshSteps,
   linearSignInSecrets,
   saveLinearSignInSteps,
   type FetchLike,
@@ -116,7 +117,10 @@ export function createLinearReconnect(options?: {
           const workspaceId = yield* linearWorkspaceForOrganizationSteps(q, organizationId);
           const install =
             workspaceId === null ? null : yield* issueSourceInstallSteps(q, workspaceId, "linear");
-          if (install?.state !== "connected" || install.account?.id !== organizationId)
+          if (
+            install === null ||
+            (install.state === "connected" && install.account?.id !== organizationId)
+          )
             throw new Error("This Linear organization is not connected to a Paws workspace.");
           const name = viewer.organization?.name;
           const installation = {
@@ -125,6 +129,12 @@ export function createLinearReconnect(options?: {
             appUserId: viewer.id as string,
           };
           const at = (options?.now ?? Date.now)();
+          if (install.state !== "connected")
+            yield* connectLinearInstallSteps(q, install.id, {
+              account: { id: organizationId, name: installation.organizationName },
+              userId: null,
+              now: grantStartedAtMs,
+            });
           const restored = { grantStartedAt: grantStartedAtMs, now: at };
           if (!(yield* restoreIssueSourceInstallSteps(q, install.id, restored)))
             throw new Error("Linear access changed during reconnection. Reconnect again.");
@@ -135,14 +145,23 @@ export function createLinearReconnect(options?: {
             secrets,
             now: at,
           });
-          yield* clearLinearRefreshSteps(q);
-          if (!(yield* endOldLinearRefreshSteps(q, paths.secretsDir)))
-            throw new Error("Linear access changed during reconnection. Reconnect again.");
         });
         return true;
       },
     };
   };
+}
+
+/* Security: A disconnected install holds no sign-in, so without this nobody could sign in to its workspace again. */
+export function* connectLinearInstallSteps(
+  q: Q,
+  installId: string,
+  input: { account: { id: string; name: string }; userId: string | null; now: number },
+): Steps<void> {
+  const { account, userId, now } = input;
+  const stateHash = crypto.randomUUID();
+  yield* beginIssueSourceConnectSteps(q, installId, { stateHash, expiresAt: now, userId, now });
+  yield* completeIssueSourceConnectSteps(q, installId, { stateHash, account, now });
 }
 
 function fingerprint(token: StoredLinearToken | null): string | null {

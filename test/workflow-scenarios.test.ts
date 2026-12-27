@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
-  applyLinearCommand,
+  applyWorkCommand,
   applyWorkItemEvent,
   beginImplementRun,
   bindLinearSessionTask,
@@ -168,7 +168,7 @@ describe("combined recovery scenarios", () => {
         source: "linear" as const,
         requestedAt: w.now,
       };
-      expect(await applyLinearCommand(w.db, stop)).toEqual({
+      expect(await applyWorkCommand(w.db, stop)).toEqual({
         applied: false,
         deferred: true,
       });
@@ -203,7 +203,7 @@ describe("combined recovery scenarios", () => {
 
       await w.crash();
       await w.start();
-      expect((await applyLinearCommand(w.db, { ...stop, requestedAt: w.now })).applied).toBe(false);
+      expect((await applyWorkCommand(w.db, { ...stop, requestedAt: w.now })).applied).toBe(false);
       const current = (await getWorkItem(w.db, id))!;
       await expect(
         restart(w.db, current, { reason: "ci", body: "late", now: w.now }),
@@ -442,7 +442,7 @@ describe("runner control across Paws restarts", () => {
     try {
       expect(
         (
-          await applyLinearCommand(w.db, {
+          await applyWorkCommand(w.db, {
             type: "stop",
             itemId: "item",
             source: "linear",

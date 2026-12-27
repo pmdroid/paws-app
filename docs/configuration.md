@@ -13,22 +13,6 @@ version: 1
 
 The [Closeout policy](closeout-policy.md) of each repository, `.agents/closeout.yaml` on `origin/main`, sets the checks and the [fix budgets](#closeout-retry).
 
-### Add verification stages
-
-With the experimental plugin system enabled, you can add installed verification stages to `.agents/paws.yaml`. For example, if your installation provides a stage named `verify-widgets` that accepts a count, use the following configuration.
-
-```yaml
-version: 1
-pipeline:
-  - use: verify-widgets
-    with:
-      count: 2
-```
-
-Paws takes the list from the trusted main branch and saves the stage versions and settings for each attempt. A change on the candidate branch cannot change its own checks. Closeout keeps every existing requirement and runs the added checks in list order. You cannot remove, replace or reorder existing checks here.
-
-An unknown stage or invalid settings hold new work until you correct the file on main. Keep credentials and commands out of `with`. If a stage version changes, start a new attempt. Omit `pipeline` to use the existing checks alone.
-
 ## Environment variables
 
 | Variable                                      | What it sets                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Default                                |
@@ -37,7 +21,7 @@ An unknown stage or invalid settings hold new work until you correct the file on
 | `PAWS_HOST`                                   | The address the dashboard and API listen on.                                                                                                                                                                                                                                                                                                                                                                                                                        | `127.0.0.1`                            |
 | `PAWS_PORT`                                   | Their port, a whole number from 0 to 65535; anything else stops startup.                                                                                                                                                                                                                                                                                                                                                                                            | `8787`                                 |
 | `PAWS_PUBLIC_URL`                             | The public HTTPS origin people and webhooks reach Paws on, used in setup links, sign-in callbacks and links Paws posts.                                                                                                                                                                                                                                                                                                                                             | None                                   |
-| `PAWS_SIGN_IN`                                | How people open Paws: `linear`, or `github` to run without Linear and admit only invited GitHub accounts ([Set up Paws with no issue source](setup-without-an-issue-source.md)). Both need `PAWS_PUBLIC_DASHBOARD=1`. `local` opens a new Paws for one owner on this computer, without sign-in or the public dashboard ([Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer)).                                                      | `linear`                               |
+| `PAWS_SIGN_IN`                                | How people open Paws: `linear`, or `github` to run without Linear and admit only invited GitHub accounts ([Set up Paws with no issue source](setup-without-an-issue-source.md)). Both need `PAWS_PUBLIC_DASHBOARD=1`. `local` opens a new Paws for one owner on this computer, without sign-in or the public dashboard ([Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer)).                                                      | `github`; `linear` if already used     |
 | `PAWS_DATABASE_URL`                           | A Postgres server ([Database](postgres.md)).                                                                                                                                                                                                                                                                                                                                                                                                                        | PGlite in `PAWS_HOME/pglite`           |
 | `PAWS_ROLE`                                   | What this process starts when several share a database ([role](postgres.md#web-and-worker-processes)): `web` serves the HTTP, webhooks and runners; `worker` runs intake, admission, runs, recovery and delivery, with only a loopback `/health`; `all` does both. A `worker` opens no runner listener and signs runner commands with the key `web` or `all` created, read from the shared database. Any other value stops startup.                                 | `all`                                  |
 | `PAWS_STORAGE`                                | `shared` makes Paws check for a Postgres server, `PAWS_SECRET_KEY` and an S3-compatible bucket before it starts, and never falls back to PGlite or a key file in `PAWS_HOME` ([Shared storage](postgres.md#shared-storage)). `local` keeps the key and files in `PAWS_HOME`. Any other value stops startup.                                                                                                                                                         | `local`                                |
@@ -51,7 +35,7 @@ An unknown stage or invalid settings hold new work until you correct the file on
 | `LINEAR_WEBHOOK_SECRET`                       | The Linear webhook signing secret. When set, it wins over the one saved during setup.                                                                                                                                                                                                                                                                                                                                                                               | The secret saved in Settings           |
 | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`    | The Linear app OAuth client ([Workspace access](workspace-access.md)). Set both or neither. Setting just one blocks sign-in. Check `linear-client` under Workspace › Integrations › Prerequisites.                                                                                                                                                                                                                                                                  | The pair saved in Settings, when saved |
 | `LINEAR_ORGANIZATION_ID`                      | The only Linear workspace this Paws accepts an installation from.                                                                                                                                                                                                                                                                                                                                                                                                   | Any                                    |
-| `LINEAR_ACCESS_TOKEN`, `LINEAR_REFRESH_TOKEN` | A Linear token Paws stores once when the database has none.                                                                                                                                                                                                                                                                                                                                                                                                         | None                                   |
+| `LINEAR_ACCESS_TOKEN`, `LINEAR_REFRESH_TOKEN` | A Linear app token that connects the Linear plugin without the browser. People who sign in to Paws with Linear still do that in the browser.                                                                                                                                                                                                                                                                                                                        | None                                   |
 | `GITHUB_APP_ID`                               | The GitHub App ID ([GitHub App](github-app.md)).                                                                                                                                                                                                                                                                                                                                                                                                                    | The App saved in Settings              |
 | `GITHUB_APP_INSTALLATION_ID`                  | The App installation. Integrations finds it when unset.                                                                                                                                                                                                                                                                                                                                                                                                             | The App saved in Settings              |
 | `GITHUB_APP_PRIVATE_KEY_PATH`                 | Path to the App private key, mode `0600`.                                                                                                                                                                                                                                                                                                                                                                                                                           | The key saved in Settings              |
@@ -63,7 +47,7 @@ An unknown stage or invalid settings hold new work until you correct the file on
 
 Install the control plane from the package ([README](../README.md#install-the-control-plane-from-the-package)).
 
-`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). With `PAWS_SIGN_IN=github` in the env file it leaves Linear out and prints the GitHub sign-in callback URL, `<PAWS_PUBLIC_URL>/auth/github/callback`, to add to the GitHub App ([Set up Paws with no issue source](setup-without-an-issue-source.md)). Secrets already in `PAWS_HOME/secrets` or the environment keep working.
+`bun run paws install secrets` asks for nothing. It prints the public URL from `PAWS_PUBLIC_URL` and the setup link, the same text as `paws setup-link`; before Paws has started once it says to start Paws and run `paws setup-link`. GitHub, Linear and the runner VM keys are then set up in the browser ([workspace access](workspace-access.md)). With GitHub sign-in it leaves Linear out and prints the GitHub sign-in callback URL, `<PAWS_PUBLIC_URL>/auth/github/callback`, to add to the GitHub App ([Set up Paws with no issue source](setup-without-an-issue-source.md)). Without `PAWS_SIGN_IN` it reads the sign-in from the Postgres server in `PAWS_DATABASE_URL`; a Paws on PGlite gets the text for both. Secrets already in `PAWS_HOME/secrets` or the environment keep working.
 
 A workspace admin rotates the saved Linear webhook signing secret through the Settings API: `POST /api/settings/linear-client/webhook-secret` with `{"webhookSecret": "…"}`. The next delivery is checked against the new secret, without a restart. While `LINEAR_WEBHOOK_SECRET` is set, the rotation is refused. When the saved secret can't be read, Linear deliveries get 401.
 
@@ -95,9 +79,9 @@ Workspace admins change settings under **Workspace** in the dashboard. Invalid s
 
 A setting without a control on its page is described by what it does and marked "set through the Settings API": an admin's `PUT` to the page's `/api/settings/…` endpoint saves it.
 
-### Plugin system (experimental)
+### Plugins
 
-Experimental plugins are disabled by default. An installation administrator can enable **Workspace → Experimental → Plugin system** and restart Paws to load experimental installations. Coding agents that an admin [installed](plugins.md) work without it. Repository `.agents/paws.yaml` cannot enable it or load code. The first-party VM providers (exe.dev, Boat, and Hetzner Cloud) are always registered; they still require their own credentials and provider settings. Disabling Experimental Plugins never stops VM cleanup. The [Jira source](jira.md), [GitHub Issues](setup-without-an-issue-source.md#start-work-from-github-issues) and the Linear plugin are not experimental. The first two are offered under Workspace › Integrations, and the Linear plugin loads whenever Linear is connected ([Move Linear to the Linear plugin](linear-agent-sessions.md#move-linear-to-the-linear-plugin)).
+A plugin that an admin [installed](plugins.md) runs from the next start of Paws. There is no switch to turn on first. A repository's `.agents/paws.yaml` can set a plugin's settings, but can't install a plugin or load code.
 
 ### Merging
 
@@ -202,77 +186,15 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### VM providers
 
-`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key and the Tailscale auth key on Workspace › Runner VMs.
+`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key on its page under Workspace › Plugins, and the Tailscale auth key on Workspace › Runner VMs.
 
 Paws ignores the `PAWS_MEMBER_VM_*` variables of older versions and names them in its journal at startup (`member_vm_settings_ignored`). You can remove them.
 
 ### Telemetry
 
-Settings › Telemetry exports metrics, alerts, item events and traces over OTLP. **Preset** fills the endpoint, protocol, header name and metrics temporality for a vendor and asks only for its credentials; **Custom OTLP** shows every field. The page picks the destination from the saved endpoint's host. Switching to another destination needs its credentials again: the stored header is never sent to a new destination.
+[Install the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-opentelemetry` first. Settings › Telemetry then exports metrics, alerts, item events and traces over OTLP. **Preset** fills the endpoint, protocol, header name and metrics temporality for a vendor and asks only for its credentials; **Custom OTLP** shows every field. The page picks the destination from the saved endpoint's host. Switching to another destination needs its credentials again: the stored header is never sent to a new destination.
 
 - **Grafana Cloud**: paste the OTLP gateway URL and instance ID from the OpenTelemetry card and an access policy token ([Grafana Cloud OTLP](https://grafana.com/docs/grafana-cloud/send-data/otlp/send-data-otlp/)).
 - **Datadog**: choose your site and enter an API key; Datadog takes only delta metrics ([Datadog OTLP intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/)).
 - **Honeycomb**: choose US or EU and enter an API key ([Honeycomb OpenTelemetry](https://docs.honeycomb.io/send-data/opentelemetry/)).
 - **New Relic**: choose US or EU and enter a license key ([New Relic OTLP](https://docs.newrelic.com/docs/opentelemetry/best-practices/opentelemetry-otlp/)).
-
-## Hoot integration
-
-Hoot starts work for a member in one Paws workspace. The member signs in
-to Paws and approves the link. Paws checks membership again on every write.
-Hoot can read the status of work it started there. A person merges the pull
-request.
-
-Set the following in the Paws web service environment:
-
-- Set `PAWS_PUBLIC_URL` to the HTTPS origin of this Paws deployment.
-- Set `PAWS_HOOT_CALLBACK_URL` to the exact HTTPS Hoot callback ending in
-  `/auth/paws/callback` with no query string or fragment.
-- Set `PAWS_HOOT_WORKSPACE_ID` to the Paws workspace ID.
-- Set `PAWS_HOOT_TOKEN_SHA256` to the verifier of a fresh service bearer.
-
-Generate the bearer and verifier in a trusted shell. Set `workspace` and
-`callback` to the exact values above before running this with shell tracing off:
-
-```sh
-token=$(openssl rand -hex 32)
-printf '%s\0%s\0%s\0%s' paws-hoot-token-v3 "$workspace" "$callback" "$token" \
-  | openssl dgst -sha256 -r
-```
-
-Store only the first output field in Paws, and transfer the bearer directly
-to Hoot's encrypted connection through your normal secret handling process.
-Then unset it. Restart Paws and test the connection in Hoot.
-
-If your previous setup used a Linear project, keep the settings bound to
-its bearer and set `PAWS_HOOT_CREATES=paws_work` before restarting. This
-keeps the team access check. Ask people to link their Paws accounts in Hoot.
-Check Workspace › Integrations for any sign-ins that need manual revocation.
-
-For service bearer rotation, replace the verifier in Paws, restart every
-web instance, then replace the bearer in Hoot and have users relink. To
-change the approved scope, disconnect Hoot and remove its old channel grants
-and pending approvals. Disable the old Paws configuration and restart all
-web instances before setting a new scope and a new bearer. Do not migrate
-old approvals to a new destination.
-
-All service calls use `Authorization: Bearer <token>` over HTTPS.
-
-| Method and path                                 | Behavior                                                                                                                                                                  |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/integrations/hoot/v1/connection`      | Returns `creates` set to `paws_work`.                                                                                                                                     |
-| `POST /api/integrations/hoot/v1/links/start`    | Starts a ten-minute browser authorization with `state` and `code_challenge` (S256).                                                                                       |
-| `POST /api/integrations/hoot/v1/links/exchange` | Trades a single-use `code` and `code_verifier` for `user_grant` and `expires_at` (Unix milliseconds).                                                                     |
-| `POST /api/integrations/hoot/v1/links/revoke`   | Revokes the grant in `X-Paws-User-Grant`.                                                                                                                                 |
-| `POST /api/integrations/hoot/v1/work`           | Requires `X-Paws-User-Grant`. Starts the work through Paws's start command and returns `item_id`, `key`, `status` and `url`, the full address of the work's page in Paws. |
-| `GET /api/integrations/hoot/v1/work/{item_id}`  | Returns the same fields for work Hoot started in this workspace. Other work returns 404.                                                                                  |
-
-The request takes `request_id` (64 lowercase hex characters), `title`
-(1–200 characters), `description` (1–20,000 characters) and an optional
-`repository` as `owner/repo`, which must be a repository the workspace
-connected. Leave it out to choose the repository later. The same request ID
-from the same member returns the same work. A reused ID with different
-content returns 409. Each web process accepts up to 12 writes per minute.
-
-Hoot receives the work's events through [workspace webhooks](workspace-webhooks.md).
-Work with no issue names `item_id` and no issue fields, so match events by
-`item_id`.

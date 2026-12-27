@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
-import { createFakeGitReader, readMainPolicy } from "../closeout-spec";
-import { useSettingsStore } from "../config";
+import { createFakeGitReader, readMainPolicy, type GitReader } from "../closeout-spec";
 import { systemClock } from "../core";
 import {
   JobLoop,
@@ -15,8 +14,7 @@ import {
   syncSteps,
   type Db,
 } from "../db";
-import { createFakeTracker } from "../linear";
-import { getQuestion } from "../questions";
+import { cancelItemQuestionsSteps, getQuestion } from "../questions";
 import { readMirrorRepositoryConfig, createFakeRepositoryConfigReader } from "../repository-config";
 import { attachOrchestrator } from "./orchestrator";
 import {
@@ -150,60 +148,109 @@ describe("an unreadable Closeout policy on main", () => {
 
 describe("settings that break just as work starts", () => {
   const main = "b".repeat(40);
+  const POLICY = 'specVersion: "0.1"\nitems: []\n';
 
-  async function waiting(files: Record<string, string>) {
+  async function queueWith(files: Record<string, string>) {
     const { db, close } = await tempStore();
     open.push(close);
     for (const id of ["ENG-1", "ENG-2"])
-      await insertQueuedItem(db, { id, sessionKey: `ses-${id}`, now: 0 });
-    const git = createFakeGitReader(files);
-    const policy = await readMainPolicy("/mirror", main, git);
-    if (!("ok" in policy)) throw new Error("The Closeout policy loads");
-    const settings = await readMirrorRepositoryConfig("/mirror", git);
-    return {
-      db,
-      startCheck: () =>
-        holdForPolicyOutage(db, { repository: REPOSITORY, unreadable: policy, now: 5 }),
-      settingsCheck: (id: string, message = settings.error!) =>
-        hold(db, id, 10, { path: ".agents/paws.yaml", message, main, commit: null }),
+      await insertQueuedItem(db, { id, sessionKey: `ses-${id}`, now: Date.now() });
+    const git: { outage?: string } = {};
+    const reader = (): GitReader => {
+      const fake = createFakeGitReader(files);
+      return {
+        ...fake,
+        listBlobs: async (repo, commit, path) =>
+          git.outage && path === ".agents/closeout.yaml"
+            ? { ok: false, stderr: "missing object" }
+            : fake.listBlobs(repo, commit, path),
+        fill: async () =>
+          git.outage !== undefined && { ok: false, stderr: git.outage, kind: "unavailable" },
+      };
     };
+    const orchestrator = attachOrchestrator({
+      store: db,
+      jobs: new JobLoop(db, systemClock),
+      outbox: new OutboxDispatcher(db, systemClock),
+      pawsRoot: "/tmp/paws-settings-at-start-test",
+      repositories: [
+        { owner: "acme", repo: "monorepo", remoteUrl: "https://github.com/acme/monorepo" },
+      ],
+      readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, reader()),
+      itemRunners: () => syncSteps(() => null),
+    });
+    open.unshift(() => orchestrator.shutdown());
+    // Why: A start reads the Closeout policy before the settings, and records its fault without a question.
+    const policy = await readMainPolicy("/mirror", main, createFakeGitReader(files));
+    if (!("ok" in policy)) throw new Error("The Closeout policy loads");
+    await holdForPolicyOutage(db, { repository: REPOSITORY, unreadable: policy, now: 5 });
+    expect(await questions(db)).toEqual([]);
+    return { db, orchestrator, policy, files, git };
   }
 
-  test("one question asks for the settings, and their repair settles it", async () => {
-    const { db, startCheck, settingsCheck } = await waiting({
-      ".agents/paws.yaml": "version: [",
-      ".agents/closeout.yaml": 'specVersion: "0.1"\nitems: []\n',
+  test.each([
+    ["don't parse", "version: ["],
+    ["have an invalid probe", "version: 1\nprobes: [{ id: x }]\n"],
+    [
+      "name a probe that isn't there",
+      "version: 1\nprobes: [{ id: x, probe: gone.ts, summary: Gone, failOn: P1 }]\n",
+    ],
+  ])("one question asks for settings that %s", async (_, yaml) => {
+    const { db, orchestrator, policy, files } = await queueWith({
+      ".agents/paws.yaml": yaml,
+      ".agents/closeout.yaml": POLICY,
     });
-    await startCheck();
-    expect(await questions(db)).toEqual([]);
-    await settingsCheck("ENG-1");
-    await startCheck();
-    await settingsCheck("ENG-2");
+    await orchestrator.reconcileExecution();
+    await waitFor(async () => (await questions(db)).length > 0);
+    for (let look = 0; look < 2; look++) {
+      await holdForPolicyOutage(db, { repository: REPOSITORY, unreadable: policy, now: 6 });
+      await orchestrator.checkPolicyBlocks();
+      await orchestrator.reconcileExecution();
+    }
 
     const asked = await questions(db);
     expect(asked).toHaveLength(1);
-    expect(asked[0]!.itemId).toBe("ENG-1");
     expect(asked[0]!.body).toContain("Please fix `.agents/paws.yaml` on main");
+    expect(asked[0]!.body).toContain(policy.message);
     expect((await getQuestion(db, asked[0]!.id))?.status).toBe("open");
-    expect(await getPolicyOutage(db, REPOSITORY)).toMatchObject({
-      path: ".agents/paws.yaml",
-      questionId: asked[0]!.id,
-    });
 
-    await policyLoads(db, REPOSITORY, 30, ".agents/paws.yaml");
+    files[".agents/paws.yaml"] = "version: 1\n";
+    await orchestrator.checkPolicyBlocks();
     expect((await getQuestion(db, asked[0]!.id))?.status).toBe("cancelled");
     expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
   });
 
-  test("a Closeout policy with a fault of its own keeps its outage", async () => {
-    const { db, startCheck, settingsCheck } = await waiting({
+  test("GitHub not answering keeps the question about a faulty probe", async () => {
+    const { db, orchestrator, files, git } = await queueWith({
+      ".agents/paws.yaml": "version: 1\nprobes: [{ id: x }]\n",
+      ".agents/closeout.yaml": POLICY,
+    });
+    await orchestrator.reconcileExecution();
+    await waitFor(async () => (await questions(db)).length > 0);
+    const outage = await getPolicyOutage(db, REPOSITORY);
+
+    files[".agents/paws.yaml"] =
+      "version: 1\nprobes: [{ id: x, probe: gone.ts, summary: Gone, failOn: P1 }]\n";
+    git.outage = "GitHub is down";
+    await orchestrator.checkPolicyBlocks();
+    expect(await getPolicyOutage(db, REPOSITORY)).toEqual(outage);
+    expect((await getQuestion(db, outage!.questionId!))?.status).toBe("open");
+  });
+
+  test("a Closeout policy with a fault of its own holds the work without a question", async () => {
+    const { db, orchestrator } = await queueWith({
       ".agents/paws.yaml": "version: 1\n",
       ".agents/closeout.yaml": "items: [",
     });
-    await startCheck();
     const outage = await getPolicyOutage(db, REPOSITORY);
     expect(outage).toMatchObject({ path: ".agents/closeout.yaml", questionId: null });
-    await settingsCheck("ENG-1", "Unknown plugin namespace");
+    await orchestrator.reconcileExecution();
+    await orchestrator.reconcileExecution();
+    await hold(db, "ENG-1", 10, {
+      ...BROKEN,
+      path: ".agents/paws.yaml",
+      message: "Unknown plugin namespace",
+    });
     expect(await getPolicyOutage(db, REPOSITORY)).toEqual(outage);
     expect(await questions(db)).toEqual([]);
   });
@@ -218,6 +265,81 @@ describe("settings that break just as work starts", () => {
     expect(asked).toHaveLength(1);
     expect((await getQuestion(db, asked[0]!.id))?.status).toBe("open");
     expect(await getPolicyOutage(db, REPOSITORY)).toEqual(outage);
+  });
+
+  test("a repair that leaves another fault gets a question about that fault", async () => {
+    const { db, orchestrator, files } = await queueWith({
+      ".agents/paws.yaml": "version: [",
+      ".agents/closeout.yaml": POLICY,
+    });
+    await orchestrator.reconcileExecution();
+    await waitFor(async () => (await questions(db)).length > 0);
+    const [first] = await questions(db);
+
+    files[".agents/paws.yaml"] = "version: 1\nprobes: [{ id: x }]\n";
+    await orchestrator.checkPolicyBlocks();
+    expect((await getQuestion(db, first!.id))?.status).toBe("cancelled");
+    const policy = await readMainPolicy("/mirror", main, createFakeGitReader(files));
+    if (!("ok" in policy)) throw new Error("The Closeout policy loads");
+    await holdForPolicyOutage(db, { repository: REPOSITORY, unreadable: policy, now: Date.now() });
+    await orchestrator.reconcileExecution();
+    await waitFor(async () => (await questions(db)).length > 1);
+    await orchestrator.checkPolicyBlocks();
+    const asked = await questions(db);
+    expect(asked).toHaveLength(2);
+    const second = asked.find((question) => question.id !== first!.id)!;
+    expect(second.body).toContain(policy.message);
+    expect((await getQuestion(db, second.id))?.status).toBe("open");
+  });
+
+  test("an item that waits to merge asks when the queued item with the question left", async () => {
+    const { db, orchestrator, policy } = await queueWith({
+      ".agents/paws.yaml": "version: 1\nprobes: [{ id: x }]\n",
+      ".agents/closeout.yaml": POLICY,
+    });
+    await orchestrator.reconcileExecution();
+    await waitFor(async () => (await questions(db)).length > 0);
+    const [first] = await questions(db);
+    await db.transaction((q) => cancelItemQuestionsSteps(q, first!.itemId, Date.now()));
+    const other = first!.itemId === "ENG-1" ? "ENG-2" : "ENG-1";
+    await beginImplementRun(db, other, 1);
+    await enterMergeQueue(db, other, { phase: "merge_queue", baseSha: "b", wipCommit: "h" });
+    await hold(db, other, Date.now(), policy);
+    await hold(db, other, Date.now(), policy);
+    const asked = await questions(db);
+    expect(asked).toHaveLength(2);
+    const second = asked.find((question) => question.id !== first!.id)!;
+    expect(second).toMatchObject({ itemId: other });
+    expect((await getQuestion(db, second.id))?.status).toBe("open");
+  });
+
+  test("another waiting item gets the question when the first one leaves", async () => {
+    const { db, orchestrator } = await queueWith({
+      ".agents/paws.yaml": "version: 1\nprobes: [{ id: x }]\n",
+      ".agents/closeout.yaml": POLICY,
+    });
+    await orchestrator.reconcileExecution();
+    await waitFor(async () => (await questions(db)).length > 0);
+    const [first] = await questions(db);
+    const other = first!.itemId === "ENG-1" ? "ENG-2" : "ENG-1";
+    const outage = (await getPolicyOutage(db, REPOSITORY))!;
+    const again = async () =>
+      holdForPolicyOutage(db, {
+        item: (await getWorkItem(db, other))!,
+        repository: REPOSITORY,
+        unreadable: { path: outage.path, message: outage.error, main, commit: null },
+        now: Date.now(),
+      });
+    await again();
+    expect(await questions(db)).toHaveLength(1);
+    await db.transaction((q) => cancelItemQuestionsSteps(q, first!.itemId, Date.now()));
+    await again();
+    await again();
+    const asked = await questions(db);
+    expect(asked).toHaveLength(2);
+    const second = asked.find((question) => question.id !== first!.id)!;
+    expect(second.itemId).toBe(other);
+    expect((await getQuestion(db, second.id))?.status).toBe("open");
   });
 });
 
@@ -237,7 +359,6 @@ test("an invalid repository config holds a new start while an existing run stays
     store: db,
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
-    tracker: createFakeTracker([]),
     pawsRoot: "/tmp/paws-policy-outage-test",
     repositories: [repository],
     readRepositoryConfig: () => fake.read(REPOSITORY),
@@ -270,35 +391,27 @@ test("an invalid repository config holds a new start while an existing run stays
 });
 
 test.each([
-  ["plugins:\n  stage:unknown:\n    token: marker", "Unknown plugin namespace"],
-  ["pipeline: [{use: unknown, with: {key: marker}}]", "unknown is not an installed verify stage"],
+  ["plugins:\n  stage:unknown:\n    token: marker", "stage:unknown isn't installed"],
+  [
+    "pipeline: [{use: unknown, with: {key: marker}}]",
+    "replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
+  ],
 ])("%s holds the queued item without logging YAML values", async (yaml, reason) => {
   const { db, close } = await tempStore();
   open.push(close);
   const home = "/tmp/paws-plugin-outage-test";
-  const settings = await useSettingsStore(home, {
-    async read() {
-      return { experimental: { plugin_system: true } };
-    },
-    async update() {
-      throw new Error("unexpected write");
-    },
-  });
-  open.push(async () => settings.release());
-  const git = createFakeGitReader({
-    ".agents/paws.yaml": "version: 1\n" + yaml + "\n",
-  });
+  const files = { ".agents/paws.yaml": "version: 1\n" + yaml + "\n" };
   const lines: string[] = [];
   const orchestrator = attachOrchestrator({
     store: db,
     jobs: new JobLoop(db, systemClock),
     outbox: new OutboxDispatcher(db, systemClock),
-    tracker: createFakeTracker([]),
     pawsRoot: home,
     repositories: [
       { owner: "acme", repo: "monorepo", remoteUrl: "https://github.com/acme/monorepo" },
     ],
-    readRepositoryConfig: (mirror) => readMirrorRepositoryConfig(mirror, git),
+    readRepositoryConfig: (mirror) =>
+      readMirrorRepositoryConfig(mirror, createFakeGitReader(files)),
     itemRunners: () => syncSteps(() => null),
     journal: (line) => lines.push(line),
   });
@@ -306,8 +419,21 @@ test.each([
   await insertQueuedItem(db, { id: "queued", sessionKey: "ses-queued", now: Date.now() });
   await orchestrator.reconcileExecution();
   await waitFor(() => lines.some((line) => line.includes(reason)));
+  await waitFor(async () => (await questions(db)).length > 0);
+  const [question] = await questions(db);
+  for (let look = 0; look < 2; look++) {
+    await orchestrator.checkPolicyBlocks();
+    await orchestrator.reconcileExecution();
+  }
+  expect((await getQuestion(db, question!.id))?.status).toBe("open");
+  expect(await questions(db)).toHaveLength(1);
   expect(await getWorkItem(db, "queued")).toMatchObject({ state: "queued", currentRunId: null });
   expect(
     JSON.stringify([lines, await getPolicyOutage(db, REPOSITORY), await questions(db)]),
   ).not.toContain("marker");
+
+  files[".agents/paws.yaml"] = "version: 1\n";
+  await orchestrator.checkPolicyBlocks();
+  expect((await getQuestion(db, question!.id))?.status).toBe("cancelled");
+  expect(await getPolicyOutage(db, REPOSITORY)).toBeNull();
 });

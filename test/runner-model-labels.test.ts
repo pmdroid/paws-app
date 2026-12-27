@@ -1,3 +1,4 @@
+import { ownAgents } from "./plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { and, eq } from "drizzle-orm";
@@ -8,7 +9,7 @@ import {
   putWorkspaceUser,
   syncWorkspaceMember,
 } from "../src/db";
-import { builtinAgentProviders, type AgentProvider } from "../src/plugins";
+import { type AgentProvider } from "../src/plugins";
 import { createRunnerModelCatalog, createRunnerModels } from "../src/runner-models";
 import { createRunnerPlacementBrowser } from "../src/runner-placement";
 import { workspaceId } from "../src/workspace";
@@ -244,13 +245,13 @@ function models(db: Awaited<ReturnType<typeof fixture>>["db"], fetch?: typeof gl
     privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
-  return createRunnerModels({ store: db, work, ...(fetch ? { fetch } : {}) });
+  return createRunnerModels({ store: db, work, agents: ownAgents, ...(fetch ? { fetch } : {}) });
 }
 
 test("without runner catalogs the bundled choices stand in for claude and codex", async () => {
   const { db, principal } = await fixture();
   await seed(db, (q) => q.orm.delete(q.t.agentModelCatalog));
-  const response = await createRunnerModelCatalog({ store: db }).browser(
+  const response = await createRunnerModelCatalog({ store: db, agents: ownAgents }).browser(
     new Request("http://localhost/api/runners/models"),
     principal,
   );
@@ -277,7 +278,7 @@ test("without runner catalogs the bundled choices stand in for claude and codex"
 test("an installed package brings its own default models, and a missing agent offers none", async () => {
   const { db, principal } = await fixture();
   await seed(db, (q) => q.orm.delete(q.t.agentModelCatalog));
-  const codex = builtinAgentProviders().find(({ definition }) => definition.name === "codex")!;
+  const codex = ownAgents().find(({ definition }) => definition.name === "codex")!;
   const model = { id: "gpt-9", label: "gpt-9", efforts: ["high"], fast: false, default: true };
   const agents = () => [{ ...codex, models: () => [model] as const }] as AgentProvider[];
   const catalogs = await createRunnerModelCatalog({ store: db, agents }).read(principal);
@@ -289,7 +290,7 @@ test("an installed package brings its own default models, and a missing agent of
 
 test("a runner's catalog replaces only its own agent's bundled choices", async () => {
   const { db, principal } = await fixture();
-  const catalogs = await createRunnerModelCatalog({ store: db }).read(principal);
+  const catalogs = await createRunnerModelCatalog({ store: db, agents: ownAgents }).read(principal);
   expect(catalogs.map((catalog) => catalog.agent)).toEqual(["claude", "codex"]);
   expect(catalogs[0]!.models.map((model) => model.id)).toEqual(["opus", "opus[1m]"]);
   expect(catalogs[1]!.models[0]!.id).toBe("gpt-6.3-astra");
@@ -325,7 +326,7 @@ test("models.dev ids join the bundled lists and a failed refresh keeps the last 
 test("the model catalog rejects a principal whose membership is inactive", async () => {
   const { db, principal } = await fixture();
   await seed(db, (q) => q.orm.update(q.t.workspaceMember).set({ active: 0 }));
-  const response = await createRunnerModelCatalog({ store: db }).browser(
+  const response = await createRunnerModelCatalog({ store: db, agents: ownAgents }).browser(
     new Request("http://localhost/api/runners/models"),
     principal,
   );

@@ -19,10 +19,13 @@ export const workspaceMode = pgTable(
   {
     id: integer().primaryKey().default(1),
     mode: text().$type<"local" | "connected">().notNull(),
+    /* Invariant: Set once Paws found that people sign in with Linear. A workspace decides before it. Null means GitHub, the default. */
+    signIn: text("sign_in").$type<"linear">(),
   },
   () => [
     check("workspace_mode_one_row", sql`id = 1`),
     check("workspace_mode_value", sql`mode IN ('local','connected')`),
+    check("workspace_mode_sign_in", sql`sign_in = 'linear'`),
   ],
 );
 
@@ -155,6 +158,18 @@ export const workspaceBootstrap = pgTable("workspace_bootstrap", {
   organizationId: text("organization_id"),
   expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
   consumedAt: bigint("consumed_at", { mode: "number" }),
+});
+
+/* Security: A one-time way in for one admin, made on the server with "paws admin-link". */
+export const workspaceAdminLink = pgTable("workspace_admin_link", {
+  tokenHash: text("token_hash").primaryKey(),
+  workspaceId: text("workspace_id")
+    .notNull()
+    .references(() => workspace.id),
+  userId: text("user_id")
+    .notNull()
+    .references(() => workspaceUser.id),
+  expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
 });
 
 export const workspaceOauthRequest = pgTable("workspace_oauth_request", {

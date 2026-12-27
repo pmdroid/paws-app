@@ -101,7 +101,7 @@ export { assertNonSecretArtifactPath } from "./artifacts";
 export { commitPolicyMessage } from "../core";
 
 export { commitPatchIds, validateCandidateAttribution } from "./commit-policy";
-export { excludeInputs, LINEAR_INPUT_DIRECTORY, WORK_FILE_INPUT_DIRECTORY } from "./input-exclude";
+export { excludeInputs, INPUT_DIRECTORY, WORK_FILE_INPUT_DIRECTORY } from "./input-exclude";
 export {
   assertDescendsFromAny,
   candidateBases,

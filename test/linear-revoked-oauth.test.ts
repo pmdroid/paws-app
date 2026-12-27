@@ -1,15 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { isLinearAppRevoked, recordLinearInstallation, revokeLinearInstallation } from "../src/db";
+import { createLinearClient, type StoredLinearToken } from "../src/linear";
 import {
-  createLinearAuth,
-  createLinearClient,
-  openLinear,
-  readStoredToken,
-  writeStoredToken,
-  type StoredLinearToken,
-} from "../src/linear";
-import { tempHome, migratedHome } from "./helpers";
+  linearSignInAuth,
+  migratedHome,
+  readLinearSignIn,
+  saveLinearSignIn,
+  tempHome,
+} from "./helpers";
 import { tempStore } from "./pglite";
 
 const cleanup: (() => unknown)[] = [];
@@ -35,7 +34,7 @@ async function fixture() {
     scope: "read,write",
     actor: "app",
   };
-  await writeStoredToken(db, secretsDir, token);
+  await saveLinearSignIn(db, secretsDir, token);
   const revoke = async () =>
     await revokeLinearInstallation(db, { ...scope, eventKey: "revoked", createdAtMs: 2 });
   return {
@@ -51,11 +50,7 @@ async function fixture() {
 test("known revocation blocks fresh credentials and refresh without a network request", async () => {
   const f = await fixture();
   let requests = 0;
-  const auth = await createLinearAuth({
-    db: f.db,
-    secretsDir: f.secretsDir,
-    clientId: "client",
-    clientSecret: "fake-secret",
+  const auth = linearSignInAuth(f.db, f.secretsDir, {
     isAuthorized: f.allowed,
     fetch: async () => {
       requests++;
@@ -67,22 +62,18 @@ test("known revocation blocks fresh credentials and refresh without a network re
   await expect(auth.ensureFresh()).rejects.toThrow("revoked");
   await expect(auth.forceRefresh()).rejects.toThrow("revoked");
   expect(requests).toBe(0);
-  expect(await readStoredToken(f.db, f.secretsDir)).toEqual(f.token);
+  expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(f.token);
 });
 
 test.each([false, true])(
   "revocation fences a pending refresh, keeps Linear's rotation stored, and preserves operator replacement=%s",
   async (replace) => {
     const f = await fixture();
-    await writeStoredToken(f.db, f.secretsDir, { ...f.token, expiresAtMs: 0 });
+    await saveLinearSignIn(f.db, f.secretsDir, { ...f.token, expiresAtMs: 0 });
     const started = Promise.withResolvers<void>();
     const released = Promise.withResolvers<Response>();
     let requests = 0;
-    const auth = await createLinearAuth({
-      db: f.db,
-      secretsDir: f.secretsDir,
-      clientId: "client",
-      clientSecret: "fake-secret",
+    const auth = linearSignInAuth(f.db, f.secretsDir, {
       isAuthorized: f.allowed,
       fetch: async () => {
         requests++;
@@ -102,7 +93,7 @@ test.each([false, true])(
           expiresAtMs: expect.any(Number),
           scope: null,
         };
-    if (replace) await writeStoredToken(f.db, f.secretsDir, expected);
+    if (replace) await saveLinearSignIn(f.db, f.secretsDir, expected);
     released.resolve(
       Response.json({
         access_token: "fake-stale-access",
@@ -110,8 +101,8 @@ test.each([false, true])(
         expires_in: 3600,
       }),
     );
-    await expect(pending).rejects.toThrow();
-    expect(await readStoredToken(f.db, f.secretsDir)).toEqual(expected);
+    expect(await pending).toBe(replace ? "fake-operator-access" : "fake-stale-access");
+    expect(await readLinearSignIn(f.db, f.secretsDir)).toEqual(expected);
     await expect(auth.ensureFresh()).rejects.toThrow("revoked");
     expect(requests).toBe(1);
   },
@@ -119,11 +110,7 @@ test.each([false, true])(
 
 test("revocation after token load fences the GraphQL request before transport dispatch", async () => {
   const f = await fixture();
-  const auth = await createLinearAuth({
-    db: f.db,
-    secretsDir: f.secretsDir,
-    clientId: "client",
-    clientSecret: "fake-secret",
+  const auth = linearSignInAuth(f.db, f.secretsDir, {
     isAuthorized: f.allowed,
   });
   let requests = 0;
@@ -137,29 +124,6 @@ test("revocation after token load fences the GraphQL request before transport di
   const pending = client.query("mutation { issueUpdate { success } }");
   await f.revoke();
   await expect(pending).rejects.toThrow("revoked");
-  expect(requests).toBe(0);
-});
-
-test("a revoked installation leaves webhook dispatch available but starts no catch-up polling", async () => {
-  const f = await fixture();
-  await f.revoke();
-  let requests = 0;
-  const opened = await openLinear({
-    db: f.db,
-    store: f.db,
-    secretsDir: join(f.home, "secrets"),
-    env: { LINEAR_CLIENT_ID: "client", LINEAR_APP_USER_ID: "app" },
-    isAuthorized: f.allowed,
-    fetch: async () => {
-      requests++;
-      throw new Error("Offline request must not run");
-    },
-  });
-  expect(opened.tracker).not.toBeNull();
-  expect(opened.webhook.onEvent).toBeDefined();
-  const running = await opened.start();
-  cleanup.push(() => running.stop());
-  await running.catchUp();
   expect(requests).toBe(0);
 });
 
@@ -187,11 +151,7 @@ test("revocation for another organization with the same client does not block th
   expect(await isLinearAppRevoked(f.db, { oauthClientId: "client", organizationId: "org" })).toBe(
     false,
   );
-  const auth = await createLinearAuth({
-    db: f.db,
-    secretsDir: f.secretsDir,
-    clientId: "client",
-    clientSecret: "fake-secret",
+  const auth = linearSignInAuth(f.db, f.secretsDir, {
     isAuthorized: f.allowed,
   });
   expect(await auth.ensureFresh()).toBe(f.token.accessToken);

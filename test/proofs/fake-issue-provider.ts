@@ -22,8 +22,7 @@ export default {
   ],
   summary:
     "A signed fake issue arrives twice. One item asks a question in Paws, resumes after the answer and reports its pull request and final status to the source.",
-  forbidLinear: true,
-  startupGates: nativeWork.startupGates,
+  admission: nativeWork.admission,
   agent(input) {
     if (input.purpose === "implement" && !input.prompt.includes(answer)) {
       return [{ type: "ask_team", question: questionBody }];

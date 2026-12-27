@@ -1,3 +1,4 @@
+import { pastAgentName } from "./agents";
 import { detailGlyph } from "./issue-detail";
 import type {
   ItemState,
@@ -255,7 +256,7 @@ function journeyBase(
           step: fix ? "fixing" : "implementing",
           tone: "now",
           headline: "Paused · usage limit",
-          reason: `${run.usagePause.agent} usage limit reached; resumes at ${run.usagePause.resumeAt.slice(0, 10)} ${utcClock(run.usagePause.resumeAt)} UTC.`,
+          reason: `${pastAgentName(run.usagePause.agent)} usage limit reached; resumes at ${run.usagePause.resumeAt.slice(0, 10)} ${utcClock(run.usagePause.resumeAt)} UTC.`,
         };
       if (fix)
         return {

@@ -1,3 +1,4 @@
+import { sharedWithPlugins } from "../core";
 import type { MetricMinuteRow } from "../db";
 
 export type MetricLabels = Readonly<Record<string, string>>;
@@ -172,7 +173,8 @@ export function createMetricsRecorder(options: { now?: () => number } = {}): Met
   };
 }
 
-export const defaultRecorder = createMetricsRecorder();
+// Why: An installed plugin can bring its own copy of this file, and its calls belong in the same numbers.
+export const defaultRecorder = sharedWithPlugins("metrics", createMetricsRecorder);
 
 export function recordDuration(name: string, labels: MetricLabels, ms: number): void {
   defaultRecorder.recordDuration(name, labels, ms);

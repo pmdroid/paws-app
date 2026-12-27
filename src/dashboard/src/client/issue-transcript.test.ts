@@ -166,7 +166,7 @@ describe("the bounded feed", () => {
       '<article class="issue-feed-entry" data-feed-kind="thought" tabindex="-1"><svg class="issue-feed-icon" data-feed-icon="agent"',
     );
     expect(html).toContain(
-      '<div class="issue-feed-head"><b>claude</b><time datetime="2026-12-21T10:00:01.000Z"',
+      '<div class="issue-feed-head"><b>Claude</b><time datetime="2026-12-21T10:00:01.000Z"',
     );
     expect(html).toContain('<p class="issue-feed-text">I&#39;ll check the save path.</p>');
   });

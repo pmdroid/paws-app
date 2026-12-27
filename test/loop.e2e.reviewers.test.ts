@@ -1,3 +1,4 @@
+import { askedQuestions, attachTestWork, postedTexts, type TestIssue } from "./start-work";
 import { useFixtureSettings } from "./fixture-agent-defaults";
 import { existsSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -12,6 +13,7 @@ import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 
 import { JOB_KIND, systemClock } from "../src/core";
 import {
+  type Db,
   JobLoop,
   listWorkItems,
   OutboxDispatcher,
@@ -22,11 +24,8 @@ import {
   listJobs,
 } from "../src/db";
 import { createFakeGitHub, fakeMergeReadiness } from "../packages/plugin-github/src/github";
-import { createFakeTracker } from "../src/linear";
 
-import { findOpenQuestion } from "../src/questions";
-
-import { attachOrchestrator, createAcpCodexReviewer, FakeGitHubIntegration } from "../src/loop";
+import { createAcpReviewer } from "../src/loop";
 import {
   emptyReview,
   githubClient,
@@ -43,13 +42,11 @@ import {
   fakeAgent,
   PRIVATE_KEY,
   publicationGitExec,
-  REBASE_INSTRUCTION,
   afterPullRequest,
   runCiFix,
   runRebaseConflict,
   withGitIdentity,
   commitOnMain,
-  linearEvent,
   write,
   wakeJobs,
   setState,
@@ -63,6 +60,9 @@ import {
   taskPath,
 } from "./loop-e2e-support";
 import { forGitHub } from "./github-repository";
+
+const openQuestion = async (db: Db) =>
+  (await askedQuestions(db)).find((question) => question.status === "open");
 
 test("an ACP reviewer refused a terminal tool with only allow options finishes its review", async () => {
   const layout = await repoLayout("paws-e2e-");
@@ -92,7 +92,7 @@ test("an ACP reviewer refused a terminal tool with only allow options finishes i
     ],
   };
   writeFileSync(scriptPath, JSON.stringify(script));
-  const reviewer = createAcpCodexReviewer({
+  const reviewer = createAcpReviewer({
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     launch: () => ({
@@ -122,7 +122,7 @@ test("an ACP reviewer refused a terminal tool with only allow options finishes i
   }
 }, 15_000);
 
-test("a 1M reviewer profile without its entry reviews on the standard model with one Linear line", async () => {
+test("a 1M reviewer profile without its entry reviews on the standard model with one posted line", async () => {
   const layout = await repoLayout("paws-e2e-");
   const scriptPath = path.join(layout.root, "standard-window-review.json");
   const tracePath = path.join(layout.root, "standard-window-review.trace.json");
@@ -142,7 +142,7 @@ test("a 1M reviewer profile without its entry reviews on the standard model with
   };
   writeFileSync(scriptPath, JSON.stringify(script));
   const posted: string[] = [];
-  const reviewer = createAcpCodexReviewer({
+  const reviewer = createAcpReviewer({
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     profiles: async () => ({
@@ -193,29 +193,28 @@ for (const sameModel of [true, false]) {
       `[agents.defaults.implementer]\nagent = "codex"\nmodel = "model-a"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "model-b"\n`,
     );
     if (sameModel) useFixtureSettings(configPath, `[agents]\nimplementer = "codex"\n`);
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "profile-item",
+        id: "profile-item",
         identifier: "ENG-20",
         title: "Profile routing",
         description: null,
-        subIssues: [],
       },
-    ]);
+    ];
     const { db, close } = await tempStore();
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
     const github = createFakeGitHub();
     const launches: Array<{ purpose: string; profile: unknown }> = [];
     let sequence = 0;
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
       githubForRepository: forGitHub(() => ({
@@ -242,14 +241,14 @@ for (const sameModel of [true, false]) {
       },
     });
     try {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "profile-item"));
+      await orchestrator.startIssue("profile-item");
       for (let tick = 0; tick < 20; tick += 1)
         if ((await tickWithRestarts(jobs, orchestrator, db)) === null) break;
       if (sameModel) {
         expect(await stateOf(db, "ENG-20"), await debug(layout, db)).toBe("awaiting_input");
         expect(launches.every((launch) => launch.purpose === "prepare")).toBe(true);
-        expect(tracker.progress.some((update) => update.kind === "error")).toBe(false);
-        expect(tracker.questions[0]?.body).toContain("different reviewer model");
+        expect((await postedTexts(db)).some((update) => update.kind === "error")).toBe(false);
+        expect((await askedQuestions(db))[0]?.body).toContain("different reviewer model");
         expect(github.opened).toHaveLength(0);
       } else {
         expect(await stateOf(db, "ENG-20"), await debug(layout, db)).toBe("merged");
@@ -277,15 +276,14 @@ for (const sameModel of [true, false]) {
 for (const savedState of ["verifying", "merge_queue"] as const) {
   test(`upgraded ${savedState} candidate without model evidence asks for fresh implementation`, async () => {
     const layout = await repoLayout("paws-e2e-");
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "legacy-item",
+        id: "legacy-item",
         identifier: "ENG-30",
         title: "Upgrade candidate",
         description: null,
-        subIssues: [],
       },
-    ]);
+    ];
     const { db, close } = await tempStore();
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
@@ -293,14 +291,14 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
     const launched: string[] = [];
     const implementerProfiles: unknown[] = [];
     let sequence = 0;
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
       githubForRepository: forGitHub(() => ({
@@ -329,7 +327,7 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       },
     });
     try {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "legacy-item"));
+      await orchestrator.startIssue("legacy-item");
       await tickWithRestarts(jobs, orchestrator, db);
       const item = (await listWorkItems(db))[0]!;
       const initialRun = item.currentRunId!;
@@ -347,12 +345,12 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       await tickWithRestarts(jobs, orchestrator, db);
       expect(await stateOf(db, "ENG-30"), await debug(layout, db)).toBe("awaiting_input");
       expect(launched).toHaveLength(beforeHandoff);
-      expect(tracker.progress.some((update) => update.kind === "error")).toBe(false);
-      expect(tracker.questions).toHaveLength(1);
-      expect(tracker.questions[0]?.body).toContain("no recorded ACP session model");
+      expect((await postedTexts(db)).some((update) => update.kind === "error")).toBe(false);
+      expect(await askedQuestions(db)).toHaveLength(1);
+      expect((await askedQuestions(db))[0]?.body).toContain("no recorded ACP session model");
       expect(github.opened).toHaveLength(0);
       expect(github.merged).toHaveLength(0);
-      const question = (await findOpenQuestion(db, "ses_1"))!;
+      const question = (await openQuestion(db))!;
       expect(question.body).toContain("no recorded ACP session model");
       expect(question.body).not.toContain("Checks you can bypass");
       expect(question.options).toEqual(["Restart implementation"]);
@@ -361,10 +359,9 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
         layout.pawsRoot,
         `[agents.defaults.implementer]\nagent = "codex"\nmodel = "test-new-implementer"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "test-codex-model"\n`,
       );
-      await orchestrator.onLinearEvent({
-        ...linearEvent("prompted", "Restart implementation using the configured profiles", null),
-        payload: JSON.stringify({ questionId: question.id, answeredBy: "pascal" }),
-      });
+      expect(
+        await orchestrator.answerQuestion("Restart implementation using the configured profiles"),
+      ).toBe("answered");
       for (let tick = 0; tick < 10; tick += 1)
         if ((await tickWithRestarts(jobs, orchestrator, db)) === null) break;
       expect(await stateOf(db, "ENG-30"), await debug(layout, db)).toBe("merged");
@@ -381,29 +378,28 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
 
 test("a verifying candidate with no commit and no session model restarts implementation once, then asks", async () => {
   const layout = await repoLayout("paws-e2e-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "empty-item",
+      id: "empty-item",
       identifier: "ENG-32",
       title: "Empty candidate",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const github = createFakeGitHub();
   const launched: string[] = [];
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -429,7 +425,7 @@ test("a verifying candidate with no commit and no session model restarts impleme
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "empty-item"));
+    await orchestrator.startIssue("empty-item");
     await tickWithRestarts(jobs, orchestrator, db);
     const item = (await listWorkItems(db))[0]!;
     const emptyCandidate = async () => {
@@ -456,7 +452,7 @@ test("a verifying candidate with no commit and no session model restarts impleme
       await jobs.tick([JOB_KIND.reverify]);
     };
     await emptyCandidate();
-    expect(tracker.questions).toHaveLength(0);
+    expect(await askedQuestions(db)).toHaveLength(0);
     expect(await stateOf(db, "ENG-32"), await debug(layout, db)).toBe("queued");
     const resume = (await listJobs(db)).find((job) =>
       job.jobKey?.startsWith("restart:no-implementation:"),
@@ -468,7 +464,7 @@ test("a verifying candidate with no commit and no session model restarts impleme
 
     await emptyCandidate();
     expect(await stateOf(db, "ENG-32"), await debug(layout, db)).toBe("awaiting_input");
-    const question = (await findOpenQuestion(db, "ses_1"))!;
+    const question = (await openQuestion(db))!;
     expect(question.body).toContain("no recorded ACP session model");
     expect(question.options).toEqual(["Restart implementation"]);
     expect(question.body).not.toContain("Retry Closeout");
@@ -481,15 +477,14 @@ test("a verifying candidate with no commit and no session model restarts impleme
 for (const movedHead of [false, true]) {
   test(`a merge waiting across a restart keeps its job after ${movedHead ? "repeated head movement" : "startup"} and merges exactly once`, async () => {
     const layout = await repoLayout("paws-e2e-");
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "recover-merge",
+        id: "recover-merge",
         identifier: "ENG-31",
         title: "Recover a verified merge",
         description: null,
-        subIssues: [],
       },
-    ]);
+    ];
     const reopen = await reopenable(layout);
     let { store: db, close } = await reopen();
     const github = createFakeGitHub();
@@ -500,14 +495,14 @@ for (const movedHead of [false, true]) {
     const originalClient = githubClient(layout.bare, github);
     const attach = () => {
       const jobs = new JobLoop(db, systemClock);
-      const orchestrator = attachOrchestrator({
+      const orchestrator = attachTestWork({
         store: db,
+        issues,
         admission: workspaceAdmission(db),
         jobs,
         outbox: new OutboxDispatcher(db, systemClock),
         pawsRoot: layout.pawsRoot,
         home: layout.home,
-        tracker,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
         publicationGitExec,
         githubForRepository: forGitHub(() => ({
@@ -545,7 +540,7 @@ for (const movedHead of [false, true]) {
     };
     try {
       const first = attach();
-      await first.orchestrator.onLinearEvent(linearEvent("created", null, null, "recover-merge"));
+      await first.orchestrator.startIssue("recover-merge");
       await tickWithRestarts(first.jobs, first.orchestrator, db);
       const item = (await listWorkItems(db))[0]!;
       const original = (await listJobs(db)).find((job) => job.queue === JOB_KIND.merge)!;
@@ -568,7 +563,7 @@ for (const movedHead of [false, true]) {
       expect(await titleWrites()).toEqual([
         "ENG-31: publishing",
         "ENG-31: waiting to merge",
-        ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting for GitHub CI"] : []),
+        ...(movedHead ? ["ENG-31: waiting for GitHub CI", "ENG-31: waiting to merge"] : []),
         "ENG-31: merged",
       ]);
       expect(github.opened).toHaveLength(1);
@@ -594,23 +589,8 @@ for (const movedHead of [false, true]) {
   }, 30_000);
 }
 
-test("Linear's Fix merge conflicts request on a conflicting pull request is a rebase-conflict return", async () => {
-  const result = await runRebaseConflict("linear");
-  expect(result.linearRequest, result.detail).toEqual({
-    jobs: [{ reason: "conflict", handoff: `${REBASE_INSTRUCTION}\n\nFix merge conflicts` }],
-    upstreamMain: result.movedMain,
-  });
-  expect(
-    result.prompts.filter((prompt) => prompt.includes(REBASE_INSTRUCTION)),
-    result.detail,
-  ).toHaveLength(1);
-  expect(result.state, result.detail).toBe("merged");
-  expect(result.mergedOnMovedMain, result.detail).toBe(true);
-  expect(result.requeuedBases, result.detail).toEqual([result.movedMain]);
-}, 90_000);
-
 test("by default a rebased head merges on green CI without running Closeout again", async () => {
-  const result = await withGitIdentity(() => runRebaseConflict("clean"));
+  const result = await withGitIdentity(() => runRebaseConflict());
   expect(result.state, result.detail).toBe("merged");
   expect(result.merged, result.detail).toBe(1);
   expect(result.mergedOnMovedMain, result.detail).toBe(true);
@@ -619,38 +599,14 @@ test("by default a rebased head merges on green CI without running Closeout agai
   expect(afterPullRequest(result.summaries), result.detail).toEqual([
     "ENG-73: waiting to merge",
     "ENG-73: waiting for GitHub CI",
-    "ENG-73: merged",
-  ]);
-}, 120_000);
-
-test("a Linear label that an old issue rule names merges with the [merge] default", async () => {
-  const result = await withGitIdentity(() =>
-    runRebaseConflict("clean", undefined, {
-      toml: '[merge]\nmain_moved = "ci"\n\n[[merge.rules]]\nlabel = "Bug"\nmain_moved = "closeout"\n',
-      labels: ["Feature", "bug"],
-    }),
-  );
-  expect(result.state, result.detail).toBe("merged");
-  expect(result.mergedOnMovedMain, result.detail).toBe(true);
-  expect(result.rounds, result.detail).toEqual([]);
-  expect(result.reviews, result.detail).toBe(result.reviewsBeforeUpdate);
-  expect(afterPullRequest(result.summaries), result.detail).toEqual([
     "ENG-73: waiting to merge",
-    "ENG-73: waiting for GitHub CI",
     "ENG-73: merged",
   ]);
 }, 120_000);
 
-test("a rebased and re-verified merge still passes the GitHub App integration", async () => {
-  let checks = 0;
-  const host = new FakeGitHubIntegration({
-    check: async () => {
-      checks += 1;
-      return true;
-    },
-  });
+test("with main_moved set to closeout a rebased head is verified again before it merges", async () => {
   const result = await withGitIdentity(() =>
-    runRebaseConflict("clean", host, { toml: '[merge]\nmain_moved = "closeout"\n' }),
+    runRebaseConflict({ toml: '[merge]\nmain_moved = "closeout"\n' }),
   );
   expect(result.state, result.detail).toBe("merged");
   expect(result.merged, result.detail).toBe(1);
@@ -660,37 +616,28 @@ test("a rebased and re-verified merge still passes the GitHub App integration", 
   const rebased = `Rebased onto main ${result.movedMain.slice(0, 7)}, re-verifying.`;
   expect(result.summaries, result.detail).not.toContain(rebased);
   expect(result.thoughts, result.detail).not.toContain(rebased);
-  expect(checks).toBeGreaterThan(0);
 }, 120_000);
 
-test("the active task merges while a later task in its session also waits to merge", async () => {
+test("a task merges while a second task in the same repository also waits to merge", async () => {
   const layout = await repoLayout("paws-e2e-");
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "parent-pair",
-      identifier: "ENG-80",
-      title: "Two independent changes",
-      description: null,
-      subIssues: [
-        { linearIssueId: "pair-a", identifier: "ENG-81", title: "Write a.txt" },
-        { linearIssueId: "pair-b", identifier: "ENG-82", title: "Write b.txt" },
-      ],
-    },
-  ]);
+  const issues: TestIssue[] = [
+    { id: "pair-a", identifier: "ENG-81", title: "Write a.txt" },
+    { id: "pair-b", identifier: "ENG-82", title: "Write b.txt" },
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const github = createFakeGitHub();
   const client = githubClient(layout.bare, github);
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -741,7 +688,8 @@ test("the active task merges while a later task in its session also waits to mer
   });
   try {
     await commitOnMain(layout.bare, "ok\n");
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "parent-pair"));
+    await orchestrator.startIssue("pair-a");
+    await orchestrator.startIssue("pair-b");
     const deadline = Date.now() + 80_000;
     while (Date.now() < deadline && (await stateOf(db, "ENG-81")) !== "merge_queue") {
       if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
@@ -758,204 +706,175 @@ test("the active task merges while a later task in its session also waits to mer
   }
 }, 120_000);
 
-test.each(["pending", "merged"] as const)(
-  "PR publication completes Linear and a follow-up resumes while merge is %s",
-  async (followupAt) => {
-    const layout = await repoLayout("paws-e2e-");
-    const tracker = createFakeTracker([
-      {
-        linearIssueId: "pr-tool",
-        identifier: "ENG-90",
-        title: "Write ok.txt",
-        description: null,
-        subIssues: [],
-      },
-    ]);
-    const reopen = await reopenable(layout);
-    let { store: db, close } = await reopen();
-    let jobs = new JobLoop(db, systemClock);
-    let outbox = new OutboxDispatcher(db, systemClock);
-    const github = createFakeGitHub();
-    const client = githubClient(layout.bare, github);
-    const titles: string[] = [];
-    let sequence = 0;
-    let ciReady = false;
-    const prompts: string[] = [];
-    const attach = () =>
-      attachOrchestrator({
-        store: db,
-        admission: workspaceAdmission(db),
-        jobs,
-        outbox,
-        pawsRoot: layout.pawsRoot,
-        home: layout.home,
-        tracker,
-        ciReadDebounceMs: 0,
-        repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-        publicationGitExec,
-        githubForRepository: forGitHub(() => ({
-          appId: "1",
-          installationId: "2",
-          privateKeyPem: PRIVATE_KEY,
-          client: {
-            async request(req) {
-              if (req.method === "PUT" && req.path.endsWith("/merge"))
-                titles.push((req.body as { commit_title?: string }).commit_title ?? "");
-              if (req.path === "/graphql" && github.opened.length > 0 && !ciReady) {
-                const body = fakeMergeReadiness(
-                  (req.body as { variables: { head: string } }).variables.head,
-                );
-                body.data.repository.object.statusCheckRollup.contexts.nodes = [
-                  { name: "ci", conclusion: null },
-                ];
-                return { status: 200, body };
-              }
-              return client.request(req);
-            },
-          },
-        })),
-        launch(input) {
-          sequence += 1;
-          if (input.purpose === "implement") prompts.push(input.prompt);
-          const scriptPath = path.join(layout.root, `pr-tool-${sequence}.json`);
-          const resultPath =
-            input.purpose === "implement"
-              ? path.join(layout.root, `pr-tool-result-${sequence}.json`)
-              : "";
-          const steps: FakeScript["steps"] =
-            input.purpose === "implement"
-              ? [
-                  writeOk(input.worktree, `revision-${prompts.length}\n`),
-                  {
-                    type: "open_pull_request",
-                    title: "Add ok.txt for the seeded check",
-                    body: "Writes ok.txt.\n\nVerified with test -f ok.txt.",
-                  },
-                  { type: "end" },
-                ]
-              : emptyReview().steps;
-          writeFileSync(
-            scriptPath,
-            JSON.stringify({
-              model: input.role === "reviewer" ? "test-codex-model" : "test-claude-model",
-              steps,
-            }),
-          );
-          return {
-            command: process.execPath,
-            args: [fakeAgent, resultPath, scriptPath],
-            env: process.env,
-          };
-        },
-      });
-    let orchestrator = attach();
-    try {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "pr-tool"));
-      const deadline = Date.now() + 90_000;
-      const responses = () => tracker.progress.filter((update) => update.kind === "response");
-      while (Date.now() < deadline && github.opened.length === 0) {
-        if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-      }
-      expect(await stateOf(db, "ENG-90"), await debug(layout, db)).toBe("merge_queue");
-      expect(github.merged).toHaveLength(0);
-      expect(responses()).toHaveLength(1);
-      expect(responses()[0]).toMatchObject({
-        sessionId: "ses_1",
-        body: expect.stringContaining("https://github.com/"),
-      });
-      const firstResponse = responses()[0]!;
-      await wakeJobs(db, JOB_KIND.merge);
-      await tickWithRestarts(jobs, orchestrator, db);
-      expect(responses()).toHaveLength(1);
-      expect(tracker.progress.at(-1)).toEqual(firstResponse);
-      await orchestrator.shutdown();
-      await outbox.idle();
-      await close();
-      ({ store: db, close } = await reopen());
-      jobs = new JobLoop(db, systemClock);
-      outbox = new OutboxDispatcher(db, systemClock);
-      orchestrator = attach();
-      await wakeJobs(db, JOB_KIND.merge);
-      await tickWithRestarts(jobs, orchestrator, db);
-      expect(responses()).toHaveLength(1);
-      expect(tracker.progress.at(-1)).toEqual(firstResponse);
-      ciReady = true;
-      if (followupAt === "merged") {
-        await wakeJobs(db, JOB_KIND.merge);
-        while (Date.now() < deadline && (await stateOf(db, "ENG-90")) !== "merged") {
-          if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-        }
-        expect(await stateOf(db, "ENG-90"), await debug(layout, db)).toBe("merged");
-        expect(tracker.progress.at(-1)).toMatchObject({
-          kind: "response",
-          body: expect.stringContaining("Merged #"),
-        });
-      }
-      const followup = {
-        ...linearEvent("prompted", "Add the requested follow-up change", null, "pr-tool"),
-        activityId: "after-pr",
-      };
-      await orchestrator.onLinearEvent(followup);
-      expect(tracker.progress.slice(tracker.progress.indexOf(firstResponse) + 1)).toContainEqual(
-        expect.objectContaining({ kind: "thought", body: "Received your update." }),
-      );
-      expect(tracker.progress.at(-1)?.kind).toBe("thought");
-      const active = (await listWorkItems(db)).findLast((item) => item.state !== "merged")!;
-      while (Date.now() < deadline && (await getWorkItem(db, active.id))?.state !== "merged") {
-        if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
-      }
-      expect((await getWorkItem(db, active.id))?.state, await debug(layout, db)).toBe("merged");
-      expect(prompts).toHaveLength(2);
-      expect(prompts[1]).toContain("Add the requested follow-up change");
-      expect(responses()).toHaveLength(followupAt === "merged" ? 4 : 3);
-      expect(responses()[1]?.sessionId).toBe("ses_1");
-      expect(responses()[1]?.id).not.toBe(firstResponse.id);
-      expect(tracker.progress.at(-1)).toEqual(responses().at(-1));
-      await orchestrator.onLinearEvent(followup);
-      await tickWithRestarts(jobs, orchestrator, db);
-      expect(prompts).toHaveLength(2);
-      expect(responses()).toHaveLength(followupAt === "merged" ? 4 : 3);
-      expect(github.opened[0]?.title).toBe("Add ok.txt for the seeded check");
-      expect(titles).toEqual(
-        github.merged.map((pull) => `Add ok.txt for the seeded check (#${pull.number})`),
-      );
-      expect(github.opened[0]?.body).toStartWith(
-        "Fixes ENG-90\n\nWrites ok.txt.\n\nVerified with test -f ok.txt.\n\n**Closeout: accepted**",
-      );
-    } finally {
-      await orchestrator.shutdown().catch(() => undefined);
-      await close();
-      await layout.cleanup();
-    }
-  },
-  120_000,
-);
-
-test("post_update posts one Linear thought and refuses a second update within a minute", async () => {
+test("PR publication posts one response, a restart adds nothing, and the merge keeps the agent's title and body", async () => {
   const layout = await repoLayout("paws-e2e-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "update-tool",
+      id: "pr-tool",
+      identifier: "ENG-90",
+      title: "Write ok.txt",
+      description: null,
+    },
+  ];
+  const reopen = await reopenable(layout);
+  let { store: db, close } = await reopen();
+  let jobs = new JobLoop(db, systemClock);
+  let outbox = new OutboxDispatcher(db, systemClock);
+  const github = createFakeGitHub();
+  const client = githubClient(layout.bare, github);
+  const titles: string[] = [];
+  let sequence = 0;
+  let ciReady = false;
+  const prompts: string[] = [];
+  const attach = () =>
+    attachTestWork({
+      store: db,
+      issues,
+      admission: workspaceAdmission(db),
+      jobs,
+      outbox,
+      pawsRoot: layout.pawsRoot,
+      home: layout.home,
+      ciReadDebounceMs: 0,
+      repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+      publicationGitExec,
+      githubForRepository: forGitHub(() => ({
+        appId: "1",
+        installationId: "2",
+        privateKeyPem: PRIVATE_KEY,
+        client: {
+          async request(req) {
+            if (req.method === "PUT" && req.path.endsWith("/merge"))
+              titles.push((req.body as { commit_title?: string }).commit_title ?? "");
+            if (req.path === "/graphql" && github.opened.length > 0 && !ciReady) {
+              const body = fakeMergeReadiness(
+                (req.body as { variables: { head: string } }).variables.head,
+              );
+              body.data.repository.object.statusCheckRollup.contexts.nodes = [
+                { name: "ci", conclusion: null },
+              ];
+              return { status: 200, body };
+            }
+            return client.request(req);
+          },
+        },
+      })),
+      launch(input) {
+        sequence += 1;
+        if (input.purpose === "implement") prompts.push(input.prompt);
+        const scriptPath = path.join(layout.root, `pr-tool-${sequence}.json`);
+        const resultPath =
+          input.purpose === "implement"
+            ? path.join(layout.root, `pr-tool-result-${sequence}.json`)
+            : "";
+        const steps: FakeScript["steps"] =
+          input.purpose === "implement"
+            ? [
+                writeOk(input.worktree, `revision-${prompts.length}\n`),
+                {
+                  type: "open_pull_request",
+                  title: "Add ok.txt for the seeded check",
+                  body: "Writes ok.txt.\n\nVerified with test -f ok.txt.",
+                },
+                { type: "end" },
+              ]
+            : emptyReview().steps;
+        writeFileSync(
+          scriptPath,
+          JSON.stringify({
+            model: input.role === "reviewer" ? "test-codex-model" : "test-claude-model",
+            steps,
+          }),
+        );
+        return {
+          command: process.execPath,
+          args: [fakeAgent, resultPath, scriptPath],
+          env: process.env,
+        };
+      },
+    });
+  let orchestrator = attach();
+  try {
+    await orchestrator.startIssue("pr-tool");
+    const deadline = Date.now() + 150_000;
+    const responses = () => postedTexts(db, "response");
+    while (Date.now() < deadline && github.opened.length === 0) {
+      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
+    }
+    expect(await stateOf(db, "ENG-90"), await debug(layout, db)).toBe("merge_queue");
+    expect(github.merged).toHaveLength(0);
+    expect(await responses()).toHaveLength(1);
+    const firstResponse = (await responses())[0]!;
+    expect(firstResponse).toMatchObject({
+      itemId: (await itemOf(db, "ENG-90"))!.id,
+      body: expect.stringContaining("https://github.com/"),
+    });
+    await wakeJobs(db, JOB_KIND.merge);
+    await tickWithRestarts(jobs, orchestrator, db);
+    expect(await responses()).toHaveLength(1);
+    expect((await postedTexts(db)).at(-1)).toEqual(firstResponse);
+    await orchestrator.shutdown();
+    await outbox.idle();
+    await close();
+    ({ store: db, close } = await reopen());
+    jobs = new JobLoop(db, systemClock);
+    outbox = new OutboxDispatcher(db, systemClock);
+    orchestrator = attach();
+    await wakeJobs(db, JOB_KIND.merge);
+    await tickWithRestarts(jobs, orchestrator, db);
+    expect(await responses()).toHaveLength(1);
+    expect((await postedTexts(db)).at(-1)).toEqual(firstResponse);
+    ciReady = true;
+    while (Date.now() < deadline && (await stateOf(db, "ENG-90")) !== "merged") {
+      await wakeJobs(db, JOB_KIND.merge);
+      if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
+    }
+    expect(await stateOf(db, "ENG-90"), await debug(layout, db)).toBe("merged");
+    expect(prompts).toHaveLength(1);
+    expect(github.opened).toHaveLength(1);
+    expect(await responses()).toHaveLength(2);
+    expect((await postedTexts(db)).at(-1)).toMatchObject({
+      kind: "response",
+      body: expect.stringContaining("Merged #"),
+    });
+    expect(github.opened[0]?.title).toBe("Add ok.txt for the seeded check");
+    expect(titles).toEqual(
+      github.merged.map((pull) => `Add ok.txt for the seeded check (#${pull.number})`),
+    );
+    expect(github.opened[0]?.body).toStartWith(
+      "Writes ok.txt.\n\nVerified with test -f ok.txt.\n\n**Closeout: accepted**",
+    );
+  } finally {
+    await orchestrator.shutdown().catch(() => undefined);
+    await close();
+    await layout.cleanup();
+  }
+}, 180_000);
+
+test("post_update posts one thought and refuses a second update within a minute", async () => {
+  const layout = await repoLayout("paws-e2e-");
+  const issues: TestIssue[] = [
+    {
+      id: "update-tool",
       identifier: "ENG-93",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const github = createFakeGitHub();
   const resultPath = path.join(layout.root, "update-tool-result.json");
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -991,7 +910,7 @@ test("post_update posts one Linear thought and refuses a second update within a 
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "update-tool"));
+    await orchestrator.startIssue("update-tool");
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline && !existsSync(resultPath)) {
       if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
@@ -1006,9 +925,9 @@ test("post_update posts one Linear thought and refuses a second update within a 
     }
     expect(await stateOf(db, "ENG-93"), await debug(layout, db)).toBe("merged");
     expect(
-      tracker.progress.filter((update) => update.body.startsWith("Found the cause")),
+      (await postedTexts(db)).filter((update) => update.body.startsWith("Found the cause")),
     ).toMatchObject([{ kind: "thought", body: "Found the cause: ok.txt was never written." }]);
-    expect(tracker.progress.some((update) => update.body === "Tests pass.")).toBe(false);
+    expect((await postedTexts(db)).some((update) => update.body === "Tests pass.")).toBe(false);
   } finally {
     await orchestrator.shutdown().catch(() => undefined);
     await close();
@@ -1016,31 +935,30 @@ test("post_update posts one Linear thought and refuses a second update within a 
   }
 }, 120_000);
 
-test("reply posts each answer as a Linear response and refuses a sixth in one turn", async () => {
+test("reply posts each answer as a response and refuses a sixth in one turn", async () => {
   const layout = await repoLayout("paws-e2e-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "reply-tool",
+      id: "reply-tool",
       identifier: "ENG-94",
       title: "Write ok.txt",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const github = createFakeGitHub();
   const resultPath = path.join(layout.root, "reply-tool-result.json");
   let sequence = 0;
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
     githubForRepository: forGitHub(() => ({
@@ -1075,7 +993,7 @@ test("reply posts each answer as a Linear response and refuses a sixth in one tu
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "reply-tool"));
+    await orchestrator.startIssue("reply-tool");
     const deadline = Date.now() + 60_000;
     while (Date.now() < deadline && !existsSync(resultPath)) {
       if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
@@ -1089,9 +1007,9 @@ test("reply posts each answer as a Linear response and refuses a sixth in one tu
       if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
     }
     expect(await stateOf(db, "ENG-94"), await debug(layout, db)).toBe("merged");
-    expect(tracker.progress.filter((update) => update.body.startsWith("Answer "))).toMatchObject(
-      [1, 2, 3, 4, 5].map((n) => ({ kind: "response", body: `Answer ${n}.` })),
-    );
+    expect(
+      (await postedTexts(db)).filter((update) => update.body.startsWith("Answer ")),
+    ).toMatchObject([1, 2, 3, 4, 5].map((n) => ({ kind: "response", body: `Answer ${n}.` })));
   } finally {
     await orchestrator.shutdown().catch(() => undefined);
     await close();
@@ -1103,15 +1021,14 @@ test.each([false, true])(
   "CI repair continues after PR completion and can ask for help: %s",
   async (ask) => {
     const layout = await repoLayout("paws-e2e-");
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "ci-fail",
+        id: "ci-fail",
         identifier: "ENG-91",
         title: "Write ok.txt",
         description: null,
-        subIssues: [],
       },
-    ]);
+    ];
     const { db, close } = await tempStore();
     const queuedSummary = await queuedSummaries(db);
     const jobs = new JobLoop(db, systemClock);
@@ -1122,14 +1039,14 @@ test.each([false, true])(
     const prompts: string[] = [];
     let sequence = 0;
     let implementRuns = 0;
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       publicationGitExec,
       githubForRepository: forGitHub(() => ({
@@ -1187,31 +1104,30 @@ test.each([false, true])(
       },
     });
     try {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "ci-fail"));
+      await orchestrator.startIssue("ci-fail");
       const deadline = Date.now() + 90_000;
       while (Date.now() < deadline && !(await settled(db, "ENG-91"))) {
-        if (await findOpenQuestion(db, "ses_1")) {
-          expect(tracker.questions.at(-1)?.body).toContain("Which CI fix should I use?");
-          expect(tracker.progress.filter((update) => update.kind === "response")).toHaveLength(1);
-          await orchestrator.onLinearEvent(
-            linearEvent("prompted", "Use the compatible fix", null, "ci-fail"),
-          );
+        if (await openQuestion(db)) {
+          expect((await askedQuestions(db)).at(-1)?.body).toContain("Which CI fix should I use?");
+          expect(
+            (await postedTexts(db)).filter((update) => update.kind === "response"),
+          ).toHaveLength(1);
+          await orchestrator.answerQuestion("Use the compatible fix");
         }
         if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
       }
       expect(await stateOf(db, "ENG-91"), await debug(layout, db)).toBe("merged");
       expect(implementRuns).toBe(ask ? 3 : 2);
       expect(prompts[1]).toContain("- test (https://ci.example/1)");
-      expect(tracker.progress.map((update) => update.body)).not.toContain(
+      expect((await postedTexts(db)).map((update) => update.body)).not.toContain(
         "CI: `test` failed. Sent back to the agent, fix 1 of 3.",
       );
       expect(await queuedSummary()).not.toContain(
         "CI: `test` failed. Sent back to the agent, fix 1 of 3.",
       );
       expect(await queuedSummary()).toContain("ENG-91: fixing CI");
-      expect(await queuedSummary()).not.toContain("ENG-91: fixing CI (1 of 3)");
-      expect(tracker.progress.filter((update) => update.kind === "response")).toHaveLength(
-        ask ? 3 : 2,
+      expect((await postedTexts(db)).filter((update) => update.kind === "response")).toHaveLength(
+        2,
       );
       if (ask) expect(prompts[2]).toContain("Use the compatible fix");
     } finally {
@@ -1223,7 +1139,7 @@ test.each([false, true])(
   120_000,
 );
 
-test("a Linear rate limit during a run waits for the reset and merges instead of failing", async () => {
+test("a tracker rate limit during a run waits for the reset and merges instead of failing", async () => {
   const result = await runCiFix({ failRounds: 0, rateLimitFirstLaunch: true });
   expect(result.state, result.detail).toBe("merged");
   expect(result.implementRuns, result.detail).toBe(1);

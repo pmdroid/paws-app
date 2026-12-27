@@ -1,12 +1,20 @@
+import type { InstalledAgent } from "../agents";
 import { journalCaught } from "../journal";
+import {
+  agentChoices,
+  agentsWith,
+  installedName,
+  loadAgents,
+  noAgentFor,
+  refreshAgents,
+} from "./agents";
 import { renderMarkup } from "./theme";
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
 import { instructionsFeedback, instructionsLoading } from "./instructions-markup";
 import { settingsNumber, settingsTable } from "./settings-markup";
-import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
+import { settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
-export type HookAgent = "claude" | "codex";
 export type HookEvent = "after_edit" | "before_shell" | "before_tool" | "stop" | "session_start";
 
 export type WorkspaceHook = {
@@ -15,14 +23,13 @@ export type WorkspaceHook = {
   matcher: string | null;
   command: string;
   timeoutSeconds: number;
-  agents: HookAgent[];
+  agents: string[];
   skill: string | null;
 };
 
 export type HookListing = {
   hooks: WorkspaceHook[];
   events: { id: HookEvent; label: string }[];
-  agents: HookAgent[];
   skills: { name: string; agents: string[] }[];
   limit: number;
   limitBytes?: number;
@@ -36,11 +43,12 @@ type HookDraft = {
   command: string;
   timeout: string;
   skill: string;
-  agents: HookAgent[];
+  agents: string[];
 };
 
 export type HookView = {
   data: HookListing | null;
+  agents?: readonly InstalledAgent[] | null;
   busy: string | null;
   error: string | null;
   notice: string | null;
@@ -48,10 +56,9 @@ export type HookView = {
   draft?: HookDraft;
 };
 
-const AGENT_NAMES: Record<HookAgent, string> = { claude: "Claude", codex: "Codex" };
 const PATH = "/api/settings/hooks";
 
-function hookCells(hook: WorkspaceHook, label: string, busy: boolean): string[] {
+function hookCells(hook: WorkspaceHook, label: string, view: HookView): string[] {
   const details = [
     hook.matcher ? `Tools ${esc(hook.matcher)}` : "",
     hook.skill ? `Skill ${esc(hook.skill)}` : "",
@@ -60,8 +67,8 @@ function hookCells(hook: WorkspaceHook, label: string, busy: boolean): string[] 
   return [
     `<b>${esc(label)}</b>`,
     `<span class="mono">${esc(hook.command)}</span><p class="ds-hint">${details.join(" · ")}</p>`,
-    hook.agents.map((agent) => AGENT_NAMES[agent]).join(", "),
-    `<button class="btn sm" type="button" data-hook="remove" data-id="${esc(hook.id)}"${busy ? " disabled" : ""} aria-label="Remove hook ${esc(hook.command)}">Remove</button>`,
+    esc(hook.agents.map((agent) => installedName(view.agents ?? null, agent)).join(", ")),
+    `<button class="btn sm" type="button" data-hook="remove" data-id="${esc(hook.id)}"${view.busy !== null ? " disabled" : ""} aria-label="Remove hook ${esc(hook.command)}">Remove</button>`,
   ];
 }
 
@@ -72,7 +79,7 @@ function addHookFold(view: HookView, data: HookListing): string {
     command: "",
     timeout: "60",
     skill: "",
-    agents: data.agents,
+    agents: agentsWith(view.agents, "hooks"),
   };
   const disabled = view.busy === null ? "" : " disabled";
   const megabytes = Math.round((data.limitBytes ?? 50 * 1024 * 1024) / (1024 * 1024));
@@ -123,18 +130,8 @@ function addHookFold(view: HookView, data: HookListing): string {
       )}
       ${skills}
       ${settingsRow(
-        { label: "Agents", hint: "Only Claude and Codex can run hooks." },
-        `<div role="group" aria-label="Agents">${data.agents
-          .map((agent) =>
-            settingsChoice({
-              kind: "checkbox",
-              name: "hook-agent",
-              value: agent,
-              defaultChecked: draft.agents.includes(agent),
-              label: AGENT_NAMES[agent],
-            }),
-          )
-          .join("")}</div>`,
+        { label: "Agents", hint: "Only installed agents that can run hooks." },
+        agentChoices(view.agents, "hooks", draft.agents),
       )}
       <div class="settings-fold-actions"><button class="btn primary" type="submit">Add hook</button><button class="btn" data-variant="ghost" type="button" data-hook="cancel">Cancel</button></div>
     </fieldset></form>
@@ -165,14 +162,14 @@ export function renderHookSettings(view: HookView): string {
       { label: "Actions", hidden: true, end: true },
     ],
     rows: data.hooks.map((hook) => ({
-      cells: hookCells(hook, labels.get(hook.event) ?? hook.event, view.busy !== null),
+      cells: hookCells(hook, labels.get(hook.event) ?? hook.event, view),
     })),
     empty: "No hooks yet. Every run still gets Paws's Closeout hook.",
   });
   const lead = data.hooks.length
     ? `<p class="ds-hint">These run alongside Paws's own Closeout hook.</p>`
     : "";
-  return `<section>${heading}<div class="settings-list">${table}${lead}${instructionsFeedback(view)}</div>${addHookFold(view, data)}</section>`;
+  return `<section>${heading}<div class="settings-list">${table}${lead}${instructionsFeedback(view)}</div>${noAgentFor(view.agents, "hooks") || addHookFold(view, data)}</section>`;
 }
 
 async function hookRequest(
@@ -231,7 +228,7 @@ export function createHookSettings(): {
       timeout: field("hook-timeout"),
       skill: field("hook-skill"),
       agents: [...form.querySelectorAll<HTMLInputElement>('[name="hook-agent"]:checked')].map(
-        (input) => input.value as HookAgent,
+        (input) => input.value,
       ),
     };
   };
@@ -244,11 +241,12 @@ export function createHookSettings(): {
     view.notice = null;
     paint();
     try {
-      const data = await hookRequest(
-        engine,
-        body === undefined ? { method: "GET" } : { method: "POST", body },
-      );
+      const [data, listed] = await Promise.all([
+        hookRequest(engine, body === undefined ? { method: "GET" } : { method: "POST", body }),
+        body === undefined ? loadAgents(engine) : null,
+      ]);
       if (started !== generation) return;
+      if (body === undefined) view.agents = listed?.agents ?? null;
       view.data = data;
       view.denied = false;
       view.notice = data.notice ?? null;
@@ -260,13 +258,13 @@ export function createHookSettings(): {
             command: "",
             timeout: "60",
             skill: "",
-            agents: data.agents,
+            agents: agentsWith(view.agents, "hooks"),
           };
         view.draft = {
           ...draft,
           command: data.uploaded.command,
           skill: data.uploaded.skill,
-          agents: draft.agents.length ? draft.agents : data.agents,
+          agents: draft.agents.length ? draft.agents : agentsWith(view.agents, "hooks"),
         };
       }
       if (reset) {
@@ -334,9 +332,7 @@ export function createHookSettings(): {
     form.append("folder", file.name);
     form.append("path", file.name);
     form.append("file", file);
-    for (const agent of draft?.agents?.length
-      ? draft.agents
-      : (view.data?.agents ?? ["claude", "codex"]))
+    for (const agent of draft?.agents?.length ? draft.agents : agentsWith(view.agents, "hooks"))
       form.append("agents", agent);
     input.value = "";
     void run("Uploading hook script…", form, false);
@@ -360,7 +356,16 @@ export function createHookSettings(): {
         view.error = "Connect to your Paws dashboard to manage hooks.";
         paint();
       } else if (!view.data && !view.busy && !view.denied) void run("Loading hooks…", undefined);
-      else paint();
+      else {
+        paint();
+        const started = generation;
+        if (view.data)
+          void refreshAgents(engine, next, view.agents, (agents, repaint) => {
+            if (root !== next || started !== generation) return;
+            view.agents = agents;
+            if (repaint) paint();
+          });
+      }
     },
   };
 }

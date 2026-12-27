@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { generateKeyPairSync } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { afterEach, expect, test } from "bun:test";
@@ -17,18 +18,14 @@ import {
   listJobs,
   listWorkItems,
   openRunnerWorkCommandSteps,
-  saveTaskMode,
   applyWorkItemEventSteps,
   runnerHasCapacitySteps,
   wakeRunnerSlotWaitsSteps,
   type Db,
 } from "../src/db";
-import { createFakeTracker } from "../src/linear";
-import { attachOrchestrator } from "../src/loop";
 import { createRunnerPlacement, PlacementRaceError } from "../src/runner-placement";
 import { createRunnerWork } from "../src/runner-work";
-import { dispatch } from "../src/scheduler";
-import { workspaceAdmission } from "./fake-workspace";
+import { createAdmission, dispatch } from "../src/scheduler";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
@@ -40,7 +37,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture(slots: number, issues: number, beforeAssignment?: () => Promise<void>) {
+async function fixture(slots: number, count: number, beforeAssignment?: () => Promise<void>) {
   const pawsRoot = tempHome();
   const { db, close } = await tempStore();
   const { pair, workspace } = await workspaceWithRunners(db);
@@ -48,15 +45,13 @@ async function fixture(slots: number, issues: number, beforeAssignment?: () => P
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
   const jobs = new JobLoop(db, clock, { concurrency: 4, pollMs: 5 });
   const outbox = new OutboxDispatcher(db, clock);
-  const tracker = createFakeTracker(
-    Array.from({ length: issues }, (_, index) => ({
-      linearIssueId: `issue-${index}`,
-      identifier: `ENG-${index + 1}`,
-      title: `Task ${index + 1}`,
-      description: null,
-      subIssues: [],
-    })),
-  );
+  const issues: TestIssue[] = Array.from({ length: count }, (_, index) => ({
+    mode: "plan",
+    id: `issue-${index}`,
+    identifier: `ENG-${index + 1}`,
+    title: `Task ${index + 1}`,
+    description: null,
+  }));
   const lease = (runId: string) => ({
     runId,
     runnerId,
@@ -82,15 +77,14 @@ async function fixture(slots: number, issues: number, beforeAssignment?: () => P
     await released;
     throw new Error("the fake runner stops after the dispatch");
   };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
-    admission: workspaceAdmission(db),
+    admission: createAdmission({ db }),
     jobs,
     outbox,
     clock,
     pawsRoot,
-    tracker,
-    linearTaskModes: true,
+    issues,
     launch: () => ({ command: "false", args: [], env: process.env }),
     journal: () => {},
     remoteExecution: {
@@ -112,24 +106,8 @@ async function fixture(slots: number, issues: number, beforeAssignment?: () => P
     await close();
     await rm(pawsRoot, { recursive: true, force: true });
   });
-  for (let index = 0; index < issues; index++)
-    await orchestrator.onLinearEvent({
-      dedupeKey: `created:${index}`,
-      deliveryId: null,
-      source: "webhook",
-      action: "created",
-      sessionId: `session-${index}`,
-      issueId: `issue-${index}`,
-      activityId: null,
-      actorId: null,
-      body: null,
-      signal: null,
-      updatedAtMs: Date.now(),
-      payload: "{}",
-    });
-  for (const item of await listWorkItems(db)) await saveTaskMode(db, item.id, "plan");
-  await seed(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "delegator-1" }));
-  const pass = () => dispatch(db, { now: Date.now(), admission: workspaceAdmission(db) });
+  for (const issue of issues) await orchestrator.startIssue(issue.id);
+  const pass = () => dispatch(db, { now: Date.now(), admission: createAdmission({ db }) });
   return { db, jobs, runnerId, occupy, states, run, pass };
 }
 

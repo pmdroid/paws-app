@@ -19,11 +19,11 @@ export default {
       },
     }),
   async run(proof) {
-    await proof.delegate();
-    const asked = await proof.waitFor("Rulecheck asks for a decision", () =>
-      proof.linear.questions.some(({ body }) => body.includes("rulecheck: 0 findings (fail)")),
+    await proof.start();
+    const asked = await proof.waitFor("Rulecheck asks for a decision", async () =>
+      (await proof.questions()).some(({ body }) => body.includes("rulecheck: 0 findings (fail)")),
     );
-    if (asked) await proof.answerInLinear("Stop");
+    if (asked) await proof.answer("Stop");
     const stopped =
       asked &&
       (await proof.waitFor("the item stops", async () =>
@@ -34,7 +34,7 @@ export default {
     proof.expect(
       "Stop ends the item without another turn or pull request",
       stopped &&
-        proof.linear.questions.length === 1 &&
+        (await proof.questions()).length === 1 &&
         proof.launches.length === 1 &&
         proof.github.opened.length === 0,
     );

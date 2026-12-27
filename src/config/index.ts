@@ -22,10 +22,10 @@ export {
   useSettingsStore,
 } from "./settings-store";
 export type { SettingSections } from "./settings-store";
-export { checkMemberVmSize, MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
-export type { MemberVmProviderName, MemberVmSize, VmSizes } from "./member-vm";
+export { MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
+export type { MemberVmProviderName, VmSizes } from "./member-vm";
 export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";
-export { readVmPluginOptions, saveVmPluginOptions, vmConfigurationPatch } from "./vm-options";
+export { migrateVmOptions } from "./vm-options-migration";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export {
   experimentalSettings,
@@ -83,6 +83,7 @@ export {
   readAgentSettings,
   ignoredAgentDefaults,
   resolveAgentProfiles,
+  reviewPath,
   ignoredHelperProfile,
   repositoryAgentProfileSchema,
   withoutFast,
@@ -139,16 +140,12 @@ export { loadRunnerControl, loadRunnerRoles } from "./runner-control";
 
 export {
   savedVmProviderKeys,
-  vmProviderInfo,
   requireVmProvider,
   type VmRegistry,
   type VmProviderTokenStatus,
-  vmProviders,
   vmProviderTokenPath,
 } from "./vm-provider-tokens";
-export { exeDevTokenPath, exeDevTokenStatus, readExeDevToken } from "./exe-dev";
 export {
-  boatTokenPath,
   readVmProviderToken,
   saveVmProviderToken,
   vmProviderTokenStatus,

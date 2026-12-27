@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { readExeDevToken, readTailscaleAuthKey, readVmProviderToken } from "../src/config";
+import { readTailscaleAuthKey, readVmProviderToken } from "../src/config";
 import { storedSecrets, useDatabaseSecrets } from "../src/credentials";
 import { putVmProviderCheckSteps, vmProviderCheckSteps, type Db } from "../src/db";
 import { handleRunnerVmKeysSettingsRequest } from "../src/settings";
@@ -51,7 +51,7 @@ test("PUT then GET shows both keys set, and the readers see the saved values", a
     exeDev: true,
     tailscale: true,
   });
-  expect(readExeDevToken(home)).toBe("exe-token-1");
+  expect(readVmProviderToken(home, "exe-dev")).toBe("exe-token-1");
   expect(readTailscaleAuthKey(home)).toBe("tskey-auth-1");
   expect(audits).toEqual([
     "settings.runner_vm_keys: Saved the exe.dev API token",
@@ -65,7 +65,7 @@ test("DELETE clears one key and leaves the other", async () => {
   const cleared = await call(clear("tailscale"));
   expect(await cleared.json()).toEqual({ ...none, exeDev: true });
   expect(readTailscaleAuthKey(home)).toBeNull();
-  expect(readExeDevToken(home)).toBe("exe-token-1");
+  expect(readVmProviderToken(home, "exe-dev")).toBe("exe-token-1");
   expect((await call(clear("other"))).status).toBe(400);
 });
 
@@ -77,7 +77,7 @@ test("members, a missing CSRF token and a spaced key are refused", async () => {
   const noCsrf = new Request(url, { method: "PUT", body: JSON.stringify({ exeDev: "a" }) });
   expect((await call(noCsrf)).status).toBe(403);
   expect((await call(put({ tailscale: "two words" }))).status).toBe(400);
-  expect(readExeDevToken(home)).toBeNull();
+  expect(readVmProviderToken(home, "exe-dev")).toBeNull();
 });
 
 describePglite((connect) => {

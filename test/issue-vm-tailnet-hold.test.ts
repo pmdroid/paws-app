@@ -1,5 +1,6 @@
 import { fakeBoatAdapter } from "./fake-boat-plugin";
-import { createExeDevVmPlugin } from "../src/plugins";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
+import { testOwnVms } from "./vm-providers";
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { activeIssueVmProviderHoldsSteps, vmProviderCheckSteps, type IssueVm } from "../src/db";
@@ -9,12 +10,8 @@ import {
   issueVmAdmissionSteps,
   issueVmPlacementSteps,
 } from "../src/issue-vm";
-import {
-  createFakeBoat,
-  createFakeBootstrap,
-  createFakeExeDev,
-  type TailnetJoinFailure,
-} from "../src/provisioning";
+import { createFakeBoat, createFakeBootstrap, type TailnetJoinFailure } from "../src/provisioning";
+import { createFakeExeDev } from "./fake-exe-dev";
 import { handleRunnerVmKeysSettingsRequest } from "../src/settings";
 import { tempHome } from "./helpers";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
@@ -55,8 +52,10 @@ async function world() {
   const bootstrap = createFakeBootstrap({ tailnet: "joined" });
   const boat = createFakeBoat();
   const { boat: driver } = createIssueVmDrivers(db, undefined, {
-    exeDevVmAdapter: createExeDevVmPlugin(createFakeExeDev(), () => false).adapter,
-    boatVmAdapter: fakeBoatAdapter(boat),
+    ...testOwnVms({
+      exeDev: createExeDevVmPlugin(createFakeExeDev(), () => false).adapter,
+      boat: fakeBoatAdapter(boat),
+    }),
 
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,

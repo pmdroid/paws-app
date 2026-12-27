@@ -62,6 +62,8 @@ async function conflictFix(variant: Variant = {}): Promise<Outcome> {
   const proof: Proof = {
     covers: [],
     summary: "",
+    // Why: As in an installed Paws, the branch has the rebased commit before Closeout reads its CI.
+    forbidRepos: true,
     ciPending: true,
     ciReadDebounceMs: 0,
     files: {
@@ -113,13 +115,11 @@ async function conflictFix(variant: Variant = {}): Promise<Outcome> {
         ...(variant.commitAfterChecks
           ? [write(worktree, "widgets.txt", "99\n13\n"), ...commit(worktree, "widgets.txt")]
           : []),
-        // Why: GitHub shows CI of a commit for the pull request only once its branch has that commit.
-        git(worktree, "push", "-q", "--force", "origin", "HEAD"),
       ];
     },
     async run(run) {
       context = run;
-      await run.delegate();
+      await run.start();
       await run.waitFor(
         "Closeout accepts and the item waits in the merge queue on CI",
         async () =>

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import { savePluginValues } from "../../test/plugin-values";
 import { tempStore } from "../../test/pglite";
 import { createFakeGitReader } from "../closeout-spec";
-import { useSettingsStore } from "../config";
 import { readMirrorRepositoryConfig, parseRepositoryConfig } from "../repository-config";
 import { pluginSettings } from "./plugin-inputs";
 import {
@@ -18,21 +18,22 @@ const definition = definePlugin({
   apiVersion: 1,
   implementationVersion: "1",
   needs: [],
-  configuration: {
+  settings: {
     schemaVersion: 1,
+    scope: "workspace",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        count: { type: "integer", minimum: 1 },
+        options: { type: "object" },
+        tags: { type: "array" },
+        limit: { type: "integer" },
+      },
+    },
     defaults: { count: 1, options: { a: 1, b: 2 }, tags: ["original"], limit: 5 },
     repoOverrideKeys: ["options", "tags", "count"],
-    secretSlots: [{ id: "login", credentialKind: "service" }],
-  },
-  configSchema: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      count: { type: "integer", minimum: 1 },
-      options: { type: "object" },
-      tags: { type: "array" },
-      limit: { type: "integer" },
-    },
+    secrets: [{ id: "login", credentialKind: "service", label: "Login" }],
   },
 });
 const installations = [{ definition }];
@@ -70,7 +71,7 @@ test("plugin inputs bind exact main and replace nested structures, leaving other
   );
   for (const updated of [
     { implementationVersion: "2" },
-    { configuration: { ...definition.configuration, schemaVersion: 2 } },
+    { settings: { ...definition.settings, schemaVersion: 2 } },
   ]) {
     await expect(
       checkPluginInputs(
@@ -99,7 +100,7 @@ test("untrusted, forbidden or malformed plugin settings cannot pass resolution o
     ),
   ).toThrow("invalid workspace");
   expect(() => resolvePluginInputs(registry, { "agent-provider:widgets": {} })).toThrow(
-    "namespace",
+    "isn't installed",
   );
   for (const key of [
     "command",
@@ -120,18 +121,8 @@ test("untrusted, forbidden or malformed plugin settings cannot pass resolution o
 
 test("admin revision races, trusted main admission and live credential checks", async () => {
   const { db, close } = await tempStore();
-  const home = "/fake/settings-4192";
-  let grant = true,
-    enabled = false;
-  const snapshot = await useSettingsStore(home, {
-    async read() {
-      return { experimental: { plugin_system: enabled } };
-    },
-    async update() {
-      throw new Error("unused");
-    },
-  });
-  const host = pluginSettings(db, home, async () => "team", {
+  let grant = true;
+  const host = pluginSettings(db, async () => "team", {
     installations,
     async granted(item, plugin, slot, kind) {
       expect([item, plugin, slot, kind]).toEqual(["task", id, "login", "service"]);
@@ -145,15 +136,13 @@ test("admin revision races, trusted main admission and live credential checks", 
         ".agents/paws.yaml": "version: 1\nplugins:\n  stage:widgets:\n    count: 4\n",
       }),
     );
-    expect(await host.prepare(file)).toBeUndefined();
-    await expect(host.update("admin", 0, {})).rejects.toThrow("unavailable");
-    enabled = true;
-    await snapshot.refresh();
-    await expect(host.update("member", 0, {})).rejects.toThrow("unavailable");
+    await expect(host.update("member", id, 0, {})).rejects.toThrow("unavailable");
     await expect(host.read("member")).rejects.toThrow("unavailable");
     const race = (revision: number) =>
       Promise.allSettled(
-        [2, 3].map((count) => host.update("admin", revision, { [id]: { count } })),
+        [2, 3]
+          .map((n) => n + 2 * revision)
+          .map((count) => host.update("admin", id, revision, { count })),
       );
     for (const revision of [0, 1]) {
       const results = await race(revision);
@@ -162,13 +151,13 @@ test("admin revision races, trusted main admission and live credential checks", 
         "revision conflict",
       );
     }
-    const other = pluginSettings(db, home, async () => "another", { installations });
-    expect(await other.read("admin")).toEqual({ revision: 0, values: {} });
+    const other = pluginSettings(db, async () => "another", { installations });
+    expect(await other.read("admin")).toEqual({ [id]: { revision: 0, values: {} } });
     expect((await other.prepare())?.[0]?.values.count).toBe(1);
     const saved = await host.prepare(file);
     expect(saved?.[0]?.values.count).toBe(4);
     expect(saved?.[0]?.mainCommit).toBe(file.mainCommit);
-    await host.update("admin", 2, { [id]: { count: 8 } });
+    await host.update("admin", id, 2, { count: 8 });
     expect((await host.prepare(parseRepositoryConfig("version: 1")))?.[0]?.values.count).toBe(8);
     await host.launch("task", saved);
     grant = false;
@@ -181,11 +170,7 @@ test("admin revision races, trusted main admission and live credential checks", 
     );
     expect(JSON.stringify(bad)).not.toContain("marker");
     await expect(host.prepare(bad)).rejects.toThrow("forbidden");
-    enabled = false;
-    await snapshot.refresh();
-    await expect(host.launch("task", saved)).rejects.toThrow("disabled");
   } finally {
-    snapshot.release();
     await close();
   }
 }, 60000);
@@ -196,88 +181,73 @@ const agent = definePlugin({
   apiVersion: 1,
   implementationVersion: "1.0.0",
   needs: [],
-  configuration: { schemaVersion: 1, repoOverrideKeys: ["mode"] },
-  configSchema: {
-    type: "object",
-    properties: { mode: { type: "string" }, restricted: { type: "string" } },
-    required: ["mode"],
+  settings: {
+    schemaVersion: 1,
+    scope: "workspace",
+    schema: {
+      type: "object",
+      properties: { mode: { type: "string" }, restricted: { type: "string" } },
+      required: ["mode"],
+    },
+    repoOverrideKeys: ["mode"],
   },
 });
 const agentId = "agent-provider:sample";
 
-test("without the switch an installed agent keeps its settings and every other plugin stays off", async () => {
+test("a run goes on after the package of a tracker with settings is gone or updated", async () => {
   const { db, close } = await tempStore();
-  const home = "/fake/settings-agents-only";
-  let enabled = true;
-  const snapshot = await useSettingsStore(home, {
-    async read() {
-      return { experimental: { plugin_system: enabled } };
-    },
-    async update() {
-      throw new Error("unused");
-    },
+  const tracker = (implementationVersion: string) => ({
+    definition: definePlugin({
+      ...{ kind: "issue-provider", name: "tracker", apiVersion: 1, implementationVersion },
+      needs: [],
+      settings: {
+        schemaVersion: 1,
+        scope: "workspace",
+        schema: { type: "object", properties: { label: { type: "string" } } },
+        defaults: { label: "paws" },
+      },
+    }),
   });
-  const settings = (installed = [...installations, { definition: agent }], agentsOnly = false) =>
-    pluginSettings(db, home, async () => "team", {
-      installations: installed,
-      agentsOnly,
+  const settings = (trackers: { definition: PluginDefinition }[]) =>
+    pluginSettings(db, async () => "team", {
+      installations: [...installations, ...trackers],
       granted: async () => true,
     });
   try {
-    const host = settings();
-    await host.update("admin", 0, { [id]: { count: 2 }, [agentId]: { mode: "saved" } });
+    const inputs = await settings([tracker("1")]).prepare();
+    expect(inputs?.map(({ pluginId }) => pluginId)).toEqual([id, "issue-provider:tracker"]);
+    for (const trackers of [[], [tracker("2")]])
+      expect(await settings(trackers).launch("task", inputs)).toEqual(inputs);
+  } finally {
+    await close();
+  }
+});
+
+test("each plugin's settings have a revision of their own, also with an installed agent", async () => {
+  const { db, close } = await tempStore();
+  const host = pluginSettings(db, async () => "team", {
+    installations: [...installations, { definition: agent }],
+    granted: async () => true,
+  });
+  try {
+    await host.update("admin", id, 0, { count: 2 });
+    await host.update("admin", agentId, 0, { mode: "saved" });
     const both = await host.prepare(undefined, "sample");
     expect(both?.map((i) => i.pluginId)).toEqual([id, agentId]);
-    const file = await readMirrorRepositoryConfig(
-      "sample",
-      createFakeGitReader({
-        ".agents/paws.yaml": `version: 1\nplugins:\n  ${id}:\n    limit: 1\n  agent-provider:gone:\n    mode: x\n  ${agentId}:\n    mode: updated\n`,
-      }),
-    );
-    // Why: Turning the switch on needs a restart, so a Paws that started without it runs agents only.
-    expect((await settings(undefined, true).prepare(file, "sample"))?.length).toBe(1);
-    enabled = false;
-    await snapshot.refresh();
-    const only = await host.prepare(file, "sample");
-    expect(only).toMatchObject([{ pluginId: agentId, values: { mode: "updated" } }]);
-    await host.launch("task", only);
-    await expect(host.launch("task", both)).rejects.toThrow("disabled");
-    expect(await host.prepare(file, "claude")).toBeUndefined();
-    const wrong = await readMirrorRepositoryConfig(
-      "sample",
-      createFakeGitReader({
-        ".agents/paws.yaml": `version: 1\nplugins:\n  ${agentId}:\n    unknown: x\n`,
-      }),
-    );
-    // Why: A wrong setting of an agent that isn't chosen must not stop the work of the chosen one.
-    for (const chosen of [null, "claude"])
-      expect(await host.prepare(wrong, chosen)).toBeUndefined();
-    await expect(host.prepare(wrong, "sample")).rejects.toThrow("unknown setting");
-    expect(await settings(installations).prepare(file, null)).toBeUndefined();
-    await expect(host.read("admin")).rejects.toThrow("unavailable");
+    await host.launch("task", both, "sample");
   } finally {
-    snapshot.release();
     await close();
   }
 });
 
 test("an unrelated agent cannot hold admission or invalidate a saved run", async () => {
   const { db, close } = await tempStore();
-  const home = "/fake/settings-agent-selection";
-  const snapshot = await useSettingsStore(home, {
-    async read() {
-      return { experimental: { plugin_system: true } };
-    },
-    async update() {
-      throw new Error("unused");
-    },
-  });
   const settings = (
     installed: boolean,
     implementationVersion = "1.0.0",
     change: Partial<PluginDefinition> = {},
   ) =>
-    pluginSettings(db, home, async () => "team", {
+    pluginSettings(db, async () => "team", {
       installations: [
         ...installations,
         ...(installed
@@ -308,7 +278,7 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     const builtin = await host.prepare(undefined, "claude");
     expect(builtin?.map((i) => i.pluginId)).toEqual([id]);
     await expect(host.prepare(undefined, "sample")).rejects.toThrow("invalid workspace");
-    await host.update("admin", 0, { [agentId]: { mode: "saved" } });
+    await host.update("admin", agentId, 0, { mode: "saved" });
     const allowed = await file("mode");
     const selected = await host.prepare(allowed, "sample");
     expect(selected?.find((i) => i.pluginId === agentId)).toMatchObject({
@@ -347,18 +317,78 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
       expect(await changed.launch("task", stored, "claude")).toBe(stored);
     await expect(updated.launch("task", stored)).rejects.toThrow("new attempt");
     for (const change of [
-      { configSchema: { ...agent.configSchema, required: ["mode", "region"] } },
-      { configuration: undefined },
-    ]) {
-      const strict = settings(true, "3.0.0", change);
-      await expect(strict.launch("task", stored, "sample")).rejects.toThrow(
-        "can't use its saved settings",
+      {
+        settings: {
+          ...agent.settings,
+          schema: { ...agent.settings.schema, required: ["mode", "region"] },
+        },
+      },
+      { settings: undefined },
+    ])
+      // Why: A plugin from a file can change its settings without a new version.
+      for (const version of ["3.0.0", "1.0.0"]) {
+        const strict = settings(true, version, change);
+        await expect(strict.launch("task", stored, "sample")).rejects.toThrow(
+          "can't use its saved settings",
+        );
+        expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
+      }
+    const { schema } = agent.settings;
+    const roomier = {
+      ...schema,
+      properties: { ...schema.properties, area: { type: "string" } },
+      required: ["area"],
+    };
+    const rebuilt = settings(true, "1.0.0", {
+      settings: { ...agent.settings, schema: roomier, defaults: { area: "eu" } },
+    });
+    expect(await rebuilt.launch("task", stored, "sample", true)).toBe(stored);
+    expect((await rebuilt.launch("task", stored, "sample"))?.[1]).toMatchObject({
+      implementationVersion: "1.0.0",
+      values: { mode: "updated", area: "eu" },
+    });
+    const tampered = [stored[0]!, { ...stored[1]!, values: { mode: "other" } }];
+    for (const working of [false, true])
+      await expect(rebuilt.launch("task", tampered, "sample", working)).rejects.toThrow(
+        "new attempt",
       );
-      expect(await strict.launch("task", stored, "sample", true)).toBe(stored);
-    }
-    await expect(removed.prepare(allowed, null)).rejects.toThrow("Unknown plugin");
+    await expect(removed.prepare(allowed, null)).rejects.toThrow("isn't installed");
   } finally {
-    snapshot.release();
+    await close();
+  }
+});
+
+test("a value a VM provider no longer declares stays out of runs and survives a save", async () => {
+  const { db, close } = await tempStore();
+  const cloud = definePlugin({
+    ...agent,
+    kind: "vm-provider",
+    name: "cloud",
+    vm: { label: "Cloud" },
+    settings: {
+      schemaVersion: 1,
+      scope: "workspace",
+      schema: { type: "object", properties: { mode: { type: "string" } } },
+      repoOverrideKeys: ["mode"],
+      secrets: [{ id: "token", credentialKind: "api-token", label: "Key" }],
+    },
+  });
+  const own = "vm-provider:cloud";
+  const host = pluginSettings(db, async () => "team", {
+    installations: [{ definition: cloud }],
+  });
+  try {
+    await savePluginValues(db, cloud, "team", { retired: "x" });
+    const { revision, values } = (await host.read("admin"))[own]!;
+    expect(values).toEqual({});
+    expect((await host.prepare())?.[0]?.values).toEqual({});
+    await expect(host.update("admin", own, revision, { retired: "y" })).rejects.toThrow(
+      "unknown setting",
+    );
+    await host.update("admin", own, revision, { mode: "fast" });
+    expect((await host.prepare())?.[0]?.values).toEqual({ mode: "fast" });
+    expect(await host.stored(own)).toEqual({ retired: "x", mode: "fast" });
+  } finally {
     await close();
   }
 });

@@ -1,5 +1,4 @@
 import { vmContract } from "./vm-provider-contract";
-import { hetznerVmSettings } from "../src/plugins/builtins/hetzner";
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   mkdirSync,
@@ -17,22 +16,24 @@ import {
   insertPluginPackageSteps,
   issueVmByIdSteps,
   noteRunnerSeenSteps,
+  openVmAllocationsSteps,
   readSettingSteps,
   recordRunnerHostStatusSteps,
   releaseIssueVmSteps,
   updateSettingSteps,
   vmAllocationForUpdateSteps,
 } from "../src/db";
-import { createIssueVmSweep, recordIssueVmSteps, startSetupVms } from "../src/issue-vm";
+import { createIssueVmSweep, recordIssueVmSteps } from "../src/issue-vm";
 import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
 import { vmSetupKey } from "../src/issue-vm/plugin-setup";
-import { startInstalledPlugins } from "../src/plugin-packages";
-import { createHetznerVmPlugin as bundledHetzner } from "../src/plugins";
+import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
+import { createHetznerVmPlugin as sourceHetzner } from "../packages/plugin-hetzner/src/plugin";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import { hetznerHost } from "./hetzner-setup";
 import { packagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 
 const vm = "paws-vm-hetzner-fixture";
@@ -79,16 +80,16 @@ type FixtureOptions = {
   loseFirewallResponse?: "before" | "after";
 };
 
-type Kind = "bundled" | "package";
-let packagedHetzner: typeof bundledHetzner;
+type Kind = "source" | "package";
+let packagedHetzner: typeof sourceHetzner;
 beforeAll(async () => {
   const built = (await packagedPlugin("hetzner")) as unknown as {
-    createHetznerVmPlugin: typeof bundledHetzner;
+    createHetznerVmPlugin: typeof sourceHetzner;
   };
   packagedHetzner = built.createHetznerVmPlugin;
 });
 
-function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "bundled") {
+function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "source") {
   const { name: vmName = vm } = fail;
   let startupData = "";
   const calls: Array<{ path: string; method: string | undefined; body?: unknown }> = [];
@@ -236,10 +237,10 @@ function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "bundled") {
   }
 
   const open = (
-    config: Readonly<Parameters<typeof bundledHetzner>[0]> = options,
-    boot?: Parameters<typeof bundledHetzner>[2],
+    config: Readonly<Parameters<typeof sourceHetzner>[0]> = options,
+    boot?: Parameters<typeof sourceHetzner>[2],
   ) =>
-    (kind === "package" ? packagedHetzner : bundledHetzner)(
+    (kind === "package" ? packagedHetzner : sourceHetzner)(
       config,
       {
         readToken: () => "fixture-only-token",
@@ -268,17 +269,16 @@ function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "bundled") {
   };
 }
 
-describe.each(["bundled", "package"] as const)("Hetzner / %s", (kind) => {
+describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
   const fixture = (fail?: FixtureOptions) => hetznerApi(fail, kind);
-  const createHetznerVmPlugin: typeof bundledHetzner = (...args) =>
-    (kind === "package" ? packagedHetzner : bundledHetzner)(...args);
+  const createHetznerVmPlugin: typeof sourceHetzner = (...args) =>
+    (kind === "package" ? packagedHetzner : sourceHetzner)(...args);
 
   test("Hetzner creates an unbooted server and verifies the firewall before first boot", async () => {
     const w = fixture();
-    const { adapter, capabilities, secret } = w.open();
+    const { adapter, capabilities } = w.open();
     expect(capabilities).toMatchObject({ exec: false, sleep: true, closeInbound: true });
     expect(Object.keys(adapter)).not.toContain("exec");
-    expect(secret.name).toBe("hetzner");
     expect(await adapter.status(vm)).toBe("missing");
     expect(await adapter.create(vm, { startupData: cloudInit, cpu: 2 }, "slot-1")).toEqual({
       id: "75",
@@ -934,9 +934,7 @@ describe.each(["bundled", "package"] as const)("Hetzner / %s", (kind) => {
     return {
       plugin: { ...plugin, runnerBootstrap },
       name: vm,
-      settings: hetznerVmSettings,
       quotaStatus: 403,
-      config: options,
       spec: { startupData: runnerBootstrap.render(bootContext) },
       check: plugin.checkKey,
     };
@@ -949,7 +947,6 @@ afterEach(async () => {
 });
 
 const asBuilt = (code: string) => code;
-type Copy = "bundled" | "installed";
 const runnerVersion = MINIMUM_RUNNER_VERSION.join(".");
 const savedSetup = JSON.stringify({
   installationId: "paws-0123456789abcdef",
@@ -1026,6 +1023,7 @@ async function switching(
     if (change !== asBuilt) expect(changed).not.toBe(built);
     const code = new TextEncoder().encode(changed);
     const sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex");
+    await seed(db, (q) => q.orm.delete(q.t.pluginPackage));
     await db.run((q) =>
       insertPluginPackageSteps(q, {
         package: manifest.package,
@@ -1041,41 +1039,41 @@ async function switching(
       }),
     );
   };
-  // Why: Each start is a Paws that was restarted, with the package installed or without it.
-  const start = async (copy: Copy) => {
-    const installed = await startInstalledPlugins({
+  // Why: Each start is a Paws that was restarted. "missing" is one without the package.
+  const start = async (state: "installed" | "refused" | "missing" = "installed") => {
+    const started = await startInstalledPlugins({
       store: db,
       folder: home,
-      off: copy === "bundled",
+      off: state === "missing",
       integrations: {},
       vmHost: host,
     });
-    expect({
-      starts: [...installed.starts.values()].flat().map(({ problem }) => problem ?? null),
-      vmProviders: installed.vmProviders.length,
-    }).toEqual(
-      copy === "installed" ? { starts: [null], vmProviders: 1 } : { starts: [], vmProviders: 0 },
+    expect([...started.starts.values()].flat().map(({ problem }) => problem)).toEqual(
+      {
+        installed: [null],
+        refused: ["This version lacks parts that Paws needs. Install another version."],
+        missing: [],
+      }[state],
     );
-    const { setupVms, vmProviders } = await startSetupVms(installed, host);
+    const { setupVms, vmProviders } = takeInstalledVms(started);
     expect(vmProviders).toEqual([]);
-    expect(setupVms).toHaveLength(1);
+    expect(setupVms).toHaveLength(state === "installed" ? 1 : 0);
     const plugin = setupVms[0]!;
     const unused = async () => {
       throw new Error("unused");
     };
     const drivers = createCloudIssueVmDrivers({
       store: db,
-      exeDevVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["exeDevVmAdapter"],
-      boatVmAdapter: {} as Parameters<typeof createCloudIssueVmDrivers>[0]["boatVmAdapter"],
+      remoteVms: [],
+      preparedVms: [],
       readToken: () => null,
       bootstrap: unused,
       setupVms,
     });
     return {
       plugin,
-      fromPackage: installed.vmProviders[0] === plugin,
       sweep: (now = Date.now) =>
-        createIssueVmSweep(db, { drivers, now, canPlace: () => plugin.canPlace() })(),
+        createIssueVmSweep(db, { drivers, now, canPlace: () => plugin?.canPlace() ?? false })(),
     };
   };
   return {
@@ -1093,75 +1091,75 @@ async function switching(
   };
 }
 
-test.each([
-  ["bundled", "installed"],
-  ["installed", "bundled"],
-] as [Copy, Copy][])(
-  "a server that the %s copy made is known and deleted by the %s copy",
-  async (from, to) => {
-    const w = await switching();
-    await w.install();
-    const before = await w.start(from);
-    await before.sweep();
-    expect((await w.row())?.state).toBe("awake");
-    const open = await w.bill();
-    expect(open).toMatchObject({
-      installationId: "paws-0123456789abcdef",
-      serverType: "cpx22",
-      location: "hel1",
-      hourlyUsdMicros: 42_000,
-      serverId: "75",
-      primaryIpv4Id: "80",
-      primaryIpv6Id: "81",
-      endedAt: null,
-    });
-    const claim = await w.setting("hetzner.firewall.claim.paws-0123456789abcdef");
-    expect(claim).not.toBeNull();
+test("a server stays known and keeps its cost record without the package, which deletes it once it is back", async () => {
+  const w = await switching();
+  await w.install();
+  await (await w.start()).sweep();
+  expect((await w.row())?.state).toBe("awake");
+  const open = await w.bill();
+  expect(open).toMatchObject({
+    installationId: "paws-0123456789abcdef",
+    serverType: "cpx22",
+    location: "hel1",
+    hourlyUsdMicros: 42_000,
+    serverId: "75",
+    primaryIpv4Id: "80",
+    primaryIpv6Id: "81",
+    endedAt: null,
+  });
+  const claim = await w.setting("hetzner.firewall.claim.paws-0123456789abcdef");
+  expect(claim).not.toBeNull();
+  const counted = async () => (await w.db.run((q) => openVmAllocationsSteps(q, "hetzner"))).length;
 
-    const after = await w.start(to);
-    expect([before.fromPackage, after.fromPackage]).toEqual([
-      from === "installed",
-      to === "installed",
-    ]);
-    expect(await after.plugin.setup.values()).toEqual(await before.plugin.setup.values());
-    expect(after.plugin.setup.note()).toBe(before.plugin.setup.note());
-    expect(after.plugin.setup.size).toEqual(before.plugin.setup.size);
-    expect(after.plugin.canPlace()).toBe(true);
-    await after.sweep();
-    expect((await w.row())?.state).toBe("awake");
-    expect(await w.bill()).toEqual(open);
+  const calls = w.api.calls.length;
+  const without = await w.start("missing");
+  await without.sweep();
+  expect(await w.release()).toBe(true);
+  for (let pass = 1; pass < 4; pass++) await without.sweep(() => Date.now() + pass * 600_000);
+  expect(await w.row()).toMatchObject({ deletedAt: null });
+  expect(await w.bill()).toEqual(open);
+  expect(await counted()).toBe(1);
+  expect(w.api.calls).toHaveLength(calls);
 
-    expect(w.api.count("DELETE", "/servers/75")).toBe(0);
-    expect(await w.release()).toBe(true);
-    // Why: The first pass marks the VM for deletion, the second deletes it.
-    await after.sweep();
-    await after.sweep();
-    expect((await w.row())?.state).toBe("deleted");
-    expect(await w.bill()).toMatchObject({
-      ...open,
-      endedAt: expect.any(Number),
-      cleanup: "deleted",
-    });
-    expect(w.api.count("POST", "/servers")).toBe(1);
-    expect(w.api.count("POST", "/firewalls")).toBe(1);
-    expect(w.api.count("DELETE", "/servers/75")).toBe(1);
-    expect(await w.setting("vm-provider.hetzner.setup")).toBe(savedSetup);
-    expect(await w.setting("hetzner.firewall.claim.paws-0123456789abcdef")).toBe(claim);
-  },
-);
+  const back = await w.start();
+  expect(back.plugin.canPlace()).toBe(true);
+  for (let pass = 4; pass < 7; pass++) await back.sweep(() => Date.now() + pass * 600_000);
+  expect((await w.row())?.state).toBe("deleted");
+  expect(await w.bill()).toMatchObject({
+    ...open,
+    endedAt: expect.any(Number),
+    cleanup: "deleted",
+  });
+  expect(await counted()).toBe(0);
+  expect(w.api.count("POST", "/servers")).toBe(1);
+  expect(w.api.count("POST", "/firewalls")).toBe(1);
+  expect(w.api.count("DELETE", "/servers/75")).toBe(1);
+  expect(await w.setting("vm-provider.hetzner.setup")).toBe(savedSetup);
+  expect(await w.setting("hetzner.firewall.claim.paws-0123456789abcdef")).toBe(claim);
+});
 
-test("the installed copy finds and deletes a server whose create reply was lost before the switch", async () => {
+test("a server whose create reply was lost is found and deleted after a restart", async () => {
   const w = await switching({ loseCreateReply: true });
   await w.install();
-  await (await w.start("bundled")).sweep();
+  await (await w.start()).sweep();
   expect(await w.bill()).toMatchObject({ serverId: null, endedAt: null });
-  const after = await w.start("installed");
-  expect(after.fromPackage).toBe(true);
+  const after = await w.start();
   for (let pass = 1; pass < 4; pass++) await after.sweep(() => Date.now() + pass * 600_000);
   expect((await w.row())?.state).toBe("deleted");
   expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
   expect(w.api.count("POST", "/servers")).toBe(1);
   expect(w.api.count("DELETE", "/servers/75")).toBe(1);
+});
+
+test("Paws starts no server once its package is removed, also before the restart", async () => {
+  const w = await switching();
+  await w.install();
+  const running = await w.start();
+  await seed(w.db, (q) => q.orm.delete(q.t.pluginPackage));
+  expect(running.plugin.canPlace()).toBe(true);
+  await running.sweep();
+  expect(await w.bill()).toBeNull();
+  expect(w.api.count("POST", "/servers")).toBe(0);
 });
 
 test("installing the package turns nothing on", async () => {
@@ -1170,8 +1168,7 @@ test("installing the package turns nothing on", async () => {
   const off = await switching({}, JSON.stringify({ ...JSON.parse(savedSetup), placement: false }));
   await off.install();
   for (const w of [empty, off]) {
-    const { plugin, fromPackage, sweep } = await w.start("installed");
-    expect(fromPackage).toBe(true);
+    const { plugin, sweep } = await w.start();
     expect(plugin.canPlace()).toBe(false);
     await sweep();
     expect(await w.bill()).toBeNull();
@@ -1187,42 +1184,52 @@ const changed = (statement: string) => (code: string) =>
   );
 
 test.each([
-  ["can't delete a server", "p.billing={...p.billing,deleteOwned:undefined}"],
-  ["has no installation ID", "p.billing={...p.billing,installationId:undefined}"],
-  ["has another installation ID", 'p.billing={...p.billing,installationId:"other"}'],
-  [
-    "bills another location",
-    'p.billing={...p.billing,allocation:{...p.billing.allocation,location:"ash"}}',
-  ],
+  ["can't delete a server", "p.billing={...p.billing,deleteOwned:undefined}", "refused"],
+  ["has no installation ID", "p.billing={...p.billing,installationId:undefined}", "refused"],
   [
     "names servers differently",
     'p.definition={...p.definition,vm:{...p.definition.vm,namePrefix:"other-"}}',
+    "refused",
   ],
   [
     "starts a server before it's protected",
     "p.runnerBootstrap={...p.runnerBootstrap,plan:()=>({startPoweredOff:false})}",
+    "refused",
   ],
-  ["can't write the start-up data", "p.runnerBootstrap={...p.runnerBootstrap,render:undefined}"],
-  ["offers no size", "p.catalogue={...p.catalogue,sizes:()=>[]}"],
-  ["bills only while awake", 'p.catalogue={...p.catalogue,billedWhile:"awake"}'],
-  ["has no form", "p.setup={...p.setup,description:undefined}"],
-  ["can't use the saved settings", "p.setup={...p.setup,ready:false}"],
-])("Paws keeps its own copy when the installed one %s", async (_name, statement) => {
-  const w = await switching();
-  await w.install(changed(statement));
-  await (await w.start("bundled")).sweep();
-  const { plugin, fromPackage, sweep } = await w.start("installed");
-  expect(fromPackage).toBe(false);
-  expect(plugin.setup.ready).toBe(true);
-  expect(plugin.canPlace()).toBe(true);
-  expect(await w.release()).toBe(true);
-  await sweep();
-  await sweep();
-  expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
-  expect(w.api.count("DELETE", "/servers/75")).toBe(1);
-});
+  [
+    "can't write the start-up data",
+    "p.runnerBootstrap={...p.runnerBootstrap,render:undefined}",
+    "refused",
+  ],
+  ["offers no size", "p.catalogue={...p.catalogue,sizes:()=>[]}", "refused"],
+  ["bills only while awake", 'p.catalogue={...p.catalogue,billedWhile:"awake"}', "refused"],
+  ["can't tell that its settings changed", "p.setup={...p.setup,current:undefined}", "refused"],
+  ["has another installation ID", 'p.billing={...p.billing,installationId:"other"}', "installed"],
+  ["can't use the saved settings", "p.setup={...p.setup,ready:false}", "installed"],
+] as [string, string, "refused" | "installed"][])(
+  "a server stays open while the installed package %s",
+  async (_name, statement, state) => {
+    const w = await switching();
+    await w.install();
+    await (await w.start()).sweep();
+    const open = await w.bill();
+    expect(await w.release()).toBe(true);
 
-test("the operator's own settings work the same with both copies", async () => {
+    await w.install(changed(statement));
+    const { sweep } = await w.start(state);
+    for (let pass = 1; pass < 4; pass++) await sweep(() => Date.now() + pass * 600_000);
+    expect(await w.row()).toMatchObject({ deletedAt: null });
+    expect(await w.bill()).toEqual(open);
+    expect(w.api.count("DELETE", "/servers/75")).toBe(0);
+
+    await w.install();
+    const good = await w.start();
+    for (let pass = 4; pass < 7; pass++) await good.sweep(() => Date.now() + pass * 600_000);
+    expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
+  },
+);
+
+test("the operator's own settings start a server and delete it after a restart", async () => {
   const { serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros, ...rest } = JSON.parse(savedSetup);
   const profile = JSON.stringify({
     ...rest,
@@ -1241,29 +1248,23 @@ test("the operator's own settings work the same with both copies", async () => {
       expiresAt: Date.now() + 300_000,
     },
   });
-  for (const [from, to] of [
-    ["bundled", "installed"],
-    ["installed", "bundled"],
-  ] as const) {
-    const w = await switching({}, null, profile);
-    await w.install();
-    const before = await w.start(from);
-    await before.sweep();
-    expect(await w.bill()).toMatchObject({ serverId: "75", endedAt: null });
-    const after = await w.start(to);
-    expect(after.fromPackage).toBe(to === "installed");
-    expect(after.plugin.setup).toMatchObject({ firstKeyOnly: true, ready: true });
-    expect(after.plugin.setup.note()).toBe("Token configured.");
-    expect(await w.release()).toBe(true);
-    await after.sweep();
-    await after.sweep();
-    expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
-  }
+  const w = await switching({}, null, profile);
+  await w.install();
+  await (await w.start()).sweep();
+  expect(await w.bill()).toMatchObject({ serverId: "75", endedAt: null });
+  const { plugin, sweep } = await w.start();
+  expect(plugin.setup).toMatchObject({ firstKeyOnly: true, ready: true });
+  expect(plugin.setup.note()).toBe("Token configured.");
+  expect(await w.release()).toBe(true);
+  await sweep();
+  await sweep();
+  expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
 });
 
-test("settings that a newer copy extended still work, so its server can be deleted", async () => {
+test("settings that a newer version extended still work, so its server can be deleted", async () => {
   const w = await switching({}, JSON.stringify({ ...JSON.parse(savedSetup), later: true }));
-  const { plugin, sweep } = await w.start("bundled");
+  await w.install();
+  const { plugin, sweep } = await w.start();
   expect(plugin.setup.ready).toBe(true);
   await sweep();
   expect(await w.release()).toBe(true);
@@ -1272,20 +1273,20 @@ test("settings that a newer copy extended still work, so its server can be delet
   expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
 });
 
-test("an installed copy that alone can read the saved settings runs and deletes the server", async () => {
+test("a version that can read the saved settings again deletes the server", async () => {
   const w = await switching();
-  await (await w.start("bundled")).sweep();
+  await w.install();
+  await (await w.start()).sweep();
   expect(await w.release()).toBe(true);
   await w.save(savedSetup.replace('"architecture"', '"arch"'));
-  expect((await w.start("bundled")).plugin.setup.ready).toBe(false);
+  expect((await w.start()).plugin.setup.ready).toBe(false);
   await w.install((code) =>
     code.replace(
       /,(\w+) as default\};?\s*$/,
       `};export default ({vm})=>$1({vm:{...vm,setup:{...vm.setup,read:async(name)=>(await vm.setup.read(name))?.replace('"arch"','"architecture"')??null}}})`,
     ),
   );
-  const { fromPackage, sweep } = await w.start("installed");
-  expect(fromPackage).toBe(true);
+  const { sweep } = await w.start();
   await sweep();
   await sweep();
   expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
@@ -1294,45 +1295,41 @@ test("an installed copy that alone can read the saved settings runs and deletes 
 test("a server that is still open when its settings can't be read is named, and never forgotten", async () => {
   const w = await switching();
   await w.install();
-  await (await w.start("bundled")).sweep();
+  await (await w.start()).sweep();
   const open = await w.bill();
   expect(await w.release()).toBe(true);
   await w.save("not JSON");
-  for (const copy of ["bundled", "installed"] as const) {
-    const { plugin, sweep } = await w.start(copy);
-    expect(plugin.setup.note()).toContain("still open and costs money");
-    await sweep();
-    await sweep();
-    expect(
-      await plugin.setup.save({
-        location: "hel1",
-        serverType: "cpx22",
-        serverHourlyUsd: "0.04",
-        ipv4HourlyUsd: "0.002",
-      }),
-    ).toBe(plugin.setup.note());
-  }
+  const { plugin, sweep } = await w.start();
+  expect(plugin.setup.note()).toContain("still open and costs money");
+  await sweep();
+  await sweep();
+  expect(
+    await plugin.setup.save({
+      location: "hel1",
+      serverType: "cpx22",
+      serverHourlyUsd: "0.04",
+      ipv4HourlyUsd: "0.002",
+    }),
+  ).toBe(plugin.setup.note());
   expect(await w.bill()).toEqual(open);
   expect(await w.setting("vm-provider.hetzner.setup")).toBe("not JSON");
 
   await w.save(savedSetup);
-  const { sweep } = await w.start("installed");
-  await sweep();
-  await sweep();
+  const again = await w.start();
+  await again.sweep();
+  await again.sweep();
   expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
 });
 
 test("settings that Paws can't read don't stop it, and it creates and forgets nothing", async () => {
   const w = await switching({}, "not JSON");
   await w.install();
-  for (const copy of ["bundled", "installed"] as const) {
-    const { plugin, sweep } = await w.start(copy);
-    expect(plugin.setup.note()).toBe(
-      "Paws could not load the saved Hetzner settings. Save them again.",
-    );
-    expect(plugin.canPlace()).toBe(false);
-    await sweep();
-  }
+  const { plugin, sweep } = await w.start();
+  expect(plugin.setup.note()).toBe(
+    "Paws could not load the saved Hetzner settings. Save them again.",
+  );
+  expect(plugin.canPlace()).toBe(false);
+  await sweep();
   expect(w.api.calls).toEqual([]);
   expect(await w.setting("vm-provider.hetzner.setup")).toBe("not JSON");
 });
@@ -1345,4 +1342,15 @@ test("a plugin reaches only the settings of its own provider, and only Hetzner g
   const { host } = await switching();
   expect(host("boat").setup).toBeUndefined();
   expect(host("hetzner").setup).toBeDefined();
+});
+
+test("only the plugin's own code calls Hetzner's API", () => {
+  const root = join(import.meta.dir, "..");
+  const callers = [...new Bun.Glob("{src,packages}/**/*.{ts,tsx}").scanSync(root)].filter(
+    (file) =>
+      !file.includes("node_modules") &&
+      !file.includes("/dist/") &&
+      readFileSync(join(root, file), "utf8").includes("api.hetzner.cloud"),
+  );
+  expect(callers).toEqual(["packages/plugin-hetzner/src/client.ts"]);
 });

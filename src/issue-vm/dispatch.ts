@@ -19,6 +19,7 @@ import {
   reusableIssueVmSteps,
   reuseIssueVmSteps,
   runnerStandingSteps,
+  runnerOccupancySteps,
   taskNeedsNoRepositorySteps,
   undeletedFailedIssueVmsSteps,
   workPayerSteps,
@@ -33,7 +34,7 @@ import {
   type VmHostRow,
 } from "../db";
 import type { RepositoryBinding, VmProviderCatalogue } from "../core";
-import { readVmProviderToken, vmProviders, type VmSizes } from "../config";
+import { readVmProviderToken, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
 import { MICROVM_SIZES, vmHostFits } from "../vm-hosts";
 import type { RepositoryVm } from "../repository-config";
@@ -60,6 +61,7 @@ import {
   type IssueVmDriver,
   type IssueVmPhaseObserver,
 } from "./lifecycle";
+import { issueVmAgentSteps } from "./agent-ready";
 import { createHostIssueVmDriver } from "./host";
 import { createCloudIssueVmDrivers, type CloudIssueVmDriverOptions } from "./cloud";
 import { createIssueVmDeleter, issueVmIdleCutoffSteps } from "./delete";
@@ -173,7 +175,7 @@ function* configuredProvidersSteps(
   const configuredHosts = providers.includes("host")
     ? yield* workspaceVmHostsSteps(q, workspaceId)
     : [];
-  const catalogues: readonly VmProviderCatalogue[] = q.vmProviders ?? vmProviders();
+  const catalogues: readonly VmProviderCatalogue[] = q.vmProviders ?? [];
   const cloudProviders = catalogues.filter(
     ({ id, verifiesInbound, catalogue, allocationLedger }) =>
       verifiesInbound !== false &&
@@ -336,6 +338,12 @@ function* testSizedSteps(
   return limitTestGrowth(base, desired, sizes);
 }
 
+function* creatingWaitSteps(q: Q, vm: IssueVm) {
+  const agent = vm.runnerId === null ? null : yield* issueVmAgentSteps(q, vm);
+  if (!agent || agent.ready) return "Waiting for its issue VM to be created";
+  return `Waiting for its issue VM: ${agent.line}`;
+}
+
 export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps<IssueVmPlacement> {
   let latest = yield* latestItemIssueVmSteps(q, given.itemId);
   if (given.create !== false && !hasLiveIssueVm(latest)) {
@@ -346,7 +354,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     latest &&
     latest.deletedAt === null &&
     latest.provider !== "host" &&
-    !(q.vmProviders ?? vmProviders()).some((p) => p.id === latest?.provider)
+    !q.vmProviders?.some((p) => p.id === latest?.provider)
   )
     return { wait: "The plugin for this VM is missing" };
   if (
@@ -416,8 +424,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       ? yield* fixWorkPayerSteps(q, workspaceId, itemId)
       : yield* workPayerSteps(q, workspaceId, itemId);
     const candidate =
-      (q.vmProviders ?? vmProviders()).find((p) => p.id === chosen.provider)?.reuseSleeping ===
-      false
+      (q.vmProviders ?? []).find((p) => p.id === chosen.provider)?.reuseSleeping === false
         ? null
         : yield* reusableIssueVmSteps(q, {
             ...request,
@@ -454,7 +461,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
       return {
         wait:
           latest.state === "creating"
-            ? "Waiting for its issue VM to be created"
+            ? yield* creatingWaitSteps(q, latest)
             : "Waiting for its issue VM to wake",
       };
     }
@@ -485,7 +492,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
     return {
       wait:
         vm.state === "creating"
-          ? "Waiting for its issue VM to be created"
+          ? yield* creatingWaitSteps(q, vm)
           : vm.state === "deleting"
             ? "Waiting for its old issue VM to be deleted"
             : "Waiting for its issue VM to wake",
@@ -512,6 +519,17 @@ function* followIssueVmItemsSteps(
     if (onPhase) yield* onPhase(q, vm.itemId, now);
     const drain = itemState === "queued" && canPlace?.(vm.provider) === false;
     if (drain || !ISSUE_VM_KEEP_ITEM_STATES.includes(itemState)) {
+      if (itemState === "cancelled" && vm.runnerId && vm.want === "awake") {
+        const runner = yield* runnerStandingSteps(q, vm.runnerId);
+        if (
+          runner?.status === "active" &&
+          runner.revokedAt === null &&
+          runner.lastSeenAt !== null &&
+          runner.lastSeenAt > now - RUNNER_ONLINE_MS &&
+          (yield* runnerOccupancySteps(q, vm.runnerId, now)).occupied > 0
+        )
+          continue;
+      }
       if (yield* requestIssueVmAsleepSteps(q, { itemId: vm.itemId }))
         journal(`issue_vm_sleep_requested vm=${vm.id} item=${vm.itemId} state=${itemState}`);
     } else if (itemState !== "queued" && vm.want === "asleep")

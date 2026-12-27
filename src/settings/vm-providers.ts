@@ -1,33 +1,25 @@
 import {
-  verifyVmWorkspaceAdmin,
-  VmConfigurationRefused,
-  vmConfigurationPatch,
-  vmConfigurationView,
-  type VmPluginSettings,
-} from "./vm-plugin-configuration";
-import {
   loadSettings,
   MEMBER_VM_PROVIDERS,
   writeMemberVmProviderOff,
   savedVmProviderKeys,
-  vmProviderInfo,
   vmProviderTokenStatus,
 } from "../config";
 import {
   vmProviderCheckSteps,
   workspaceIssueVmProvidersSteps,
-  issueVmSpendSettingsSteps,
-  clearIssueVmSnapshotSteps,
   type Db,
   type VmProviderCheckRow,
   type VmProviderKeyName,
 } from "../db";
 import { journalCaught } from "../journal";
+import { knownVm } from "../plugins";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 import {
   KEYS,
   keyName,
+  mayClearKey,
   VM_PROVIDER_CHECK_BOUND_MS,
   type VmProviderCheckService,
 } from "./runner-vm-keys";
@@ -44,7 +36,6 @@ type VmPluginEntry = {
   canCheck?: boolean;
   canPlace: boolean;
   note?: string;
-  configuration?: VmPluginSettings;
   operatorStatus?: { set: boolean; off: boolean };
 };
 
@@ -67,14 +58,7 @@ export type VmProvidersSettingsOptions = {
 const checked = Object.values(KEYS).map((k) => k.check);
 const isProviderKey = (name: unknown): name is string =>
   typeof name === "string" && checked.includes(name);
-async function snapshots(options: VmProvidersSettingsOptions) {
-  const actor = settingsActor(options);
-  if (!actor || !(await verifyVmWorkspaceAdmin(options.store)(actor))) return {};
-  return (
-    (await options.store.run((q) => issueVmSpendSettingsSteps(q, actor.workspaceId)))?.snapshots ??
-    {}
-  );
-}
+
 export async function handleVmProvidersSettingsRequest(
   request: Request,
   options: VmProvidersSettingsOptions,
@@ -100,61 +84,6 @@ export async function handleVmProvidersSettingsRequest(
     return status(options);
   }
   const provider = body?.provider;
-  if (body && Object.hasOwn(body, "configuration")) {
-    if (typeof provider !== "string" || Object.keys(body).length !== 2)
-      return json({ error: "Name a VM plugin and its configuration fields." }, 400);
-    const settings = options.pluginCatalogue?.()?.find(({ id }) => id === provider)?.configuration;
-
-    const actor = settingsActor(options);
-    if (
-      !actor ||
-      !options.trustedOrigin ||
-      request.headers.get("origin") !== options.trustedOrigin ||
-      (settings && !(await settings.canEdit(actor)))
-    )
-      return json({ error: "You cannot edit this provider's configuration." }, 403);
-    if (!settings) {
-      const raw = body.configuration;
-      if (
-        options.pluginCatalogue?.()?.some((p) => p.id === provider) ||
-        !raw ||
-        typeof raw !== "object" ||
-        Object.keys(raw).length !== 1 ||
-        !("snapshot" in raw) ||
-        raw.snapshot !== null ||
-        !Object.hasOwn(await snapshots(options), provider)
-      )
-        return json({ error: "This provider has no editable settings." }, 404);
-      await options.store.run((q) =>
-        clearIssueVmSnapshotSteps(q, {
-          workspaceId: actor.workspaceId,
-          updatedBy: actor.userId,
-          now: now(),
-          provider,
-        }),
-      );
-      await options.audit("settings.vm_providers", `Removed snapshot for ${provider}`);
-      return status(options);
-    }
-    const patch = vmConfigurationPatch(settings.description, body.configuration);
-    if (!patch)
-      return json({ error: "Check the provider's configuration fields and try again." }, 400);
-    try {
-      await settings.save(actor, patch);
-    } catch (error) {
-      if (error instanceof VmConfigurationRefused) return json({ error: error.message }, 400);
-      return json(
-        {
-          error:
-            "Provider configuration could not be saved. Refresh its status before trying again.",
-        },
-        409,
-      );
-    }
-    await options.audit("settings.vm_providers", `Updated configuration for ${provider}`);
-    return status(options);
-  }
-
   if (provider === "tailscale")
     return json({ error: "Tailscale can't be turned off: every provider needs it." }, 400);
   if (
@@ -174,12 +103,6 @@ export async function handleVmProvidersSettingsRequest(
   }
   await options.audit("settings.vm_providers", `Turned ${provider} ${body.off ? "off" : "on"}`);
   return status(options);
-}
-
-function settingsActor(options: VmProvidersSettingsOptions) {
-  return options.workspaceId !== undefined && options.userId !== undefined
-    ? { workspaceId: options.workspaceId, userId: options.userId }
-    : undefined;
 }
 
 const inFlight = new WeakMap<VmProviderCheckService, Map<VmProviderKeyName, Promise<void>>>();
@@ -213,23 +136,22 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
   }
   const catalogue = options.pluginCatalogue?.() ?? null;
   const saved = catalogue ? savedVmProviderKeys(options.home) : [];
-  const snapshot: Record<string, string | null> = catalogue ? await snapshots(options) : {};
   const issues =
     catalogue && options.workspaceId
       ? await options.store.run((q) => workspaceIssueVmProvidersSteps(q, options.workspaceId!))
       : [];
-  const absent = [
-    ...new Set([...saved, ...off, ...Object.keys(snapshot).filter((k) => snapshot[k]), ...issues]),
-  ].filter(
+  const absent = [...new Set([...saved, ...off, ...issues])].filter(
     (id) => catalogue && id !== "host" && id !== "tailscale" && !catalogue.some((p) => p.id === id),
   );
+  const clearable = new Set<string>();
+  for (const id of saved) if (await mayClearKey(options, id)) clearable.add(id);
   const missing: VmPluginEntry[] = absent.map((id) => ({
     id,
-    label: vmProviderInfo(id)?.label ?? id,
+    label: knownVm(id)?.label ?? id,
     installed: false,
     canPlace: false,
-    ...(saved.includes(id)
-      ? { credential: { key: keyName(id), label: id + " key", help: "" } }
+    ...(clearable.has(id)
+      ? { credential: { key: keyName(id), label: knownVm(id)?.keyLabel ?? id + " key", help: "" } }
       : {}),
   }));
   const plugins = [...(catalogue ?? []), ...missing];
@@ -256,32 +178,17 @@ async function status(options: VmProvidersSettingsOptions): Promise<Response> {
 
   return json({
     ...Object.fromEntries(entries.filter(([id]) => isProviderKey(id))),
-    plugins: await Promise.all(
-      plugins.map(async ({ operatorStatus, configuration, ...plugin }) => ({
-        ...(configuration
-          ? { configuration: await vmConfigurationView(configuration, settingsActor(options)) }
-          : plugin.installed === false && snapshot[plugin.id]
-            ? {
-                configuration: {
-                  scope: "workspace",
-                  restartRequired: false,
-                  canEdit: true,
-                  fields: [],
-                  values: { snapshot: snapshot[plugin.id] },
-                },
-              }
-            : {}),
-        ...plugin,
-        ...(plugin.installed !== false && options.checks.canCheck?.(plugin.id)
-          ? { canCheck: true }
-          : {}),
-        status: byId[plugin.id] ?? {
-          set: operatorStatus?.set ?? false,
-          off: operatorStatus?.off ?? true,
-          check: null,
-        },
-      })),
-    ),
+    plugins: plugins.map(({ operatorStatus, ...plugin }) => ({
+      ...plugin,
+      ...(plugin.installed !== false && options.checks.canCheck?.(plugin.id)
+        ? { canCheck: true }
+        : {}),
+      status: byId[plugin.id] ?? {
+        set: operatorStatus?.set ?? false,
+        off: operatorStatus?.off ?? true,
+        check: null,
+      },
+    })),
     nextCheckAt: await options.checks.nextCheckAt(),
   });
 }

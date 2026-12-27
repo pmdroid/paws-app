@@ -1,3 +1,4 @@
+import { ownAgent } from "./plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -217,7 +218,8 @@ test("turning extra usage on re-checks a spent account at once and places the he
     store: db,
     secretsDir,
     now: () => at,
-    provider: () => ({
+    provider: (name) => ({
+      ...ownAgent(name),
       usage: async () => {
         reads++;
         return { state: "ok", limits };

@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import {
-  ProvisioningError,
-  type ExeDevFetch,
-  type ProvisioningErrorCode,
-  type VmState,
-} from "../src/provisioning";
-import { BOAT_ENDPOINT, createBoat, hasBoatCode } from "../src/plugins";
+import { ProvisioningError, type ProvisioningErrorCode, type VmState } from "../src/provisioning";
+import { type ExeDevFetch } from "../packages/plugin-exe-dev/src/client";
+import { BOAT_ENDPOINT, createBoat, hasBoatCode } from "../packages/plugin-boat/src/plugin";
 
 const TOKEN = "boat_fake-test-key-0123456789";
 const ID = "bx_a1b2c3d4";

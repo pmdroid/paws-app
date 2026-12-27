@@ -1,3 +1,4 @@
+import "../linear-engine";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, chmodSync, existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -122,6 +123,7 @@ const source = {
   PAWS_PORT: String(port),
   PAWS_HOST: "127.0.0.1",
   PAWS_PUBLIC_DASHBOARD: "1",
+  PAWS_SIGN_IN: "linear",
   PAWS_PUBLIC_URL: origin,
   PAWS_TLS_KEY_PATH: key,
   PAWS_TLS_CERT_PATH: cert,

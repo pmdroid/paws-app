@@ -1,5 +1,19 @@
 import type { AgentApiKeySignIn } from "./agent-api";
 
+export function openRouterSignIn(
+  request?: (url: string, init?: RequestInit) => Promise<Response>,
+): AgentApiKeySignIn {
+  return {
+    ...defineApiKeySignIn(
+      "OpenRouter",
+      "https://openrouter.ai/api/v1/key",
+      (key) => ({ Authorization: `Bearer ${key}` }),
+      request,
+    ),
+    id: "openrouter",
+  };
+}
+
 export function defineApiKeySignIn(
   vendor: string,
   url: string,

@@ -1,6 +1,6 @@
 import { isProviderOrder, providerOrderSteps, saveProviderOrderSteps } from "./provider-order";
 import { issueVmProviderPhase } from "./phase";
-import { configFromSections, issueVmSettings, vmProviders } from "../config";
+import { configFromSections, issueVmSettings } from "../config";
 import {
   activeIssueVmGrantsSteps,
   auditWorkspaceAccessSteps,
@@ -22,7 +22,7 @@ import {
 import { journalCaught } from "../journal";
 import { json, localRequest, readJson, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { issueVmCatalog } from "./resources";
+import { issueVmCatalog, issueVmProviderLabel } from "./resources";
 import { DEFAULT_MONTHLY_LIMIT_USD, issueVmSpendSteps } from "./spend";
 
 export const ISSUE_VMS_PATH = "/api/runners/issue-vms";
@@ -60,7 +60,7 @@ export async function handleIssueVmListRequest(
   db: Db,
   principal: WorkspacePrincipal,
   sessionIds: readonly string[],
-  providers: Providers = vmProviders(),
+  providers: Providers = [],
 ): Promise<Response> {
   if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
   const scope = isWorkspaceAdmin(principal.role) ? undefined : sessionIds;
@@ -68,14 +68,12 @@ export async function handleIssueVmListRequest(
   const vms = await db.run((q) => listIssueVmsSteps(q, principal.workspaceId, failedSince, scope));
   return json({
     vms: vms.map(({ generation, providerProgress, providerVmId, ...row }) => {
-      const info = providers.find((p) => p.id === row.provider);
       const vm = {
         ...row,
-        ...(info
-          ? { providerLabel: info.label }
-          : row.provider === "host"
-            ? {}
-            : { installed: false, ...(scope === undefined ? { providerVmId } : {}) }),
+        ...issueVmProviderLabel(row.provider, providers),
+        ...(row.provider === "host" || providers.some(({ id }) => id === row.provider)
+          ? {}
+          : { installed: false, ...(scope === undefined ? { providerVmId } : {}) }),
       };
       const progress = issueVmProviderPhase({
         ...vm,
@@ -170,7 +168,7 @@ function parseSpend(body: unknown): SpendChanges | string {
   if (typeof body !== "object" || body === null) return "Expected a JSON object";
   const { monthlyLimitUsd, snapshots } = body as Record<string, unknown>;
   const changes: SpendChanges = {};
-  if (snapshots !== undefined) return "Change provider snapshots in Settings › Runner VMs.";
+  if (snapshots !== undefined) return "Change provider snapshots in Workspace › Plugins.";
   if (monthlyLimitUsd !== undefined) {
     const limit = amount(monthlyLimitUsd, "monthlyLimitUsd");
     if (typeof limit === "string") return limit;
@@ -186,13 +184,11 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
   function* current(q: Q) {
     return {
       ...(yield* issueVmSpendSteps(q, { workspaceId, at: now })),
-      catalog: issueVmCatalog(q.vmProviders ?? vmProviders()),
+      catalog: issueVmCatalog(q.vmProviders ?? []),
     };
   }
   const read = () => db.run(current);
-  const response = ({ snapshots: _snapshots, ...spend }: Awaited<ReturnType<typeof read>>) =>
-    json(spend);
-  if (request.method === "GET") return response(await read());
+  if (request.method === "GET") return json(await read());
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
@@ -204,7 +200,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     changes = "Expected a JSON body";
   }
   if (typeof changes === "string") return json({ error: changes }, 400);
-  if (Object.keys(changes).length === 0) return response(await read());
+  if (Object.keys(changes).length === 0) return json(await read());
   const update = changes;
   const saved = await db.transaction(function* (q) {
     yield* saveIssueVmSpendSettingsSteps(q, {
@@ -223,7 +219,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     });
     return yield* current(q);
   });
-  return response(saved);
+  return json(saved);
 }
 
 function describe(name: string | null, userId: string, grant: { limit: number; endsAt: number }) {

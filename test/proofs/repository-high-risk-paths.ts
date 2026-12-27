@@ -26,7 +26,7 @@ export default {
         ]
       : [],
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const waiting = await proof.waitFor(
       "the published candidate waits for approval",
       async () =>

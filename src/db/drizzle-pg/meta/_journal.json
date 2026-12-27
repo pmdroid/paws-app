@@ -1499,6 +1499,48 @@
       "when": 1798298248806,
       "tag": "0213_local_acceptance",
       "breakpoints": true
+    },
+    {
+      "idx": 214,
+      "version": "7",
+      "when": 1798318779849,
+      "tag": "0214_stored_sign_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 215,
+      "version": "7",
+      "when": 1798322656025,
+      "tag": "0215_cost_budget",
+      "breakpoints": true
+    },
+    {
+      "idx": 216,
+      "version": "7",
+      "when": 1798322765861,
+      "tag": "0216_alert_outbox_target",
+      "breakpoints": true
+    },
+    {
+      "idx": 217,
+      "version": "7",
+      "when": 1798326399179,
+      "tag": "0217_workspace_admin_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 218,
+      "version": "7",
+      "when": 1798329686165,
+      "tag": "0218_plugin_package_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 219,
+      "version": "7",
+      "when": 1798350592414,
+      "tag": "0219_agent_account_route",
+      "breakpoints": true
     }
   ]
 }

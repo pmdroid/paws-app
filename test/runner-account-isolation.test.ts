@@ -353,3 +353,35 @@ test("a login replacement for another Codex account blocks the rate check", asyn
       rmSync(dirname(dir), { recursive: true, force: true });
   }
 });
+
+test("the runner binds a routed key to the signed account before installing it", () => {
+  const root = runnerHomeRoot("paws-routed-");
+  const credentials = runnerAgentCredentials(root);
+  const route = {
+    accountId: a.accountId,
+    method: "openrouter",
+    revision: 2,
+    agent: "claude",
+    model: "example/one:free",
+  } as const;
+  const account = { ...a, route };
+  const file = (saved?: unknown) => ({
+    path: ".paws/api-key.json",
+    data: Buffer.from(
+      JSON.stringify({ kind: "api_key", agent: "claude", key: "fixture", route: saved }),
+    ).toString("base64"),
+  });
+  for (const other of [
+    undefined,
+    { ...route, revision: 1 },
+    { ...route, accountId: b.accountId },
+    { ...route, model: "example/two:free" },
+  ])
+    expect(() => credentials.write(account, "claude", [file(other)])).toThrow("unsafe");
+  expect(() => credentials.write(a, "claude", [file(route)])).toThrow("unsafe");
+  expect(() => credentials.write(account, "claude", [])).toThrow("unsafe");
+  expect(readdirSync(root)).toEqual([]);
+  credentials.write(account, "claude", [file(route)]);
+  const home = openRunnerAccountHome(root, account, "claude");
+  expect(JSON.parse(readFileSync(join(home, ".paws/api-key.json"), "utf8")).route).toEqual(route);
+});

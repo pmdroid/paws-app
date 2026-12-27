@@ -78,9 +78,9 @@ export function createBriefSettings() {
           }</fieldset></form><form id="brief-preview-form"><fieldset${disabled}>${settingsRow(
             {
               label: "Preview",
-              hint: "Uses the text above, saved or not. Run-only sections use marked samples.",
+              hint: "Uses the text above, saved or not, with the values of one work item.",
             },
-            `<input name="brief-identifier" aria-label="Linear issue identifier" value="${esc(identifier)}" placeholder="Linear issue, such as PAS-864"><button class="btn" type="submit">Preview</button>${previewError ? `<div role="alert">${settingsStatus("bad", previewError)}</div>` : ""}${preview ? previewMarkup(preview) : ""}`,
+            `<input name="brief-identifier" aria-label="Work item" value="${esc(identifier)}" placeholder="Work item, such as PAS-864"><button class="btn" type="submit">Preview</button>${previewError ? `<div role="alert">${settingsStatus("bad", previewError)}</div>` : ""}${preview ? previewMarkup(preview) : ""}`,
           )}</fieldset></form></section>`
         : `<section>${heading}${instructionsLoading(error || null, BUSY.load, "data-brief")}</section>`,
       { preserveEdits },

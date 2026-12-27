@@ -11,6 +11,7 @@ import {
   type Exporter,
   type IssueSource,
   type PluginDefinition,
+  type RepositoryTracker,
   type StagePlugin,
   type StageNeed,
   type PluginHost,
@@ -27,6 +28,7 @@ const NO_VMS: VmPluginHost = Object.freeze({
 
 export type LoadedPlugin =
   | IssueSource
+  | RepositoryTracker
   | AgentProvider
   | VmProviderPlugin
   | ConnectedApp
@@ -34,7 +36,7 @@ export type LoadedPlugin =
   | StagePlugin<StageNeed>
   | Exporter;
 
-type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "needs"> & {
+type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "needs" | "tools"> & {
   implementationVersion: string;
 };
 
@@ -49,9 +51,9 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
 };
 const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
-  "agent-provider": ["label", "signIns", "defaultSignIn", "settings"],
+  "agent-provider": ["label", "signIns", "defaultSignIn"],
   exporter: [],
-  "vm-provider": ["secret", "capabilities", "adapter", "catalogue"],
+  "vm-provider": ["capabilities", "adapter", "catalogue"],
   "connected-app": [],
   "code-host": ["label"],
   stage: ["phase"],
@@ -86,9 +88,12 @@ export async function startPlugin(
     );
   }
   const members = plugin as Record<string, unknown>;
+  const tracker = definition.kind === "issue-provider" && members.codeHost === "github";
   const missing = [
-    ...METHODS[definition.kind].filter((name) => typeof members[name] !== "function"),
-    ...FIELDS[definition.kind].filter((name) => members[name] == null),
+    ...(tracker ? ["create"] : METHODS[definition.kind]).filter(
+      (name) => typeof members[name] !== "function",
+    ),
+    ...(tracker ? [] : FIELDS[definition.kind]).filter((name) => members[name] == null),
   ];
   if (definition.kind === "vm-provider") {
     const catalogue = members.catalogue as Record<string, unknown> | undefined;
@@ -131,6 +136,7 @@ export function definitionProblem(
     definition.apiVersion !== manifest.apiVersion && "API version",
     definition.implementationVersion !== manifest.version && "version",
     !sameNeeds(definition.needs, manifest.needs) && "needs",
+    !Bun.deepEquals(definition.tools ?? [], manifest.tools ?? []) && "tools",
   ].filter((name) => name !== false);
   return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
 }

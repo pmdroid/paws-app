@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
+import { pluginSettingsRequest } from "./plugin-settings";
+import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
 import { Button } from "./ui/button";
-import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
+import { SettingsChoice, SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 
 type Kind = keyof typeof kinds;
@@ -15,16 +17,22 @@ type Manifest = {
   label: string;
   needs: string[];
 };
+type Preview = Manifest & { file?: ArrayBuffer };
 type Installed = Manifest & {
+  source: "npm" | "file" | "clone";
+  /* Why: Paws can build this plugin again from the source that it runs from. */
+  rebuildable: boolean;
   installedAt: number;
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
-  bundledCopy: string | null;
+  runnerCopy: boolean;
 };
-type Moved = Omit<Manifest, "needs" | "version"> & { version: string | null; bundled: boolean };
+type Moved = Omit<Manifest, "needs" | "version"> & {
+  version: string | null;
+  source: "npm" | "clone" | null;
+};
 export type PluginListing = {
   canInstall: boolean;
-  bundled: { id: string; kind: Kind; label: string; version: string | null }[];
   plugins: Installed[];
   moved: Moved[];
   available: Moved[];
@@ -39,6 +47,11 @@ const kinds = {
   exporter: "Export",
   stage: "Check",
 };
+type WorkspaceSwitches = {
+  revision: number;
+  entries: { id: string; label: string; enabled: boolean }[];
+};
+
 const states = {
   running: ["completed", "Running"],
   waiting_for_restart: ["queued", "Waiting for restart"],
@@ -55,36 +68,59 @@ function byPackage(plugins: readonly Installed[]): Installed[][] {
 }
 
 function detail([newest, ...older]: Installed[]): string {
-  const copy = newest!.bundledCopy;
-  const running = copy ? undefined : older.find((entry) => entry.state === "running");
+  const running = older.find((entry) => entry.state === "running");
   const parts = [kinds[newest!.kind], newest!.package, `version ${newest!.version}`];
-  const own = copy ? ` Work uses the copy that ships with Paws, version ${copy}.` : "";
-  const kept = running ? ` Version ${running.version} is running until then.` : own;
+  if (newest!.source === "file") parts.push("installed from a file");
+  if (newest!.source === "clone") parts.push("built from this Paws’ source");
+  const copy = newest!.runnerCopy ? " Runners use their own copy of this agent for now." : "";
+  const kept = running ? ` Version ${running.version} is running until then.` : "";
   if (newest!.state === "waiting_for_restart")
     return `${parts.join(" · ")}. Restart Paws to start it.${kept}`;
   if (newest!.state === "failed")
     return `${parts.join(" · ")}. ${newest!.problem ?? "Ask a workspace admin for the reason."}${
-      running ? ` Version ${running.version} is running instead.` : own
+      running ? ` Version ${running.version} is running instead.` : ""
     }`;
   if (newest!.state === "off")
-    return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.${own}`;
-  return `${parts.join(" · ")}.${own}`;
+    return `${parts.join(" · ")}. Paws was started with PAWS_PLUGINS=off.`;
+  return `${parts.join(" · ")}.${copy}`;
 }
 
 function movedHint(plugin: PluginListing["moved"][number], canInstall: boolean): string {
-  const state = plugin.bundled
-    ? "This plugin will no longer ship with Paws."
-    : "This plugin no longer ships with Paws, so its work waits.";
-  if (plugin.version === null) return `${state} Its package isn't available yet.`;
+  const state = "This plugin no longer ships with Paws, so its work waits.";
   if (!canInstall) return `${state} An admin has to install its package.`;
-  return `${state} Install ${plugin.package} ${plugin.version} to keep using it.`;
+  if (plugin.version === null)
+    return `${state} Install ${plugin.package} from a file, then restart Paws.`;
+  return `${state} Install ${plugin.package} ${plugin.version}${plugin.source === "clone" ? ", built from this Paws’ source," : ""} to keep using it.`;
+}
+
+type Offered = Moved & { version: string };
+type Wanted = Pick<Manifest, "package" | "version" | "label"> &
+  Pick<Preview, "file"> & { source?: Moved["source"] };
+
+function offer({ version, source }: Moved): string {
+  if (version === null) return "install it from a file";
+  return `version ${version}${source === "clone" ? " · built from this Paws’ source" : ""}`;
+}
+
+const names = (plugins: readonly Moved[]) => plugins.map(({ label }) => label).join(", ");
+
+function agentsHint(agents: readonly Offered[], canInstall: boolean): string {
+  const packages = agents.length === 1 ? "its package" : "their packages";
+  const state = `Work for ${names(agents)} waits until ${agents.length === 1 ? "its package is" : "their packages are"} installed.`;
+  if (!canInstall) return `${state} An admin has to install ${packages}.`;
+  return `${state} Install ${packages}, then restart Paws once. Accounts, models and prices stay as they are.`;
 }
 
 function PluginPackages({ engine }: { engine: string }) {
   const [data, setData] = useState<PluginListing>();
+  const [pagesFailed, setPagesFailed] = useState(false);
+  const [switches, setSwitches] = useState<WorkspaceSwitches>();
+  const [switchAdmin, setSwitchAdmin] = useState(false);
+  const [switchError, setSwitchError] = useState<{ id: string; message: string }>();
+  const [pages, setPages] = useState<{ id: string; label: string }[]>([]);
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
-  const [preview, setPreview] = useState<Manifest>();
+  const [preview, setPreview] = useState<Preview>();
   const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
@@ -92,12 +128,16 @@ function PluginPackages({ engine }: { engine: string }) {
   const pending = useRef(false);
   const versionField = useRef<HTMLInputElement>(null);
 
-  const request = async (method: string, body?: unknown) => {
-    const response = await fetch(new URL("/api/settings/plugin-packages", engine), {
+  const request = async (method: string, body?: unknown, query = "") => {
+    const file = body instanceof ArrayBuffer;
+    const response = await fetch(new URL(`/api/settings/plugin-packages${query}`, engine), {
       method,
       cache: "no-store",
-      headers: { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: {
+        "content-type": file ? "application/gzip" : "application/json",
+        "x-paws-csrf": readCsrfToken(document),
+      },
+      body: file ? body : body ? JSON.stringify(body) : undefined,
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Paws could not load the plugins.");
@@ -119,7 +159,21 @@ function PluginPackages({ engine }: { engine: string }) {
       setBusy("");
     }
   };
-  const load = async () => setData(await request("GET"));
+  const load = async () => {
+    const [listing, settings] = await Promise.all([
+      request("GET"),
+      // Why: The list and its install form still work when the settings can't be read.
+      pluginSettingsRequest(engine, "GET").catch((caught) => {
+        journalCaught(caught, "plugin-packages.settings", null);
+        return null;
+      }),
+    ]);
+    setPages(settings?.entries ?? []);
+    setSwitches(settings?.switches);
+    setSwitchAdmin(settings?.admin === true);
+    setPagesFailed(settings === null);
+    setData(listing);
+  };
   useEffect(() => {
     void run("Loading plugins…", load);
   }, [engine]);
@@ -129,15 +183,48 @@ function PluginPackages({ engine }: { engine: string }) {
       const wanted = { package: name.trim(), version: version.trim() };
       setPreview((await request("POST", { ...wanted, preview: true })).preview);
     });
-  const install = (wanted: Pick<Manifest, "package" | "version" | "label">) =>
-    run("Installing…", async () => {
-      await request("POST", { package: wanted.package, version: wanted.version });
+  // Security: Installs the bytes that were checked, even if the file on disk has changed since.
+  const lookAt = (chosen: File) =>
+    run("Checking the file…", async () => {
       setPreview(undefined);
-      setName("");
-      setVersion("");
+      const file = await chosen.arrayBuffer();
+      setPreview({ ...(await request("POST", file, "?preview=1")).preview, file });
+    });
+  const install = (...wanted: Wanted[]) =>
+    run("Installing…", async () => {
+      const done: string[] = [];
+      const unchanged: string[] = [];
+      const problems: string[] = [];
+      for (const plugin of wanted)
+        try {
+          const answer = await request(
+            "POST",
+            plugin.file ??
+              (plugin.source === "clone"
+                ? { package: plugin.package, source: "clone" }
+                : { package: plugin.package, version: plugin.version }),
+          );
+          // Why: The source can have a newer version than the one the page showed.
+          const label = `${plugin.label} ${answer.installed?.version ?? plugin.version}`;
+          (answer.unchanged ? unchanged : done).push(label);
+        } catch (caught) {
+          journalCaught(caught, "plugin-packages.install", null);
+          const problem = caught instanceof Error ? caught.message : "Try again.";
+          problems.push(wanted.length === 1 ? problem : `${plugin.label}: ${problem}`);
+        }
+      setError(problems.join(" "));
+      if (problems.length === 0) {
+        setPreview(undefined);
+        setName("");
+        setVersion("");
+      }
       await load();
+      if (unchanged.length > 0) setNote(`${unchanged.join(", ")} is up to date.`);
+      if (done.length === 0) return;
+      const installed = done.join(", ");
+      const [are, them] = done.length === 1 ? ["is", "it"] : ["are", "them"];
       setNote(
-        `${wanted.label} ${wanted.version} is installed. Restart Paws to start it. You can install more before you restart.`,
+        `${installed} ${are} installed. Restart Paws to start ${them}. You can install more before you restart.`,
       );
     });
   const remove = (plugin: Installed) =>
@@ -146,22 +233,88 @@ function PluginPackages({ engine }: { engine: string }) {
       await request("DELETE", { package: plugin.package });
       await load();
       setNote(
-        plugin.state === "running" && !plugin.bundledCopy
+        plugin.state === "running"
           ? `${plugin.label} is removed. It keeps running until Paws restarts.`
           : `${plugin.label} is removed.`,
       );
     });
 
+  const agents = (data?.moved ?? []).filter(
+    (plugin): plugin is Offered => plugin.kind === "agent-provider" && plugin.version !== null,
+  );
+  const agentNames = names(agents);
   const groups = byPackage(data?.plugins ?? []);
-  const shipped =
-    preview?.kind === "agent-provider" &&
-    (data?.plugins.some((plugin) => plugin.bundledCopy && plugin.id === preview.id) ||
-      data?.bundled.some(({ kind, id }) => kind === preview.kind && id === preview.id));
+  const settingsLink = (id: string, label: string) =>
+    pages.some((page) => page.id === id) && (
+      <a
+        className="btn compact"
+        href={routeHref({ view: "workspace", page: "plugins", plugin: id })}
+        aria-label={`Settings of ${label}`}
+      >
+        Settings
+      </a>
+    );
+  const toggle = (id: string, enabled: boolean) =>
+    run("Saving workspace settings…", async () => {
+      if (!switches) return;
+      setSwitchError(undefined);
+      try {
+        await pluginSettingsRequest(engine, "PUT", {
+          id,
+          enabled,
+          expectedRevision: switches.revision,
+        });
+        await load();
+      } catch (caught) {
+        journalCaught(caught, "plugin-packages.switch", null);
+        setSwitchError({ id, message: caught instanceof Error ? caught.message : "Try again." });
+        await load();
+      }
+    });
+  const workspaceSwitch = (id: string) => {
+    const entry = switches?.entries.find((row) => row.id === id);
+    if (!entry)
+      return (
+        id.startsWith("vm-provider:") && (
+          <a className="btn compact" href={routeHref({ view: "workspace", page: "runner-vms" })}>
+            Runner VMs
+          </a>
+        )
+      );
+    return (
+      <div>
+        {switchAdmin ? (
+          <SettingsChoice
+            kind="toggle"
+            label={entry.enabled ? "On" : "Off"}
+            aria-label={"Use " + entry.label + " in this workspace"}
+            checked={entry.enabled}
+            disabled={!!busy}
+            onChange={(event) => void toggle(id, event.currentTarget.checked)}
+          />
+        ) : (
+          <span className="settings-tag">
+            {entry.enabled ? "On for this workspace" : "Off for this workspace"}
+          </span>
+        )}
+        {switchError?.id === id && <p role="alert">{switchError.message}</p>}
+      </div>
+    );
+  };
+  const rows = new Set((data?.plugins ?? []).map(({ kind, id }) => `${kind}:${id}`));
+  const others = [
+    ...new Map([...pages, ...(switches?.entries ?? [])].map((entry) => [entry.id, entry])).values(),
+  ].filter(({ id }) => !rows.has(id));
   const current = preview && groups.find(([entry]) => entry!.package === preview.package)?.[0];
   const added = preview?.needs.filter((need) => !current?.needs.includes(need)) ?? [];
   return (
     <div data-design-primitive="">
       {error && <p role="alert">{error}</p>}
+      {pagesFailed && (
+        <p role="alert">
+          Paws can’t read the plugins’ settings, so their links are missing. Reload to try again.
+        </p>
+      )}
       {(busy || note) && <p role="status">{busy || note}</p>}
       {!data && error && (
         <Button
@@ -176,8 +329,24 @@ function PluginPackages({ engine }: { engine: string }) {
       {data && (
         <>
           {data.moved.length > 0 && <SettingsSection>Needs its own package</SettingsSection>}
+          {agents.length > 0 && (
+            <SettingsRow label={agentNames} hint={agentsHint(agents, data.canInstall)}>
+              {data.canInstall && (
+                <Button
+                  size="sm"
+                  type="button"
+                  disabled={!!busy}
+                  aria-label={`Install ${agentNames}`}
+                  onClick={() => void install(...agents)}
+                >
+                  {agents.length === 1 ? "Install" : "Install all"}
+                </Button>
+              )}
+            </SettingsRow>
+          )}
           {data.moved.map((plugin) => {
             const { version: offered } = plugin;
+            if (plugin.kind === "agent-provider" && offered !== null) return null;
             return (
               <SettingsRow
                 key={plugin.package}
@@ -202,14 +371,13 @@ function PluginPackages({ engine }: { engine: string }) {
           {groups.length === 0 && <p className="settings-empty">No plugins installed yet.</p>}
           {groups.map((versions) => {
             const plugin = versions[0]!;
-            const [glyph, label] =
-              plugin.state === "running" && plugin.bundledCopy
-                ? (["queued", "Not in use yet"] as const)
-                : states[plugin.state];
+            const [glyph, label] = states[plugin.state];
             return (
               <SettingsRow key={plugin.package} label={plugin.label} hint={detail(versions)}>
                 <div className="settings-panel-actions">
                   <StatusGlyph state={glyph} label={label} />
+                  {settingsLink(`${plugin.kind}:${plugin.id}`, plugin.label)}
+                  {workspaceSwitch(`${plugin.kind}:${plugin.id}`)}
                   {data.canInstall && removing !== plugin.package && (
                     <>
                       <Button
@@ -219,6 +387,10 @@ function PluginPackages({ engine }: { engine: string }) {
                         disabled={!!busy}
                         aria-label={`Update ${plugin.label}`}
                         onClick={() => {
+                          if (plugin.rebuildable) {
+                            void install({ ...plugin, source: "clone" });
+                            return;
+                          }
                           setPreview(undefined);
                           setName(plugin.package);
                           setVersion("");
@@ -268,7 +440,7 @@ function PluginPackages({ engine }: { engine: string }) {
             <SettingsRow
               key={plugin.package}
               label={plugin.label}
-              hint={`${kinds[plugin.kind]} · ${plugin.package} · version ${plugin.version}`}
+              hint={`${kinds[plugin.kind]} · ${plugin.package} · ${offer(plugin)}`}
             >
               {data.canInstall && plugin.version !== null && (
                 <Button
@@ -344,6 +516,24 @@ function PluginPackages({ engine }: { engine: string }) {
                   )}
                 </SettingsRow>
               </form>
+              <SettingsRow
+                label="Or a file"
+                hint="For a plugin that you are building. Make the file with paws plugin pack."
+                controlId="plugin-package-file"
+              >
+                <input
+                  id="plugin-package-file"
+                  type="file"
+                  accept=".tgz"
+                  disabled={!!busy}
+                  onChange={(event) => {
+                    const chosen = event.target.files?.[0];
+                    // Why: Choosing the same file again after a new build has to count as a change.
+                    event.target.value = "";
+                    if (chosen) void lookAt(chosen);
+                  }}
+                />
+              </SettingsRow>
               {preview && (
                 <section aria-label={`Install ${preview.label}`} data-plugin-preview="">
                   <SettingsRow
@@ -355,13 +545,20 @@ function PluginPackages({ engine }: { engine: string }) {
                         ? `Version ${current.version} → ${preview.version}`
                         : `Version ${preview.version}`}
                     </p>
+                    {preview.file && (
+                      <p>
+                        From a file. Paws can't check who made it, even if it has the name of one of
+                        Paws' own plugins.
+                        {current?.version === preview.version &&
+                          " It replaces the installed build of the same version."}
+                      </p>
+                    )}
                     <p>
                       {preview.needs.length === 0
                         ? "It asks for nothing extra."
                         : `It needs: ${preview.needs.join(", ")}.`}
                     </p>
                     {current && added.length > 0 && <p>New in this version: {added.join(", ")}.</p>}
-                    {shipped && <p>Work stays on the copy that ships with Paws for now.</p>}
                     <p>
                       This plugin runs inside Paws and can do anything Paws can. Only install
                       plugins you trust.
@@ -390,14 +587,13 @@ function PluginPackages({ engine }: { engine: string }) {
               )}
             </>
           )}
-          <SettingsSection>Included with Paws</SettingsSection>
-          {data.bundled.map((plugin) => (
-            <SettingsRow
-              key={`${plugin.kind}:${plugin.id}`}
-              label={plugin.label}
-              hint={`${kinds[plugin.kind]}${plugin.version ? ` · version ${plugin.version}` : ""}`}
-            >
-              <span className="settings-tag">Included</span>
+          {others.length > 0 && <SettingsSection>Other plugins</SettingsSection>}
+          {others.map(({ id, label }) => (
+            <SettingsRow key={id} label={label} hint={kinds[id.split(":")[0] as Kind]}>
+              <div className="settings-panel-actions">
+                {settingsLink(id, label)}
+                {workspaceSwitch(id)}
+              </div>
             </SettingsRow>
           ))}
         </>

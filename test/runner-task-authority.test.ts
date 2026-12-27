@@ -29,5 +29,5 @@ test("Paws response tasks recheck workspace, starter and runner through reconnec
 }, 30_000);
 
 test("signed response tasks preserve live Linear authority with optional read-only repositories", async () => {
-  expect(await observationsFor("linear")).toHaveLength(5);
+  expect(await observationsFor("linear")).toHaveLength(7);
 }, 30_000);

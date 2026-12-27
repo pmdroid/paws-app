@@ -1,5 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { runPluginCli } from "../src/plugin-packages";
 
@@ -53,7 +62,7 @@ describe("plugin packages", () => {
       version: "1.2.0",
       description: "A tracker plugin that tests build and load",
       type: "module",
-      files: ["plugin.js", "paws-plugin.json"],
+      files: ["plugin.js", "paws-plugin.json", "THIRD-PARTY-LICENSES.txt"],
     });
 
     const checked = await paws("check", folder);
@@ -63,6 +72,58 @@ describe("plugin packages", () => {
 
     expect(await paws("build", folder)).toMatchObject({ code: 0 });
     expect(read(folder, "dist/paws-plugin.json")).toBe(first);
+  });
+
+  test("a package carries the licenses of the libraries it bundles", async () => {
+    const folder = sample();
+    const entry = `export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [] } });`;
+    const library = join(folder, "node_modules/@acme/colors");
+    mkdirSync(library, { recursive: true });
+    writeFileSync(join(library, "index.js"), "export const red = () => 'red';");
+    const describeLibrary = (value: object) =>
+      writeFileSync(
+        join(library, "package.json"),
+        JSON.stringify({ name: "@acme/colors", version: "3.1.0", main: "index.js", ...value }),
+      );
+    describeLibrary({});
+    writeFileSync(
+      join(folder, "src/index.ts"),
+      `import { red } from "@acme/colors";\nglobalThis.sampleColor = red();\n${entry}`,
+    );
+    const file = "THIRD-PARTY-LICENSES.txt";
+    expect(await paws("build", folder)).toEqual({
+      code: 1,
+      text: "@acme/colors 3.1.0 has no license, so it can't be published.",
+    });
+
+    describeLibrary({ license: "MIT" });
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(read(folder, `dist/${file}`)).toContain("@acme/colors 3.1.0\n\nLicense: MIT\n");
+
+    describeLibrary({ license: "MIT", version: undefined });
+    mkdirSync(join(library, "license"));
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(read(folder, `dist/${file}`)).toContain("@acme/colors\n\nLicense: MIT\n");
+    describeLibrary({ license: "MIT" });
+
+    writeFileSync(join(library, "LICENSE.md"), "Copyright Acme\n");
+    mkdirSync(join(library, "vendor"));
+    writeFileSync(
+      join(library, "vendor/red.js"),
+      "/* Copyright Red Ltd */\n/* Says red. */\nexport const red = () => 'red';",
+    );
+    writeFileSync(join(library, "vendor/NOTICE"), "Red is a mark\n");
+    writeFileSync(join(library, "index.js"), "export { red } from './vendor/red.js';");
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(read(folder, `dist/${file}`)).toContain(
+      "@acme/colors 3.1.0\n\nCopyright Acme\n\nRed is a mark\n\n/* Copyright Red Ltd */\n",
+    );
+    expect(JSON.parse(read(folder, "dist/package.json")).files).toContain(file);
+
+    writeFileSync(join(folder, "src/index.ts"), entry);
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(existsSync(join(folder, "dist", file))).toBe(false);
+    expect(JSON.parse(read(folder, "dist/package.json")).files).not.toContain(file);
   });
 
   test("a changed or unsafe package is refused before its code runs", async () => {
@@ -99,7 +160,7 @@ describe("plugin packages", () => {
         (folder) => edit(folder, "dist/paws-plugin.json", (m) => (m.format = 2)),
       ],
       [
-        "belongs to a plugin that ships with Paws",
+        "belongs to one of Paws' own plugins",
         (folder) => edit(folder, "dist/paws-plugin.json", (m) => (m.id = "jira")),
       ],
       [
@@ -139,7 +200,7 @@ describe("plugin packages", () => {
     const write = (folder: string, name: string, rest: string, kind = "issue-provider") =>
       writeFileSync(
         join(folder, "src/index.ts"),
-        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [], configSchema: true }${rest} });`,
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: []${kind === "issue-provider" ? ", configSchema: true" : ""} }${rest} });`,
       );
     const reserved = sample();
     write(
@@ -148,7 +209,7 @@ describe("plugin packages", () => {
       ', label: "Linear", start() {}, callback() {}, disconnect() {}, provider() {}',
     );
     expect((await paws("build", reserved)).text).toContain(
-      'The ID "linear" belongs to a plugin that ships with Paws.',
+      `The ID "linear" belongs to one of Paws' own plugins.`,
     );
 
     const incomplete = sample();

@@ -10,24 +10,24 @@ export default {
   agent: mainMoved.agent,
   async run(proof) {
     await saveSessionDone(proof.store, { sessionDone: "ci_green", sessionQuietMinutes: 10 });
-    await proof.delegate();
+    await proof.start();
     const opened = await proof.waitFor(
       "the pull request opens",
       async () =>
         (await proof.itemState()) === "merge_queue" &&
-        proof.linear.progress.some(
+        (await proof.posts()).some(
           (update) => update.kind === "thought" && update.body.includes("Opened "),
         ),
     );
-    proof.expect("the pull request text is posted as a thought", opened, proof.linear.progress);
+    proof.expect("the pull request text is posted as a thought", opened, await proof.posts());
     await proof.waitFor(
       "the lane reads pending CI twice",
       () => proof.github.calls.filter((call) => call.path === "/graphql").length >= 2,
     );
     proof.expect(
       "no response while CI is pending",
-      !proof.linear.progress.some((update) => update.kind === "response"),
-      proof.linear.progress.filter((update) => update.kind === "response"),
+      !(await proof.posts()).some((update) => update.kind === "response"),
+      (await proof.posts()).filter((update) => update.kind === "response"),
     );
 
     proof.github.ci.pending = false;
@@ -37,7 +37,7 @@ export default {
       120_000,
     );
     proof.expect("the item merges", merged, await proof.itemState());
-    const responses = proof.linear.progress
+    const responses = (await proof.posts())
       .filter((update) => update.kind === "response")
       .map((update) => update.body);
     proof.expect(
@@ -48,8 +48,8 @@ export default {
         responses[1]!.startsWith("Merged #"),
       responses,
     );
-    const after = proof.linear.progress.slice(
-      proof.linear.progress.findIndex((update) => update.body.includes("Opened ")) + 1,
+    const after = (await proof.posts()).slice(
+      (await proof.posts()).findIndex((update) => update.body.includes("Opened ")) + 1,
     );
     proof.expect(
       "no progress after the pull request opens",

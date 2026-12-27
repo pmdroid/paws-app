@@ -1,4 +1,4 @@
-export { agentRequestFile, providerProgramPin } from "./provider";
+export { agentPackageTargets, agentRequestFile, providerProgramPin } from "./provider";
 export {
   createRunnerWork,
   RunnerEventSchema,

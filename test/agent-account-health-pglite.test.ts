@@ -22,6 +22,7 @@ import {
   type Db,
 } from "../src/db";
 import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
+import { ownAgent } from "./plugin-sources";
 import { seedRunner } from "./runner-rows";
 
 const NOW = 1_800_000_000_000;
@@ -66,7 +67,9 @@ const observe = (db: Db, observation: AccountObservation) =>
 test("an installed policy chooses the stored method and fails closed on missing methods", () => {
   let on = true;
   const provider = createFakeAgentProvider();
-  const policy = createSignInPolicy(() => (on ? provider : undefined));
+  const policy = createSignInPolicy((name) =>
+    name === "sample-agent" ? (on ? provider : undefined) : ownAgent(name),
+  );
   expect(policy("sample-agent", "plan", "subscription")?.renewable).toBe(false);
   expect(policy("sample-agent", "unknown", "subscription")).toBeUndefined();
   expect(policy("sample-agent", "plan", "api_key")).toBeUndefined();

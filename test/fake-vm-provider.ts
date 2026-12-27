@@ -18,7 +18,14 @@ export function fakeVmProvider(state: VmProviderCheckResult["state"] = "working"
     apiVersion: PLUGIN_API_VERSION,
     implementationVersion: "1.0.0",
     needs: [],
-    configSchema: { type: "object", additionalProperties: false },
+    settings: {
+      schemaVersion: 1,
+      scope: "installation",
+      schema: { type: "object", properties: { test: { type: "boolean" } } },
+      secrets: [{ id: "token", credentialKind: "api-token", label: "Test key" }],
+      fields: [{ id: "test", label: "Test VM" }],
+    },
+    vm: { label: "Fake" },
   });
   const registry = createPluginRegistry([{ definition, config: {} }]);
   const adapter: VmAdapter = {
@@ -52,7 +59,6 @@ export function fakeVmProvider(state: VmProviderCheckResult["state"] = "working"
   const plugin = {
     definition,
     adapter,
-    secret: { name: "fake", label: "Test key" },
     capabilities: { exec: true, snapshot: false, sleep: true },
     runnerBootstrap,
   };
@@ -62,11 +68,6 @@ export function fakeVmProvider(state: VmProviderCheckResult["state"] = "working"
     driver,
     plugin,
     name: "paws-fake",
-    settings: {
-      scope: "installation",
-      restartRequired: false,
-      fields: [{ id: "test", type: "boolean", label: "Test VM" }],
-    } as const,
     async check(): Promise<VmProviderCheckResult> {
       return {
         state,

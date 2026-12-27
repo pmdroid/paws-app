@@ -4,6 +4,7 @@ import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import type { AgentProvider, Exporter } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
+import { workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
@@ -57,8 +58,9 @@ import { handleCodeHostWebhook, type ServerCodeHost } from "./code-host-webhook"
 import type { DoctorCheck } from "../doctor";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
-import type { createCostsHandler } from "../costs";
-import { ALERTS_PATH, readAlerts, type DeployLagCheck } from "../alerts";
+import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
+import { ALERTS_PATH, readAlerts, type Alert, type DeployLagCheck } from "../alerts";
+import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
 import type { PublicTls } from "../deployment";
 import {
   DEFAULT_HOST,
@@ -239,6 +241,12 @@ import {
   VM_HOSTS_PATH,
 } from "../vm-hosts";
 
+const LINEAR_SETTINGS_PATHS = [
+  LINEAR_CLIENT_SETTINGS_PATH,
+  LINEAR_WEBHOOK_SECRET_SETTINGS_PATH,
+  LINEAR_SESSION_SETTINGS_PATH,
+];
+
 export type ServerOptions = {
   metrics?: RequestMetrics;
   server?: Bun.Server<undefined>;
@@ -251,8 +259,11 @@ export type ServerOptions = {
   closed?: string | null;
   runnerHostEnrollment?: (request: Request) => Promise<Response>;
   agentAccounts?: (request: Request, principal: WorkspacePrincipal) => Promise<Response | null>;
-  /* Invariant: Registers and removes the Git folders of the computer that runs Paws. */
-  localRepositories?: Pick<LocalRepositories, "register" | "remove" | "accept" | "change">;
+  /* Invariant: Lists, registers and removes the Git folders of the computer that runs Paws. */
+  localRepositories?: Pick<
+    LocalRepositories,
+    "browse" | "register" | "remove" | "accept" | "change"
+  >;
   runnerModels?: (request: Request, principal: WorkspacePrincipal) => Promise<Response>;
   installedAgents?: () => readonly AgentProvider[];
   runnerControl?: (
@@ -272,6 +283,8 @@ export type ServerOptions = {
   vmPluginCatalogue?: VmPluginCatalogue;
   doctor?: (scope?: { workspaceId: string | null }) => Promise<readonly DoctorCheck[]>;
   deployLag?: DeployLagCheck;
+  /* Invariant: What an admin must do before Linear works again. */
+  linearAlerts?: () => Promise<Alert[]>;
   costs?: ReturnType<typeof createCostsHandler>;
   costExportStorage?: CostExportStorage | null;
   costExporter?: Exporter | null;
@@ -283,11 +296,6 @@ export type ServerOptions = {
   /* Invariant: Reads live whether the GitHub App can still read a repository, before an MCP start. */
   readRepositoryAccess?: ReadRepositoryAccess;
   mcpControls?: () => ExecutionControlCore | null;
-  blockerChecks?: (
-    request: Request,
-    principal: WorkspacePrincipal,
-    sessionIds: readonly string[],
-  ) => Promise<Response | null>;
   linkAsks?: (
     request: Request,
     principal: WorkspacePrincipal | undefined,
@@ -324,6 +332,7 @@ export type ServerOptions = {
   linearWebhookSecret?: string | null | (() => Promise<string | null>);
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
+  linearMissing?: boolean;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<
     IssueSources,
@@ -363,12 +372,12 @@ export type ServerOptions = {
   ) => Promise<StartLinearSession | undefined>;
   connectedApp?: (request: Request) => Promise<Response> | undefined;
   hootIntegration?: (request: Request) => Promise<Response>;
+  hootInstalled?: boolean;
   agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
-    readIssue?: BriefSettingsOptions["readIssue"];
     readRunValues?: (
       identifier: string,
       workspaceId?: string,
-    ) => ReturnType<NonNullable<BriefSettingsOptions["readRunValues"]>>;
+    ) => ReturnType<BriefSettingsOptions["readRunValues"]>;
     upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
     riskGate?: { on: boolean; reason?: string };
     plugins?: PluginAdministration;
@@ -455,6 +464,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     ...(options.role === undefined ? {} : { role: options.role }),
   });
   const statusEnv = options.statusEnv;
+  const publicUrl = (statusEnv ?? process.env).PAWS_PUBLIC_URL?.trim();
+  const published = options.tls && publicUrl ? URL.parse(publicUrl) : null;
   const closeoutHome = options.closeoutHome;
   const evidenceRoot = options.evidenceRoot;
   const csrfToken = crypto.randomUUID();
@@ -528,11 +539,15 @@ export function startServer(options: ServerOptions = {}): TlsServer {
         : undefined;
       const ip = forwarded || peer;
       const request = options.proxy ? publicRequest(received) : received;
-      if (request.method === "POST" && new URL(request.url).pathname === COST_EXPORT_RUN_PATH)
+      // Why: Building or downloading a plugin can take longer than the server waits for an answer.
+      if (
+        request.method === "POST" &&
+        [COST_EXPORT_RUN_PATH, PLUGIN_PACKAGES_PATH].includes(new URL(request.url).pathname)
+      )
         current?.timeout(received, 0);
       const operation = (async () =>
         (workspaceAccess?.mode === "local"
-          ? refuseLocalRequest(received, { peer, listening: current?.url })
+          ? refuseLocalRequest(received, { peer, listening: current?.url, published })
           : null) ??
         (options.closed ? closedResponse(request, options.closed) : null) ??
         (workspaceAccess && store && new URL(request.url).pathname === WEBHOOK_SETUP_REDEEM_PATH
@@ -582,16 +597,18 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.costs ? { costs: options.costs } : {}),
           costExportStorage: options.costExportStorage,
           costExporter: options.costExporter,
+          hootInstalled: options.hootInstalled,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
+          linearAlerts: options.linearAlerts,
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
           ...(options.readRepositoryAccess
             ? { readRepositoryAccess: options.readRepositoryAccess }
             : {}),
           mcpWrites: workControl(),
-          ...(options.blockerChecks ? { blockerChecks: options.blockerChecks } : {}),
           ...(options.linkAsks ? { linkAsks: options.linkAsks } : {}),
           ...(options.linearPath ? { linearPath: options.linearPath } : {}),
+          linearMissing: options.linearMissing === true,
           ...(options.questionAnswers ? { questionAnswers: options.questionAnswers } : {}),
           ...(options.sessionMessages ? { sessionMessages: options.sessionMessages } : {}),
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
@@ -719,15 +736,17 @@ type Secrets = {
   vmPluginCatalogue?: ServerOptions["vmPluginCatalogue"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
+  linearAlerts?: ServerOptions["linearAlerts"];
   costs?: ServerOptions["costs"];
   costExportStorage?: ServerOptions["costExportStorage"];
   costExporter?: ServerOptions["costExporter"];
+  hootInstalled?: ServerOptions["hootInstalled"];
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   mcpWrites?: McpWorkControl | null;
-  blockerChecks?: ServerOptions["blockerChecks"];
   linkAsks?: ServerOptions["linkAsks"];
   linearPath?: ServerOptions["linearPath"];
+  linearMissing: boolean;
   questionAnswers?: ServerOptions["questionAnswers"];
   sessionMessages?: ServerOptions["sessionMessages"];
   needsInput?: ServerOptions["needsInput"];
@@ -912,6 +931,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           store,
           principal: access.principal,
           secretsDir: pawsPaths(runtime.env.home).secretsDir,
+          hoot: secrets.hootInstalled ?? false,
         });
       }
       if (path === "/api/workspaces/github-integration" && secrets.db) {
@@ -991,10 +1011,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.executionControls(request, access.principal, sessionIds);
         if (response !== null) return response;
       }
-      if (path === "/api/blocker-checks" && secrets.blockerChecks !== undefined) {
-        const response = await secrets.blockerChecks(request, access.principal, sessionIds);
-        if (response !== null) return response;
-      }
       if (path === ISSUE_VMS_PATH)
         return handleIssueVmListRequest(
           request,
@@ -1014,8 +1030,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const response = await secrets.agentAccounts(request, access.principal);
         if (response !== null) return response;
       }
-      if (path === AGENTS_API_PATH && secrets.installedAgents)
-        return handleInstalledAgentsRequest(request, access.principal, secrets.installedAgents);
+      if (path === AGENTS_API_PATH && secrets.installedAgents) {
+        const { off } = await store.run((q) => workspacePluginSwitchesSteps(q, workspaceId));
+        return handleInstalledAgentsRequest(request, access.principal, () =>
+          secrets.installedAgents!().filter(
+            (agent) => !off.includes("agent-provider:" + agent.definition.name),
+          ),
+        );
+      }
       if (path === "/api/runners/models" && secrets.runnerModels !== undefined)
         return secrets.runnerModels(request, access.principal);
       if (path.startsWith("/api/runners") && secrets.runnerControl !== undefined) {
@@ -1289,6 +1311,19 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       csrfToken,
       workspace?.origin,
     );
+  if (path === COST_BUDGET_PATH && secrets.store)
+    return handleCostBudgetRequest(request, secrets.store, principal, csrfToken, workspace?.origin);
+  if (path === ALERT_DESTINATIONS_PATH && secrets.store) {
+    const runtime = loadRuntime(secrets.statusEnv ?? process.env);
+    return handleAlertDestinationsRequest(request, {
+      store: secrets.store,
+      secretsDir: pawsPaths(runtime.env.home).secretsDir,
+      origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
+      principal,
+      csrfToken,
+      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
+    });
+  }
   if (path === RUNNER_PRICES_PATH && secrets.store)
     return handleRunnerPricesRequest(
       request,
@@ -1358,15 +1393,16 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     const home = secrets.agentSettings?.home;
     const agents = home === undefined ? undefined : resolveAgentProfiles(loadSettings(home));
-    return Response.json(
-      await readAlerts(
+    return Response.json([
+      ...((await secrets.linearAlerts?.()) ?? []),
+      ...(await readAlerts(
         secrets.store,
         Date.now(),
         secrets.deployLag,
         agents,
         principal?.workspaceId,
-      ),
-    );
+      )),
+    ]);
   }
   if (path === "/api/settings/doctor" && secrets.doctor) {
     if (request.method !== "GET")
@@ -1377,6 +1413,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       checks: await secrets.doctor({ workspaceId: principal?.workspaceId ?? null }),
     });
   }
+  if (secrets.linearMissing && LINEAR_SETTINGS_PATHS.includes(path))
+    return Response.json({ error: "This Paws has no Linear plugin." }, { status: 404 });
   if (
     (path === LINEAR_WEBHOOK_SECRET_SETTINGS_PATH || path === LINEAR_CLIENT_SETTINGS_PATH) &&
     secrets.store
@@ -1487,14 +1525,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
 
   if (path === PLUGINS_SETTINGS_PATH && principal && secrets.agentSettings && secrets.store) {
-    const { home, plugins, readRepositoryConfig } = secrets.agentSettings;
+    const { home, plugins } = secrets.agentSettings;
     return handlePluginSettings(request, {
       store: secrets.store,
       home,
       principal,
       csrfToken,
       plugins,
-      readRepositoryConfig,
       trustedOrigin: workspace?.origin,
     });
   }
@@ -1629,9 +1666,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       })) ??
       (await handleBriefSettingsRequest(request, {
         ...shared,
-        readRunValues: shared.readRunValues
-          ? (identifier) => shared.readRunValues!(identifier, principal?.workspaceId)
-          : undefined,
+        readRunValues: async (identifier) =>
+          (await shared.readRunValues?.(identifier, principal?.workspaceId)) ?? null,
         ...(path === BRIEF_SETTINGS_PATH && secrets.store
           ? {
               repos: [...(shared.repos ?? []), ...(await repositoryNames(secrets.store))],
@@ -1764,7 +1800,7 @@ function* overlapHoldsSteps(q: Q): Steps<OverlapHoldView[]> {
     if (!binding) continue;
     const item = yield* getWorkItemSteps(q, hold.itemId);
     holds.push({
-      held: item?.linearIdentifier ?? hold.itemId,
+      held: item?.key ?? hold.itemId,
       holder: hold.blockers[0]!,
       repository: repositoryIdOf(binding),
       files: hold.files ?? [],

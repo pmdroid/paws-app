@@ -1,0 +1,142 @@
+import { stringify } from "smol-toml";
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { agents as pinned } from "../../../deploy/linux/agents.json";
+import type { AgentPrograms } from "../../../test/proofs/fixtures/standalone-vms";
+import { model } from "./router";
+
+export function agents() {
+  const installed = (["claude", "codex"] as const).map((agent) => ({
+    agent,
+    version: pinned[agent].version,
+    status: "current" as const,
+  }));
+  return { installed: () => installed, apply() {} };
+}
+
+/* Why: Paws doesn't depend on the agents, so the trial installs the versions a runner installs. */
+export function installAgent(root: string, agent: "claude" | "codex") {
+  const folder = join(root, `${agent}-program`);
+  mkdirSync(folder, { mode: 0o700 });
+  const { lockfile } = pinned[agent];
+  const manifest = { ...lockfile.workspaces[""], private: true };
+  writeFileSync(join(folder, "package.json"), JSON.stringify(manifest));
+  writeFileSync(join(folder, "bun.lock"), JSON.stringify(lockfile));
+  const { exitCode, stderr } = Bun.spawnSync(
+    [process.execPath, "install", "--frozen-lockfile", "--ignore-scripts", "--linker=hoisted"],
+    { cwd: folder },
+  );
+  assert.equal(exitCode, 0, stderr.toString());
+  return join(folder, "node_modules", ".bin");
+}
+
+export function programs(root: string, node: string, url: string, token: string): AgentPrograms {
+  const env = { PATH: dirname(node) + ":/usr/bin:/bin" };
+  const config = {
+    model,
+    sandbox_mode: "read-only",
+    model_provider: "openrouter",
+    model_providers: {
+      openrouter: {
+        name: "OpenRouter",
+        base_url: url + "/v1",
+        wire_api: "responses",
+        env_key: "OPENAI_API_KEY",
+        supports_websockets: false,
+        stream_max_retries: 0,
+        request_max_retries: 0,
+      },
+    },
+    web_search: "disabled",
+  };
+  const claude = join(installAgent(root, "claude"), "claude-agent-acp");
+  const codexPrograms = installAgent(root, "codex");
+  const codex = join(codexPrograms, "codex-acp");
+  const cli = join(codexPrograms, "codex");
+  const claudeEnv = {
+    ANTHROPIC_BASE_URL: url,
+    ANTHROPIC_API_KEY: token,
+    ANTHROPIC_MODEL: model,
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: model,
+    ENABLE_TOOL_SEARCH: "false",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    DISABLE_AUTOUPDATER: "1",
+  };
+  const codexEnv = {
+    OPENAI_API_KEY: token,
+    NO_BROWSER: "1",
+    MODEL_PROVIDER: "openrouter",
+    CODEX_CONFIG: JSON.stringify(config),
+    INITIAL_AGENT_MODE: "read-only",
+  };
+  const run = (file: string, bin: string, settings: Record<string, string>) => {
+    const path = join(root, file);
+    const text = [
+      "#!" + node,
+      "delete process.env.CLAUDE_CODE_OAUTH_TOKEN",
+      "Object.assign(process.env," + JSON.stringify(settings) + ")",
+      "process.argv[1]=" + JSON.stringify(bin),
+      "import(process.argv[1])",
+    ].join("\n");
+    writeFileSync(path, text, { mode: 0o700, flag: "wx" });
+    return path;
+  };
+  const home = join(root, "review");
+  mkdirSync(home, { mode: 0o700 });
+  writeFileSync(join(home, "config.toml"), stringify(config));
+  const review = run("review.cjs", cli, { OPENAI_API_KEY: token, CODEX_HOME: home });
+  const probe = run("codex.cjs", codex, { ...codexEnv, CODEX_HOME: home });
+  const implement = run("claude.cjs", claude, claudeEnv);
+  const readOnly = [
+    "/usr",
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/hosts",
+    "/etc/nsswitch.conf",
+    process.execPath,
+    node,
+    ...["package.json", "node_modules", "packages", "src"].map((part) => join(process.cwd(), part)),
+  ];
+  return (command, account) => {
+    const agent = "profile" in command ? command.profile.agent : null;
+    if (command.type === "run") assert.equal(agent, "claude");
+    if (command.type === "review") assert.equal(agent, "codex");
+    return {
+      launch:
+        agent === "codex"
+          ? { command: probe, args: [], env }
+          : {
+              command: "/usr/bin/bwrap",
+              args: [
+                "--die-with-parent",
+                "--unshare-pid",
+                "--unshare-ipc",
+                "--new-session",
+                "--proc",
+                "/proc",
+                "--dev",
+                "/dev",
+                "--tmpfs",
+                "/dev/shm",
+                "--tmpfs",
+                "/tmp",
+                ...readOnly.flatMap((p) => ["--ro-bind", p, p]),
+                ...["bin", "lib", "lib64"].flatMap((p) => ["--symlink", "usr/" + p, "/" + p]),
+                "--bind",
+                root,
+                root,
+                "--bind",
+                account,
+                account,
+                "--",
+                implement,
+              ],
+              env,
+            },
+      providerCli: () => review,
+    };
+  };
+}

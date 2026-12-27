@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import type { JsonValue, PluginDefinition } from "./api";
+import { runSettingsOf } from "./settings";
+import { wrongSetting } from "./vm-settings";
 
 type Values = Readonly<Record<string, JsonValue>>;
 type Source = "default" | "workspace" | "trusted-main";
@@ -44,10 +46,6 @@ function safe(value: unknown, slots: Set<string>, seen = new Set<object>()): val
   );
 }
 
-export function safeStageConfig(value: unknown, definition: PluginDefinition): value is JsonValue {
-  return safe(value, new Set(definition.configuration?.secretSlots?.map((slot) => slot.id)));
-}
-
 function freeze<T>(value: T): T {
   if (value && typeof value === "object") {
     for (const child of Object.values(value)) freeze(child);
@@ -84,16 +82,15 @@ export function resolvePluginInputs(
   const settings: PluginInputs[] = [];
   for (const { kind, name } of registry.list()) {
     const definition = registry.resolveInstalled(kind, name)!;
-    const spec = definition.configuration;
-    if (!spec) continue;
+    const spec = runSettingsOf(definition);
     const pluginId = kind + ":" + name;
+    if (!spec) continue;
     known.add(pluginId);
     if (!Number.isSafeInteger(spec.schemaVersion) || spec.schemaVersion < 1)
       throw new PluginConfigError(pluginId + " invalid schema version");
-    const schema = definition.configSchema;
-    const keys = typeof schema === "object" ? schema.properties : null;
-    const allowed = spec.repoOverrideKeys;
-    const slots = new Set(spec.secretSlots?.map((s) => s.id));
+    const keys = spec.schema.properties;
+    const allowed = spec.repoOverrideKeys ?? [];
+    const slots = new Set(spec.secrets?.map((s) => s.id));
     const values: Record<string, JsonValue> = {};
     const provenanceByKey: Record<string, Source> = {};
     function merge(source: Source, input: unknown) {
@@ -120,7 +117,12 @@ export function resolvePluginInputs(
         !Object.hasOwn(repository?.values ?? {}, pluginId)
       )
         continue;
-      throw new PluginConfigError(pluginId + " invalid workspace configuration");
+      const wrong = mode === "settings" ? wrongSetting(spec, values) : null;
+      throw new PluginConfigError(
+        wrong === null
+          ? pluginId + " invalid workspace configuration"
+          : `Check "${wrong}" and try again.`,
+      );
     }
     merge("trusted-main", repository?.values[pluginId]);
     if (!registry.validateConfig(pluginId, values))
@@ -138,7 +140,10 @@ export function resolvePluginInputs(
     settings.push(freeze({ ...inputs, digest: digest(inputs) }));
   }
   for (const id of [...Object.keys(workspace), ...Object.keys(repository?.values ?? {})])
-    if (!known.has(id)) throw new PluginConfigError("Unknown plugin namespace");
+    if (!known.has(id))
+      throw new PluginConfigError(
+        `${id} isn't installed or has no settings that Paws can use here`,
+      );
   return settings;
 }
 
@@ -146,15 +151,30 @@ export function validatePluginInput(registry: Registry, input: PluginInputs) {
   const { digest: saved, ...data } = input;
   const entry = registry.list().find(({ kind, name }) => kind + ":" + name === input.pluginId);
   const plugin = entry && registry.resolveInstalled(entry.kind, entry.name);
+  const settings = plugin && runSettingsOf(plugin);
   if (
-    !plugin?.configuration ||
+    !settings ||
     plugin.implementationVersion !== input.implementationVersion ||
-    plugin.configuration.schemaVersion !== input.schemaVersion ||
+    settings.schemaVersion !== input.schemaVersion ||
     saved !== digest(data) ||
     !registry.validateConfig(input.pluginId, input.values)
   )
     throw new PluginConfigError("Plugin inputs changed. Start a new attempt.");
   return plugin;
+}
+
+/* Why: An installed file can change a plugin's settings without a new version, so the version alone doesn't tell. Changed inputs aren't outdated and stay refused. */
+export function pluginInputOutdated(registry: Registry, input: PluginInputs): boolean {
+  const { digest: saved, ...data } = input;
+  const entry = registry.list().find(({ kind, name }) => kind + ":" + name === input.pluginId);
+  const plugin = entry && registry.resolveInstalled(entry.kind, entry.name);
+  if (!plugin) return false;
+  if (plugin.implementationVersion !== input.implementationVersion) return true;
+  return (
+    saved === digest(data) &&
+    (runSettingsOf(plugin)?.schemaVersion !== input.schemaVersion ||
+      !registry.validateConfig(input.pluginId, input.values))
+  );
 }
 
 export async function checkPluginInputs(
@@ -164,7 +184,7 @@ export async function checkPluginInputs(
 ) {
   for (const input of inputs) {
     const plugin = validatePluginInput(registry, input);
-    for (const slot of plugin.configuration!.secretSlots ?? [])
+    for (const slot of runSettingsOf(plugin)?.secrets ?? [])
       if (!(await grant?.(input.pluginId, slot.id, slot.credentialKind)))
         throw new PluginConfigError(input.pluginId + " credential grant unavailable");
     freeze(input);

@@ -17,7 +17,6 @@ import { journal } from "../journal";
 import { REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { cancelQuestionSteps, getQuestionSteps } from "../questions";
 import { askSteps } from "./operations";
-import { questionSession } from "./item-reads";
 
 export type MainPolicyError = {
   message: string;
@@ -39,12 +38,12 @@ export async function holdForPolicyOutage(
   const item = input.item;
   const outage = await store.transaction(function* (q) {
     let before = yield* getPolicyOutageSteps(q, input.repository, true);
-    // Why: Settings that don't parse make the Closeout policy fail with the same error, and a start records that without asking.
+    // Why: Unusable settings make the Closeout policy fail with the same error. The check that can ask takes over an outage without an open question.
     if (
       item &&
       before &&
-      before.path !== REPOSITORY_CONFIG_PATH &&
-      input.unreadable.path === REPOSITORY_CONFIG_PATH &&
+      (before.path === REPOSITORY_CONFIG_PATH) !==
+        (input.unreadable.path === REPOSITORY_CONFIG_PATH) &&
       before.error === input.unreadable.message &&
       (yield* askableSteps(q, before))
     ) {
@@ -168,7 +167,6 @@ export async function policyOutageNote(
 
 function* askableSteps(q: Q, outage: PolicyOutage): Steps<boolean> {
   if (outage.questionId === null) return true;
-  if (outage.path === REPOSITORY_CONFIG_PATH) return false;
   return (yield* getQuestionSteps(q, outage.questionId))?.status === "cancelled";
 }
 
@@ -179,7 +177,7 @@ function* askAboutPolicySteps(
   now: number,
 ): Steps<void> {
   const current = yield* getWorkItemSteps(q, item.id);
-  if (!current || current.cancelRequested || questionSession(current) === null) return;
+  if (!current || current.cancelRequested) return;
   if (outage.path === REPOSITORY_CONFIG_PATH && current.state !== "queued") return;
   const asked = yield* askSteps(
     q,

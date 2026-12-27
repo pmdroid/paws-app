@@ -15,11 +15,23 @@ Use Linux with Bun 1.4.4 or newer, Git, Python 3, OpenSSL and GNU `timeout`. Bro
 
 Run launchers with `bun --no-env-file` so a repository `.env` is not loaded. `scripts/throwaway-environment.ts` creates an explicit credential-free environment with temporary HOME, KYOTOAGENT_ROOT, PAWS_HOME, Git configuration, XDG directories and disabled desktop secret access. The proof and local launchers use it. For a standalone probe, read its environment setup first and use that helper when it needs isolation. Install missing locked dependencies with temporary HOME and KYOTOAGENT_ROOT together.
 
-Use fake Linear and GitHub providers and the scripted ACP agent. Never drive the installed Paws service, personal workspace, real agent login or real provider account. The control-plane fixtures use PGlite/Postgres; runner-owned journal and daemon stores may use SQLite. Preserve evidence outside temporary homes and directories the launcher removes.
+Use fake Linear and GitHub providers and the scripted ACP agent for automated tests. Only the explicitly authorized live trial below contacts a model provider. Never drive the installed Paws service, a personal workspace or an existing agent login. The control-plane fixtures use PGlite/Postgres; runner-owned journal and daemon stores may use SQLite. Preserve evidence outside temporary homes and directories the launcher removes.
 
 ## Issue providers
 
 Run `bun run verify:issue-contract --list` for the adapters, `bun run verify:issue-contract jira` for one, or omit the name for all. The tests use synthetic deliveries and credentials. For the host checks, run `bun --no-env-file test test/issue-intake.test.ts test/issue-sources.test.ts test/source-wiring.test.ts`. Use `bun run verify:proof fake-issue-provider` to trace an issue through a question answered in Paws and a simulated pull request.
+
+## Workflow matrix
+
+Use the [workflow matrix](matrix.md) to choose a scenario by its stable ID. Keep IDs when revising a row. Append a new ID for new behavior. Link the focused tests and scripted proofs that exercise the row, then run the matrix test and the affected IDs.
+
+```sh
+bun --no-env-file test test/workflow-matrix.test.ts src/dashboard/src/live/issues.test.ts
+evidence=$(mktemp -d /tmp/paws-matrix.XXXXXXXX)
+PAWS_EVIDENCE_DIR="$evidence" PAWS_PROOF_CONCURRENCY=1 bun --no-env-file .agents/skills/verify-paws/matrix.ts F07 F09
+```
+
+The tests check the catalog, all state and event pairs, dashboard labels and startup decisions. F51–F54 separate routing acceptance criteria from the linked baseline checks. The ID command runs each selected test file and proof once, including checks shared between rows. Read the proof reports and test output. Identify the exact variants exercised when reporting results. Follow the browser and live trial sections separately for those observations.
 
 ## Behavioral proofs
 
@@ -46,7 +58,47 @@ PAWS_EVIDENCE_DIR=/absolute/fresh/evidence TMPDIR=/tmp bun --no-env-file test te
 
 Each Paws process it starts runs with `--no-env-file`, an empty home and only `PATH`, `TMPDIR`, `LANG` and `TZ` from your shell, against one PGlite server, a fake S3 bucket and a fake GitHub that every external request is routed to (`test/fixtures/external-fetch.ts`). Web acknowledges a Linear delegation and a GitHub check suite while no worker runs, so the CI history job is still `pending` when web is killed and its home deleted. A live placeholder instance owns the run until the owner worker is up, so no startup recovery resumes it. Two workers and a replacement web then start; after the CI job finishes, the worker owning the run is killed the same way and the survivor must take the run over and run a resume created after the kill. It always uses its own PGlite server, even when `PAWS_TEST_DATABASE_URL` is set. It writes `process-loss.json` with the run's owner, recovery attempts, resume jobs, inbox and delivery rows, the CI history job and its runs, GitHub call counts, file hashes and leftover homes. Failure signals: a `waitFor` timeout naming the takeover, the resume job or the CI history job (their last rows are printed), or an evidence difference such as `runOwner: "other"`, a resume before the kill, a second or unfinished resume, `duplicate: false` on the replayed delegation, a CI read counted twice or a 404 for the Linear artifact. It enrolls no runner and no Linear workspace, so it does not show an agent turn resuming.
 
-For a focused regression, inspect the appropriate `test/local/` driver and its companion tests. Current examples include `current-run-startup.ts`, `linear-session-stop.ts` and `runner-public-activity.ts`. Derive arguments and expected observations from the selected driver's source instead of assuming every probe has the same interface.
+For a focused regression, inspect the appropriate `test/local/` driver and its companion tests. Current examples include `execution-stop-states.ts`, `response-task-recovery.ts` and `runner-public-activity.ts`. Derive arguments and expected observations from the selected driver's source instead of assuming every probe has the same interface.
+
+## Standalone feature map
+
+For a single owner using New work with `PAWS_SIGN_IN=local`, success means accepting the reviewed commit as a new branch. The `happy-path` scenario above exercises a Linear delegation and a GitHub merge. Use these six scenarios for standalone verification.
+
+```sh
+evidence=$(mktemp -d /tmp/paws-standalone.XXXXXXXX)
+PAWS_EVIDENCE_DIR="$evidence" PAWS_PROOF_CONCURRENCY=1 bun --no-env-file scripts/verify-proof.ts \
+  standalone-install standalone-local-folder standalone-accepted-change \
+  standalone-stopped-run standalone-broken-settings standalone-empty-change
+```
+
+Each scenario in `test/proofs/` starts its own Paws and exercises a real runner with scripted ACP turns and simulated guests. Check that loopback and the temporary enrollment listener can bind, and that the runner can create its private account home under `/dev/shm`. The launchers own teardown. Use a fresh evidence directory for every retry because the launcher replaces reports of the same name.
+
+| Owner action                                                        | Scenario                     | What to check                                                                                                                                                            |
+| ------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Open an empty Paws, add one agent and a machine                     | `standalone-install`         | The owner gets a local session without sign-in. The machine runs work and the agent credential stays out of stored files.                                                |
+| Ask a question, request a plan and make a CSV                       | `standalone-install`         | All three results appear in their sessions. Open the local transcripts and compare the downloaded file byte for byte after a restart.                                    |
+| Register a folder, start a change and remove the folder             | `standalone-local-folder`    | Only committed files reach the runner. The starting commit's checks govern the result. Removing the folder preserves the item and prevents new work.                     |
+| Retry a local code task that made no changes                        | `standalone-empty-change`    | A failed read and a deliberate no-op each ask the owner. Retry starts one more turn. Explicit completion offers no branch and leaves the folder unchanged.               |
+| Review a diff, move the source branch, ask for more work and accept | `standalone-accepted-change` | Stale acceptance fails. The new branch points at the displayed commit exactly once. The open branch, index and local edits survive. Dependent work waits for acceptance. |
+| Recover after an agent crash                                        | `standalone-stopped-run`     | A replacement guest receives both the commit and the uncommitted draft. The final check sees both halves.                                                                |
+| Fix invalid repository settings                                     | `standalone-broken-settings` | The question names the broken file before any agent starts. Committing the repair settles the question and releases the work.                                            |
+
+Require all six JSON and Markdown pairs, every assertion passing and no GitHub or Linear requests. Record the candidate and accepted branch SHAs from the acceptance proof. Report scripted coverage separately from independent model review and KVM execution.
+
+## Live standalone trial
+
+Run only when the owner authorizes live inference. Use a clean checkout, a disposable Linux account with Node on PATH, Bubblewrap (`bwrap`), a short-lived trial key and no personal data. The simulated VM runs real commands as the current user. Claude runs under Bubblewrap with a private filesystem and host networking. Codex uses its native read-only sandbox. Paws signs in synthetic accounts. A loopback relay holds the OpenRouter key and allows up to 45 inference requests to `recursive/flint-v1.1:free` through Claude Code and Codex in separate sessions. Check the free model and account privacy settings before running.
+
+Use Playwright's Chromium or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed Chromium executable. The trial installs Claude Code and Codex from npm into its temporary folder, at the versions in `deploy/linux/agents.json`. From the repository root, build the dashboard and enter the key at the hidden prompt.
+
+```sh
+bun run build:dashboard
+python3 -c 'import getpass, sys; sys.stdout.write(getpass.getpass("OpenRouter trial key: "))' | bun --no-env-file .agents/skills/verify-paws/live.ts --live
+```
+
+The driver uses Chromium to register a throwaway Git folder with a failing Python check, submit New work, display the completed diff and accept it as `addition`. The relay advertises Read, Edit, `list_checks` and `run_check` to the implementer for up to eight tool rounds. Later implementation requests are text only. Paws saves the edit at turn completion. Require Claude Code to implement, the arithmetic check to pass and the native Codex review to run at the accepted head. The accepted branch must pass the same test in a fresh checkout. The original branch, staged edits, working edits and untracked notes must survive.
+
+Inspect the printed evidence directory after cleanup. Require exit zero, both Messages and Responses calls and zero additional spend in `usage.json`. Check `diff.png`, `accepted.png` and the matching reviewed and accepted SHAs in `accepted.json`. Require `review.sawFix` to show a Codex tool read the corrected source. Record the configured model alongside the adapter's reported identity. Claude Code can advertise a family alias for a routed model. Separate sessions on one model prove session independence only. For throttling or unavailable models, preserve the failure and retry with a fresh instance after rechecking provider availability.
 
 ## Agent accounts and usage limits
 

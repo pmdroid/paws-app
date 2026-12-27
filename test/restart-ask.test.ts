@@ -40,9 +40,9 @@ import {
 } from "../src/loop";
 import { itemReadiness } from "../src/intake";
 import { findOpenQuestion } from "../src/questions";
+import { createAdmission, dispatch } from "../src/scheduler";
 import { answerPg, askPg } from "./questions";
 import { seed } from "./pglite-fixtures";
-import { workspaceAdmission, workspaceDispatchPg as workspaceDispatch } from "./fake-workspace";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
@@ -64,6 +64,7 @@ async function fixture() {
   const { db, close } = await tempStore();
   opened.push(close);
   await insertQueuedItem(db, { id: "item", sessionKey: "session", now: 0 });
+  await setItem(db, { linearIssueId: null, linearIdentifier: null });
   await bindWorkItemRepository(db, "item", {
     owner: "owner",
     repo: "repo",
@@ -89,7 +90,7 @@ describe("restart and ask", () => {
         jobs: new JobLoop(db, clock),
         outbox: new OutboxDispatcher(db, clock),
         pawsRoot: tempHome(),
-        admission: workspaceAdmission(db),
+        admission: createAdmission({ db }),
       });
       const runId = item.currentRunId!;
       const hook = paws["askHook"](item, runId);
@@ -201,7 +202,7 @@ describe("restart and ask", () => {
       const event = (await listWorkItemEventRows(db, item.id)).at(-1)!;
       expect(event).toMatchObject({ kind: "restart", reason, version: queued.version });
       expect(event.payloadDigest).toMatch(/^[a-f0-9]{64}$/);
-      expect(await workspaceDispatch(db, { now: 3 })).toEqual([item.id]);
+      expect(await dispatch(db, { now: 3, admission: createAdmission({ db }) })).toEqual([item.id]);
       expect((await claimNextJob(db, { now: 3 }))?.id).toBe(jobId!);
       expect((await getJob(db, jobId!))?.payload).toMatchObject({
         handoff: "Keep the branch and fix this.",
@@ -305,7 +306,7 @@ describe("restart and ask", () => {
       jobs,
       outbox: new OutboxDispatcher(db, clock),
       pawsRoot: tempHome(),
-      admission: workspaceAdmission(db),
+      admission: createAdmission({ db }),
     });
     await jobs.tick(["item.ask"]);
     await recoverOnStartup(db, 400);
@@ -424,7 +425,7 @@ describe("restart and ask", () => {
       jobs,
       outbox: new OutboxDispatcher(db, clock),
       pawsRoot: tempHome(),
-      admission: workspaceAdmission(db),
+      admission: createAdmission({ db }),
     });
     await jobs.tick([JOB_KIND.reverify]);
     expect((await getWorkItem(db, item.id))?.state).toBe("queued");
@@ -499,7 +500,7 @@ describe("restart and ask", () => {
       jobs,
       outbox: new OutboxDispatcher(db, clock),
       pawsRoot: tempHome(),
-      admission: workspaceAdmission(db),
+      admission: createAdmission({ db }),
     });
     await jobs.tick(["item.ask"]);
     expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
@@ -509,7 +510,7 @@ describe("restart and ask", () => {
     ).toEqual(["restart"]);
   });
 
-  test("startup keeps awaiting-input items and schedules a catch-up read", async () => {
+  test("startup keeps awaiting-input items with their question and queues no work for them", async () => {
     const { db, item } = await fixture();
     await db.transaction((q) =>
       askSteps(
@@ -523,6 +524,6 @@ describe("restart and ask", () => {
     await recoverOnStartup(db, 3);
     expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
     expect((await findOpenQuestion(db, "session"))?.body).toBe("Continue?");
-    expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.catchup)).toHaveLength(1);
+    expect(await listJobs(db)).toEqual([]);
   });
 });

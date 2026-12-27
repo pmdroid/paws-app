@@ -100,7 +100,7 @@ items:
       if (input.path.includes("/actions/runs/41/artifacts")) artifactReads++;
       return ci.respond(input) ?? request(input);
     };
-    await proof.delegate();
+    await proof.start();
     const settled = await proof.waitFor(
       "the item merges with candidate packaging still running",
       async () => ["merged", "failed", "awaiting_input"].includes((await proof.itemState()) ?? ""),

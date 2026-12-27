@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { TEST_VMS } from "../../../../test/vm-providers";
 import type { ItemAgentUsageRow, ItemInfraCostRow, ItemIssueVmRuntime } from "../../../db";
 import { issueVmRate } from "./time-cost-reads";
 import { TIME_COST_INTERVAL_LIMIT, timeCostFor, type TimeCostSubject } from "./time-costs";
@@ -64,7 +65,7 @@ function vm(
     id,
     itemId: "item-1",
     workspaceId: "workspace",
-    provider: "boat",
+    provider: "harbor",
     state: "asleep",
     createdAt: awake[0]?.startedAt ?? T0,
     stateAt: T0,
@@ -226,6 +227,31 @@ describe("issue VM runtime", () => {
       issueVmRate,
     );
     expect(gone.issue.vm.runtimeMs).toBe(20 * MIN);
+  });
+
+  test("an installed provider's awake VM has a price, and one the ledger covers has none of its own", () => {
+    const [shipped]: NonNullable<Parameters<typeof issueVmRate>[2]> = TEST_VMS;
+    const price = { hourlyUsd: 0.4, stoppedHourlyUsd: 0 };
+    const acme = {
+      ...shipped!,
+      id: "acme-vm",
+      catalogue: {
+        ...shipped!.catalogue,
+        price: () => price,
+        smallest: () => ({ cpu: 4, memoryGb: 8, diskGb: 50, ...price }),
+      },
+    };
+    const billed = {
+      ...acme,
+      allocationLedger: true as const,
+      catalogue: { ...acme.catalogue, billedWhile: "exists" as const },
+    };
+    const awake = { id: "a", startedAt: T0, endedAt: T0 + HOUR, hourlyUsd: null };
+    const rented = { ...vm("vm", [awake]), provider: "acme-vm" };
+    expect(issueVmRate(rented, awake, [acme])).toBe(0.4);
+    expect(issueVmRate(rented, { ...awake, hourlyUsd: 0.3 }, [acme])).toBe(0.3);
+    expect(issueVmRate(rented, awake, [billed])).toBeNull();
+    expect(issueVmRate(rented, awake, [])).toBeNull();
   });
 
   test("ledger days replace estimates; later time is estimated and flagged", () => {

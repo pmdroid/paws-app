@@ -6,13 +6,7 @@ import {
   readAlerts,
   sharedCheckFailures,
 } from "../src/alerts";
-import {
-  insertInboxEvent,
-  insertMetricMinutesSteps,
-  setWorkspacePayerSteps,
-  type Db,
-  type Q,
-} from "../src/db";
+import { insertMetricMinutesSteps, setWorkspacePayerSteps, type Db, type Q } from "../src/db";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -277,38 +271,6 @@ test("alerts are listed newest first", async () => {
   expect(alerts.map((alert) => alert.since)).toEqual([NOW - 5 * MINUTE, NOW - 8 * MINUTE]);
 });
 
-function inbox(db: Db, key: string, receivedAt: number) {
-  return insertInboxEvent(db, {
-    dedupeKey: key,
-    deliveryId: null,
-    source: "webhook",
-    action: "created",
-    sessionId: key,
-    issueId: null,
-    activityId: null,
-    body: null,
-    signal: null,
-    updatedAtMs: receivedAt,
-    payload: "{}",
-    receivedAt,
-  });
-}
-
-test("intake_backlog warns after 10 minutes of unhandled intake and turns critical at 30", async () => {
-  const db = await store();
-  await inbox(db, "s1", NOW - 10 * MINUTE);
-  await inbox(db, "s2", NOW - MINUTE);
-  expect(await ids(db)).toEqual([]);
-  await inbox(db, "s0", NOW - 10 * MINUTE - 1);
-  expect(await readAlerts(db, NOW)).toEqual([
-    expect.objectContaining({ id: "intake_backlog", severity: "warning", count: 3 }),
-  ]);
-  await inbox(db, "s3", NOW - 30 * MINUTE);
-  expect(await readAlerts(db, NOW)).toEqual([
-    expect.objectContaining({ id: "intake_backlog", severity: "critical", count: 4 }),
-  ]);
-});
-
 const CANCELLED_AT = Date.UTC(2026, 10, 26, 4, 56, 0);
 
 function orphan(blocked: string, heldMinutes: number) {
@@ -563,6 +525,10 @@ test("agent_quota_exhausted counts the paused items and turns critical a day bef
     "Codex usage limit reached until Tue 1 Dec 20:20 UTC, 7 issues waiting: A, B, C, D, E and 2 more",
   ]);
   expect(agentQuotaExhausted({ ...quota(RESET, []), accounts: [] }, NOW)).toEqual([]);
+  const accounts = quota(RESET, []).accounts.map((account) => ({ ...account, agent: "opencode" }));
+  expect(agentQuotaExhausted({ ...quota(RESET, []), accounts }, NOW)[0]?.title).toStartWith(
+    "OpenCode usage limit reached",
+  );
 });
 
 test("agent_quota_exhausted asks for a reviewer fallback only when the reviewer has none", () => {

@@ -1,6 +1,10 @@
-import { readVmPluginOptions } from "../config";
-import { issueVmByIdSteps, issueVmSpendSettingsSteps, readSettingSectionsSteps } from "../db";
-import type { VmProviderPlugin } from "../plugins";
+import { issueVmByIdSteps } from "../db";
+import {
+  vmPluginValuesSteps,
+  type PluginValues,
+  type StartupPluginSettings,
+} from "../plugin-settings";
+import { vmSettingsOf, type VmProviderPlugin } from "../plugins";
 import {
   ACCOUNT_HOMES_TMPFS_COMMAND,
   ProvisioningError,
@@ -13,13 +17,13 @@ import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver
 import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createFirstBootIssueVmDriver } from "./first-boot";
 import { ISSUE_VM_REFUSED_STATUSES, PluginVmRefusal } from "./admission";
-import type { PreparedSnapshots } from "./boat";
+import type { PreparedSnapshots } from "./prepared-vms";
 import type { pluginBilling } from "./plugin-billing";
 import { WakeCheckError } from "./wake-error";
 
 export type InstalledVmDrivers = {
   providers: readonly VmProviderPlugin[];
-  startupVmOptions?: unknown;
+  startupSettings?: StartupPluginSettings;
   bootstrap(provider: VmProviderPlugin): Promise<RunnerBootstrap>;
   runnerVersion?: string;
 };
@@ -40,7 +44,10 @@ export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
         boot.plan().startPoweredOff !== true
       )
         return "The plugin cannot confirm a protected first boot.";
-      return plugin.catalogue.sizes().length ? null : "The plugin offers no VM sizes.";
+      // Why: A provider that makes any size on request lists none.
+      return plugin.catalogue.sizes().length || plugin.catalogue.smallest({})
+        ? null
+        : "The plugin offers no VM sizes.";
     } catch {
       return "The plugin could not report its first-boot configuration.";
     }
@@ -60,7 +67,7 @@ export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
 export function verifyRemoteWake(adapter: Pick<RemoteVmAdapter, "verifyInbound" | "exec">) {
   return async (name: string) => {
     try {
-      // Security: Only the built-in exe.dev client has no check. Its VMs' web proxy is private by default, and Paws never makes it public. issueVmDriverProblem refuses an installed plugin without one.
+      // Security: Only a built-in client may have no check: its VMs' web proxy is private by default, and Paws never makes it public. issueVmDriverProblem refuses an installed plugin without one.
       await adapter.verifyInbound?.(name);
       const result = await adapter.exec(name, ACCOUNT_HOMES_TMPFS_COMMAND, { timeoutMs: 60_000 });
       if (result.exitCode !== 0) throw new Error("Account homes are not in memory.");
@@ -94,32 +101,31 @@ export function installedVmDriver(
     prepared?: PreparedSnapshots;
     loadBootstrap(): Promise<RunnerBootstrap>;
     remember(name: string, id: string): Promise<void>;
-    startupVmOptions?: unknown;
+    startupSettings?: StartupPluginSettings;
   },
 ) {
   const { adapter, runnerBootstrap: boot, definition, catalogue } = plugin;
   if (!boot || issueVmDriverProblem(plugin)) return null;
   const { billing } = options;
-  async function createOptions(name: string) {
-    const spec = definition.vm?.settings;
-    if (!spec && !plugin.capabilities.snapshot) return {};
+  async function createOptions(
+    name: string,
+  ): Promise<{ options?: PluginValues; snapshot?: string }> {
+    // Why: A plugin that keeps its own settings already has them.
+    if (plugin.setup || !vmSettingsOf(definition)) return {};
     const id = name.slice((definition.vm?.namePrefix ?? "paws-").length).toUpperCase();
     // Security: Select the workspace from the VM claim and pass only the declared, non-secret fields.
     return options.store.run(function* (q) {
       const vm = yield* issueVmByIdSteps(q, id);
       if (!vm || vm.provider !== definition.name) throw new Error("Missing VM provider claim.");
-      const sections = spec?.restartRequired
-        ? { vm_options: options.startupVmOptions }
-        : yield* readSettingSectionsSteps(q, ["vm_options"]);
-      const values = spec
-        ? readVmPluginOptions(sections, definition.name, spec, vm.workspaceId)
-        : {};
-      const admin = plugin.capabilities.snapshot
-        ? (yield* issueVmSpendSettingsSteps(q, vm.workspaceId))?.snapshots[definition.name]
-        : null;
-      if (spec?.fields.some((f) => f.required && !Object.hasOwn(values, f.id)))
-        throw new Error("VM provider settings are incomplete.");
-      return { ...(spec ? { options: values } : {}), ...(admin ? { snapshot: admin } : {}) };
+      const { workspaceId } = vm;
+      const { values, complete } = yield* vmPluginValuesSteps(
+        q,
+        { definition, workspaceId },
+        options.startupSettings,
+      );
+      if (!complete) throw new Error("VM provider settings are incomplete.");
+      const snapshot = plugin.capabilities.snapshot ? values.snapshot : undefined;
+      return { options: values, ...(typeof snapshot === "string" ? { snapshot } : {}) };
     });
   }
   if (boot.kind === "first-boot") {
@@ -174,9 +180,7 @@ export function installedVmDriver(
   const remote: RemoteVmAdapter = {
     async createIssueVm(name, size, key, _image, reporter, call) {
       const configured = { ...size, ...(await createOptions(name)) };
-      const chosen = plugin.capabilities.snapshot
-        ? (configured.snapshot ?? configured.options?.snapshot)
-        : null;
+      const chosen = configured.snapshot;
       let prepared =
         !billing.enabled &&
         plugin.capabilities.snapshot &&
@@ -184,8 +188,7 @@ export function installedVmDriver(
         configured.options?.prepareSnapshot !== false
           ? await options.prepared?.find(configured.options)
           : null;
-      const snapshot = chosen || prepared;
-      const spec = typeof snapshot === "string" ? { ...configured, snapshot } : configured;
+      const spec = prepared ? { ...configured, snapshot: prepared } : configured;
       const confirm = await billing.reserve(name, configured, call);
       const vm = await allocating(async () => {
         _image.beforeCreate();
@@ -247,7 +250,7 @@ export function installedVmDriver(
   const vms = createRemoteIssueVms({
     ...options,
     adapter: remote,
-    loadSettings: async () => ({ exeDevImage: false, exeDevStandalone: false }),
+    loadSettings: async () => ({ runnerImage: false, standalone: false }),
   });
   return createProviderIssueVmDriver(
     {

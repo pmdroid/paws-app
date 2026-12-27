@@ -1,5 +1,9 @@
+import { ownAgents } from "./plugin-sources";
+import "./linear-engine";
+import { createLinearBrowserSignIn } from "../src/linear";
+import { TEST_VMS } from "./vm-providers";
 import { createCostsHandler } from "../src/costs";
-import { useMemorySettings, experimentalSettings } from "../src/config";
+import { useMemorySettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +19,7 @@ import {
 } from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
 import type { LinearUsage } from "../src/linear";
-import { builtinAgentProviders } from "../src/plugins";
+
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";
 import { createRunnerModelCatalog } from "../src/runner-models";
 import { startServer, type ServerOptions } from "../src/server";
@@ -48,7 +52,7 @@ export async function startDashboardFixture(
     : undefined;
   let statements = 0;
   const pg = await pgliteDb({ logger: { logQuery: () => void statements++ } });
-  const db = postgresDb(pg);
+  const db = postgresDb(pg, undefined, TEST_VMS);
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)
@@ -161,8 +165,8 @@ export async function startDashboardFixture(
   const access = createWorkspaceAccess({
     store: db,
     publicUrl: origin,
-    pluginsEnabled: () => !!options.plugins && experimentalSettings(home).pluginSystem,
     clientId: "fixture",
+    signIn: createLinearBrowserSignIn({ clientId: async () => "fixture" }),
     installedOrganization: { id: "org", name: "Workspace" },
     memberships: {
       installation: async () => ({ id: "org", name: "Workspace" }),
@@ -183,8 +187,8 @@ export async function startDashboardFixture(
     workspaceAccess: access,
     issueVmDebug: options.issueVmDebug?.(db),
     issueVmProviders: options.issueVmProviders,
-    runnerModels: createRunnerModelCatalog({ store: db }).browser,
-    installedAgents: builtinAgentProviders,
+    runnerModels: createRunnerModelCatalog({ store: db, agents: ownAgents }).browser,
+    installedAgents: ownAgents,
     runnerControl: options.runnerControl,
     costs: createCostsHandler(db, () => clock),
     evidenceDir,

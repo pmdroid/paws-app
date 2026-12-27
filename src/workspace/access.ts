@@ -9,12 +9,12 @@ import {
   deleteWorkspaceSessionSteps,
   getWorkspaceSteps,
   standaloneTeamId,
-  githubAttribution,
   listUserWorkspacesSteps,
   listWorkspaceMembersSteps,
   membershipFresh,
   putWorkspaceUserSteps,
   syncWorkspaceMemberSteps,
+  takeAdminLinkSteps,
   workspaceForOrganizationSteps,
   workspaceLinearMemberSteps,
   workspaceMemberSteps,
@@ -23,16 +23,16 @@ import {
   type Steps,
 } from "../db";
 import { journalCaught } from "../journal";
+import { ADMIN_LINK_PATH } from "./admin-link";
 import { handleDecisions } from "./decisions";
 import { createGitHubAttributionLink } from "./github-attribution";
-import { LINEAR_GUEST_REFUSAL } from "./eligibility";
-import type { WorkspaceAssignments } from "./assignments";
-import { linearItem, type AcceptedLinearEvent, type LinearMembershipReads } from "../linear";
+import { isLinearEntityNotFound, LINEAR_GUEST_REFUSAL } from "./eligibility";
+import type { AcceptedLinearEvent } from "../linear";
+import type { IssueSourceMembers, IssueSourceSignIn } from "../plugins";
 import { beginGitHubSignIn, completeGitHubSignIn, GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
 import { handleWorkspaceInvites } from "./invites";
 import { createWorkspaceLinearActions } from "./linear-actions";
 import { beginWorkspaceOAuth, completeWorkspaceOAuth } from "./oauth";
-import { onboardingPage, type OnboardingReadinessReader } from "./onboarding-page";
 import { createRateLimiter, ONBOARDING_RATE_LIMITS, type RateLimiter } from "./rate-limit";
 import { handleWorkspaceAdministration, readWorkspaceJson } from "./administration";
 import type { WorkspaceMode } from "./mode";
@@ -51,27 +51,30 @@ import {
   workspaceSessionCookie,
   workspaceTokenHash,
 } from "./session";
-import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
+import { dashboardPath } from "../dashboard-links";
 
-const GITHUB_STEP = "/github";
 const GITHUB_SIGN_IN_PATHS = ["/setup", "/auth/github", GITHUB_SIGN_IN_CALLBACK];
 const GITHUB_ONLY = "This Paws workspace signs in with GitHub, not Linear.";
+const SIGN_IN_UNAVAILABLE = "Linear sign-in is not available right now. Try again later.";
 const GITHUB_NOT_CONFIGURED =
   "Ask the Paws operator to configure the GitHub App on the server, then restart Paws.";
 const CLEAR_LOGIN_COOKIE = "__Host-paws-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0";
 
 export type WorkspaceAccessOptions = {
   store: Db;
-  pluginsEnabled?: () => boolean;
-  assignments?: WorkspaceAssignments;
-  onboardingReadiness?: OnboardingReadinessReader;
+  /* Why: Without a Linear plugin the dashboard shows no Linear settings. */
+  linearMissing?: boolean;
+  /* Invariant: Without a code host nobody can connect repositories, so admins get in to install its plugin. */
+  codeHostMissing?: boolean;
   publicUrl: string;
   clientId: string | (() => Promise<string>);
   /* Invariant: Set for a local Paws: one owner and no sign-in. Only `startLocalWorkspaceAccess` sets it. */
   local?: boolean;
   /* Invariant: Null when Paws runs without Linear: people then sign in with GitHub after an invite. */
   installedOrganization: { id: string; name: string } | null;
-  memberships?: LinearMembershipReads;
+  memberships?: IssueSourceMembers;
+  /* Invariant: Absent when the source can't sign people in right now. Whoever has a session keeps it. */
+  signIn?: Pick<IssueSourceSignIn, "start" | "callback">;
   /* Invariant: Without Linear, the setup link that lets the first person create the workspace as its admin. */
   setup?: { token: () => Promise<string | null>; forget: () => Promise<void>; name?: string };
   fetch?: typeof fetch;
@@ -114,6 +117,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   const origin = configured.origin;
   const installed = options.installedOrganization;
   const memberships = options.memberships;
+  const source = options.signIn;
   if (installed !== null && memberships === undefined)
     throw new Error("Linear sign-in requires Linear membership reads.");
   const local = options.local === true;
@@ -153,7 +157,6 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
   const log = options.log ?? ((line: string) => console.warn(line));
   const limits = {
     startsPerIp: createRateLimiter(ONBOARDING_RATE_LIMITS.startsPerIp, now),
-    startsPerLink: createRateLimiter(ONBOARDING_RATE_LIMITS.startsPerLink, now),
     failedCallbacksPerIp: createRateLimiter(ONBOARDING_RATE_LIMITS.failedCallbacksPerIp, now),
   };
   function limited(limiter: RateLimiter, retryAfterSeconds: number): Response {
@@ -276,6 +279,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         "/auth/linear",
         "/auth/linear/callback",
         ...(signIn === "github" ? GITHUB_SIGN_IN_PATHS : []),
+        ...(local ? [] : [ADMIN_LINK_PATH]),
         "/api/auth/session",
         "/api/workspaces/audit",
         "/api/workspaces/decisions",
@@ -285,8 +289,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         "/api/workspaces/repositories",
         "/api/workspaces/select",
         "/api/workspaces/invites",
-      ].includes(path) &&
-      !path.startsWith("/onboard/")
+      ].includes(path)
     )
       return null;
     if (
@@ -295,76 +298,14 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         request.headers.get("host")?.toLowerCase() !== url.host.toLowerCase())
     )
       return json({ error: "Use the configured Paws origin." }, 403);
-    if (path.startsWith("/onboard/")) {
-      const github = path.endsWith(GITHUB_STEP);
-      const linkId = path.slice("/onboard/".length, github ? -GITHUB_STEP.length : undefined);
-      if (request.method !== (github ? "POST" : "GET"))
-        return json({ error: "Method not allowed" }, 405);
+    if (path === ADMIN_LINK_PATH) {
+      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       const perIp = limits.startsPerIp.take(ip);
       if (!perIp.allowed) return limited(limits.startsPerIp, perIp.retryAfterSeconds);
-      const link = (await options.assignments?.open(linkId)) ?? null;
-      if (link === null) return notFound();
-      /* Security: A finished link shows only its signed-in creator where the task stands. Anyone
-       * else, signed in or not, gets the same 404 as an unknown link and learns nothing.
-       */
-      const viewer =
-        link.state === "done" ? await requestWorkspaceSession(store, request, now()) : null;
-      const member =
-        link.state === "done" && viewer?.principal.workspaceId === link.workspaceId
-          ? await memberOf(link.workspaceId, viewer.principal.userId)
-          : null;
-      const creator =
-        link.state === "done" &&
-        workspaceMemberUsable(member) &&
-        member.linearUserId === link.actorId
-          ? { link, member, viewer: viewer! }
-          : null;
-      if (github)
-        /* Security: The return path comes from the hold this route just verified, never from the
-         * request.
-         */
-        return creator === null
-          ? notFound()
-          : attribution.startFromPage(request, `/onboard/${creator.link.linkId}`);
-      if (creator !== null) {
-        const { link: done, member: owner, viewer: signedIn } = creator;
-        const credit = await githubAttribution(options.store, done.workspaceId, owner.userId);
-        return onboardingPage({
-          identifier: done.identifier,
-          issueUrl: done.issueUrl,
-          teamName: done.teamName,
-          member: { name: owner.name, email: owner.email },
-          memberOfTeam: owner.teamIds.includes(done.teamId),
-          csrfToken: signedIn.session.csrfToken,
-          readiness: (await options.onboardingReadiness?.({
-            workspaceId: done.workspaceId,
-            userId: owner.userId,
-            teamId: done.teamId,
-            now: now(),
-          })) ?? {
-            runner: { state: "needed" },
-            agents: { claude: "waiting", codex: "waiting" },
-          },
-          github: credit,
-          githubLink:
-            credit === null && attribution.configured
-              ? {
-                  action: `/onboard/${done.linkId}${GITHUB_STEP}`,
-                  csrf: signedIn.session.csrfToken,
-                }
-              : null,
-        });
-      }
-      if (link.state === "done") return notFound();
-      const perLink = limits.startsPerLink.take(link.link);
-      if (!perLink.allowed) return limited(limits.startsPerLink, perLink.retryAfterSeconds);
-      return beginWorkspaceOAuth(options.store, {
-        clientId: await clientId(),
-        origin,
-        now: now(),
-        bootstrap: null,
-        assignmentHash: link.hash,
-      });
+      const admin = await adminLink(url);
+      return admin === null
+        ? page('This link is not valid. Run "paws admin-link" on the server for a new one.', 403)
+        : openDashboard(request, admin);
     }
     if (signIn === "github") {
       if (path === "/auth/linear" || path === "/auth/linear/callback")
@@ -374,6 +315,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       return sessionRoutes(request, url, path);
     }
     if (path === "/auth/linear") {
+      if (source === undefined) return json({ error: SIGN_IN_UNAVAILABLE }, 503);
       if (!["GET", "POST"].includes(request.method))
         return json({ error: "Method not allowed" }, 405);
       const perIp = limits.startsPerIp.take(ip);
@@ -403,7 +345,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           410,
         );
       return beginWorkspaceOAuth(options.store, {
-        clientId: await clientId(),
+        signIn: source,
         origin,
         now: now(),
         bootstrap,
@@ -420,14 +362,55 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     }
     return sessionRoutes(request, url, path);
   }
+  async function openDashboard(
+    request: Request,
+    member: { userId: string; workspaceId: string },
+  ): Promise<Response> {
+    const previous = await requestWorkspaceSession(store, request, now());
+    if (previous !== null) await deleteSession(previous.session.tokenHash);
+    const issued = await issueWorkspaceSession(store, { ...member, now: now() });
+    const headers = new Headers({
+      location: dashboardPath(),
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+    });
+    headers.append("set-cookie", workspaceSessionCookie(issued.token));
+    headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
+    return new Response(null, { status: 303, headers });
+  }
+  /* Security: The link from "paws admin-link". Linear is asked first, so a person removed there stays out. Only when Linear can't answer does the operator who made the link vouch for the admin, for as long as one membership check lasts. */
+  async function adminLink(url: URL): Promise<{ userId: string; workspaceId: string } | null> {
+    const token = url.searchParams.get("token") ?? "";
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+    const link = await store.run((q) => takeAdminLinkSteps(q, workspaceTokenHash(token), now()));
+    if (link === null) return null;
+    const { workspaceId: workspaceKey, userId } = link;
+    const workspace = await store.run((q) => getWorkspaceSteps(q, workspaceKey));
+    if (workspace?.organizationId !== (installed?.id ?? null)) return null;
+    try {
+      await refresh(workspaceKey, userId, true);
+    } catch (error) {
+      if (isLinearEntityNotFound(error)) return null;
+      journalCaught(error, "access.adminLink.refresh", null, "Linear could not be asked");
+      await store.transaction(function* (q) {
+        const member = yield* workspaceMemberSteps(q, workspaceKey, userId);
+        if (workspaceMemberUsable(member))
+          yield* syncWorkspaceMemberSteps(q, { ...member, now: now() });
+      });
+    }
+    const member = await memberOf(workspaceKey, userId);
+    return workspaceMemberUsable(member) && member.role === "admin"
+      ? { userId, workspaceId: workspaceKey }
+      : null;
+  }
   async function callback(request: Request): Promise<Response> {
     if (installed === null || memberships === undefined) return json({ error: GITHUB_ONLY }, 404);
+    if (source === undefined) return json({ error: SIGN_IN_UNAVAILABLE }, 503);
     try {
       const result = await completeWorkspaceOAuth(options.store, request, {
-        clientId: await clientId(),
+        signIn: source,
         origin,
         now: now(),
-        fetch: options.fetch ?? fetch,
       });
       if (result.identity.organizationId !== installed.id)
         return json({ error: "This Linear workspace is not installed in Paws." }, 403);
@@ -438,11 +421,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           result.identity.userId,
           AbortSignal.timeout(10_000),
         );
-      const held =
-        result.assignmentHash === null
-          ? null
-          : ((await options.assignments?.issueIdentifier(result.assignmentHash)) ?? null);
-      const identity = await (held === null ? read() : linearItem(held, read));
+      const identity = await read();
       if (
         identity.userId !== result.identity.userId ||
         identity.organizationId !== result.identity.organizationId
@@ -532,45 +511,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
             organizationId: result.identity.organizationId,
           })
           .catch((error: unknown) => journalCaught(error, "workspaceAccess.onLinearSignIn", null));
-      let location = dashboardPath();
-      if (result.assignmentHash !== null) {
-        if (!options.assignments) throw new Error("Assignment sign-in is unavailable.");
-        const completion = await options.assignments.complete(
-          result.assignmentHash,
-          workspace.id,
-          result.identity.userId,
-        );
-        if (completion.outcome === "other-user") {
-          const refusal = page(`This link belongs to ${completion.creatorName}.`, 403);
-          refusal.headers.append(
-            "set-cookie",
-            "__Host-paws-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
-          );
-          return refusal;
-        }
-        location =
-          completion.linkId === null
-            ? dashboardIssuePath(completion.identifier)
-            : `/onboard/${completion.linkId}`;
-      } else await options.assignments?.releaseFor(workspace.id, result.identity.userId);
-      const previous = await requestWorkspaceSession(store, request, now());
-      if (previous !== null) await deleteSession(previous.session.tokenHash);
-      const issued = await issueWorkspaceSession(options.store, {
-        userId,
-        workspaceId: workspace.id,
-        now: now(),
-      });
-      const headers = new Headers({
-        location,
-        "cache-control": "no-store",
-        "referrer-policy": "no-referrer",
-      });
-      headers.append("set-cookie", workspaceSessionCookie(issued.token));
-      headers.append(
-        "set-cookie",
-        "__Host-paws-login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
-      );
-      return new Response(null, { status: 303, headers });
+      return await openDashboard(request, { userId, workspaceId: workspace.id });
     } catch (caughtError4) {
       if (caughtError4 instanceof WorkspaceAccessRevoked) {
         const refusal = json({ error: caughtError4.message }, 403);
@@ -671,21 +612,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           );
         userId = signedIn.userId;
       }
-      const previous = await requestWorkspaceSession(store, request, now());
-      if (previous !== null) await deleteSession(previous.session.tokenHash);
-      const issued = await issueWorkspaceSession(options.store, {
-        userId,
-        workspaceId: workspace.id,
-        now: now(),
-      });
-      const headers = new Headers({
-        location: dashboardPath(),
-        "cache-control": "no-store",
-        "referrer-policy": "no-referrer",
-      });
-      headers.append("set-cookie", workspaceSessionCookie(issued.token));
-      headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
-      return new Response(null, { status: 303, headers });
+      return await openDashboard(request, { userId, workspaceId: workspace.id });
     } catch (error) {
       if (error instanceof WorkspaceAccessRevoked) {
         const refusal = json({ error: error.message }, 403);
@@ -773,11 +700,18 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       );
       return json({
         ...access.principal,
-        ...(options.pluginsEnabled?.() ? { pluginSystem: true } : {}),
+        ...(options.linearMissing ? { linearMissing: true } : {}),
+        ...(options.codeHostMissing ? { codeHostMissing: true } : {}),
         user: member ? { name: member.name, email: member.email } : null,
         csrfToken: access.session.csrfToken,
         workspaces: await userWorkspaces(access.principal.userId),
-        setup: { repositories, complete: local || repositories > 0 },
+        setup: {
+          repositories,
+          complete:
+            local ||
+            repositories > 0 ||
+            (options.codeHostMissing === true && access.principal.role === "admin"),
+        },
         mode: (local ? "local" : "connected") satisfies WorkspaceMode,
         signIn,
       });
@@ -869,10 +803,6 @@ function json(body: unknown, status = 200): Response {
       "referrer-policy": "no-referrer",
     },
   });
-}
-
-function notFound(): Response {
-  return page("This sign-in link is not active.", 404);
 }
 
 function page(message: string, status: number): Response {

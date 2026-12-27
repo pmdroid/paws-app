@@ -3,10 +3,9 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { sealSecret } from "../src/credentials";
 import { writeSecretSteps } from "../src/db";
-import { createLinearAuth, writeStoredToken } from "../src/linear";
 import { createBrowserOnboarding, resolveLinearClient } from "../src/onboarding";
 import { handleLinearClientSettingsRequest } from "../src/settings";
-import { tempHome } from "./helpers";
+import { linearSignInAuth, saveLinearSignIn, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
 const url = "http://127.0.0.1:8787/api/settings/linear-client";
@@ -65,10 +64,10 @@ async function instance(env: Record<string, string> = {}) {
 test("a rotated client secret refreshes the token after the old one is revoked, with no restart", async () => {
   const { db, dir, audits, call, client, stored, linear, fetch, signIn } = await instance();
   const token = { accessToken: "a", refreshToken: "r", expiresAtMs: 0, scope: null };
-  await writeStoredToken(db, dir, { ...token, actor: "app" });
-  const live = await createLinearAuth({
-    ...{ db, secretsDir: dir, clientId: null, clientSecret: null, client, fetch },
-  });
+  await saveLinearSignIn(db, dir, { ...token, actor: "app" });
+  let clock = 0;
+  const now = () => (clock += 60_000);
+  const live = linearSignInAuth(db, dir, { env: {}, client, fetch, now });
   expect([await live.forceRefresh(), await signIn()]).toEqual(["access-1", "303 old-client"]);
   expect(await call({ clientSecret: " new-secret-marker " })).toBe(
     '200 {"rotated":true,"reconnectRequired":false}',

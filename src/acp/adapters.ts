@@ -72,7 +72,7 @@ export function providerCliPath(
   return installedLauncher(root, cli, runnerBase) ?? cli;
 }
 
-/* Invariant: Claude Code, OpenCode, or Codex for the implementer. Codex stays the reviewer. Claude and Codex default to the absolute `node_modules/.bin` path. Paws does not search PATH for those two unless `PAWS_CLAUDE_ACP` / `PAWS_CODEX_ACP` is set. OpenCode always uses the pinned package. */
+/* Invariant: Claude Code, OpenCode, or Codex for the implementer. Codex stays the reviewer. A runner starts the programs it installed. Without them, Claude and Codex resolve to an absolute `node_modules/.bin` path that Paws itself no longer fills, never to PATH, unless `PAWS_CLAUDE_ACP` / `PAWS_CODEX_ACP` is set. OpenCode falls back to PATH. */
 export function resolveAdapter(
   role: AgentRole,
   env: NodeJS.ProcessEnv = process.env,
@@ -112,15 +112,7 @@ export function resolveOpencodeCommand(
   rejectAutoApprove(args);
   const launcher = installedLauncher(packageRoot, OPENCODE_ACP_BIN, runnerBase);
   if (launcher) return { command: launcher, args, error: null };
-  const native = join(
-    packageRoot,
-    "node_modules",
-    "@opencode",
-    `cli-${process.platform}-${process.arch}${process.arch === "x64" ? "-baseline" : ""}`,
-    "bin",
-    "opencode",
-  );
-  return { command: existsSync(native) ? native : OPENCODE_ACP_BIN, args, error: null };
+  return { command: OPENCODE_ACP_BIN, args, error: null };
 }
 
 function fromPinnedOrEnv(

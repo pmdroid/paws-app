@@ -9,6 +9,7 @@ import { OVERVIEW_API_PATH, parseOverviewResponse, type StatusLinearBudget } fro
 import { esc, utcClock } from "./format";
 import { linearBudgetAlerts } from "./intake";
 import { routeHref } from "./route";
+import { hasLinearPlugin } from "./settings-pages";
 import {
   paintSettingsActions,
   settingsStatus,
@@ -681,7 +682,7 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
   const peak = Math.max(0, ...callers.flatMap((entry) => entry.points.map((point) => point.v)));
   const per = stepMs === 60_000 ? "minute" : "hour";
   if (api.p95 === null) missing.push("dashboard API");
-  if (!linear.length) missing.push("Linear calls");
+  if (!linear.length && hasLinearPlugin()) missing.push("Linear calls");
   if (!github.length) missing.push("GitHub calls");
   if (!http.length) missing.push("dashboard routes");
   return [
@@ -755,7 +756,9 @@ export function renderPerformance(view: View): string {
   const { data } = view;
   const stepMs = PERFORMANCE_RANGES[view.range].step === "minute" ? 60_000 : HOUR_MS;
   const services = (rows: string) =>
-    group("services", "Linear, GitHub and the dashboard", linearBudgetRow(view, stepMs) + rows);
+    hasLinearPlugin()
+      ? group("services", "Linear, GitHub and the dashboard", linearBudgetRow(view, stepMs) + rows)
+      : rows && group("services", "GitHub and the dashboard", rows);
   if (view.error)
     return page(
       `<p class="settings-message err" role="alert">${esc(view.error)}</p>${services("")}`,

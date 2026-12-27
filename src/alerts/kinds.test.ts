@@ -46,7 +46,8 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       state: critical ? "failed" : "creating",
       stateAt: recent,
       createdAt: now - 11 * minute,
-      setupAt: null,
+      operation: critical && index ? "create" : null,
+      setupAt: critical && index ? recent - minute : null,
       failure: "Install failed",
     })),
     stops:
@@ -75,9 +76,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       freeSlots: 2,
       capacity: 0,
     },
-    { depth: 1, oldestAt: since },
     [{ blocker: "A", blocked: "B", state: "cancelled", endedAt: since, heldSince: since }],
-    [{ identifier: "A", reason: "Linear refused the session", since }],
     {
       accounts: [{ agent: "codex", accountId: "ac", label: "Team", resetsAt: now + minute, since }],
       paused: [],
@@ -105,7 +104,12 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     ],
     { holds: [], rounds: [] },
     [{ repository: "paws/app", since }],
-    { oversize, holds, keys: [{ agent: "claude", reason: "refused", since }] },
+    {
+      oversize,
+      holds,
+      keys: [{ agent: "claude", reason: "refused", since }],
+      budget: [{ month: "2026-12", level: 80, raisedAt: since, detail: "Paid costs are $80.00." }],
+    },
     failures,
     causes,
     [{ agent: "codex", model: "test", message: "failed", since: recent, count: 3 }],

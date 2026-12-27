@@ -1525,9 +1525,7 @@ async function verifyDashboard() {
     await admin.unroute("**/api/runners", vmRunners);
     let experimental = {
       prLabelTool: false,
-      linkedPullRequests: false,
       pullRequestArtifacts: false,
-      pluginSystem: false,
     };
     const experimentalRoute = async (route: Route) => {
       if (route.request().method() === "PUT")
@@ -1537,13 +1535,13 @@ async function verifyDashboard() {
     await admin.route("**/api/settings/experimental", experimentalRoute);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(4);
+    await expect(switches).toHaveCount(2);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
     const labelTool = admin.locator("#experimental-pr-label-tool");
     await labelTool.check();
     await expect(admin.locator("#experimental-settings").getByRole("status")).toHaveText("Saved");
     await expect(labelTool).toBeChecked();
-    expect(experimental).toMatchObject({ prLabelTool: true, linkedPullRequests: false });
+    expect(experimental).toMatchObject({ prLabelTool: true, pullRequestArtifacts: false });
     await admin.screenshot({ path: join(out, `experimental-saved-${width}.png`), fullPage: true });
     const experimentalMember = await open(width);
     await experimentalMember.route("**/api/settings/experimental", experimentalRoute);
@@ -1555,8 +1553,8 @@ async function verifyDashboard() {
       "Experimental",
     );
     const memberSwitches = experimentalMember.locator("#experimental-settings").getByRole("switch");
-    await expect(memberSwitches).toHaveCount(4);
-    await expect(memberSwitches.and(experimentalMember.locator(":disabled"))).toHaveCount(4);
+    await expect(memberSwitches).toHaveCount(2);
+    await expect(memberSwitches.and(experimentalMember.locator(":disabled"))).toHaveCount(2);
     await expect(experimentalMember.locator("#experimental-settings")).toContainText(
       "Only a workspace admin can change this.",
     );
@@ -1648,16 +1646,23 @@ async function verifyDashboard() {
     await expect(admin.locator("[data-provider-state]")).toHaveCount(3);
     await admin.screenshot({ path: join(out, `runner-vms-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
+    const providerPage = async (id: string) => {
+      await admin.goto(`${f.origin}/dashboard/workspace/plugins/vm-provider/${id}`);
+      await expect(admin.locator(`[data-vm-provider="${id}"]`)).toBeVisible();
+    };
+    await providerPage("boat");
     await admin.locator("#runner-vm-details-boat").click();
     await admin.locator('[data-check="boat"]').click();
     await expect(admin.locator('[data-vm-provider="boat"] [data-provider-state]')).toHaveText(
       /^Working/,
     );
+    await providerPage("exe-dev");
     await admin.locator('[data-provider-on="exe-dev"]').press("Space");
-    await admin.locator("#runner-vms-save").click();
     await expect(admin.locator('[data-vm-provider="exe-dev"] [data-provider-state]')).toHaveText(
       /^Off/,
     );
+    await providerPage("boat");
+    await admin.locator("#runner-vm-details-boat").click();
     await admin.locator('[data-clear="boat"]').click();
     await admin.locator("#runner-vm-connect-boat").click();
     await admin.locator("#runner-vm-boat").fill("boat-synthetic");
@@ -1665,10 +1670,10 @@ async function verifyDashboard() {
     await expect(admin.locator('[data-vm-provider="boat"] [role="status"]')).toHaveText(
       "boat accepted the key.",
     );
-    await admin.screenshot({ path: join(out, `runner-vms-connect-${width}.png`), fullPage: true });
+    await admin.screenshot({ path: join(out, `plugin-boat-connect-${width}.png`), fullPage: true });
     const scroll = await admin.evaluate(() => document.documentElement.scrollWidth);
     if (scroll > admin.viewportSize()!.width)
-      throw new Error(`Runner VMs scrolls sideways (${scroll}px)`);
+      throw new Error(`The Boat plugin page scrolls sideways (${scroll}px)`);
     await admin.setViewportSize({ width, height: 900 });
 
     let merging = { ...mergingFixture };
@@ -2401,7 +2406,6 @@ async function verifyDashboard() {
       route.fulfill({
         json: {
           skills: [],
-          agents: ["claude", "codex"],
           limitBytes: 20000000,
           projectRoots: { projects: { "acme/app": { root: "/srv/app/skills" } } },
         },
@@ -2449,7 +2453,6 @@ async function verifyDashboard() {
       route.fulfill({
         json: {
           skills: [],
-          agents: ["claude", "codex"],
           limitBytes: 20000000,
           projectRoots,
           notice: "Saved project skill roots.",

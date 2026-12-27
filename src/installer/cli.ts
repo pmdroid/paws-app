@@ -1,4 +1,4 @@
-import { ensureLayout, loadEnv, pawsPaths, type EnvSource } from "../config";
+import { ensureLayout, loadEnv, pawsPaths, signInModeOf, type EnvSource } from "../config";
 import { defaultEnvFile } from "./env-file-path";
 import { openEnvFile } from "./env-file";
 import { runSecretsStep } from "./secrets";
@@ -8,8 +8,11 @@ export const INSTALL_USAGE = "usage: paws install secrets [--env-file PATH]";
 export async function runInstallCli(
   argv: readonly string[],
   source: EnvSource,
-  withSecrets: (merged: EnvSource, work: () => Promise<void>) => Promise<void> = (_, work) =>
-    work(),
+  withSecrets: (
+    merged: EnvSource,
+    /* Invariant: Null when only the running Paws can tell, because it holds the database. */
+    work: (defaultSignIn: "linear" | "github" | null) => Promise<void>,
+  ) => Promise<void> = (_, work) => work(null),
 ): Promise<number> {
   const [step, flag, value, ...rest] = argv;
   if (
@@ -26,12 +29,13 @@ export async function runInstallCli(
   const paths = pawsPaths(home);
   ensureLayout(paths);
   try {
-    await withSecrets(merged, async () =>
+    const set = signInModeOf(merged);
+    await withSecrets(merged, async (defaultSignIn) =>
       runSecretsStep({
         home,
         prompter: { say: (text) => process.stdout.write(`${text}\n`) },
         publicUrl: merged.PAWS_PUBLIC_URL || null,
-        signIn: merged.PAWS_SIGN_IN?.trim() === "github" ? "github" : "linear",
+        signIn: set === null ? defaultSignIn : set === "github" ? set : "linear",
       }),
     );
     return 0;

@@ -99,7 +99,9 @@ for (const state of [
         await applyWorkItemEvent(paws.store, "legacy", event);
       const held = (await getWorkItem(paws.store, "legacy"))!;
       const runStatus = (await getRun(paws.store, run.id))?.status;
-      const outbox = (await listOutbox(paws.store)).length;
+      const posts = async () =>
+        (await listOutbox(paws.store)).filter((row) => row.op !== "linear.session.summary");
+      const outbox = (await posts()).length;
       clock.sleep(2 * 60 * 60_000 + 1);
       const wakes = () => paws.store.run((q) => q.all(q.orm.select().from(q.t.wake)));
       for (let i = 0; i < 100 && (await wakes()).length === 0; i++) await Bun.sleep(10);
@@ -119,7 +121,7 @@ for (const state of [
         branchName: "paws/legacy",
       });
       expect((await getRun(paws.store, run.id))?.status).toBe(runStatus);
-      expect(await listOutbox(paws.store)).toHaveLength(outbox);
+      expect(await posts()).toHaveLength(outbox);
       expect((await git(["-C", tree, "rev-parse", "HEAD"], { env })).trim()).toBe(before);
       expect(readFileSync(join(tree, "dirty"), "utf8")).toBe("preserve exact legacy WIP");
     } finally {

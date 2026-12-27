@@ -9,7 +9,7 @@ import {
   repositoryIdOf,
 } from "../core";
 import { z } from "zod";
-import type { IntakeHelper } from "./task-classifier";
+import type { IntakeHelper } from "./intake-helper";
 
 export function repositoryAnswer(
   answer: string,
@@ -54,7 +54,6 @@ export async function interpretRepositoryAnswer(options: {
   offered: readonly RepositoryBinding[];
   helper: IntakeHelper;
   workspaceId?: string;
-  sessionId?: string;
   signal: AbortSignal;
 }): Promise<RepositoryBinding | null> {
   const names = options.candidates.map((candidate) => repositoryIdOf(candidate));
@@ -85,7 +84,6 @@ export async function interpretRepositoryAnswer(options: {
     await options
       .helper({
         workspaceId: options.workspaceId,
-        sessionId: options.sessionId,
         purpose: "select_repository",
         schema,
         prompt,

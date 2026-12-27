@@ -130,6 +130,14 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/model-prices",
     member: 403,
   }),
+  api("GET PUT", "/api/settings/cost-budget", "canonical", "src/costs", {
+    sample: "/api/settings/cost-budget",
+    member: 403,
+  }),
+  api("GET POST PUT", "/api/settings/alert-destinations", "canonical", "src/alert-destinations", {
+    sample: "/api/settings/alert-destinations",
+    member: 403,
+  }),
   api("GET PUT", "/api/settings/runner-prices", "canonical", "src/infra-costs", {
     sample: "/api/settings/runner-prices",
     member: 403,

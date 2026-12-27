@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { asc, eq, inArray, like, or, type SQL } from "drizzle-orm";
 import {
   CLEANUP_BLOCKED_NOTICE,
-  acceptLinearStop,
   beginImplementRun,
   bindLinearSessionTask,
   blockConversation,
@@ -14,12 +13,10 @@ import {
   enqueueOutbox,
   getConversation,
   getJob,
-  getLinearSession,
   getOutboxSteps,
   getWorkItem,
   insertQueuedItem,
   recordLinearInstallation,
-  submitCommand,
   type Db,
   type Q,
 } from "../src/db";
@@ -31,15 +28,14 @@ import {
   probeExecutionControls,
 } from "./local/execution-controls";
 
-function deadJob(db: Db, id: number, itemVersion?: number | null): Promise<void> {
+function deadJob(db: Db, id: number, itemVersion: number): Promise<void> {
   return seed(db, (q) =>
     q.orm
       .update(q.t.job)
       .set({
         status: "dead",
-        ...(itemVersion === undefined
-          ? {}
-          : { itemVersion, payload: jsonValue(q, { itemId: "controlled" }) }),
+        itemVersion,
+        payload: jsonValue(q, { itemId: "controlled" }),
       })
       .where(eq(q.t.job.id, id)),
   );
@@ -113,35 +109,22 @@ test("Retry puts a dead job of an authorized item back to pending and refuses ev
     assert.equal((await retry(`job:${stale}`)).status, 409);
     assert.equal((await getJob(db, stale))!.status, "dead");
 
-    const session = (await getWorkItem(db, "controlled"))!.sessionKey!;
-    const stop = await enqueueOutbox(db, {
-      target: "linear",
-      op: "activity",
-      orderingKey: session,
-      delivery: "stop",
-      idempotencyKey: "stop:controlled:retry-test",
-      payload: { itemId: "controlled", kind: "response", body: "Stopped." },
+    const comment = await enqueueOutbox(db, {
+      target: "github",
+      op: "pr.comment",
+      orderingKey: "controlled",
+      idempotencyKey: "comment:controlled:retry-test",
+      payload: { itemId: "controlled", body: "Checks passed." },
     });
-    const late = await dead("controlled-late");
-    await deadJob(db, late, null);
-    await seed(
-      db,
-      (q) =>
-        q.orm
-          .update(q.t.outbox)
-          .set({ status: "dead", error: "Linear is down" })
-          .where(eq(q.t.outbox.id, stop)),
-      (q) =>
-        q.orm
-          .update(q.t.linearSession)
-          .set({ stoppedAt: Date.now() })
-          .where(eq(q.t.linearSession.sessionId, session)),
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.outbox)
+        .set({ status: "dead", error: "The code host is down" })
+        .where(eq(q.t.outbox.id, comment)),
     );
-    assert.equal((await retry(`job:${late}`)).status, 403);
-    assert.equal((await getJob(db, late))!.status, "dead");
-    assert.equal((await retry(`outbox:${stop}`, "inactive")).status, 401);
-    assert.equal((await retry(`outbox:${stop}`)).status, 200);
-    assert.equal((await db.run((q) => getOutboxSteps(q, stop)))!.status, "pending");
+    assert.equal((await retry(`outbox:${comment}`, "inactive")).status, 401);
+    assert.equal((await retry(`outbox:${comment}`)).status, 200);
+    assert.equal((await db.run((q) => getOutboxSteps(q, comment)))!.status, "pending");
   } finally {
     await fixture.close();
     rmSync(root, { recursive: true, force: true });
@@ -185,37 +168,6 @@ test("Clear stuck agent clears a blocked conversation for an admin, refuses a me
       ],
     );
     assert.equal((await call("clear_stuck_agent", "admin")).status, 409);
-  } finally {
-    await fixture.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("Resume restarts an item a Linear stop paused, and Stop cancels it", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-controls-linear-stop-"));
-  const fixture = await createExecutionControlsFixturePg(root);
-  try {
-    const { db, orchestrator, call } = fixture;
-    const stop = async () => {
-      await acceptLinearStop(db, "session-controlled", `stop:${Date.now()}`, Date.now());
-      await submitCommand(db, orchestrator.bus, {
-        type: "stop",
-        source: "linear",
-        itemId: "controlled",
-        requestedAt: Date.now(),
-      });
-    };
-    await stop();
-    assert.equal((await getWorkItem(db, "controlled"))?.state, "paused");
-    const view = (await (await call()).json()) as { actions: string[] };
-    assert.deepEqual(view.actions, ["stop", "resume"]);
-    assert.equal((await call("resume")).status, 200);
-    assert.equal((await getWorkItem(db, "controlled"))?.state, "queued");
-    assert.equal((await getLinearSession(db, "session-controlled"))?.stoppedAt, null);
-
-    await stop();
-    assert.equal((await call("stop")).status, 200);
-    assert.equal((await getWorkItem(db, "controlled"))?.state, "cancelled");
   } finally {
     await fixture.close();
     rmSync(root, { recursive: true, force: true });

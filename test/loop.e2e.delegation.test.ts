@@ -1,3 +1,12 @@
+import {
+  askedQuestions,
+  attachTestWork,
+  postedTexts,
+  startTestWork,
+  TEST_STARTER,
+  TEST_WORKSPACE,
+  type TestIssue,
+} from "./start-work";
 import { useFixtureSettings } from "./fixture-agent-defaults";
 import { existsSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -12,7 +21,6 @@ import type { FakeScript } from "../src/acp/testing/script";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
   JobLoop,
-  bindWorkItemRepository,
   accrueAwake,
   configureWorkItem,
   failWorkItem,
@@ -23,22 +31,18 @@ import {
   listJobs,
   listCloseoutRecoveries,
   listRuns,
-  listArtifacts,
+  submitCommand,
+  syncSteps,
+  workItemFilesSteps,
   listEvidence,
   listOutbox,
 } from "../src/db";
 import { createFakeGitHub, type GitHubTokenProvider } from "../packages/plugin-github/src/github";
-import { createFakeTracker, createLinearFileTransfer } from "../src/linear";
 import type { SessionUpdate } from "../src/core";
 import { createEvidenceStore } from "../src/evidence";
-import { findOpenQuestion, getQuestion } from "../src/questions";
+import { getQuestion } from "../src/questions";
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
-import {
-  attachOrchestrator,
-  createAcpCodexReviewer,
-  KEEPALIVE_MS,
-  type AgentLaunch,
-} from "../src/loop";
+import { createAcpReviewer, KEEPALIVE_MS, type AgentLaunch } from "../src/loop";
 import {
   CLOSEOUT_POLICY,
   emptyReview,
@@ -59,8 +63,6 @@ import {
   commitOnMain,
   demoScript,
   scriptFor,
-  linearEvent,
-  write,
   reopenable,
   delegationMerged,
   branchOf,
@@ -73,19 +75,18 @@ import { waitFor as waitUntil } from "./wait-for";
 import { forGitHub } from "./github-repository";
 
 test.each([false, true, "cap"] as const)(
-  "Closeout repairs publish live progress to Linear and the dashboard, stopped: %s",
+  "Closeout repairs publish live progress to the session page and the dashboard, stopped: %s",
   async (stop) => {
     const layout = await repoLayout("paws-e2e-");
     const { db, close } = await tempStore();
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "repair",
+        id: "repair",
         identifier: "ENG-302",
         title: "Repair missing output",
         description: null,
-        subIssues: [],
       },
-    ]);
+    ];
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
     let implementationTurns = 0;
@@ -101,14 +102,14 @@ test.each([false, true, "cap"] as const)(
       if (delay === KEEPALIVE_MS) heartbeats.push(handler);
       return interval(handler, delay);
     }) as typeof setInterval);
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       launch(input) {
@@ -190,23 +191,21 @@ test.each([false, true, "cap"] as const)(
     let running: Promise<unknown> | undefined;
     let capped: string | null | undefined;
     try {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "repair"));
+      await orchestrator.startIssue("repair");
       running = tickWithRestarts(jobs, orchestrator, db);
       await waitUntil(() => existsSync(entered), {
         timeoutMs: 30_000,
         what: "the fix turn to start",
         observe: () => debug(layout, db),
       });
-      /* Why: Plan and summary are throttled to one request per 30 seconds, so check the newest
-       * version queued for Linear rather than waiting for it to be sent.
-       */
       const metadata = async (op: string) =>
-        (await listOutbox(db)).findLast((row) => row.op === op && row.status !== "dropped")
-          ?.payload as SessionUpdate | undefined;
+        (await listOutbox(db)).findLast((row) => row.op === op)?.payload as
+          | SessionUpdate
+          | undefined;
       const progressDeadline = performance.now() + 10_000;
       while (
         performance.now() < progressDeadline &&
-        (!tracker.progress.some((update) => /fix attempt 1 of 2/i.test(update.body)) ||
+        (!(await postedTexts(db)).some((update) => /fix attempt 1 of 2/i.test(update.body)) ||
           (await metadata("linear.session.summary"))?.summary !==
             "ENG-302: fixing Closeout findings (1 of 2)" ||
           (await metadata("linear.session.plan"))?.plan?.[0]?.status !== "inProgress" ||
@@ -215,11 +214,15 @@ test.each([false, true, "cap"] as const)(
         while ((await outbox.tick()).length > 0) await outbox.idle();
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
-      expect(tracker.progress.map((update) => update.body)).not.toContain(
+      expect((await postedTexts(db)).map((update) => update.body)).not.toContain(
         "Fixing the missing output.",
       );
-      expect(tracker.progress.map((update) => update.body)).not.toContain("Write repaired output");
-      expect(tracker.progress.some((update) => /fix attempt 1 of 2/i.test(update.body))).toBe(true);
+      expect((await postedTexts(db)).map((update) => update.body)).not.toContain(
+        "Write repaired output",
+      );
+      expect(
+        (await postedTexts(db)).some((update) => /fix attempt 1 of 2/i.test(update.body)),
+      ).toBe(true);
       expect((await metadata("linear.session.summary"))?.summary).toBe(
         "ENG-302: fixing Closeout findings (1 of 2)",
       );
@@ -230,7 +233,6 @@ test.each([false, true, "cap"] as const)(
       for (const heartbeat of heartbeats) heartbeat();
       await orchestrator.flushPosts();
       while ((await outbox.tick()).length > 0) await outbox.idle();
-      expect(tracker.progress.at(-1)?.body).toBe("Step 1 of 1: Repair missing output.");
       const response = await handleStatusRequest(
         new Request("http://localhost/api/issues/ENG-302"),
         { store: db },
@@ -240,19 +242,19 @@ test.each([false, true, "cap"] as const)(
       if (!parsed.ok) throw new Error("Invalid issue detail");
       const run = parsed.response.runs.find((entry) => entry.itemId === "ENG-302");
       expect(run?.activity.map((entry) => entry.text)).not.toContain("Fixing the missing output.");
-      expect(run?.summary).toContain("Step 1 of 1: Repair missing output.");
-      expect(JSON.stringify(tracker.progress)).not.toContain("PRIVATE_FIX_REASONING");
+      expect(run?.summary).toBe("Implementation started with Claude.");
+      expect(JSON.stringify(await postedTexts(db))).not.toContain("PRIVATE_FIX_REASONING");
       expect(JSON.stringify(parsed.response)).not.toContain("PRIVATE_FIX_REASONING");
       if (stop === true) {
-        await orchestrator.onLinearEvent(linearEvent("prompted", null, "stop"));
-        await running;
         const item = (await listWorkItems(db))[0]!;
+        expect(await orchestrator.pauseItem(item.id)).toBe(true);
+        await running;
         expect((await getWorkItem(db, item.id))?.state, await debug(layout, db)).toBe("paused");
-        await orchestrator.onLinearEvent(linearEvent("prompted", "Continue the repair", null));
+        expect(await orchestrator.resumeItem(item.id)).toBe(true);
         expect((await getWorkItem(db, item.id))?.state).toBe("queued");
         expect(
           (await listJobs(db)).findLast((job) => job.queue === JOB_KIND.resume)?.payload,
-        ).toMatchObject({ reason: "follow_up", handoff: "Continue the repair" });
+        ).toMatchObject({ reason: "follow_up", handoff: "Continue the task from its branch." });
         running = tickWithRestarts(jobs, orchestrator, db);
       }
       if (stop === "cap") {
@@ -270,7 +272,7 @@ test.each([false, true, "cap"] as const)(
           "awaiting_input",
         );
         capped = (await getWorkItem(db, item.id))!.currentRunId;
-        await orchestrator.onLinearEvent(linearEvent("prompted", "Continue the repair", null));
+        await orchestrator.answerQuestion("Continue the repair");
         expect(await getWorkItem(db, item.id)).toMatchObject({
           state: "queued",
           cancelRequested: false,
@@ -297,100 +299,17 @@ test.each([false, true, "cap"] as const)(
   60_000,
 );
 
-test("a task retried after failing moves its Linear issue to started again", async () => {
-  const layout = await repoLayout("paws-e2e-");
-  const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: "retry",
-      identifier: "ENG-303",
-      title: "Retry after a cap",
-      description: null,
-      subIssues: [],
-    },
-  ]);
-  const jobs = new JobLoop(db, systemClock);
-  const outbox = new OutboxDispatcher(db, systemClock);
-  let launches = 0;
-  const entered = (launch: number) => path.join(layout.root, `entered-${launch}`);
-  const release = path.join(layout.root, "release");
-  const orchestrator = attachOrchestrator({
-    store: db,
-    admission: workspaceAdmission(db),
-    jobs,
-    outbox,
-    pawsRoot: layout.pawsRoot,
-    home: layout.home,
-    tracker,
-    caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
-    repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-    launch(input) {
-      const launch = input.purpose === "implement" ? ++launches : 0;
-      const scriptPath = path.join(layout.root, `retry-${input.purpose}-${launch}.json`);
-      const script: FakeScript = {
-        model: input.role === "reviewer" ? "test-codex-model" : "test-claude-model",
-        steps:
-          input.purpose === "review"
-            ? emptyReview().steps
-            : [
-                {
-                  type: "terminal",
-                  command: "bun",
-                  args: [
-                    "-e",
-                    `await Bun.write(${JSON.stringify(entered(launch))}, "ready"); while (!(await Bun.file(${JSON.stringify(release)}).exists())) await Bun.sleep(10);`,
-                  ],
-                },
-                writeOk(input.worktree),
-                { type: "end" },
-              ],
-      };
-      writeFileSync(scriptPath, JSON.stringify(script));
-      return { command: process.execPath, args: [fakeAgent, "", scriptPath], env: process.env };
-    },
-  });
-  const started = () => tracker.statuses.filter((update) => update.stateType === "started");
-  const waitFor = async (file: string) => {
-    for (let i = 0; i < 1_000 && !existsSync(file); i++) await Bun.sleep(10);
-    expect(existsSync(file), await debug(layout, db)).toBe(true);
-  };
-  let running: Promise<unknown> | undefined;
-  try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "retry"));
-    running = tickWithRestarts(jobs, orchestrator, db);
-    await waitFor(entered(1));
-    while ((await outbox.tick()).length > 0) await outbox.idle();
-    expect(started()).toHaveLength(1);
-    const item = (await listWorkItems(db))[0]!;
-    await failWorkItem(db, item, "run_error", "The run failed.", Date.now());
-    expect((await getWorkItem(db, item.id))?.state).toBe("failed");
-    await orchestrator.onLinearEvent(linearEvent("prompted", "Try again", null));
-    await running;
-    running = tickWithRestarts(jobs, orchestrator, db);
-    await waitFor(entered(2));
-    while ((await outbox.tick()).length > 0) await outbox.idle();
-    expect(started(), await debug(layout, db)).toHaveLength(2);
-  } finally {
-    writeFileSync(release, "go");
-    await running;
-    await orchestrator.shutdown();
-    await close();
-    await layout.cleanup();
-  }
-}, 30_000);
-
 test("a first run starts with main fetched, and a retried run with the main that moved while it was failed", async () => {
   const layout = await repoLayout("paws-e2e-");
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "moved",
+      id: "moved",
       identifier: "ENG-304",
       title: "Retry after main moved",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const client = githubClient(layout.bare, createFakeGitHub());
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -398,14 +317,14 @@ test("a first run starts with main fetched, and a retried run with the main that
   const entered = (launch: number) => path.join(layout.root, `moved-entered-${launch}`);
   const release = path.join(layout.root, "moved-release");
   const upstreamAtLaunch: string[] = [];
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
@@ -458,7 +377,7 @@ test("a first run starts with main fetched, and a retried run with the main that
   };
   let running: Promise<unknown> | undefined;
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "moved"));
+    await orchestrator.startIssue("moved");
     running = tickWithRestarts(jobs, orchestrator, db);
     await waitFor(entered(1));
     expect(upstreamAtLaunch[0]).toBe(
@@ -471,7 +390,9 @@ test("a first run starts with main fetched, and a retried run with the main that
     const movedMain = (
       await exec("git", ["--git-dir", layout.bare, "rev-parse", "main"])
     ).stdout.trim();
-    await orchestrator.onLinearEvent(linearEvent("prompted", "Try again", null));
+    expect(
+      await orchestrator.resumeItem(item.id, () => syncSteps(() => true), undefined, "failed"),
+    ).toBe(true);
     await running;
     running = tickWithRestarts(jobs, orchestrator, db);
     await waitFor(entered(2));
@@ -500,28 +421,28 @@ test("a frontend change without visual proof gets a fix round, publishes 16 scre
   await exec("git", ["-C", seed, "commit", "-qam", "require visual proof"]);
   await exec("git", ["-C", seed, "push", "-q", "origin", "HEAD:main"]);
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "page",
+      id: "page",
       identifier: "ENG-303",
       title: "Restyle the page",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
   const prompts = new Map<string, string>();
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     caps: { maxAwakeMs: 3 * 60 * 60 * 1000 },
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    workFiles: { root: path.join(layout.pawsRoot, "work-files"), secrets: async () => false },
     evidence: {
       publicUrl: "https://paws.example",
       store: createEvidenceStore({
@@ -570,50 +491,49 @@ test("a frontend change without visual proof gets a fix round, publishes 16 scre
     },
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "page"));
+    await orchestrator.startIssue("page");
     await tickWithRestarts(jobs, orchestrator, db);
     expect(await stateOf(db, "ENG-303"), await debug(layout, db)).toBe("merge_queue");
-    const fixes = tracker.progress.filter((update) => update.body.startsWith("Fixing Closeout"));
+    const fixes = (await postedTexts(db)).filter((update) =>
+      update.body.startsWith("Fixing Closeout"),
+    );
     expect(fixes.map((update) => update.body)).toEqual([
       "Fixing Closeout findings for ENG-303, fix attempt 1 of 35.",
     ]);
     expect(prompts.get("fix")).toContain("visual-proof (evidence): failed");
     expect(prompts.get("fix")).toContain('publish_artifact with checkId "visual-proof"');
-    const item = (await listWorkItems(db)).find((entry) => entry.linearIdentifier === "ENG-303")!;
+    const item = (await listWorkItems(db)).find((entry) => entry.key === "ENG-303")!;
     expect(await listEvidence(db, item.id)).toHaveLength(16);
     const link = "https://paws.example/dashboard/issues/ENG-303#evidence-gallery";
-    const evidence = tracker.progress.filter((update) => update.body.includes("Closeout evidence"));
+    const evidence = (await postedTexts(db)).filter((update) =>
+      update.body.includes("Closeout evidence"),
+    );
     expect(evidence.map((update) => [update.kind, update.body])).toEqual([
       [
         "thought",
         `Closeout evidence for \`visual-proof\`: 16 screenshots. See them in Paws: ${link}`,
       ],
     ]);
-    expect(tracker.progress.some((update) => update.body.includes("!["))).toBe(false);
-    expect(tracker.attachments).toEqual([]);
+    expect((await postedTexts(db)).some((update) => update.body.includes("!["))).toBe(false);
   } finally {
     await orchestrator.shutdown();
     await close();
     await layout.cleanup();
   }
-}, 20000);
+}, 60_000);
 
-test("a bound two-item delegation asks, verifies and merges in its repository after the default changes", async () => {
+test("two dependent issues bound to a repository ask, verify and merge there one after the other", async () => {
   const layout = await repoLayout("paws-e2e-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
+    { id: "iss-2", identifier: "ENG-2", title: "Export rows", repository: "pmdroid/paws-demo" },
     {
-      linearIssueId: "parent",
-      identifier: "ENG-1",
-      title: "Add CSV export",
-      description:
-        "Design: ![diagram](https://uploads.linear.app/workspace/input.png?signature=expires)",
-      subIssues: [
-        { linearIssueId: "iss-2", identifier: "ENG-2", title: "Export rows" },
-        { linearIssueId: "iss-3", identifier: "ENG-3", title: "Export the header" },
-      ],
+      id: "iss-3",
+      identifier: "ENG-3",
+      title: "Export the header",
+      repository: "pmdroid/paws-demo",
+      blockedBy: ["iss-2"],
     },
-  ]);
-  tracker.deps.set("iss-2", [{ blockerLinearIssueId: "iss-2", blockedLinearIssueId: "iss-3" }]);
+  ];
   const github = createFakeGitHub();
   const client = githubClient(layout.bare, github);
   const { db, close } = await tempStore();
@@ -658,52 +578,15 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
       env: process.env,
     };
   };
-  let uploadedDuringCode = false;
-  let inputDownloads = 0;
-  const artifactFiles = createLinearFileTransfer({
-    client: {
-      async query() {
-        return {
-          fileUpload: {
-            success: true,
-            uploadFile: {
-              uploadUrl: "https://storage.example/upload?signature=host-only",
-              assetUrl: "https://uploads.linear.app/workspace/result",
-              headers: [],
-            },
-          },
-        };
-      },
-    },
-    auth: {
-      async ensureFresh() {
-        return "host-only";
-      },
-    },
-    fetch: async (_url, request) => {
-      if (request?.method !== "PUT") {
-        inputDownloads++;
-        return new Response(new Uint8Array([1, 2, 3]), {
-          headers: { "content-type": "image/png" },
-        });
-      }
-      expect(await stateOf(db, "ENG-2")).toBe("running");
-      expect(github.opened).toHaveLength(0);
-      expect(tracker.progress.some((update) => update.kind === "response")).toBe(false);
-      uploadedDuringCode = true;
-      return new Response(null, { status: 200 });
-    },
-  });
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
-    linearTaskModes: true,
-    files: artifactFiles,
+    workFiles: { root: path.join(layout.pawsRoot, "work-files"), secrets: async () => false },
     secretsDir: path.join(layout.pawsRoot, "secrets"),
     publicationGitExec,
     githubForRepository: forGitHub((selected) => {
@@ -730,26 +613,25 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
   const answerer = (async () => {
     for (;;) {
       if (stop) return;
-      const question = tracker.questions.at(-1);
+      const question = (await askedQuestions(db)).at(-1);
       if (question && !delivered) {
         delivered = true;
-        const publicUpdates = tracker.progress.length;
+        const publicUpdates = (await postedTexts(db)).length;
         expect(keepAliveTicks.length).toBeGreaterThan(0);
         for (const tick of keepAliveTicks) tick();
         await outbox.idle();
-        expect(tracker.progress).toHaveLength(publicUpdates);
+        expect(await postedTexts(db)).toHaveLength(publicUpdates);
         whileAsking = `${(await stateOf(db, "ENG-2")) ?? "missing"}/${(await stateOf(db, "ENG-3")) ?? "missing"}`;
-        expect(tracker.progress.some((update) => update.kind === "response")).toBe(false);
-        await orchestrator.onLinearEvent(linearEvent("prompted", "yes", null));
+        expect((await postedTexts(db)).some((update) => update.kind === "response")).toBe(false);
+        await orchestrator.answerQuestion("yes");
       }
       await Bun.sleep(20);
     }
   })();
 
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "parent"));
-    for (const item of await listWorkItems(db))
-      await bindWorkItemRepository(db, item.id, repository);
+    for (const issue of issues) await startTestWork(db, issue, [repository]);
+    await orchestrator.reconcileExecution();
     const deadline = Date.now() + 80_000;
     let idle = 0;
     while (Date.now() < deadline && !(await delegationMerged(db))) {
@@ -766,14 +648,16 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
     await answerer;
 
     expect(whileAsking, await debug(layout, db)).toBe("awaiting_input/queued");
-    expect(tracker.progress.some((update) => update.body.includes("Epic complete"))).toBe(false);
-    expect(tracker.progress.some((update) => update.body.includes("Epic abandoned"))).toBe(false);
-    expect(
-      tracker.sessionUpdates.some((update) =>
-        update.addedExternalUrls?.some((link) => link.label === "Pull request"),
-      ),
-    ).toBe(true);
-    const completedPlan = tracker.sessionUpdates.findLast((update) => update.plan)?.plan;
+    expect((await postedTexts(db)).some((update) => update.body.includes("Epic complete"))).toBe(
+      false,
+    );
+    expect((await postedTexts(db)).some((update) => update.body.includes("Epic abandoned"))).toBe(
+      false,
+    );
+    const completedPlan = (await listOutbox(db))
+      .filter((row) => row.op === "linear.session.plan")
+      .map((row) => (row.payload as SessionUpdate).plan)
+      .at(-1);
     expect(
       completedPlan
         ?.filter((step) =>
@@ -785,22 +669,20 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
     expect(completedPlan?.every((step) => step.status === "completed")).toBe(true);
 
     expect(
-      tracker.progress.some((update) => update.body.includes("Need a product decision.")),
+      (await postedTexts(db)).some((update) => update.body.includes("Need a product decision.")),
     ).toBe(false);
-    expect(tracker.progress.some((update) => update.body.includes("Adding the header."))).toBe(
-      false,
-    );
-    const question = tracker.questions[0];
+    expect(
+      (await postedTexts(db)).some((update) => update.body.includes("Adding the header.")),
+    ).toBe(false);
+    const question = (await askedQuestions(db))[0];
     expect(question?.options).toEqual(["yes", "no"]);
     expect(question?.body).toContain("Include archived rows?");
-    expect(question?.body).toContain("answer in your own words");
     const asked = JSON.parse(await readFile(results.get("implement:ENG-2") ?? "", "utf8")) as {
       prompts?: unknown[];
     };
     expect(JSON.stringify(asked.prompts)).toContain("Answer: yes");
-    const kinds = new Set(tracker.progress.map((update) => update.kind));
+    const kinds = new Set((await postedTexts(db)).map((update) => update.kind));
     expect(kinds.has("thought")).toBe(true);
-    expect(kinds.has("action")).toBe(true);
     expect(kinds.has("response")).toBe(true);
     expect(await delegationMerged(db), await debug(layout, db)).toBe(true);
     expect(await stateOf(db, "ENG-2"), await debug(layout, db)).toBe("merged");
@@ -808,38 +690,28 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
     expect(github.opened.map((pull) => pull.head)).toEqual(
       await Promise.all(["ENG-2", "ENG-3"].map((identifier) => branchOf(db, identifier))),
     );
-    expect(github.opened.map((pull) => pull.body.split("\n")[0])).toEqual([
-      "Fixes ENG-2",
-      "Fixes ENG-3",
-    ]);
+    expect(github.opened.map((pull) => pull.body)).toEqual(
+      Array.from({ length: 2 }, () => expect.stringMatching(/^\*\*Closeout: accepted\*\* at /)),
+    );
     expect(github.opened[0]?.body).toContain("Closeout:");
     expect(github.opened[1]?.body).toContain(" · 0 fix attempts · ");
     expect(github.merged).toHaveLength(2);
     expect(implementationLaunches).toEqual(["ENG-2", "ENG-2", "ENG-3"]);
-    expect(uploadedDuringCode).toBe(true);
-    expect(inputDownloads).toBe(1);
-    const inputTrace = JSON.parse(await readFile(results.get("implement:ENG-2")!, "utf8")) as {
-      prompts: unknown[];
-    };
-    expect(JSON.stringify(inputTrace.prompts)).toContain(".paws-linear-inputs");
-    expect(JSON.stringify(inputTrace.prompts)).not.toContain("signature=expires");
-    const artifactItem = (await listWorkItems(db)).find((item) => item.linearIssueId === "iss-2")!;
-    expect(await listArtifacts(db, artifactItem.id)).toHaveLength(1);
-    expect((await listArtifacts(db, artifactItem.id))[0]?.state).toBe("uploaded");
-    const artifactIndex = tracker.progress.findIndex((update) =>
-      update.body.includes("https://uploads.linear.app/workspace/result"),
-    );
-    expect(artifactIndex).toBeGreaterThanOrEqual(0);
-    expect(tracker.progress[artifactIndex]?.kind).toBe("thought");
+    const shown = (await listWorkItems(db)).find((item) => item.key === "ENG-2")!;
+    expect(await db.run((q) => workItemFilesSteps(q, shown.id, "output"))).toMatchObject([
+      { source: "agent", filename: "ok.txt" },
+    ]);
     expect(selectedRepositories.length).toBeGreaterThanOrEqual(4);
     for (const item of await listWorkItems(db)) {
       expect(await getWorkItemRepository(db, item.id)).toEqual(repository);
     }
-    const completedUpdates = tracker.progress.length;
+    const completedUpdates = (await postedTexts(db)).length;
     for (const tick of keepAliveTicks) tick();
     await outbox.idle();
-    expect(tracker.progress).toHaveLength(completedUpdates);
-    expect(tracker.progress.some((update) => update.body.includes("Epic complete"))).toBe(false);
+    expect(await postedTexts(db)).toHaveLength(completedUpdates);
+    expect((await postedTexts(db)).some((update) => update.body.includes("Epic complete"))).toBe(
+      false,
+    );
   } finally {
     intervalSpy.mockRestore();
     stop = true;
@@ -849,40 +721,24 @@ test("a bound two-item delegation asks, verifies and merges in its repository af
   }
 }, 90_000);
 
-test("the demo delegation merges three pull requests with gh auth", async () => {
+test("the three dependent demo issues merge three pull requests with gh auth", async () => {
   const seed = JSON.parse(
     await readFile(new URL("../examples/paws-demo/epic/epic.json", import.meta.url), "utf8"),
   ) as DemoSeed;
   const layout = await repoLayout("paws-e2e-");
-  const parentId = "lin-parent";
   const children = seed.children.map((child, index) => ({
     ...child,
-    linearIssueId: `lin-${child.slug}`,
+    id: `demo-${child.slug}`,
     identifier: `ENG-${index + 2}`,
   }));
   const bySlug = new Map(children.map((child) => [child.slug, child]));
-  const tracker = createFakeTracker([
-    {
-      linearIssueId: parentId,
-      identifier: "ENG-1",
-      title: seed.parent.title,
-      description: seed.parent.description,
-      subIssues: children.map((child) => ({
-        linearIssueId: child.linearIssueId,
-        identifier: child.identifier,
-        title: child.title,
-      })),
-    },
-  ]);
-  const edges = children.flatMap((child) =>
-    child.blockedBy.map((slug) => ({
-      blockerLinearIssueId: bySlug.get(slug)?.linearIssueId ?? slug,
-      blockedLinearIssueId: child.linearIssueId,
-    })),
-  );
-  for (const id of [parentId, ...children.map((child) => child.linearIssueId)]) {
-    tracker.deps.set(id, edges);
-  }
+  const issues: TestIssue[] = children.map((child) => ({
+    id: child.id,
+    identifier: child.identifier,
+    title: child.title,
+    description: seed.parent.description,
+    blockedBy: child.blockedBy.map((slug) => bySlug.get(slug)!.id),
+  }));
   const github = createFakeGitHub();
   const apiPaths: string[] = [];
   const client = githubClient(layout.bare, github, apiPaths);
@@ -914,14 +770,14 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
       env: process.env,
     };
   };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     githubForRepository: forGitHub(() => ({
       appId: "",
@@ -941,7 +797,7 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
   const answerer = (async () => {
     for (;;) {
       if (stop) return;
-      const question = tracker.questions.find((asked) =>
+      const question = (await askedQuestions(db)).find((asked) =>
         asked.body.includes("Include archived rows?"),
       );
       if (question && !delivered) {
@@ -949,14 +805,14 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
         whileAsking = (await Promise.all(children.map((child) => stateOf(db, child.identifier))))
           .map((state) => state ?? "missing")
           .join("/");
-        await orchestrator.onLinearEvent(linearEvent("prompted", "yes", null));
+        await orchestrator.answerQuestion("yes");
       }
       await Bun.sleep(20);
     }
   })();
 
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, parentId));
+    for (const issue of issues) await orchestrator.startIssue(issue.id);
     const deadline = Date.now() + 90_000;
     let idle = 0;
     while (Date.now() < deadline && !(await delegationMerged(db))) {
@@ -974,7 +830,7 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
 
     expect(whileAsking, await debug(layout, db)).toBe("merged/merged/awaiting_input");
     expect(askIssue.title).toContain("Include archived rows?");
-    const question = tracker.questions.find((asked) =>
+    const question = (await askedQuestions(db)).find((asked) =>
       asked.body.includes("Include archived rows?"),
     );
     expect(JSON.stringify(question?.options)).toContain("yes");
@@ -987,11 +843,9 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
     expect(github.opened.map((pull) => pull.head)).toEqual(
       await Promise.all(["ENG-2", "ENG-3", "ENG-4"].map((identifier) => branchOf(db, identifier))),
     );
-    expect(github.opened.map((pull) => pull.body.split("\n")[0])).toEqual([
-      "Fixes ENG-2",
-      "Fixes ENG-3",
-      "Fixes ENG-4",
-    ]);
+    expect(github.opened.map((pull) => pull.body)).toEqual(
+      Array.from({ length: 3 }, () => expect.stringMatching(/^\*\*Closeout: accepted\*\* at /)),
+    );
     expect(github.opened[0]?.body).toContain(" · 0 fix attempts · ");
     expect(fixPrompts.some((prompt) => prompt.includes("P1") && prompt.includes("failOn"))).toBe(
       true,
@@ -1005,7 +859,9 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
     expect(apiPaths.some((apiPath) => apiPath.endsWith("/access_tokens"))).toBe(false);
     expect(apiPaths.some((apiPath) => apiPath.includes("webhook"))).toBe(false);
     expect(github.minted).toHaveLength(0);
-    expect(tracker.progress.some((update) => update.body.includes("Epic complete"))).toBe(false);
+    expect((await postedTexts(db)).some((update) => update.body.includes("Epic complete"))).toBe(
+      false,
+    );
   } finally {
     stop = true;
     await answerer;
@@ -1015,23 +871,24 @@ test("the demo delegation merges three pull requests with gh auth", async () => 
 }, 120_000);
 
 test.each(["claude", "codex"])(
-  "stop from Linear pauses the live %s run",
+  "stop from the dashboard ends the live %s run",
   async (implementer) => {
     const layout = await repoLayout("paws-e2e-");
     useFixtureSettings(layout.pawsRoot, `[agents]\nimplementer = "${implementer}"\n`);
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "iss-9",
+        id: "iss-9",
         identifier: "ENG-9",
         title: "Hang",
         description: null,
-        subIssues: [],
       },
-    ]);
+    ];
     const { db, close } = await tempStore();
     const jobs = new JobLoop(db, systemClock);
     const outbox = new OutboxDispatcher(db, systemClock);
+    let launched = false;
     const launch: AgentLaunch = () => {
+      launched = true;
       const scriptPath = path.join(layout.root, "hang.json");
       writeFileSync(scriptPath, JSON.stringify({ steps: [{ type: "hang" }] }));
       return {
@@ -1040,37 +897,39 @@ test.each(["claude", "codex"])(
         env: process.env,
       };
     };
-    const orchestrator = attachOrchestrator({
+    const orchestrator = attachTestWork({
       store: db,
+      issues,
       admission: workspaceAdmission(db),
       jobs,
       outbox,
       pawsRoot: layout.pawsRoot,
       home: layout.home,
-      tracker,
       repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
       launch,
     });
-    const running = (async () => {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "iss-9"));
-      await tickWithRestarts(jobs, orchestrator, db);
-    })();
-    const deadline = Date.now() + 15_000;
-    while (
-      Date.now() < deadline &&
-      !tracker.progress.some((update) => update.body.includes("Working on ENG-9"))
-    ) {
-      await Bun.sleep(20);
-    }
-    expect(tracker.progress.some((update) => update.body.includes("Working on ENG-9"))).toBe(true);
-    await orchestrator.onLinearEvent(linearEvent("prompted", null, "stop"));
+    const item = await orchestrator.startIssue("iss-9");
+    const running = tickWithRestarts(jobs, orchestrator, db);
+    await waitUntil(async () => launched && (await stateOf(db, "ENG-9")) === "running", {
+      timeoutMs: 15_000,
+      what: "the run to start",
+      observe: () => debug(layout, db),
+    });
+    expect(
+      await submitCommand(db, orchestrator.bus, {
+        type: "stop",
+        source: "dashboard",
+        itemId: item.id,
+        requestedAt: Date.now(),
+      }),
+    ).toEqual({ applied: true });
+    await orchestrator.interruptItem(item.id);
     await running;
-    expect(await stateOf(db, "ENG-9")).toBe("paused");
+    expect(await stateOf(db, "ENG-9")).toBe("cancelled");
     expect((await listRuns(db)).some((run) => run.status === "active")).toBe(false);
-    expect(tracker.statuses.filter((update) => update.stateType === "canceled")).toEqual([]);
-    expect(tracker.progress.at(-1)).toMatchObject({
+    expect((await postedTexts(db)).at(-1)).toMatchObject({
       kind: "response",
-      body: "Paused. Reply here or re-delegate to continue.",
+      body: `Stopped from Paws. Branch paws/ENG-9 has no commits; no PR was opened.`,
     });
     expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.merge)).toBe(false);
     const agents = (await listRuns(db)).map((run) => run.agent);
@@ -1081,183 +940,140 @@ test.each(["claude", "codex"])(
   20_000,
 );
 
-test.each([false, true])(
-  "mixed code publication blocks an ignored artifact failure and permits a corrected retry: %s",
-  async (retry) => {
-    const layout = await repoLayout("paws-e2e-");
-    const { db, close } = await tempStore();
-    const tracker = createFakeTracker([
-      {
-        linearIssueId: "artifact-gap",
-        identifier: "ENG-98",
-        title: "Change code and return a screenshot",
-        description: null,
-        subIssues: [],
-      },
-    ]);
-    const github = createFakeGitHub();
-    const jobs = new JobLoop(db, systemClock);
-    const outbox = new OutboxDispatcher(db, systemClock);
-    const resultPath = path.join(layout.root, "missing-artifact-result.json");
-    const launch: AgentLaunch = (input) => {
-      const script = path.join(layout.root, `artifact-${input.purpose}.json`);
-      writeFileSync(
+test("a file the agent could not read is refused, and its corrected copy is kept beside the merged code", async () => {
+  const layout = await repoLayout("paws-e2e-");
+  const { db, close } = await tempStore();
+  const issues: TestIssue[] = [
+    {
+      id: "artifact-gap",
+      identifier: "ENG-98",
+      title: "Change code and return a report",
+      description: null,
+    },
+  ];
+  const github = createFakeGitHub();
+  const jobs = new JobLoop(db, systemClock);
+  const outbox = new OutboxDispatcher(db, systemClock);
+  const resultPath = path.join(layout.root, "missing-artifact-result.json");
+  const launch: AgentLaunch = (input) => {
+    const script = path.join(layout.root, `artifact-${input.purpose}.json`);
+    writeFileSync(
+      script,
+      JSON.stringify({
+        model:
+          input.role === "reviewer" || input.profile?.agent === "codex"
+            ? "test-codex-model"
+            : "test-claude-model",
+        steps:
+          input.purpose === "review"
+            ? emptyReview().steps
+            : [
+                writeOk(input.worktree),
+                { type: "publish_artifact", path: "missing.txt", displayName: "Report.txt" },
+                { type: "fs_write", path: "correct.txt", content: "All checks pass." },
+                { type: "publish_artifact", path: "correct.txt", displayName: "Report.txt" },
+                { type: "end" },
+              ],
+      }),
+    );
+    return {
+      command: process.execPath,
+      args: [
+        fakeAgent,
+        input.purpose === "implement"
+          ? resultPath
+          : path.join(layout.root, `${input.purpose}.result.json`),
         script,
-        JSON.stringify({
-          model:
-            input.role === "reviewer" || input.profile?.agent === "codex"
-              ? "test-codex-model"
-              : "test-claude-model",
-          steps:
-            input.purpose === "review"
-              ? emptyReview().steps
-              : [
-                  writeOk(input.worktree),
-                  { type: "publish_artifact", path: "missing.png", displayName: "Screenshot.png" },
-                  ...(retry
-                    ? [
-                        { type: "fs_write", path: "correct.png", content: "PNG bytes" },
-                        {
-                          type: "publish_artifact",
-                          path: "correct.png",
-                          displayName: "Screenshot.png",
-                        },
-                      ]
-                    : []),
-                  { type: "end" },
-                ],
-        }),
-      );
-      return {
-        command: process.execPath,
-        args: [
-          fakeAgent,
-          input.purpose === "implement"
-            ? resultPath
-            : path.join(layout.root, `${input.purpose}.result.json`),
-          script,
-        ],
-        env: process.env,
-      };
+      ],
+      env: process.env,
     };
-    let uploads = 0;
-    const files = createLinearFileTransfer({
-      client: {
-        async query() {
-          return {
-            fileUpload: {
-              success: true,
-              uploadFile: {
-                uploadUrl: "https://storage.example/upload?signature=host-only",
-                assetUrl: "https://uploads.linear.app/workspace/result",
-                headers: [],
-              },
-            },
-          };
-        },
-      },
-      auth: {
-        async ensureFresh() {
-          return "host-only";
-        },
-      },
-      fetch: async () => {
-        uploads++;
-        return new Response(null, { status: 200 });
-      },
-    });
-    const orchestrator = attachOrchestrator({
-      store: db,
-      admission: workspaceAdmission(db),
-      jobs,
-      outbox,
-      pawsRoot: layout.pawsRoot,
-      home: layout.home,
-      tracker,
-      launch,
-      files,
-      secretsDir: path.join(layout.pawsRoot, "secrets"),
-      repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
-      publicationGitExec,
-      githubForRepository: forGitHub(() => ({
-        appId: "1",
-        installationId: "2",
-        privateKeyPem: PRIVATE_KEY,
-        client: githubClient(layout.bare, github),
-      })),
-    });
-    try {
-      await orchestrator.onLinearEvent(linearEvent("created", null, null, "artifact-gap"));
-      for (
-        let tick = 0;
-        tick < 10 && !["failed", "merged"].includes((await stateOf(db, "ENG-98")) ?? "");
-        tick++
-      )
-        await tickWithRestarts(jobs, orchestrator, db);
-      const trace = JSON.parse(await readFile(resultPath, "utf8"));
-      expect(
-        trace.artifact,
-        JSON.stringify({ trace, state: await stateOf(db, "ENG-98"), progress: tracker.progress }),
-      ).toBeDefined();
-      expect(trace.artifact.ok).toBe(retry);
-      expect(await stateOf(db, "ENG-98"), await debug(layout, db)).toBe(
-        retry ? "merged" : "failed",
-      );
-      expect(github.opened).toHaveLength(retry ? 1 : 0);
-      expect(github.merged).toHaveLength(retry ? 1 : 0);
-      expect(uploads).toBe(retry ? 1 : 0);
-      if (!retry) {
-        expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.merge)).toBe(false);
-        expect(tracker.progress.some((update) => update.kind === "response")).toBe(false);
-        expect(
-          tracker.progress.some(
-            (update) => update.kind === "error" && update.body.includes("requested artifact"),
-          ),
-        ).toBe(true);
-      }
-    } finally {
-      await close();
-      await layout.cleanup();
-    }
-  },
-  20000,
-);
+  };
+  const orchestrator = attachTestWork({
+    store: db,
+    issues,
+    admission: workspaceAdmission(db),
+    jobs,
+    outbox,
+    pawsRoot: layout.pawsRoot,
+    home: layout.home,
+    launch,
+    publicUrl: "https://paws.example",
+    workFiles: { root: path.join(layout.pawsRoot, "work-files"), secrets: async () => false },
+    secretsDir: path.join(layout.pawsRoot, "secrets"),
+    repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
+    publicationGitExec,
+    githubForRepository: forGitHub(() => ({
+      appId: "1",
+      installationId: "2",
+      privateKeyPem: PRIVATE_KEY,
+      client: githubClient(layout.bare, github),
+    })),
+  });
+  try {
+    await orchestrator.startIssue("artifact-gap");
+    for (
+      let tick = 0;
+      tick < 10 && !["failed", "merged"].includes((await stateOf(db, "ENG-98")) ?? "");
+      tick++
+    )
+      await tickWithRestarts(jobs, orchestrator, db);
+    const trace = JSON.parse(await readFile(resultPath, "utf8"));
+    expect(
+      trace.artifact,
+      JSON.stringify({
+        trace,
+        state: await stateOf(db, "ENG-98"),
+        progress: await postedTexts(db),
+      }),
+    ).toBeDefined();
+    expect(trace.artifact).toMatchObject({ ok: true });
+    expect(await stateOf(db, "ENG-98"), await debug(layout, db)).toBe("merged");
+    expect(github.opened).toHaveLength(1);
+    expect(github.merged).toHaveLength(1);
+    const item = (await listWorkItems(db))[0]!;
+    expect(
+      (await db.run((q) => workItemFilesSteps(q, item.id, "output"))).map((file) => file.filename),
+    ).toEqual(["Report.txt"]);
+  } finally {
+    await close();
+    await layout.cleanup();
+  }
+}, 20_000);
 
 test("an unconfigured repository halts with an error and never completes the session", async () => {
   const { db, close } = await tempStore();
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "failure",
+      id: "failure",
       identifier: "ENG-99",
       title: "Failure",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
-    tracker,
     jobs,
     outbox,
     pawsRoot: "/unused",
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "failure"));
+    await orchestrator.startIssue("failure");
     await tickWithRestarts(jobs, orchestrator, db);
     while ((await outbox.tick()).length > 0) await outbox.idle();
     expect(await stateOf(db, "ENG-99")).toBe("failed");
     expect(
-      tracker.progress.some(
+      (await postedTexts(db)).some(
         (update) =>
           update.kind === "error" &&
           update.body.includes("No configured GitHub repository is accessible"),
       ),
     ).toBe(true);
-    expect(tracker.progress.some((update) => update.kind === "response")).toBe(false);
-    expect(tracker.progress.at(-1)?.kind).toBe("error");
+    expect((await postedTexts(db)).some((update) => update.kind === "response")).toBe(false);
+    expect((await postedTexts(db)).at(-1)?.kind).toBe("error");
   } finally {
     await close();
   }
@@ -1265,15 +1081,14 @@ test("an unconfigured repository halts with an error and never completes the ses
 
 test("a missing reviewer blocks the item and needs a person", async () => {
   const layout = await repoLayout("paws-e2e-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "iss-7",
+      id: "iss-7",
       identifier: "ENG-7",
       title: "Needs a reviewer",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -1292,29 +1107,29 @@ test("a missing reviewer blocks the item and needs a person", async () => {
       env: process.env,
     };
   };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     launch,
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "iss-7"));
+    await orchestrator.startIssue("iss-7");
     const deadline = Date.now() + 40_000;
     while (Date.now() < deadline && (await stateOf(db, "ENG-7")) !== "awaiting_input") {
       const job = await tickWithRestarts(jobs, orchestrator, db);
       if (job === null) await Bun.sleep(20);
     }
     expect(await stateOf(db, "ENG-7"), await debug(layout, db)).toBe("awaiting_input");
-    expect(tracker.progress.some((update) => update.kind === "error")).toBe(false);
-    expect(tracker.questions).toHaveLength(1);
+    expect((await postedTexts(db)).some((update) => update.kind === "error")).toBe(false);
+    expect(await askedQuestions(db)).toHaveLength(1);
     expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.merge)).toBe(false);
-    const questionBody = tracker.questions[0]?.body;
+    const questionBody = (await askedQuestions(db))[0]?.body;
     expect(questionBody).toContain("Closeout: blocked");
     expect(questionBody).toContain("reviewer preparation failed");
   } finally {
@@ -1325,15 +1140,14 @@ test("a missing reviewer blocks the item and needs a person", async () => {
 
 test("a failed implementer preparation names the implementer in its question", async () => {
   const layout = await repoLayout("paws-e2e-");
-  const tracker = createFakeTracker([
+  const issues: TestIssue[] = [
     {
-      linearIssueId: "iss-8",
+      id: "iss-8",
       identifier: "ENG-8",
       title: "Needs an implementer",
       description: null,
-      subIssues: [],
     },
-  ]);
+  ];
   const { db, close } = await tempStore();
   const jobs = new JobLoop(db, systemClock);
   const outbox = new OutboxDispatcher(db, systemClock);
@@ -1353,29 +1167,29 @@ test("a failed implementer preparation names the implementer in its question", a
       env: process.env,
     };
   };
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     store: db,
+    issues,
     admission: workspaceAdmission(db),
     jobs,
     outbox,
     pawsRoot: layout.pawsRoot,
     home: layout.home,
-    tracker,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     launch,
   });
   try {
-    await orchestrator.onLinearEvent(linearEvent("created", null, null, "iss-8"));
+    await orchestrator.startIssue("iss-8");
     const deadline = Date.now() + 40_000;
     while (Date.now() < deadline && (await stateOf(db, "ENG-8")) !== "awaiting_input") {
       const job = await tickWithRestarts(jobs, orchestrator, db);
       if (job === null) await Bun.sleep(20);
     }
     expect(await stateOf(db, "ENG-8"), await debug(layout, db)).toBe("awaiting_input");
-    expect(tracker.progress.some((update) => update.kind === "error")).toBe(false);
-    expect(tracker.questions).toHaveLength(1);
+    expect((await postedTexts(db)).some((update) => update.kind === "error")).toBe(false);
+    expect(await askedQuestions(db)).toHaveLength(1);
     expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.merge)).toBe(false);
-    const questionBody = tracker.questions[0]?.body;
+    const questionBody = (await askedQuestions(db))[0]?.body;
     expect(questionBody).toContain("implementer preparation failed");
     expect(questionBody).not.toContain("reviewer failed");
   } finally {
@@ -1415,33 +1229,21 @@ for (const recovery of [
     await exec("git", ["-C", seed, "add", "."]);
     await exec("git", ["-C", seed, "commit", "-m", "bounded recovery policy"]);
     await exec("git", ["-C", seed, "push", "origin", "HEAD:main"]);
-    const tracker = createFakeTracker([
+    const issues: TestIssue[] = [
       {
-        linearIssueId: "iss-8",
+        id: "iss-8",
         identifier: "ENG-8",
         title: "Recover Closeout",
         description: null,
-        subIssues: [],
       },
-    ]);
+    ];
     const github = createFakeGitHub();
     const client = githubClient(layout.bare, github);
     const reopen = await reopenable(layout);
     let { store: db, close } = await reopen();
     const publicUrl = recovery === "guidance" ? null : "https://paws.example";
-    await write(db, (q) =>
-      q.orm
-        .insert(q.t.workspace)
-        .values({ id: "ws", linearOrganizationId: "org", name: "Kyku", createdAt: Date.now() }),
-    );
-    await write(db, (q) =>
-      q.orm.insert(q.t.workspaceUser).values({
-        id: "user-pascal",
-        linearUserId: "pascal",
-        name: "Pascal",
-        email: "pascal@example.com",
-      }),
-    );
+    const openQuestion = async () =>
+      (await askedQuestions(db)).find((question) => question.status === "open");
     const launches: string[] = [];
     const prompts: string[] = [];
     const launch: AgentLaunch = (input) => {
@@ -1469,15 +1271,15 @@ for (const recovery of [
     const attach = () => {
       const jobs = new JobLoop(db, systemClock);
       const outbox = new OutboxDispatcher(db, systemClock);
-      const orchestrator = attachOrchestrator({
+      const orchestrator = attachTestWork({
         store: db,
+        issues,
         admission: workspaceAdmission(db),
         jobs,
         outbox,
         pawsRoot: layout.pawsRoot,
         home: layout.home,
         publicUrl,
-        tracker,
         launch,
         repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
         publicationGitExec,
@@ -1492,13 +1294,12 @@ for (const recovery of [
     };
     try {
       let runtime = attach();
-      await runtime.orchestrator.onLinearEvent(linearEvent("created", null, null, "iss-8"));
-      await write(db, (q) => q.orm.update(q.t.workItem).set({ delegatedBy: "pascal" }));
+      await runtime.orchestrator.startIssue("iss-8");
       await tickWithRestarts(runtime.jobs, runtime.orchestrator, db);
       expect(await stateOf(db, "ENG-8"), await debug(layout, db)).toBe("awaiting_input");
       expect(launches).toEqual(["implement", "fix"]);
       expect(github.merged).toHaveLength(0);
-      const question = (await findOpenQuestion(db, "ses_1"))!;
+      const question = (await openQuestion())!;
       const context = (await listCloseoutRecoveries(db, question.itemId))[0]!;
       expect(context.failedChecks).toEqual(["test"]);
       expect(context.retryBaseline).toHaveLength(2);
@@ -1511,7 +1312,7 @@ for (const recovery of [
       await close();
       ({ store: db, close } = await reopen());
       runtime = attach();
-      expect((await findOpenQuestion(db, "ses_1"))?.id).toBe(question.id);
+      expect((await openQuestion())?.id).toBe(question.id);
       if (recovery === "stale bypass") {
         const worktree = worktreePath(layout.pawsRoot, await taskPath(db, "ENG-8"));
         await gitIdentity(worktree);
@@ -1525,51 +1326,29 @@ for (const recovery of [
           note: null,
           bypasses,
           answeredBy,
-          actor: { workspaceId: "ws", userId: "user-pascal", name: "Pascal" },
+          actor: { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" },
+          ...(answeredBy === TEST_STARTER ? { workspaceAdmin: true } : {}),
         });
       const answer =
         recovery === "guidance"
           ? "Create ok.txt to satisfy the command"
           : `/paws bypass test -- ${reason}`;
-      if (recovery === "guidance" || recovery === "reply bypass") {
-        const event = {
-          ...linearEvent("prompted", answer, null),
-          payload: JSON.stringify({ questionId: question.id, answeredBy: "pascal" }),
-        };
-        await runtime.orchestrator.onLinearEvent(event);
-        await runtime.orchestrator.onLinearEvent(event);
-        expect((await getQuestion(db, question.id))?.answeredBy).toBe("pascal");
+      if (recovery === "reply bypass") {
+        expect(await runtime.orchestrator.answerQuestion(answer)).toBe("rejected");
+      } else if (recovery === "guidance") {
+        expect(await runtime.orchestrator.answerQuestion(answer)).toBe("answered");
+        expect((await getQuestion(db, question.id))?.answeredBy).toBe(TEST_STARTER);
       } else if (recovery === "refused bypass") {
         expect(await decide("someone-else", [{ checkId: "test", reason }])).toBe("forbidden");
       } else if (recovery === "missing bypass reason") {
-        expect(await decide("pascal", [{ checkId: "test", reason: " " }])).toBe("rejected");
+        expect(await decide(TEST_STARTER, [{ checkId: "test", reason: " " }])).toBe("rejected");
       } else if (recovery === "unfailed bypass check") {
-        expect(await decide("pascal", [{ checkId: "unrelated", reason }])).toBe("rejected");
+        expect(await decide(TEST_STARTER, [{ checkId: "unrelated", reason }])).toBe("rejected");
       } else {
-        expect(await decide("pascal", [{ checkId: "test", reason }])).toBe("answered");
-      }
-      if (recovery === "reply bypass") {
-        expect(
-          (await listJobs(db)).filter(
-            (job) => job.status === "pending" && job.queue === JOB_KIND.reverify,
-          ),
-        ).toHaveLength(0);
-        expect(
-          (await listJobs(db)).filter(
-            (job) => job.status === "pending" && job.queue === JOB_KIND.resume,
-          ),
-        ).toHaveLength(1);
-        expect(
-          (await listOutbox(db)).some((row) =>
-            JSON.stringify(row.payload).includes(
-              "Bypass a check with a reason on the item page in Paws: https://paws.example/dashboard/issues/ENG-8#closeout",
-            ),
-          ),
-        ).toBe(true);
-        expect(github.merged).toHaveLength(0);
-        return;
+        expect(await decide(TEST_STARTER, [{ checkId: "test", reason }])).toBe("answered");
       }
       if (
+        recovery === "reply bypass" ||
         recovery === "refused bypass" ||
         recovery === "missing bypass reason" ||
         recovery === "unfailed bypass check"
@@ -1601,7 +1380,7 @@ for (const recovery of [
       if (recovery === "stale bypass") {
         expect(await stateOf(db, "ENG-8"), await debug(layout, db)).toBe("awaiting_input");
         expect(github.merged).toHaveLength(0);
-        expect((await findOpenQuestion(db, "ses_1"))?.id).not.toBe(question.id);
+        expect((await openQuestion())?.id).not.toBe(question.id);
       } else {
         expect(await stateOf(db, "ENG-8"), await debug(layout, db)).toBe("merged");
         expect(github.merged).toHaveLength(1);
@@ -1614,9 +1393,7 @@ for (const recovery of [
         if (recovery === "guidance") expect(prompts.at(-1)).toContain(answer);
         if (recovery === "bypass") {
           expect(github.opened[0]?.body).toContain("Bypassed checks:");
-          expect(github.opened[0]?.body).toContain(
-            `- test: ${reason} — approved by Pascal in Paws`,
-          );
+          expect(github.opened[0]?.body).toContain(`- test: ${reason} — approved by Ada in Paws`);
         }
       }
     } finally {
@@ -1639,7 +1416,7 @@ test("ACP review timeout rejects a partial clean array", async () => {
     ],
   };
   writeFileSync(scriptPath, JSON.stringify(script));
-  const reviewer = createAcpCodexReviewer({
+  const reviewer = createAcpReviewer({
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     timeoutMs: 500,

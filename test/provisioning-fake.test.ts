@@ -4,21 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ensureLayout,
-  exeDevTokenPath,
-  exeDevTokenStatus,
   pawsPaths,
   tailscaleAuthKeyPath,
   tailscaleAuthKeyStatus,
+  readVmProviderToken,
+  vmProviderTokenPath,
+  vmProviderTokenStatus,
 } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
-import {
-  createFakeExeDev,
-  exeDevTokenReader,
-  FAKE_UNSCRIPTED_EXIT,
-  isTailnetUrl,
-  ProvisioningError,
-  tailscaleAuthKeyReader,
-} from "../src/provisioning";
+import { isTailnetUrl, ProvisioningError, tailscaleAuthKeyReader } from "../src/provisioning";
+import { createFakeExeDev, FAKE_UNSCRIPTED_EXIT } from "./fake-exe-dev";
 
 async function code(promise: Promise<unknown>): Promise<string> {
   try {
@@ -173,21 +168,21 @@ test("the fake fails an operation when told to", async () => {
 test("the token reader reads ~/.paws/secrets/exe-dev-token through readSecretFile", () => {
   const home = mkdtempSync(join(tmpdir(), "paws-exe-dev-"));
   ensureLayout(pawsPaths(home));
-  const read = exeDevTokenReader(home);
-  expect(exeDevTokenStatus(home)).toBe("absent");
+  const read = () => readVmProviderToken(home, "exe-dev");
+  expect(vmProviderTokenStatus(home, "exe-dev")).toBe("absent");
   expect(read()).toBeNull();
 
-  writeFileSync(exeDevTokenPath(home), "  \n", { mode: 0o600 });
-  expect(exeDevTokenStatus(home)).toBe("empty");
+  writeFileSync(vmProviderTokenPath(home, "exe-dev"), "  \n", { mode: 0o600 });
+  expect(vmProviderTokenStatus(home, "exe-dev")).toBe("empty");
 
-  writeSecretFile(exeDevTokenPath(home), "exe1.first\n");
-  expect(exeDevTokenStatus(home)).toBe("readable");
+  writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "exe1.first\n");
+  expect(vmProviderTokenStatus(home, "exe-dev")).toBe("readable");
   expect(read()).toBe("exe1.first");
-  writeSecretFile(exeDevTokenPath(home), "exe1.second");
+  writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "exe1.second");
   expect(read()).toBe("exe1.second");
 
   writeFileSync(join(pawsPaths(home).secretsDir, ".envelope-key"), Buffer.alloc(32, 1));
-  expect(exeDevTokenStatus(home)).toBe("unreadable");
+  expect(vmProviderTokenStatus(home, "exe-dev")).toBe("unreadable");
   expect(() => read()).toThrow(/Could not decrypt/);
 });
 

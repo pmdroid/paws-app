@@ -110,7 +110,6 @@ function orchestratorFor(db: Db) {
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     pawsRoot: "/tmp/paws-work-workspace",
-    tracker: null,
     clock,
   });
 }

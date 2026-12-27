@@ -1,3 +1,4 @@
+import "../../linear-engine";
 import { randomInt } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,10 +7,17 @@ import { JOB_KIND } from "../../../src/core";
 import { startPaws } from "../../../src/index";
 import { MINIMUM_RUNNER_VERSION } from "../../../src/runner-protocol";
 import { chooseAgent } from "../../choose-fixture-agent";
+import { migratedHome, withHomeStore } from "../../helpers";
 import { localEnv, openLocalPaws } from "../../local-paws";
 import { createRunnerCaFixture } from "../../local/runner-ca";
+import { installPackagedPlugin } from "../../packaged-plugin";
 import type { ProofContext } from "../harness";
-import { startVmHost, type AgentSteps, type PawsAddresses } from "./standalone-vms";
+import {
+  startVmHost,
+  type AgentPrograms,
+  type AgentSteps,
+  type PawsAddresses,
+} from "./standalone-vms";
 
 const PACKAGES = "https://get.paws.boo/apt/";
 
@@ -70,6 +78,23 @@ export function waitCalmly(
   return proof.waitFor(what, look, timeoutMs);
 }
 
+// Why: Waking the scheduler at every check keeps Paws so busy that the work itself has to wait.
+export function spaced(act: () => Promise<unknown>) {
+  let next = 0;
+  return async () => {
+    if (Date.now() < next) return;
+    await act();
+    next = Date.now() + 5_000;
+  };
+}
+
+/* Why: Paws ships no coding agent, so its owner has installed Claude's package. */
+export async function homeWithClaude(root: string): Promise<string> {
+  const home = await migratedHome(join(root, "paws"));
+  await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
+  return home;
+}
+
 export async function openPaws(env: Record<string, string>) {
   const paws = await startPaws(env);
   const { request, session } = await openLocalPaws(paws.server);
@@ -125,7 +150,14 @@ export function machineEnv(root: string, home: string, path: string) {
 // Why: The owner signs in one agent and adds the computer that runs the issue VMs.
 export async function addVmHost(
   paws: Awaited<ReturnType<typeof openPaws>>,
-  input: { root: string; signIn: string; limit: number; steps: AgentSteps },
+  input: {
+    root: string;
+    signIn: string;
+    limit: number;
+    steps: AgentSteps;
+    programs?: AgentPrograms;
+    agents?: Parameters<typeof startVmHost>[0]["agents"];
+  },
 ) {
   const { send, session, request } = paws;
   await chooseAgent(paws.paws.store, session.workspaceId, session.userId);
@@ -142,6 +174,8 @@ export async function addVmHost(
     token: offered.token,
     paws: offered.config as PawsAddresses,
     steps: input.steps,
+    programs: input.programs,
+    agents: input.agents,
   });
   const listed = (await (await request("/api/runners")).json()) as {
     runners: { id: string; name: string }[];

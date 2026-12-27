@@ -1,24 +1,15 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { consumeWorkspaceOAuthRequestSteps, saveWorkspaceOAuthRequestSteps, type Db } from "../db";
+import type { IssueSourcePerson, IssueSourceSignIn } from "../plugins";
 import { cookieValue, workspaceSecret, workspaceTokenHash } from "./session";
 
 const LOGIN_COOKIE = "__Host-paws-login";
-
-export type LinearBrowserIdentity = {
-  userId: string;
-  organizationId: string;
-  organizationName: string;
-  name: string;
-  email: string;
-  admin: boolean;
-  active: boolean;
-  guest: boolean;
-};
+const CALLBACK = "/auth/linear/callback";
 
 export async function beginWorkspaceOAuth(
   store: Db,
   options: {
-    clientId: string;
+    signIn: Pick<IssueSourceSignIn, "start">;
     origin: string;
     now: number;
     bootstrap: string | null;
@@ -27,7 +18,12 @@ export async function beginWorkspaceOAuth(
 ): Promise<Response> {
   const state = workspaceSecret();
   const browser = workspaceSecret();
-  const verifier = pkceVerifier(browser, state);
+  // Invariant: Before the request is saved, so a source that can't start leaves nothing behind.
+  const { url } = await options.signIn.start({
+    callbackUrl: options.origin + CALLBACK,
+    state,
+    codeVerifier: pkceVerifier(browser, state),
+  });
   const row = {
     stateHash: workspaceTokenHash(state),
     browserHash: workspaceTokenHash(browser),
@@ -40,21 +36,10 @@ export async function beginWorkspaceOAuth(
       { error: "Too many sign-in attempts. Try again later." },
       { status: 429, headers: { "cache-control": "no-store", "retry-after": "60" } },
     );
-  const target = new URL("https://linear.app/oauth/authorize");
-  target.search = new URLSearchParams({
-    client_id: options.clientId,
-    redirect_uri: `${options.origin}/auth/linear/callback`,
-    response_type: "code",
-    actor: "user",
-    scope: "read",
-    state,
-    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-    code_challenge_method: "S256",
-  }).toString();
   return new Response(null, {
     status: 303,
     headers: {
-      location: target.href,
+      location: url,
       "set-cookie": `${LOGIN_COOKIE}=${browser}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600`,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
@@ -65,9 +50,9 @@ export async function beginWorkspaceOAuth(
 export async function completeWorkspaceOAuth(
   store: Db,
   request: Request,
-  options: { clientId: string; origin: string; now: number; fetch: typeof fetch },
+  options: { signIn: Pick<IssueSourceSignIn, "callback">; origin: string; now: number },
 ): Promise<{
-  identity: LinearBrowserIdentity;
+  identity: IssueSourcePerson;
   bootstrapHash: string | null;
   assignmentHash: string | null;
 }> {
@@ -87,83 +72,17 @@ export async function completeWorkspaceOAuth(
     consumeWorkspaceOAuthRequestSteps(q, stateHash, browserHash, options.now),
   );
   if (pending === null) throw new Error("The Linear sign-in request is invalid or expired.");
-  const code = url.searchParams.get("code");
-  if (url.searchParams.has("error") || code === null || code === "" || code.length > 4096)
-    throw new Error("Linear sign-in was not completed.");
-  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
-  const exchange = await options.fetch("https://api.linear.app/oauth/token", {
-    method: "POST",
-    signal,
-    redirect: "error",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: options.clientId,
-      redirect_uri: `${options.origin}/auth/linear/callback`,
-      grant_type: "authorization_code",
-      code,
-      code_verifier: pkceVerifier(browser, state),
-    }),
-  });
-  const token: unknown = await exchange.json();
-  if (
-    !exchange.ok ||
-    !record(token) ||
-    typeof token["access_token"] !== "string" ||
-    token["access_token"] === "" ||
-    /\s/.test(token["access_token"])
-  )
-    throw new Error("Linear sign-in could not be verified.");
-  const response = await options.fetch("https://api.linear.app/graphql", {
-    method: "POST",
-    signal,
-    redirect: "error",
-    headers: {
-      authorization: `Bearer ${token["access_token"]}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      query:
-        "query PawsBrowserIdentity { viewer { id name email app admin active guest organization { id name } } }",
-    }),
-  });
-  const body: unknown = await response.json();
-  if (
-    !response.ok ||
-    !record(body) ||
-    body["errors"] !== undefined ||
-    !record(body["data"]) ||
-    !record(body["data"]["viewer"])
-  )
-    throw new Error("Linear sign-in could not be verified.");
-  const viewer = body["data"]["viewer"];
-  const organization = viewer["organization"];
-  if (viewer["app"] !== false || !record(organization))
-    throw new Error("A Linear user account is required.");
+  const { state: _state, ...query } = Object.fromEntries(url.searchParams);
   return {
-    identity: {
-      userId: text(viewer, "id"),
-      name: text(viewer, "name"),
-      email: text(viewer, "email"),
-      admin: viewer["admin"] === true,
-      active: viewer["active"] === true,
-      guest: viewer["guest"] !== false,
-      organizationId: text(organization, "id"),
-      organizationName: text(organization, "name"),
-    },
+    identity: await options.signIn.callback({
+      query,
+      callbackUrl: options.origin + CALLBACK,
+      codeVerifier: pkceVerifier(browser, state),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
+    }),
     bootstrapHash: pending.bootstrapHash,
     assignmentHash: pending.assignmentHash ?? null,
   };
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function text(value: Record<string, unknown>, key: string): string {
-  const result = value[key];
-  if (typeof result !== "string" || result.trim() === "" || result.length > 1024)
-    throw new Error("Linear returned incomplete user identity.");
-  return result;
 }
 
 function pkceVerifier(browser: string, state: string): string {

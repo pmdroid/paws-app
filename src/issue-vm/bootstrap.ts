@@ -4,7 +4,6 @@ import {
   PINNED_MISE,
   PINNED_TAILSCALE,
   type RunnerBootstrap,
-  type VmProvider,
   type RunnerBootstrapOptions,
 } from "../provisioning";
 
@@ -17,8 +16,7 @@ export type IssueVmBootstrapSource = {
   runnerControl: () => Promise<{ port?: number; serverVersion: string | null } | null>;
   latestRelease: () => Promise<string | null>;
   tailscaleAuthKey?: () => string | null;
-  exeDev: VmProvider;
-  providers?: readonly RunnerBootstrapOptions["provider"][];
+  providers: readonly RunnerBootstrapOptions["provider"][];
   guardBootstrap?: <T>(provider: string, name: string, action: () => Promise<T>) => Promise<T>;
   bootstrap?: RunnerBootstrap;
 };
@@ -27,7 +25,7 @@ export function createIssueVmBootstrap(
   source: IssueVmBootstrapSource,
 ): (provider: string) => Promise<RunnerBootstrap> {
   return async (id) => {
-    const provider = [source.exeDev, ...(source.providers ?? [])].find((entry) => entry.id === id);
+    const provider = source.providers.find((entry) => entry.id === id);
     if (!provider) throw new Error(`Create VM does not support the provider "${id}" yet.`);
     const controlPlaneUrl = source.enrollmentUrl ?? source.publicUrl;
     if (controlPlaneUrl === null)

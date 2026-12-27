@@ -1,6 +1,7 @@
 import { workspaceSettingsBody } from "./workspace-settings";
 import { ArrowRight, Search, Users } from "lucide-react";
 import { actionStyle, heading, icon } from "./work-pages";
+import { esc } from "./format";
 import { routeHref, routePath, type Route } from "./route";
 
 export const USER_SETTINGS_PAGES = [
@@ -184,21 +185,22 @@ export const WORKSPACE_PAGES = [
   {
     id: "integrations",
     name: "Integrations",
-    description: "Linear and GitHub connections, and the checks that tell you when one breaks.",
+    description:
+      "Connections to trackers and GitHub, and the checks that tell you when one breaks.",
 
     sections: ["Prerequisites", "Linear", "GitHub", "GitHub App"],
   },
   {
     id: "webhooks",
     name: "Webhooks",
-    description: "Connect Hoot and manage existing webhook subscriptions.",
-    sections: ["Connect Hoot", "Subscriptions", "Recent deliveries"],
+    description: "Connect a receiver and manage existing webhook subscriptions.",
+    sections: ["Connect a receiver", "Subscriptions", "Recent deliveries"],
   },
   {
     id: "performance",
     name: "Performance",
     description:
-      "Why Paws is slow: event-loop lag, queues, calls to Linear and GitHub, and where an issue's time goes.",
+      "Why Paws is slow: event-loop lag, queues, calls to trackers and GitHub, and where an issue's time goes.",
 
     sections: [
       "Linear request budget",
@@ -242,19 +244,14 @@ export const WORKSPACE_PAGES = [
     name: "Plugins",
     description:
       "Trackers, coding agents and cloud VMs that Paws can use. Admins can add more from npm.",
-    sections: ["Install a plugin", "Included with Paws", "Plugin settings"],
+    sections: ["Install a plugin", "Included with Paws"],
   },
   {
     id: "experimental",
     name: "Experimental",
     description: "Features that are still being tried out. Each is off until an admin turns it on.",
 
-    sections: [
-      "Pull request label tool",
-      "Continue linked pull requests",
-      "Pull request artifacts",
-      "Plugin system",
-    ],
+    sections: ["Pull request label tool", "Pull request artifacts"],
   },
 ] as const;
 
@@ -266,7 +263,9 @@ export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
 export const userSettingsPages = () => USER_SETTINGS_PAGES;
-let pluginsEnabled = false;
+let linearRuns = true;
+/* Why: A Paws without a Linear plugin shows no Linear settings. */
+export const hasLinearPlugin = () => linearRuns;
 export const workspacePages = () => WORKSPACE_PAGES;
 
 const settingsRoleListeners = new Set<() => void>();
@@ -297,9 +296,9 @@ export function settingsAreEditable(): boolean {
   return settingsAdmin;
 }
 
-export function setSettingsAdmin(admin: boolean, plugins = false): void {
-  if (settingsAdmin === admin && pluginsEnabled === plugins) return;
-  pluginsEnabled = plugins;
+export function setSettingsAdmin(admin: boolean, linear = true): void {
+  if (settingsAdmin === admin && linearRuns === linear) return;
+  linearRuns = linear;
   settingsAdmin = admin;
   for (const listener of [...settingsRoleListeners]) listener();
 }
@@ -419,10 +418,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   alerts: () => mountPoint("alert-settings"),
   "issue-vms": () => mountPoint("issue-vm-settings", "settings-vms"),
   "runner-vms": () => mountPoint("runner-vm-keys", "agent-settings"),
-  plugins: () =>
-    mountPoint("plugin-packages", "agent-settings") +
-    (pluginsEnabled ? mountPoint("plugin-settings", "agent-settings") : "") +
-    (pluginsEnabled && settingsAdmin ? mountPoint("plugin-vms", "agent-settings") : ""),
+  plugins: () => mountPoint("plugin-packages", "agent-settings"),
   experimental: () => mountPoint("experimental-settings"),
   performance: () => mountPoint("performance-settings"),
   integrations: () => mountPoint("doctor-checks") + mountPoint("issue-sources"),
@@ -434,13 +430,22 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, "agent-accounts">, () => str
   audit: () => mountPoint("audit-settings"),
 };
 
-export function renderSettingsPage(requested: SettingsPage = "account"): string {
+export function renderSettingsPage(requested: SettingsPage = "account", plugin?: string): string {
   const page = settingsAdmin || memberCanOpen(requested) ? requested : "account";
   if (page === "account") return directoryHeader(page);
   if (page === "overview")
     return (
       directoryHeader(page) +
       '<div data-design-primitive><div class="adm-columns"><div id="settings-overview"></div><aside id="workspace-summary"></aside></div></div>'
+    );
+  if (page === "plugins" && plugin)
+    return (
+      mountPoint("plugin-head") +
+      workspaceSettingsBody(
+        page,
+        (settingsAdmin ? mountPoint("plugin-connection", "agent-settings") : "") +
+          `<div id="plugin-page" class="agent-settings" data-plugin="${esc(plugin)}"></div>`,
+      )
     );
   const current = SETTINGS_PAGES.find((entry) => entry.id === page)!;
   if (page === "agent-accounts")

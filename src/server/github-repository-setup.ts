@@ -6,7 +6,6 @@ import {
   githubAppAuthorization,
   hash,
   newGitHubOAuthSecret,
-  verifyHostedGitHubRepositories,
   GitHubSetupRefusedError,
   type ActiveGitHubApp,
 } from "../auth";
@@ -16,8 +15,6 @@ import {
   claimGithubOAuthSteps,
   completeGithubOAuthSteps,
   deleteGithubOAuthSteps,
-  emitJobReady,
-  enqueueJobSteps,
   ensureGithubConnectionSteps,
   expiredGithubOAuthSteps,
   failGithubOAuthSteps,
@@ -210,7 +207,13 @@ export function createGitHubRepositorySetup(options: {
     }) {
       const { mappings, installationId } = input;
       const repositories = [...new Set(mappings.map((entry) => entry.repository))].sort();
-      await verifyHostedGitHubRepositories({ ...input, repositories, signal, fetch: http });
+      const refused = await options.github.verify(
+        { ...input.app, installationId },
+        repositories,
+        input.user?.token ?? null,
+        signal,
+      );
+      if (refused) throw new GitHubSetupRefusedError(refused.reason, refused.repository);
       const currentTeams = await options.teams(request, signal);
       if (mappings.some((entry) => !currentTeams.some((team) => team.id === entry.teamId)))
         return reply({ error: "Linear team access changed. Refresh and try again." }, 409);
@@ -219,7 +222,6 @@ export function createGitHubRepositorySetup(options: {
       await activation.save(activeId, { ...input.app, installationId });
       let committed = false;
       try {
-        const job = { ready: false };
         const result = await store.transaction(function* (q) {
           if (!(yield* input.stillSteps(q))) return denied();
           yield* q.transaction((savepoint) =>
@@ -250,11 +252,8 @@ export function createGitHubRepositorySetup(options: {
             subject: input.subject,
             now: now(),
           });
-          yield* enqueueJobSteps(q, { queue: "github.auth.recover", now: now() });
-          job.ready = true;
           return reply({ ok: true });
         });
-        if (job.ready) emitJobReady(store);
         committed = result.status === 200;
         return result;
       } finally {

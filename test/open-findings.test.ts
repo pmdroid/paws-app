@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { applyLinearCommand, insertQueuedItem, listOutbox, recordItemPullRequest } from "../src/db";
+import { applyWorkCommand, insertQueuedItem, listOutbox, recordItemPullRequest } from "../src/db";
 import {
   inertMarkdown,
   openFindingsLine,
@@ -114,7 +114,7 @@ test("the stopped and closed responses carry the open findings of the last publi
       });
       expect(
         (
-          await applyLinearCommand(
+          await applyWorkCommand(
             db,
             { type: "stop", source: "dashboard", itemId: id, requestedAt: 5 },
             5,

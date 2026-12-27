@@ -48,6 +48,15 @@ const os = { id: "ubuntu", version: "24.04" };
 const version = "0.1.114";
 const claude = agent("claude", "2.1.7");
 const codex = agent("codex", "0.61.0");
+const codexPackage = {
+  ...codex,
+  pending: {
+    version: "0.62.0",
+    status: "failed",
+    error: "The runner didn't finish the install within 15 minutes.",
+    plugin: true,
+  },
+};
 
 const runners = [
   {
@@ -119,7 +128,7 @@ const runners = [
     repositories: { admin: ["acme/platform", "acme/web"], host: null },
     metrics: metrics(8, [18, 16], [64, 41], [960, 702], 1.86),
     running: [],
-    codingAgents: [claude, codex],
+    codingAgents: [claude, codexPackage],
   },
   {
     id: HOSTS[1],
@@ -222,6 +231,7 @@ const api = {
         title: "Rate limit the public search endpoint",
         memberName: "Aisha Khan",
         provider: "exe-dev",
+        providerLabel: "exe.dev",
         hostRunnerName: null,
         runnerId: BUILD,
         spec: { vcpus: 8, memoryGb: 32 },

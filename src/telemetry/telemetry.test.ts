@@ -4,6 +4,12 @@ import { InMemoryLogRecordExporter } from "@opentelemetry/sdk-logs";
 import { AggregationTemporality, InMemoryMetricExporter } from "@opentelemetry/sdk-metrics";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace";
 import {
+  createOpenTelemetryExporter,
+  type ExporterConfig,
+  type ExporterLoaders,
+  type ExporterSet,
+} from "../../test/plugin-sources";
+import {
   DEFAULT_TELEMETRY_SETTINGS,
   TelemetrySettingsError,
   createTelemetry,
@@ -12,12 +18,6 @@ import {
   type TelemetrySettings,
   type TelemetrySignal,
 } from ".";
-import {
-  createOpenTelemetryExporter,
-  type ExporterConfig,
-  type ExporterLoaders,
-  type ExporterSet,
-} from "../plugins";
 
 const METRIC = {
   ...{ minute: 0, name: "x", labels: {}, count: 1, sum: 1, max: 1 },

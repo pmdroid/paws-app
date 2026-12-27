@@ -4,7 +4,8 @@ import { createRunnerVmKeys } from "./runner-vm-keys";
 import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
-import type { VmConfiguration, VmPluginStatus } from "./vm-provider-catalogue";
+import { waitFor } from "../../../../test/wait-for";
+import type { VmPluginStatus } from "./vm-provider-catalogue";
 
 const ENGINE = "http://127.0.0.1:8787";
 const GLOBALS = ["window", "document", "Element", "HTMLElement", "Event"] as const;
@@ -25,7 +26,7 @@ const settle = async () => {
 
 type Check = { state: string; message: string; facts: unknown[]; checkedAt: number };
 type Entry = { set: boolean; off?: boolean; check: Check | null };
-type Status = Record<"exe-dev" | "boat" | "tailscale", Entry> & {
+type Status = Record<"acme-vm" | "harbor" | "tailscale", Entry> & {
   nextCheckAt: number | null;
 };
 const check = (state: string, message = `${state} message`): Check => ({
@@ -35,8 +36,8 @@ const check = (state: string, message = `${state} message`): Check => ({
   checkedAt: Date.now() - 120_000,
 });
 const none = (): Status => ({
-  "exe-dev": { set: false, off: false, check: null },
-  boat: { set: false, off: false, check: null },
+  "acme-vm": { set: false, off: false, check: null },
+  harbor: { set: false, off: false, check: null },
   tailscale: { set: false, check: null },
   nextCheckAt: null,
 });
@@ -44,7 +45,12 @@ const none = (): Status => ({
 async function mount(
   status: Status,
   onSave?: (body: Record<string, string>) => Check | null,
-  options?: { extra?: VmPluginStatus[]; ids?: ("exe-dev" | "boat")[]; refuse?: string[] },
+  options?: {
+    extra?: VmPluginStatus[];
+    ids?: ("acme-vm" | "harbor")[];
+    refuse?: string[];
+    page?: string;
+  },
 ) {
   for (const name of GLOBALS)
     global[name] = name === "window" ? window : (window as unknown as typeof global)[name];
@@ -55,31 +61,6 @@ async function mount(
     { runnerId: "r2", name: "mac-mini", monthlyUsd: null },
     { runnerId: "r3", name: "old-box", monthlyUsd: 0 },
   ];
-  const configs: Record<string, VmConfiguration> = {
-    "exe-dev": {
-      scope: "installation",
-      canEdit: true,
-      restartRequired: false,
-      fields: [
-        { id: "exeDevImage", label: "Use the Paws runner image", type: "boolean" },
-        { id: "exeDevStandalone", label: "Use standalone issue VMs", type: "boolean" },
-      ],
-      values: { exeDevImage: false, exeDevStandalone: false },
-    },
-    boat: {
-      scope: "workspace",
-      canEdit: true,
-      restartRequired: false,
-      fields: [{ id: "snapshot", label: "Issue VM snapshot", type: "text" }],
-      values: { snapshot: "initial-image" },
-    },
-  };
-  for (const plugin of options?.extra ?? [])
-    if (plugin.configuration)
-      configs[plugin.id] = {
-        ...plugin.configuration,
-        values: { ...plugin.configuration.values },
-      };
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
     const { pathname, search } = new URL(String(url));
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -92,7 +73,7 @@ async function mount(
         runners: [
           {
             id: "r1",
-            name: "boat-runner",
+            name: "harbor-runner",
             status: "active",
             metrics: { cpuCount: 4, memoryTotalBytes: 8 * 1024 ** 3 },
           },
@@ -100,10 +81,10 @@ async function mount(
       });
     if (pathname === "/api/settings/issue-vm/spend")
       return Response.json({
-        prices: { "exe-dev": 0.21, boat: null },
+        prices: { "acme-vm": 0.21, harbor: null },
         catalog: {
           sizes: {
-            "exe-dev": [
+            "acme-vm": [
               { vcpus: 2, memoryGb: 4, hourlyUsd: 0.105 },
               { vcpus: 4, memoryGb: 8, hourlyUsd: 0.21 },
             ],
@@ -118,58 +99,57 @@ async function mount(
     if (pathname === "/api/settings/vm-providers/check")
       status = {
         ...status,
-        [body.key]: { ...status[body.key as "boat"], check: check("working") },
+        [body.key]: { ...status[body.key as "harbor"], check: check("working") },
       };
     if (pathname === "/api/settings/vm-providers" && method === "PUT") {
       expect(new Headers(init?.headers).get("x-paws-csrf")).toBe("token-1");
-      if (body.configuration) {
-        const config = configs[body.provider]!;
-        for (const field of config.fields)
-          if (field.type !== "password") config.values[field.id] = body.configuration[field.id];
-      } else {
-        status = {
-          ...status,
-          [body.provider]: { ...status[body.provider as "boat"], off: body.off },
-        };
-      }
+      status = {
+        ...status,
+        [body.provider]: { ...status[body.provider as "harbor"], off: body.off },
+      };
     }
     if (pathname === "/api/settings/runner-vm-keys" && method === "PUT") {
       const [key] = Object.keys(body);
-      const name = key === "exeDev" ? "exe-dev" : (key as "boat");
+      const name = key === "acmeVm" ? "acme-vm" : (key as "harbor");
       const result = onSave?.(body) ?? null;
       status = { ...status, [name]: { ...status[name], set: true, check: result } };
       return Response.json({ check: result });
     }
     if (pathname === "/api/settings/runner-vm-keys" && method === "DELETE") {
       const key = new URLSearchParams(search).get("key");
-      const name = key === "exeDev" ? "exe-dev" : (key as "boat");
+      const name = key === "acmeVm" ? "acme-vm" : (key as "harbor");
       status = { ...status, [name]: { ...status[name], set: false, check: null } };
       return Response.json({});
     }
     return Response.json({
       ...status,
       plugins: [
-        ...(options?.ids ?? (["exe-dev", "boat"] as const)).map((id) => ({
+        ...(options?.ids ?? (["acme-vm", "harbor"] as const)).map((id) => ({
           id,
-          label: id === "exe-dev" ? "exe.dev" : "boat",
+          label: id === "acme-vm" ? "Acme VMs" : "harbor",
           credential: {
-            key: id === "exe-dev" ? "exeDev" : "boat",
+            key: id === "acme-vm" ? "acmeVm" : "harbor",
             label: `${id} key`,
             help: "Paste your key.",
           },
           canCheck: true,
           canPlace: true,
-          configuration: configs[id],
           status: status[id],
         })),
-        ...(options?.extra ?? []).map((entry) => ({ ...entry, configuration: configs[entry.id] })),
+        ...(options?.extra ?? []),
       ],
     });
   }) as typeof fetch;
   setSettingsAdmin(true);
-  window.document.body.innerHTML = `${renderSettingsPage("runner-vms")}<div id="page-chrome"></div>`;
-  const root = window.document.querySelector("#runner-vm-keys") as unknown as HTMLElement;
-  createRunnerVmKeys().mount(root, ENGINE);
+  const page = options?.page;
+  const html = page
+    ? renderSettingsPage("plugins", `vm-provider:${page}`)
+    : renderSettingsPage("runner-vms");
+  window.document.body.innerHTML = `${html}<div id="page-chrome"></div>`;
+  const root = window.document.querySelector(
+    page ? "#plugin-connection" : "#runner-vm-keys",
+  ) as unknown as HTMLElement;
+  createRunnerVmKeys().mount(root, ENGINE, page);
   await settle();
   const card = (name: string) => root.querySelector(`[data-vm-provider="${name}"]`)!;
   const badge = (name: string) => card(name).querySelector("[data-provider-state]")?.textContent;
@@ -188,19 +168,20 @@ async function mount(
     if (typeof value === "boolean") input.checked = value;
     else input.value = value;
     input.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+    input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
     await settle();
   };
   const bar = () => window.document.querySelector("#runner-vms-feedback")?.textContent;
   return { root, calls, card, badge, click, send, edit, bar };
 }
 
-test("each provider row shows its check and its size", async () => {
+test("each provider row shows its check and links to its own page", async () => {
   const status = none();
-  status["exe-dev"] = { set: true, off: false, check: check("working") };
-  status.boat = {
+  status["acme-vm"] = { set: true, off: false, check: check("working") };
+  status.harbor = {
     set: true,
     off: false,
-    check: check("rejected", "boat refused the key."),
+    check: check("rejected", "harbor refused the key."),
   };
   status.tailscale = { set: true, check: check("limited") };
   const { root, badge, card, click } = await mount(status);
@@ -210,81 +191,136 @@ test("each provider row shows its check and its size", async () => {
     "Network",
     "Runner prices",
   ]);
-  expect(badge("exe-dev")).toBe("Working · checked 2m ago");
-  expect(card("exe-dev").querySelector(".settings-ok .ds-glyph")).not.toBeNull();
-  expect(badge("boat")).toBe("Key rejected · checked 2m ago");
-  expect(card("boat").querySelector(".ds-glyph-human")).not.toBeNull();
+  expect(badge("acme-vm")).toBe("Working · checked 2m ago");
+  expect(card("acme-vm").querySelector(".settings-ok .ds-glyph")).not.toBeNull();
+  expect(badge("harbor")).toBe("Key rejected · checked 2m ago");
+  expect(card("harbor").querySelector(".ds-glyph-human")).not.toBeNull();
   expect(badge("tailscale")).toBe("Limited · checked 2m ago");
-  expect(card("boat").querySelector('[role="alert"]')?.textContent).toBe("boat refused the key.");
-  expect(card("exe-dev").querySelector('[role="alert"]')).toBeNull();
-  expect(card("exe-dev").textContent).toContain("Default size 4 vCPU / 8 GB · $0.21/hr");
-  expect(card("boat").querySelector('a[href$="/workspace/issue-vms"]')).not.toBeNull();
-  expect(card("tailscale").querySelector("[data-provider-on]")).toBeNull();
+  expect(card("harbor").querySelector('[role="alert"]')?.textContent).toBe(
+    "harbor refused the key.",
+  );
+  expect(card("acme-vm").querySelector('[role="alert"]')).toBeNull();
+  for (const [id, label] of [
+    ["acme-vm", "Acme VMs"],
+    ["harbor", "harbor"],
+  ]) {
+    const link = card(id!).querySelector("a")!;
+    expect(link.getAttribute("href")).toEndWith(`/workspace/plugins/vm-provider/${id}`);
+    expect(link.getAttribute("aria-label")).toBe(`Settings of ${label}`);
+    expect(card(id!).querySelector("button, input")).toBeNull();
+  }
   expect(card("tailscale").textContent).toContain("Required before a new cloud runner can enroll.");
 
-  expect(card("exe-dev").textContent).not.toContain("working fact");
-  await click("#runner-vm-details-exe-dev");
-  expect(card("exe-dev").textContent).toContain("working fact");
   await click("#runner-vm-details-tailscale");
-  expect(card("exe-dev").textContent).not.toContain("working fact");
   expect(card("tailscale").textContent).toContain("tag:paws-runner");
   await click("#runner-vm-details-tailscale");
   expect(card("tailscale").textContent).not.toContain("tag:paws-runner");
 });
 
-test("Check now posts to the check route and repaints the row", async () => {
+test("a provider's own page shows only that provider, with its size and its facts", async () => {
   const status = none();
-  status.boat = { set: true, off: false, check: check("unreachable") };
-  const { calls, card, badge, click } = await mount(status);
-  await click("#runner-vm-details-boat");
-  await click('[data-check="boat"]');
-  expect(calls).toEqual([["POST", "/api/settings/vm-providers/check", { key: "boat" }]]);
-  expect(badge("boat")).toStartWith("Working");
-  expect(card("boat").querySelector('[role="status"]')?.textContent).toBe("Checked boat.");
+  status["acme-vm"] = { set: true, off: false, check: check("working") };
+  const { root, card, badge, click } = await mount(status, undefined, { page: "acme-vm" });
+  expect([...root.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
+    "Connection",
+  ]);
+  expect(root.querySelectorAll("[data-vm-provider]")).toHaveLength(1);
+  expect(root.querySelector("[data-runner-price]")).toBeNull();
+  expect(badge("acme-vm")).toBe("Working · checked 2m ago");
+  expect(card("acme-vm").textContent).toContain("Default size 4 vCPU / 8 GB · $0.21/hr");
+  expect(card("acme-vm").textContent).not.toContain("working fact");
+  await click("#runner-vm-details-acme-vm");
+  expect(card("acme-vm").textContent).toContain("working fact");
 });
 
-test("the switch and the prices are saved together from the save bar", async () => {
+test("Check now posts to the check route and repaints the row", async () => {
   const status = none();
-  status.boat = { set: true, off: false, check: check("working") };
-  const { root, calls, card, badge, send, edit, bar } = await mount(status);
-  const price = (id: string) => root.querySelector<HTMLInputElement>(`#runner-price-${id}`)!;
-  expect(["r1", "r2", "r3"].map((id) => price(id).value)).toEqual(["89.00", "", ""]);
-  expect(price("r2").labels?.[0]?.textContent).toBe("mac-mini");
-  const toggle = () => root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!;
-  expect(toggle().checked).toBe(true);
+  status.harbor = { set: true, off: false, check: check("unreachable") };
+  const { calls, card, badge, click } = await mount(status, undefined, { page: "harbor" });
+  await click("#runner-vm-details-harbor");
+  await click('[data-check="harbor"]');
+  expect(calls).toEqual([["POST", "/api/settings/vm-providers/check", { key: "harbor" }]]);
+  expect(badge("harbor")).toStartWith("Working");
+  expect(card("harbor").querySelector('[role="status"]')?.textContent).toBe("Checked harbor.");
+});
 
-  await edit('[data-provider-on="boat"]', false);
+test("the provider's page applies its switch at once and has no second save bar", async () => {
+  const status = none();
+  status.harbor = { set: true, off: false, check: check("working") };
+  const { root, calls, card, badge, edit, bar } = await mount(status, undefined, {
+    page: "harbor",
+  });
+  const toggle = () => root.querySelector<HTMLInputElement>('[data-provider-on="harbor"]')!;
+  expect(toggle().checked).toBe(true);
+  await edit('[data-provider-on="harbor"]', false);
+  expect(calls).toEqual([["PUT", "/api/settings/vm-providers", { provider: "harbor", off: true }]]);
+  expect(badge("harbor")).toStartWith("Off");
+  expect(toggle().checked).toBe(false);
+  expect(card("harbor").textContent).toContain(
+    "Paws still cleans up the VMs it already made here.",
+  );
+  expect(card("harbor").textContent).toContain("is off for new VMs.");
+  expect(bar()).toBeUndefined();
+});
+
+test("a switch Paws refuses goes back and says why", async () => {
+  const status = none();
+  status.harbor = { set: true, off: false, check: check("working") };
+  const { root, card, edit } = await mount(status, undefined, { page: "harbor" });
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) =>
+    init?.method === "PUT"
+      ? Response.json({ error: "Paws is busy. Try again." }, { status: 503 })
+      : answer(url, init)) as typeof fetch;
+  await edit('[data-provider-on="harbor"]', false);
+  expect(root.querySelector<HTMLInputElement>('[data-provider-on="harbor"]')!.checked).toBe(true);
+  expect(card("harbor").textContent).toContain("Paws is busy. Try again.");
+});
+
+test("the switch keeps the admin's choice while it saves", async () => {
+  const status = none();
+  status.harbor = { set: true, off: false, check: check("working") };
+  const { root, calls, badge, edit } = await mount(status, undefined, { page: "harbor" });
+  const answer = globalThis.fetch;
+  const gate = Promise.withResolvers<void>();
+  globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
+    if (init?.method === "PUT") await gate.promise;
+    return answer(url, init);
+  }) as typeof fetch;
+  const checked = () =>
+    root.querySelector<HTMLInputElement>('[data-provider-on="harbor"]')!.checked;
+  await edit('[data-provider-on="harbor"]', false);
+  expect(checked()).toBe(false);
+  await edit('[data-provider-on="harbor"]', true);
+  expect(checked()).toBe(false);
+  gate.resolve();
+  await waitFor(() => badge("harbor")?.startsWith("Off") ?? false, { what: "saved switch" });
+  expect(checked()).toBe(false);
+  expect(calls.filter(([method]) => method === "PUT")).toHaveLength(1);
+});
+
+test("the Runner VMs page saves its prices from the save bar", async () => {
+  const { root, calls, send, edit, bar } = await mount(none());
+  const price = (id: string) => root.querySelector<HTMLInputElement>(`#runner-price-${id}`)!;
+  const shown = () => ["r1", "r2", "r3"].map((id) => price(id).value);
+  expect(shown()).toEqual(["89.00", "", ""]);
+  expect(price("r2").labels?.[0]?.textContent).toBe("mac-mini");
+  await edit("#runner-price-r1", "90");
+  await edit("#runner-price-r2", "5");
+  await send("reset");
+  expect(shown()).toEqual(["89.00", "", ""]);
+  await send("submit");
+  expect(calls).toEqual([]);
   await edit("#runner-price-r1", "");
   await edit("#runner-price-r2", "12.5");
   await edit("#runner-price-r3", "0");
-  expect(calls).toEqual([]);
-  expect(card("boat").textContent).toContain("Paws still cleans up the VMs it already made here.");
-  expect(badge("boat")).toStartWith("Working");
   await send("submit");
   expect(calls).toEqual([
-    ["PUT", "/api/settings/vm-providers", { provider: "boat", off: true }],
     ["PUT", "/api/settings/runner-prices", { runnerId: "r1", monthlyUsd: null }],
     ["PUT", "/api/settings/runner-prices", { runnerId: "r2", monthlyUsd: 12.5 }],
   ]);
-  expect(badge("boat")).toStartWith("Off");
-  expect(toggle().checked).toBe(false);
-  expect(["r1", "r2", "r3"].map((id) => price(id).value)).toEqual(["", "12.50", ""]);
+  expect(shown()).toEqual(["", "12.50", ""]);
   expect(bar()).toBe("Runner VM settings saved.");
-});
-
-test("Discard puts the switch and the prices back", async () => {
-  const status = none();
-  status.boat = { set: true, off: false, check: check("working") };
-  const { root, calls, send, edit } = await mount(status);
-  await edit("#runner-price-r1", "90");
-  await edit('[data-provider-on="boat"]', false);
-  await edit("#runner-price-r2", "5");
-  await send("reset");
-  expect(root.querySelector<HTMLInputElement>('[data-provider-on="boat"]')!.checked).toBe(true);
-  expect(root.querySelector<HTMLInputElement>("#runner-price-r1")!.value).toBe("89.00");
-  expect(root.querySelector<HTMLInputElement>("#runner-price-r2")!.value).toBe("");
-  await send("submit");
-  expect(calls).toEqual([]);
 });
 
 test("a price Paws refuses keeps the edit and names the runner", async () => {
@@ -304,231 +340,105 @@ test("a failed provider read can be tried again and leaves the prices usable", a
   expect(root.querySelector("#runner-price-r1")).not.toBeNull();
   refuse.length = 0;
   await click("[data-reload]");
-  expect(root.querySelector('[data-vm-provider="boat"]')).not.toBeNull();
+  expect(root.querySelector('[data-vm-provider="harbor"]')).not.toBeNull();
 });
 
 test("connecting a provider saves the key, shows the check result and offers the switch", async () => {
-  const { root, calls, card, click } = await mount(none(), () =>
-    check("working", "boat accepted the key."),
+  const { root, calls, card, click } = await mount(
+    none(),
+    () => check("working", "harbor accepted the key."),
+    { page: "harbor" },
   );
-  await click("#runner-vm-connect-boat");
-  const input = root.querySelector<HTMLInputElement>("#runner-vm-boat")!;
+  await click("#runner-vm-connect-harbor");
+  const input = root.querySelector<HTMLInputElement>("#runner-vm-harbor")!;
   expect(input.type).toBe("password");
-  expect(input.closest("[data-runner-vm-key]")?.getAttribute("data-runner-vm-key")).toBe("boat");
-  input.value = "boat_secret";
+  expect(input.closest("[data-runner-vm-key]")?.getAttribute("data-runner-vm-key")).toBe("harbor");
+  input.value = "harbor_secret";
   input.form!.dispatchEvent(
     new window.Event("submit", { bubbles: true, cancelable: true }) as never,
   );
   await settle();
-  expect(calls).toEqual([["PUT", "/api/settings/runner-vm-keys", { boat: "boat_secret" }]]);
-  expect(card("boat").textContent).toContain("Working · checked 2m ago");
-  expect(card("boat").querySelector('[role="status"]')?.textContent).toBe("boat accepted the key.");
-  expect(card("boat").textContent).toContain("working fact");
-  expect(card("boat").querySelector('[data-provider-on="boat"]')).not.toBeNull();
-  expect(card("boat").querySelector('a[href$="issue-vms"]')).not.toBeNull();
-  expect(root.textContent).not.toContain("boat_secret");
-  expect(card("boat").querySelector('[data-check="boat"]')).not.toBeNull();
+  expect(calls).toEqual([["PUT", "/api/settings/runner-vm-keys", { harbor: "harbor_secret" }]]);
+  expect(card("harbor").textContent).toContain("Working · checked 2m ago");
+  expect(card("harbor").querySelector('[role="status"]')?.textContent).toBe(
+    "harbor accepted the key.",
+  );
+  expect(card("harbor").textContent).toContain("working fact");
+  expect(card("harbor").querySelector('[data-provider-on="harbor"]')).not.toBeNull();
+  expect(card("harbor").querySelector('a[href$="issue-vms"]')).not.toBeNull();
+  expect(root.textContent).not.toContain("harbor_secret");
+  expect(card("harbor").querySelector('[data-check="harbor"]')).not.toBeNull();
 });
 
 test("Replace key shows the check message and Remove key disconnects", async () => {
   const status = none();
-  status.tailscale = { set: true, check: null };
-  status["exe-dev"] = { set: true, off: false, check: check("rejected") };
-  const { root, calls, badge, click } = await mount(status, () =>
-    check("working", "exe.dev accepted the key."),
+  status["acme-vm"] = { set: true, off: false, check: check("rejected") };
+  const { root, calls, badge, click } = await mount(
+    status,
+    () => check("working", "Acme VMs accepted the key."),
+    { page: "acme-vm" },
   );
-  await click("#runner-vm-details-exe-dev");
-  await click("#runner-vm-replace-exe-dev");
-  const input = root.querySelector<HTMLInputElement>("#runner-vm-exeDev")!;
-  input.value = "exe-token";
+  await click("#runner-vm-details-acme-vm");
+  await click("#runner-vm-replace-acme-vm");
+  const input = root.querySelector<HTMLInputElement>("#runner-vm-acmeVm")!;
+  input.value = "acme-token";
   input.form!.dispatchEvent(
     new window.Event("submit", { bubbles: true, cancelable: true }) as never,
   );
   await settle();
-  expect(calls[0]).toEqual(["PUT", "/api/settings/runner-vm-keys", { exeDev: "exe-token" }]);
-  expect(badge("exe-dev")).toStartWith("Working");
-  expect(root.textContent).toContain("exe.dev accepted the key.");
+  expect(calls[0]).toEqual(["PUT", "/api/settings/runner-vm-keys", { acmeVm: "acme-token" }]);
+  expect(badge("acme-vm")).toStartWith("Working");
+  expect(root.textContent).toContain("Acme VMs accepted the key.");
+  await click('[data-clear="acmeVm"]');
+  expect(calls[1]).toEqual(["DELETE", "/api/settings/runner-vm-keys?key=acmeVm", undefined]);
+  expect(badge("acme-vm")).toBe("Not connected");
+});
+
+test("the Tailscale key stays on the Runner VMs page", async () => {
+  const status = none();
+  status.tailscale = { set: true, check: null };
+  const { calls, badge, click } = await mount(status);
   await click("#runner-vm-details-tailscale");
   await click('[data-clear="tailscale"]');
-  expect(calls[1]).toEqual(["DELETE", "/api/settings/runner-vm-keys?key=tailscale", undefined]);
+  expect(calls).toEqual([["DELETE", "/api/settings/runner-vm-keys?key=tailscale", undefined]]);
   expect(badge("tailscale")).toBe("Not connected");
 });
 
-test("only the registered plugin rows render; operator credentials are not editable", async () => {
-  const { root, card } = await mount(none(), undefined, {
-    ids: ["boat"],
-    extra: [
-      {
-        id: "hetzner",
-        label: "Hetzner Cloud",
-        note: "Set the operator configuration and verify a live canary first.",
-        canPlace: false,
-        status: { set: false, check: null },
-      },
-    ],
-  });
+test("a provider without a key of its own shows its note and no key control", async () => {
+  const extra = [
+    {
+      id: "hetzner",
+      label: "Hetzner Cloud",
+      note: "Set the operator configuration and verify a live canary first.",
+      canPlace: false,
+      status: { set: false, check: null },
+    },
+  ];
+  const { root, card } = await mount(none(), undefined, { ids: ["harbor"], extra });
   expect(
     [...root.querySelectorAll("[data-vm-provider]")].map((entry) =>
       entry.getAttribute("data-vm-provider"),
     ),
-  ).toEqual(["boat", "hetzner", "tailscale"]);
+  ).toEqual(["harbor", "hetzner", "tailscale"]);
   expect(card("hetzner").textContent).toContain("Not configured");
-  expect(card("hetzner").textContent).toContain("Set the operator configuration");
-  expect(card("hetzner").querySelector("button, input")).toBeNull();
-  expect(card("boat").querySelector("[data-panel=connect]")).not.toBeNull();
+  const own = await mount(none(), undefined, { extra, page: "hetzner" });
+  expect(own.card("hetzner").textContent).toContain("Set the operator configuration");
+  expect(own.card("hetzner").querySelector("button, input")).toBeNull();
+});
+
+test("the page of a provider that isn't installed has no connection part", async () => {
+  const { root } = await mount(none(), undefined, { page: "unknown" });
+  expect(root.textContent).toBe("");
 });
 
 test("an empty catalogue has no cloud controls and keeps network settings visible", async () => {
   const { root, card } = await mount(none(), undefined, { ids: [] });
   expect(root.textContent).toContain("No VM provider plugins are available.");
-  expect(root.querySelector('[data-vm-provider="boat"]')).toBeNull();
+  expect(root.querySelector('[data-vm-provider="harbor"]')).toBeNull();
   expect(card("tailscale").querySelector("[data-panel=connect]")).not.toBeNull();
 });
 
-async function saveConfiguration(form: HTMLFormElement) {
-  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
-  await settle();
-}
-
-test("Boat and exe.dev use one form and save endpoint for settings with distinct scopes", async () => {
-  const { calls, card, click } = await mount(none());
-  await click("#runner-vm-configure-boat");
-  const boatForm = card("boat").querySelector<HTMLFormElement>("[data-vm-config]")!;
-  const snapshot = boatForm.querySelector<HTMLInputElement>('input[name="snapshot"]')!;
-  expect(snapshot.value).toBe("initial-image");
-  expect(boatForm.textContent).toContain("apply to this workspace");
-  snapshot.value = " paws-base ";
-  await saveConfiguration(boatForm);
-  expect(calls[0]).toEqual([
-    "PUT",
-    "/api/settings/vm-providers",
-    { provider: "boat", configuration: { snapshot: "paws-base" } },
-  ]);
-  await click("#runner-vm-configure-boat");
-  expect(card("boat").querySelector<HTMLInputElement>('input[name="snapshot"]')?.value).toBe(
-    "paws-base",
-  );
-  await click("[data-cancel]");
-  expect(card("boat").querySelector("[data-vm-config]")).toBeNull();
-  await click("#runner-vm-configure-exe-dev");
-  const exeForm = card("exe-dev").querySelector<HTMLFormElement>("[data-vm-config]")!;
-  expect(exeForm.textContent).toContain("apply to all workspaces");
-  const image = exeForm.querySelector<HTMLInputElement>('input[name="exeDevImage"]')!;
-  expect(image.checked).toBe(false);
-  image.checked = true;
-  await saveConfiguration(exeForm);
-  expect(calls[1]).toEqual([
-    "PUT",
-    "/api/settings/vm-providers",
-    { provider: "exe-dev", configuration: { exeDevImage: true, exeDevStandalone: false } },
-  ]);
-  await click("#runner-vm-configure-exe-dev");
-  expect(
-    card("exe-dev").querySelector<HTMLInputElement>('input[name="exeDevImage"]')?.checked,
-  ).toBe(true);
-});
-
-test("an operator saves a plugin credential once; denied configuration stays read-only", async () => {
-  const profile = {
-    scope: "installation" as const,
-    canEdit: true,
-    restartRequired: true,
-    fields: [{ id: "apiToken", label: "Cloud API token", type: "password" as const }],
-    values: { apiToken: "must-never-render" },
-  };
-  const plugin = {
-    id: "hetzner",
-    label: "Hetzner Cloud",
-    canPlace: false,
-    status: { set: false, check: null },
-    configuration: profile,
-  };
-  const { root, calls, card, click } = await mount(none(), undefined, { extra: [plugin] });
-  await click("#runner-vm-configure-hetzner");
-  const form = card("hetzner").querySelector<HTMLFormElement>("[data-vm-config]")!;
-  const input = form.querySelector<HTMLInputElement>('input[name="apiToken"]')!;
-  expect(form.textContent).toContain("all workspaces");
-  expect(input.value).toBe("");
-  expect(root.innerHTML).not.toContain("must-never-render");
-  await saveConfiguration(form);
-  expect(calls).toHaveLength(0);
-  const retry = card("hetzner").querySelector<HTMLFormElement>("[data-vm-config]")!;
-  retry.querySelector<HTMLInputElement>('input[name="apiToken"]')!.value = " synthetic-token ";
-  await saveConfiguration(retry);
-  expect(calls[0]).toEqual([
-    "PUT",
-    "/api/settings/vm-providers",
-    { provider: "hetzner", configuration: { apiToken: "synthetic-token" } },
-  ]);
-  expect(root.textContent).toContain("Restart Paws to apply them");
-  expect(root.innerHTML).not.toContain("synthetic-token");
-  const denied = await mount(none(), undefined, {
-    extra: [{ ...plugin, configuration: { ...profile, canEdit: false } }],
-  });
-  expect(denied.card("hetzner").textContent).toContain("Installation settings are read-only");
-  expect(denied.card("hetzner").querySelector("button, input")).toBeNull();
-});
-
-test("a new registered provider can declare settings without dashboard changes", async () => {
-  const { calls, card, click } = await mount(none(), undefined, {
-    extra: [
-      {
-        id: "arbitrary-canary",
-        label: "Canary Cloud",
-        status: { set: false, check: null },
-        configuration: {
-          scope: "workspace",
-          canEdit: true,
-          restartRequired: false,
-          fields: [
-            { id: "region", label: "Default region", type: "text", required: true },
-            { id: "managedNetwork", label: "Use managed network", type: "boolean" },
-            {
-              id: "profile",
-              label: "Approved profile",
-              type: "text",
-              required: true,
-              choices: [
-                { value: "ubuntu-low", label: "Ubuntu · Low capacity" },
-                { value: "ubuntu-high", label: "Ubuntu · High capacity" },
-              ],
-            },
-          ],
-          values: { region: "local-1", managedNetwork: false, profile: "ubuntu-low" },
-        },
-      },
-    ],
-  });
-  await click("#runner-vm-configure-arbitrary-canary");
-  const form = card("arbitrary-canary").querySelector<HTMLFormElement>("[data-vm-config]")!;
-  const region = form.querySelector<HTMLInputElement>('[name="region"]')!;
-  expect(region.value).toBe("local-1");
-  expect(region.required).toBe(true);
-  region.value = "local-2";
-  form.querySelector<HTMLInputElement>('[name="managedNetwork"]')!.checked = true;
-  const profile = form.querySelector<HTMLSelectElement>('select[name="profile"]')!;
-  expect(profile.value).toBe("ubuntu-low");
-  expect(profile.options[2]?.textContent).toBe("Ubuntu · High capacity");
-  profile.value = "ubuntu-high";
-  await saveConfiguration(form);
-  expect(calls[0]).toEqual([
-    "PUT",
-    "/api/settings/vm-providers",
-    {
-      provider: "arbitrary-canary",
-      configuration: { region: "local-2", managedNetwork: true, profile: "ubuntu-high" },
-    },
-  ]);
-  await click("#runner-vm-configure-arbitrary-canary");
-  expect(card("arbitrary-canary").querySelector<HTMLInputElement>('[name="region"]')?.value).toBe(
-    "local-2",
-  );
-  expect(
-    card("arbitrary-canary").querySelector<HTMLSelectElement>('select[name="profile"]')?.value,
-  ).toBe("ubuntu-high");
-});
-
-test("an uninstalled provider only permits removing saved settings", async () => {
+test("an uninstalled provider only permits removing its key", async () => {
   const { card, click, calls } = await mount(none(), undefined, {
     extra: [
       {
@@ -540,29 +450,24 @@ test("an uninstalled provider only permits removing saved settings", async () =>
           set: true,
           check: null,
         },
-        configuration: {
-          scope: "workspace",
-          canEdit: true,
-          restartRequired: false,
-          fields: [{ id: "snapshot", label: "Snapshot", type: "text" }],
-          values: { snapshot: "nightly" },
-        },
       },
     ],
   });
   const row = () => card("orphan");
   expect(row().textContent).toContain("Plugin not installed");
-  expect(row().textContent).toContain("nightly");
   expect(row().querySelector("input,[data-panel],[data-check]")).toBeNull();
-  await click('[data-clear-snapshot="orphan"]');
-  expect(row().querySelector("[data-clear-snapshot]")).toBeNull();
+  expect(row().querySelector("a")).toBeNull();
   await click('[data-clear="harbor"]');
-  expect(calls).toEqual([
-    [
-      "PUT",
-      "/api/settings/vm-providers",
-      { provider: "orphan", configuration: { snapshot: null } },
+  expect(calls).toEqual([["DELETE", "/api/settings/runner-vm-keys?key=harbor", undefined]]);
+});
+
+test("an uninstalled provider that needs its key offers no way to remove it", async () => {
+  const { card } = await mount(none(), undefined, {
+    extra: [
+      { id: "orphan", label: "Harbor", installed: false, status: { set: true, check: null } },
     ],
-    ["DELETE", "/api/settings/runner-vm-keys?key=harbor", undefined],
-  ]);
+  });
+  expect(card("orphan").textContent).toContain("Reinstall the plugin to manage VMs.");
+  expect(card("orphan").textContent).not.toContain("Removing the key");
+  expect(card("orphan").querySelector("button")).toBeNull();
 });

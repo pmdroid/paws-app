@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { handleSkillSettingsRequest } from "../../src/settings";
 import { addSkill, fakeSkillResolver } from "../../src/skills";
+import { bundledAgents } from "../installed-agents-fixture";
 import { tempStore } from "../pglite";
 
 const root = resolve(import.meta.dir, "../..");
@@ -64,6 +65,8 @@ const server = Bun.serve({
         },
         merge: { closeoutAfterUpdate: false, ciFixAttempts: 3 },
       });
+    if (url.pathname === "/api/agents")
+      return Response.json({ admin: true, agents: bundledAgents });
     if (url.pathname === "/api/runners/models") return Response.json({ catalogs: [] });
     return Response.json({ error: "Not found" }, { status: 404 });
   },

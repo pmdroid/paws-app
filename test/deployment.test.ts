@@ -14,6 +14,7 @@ import {
 import { startPaws } from "../src/index";
 import { startServer } from "../src/server";
 import { createWorkspaceAccess, type WorkspaceAccess } from "../src/workspace";
+import { withLinearSignIn } from "./linear-browser-sign-in";
 import { tempHome } from "./helpers";
 import { createPublicTlsFixture, probePublicTls } from "./local/public-tls";
 import { createRunnerCaFixture } from "./local/runner-ca";
@@ -72,6 +73,7 @@ describe("public HTTPS terminated by a proxy", () => {
     PAWS_PORT: "0",
     PAWS_PUBLIC_DASHBOARD: "1",
     PAWS_PUBLIC_TLS: "proxy",
+    PAWS_SIGN_IN: "linear",
     PAWS_PUBLIC_URL: "https://paws.example",
     LINEAR_CLIENT_ID: "fixture-client",
     LINEAR_CLIENT_SECRET: "fixture-client-secret",
@@ -327,21 +329,23 @@ describe("public HTTPS terminated by a proxy", () => {
       workspaceAccess: new Promise<WorkspaceAccess>((resolve) => (ready = resolve)),
     });
     const origin = `https://127.0.0.1:${server.port}`;
-    const access = createWorkspaceAccess({
-      store: postgresDb(pg),
-      publicUrl: origin,
-      clientId: "fixture-client",
-      installedOrganization: { id: "org", name: "Workspace" },
-      memberships: {
-        async installation() {
-          return { id: "org", name: "Workspace" };
+    const access = createWorkspaceAccess(
+      withLinearSignIn({
+        store: postgresDb(pg),
+        publicUrl: origin,
+        clientId: "fixture-client",
+        installedOrganization: { id: "org", name: "Workspace" },
+        memberships: {
+          async installation() {
+            return { id: "org", name: "Workspace" };
+          },
+          async member(): Promise<never> {
+            throw new Error("Unexpected membership read");
+          },
         },
-        async member(): Promise<never> {
-          throw new Error("Unexpected membership read");
-        },
-      },
-      log() {},
-    });
+        log() {},
+      }),
+    );
     ready(access);
     try {
       const statuses: number[] = [];

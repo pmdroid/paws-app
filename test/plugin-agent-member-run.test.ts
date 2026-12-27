@@ -71,6 +71,7 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 import { repositoryBinding } from "./repository-binding";
+import { workspaceSettings } from "./plugin-values";
 
 const linux = process.platform === "linux" && process.getuid!() !== 0;
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -211,8 +212,7 @@ for (const [kind, program] of [
           : {}),
         definition: {
           ...base.definition,
-          configSchema: { type: "object", properties: { label: { type: "string" } } },
-          configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+          settings: workspaceSettings({ label: { type: "string" } }),
         },
         signIns: [
           kind === "pasted token" ? pasted : device,
@@ -228,8 +228,7 @@ for (const [kind, program] of [
       const installed = createAgentProviderRegistry({
         integrations: AGENT_PACKAGES,
         builtins: [],
-        pluginSystem: true,
-        experimental: () => [provider],
+        installed: () => [provider],
         allowed: new Set([AGENT]),
       });
       const db = postgresDb(store.db.orm, installed.labels, undefined, undefined, () => [
@@ -245,6 +244,7 @@ for (const [kind, program] of [
         store: db,
         secretsDir,
         now,
+        providers: [],
         plugins: (id) => (id === AGENT ? provider : undefined),
       });
       const keys = generateKeyPairSync("ed25519");
@@ -281,7 +281,7 @@ for (const [kind, program] of [
           secretsDir,
           now,
           agentAuth,
-          provider: () => provider,
+          plugins: () => provider,
         });
         const send = async (method: string, path = "", body?: unknown) => {
           const response = (await api(
@@ -570,6 +570,30 @@ for (const [kind, program] of [
           expect(
             await work.commands("box", { providerLaunch: true, pluginPrograms: true }),
           ).toEqual([]);
+          // Why: A plugin from a file can change its program and settings without a new version.
+          const settings = provider.definition.settings!;
+          for (const change of [
+            {},
+            {
+              settings: {
+                ...settings,
+                schema: {
+                  ...settings.schema,
+                  properties: { label: { type: "string" }, area: { type: "string" } },
+                  required: ["area"],
+                },
+              },
+            },
+          ]) {
+            provider.definition = {
+              ...provider.definition,
+              ...change,
+              implementationVersion: "0.2.0",
+            };
+            expect(
+              await work.refreshCredential("box", { accountId, commandId: command.id }),
+            ).toMatchObject({ state: "ready" });
+          }
         }
 
         const home = join(root, "home");

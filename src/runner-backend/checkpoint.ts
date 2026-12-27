@@ -3,11 +3,10 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   enqueueOutboxOnceSteps,
-  getLinearSessionGenerationSteps,
   getWorkItemSteps,
   lastRunnerEventSequenceSteps,
   openRunnerWorkCommandSteps,
-  pullRequestReadyQueuedSteps,
+  pullRequestOpenPostedSteps,
   runnerEventsAfterSteps,
   runnerHandoverSentSteps,
   runnerResultPayloadSteps,
@@ -56,8 +55,7 @@ export async function recordRunnerCheckpoint(
     });
     if (event.reason !== "stop" || !STOPPED.has(item.state)) return;
     const sessionId = item.sessionKey ?? item.id;
-    const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
-    if (yield* pullRequestReadyQueuedSteps(q, sessionId, generation)) return;
+    if (yield* pullRequestOpenPostedSteps(q, item.id)) return;
     yield* enqueueOutboxOnceSteps(q, {
       target: OUTBOX_ACTIVITY.target,
       op: OUTBOX_ACTIVITY.op,
@@ -85,7 +83,11 @@ export function createRemoteCheckpoint(options: {
   function ask(runId: string, store: Db) {
     return store.transaction(function* (q) {
       const row = yield* openRunnerWorkCommandSteps(q, runId);
-      if (!row) return null;
+      if (
+        !row ||
+        (row.acknowledgedAt === null && row.confirmedAt === null && row.lastSequence === 0)
+      )
+        return null;
       const command = JSON.parse(
         Buffer.from(
           (JSON.parse(row.envelope) as { payload: string }).payload,

@@ -1,3 +1,4 @@
+import "../linear-engine";
 import { eq } from "drizzle-orm";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -18,6 +19,7 @@ import {
   type WorkspaceAccessOptions,
   workspaceTokenHash,
 } from "../../src/workspace";
+import { withLinearSignIn } from "../linear-browser-sign-in";
 import { tempStore } from "../pglite";
 
 const rows = (
@@ -129,7 +131,7 @@ export async function probeWorkspaceBrowser(
       });
     }) as typeof fetch,
   };
-  access = createWorkspaceAccess(accessOptions);
+  access = createWorkspaceAccess(withLinearSignIn(accessOptions));
   async function login(user: string, bootstrap?: string) {
     const start = await fetch(
       `${origin}/auth/linear`,
@@ -260,7 +262,7 @@ export async function probeWorkspaceBrowser(
           .where(eq(q.t.workspaceOauthRequest.stateHash, workspaceTokenHash(pendingState))),
       ),
     );
-    access = createWorkspaceAccess(accessOptions);
+    access = createWorkspaceAccess(withLinearSignIn(accessOptions));
     const resumed = await fetch(`${origin}/auth/linear/callback?state=${pendingState}&code=owner`, {
       redirect: "manual",
       headers: { cookie: pendingCookie },

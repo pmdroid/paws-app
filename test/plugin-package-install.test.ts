@@ -1,13 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry } from "../src/agent-catalog";
 import {
+  beginImplementRun,
+  bindWorkItemRepository,
   createAgentAccount,
+  insertQueuedItem,
   openVmAllocationsSteps,
   pluginPackageSteps,
   putWorkspaceUser,
+  saveCloseoutPolicySummarySteps,
   type Db,
 } from "../src/db";
 import {
@@ -15,37 +18,20 @@ import {
   handlePluginPackages,
   movedPluginChecks,
 } from "../src/plugin-packages";
-import {
-  BUNDLED_PLUGINS,
-  MOVED_PLUGINS,
-  SHIPPED_PLUGIN_IDS,
-  type MovedPlugin,
-} from "../src/plugins";
+import { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS, type MovedPlugin } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
+import { refreshCloseoutPolicySummary } from "../src/loop";
+import { archive, type Entry } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
 import { vmAllocationChecks } from "../src/issue-vm";
-import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0)) await close();
 });
 
-type Entry = { path: string; body?: string | Uint8Array; type?: string };
-function archive(entries: readonly Entry[]): Buffer {
-  const blocks = entries.flatMap(({ path, body = "", type = "0" }) => {
-    const bytes = Buffer.from(body);
-    const header = Buffer.alloc(512);
-    header.write(path, 0);
-    header.write("0000644\0", 100);
-    header.write(`${bytes.length.toString(8).padStart(11, "0")}\0`, 124);
-    header.write(type, 156);
-    header.write("ustar\0", 257);
-    return [header, bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512)];
-  });
-  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
-}
 const sha = (kind: "sha256" | "sha512", value: string | Uint8Array, as: "hex" | "base64") =>
   createHash(kind).update(value).digest(as);
 
@@ -76,11 +62,11 @@ function packageFiles(
 }
 
 async function fixture(
-  moved: Pick<Parameters<typeof createPluginPackages>[0], "moved" | "bundled" | "savedVmKeys"> = {},
+  moved: Pick<Parameters<typeof createPluginPackages>[0], "moved" | "savedVmKeys" | "running"> = {},
 ) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
-  const { workspace, userId } = await workspaceWithRunners(db);
+  const { workspace, userId, pair } = await workspaceWithRunners(db);
   const npm = createFakeNpmRegistry();
   const files = new Map<string, () => Response>();
   const downloads: string[] = [];
@@ -109,7 +95,7 @@ async function fixture(
     );
   };
   const actor = { workspaceId: workspace.id, userId };
-  return { db, actor, npm, files, downloads, packages, publish };
+  return { db, actor, npm, files, downloads, packages, publish, pair };
 }
 const stored = (db: Db, version = "1.0.0") => db.run((q) => pluginPackageSteps(q, NAME, version));
 const audits = (db: Db) =>
@@ -172,16 +158,14 @@ test("a bad package is refused and nothing is stored", async () => {
   await refuse("isn't a Paws plugin");
   publish(packageFiles({ manifest: { version: "2.0.0" } }));
   await refuse("names another package or version");
-  publish(packageFiles({ manifest: { id: "sample-check", kind: "stage" } }));
-  await refuse("can't install plugins of this kind yet");
   publish(packageFiles({ manifest: { id: "sample-host", kind: "code-host" } }));
-  await refuse("can't install plugins of this kind yet");
+  await refuse("can only use its own GitHub plugin");
   publish(packageFiles({ manifest: { id: "parquet", kind: "exporter" } }));
-  await refuse("belongs to a plugin that ships with Paws");
+  await refuse("belongs to one of Paws' own plugins");
   publish(packageFiles({ manifest: { id: "github", kind: "code-host" } }));
-  await refuse("belongs to a plugin that ships with Paws");
+  await refuse("belongs to one of Paws' own plugins");
   publish(packageFiles({ manifest: { id: "linear" } }));
-  await refuse("belongs to a plugin that ships with Paws");
+  await refuse("belongs to one of Paws' own plugins");
 
   publish(packageFiles());
   const url = "https://registry.test/@acme/paws-tracker/-/paws-tracker-1.0.0.tgz";
@@ -278,8 +262,75 @@ test("a plugin in use can't be removed", async () => {
   expect(await audits(db)).toContainEqual({ action: "plugin.removed", subject: NAME });
 });
 
-test("the API is for admins, and with two workspaces for nobody", async () => {
+test("a check installs like other plugins, and stays while open work needs it", async () => {
   const { db, actor, packages, publish } = await fixture();
+  const check = (version: string, needs: string[]) =>
+    packageFiles({ manifest: { version, kind: "stage", id: "acme-check", needs } });
+  publish(check("1.0.0", ["runChecks", "storeEvidence"]));
+  await expect(packages.install(actor, wanted)).rejects.toThrow(
+    "This plugin needs runChecks. Paws can't give a check that yet.",
+  );
+  publish(check("1.1.0", ["storeEvidence"]), NAME, "1.1.0");
+  const install = () => packages.install(actor, { package: NAME, version: "1.1.0" });
+  await install();
+
+  const { id } = await insertQueuedItem(db, { id: "item", branchName: "paws/item" });
+  await beginImplementRun(db, id, NOW);
+  const refused = () =>
+    expect(packages.remove(actor, NAME)).rejects.toThrow("Open work still needs this check.");
+  await bindWorkItemRepository(db, id, {
+    owner: "Pmdroid",
+    repo: "Paws-App",
+    remoteUrl: "https://github.test/Pmdroid/Paws-App",
+  });
+  const summary = (stages: string[], readAt: number) =>
+    db.run((q) =>
+      saveCloseoutPolicySummarySteps(q, {
+        workspaceId: actor.workspaceId,
+        repository: REPOSITORY,
+        commit: "a",
+        readAt,
+        summary: { ok: true, commit: "a", rerun: null, checks: [], stages },
+      }),
+    );
+  await summary(["other", "acme-check"], NOW);
+  await refused();
+  const later = NOW + 7 * 60 * 60_000;
+  const refresh = (now: number) =>
+    refreshCloseoutPolicySummary({
+      store: db,
+      pawsRoot: "/unused",
+      github: () => {
+        throw new Error("GitHub is down");
+      },
+      signal: new AbortController().signal,
+      now,
+      resolveRepository: () => ({ owner: "pmdroid", repo: "paws-app", remoteUrl: "" }),
+    });
+  expect(await refresh(NOW + 1)).toBe(false);
+  // Why: An unreadable policy must not free a plugin that open work still needs.
+  expect(await refresh(later)).toBe(true);
+  await refused();
+  await summary(["other"], later + 1);
+  expect(await refresh(later + 2)).toBe(false);
+  await seed(db, (q) =>
+    q.orm.update(q.t.closeoutPolicySummary).set({ summary: { ok: true, commit: "a", checks: [] } }),
+  );
+  // Why: An older Paws saved no stage names, so its summary is read again at once.
+  expect(await refresh(later + 2)).toBe(true);
+  expect(await packages.remove(actor, NAME)).toBe(true);
+
+  await install();
+  await summary(["acme-check"], later + 3);
+  await refused();
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, id)),
+  );
+  expect(await packages.remove(actor, NAME)).toBe(true);
+});
+
+test("the API is for admins, and with two workspaces for nobody", async () => {
+  const { db, actor, packages, publish } = await fixture({ moved: [] });
   publish(packageFiles());
   const call = (method: string, body?: unknown, options: { userId?: string; csrf?: string } = {}) =>
     handlePluginPackages(
@@ -297,6 +348,7 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
           agentProviders: [],
           vmProviders: [],
           exporters: [],
+          stages: [],
           starts: new Map(),
         },
         csrfToken: "token",
@@ -365,16 +417,8 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
   expect(await stored(db)).not.toBeNull();
 });
 
-test("every plugin listed as included is one that no package can replace", () => {
-  for (const { kind, id } of BUNDLED_PLUGINS) expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
-});
-
-test("a moved plugin keeps its reserved ID, and only one that Paws still ships may lack a release", () => {
-  for (const { kind, id, release } of MOVED_PLUGINS) {
-    expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
-    if (!BUNDLED_PLUGINS.some((entry) => entry.kind === kind && entry.id === id))
-      expect(release).not.toBeNull();
-  }
+test("a moved plugin keeps its reserved ID", () => {
+  for (const { kind, id } of MOVED_PLUGINS) expect(SHIPPED_PLUGIN_IDS[kind]).toContain(id);
 });
 
 const movedTracker = (release: MovedPlugin["release"]): MovedPlugin => ({
@@ -401,46 +445,39 @@ const integrity = `sha512-${sha("sha512", archive(packageFiles()), "base64")}`;
 
 test("a moved plugin is offered only while it is used and its package isn't installed", async () => {
   const release = { version: "1.0.0", integrity };
-  for (const ships of [true, false]) {
-    const { db, actor, packages, publish } = await fixture({
-      moved: [movedTracker(release)],
-      bundled: ships ? [{ kind: "issue-provider", id: "acme-tracker" }] : [],
-    });
-    publish(packageFiles());
-    const before = await packages.moved();
-    expect(before.inUse).toEqual([]);
-    expect(before.available.map(({ package: name }) => name)).toEqual(ships ? [] : [NAME]);
-    await connect(db, actor.workspaceId);
-    const offered = (await packages.moved()).inUse;
-    expect(offered).toEqual([
-      {
-        kind: "issue-provider",
-        id: "acme-tracker",
-        label: "Acme",
-        package: NAME,
-        version: "1.0.0",
-        bundled: ships,
-      },
-    ]);
-    expect(movedPluginChecks(offered).map(({ ok }) => ok)).toEqual(ships ? [] : [false]);
-    await packages.install(actor, wanted);
-    expect(await packages.moved()).toEqual({ inUse: [], available: [] });
-    const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
-    expect(kept.map(({ state }) => state)).toEqual(["connected"]);
-  }
+  const { db, actor, packages, publish } = await fixture({ moved: [movedTracker(release)] });
+  publish(packageFiles());
+  const before = await packages.moved();
+  expect(before.inUse).toEqual([]);
+  expect(before.available.map(({ package: name }) => name)).toEqual([NAME]);
+  await connect(db, actor.workspaceId);
+  const { inUse: offered, stopped } = await packages.moved();
+  expect(offered).toEqual([
+    {
+      kind: "issue-provider",
+      id: "acme-tracker",
+      label: "Acme",
+      package: NAME,
+      version: "1.0.0",
+      source: "npm",
+    },
+  ]);
+  expect(movedPluginChecks({ inUse: offered, stopped }).map(({ ok }) => ok)).toEqual([false]);
+  await packages.install(actor, wanted);
+  expect(await packages.moved()).toEqual({ inUse: [], available: [], stopped: [] });
+  const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
+  expect(kept.map(({ state }) => state)).toEqual(["connected"]);
 });
 
-test("a moved plugin without a release is named only once Paws no longer ships it", async () => {
-  for (const ships of [true, false]) {
-    const { db, actor, packages } = await fixture({
-      moved: [movedTracker(null)],
-      bundled: ships ? [{ kind: "issue-provider", id: "acme-tracker" }] : [],
-    });
-    await connect(db, actor.workspaceId);
-    expect((await packages.moved()).inUse.map(({ version }) => version)).toEqual(
-      ships ? [] : [null],
-    );
-  }
+test("a moved plugin without a release asks for its file", async () => {
+  const { db, actor, packages } = await fixture({ moved: [movedTracker(null)] });
+  expect((await packages.moved()).available.map(({ version }) => version)).toEqual([null]);
+  await connect(db, actor.workspaceId);
+  const { inUse, stopped } = await packages.moved();
+  expect(inUse.map(({ version }) => version)).toEqual([null]);
+  expect(movedPluginChecks({ inUse, stopped }).map(({ detail }) => detail)).toEqual([
+    expect.stringContaining(`install ${NAME} from a file`),
+  ]);
 });
 
 test("a saved key counts as use of a VM provider", async () => {
@@ -463,14 +500,15 @@ test("a moved plugin whose checksum on npm changed is refused", async () => {
   expect(await stored(db)).toBeNull();
 });
 
-test("only Jira's own package replaces the bundled copy, and it can be removed while connected", async () => {
-  const { db, actor, packages, publish } = await fixture();
+test("only Jira's own package provides Jira, and it stays while connected", async () => {
+  let running = true;
+  const { db, actor, packages, publish } = await fixture({ running: () => running });
   const jira = "@pmdroid/paws-plugin-jira";
   publish(packageFiles({ manifest: { id: "jira" } }));
-  await expect(packages.install(actor, wanted)).rejects.toThrow("ships with Paws");
+  await expect(packages.install(actor, wanted)).rejects.toThrow("Paws' own plugins");
   publish(packageFiles({ manifest: { id: "linear", package: jira } }), jira);
   await expect(packages.install(actor, { package: jira, version: "1.0.0" })).rejects.toThrow(
-    "ships with Paws",
+    "Paws' own plugins",
   );
   publish(packageFiles({ manifest: { id: "jira", package: jira } }), jira);
   await packages.install(actor, { package: jira, version: "1.0.0" });
@@ -486,15 +524,21 @@ test("only Jira's own package replaces the bundled copy, and it can be removed w
       updatedAt: NOW,
     }),
   );
+  await expect(packages.remove(actor, jira)).rejects.toThrow("still connected");
+  // Why: With PAWS_PLUGINS=off nothing can disconnect Jira, so a package that stops Paws has to go anyway.
+  running = false;
   expect(await packages.remove(actor, jira)).toBe(true);
+  const kept = await db.run((q) => q.all(q.orm.select().from(q.t.issueSourceInstall)));
+  expect(kept.map(({ state }) => state)).toEqual(["connected"]);
 });
 
-test("only our own package installs as Claude, and removing it keeps the accounts", async () => {
-  const { db, actor, packages, publish } = await fixture();
+test("only our own package installs as Claude, and a running one stays while it has accounts", async () => {
+  let running = true;
+  const { db, actor, packages, publish } = await fixture({ running: () => running });
   const claude = "@pmdroid/paws-plugin-claude";
   const manifest = { kind: "agent-provider", id: "claude" };
   publish(packageFiles({ manifest }));
-  await expect(packages.install(actor, wanted)).rejects.toThrow("ships with Paws");
+  await expect(packages.install(actor, wanted)).rejects.toThrow("Paws' own plugins");
   publish(packageFiles({ manifest: { ...manifest, package: claude } }), claude);
   await packages.install(actor, { package: claude, version: "1.0.0" });
   await createAgentAccount(db, {
@@ -504,12 +548,14 @@ test("only our own package installs as Claude, and removing it keeps the account
     label: "Claude",
     now: NOW,
   });
+  await expect(packages.remove(actor, claude)).rejects.toThrow("still has accounts");
+  running = false;
   expect(await packages.remove(actor, claude)).toBe(true);
   const accounts = await db.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
   expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);
 });
 
-test("Hetzner's own package stays while a server is open, because the bundled copy may not read its settings", async () => {
+test("Hetzner's package stays while a server is open or still costs money", async () => {
   const { db, actor, packages, publish } = await fixture();
   const hetzner = "@pmdroid/paws-plugin-hetzner";
   publish(
@@ -546,6 +592,8 @@ test("Hetzner's own package stays while a server is open, because the bundled co
   await db.run((q) =>
     q.exec(q.orm.update(q.t.hetznerAllocation).set({ endedAt: NOW, cleanup: "deleted" })),
   );
+  await expect(packages.remove(actor, hetzner)).rejects.toThrow("still has VMs");
+  await seed(db, (q) => q.orm.update(q.t.issueVm).set({ state: "deleted", deletedAt: NOW }));
   expect(await packages.remove(actor, hetzner)).toBe(true);
 });
 

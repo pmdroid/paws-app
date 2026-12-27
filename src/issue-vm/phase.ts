@@ -12,6 +12,7 @@ import {
 } from "../db";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import { redactAgentText } from "../runner-protocol";
+import { issueVmAgentSteps } from "./agent-ready";
 import { activeProviderProgress, providerProgressFailure } from "./provider-progress";
 
 const ISSUE_VM_PHASES = [
@@ -173,6 +174,13 @@ export function* issueVmPhaseSteps(
       runner.lastSeenAt > now - RUNNER_ONLINE_MS
     )
       return phase("ready");
+    const agent = vm.state === "creating" ? yield* issueVmAgentSteps(q, vm) : null;
+    if (agent && !agent.ready)
+      return phase(
+        "connecting",
+        vm.tokenMintedAt ?? vm.stateAt,
+        agent.line[0]!.toUpperCase() + agent.line.slice(1),
+      );
     return phase("connecting", Math.max(vm.stateAt, vm.tokenMintedAt ?? 0));
   }
   if (observed && vm.state === "creating") return observed;

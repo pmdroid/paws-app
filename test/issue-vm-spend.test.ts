@@ -1,3 +1,4 @@
+import { TEST_VMS } from "./vm-providers";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import type { Db, IssueVmProvider, WorkspaceRole } from "../src/db";
@@ -5,7 +6,7 @@ import {
   handleIssueVmGrantRequest,
   issueVmAdmissionSteps,
   issueVmSpendSteps,
-  ISSUE_VM_CATALOG,
+  issueVmSizes,
   issueVmWakeAdmissionSteps,
   markIssueVmAsleepSteps,
   markIssueVmAwakeSteps,
@@ -87,7 +88,7 @@ function spent(db: Db, at: number) {
 }
 
 test("the issue VM catalog has no duplicate size for any provider", () => {
-  for (const sizes of Object.values(ISSUE_VM_CATALOG.sizes))
+  for (const sizes of Object.values(issueVmSizes(TEST_VMS)))
     expect(
       new Set(sizes.map(({ vcpus, memoryGb, diskGb }) => `${vcpus}/${memoryGb}/${diskGb}`)).size,
     ).toBe(sizes.length);
@@ -177,7 +178,7 @@ describePglite((connect) => {
     const named = await call(db, "PUT", { body: { snapshots: { boat: "paws.base" } } });
     expect(named?.status).toBe(400);
     expect(await named?.json()).toEqual({
-      error: "Change provider snapshots in Settings › Runner VMs.",
+      error: "Change provider snapshots in Workspace › Plugins.",
     });
   });
 

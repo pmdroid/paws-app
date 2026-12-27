@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { createHootApp } from "../../test/plugin-sources";
 import { sealSecret } from "../credentials";
 import {
   reserveHootWrite,
@@ -24,6 +25,7 @@ import {
   HOOT_CONNECTION_PATH,
   HOOT_ISSUES_PATH,
   HOOT_LINK_CURRENT_PATH,
+  hootSetup,
   loadHootIntegration,
   routeHootIntegration,
 } from "./hoot-integration";
@@ -146,6 +148,7 @@ function fixture(configOverride = config) {
   });
   const route = createHootIntegration({
     config: configOverride,
+    app: { app: createHootApp(), current: async () => true },
     tracker,
     store: store.db,
     enabled: async () => true,
@@ -319,7 +322,7 @@ test("members are rechecked on every write", async () => {
 
 test("the retired setup stays off while earlier issues remain readable only in scope", async () => {
   const old = loadHootIntegration({ ...env, PAWS_HOOT_CREATES: "linear_issue" })!;
-  expect(await hootChecks(store.db, old)).toContainEqual(
+  expect(await hootChecks(store.db, { config: old, problem: null })).toContainEqual(
     expect.objectContaining({
       ok: false,
       detail: expect.stringContaining("PAWS_HOOT_CREATES=paws_work"),
@@ -377,7 +380,24 @@ test("access and refresh tokens are retired even when Linear is unreachable", as
   ).toEqual({
     secret: null,
   });
-  expect(await hootChecks(store.db, null)).toMatchObject([
+  expect(await hootChecks(store.db, { config: null, problem: null })).toMatchObject([
     { ok: false, detail: expect.stringContaining("deleted") },
   ]);
+});
+
+test("without a running plugin, or with settings it can't use, Hoot is off and Paws says why", async () => {
+  expect(hootSetup({}, false)).toEqual({ config: null, problem: null });
+  expect(hootSetup(env, true)).toEqual({ config, problem: null });
+  for (const settings of [env, { PAWS_HOOT_TOKEN_SHA256: "wrong" }]) {
+    const missing = hootSetup(settings, false);
+    expect(missing.config).toBeNull();
+    expect(await hootChecks(store.db, missing)).toContainEqual({
+      name: "Hoot",
+      ok: false,
+      detail: expect.stringContaining("install @pmdroid/paws-plugin-hoot"),
+    });
+  }
+  const wrong = hootSetup({ ...env, PAWS_HOOT_CALLBACK_URL: "https://hoot.test/other" }, true);
+  expect(wrong).toEqual({ config: null, problem: expect.stringContaining("Hoot is off.") });
+  expect((await routeHootIntegration(service(HOOT_CONNECTION_PATH), undefined))!.status).toBe(404);
 });

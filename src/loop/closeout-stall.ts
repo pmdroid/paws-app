@@ -10,7 +10,6 @@ import {
   listCloseoutProgressSteps,
   listJobsSteps,
   listLastWorkItemEventTimesSteps,
-  listPresentItemsOfDelegationsSteps,
   listWorkItemsByStatesSteps,
   saveCloseoutRecoverySteps,
   type WorkItemRecord,
@@ -19,7 +18,6 @@ import {
 import { CI_RECHECK_WAIT_MS } from "./ci-recheck";
 import { RETRY_CLOSEOUT } from "./closeout-recovery";
 import { askSteps } from "./operations";
-import { questionSession } from "./item-reads";
 
 const QUIET_WITHOUT_RUNNER_MS = 15 * 60_000;
 
@@ -29,6 +27,7 @@ export async function recoverStalledCloseout(
     now: number;
     candidateCiMaxWaitMs?: number;
     retryLimit?: (item: WorkItemRecord) => Promise<number | undefined>;
+    waiting?: (item: WorkItemRecord) => Promise<boolean>;
     cancel: (itemId: string) => Promise<void>;
     journal: (line: string) => void;
     checksActivity?: (itemId: string) => { since: number; running: boolean } | undefined;
@@ -37,15 +36,10 @@ export async function recoverStalledCloseout(
   const ciWaitGraceMs = Math.max(CI_RECHECK_WAIT_MS, input.candidateCiMaxWaitMs ?? 0) + 5 * 60_000;
   const items = await store.run(function* (q) {
     const verifying = (yield* listWorkItemsByStatesSteps(q, ["verifying"])).filter(
-      (item) => !item.cancelRequested && questionSession(item) !== null,
+      (item) => !item.cancelRequested,
     );
     if (verifying.length === 0) return [];
-    const present = new Set(
-      (yield* listPresentItemsOfDelegationsSteps(q, [
-        ...new Set(verifying.map((item) => item.delegationId)),
-      ])).map((item) => item.id),
-    );
-    return verifying.filter((item) => item.linearIssueId === null || present.has(item.id));
+    return verifying;
   });
   if (items.length === 0) return;
   const ids = items.map((item) => item.id);
@@ -86,7 +80,7 @@ export async function recoverStalledCloseout(
       ...records.map((p) => p.updatedAt),
       ...agentCloseout.map((e) => e.at),
     );
-    if (input.now - since < QUIET_WITHOUT_RUNNER_MS) continue;
+    if (input.now - since < QUIET_WITHOUT_RUNNER_MS || (await input.waiting?.(item))) continue;
     /* Invariant: A failed cancel must not stop the sweep: the job would go dead and strand the
      * other items.
      */

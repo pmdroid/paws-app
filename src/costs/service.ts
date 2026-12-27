@@ -3,6 +3,7 @@ import {
   aggregateInfraCostsSteps,
   type CostQuery,
   type Db,
+  pluginAgentLabel,
   type Q,
 } from "../db";
 
@@ -79,7 +80,14 @@ function* aggregate(q: Q, query: CostQuery) {
     total,
     entries: [...groups]
       .sort(([a], [b]) => (a ?? "").localeCompare(b ?? ""))
-      .map(([key, totals]) => ({ key, ...totals })),
+      .map(([key, totals]) => ({
+        key,
+        ...totals,
+        label:
+          query.group === "agent" && key !== null
+            ? (pluginAgentLabel(q, key) ?? totals.label)
+            : totals.label,
+      })),
   };
 }
 

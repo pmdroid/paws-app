@@ -1,4 +1,4 @@
-import type { HostTools } from "./linear-tools";
+import type { HostTools } from "./host-tools";
 
 export const NO_PULL_REQUEST_YET = "No pull request yet; pass labels to open_pull_request.";
 

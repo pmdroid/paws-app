@@ -11,7 +11,7 @@ import {
   failureOccurrencesSteps,
   failedWorkspaceKeysSteps,
   firstWorkspaceIdSteps,
-  inboxBacklogSteps,
+  reachedCostBudgetLevelsSteps,
   activeIssueVmProviderHoldsSteps,
   ISSUE_VM_TAILNET_HOLD_STATUS,
   listIssueVmOversizeSteps,
@@ -19,7 +19,6 @@ import {
   mergedPathsSinceSteps,
   metricMinutesSteps,
   orphanedBlockerFactsSteps,
-  redelegationFailuresSteps,
   listStartupPausesSteps,
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
@@ -41,6 +40,7 @@ import {
   type Steps,
   runnerAgentName,
   workAccountPolicySteps,
+  costBudgetTitle,
 } from "../db";
 import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
@@ -62,8 +62,6 @@ export const TEST_TIMEOUT_WINDOW_MS = 2 * 60 * MINUTE_MS;
 export const DEAD_OUTBOX_WINDOW_MS = 60 * MINUTE_MS;
 export const IDLE_FREE_SLOTS = 2;
 export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
-export const INTAKE_BACKLOG_WARNING_MS = 10 * MINUTE_MS;
-export const INTAKE_BACKLOG_CRITICAL_MS = 30 * MINUTE_MS;
 export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
@@ -214,22 +212,6 @@ function idleCapacity(
   ];
 }
 
-function intakeBacklog(backlog: { depth: number; oldestAt: number }, now: number): Alert[] {
-  const age = now - backlog.oldestAt;
-  if (backlog.depth === 0 || age <= INTAKE_BACKLOG_WARNING_MS) return [];
-  const minutes = Math.floor(age / MINUTE_MS);
-  return [
-    {
-      id: "intake_backlog",
-      severity: age >= INTAKE_BACKLOG_CRITICAL_MS ? "critical" : "warning",
-      title: `Linear intake is ${minutes} minutes behind`,
-      detail: `${backlog.depth} Linear events wait for intake; the oldest arrived ${minutes} minutes ago.`,
-      since: backlog.oldestAt,
-      count: backlog.depth,
-    },
-  ];
-}
-
 export function orphanedBlockers(rows: readonly OrphanedBlockerRow[], now: number): Alert[] {
   const groups = new Map<string, { row: OrphanedBlockerRow; blocked: string[]; since: number }>();
   for (const row of rows) {
@@ -369,9 +351,8 @@ export function agentQuotaExhausted(
       ]),
     ].sort();
     const name =
-      account.agent === "opencode"
-        ? "OpenCode"
-        : account.agent.replace(/^./, (c) => c.toUpperCase());
+      account.agentLabel ??
+      runnerAgentName(account.agent).replace(/^./, (letter) => letter.toUpperCase());
     const until =
       account.resetsAt === null ? ", reset time unknown" : ` until ${utcWhen(account.resetsAt)}`;
     const more = waiting.length - 5;
@@ -781,7 +762,11 @@ async function setupAndQuotaAlerts(
   });
   if (!facts) return [];
   const alerts: Alert[] = [];
-  for (const [provider, vms] of Map.groupBy(facts.vms, (vm) => vm.provider)) {
+  // Why: A new VM is paid for while it waits for its agent, so one that failed there has an awake time but never started.
+  const setups = facts.vms.map((vm) =>
+    vm.state === "failed" && vm.operation === "create" ? { ...vm, setupAt: null } : vm,
+  );
+  for (const [provider, vms] of Map.groupBy(setups, (vm) => vm.provider)) {
     const failed = vms.filter(
       (vm) => vm.state === "failed" && vm.stateAt >= hourAgo && vm.setupAt === null,
     );
@@ -816,6 +801,7 @@ async function setupAndQuotaAlerts(
   for (const [agent, stops] of groups) {
     if (!agent || (agent !== blocked && stops.length < 2)) continue;
     const critical = agent === blocked;
+    const name = (critical ? paused : stops)[0]?.agentLabel ?? agent;
     const accounts = (critical ? paused : stops).map(
       ({ label, resetsAt }) =>
         `${label ?? "Unknown account"}${resetsAt === null ? "" : ` resets ${utcWhen(resetsAt)}`}`,
@@ -824,8 +810,8 @@ async function setupAndQuotaAlerts(
       id: `agent_quota_stops:${agent}`,
       severity: critical ? "critical" : "warning",
       title: critical
-        ? `All ${agent} implementer accounts are paused by quota`
-        : `${agent} stopped repeatedly at its usage limit`,
+        ? `All ${name} implementer accounts are paused by quota`
+        : `${name} stopped repeatedly at its usage limit`,
       detail: [...new Set(accounts)].join(", "),
       since: critical
         ? Math.min(...paused.map((account) => account.since))
@@ -865,22 +851,8 @@ export async function readAlerts(
       deadOutbox: now - DEAD_OUTBOX_WINDOW_MS,
     }),
   );
-  const backlog = await db.run((q) => inboxBacklogSteps(q, now));
   const orphans = orphanedBlockers(await db.run((q) => orphanedBlockerFactsSteps(q)), now);
   const sessionAlerts = new Map(orphans.map((alert) => [alert.id, alert]));
-  for (const { identifier, reason, since } of await db.run(redelegationFailuresSteps)) {
-    const id = `orphaned_blocker:${identifier}`;
-    const failure = `Paws could not start a new session after 3 attempts. ${reason}`;
-    const prior = sessionAlerts.get(id);
-    sessionAlerts.set(id, {
-      id,
-      severity: "warning",
-      title: `${identifier} has no live Paws item`,
-      ...prior,
-      detail: prior ? `${prior.detail} ${failure}` : failure,
-      since: Math.min(since, prior?.since ?? since),
-    });
-  }
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const stuckBefore = now - 120 * MINUTE_MS;
@@ -888,13 +860,14 @@ export async function readAlerts(
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
-  const { oversize, holds, keys } = await db.run(function* (q) {
+  const { oversize, holds, keys, budget } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    if (id === null) return { oversize: [], holds: [], keys: [] };
+    if (id === null) return { oversize: [], holds: [], keys: [], budget: [] };
     return {
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
       keys: yield* failedWorkspaceKeysSteps(q, id),
+      budget: yield* reachedCostBudgetLevelsSteps(q, id, now),
     };
   });
   const failures = await db.run((q) =>
@@ -934,6 +907,13 @@ export async function readAlerts(
   const outages = await db.run(policyOutageAlertFactsSteps);
   return [
     ...workspaceKeyAlerts(keys),
+    ...budget.map(({ month, level, detail, raisedAt }): Alert => ({
+      id: `cost_budget:${month}:${level}`,
+      severity: level >= 100 ? "critical" : "warning",
+      title: costBudgetTitle(month, level),
+      detail,
+      since: raisedAt,
+    })),
     ...setup,
     ...outages.map(({ repository, since, error, path, waiting }): Alert => ({
       id: `closeout_policy_missing:${repository}`,
@@ -955,7 +935,6 @@ export async function readAlerts(
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),
     ...idleCapacity(facts, now),
-    ...intakeBacklog(backlog, now),
     ...sessionAlerts.values(),
     ...agentQuotaExhausted(quota, now, agents),
     ...mergeStalled(merges, now),

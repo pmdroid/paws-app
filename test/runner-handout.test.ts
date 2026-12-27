@@ -14,6 +14,7 @@ import {
 import { createRunnerWork } from "../src/runner-work";
 import { SignedRunnerCommandSchema } from "../src/runner-protocol";
 import { tempHome } from "./helpers";
+import { ownAgents } from "./plugin-sources";
 import { seed, signInFixtureRunner, CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 import { runnerWorkFixture } from "./runner-work-fixture";
 
@@ -62,6 +63,7 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
         eventKey: Buffer.alloc(32, 7),
         now,
         secretsDir,
+        agents: ownAgents(),
       });
     const report = (version: string) =>
       db.transaction((q) =>

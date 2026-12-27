@@ -1,10 +1,13 @@
-import { SUPPORTED_AGENTS } from "../core";
+import { isRoutedAccount, SUPPORTED_AGENTS } from "../core";
 import { z } from "zod";
 import {
   AgentAccountError,
+  workspacePluginSwitchesSteps,
   AGENT_ACCOUNT_NAMES,
   type AgentAccountOverview,
   agentCredentialCiphertextSteps,
+  agentAccountRouteSteps,
+  setAgentAccountModelSteps,
   bindToOwnerRunnersSteps,
   getAgentAccountSteps,
   agentAccountOverviewSteps,
@@ -29,20 +32,20 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import {
+  OpenRouterRouteSchema,
   legacyAgent,
   RunnerAgentIdSchema,
   type RunnerAgentSignIn,
-  type RunnerCodingAgent,
 } from "../runner-protocol";
 import { agentSignIn, type AgentProvider } from "../plugins";
 import {
   googlePlan,
   legacySignInMethod,
-  accountProvider,
   guardedProvider,
   runnerAgentSignInRefusal,
   BrowserSignInError,
   PluginSignInError,
+  type PluginAgents,
 } from "../agent-auth";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 
@@ -67,6 +70,16 @@ const Order = z.strictObject({ agent: Agent, ids: z.array(z.string().min(1).max(
 const ExtraUsage = z.strictObject({ extraUsage: z.boolean() });
 const Enabled = z.strictObject({ enabled: z.boolean() });
 
+const ModelPin = OpenRouterRouteSchema.shape.model;
+const Revision = z.int().nonnegative();
+const OwnerKey = z.union([
+  PastedKey.extend({
+    method: z.enum(["api-key", "openrouter"]).optional(),
+    model: ModelPin.optional(),
+    revision: Revision.optional(),
+  }),
+  z.strictObject({ model: ModelPin, revision: Revision }),
+]);
 const PastedAddress = z.strictObject({ address: z.string().trim().min(1).max(4096) });
 const PastedToken = z.strictObject({ token: z.string().trim().min(1).max(512) });
 const STATUS: Record<string, number> = {
@@ -95,18 +108,27 @@ export function createAccountManagement(
       signOut?(workspaceId: string, id: string, remove?: boolean): Promise<unknown>;
     };
     requiredAgents?: () => readonly string[];
-    provider?: (agent: string) => AgentProvider;
+    /* Why: Paws' own agents, each from its installed package. */
+    providers?: readonly AgentProvider[];
+    plugins?: PluginAgents;
+    openRouterModelAllowed?: (agent: "claude" | "codex", model: string) => boolean;
     canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean>;
-    checkClaudeToken?: (token: string) => Promise<boolean>;
-    checkApiKey?: (agent: RunnerCodingAgent, key: string) => Promise<boolean>;
   } = {},
 ) {
   const now = options.now ?? Date.now;
-  const plan = googlePlan();
+  const { providers = [] } = options;
+  const plan = googlePlan(providers);
   const googleNotice = plan?.method.notice;
-  const find =
-    options.provider ?? ((id: string) => accountProvider(id, now, options.checkClaudeToken));
-  const resolve = (id: string) => (legacyAgent(id) ? find(id) : guardedProvider(find(id)));
+  const own = (id: string) => providers.find(({ definition }) => definition.name === id);
+  const resolve = (id: string) => {
+    const plugin = legacyAgent(id) ? undefined : options.plugins?.(id);
+    const provider = plugin ? guardedProvider(plugin) : own(id);
+    if (!provider)
+      throw new PluginSignInError(
+        `The plugin for ${AGENT_ACCOUNT_NAMES[id as keyof typeof AGENT_ACCOUNT_NAMES] ?? id} isn't running. An admin can install it under Workspace › Plugins.`,
+      );
+    return provider;
+  };
   return async function browser(
     request: Request,
     principal: WorkspacePrincipal,
@@ -115,15 +137,10 @@ export function createAccountManagement(
     const keys = /^\/api\/runners\/agent-accounts\/workspace-keys(?:\/([^/]+))?$/.exec(path);
     const payer = path === "/api/runners/agent-accounts/payer";
     if ((keys || payer) && options.store) {
+      const host = { ...options, store: options.store, provider: own };
       try {
-        if (payer)
-          return await workspacePayer(request, principal, { ...options, store: options.store });
-        return await workspaceKeys(
-          request,
-          principal,
-          { ...options, store: options.store },
-          keys?.[1],
-        );
+        if (payer) return await workspacePayer(request, principal, host);
+        return await workspaceKeys(request, principal, host, keys?.[1]);
       } catch (error) {
         if (error instanceof z.ZodError || error instanceof SyntaxError)
           return json({ error: "Invalid workspace API key request." }, 400);
@@ -297,7 +314,10 @@ export function createAccountManagement(
             installed: installed?.has(id) ?? false,
             ...(installed?.has(id) ? pluginSignIns(id) : {}),
           }));
-          return { accounts: result, ...(plugins.length ? { plugins } : {}) };
+          const offAgents = (yield* workspacePluginSwitchesSteps(q, workspaceId)).off
+            .filter((id) => id.startsWith("agent-provider:"))
+            .map((id) => id.slice("agent-provider:".length));
+          return { accounts: result, offAgents, ...(plugins.length ? { plugins } : {}) };
         });
         return json({
           canManage: true,
@@ -429,8 +449,7 @@ export function createAccountManagement(
       }
       if (action === "token" && method === "PUT") {
         const { secretsDir } = options;
-        if (!secretsDir || (!options.provider && !options.checkClaudeToken))
-          return json({ error: "Token sign-in is unavailable." }, 503);
+        if (!secretsDir) return json({ error: "Token sign-in is unavailable." }, 503);
         const refused = await refusal("oauth_token");
         if (refused) return refused;
         const createdAt = now();
@@ -469,37 +488,91 @@ export function createAccountManagement(
         return json({ ok: true });
       }
       if (action === "api-key" && method === "PUT") {
-        const { secretsDir, checkApiKey } = options;
-        if (!secretsDir || (!options.provider && !checkApiKey))
-          return json({ error: "API key sign-in is unavailable." }, 503);
+        const { secretsDir } = options;
+        if (!secretsDir) return json({ error: "API key sign-in is unavailable." }, 503);
         const refused = await refusal("api_key");
         if (refused) return refused;
-        const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, accountId!));
-        const codingAgent = account.agent;
-        const signIn = agentSignIn(resolve(codingAgent), "api_key");
+        const input = OwnerKey.parse(await request.json());
+        const route = await store.run((q) => agentAccountRouteSteps(q, accountId!));
+        const conflict = () => json({ error: "The account changed. Refresh and try again." }, 409);
+        if (!route || (input.revision !== undefined && route.revision !== input.revision))
+          return conflict();
+        const { agent, method: stored, model } = route;
+        const selected = "method" in input ? input.method : undefined;
+        const client = agent === "claude" || agent === "codex";
+        const routed = isRoutedAccount(agent, stored, model);
+        if (routed && (!client || route.auth !== "api_key" || stored !== "openrouter" || !model))
+          return conflict();
+        if (selected && !client) return json({ error: "Unsupported sign-in method." }, 400);
+        const methodId = selected ?? (route.auth === "api_key" ? stored : undefined);
+        const provider = resolve(agent);
+        if (provider.definition.name !== agent) return conflict();
+        let signIn;
+        try {
+          signIn = agentSignIn(provider, "api_key", methodId);
+        } catch {
+          return json({ error: "API key sign-in is unavailable." }, 503);
+        }
         if (signIn.kind !== "api-key")
           return json({ error: "API key sign-in is unavailable." }, 503);
-        const provider = signIn.vendor;
-        const { key } = PastedKey.parse(await request.json());
-        const accepted = await (
-          checkApiKey && legacyAgent(codingAgent)
-            ? checkApiKey(codingAgent, key)
-            : signIn.check(key)
-        ).catch((error: unknown) => {
-          journalCaught(error, "account-management.checkApiKey", null);
+        const pin = input.model ?? model;
+        const openRouter = client && signIn.id === "openrouter";
+        if (openRouter || routed) {
+          if (!options.openRouterModelAllowed)
+            return json({ error: "OpenRouter sign-in is unavailable." }, 503);
+          if (input.revision === undefined) return conflict();
+        }
+        if (openRouter) {
+          if (!pin || !options.openRouterModelAllowed?.(agent, pin))
+            return json({ error: "Choose an available OpenRouter model." }, 400);
+        } else if (input.model !== undefined)
+          return json({ error: "This account does not accept a model pin." }, 400);
+        if (!("key" in input)) {
+          if (!routed) return conflict();
+          const saved = await store.transaction((q) =>
+            setAgentAccountModelSteps(q, {
+              accountId: accountId!,
+              model: input.model,
+              revision: input.revision,
+              now: now(),
+            }),
+          );
+          return saved ? json({ ok: true }) : conflict();
+        }
+        const { key } = input;
+        const accepted = await signIn.check(key).catch(() => {
+          journalCaught(
+            new Error(`${provider.label} could not be reached`),
+            "account-management.checkApiKey",
+            null,
+          );
           return null;
         });
         if (accepted === null)
           return json(
-            { error: `${provider} could not be reached to check the key. Try again.` },
+            { error: `${signIn.vendor} could not be reached to check the key. Try again.` },
             503,
           );
-        if (!accepted) return json({ error: `This key was not accepted by ${provider}.` }, 400);
+        if (!accepted)
+          return json({ error: `This key was not accepted by ${signIn.vendor}.` }, 400);
         const createdAt = now();
-        await store.transaction(function* (q) {
-          yield* saveApiKeySteps(q, secretsDir, accountId!, codingAgent, key, signIn.id, createdAt);
+        const saved = await store.transaction(function* (q) {
+          const current = yield* agentAccountRouteSteps(q, accountId!, true);
+          if (current?.revision !== route.revision) return false;
+          yield* saveApiKeySteps(
+            q,
+            secretsDir,
+            accountId!,
+            agent,
+            key,
+            signIn.id,
+            createdAt,
+            openRouter ? pin! : undefined,
+          );
           yield* bindToOwnerRunnersSteps(q, accountId!, createdAt);
+          return true;
         });
+        if (!saved) return conflict();
         return json({ ok: true });
       }
       if (action === "credential" && method === "DELETE") {

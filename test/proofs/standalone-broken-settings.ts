@@ -3,10 +3,16 @@ import { join } from "node:path";
 import { getPolicyOutage, getWorkItemSteps } from "../../src/db";
 import { POLICY_BLOCK_CHECK_JOB } from "../../src/loop";
 import { getQuestion } from "../../src/questions";
-import { migratedHome } from "../helpers";
 import { gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
-import { addVmHost, machineEnv, openPaws, reachable, waitCalmly } from "./fixtures/standalone-paws";
+import {
+  addVmHost,
+  homeWithClaude,
+  machineEnv,
+  openPaws,
+  reachable,
+  waitCalmly,
+} from "./fixtures/standalone-paws";
 import type { Proof } from "./harness";
 
 const SETTINGS = ".agents/paws.yaml";
@@ -40,7 +46,7 @@ export default {
         ".agents/closeout.yaml": POLICY,
       });
       const paws = await openPaws({
-        ...machineEnv(root, await migratedHome(join(root, "paws")), network.path),
+        ...machineEnv(root, await homeWithClaude(root), network.path),
         // Why: The owner signs in one agent, which then also reviews.
         PAWS_DEFAULT_REVIEWER_AGENT: "claude",
         PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
@@ -84,7 +90,10 @@ export default {
       const item = await store.run((q) => getWorkItemSteps(q, itemId));
       proof.expect(
         "the work waits, and the owner reads which file is broken",
-        asked && turns() === 0 && question?.body.includes(SETTINGS) === true,
+        asked &&
+          turns() === 0 &&
+          item?.state === "queued" &&
+          question?.body.includes(SETTINGS) === true,
         { state: item?.state, turns: turns(), found },
       );
 

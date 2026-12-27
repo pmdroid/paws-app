@@ -51,7 +51,12 @@ test("startup names member VMs and personal runners that are left, and cancels t
         ),
       (q) =>
         q.orm.insert(q.t.job).values(
-          ["member_vm.provision", "member_vm.delete", "issue_vm.provision"].map((queue) => ({
+          [
+            "member_vm.provision",
+            "member_vm.delete",
+            "parent.delegations",
+            "issue_vm.provision",
+          ].map((queue) => ({
             queue,
             runAt: 0,
             createdAt: 0,
@@ -70,6 +75,7 @@ test("startup names member VMs and personal runners that are left, and cancels t
       { queue: "issue_vm.provision", status: "pending" },
       { queue: "member_vm.delete", status: "cancelled" },
       { queue: "member_vm.provision", status: "cancelled" },
+      { queue: "parent.delegations", status: "cancelled" },
     ]);
     const kept = await db.run((q) =>
       q.all(q.orm.select({ id: q.t.memberVm.id }).from(q.t.memberVm)),

@@ -12,9 +12,9 @@ import {
   type Db,
 } from "../src/db";
 import { eq, sql, type SQL } from "drizzle-orm";
-import { saveSchedulingContextSteps } from "../src/scheduler";
 import { workspaceDispatchPg as workspaceDispatch } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { saveSchedulingContext } from "./scheduling-context";
 
 const NOW = 10_000_000;
 const BACKOFF = NOW + 4 * 60_000;
@@ -55,7 +55,7 @@ async function fixture(waits: { id: string; since: number }[]) {
   const jobs = new Map<string, number>();
   for (const [index, wait] of waits.entries()) {
     await insertQueuedItem(db, { id: wait.id, now: 1 + index });
-    await db.run((q) => saveSchedulingContextSteps(q, { itemId: wait.id, priority: 4 }));
+    await saveSchedulingContext(db, { itemId: wait.id, priority: 4 });
     const run = (await insertRun(db, { itemId: wait.id, now: 1, status: "active" })).id;
     await exec(
       db,
@@ -79,7 +79,7 @@ async function fixture(waits: { id: string; since: number }[]) {
   }
 
   await insertQueuedItem(db, { id: "Y", now: 100 });
-  await db.run((q) => saveSchedulingContextSteps(q, { itemId: "Y", priority: 1 }));
+  await saveSchedulingContext(db, { itemId: "Y", priority: 1 });
 
   const runAt = async (itemId: string) =>
     (await db.run((q) =>

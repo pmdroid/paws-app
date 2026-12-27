@@ -22,8 +22,8 @@ try {
         json: { ...(await response.json()), setup: { complete: true } },
       });
     });
-    await page.goto(site.origin + "/dashboard/workspace/plugins");
-    const form = page.locator("#plugin-settings");
+    await page.goto(site.origin + "/dashboard/workspace/plugins/vm-provider/fake");
+    const form = page.locator("#plugin-page");
     const button = (name: string) => form.getByRole("button", { name, exact: true });
     const count = form.getByLabel("Count", { exact: true });
     const toggle = form.locator("input[type=checkbox]");
@@ -37,10 +37,8 @@ try {
     await page.reload();
     await expect(toggle).toBeChecked({ checked: width !== 1440 });
     await expect(count).toHaveValue("3");
-    await page.locator("#plugin-repository").selectOption("acme/web");
-    await expect(count).toBeDisabled();
-    await expect(count).toHaveValue("4");
-    await expect(form.getByText(/Set on main/)).toBeVisible();
+    await expect(page.locator("#plugin-repository")).toHaveCount(0);
+    await expect(form.getByText(/A repository can set its own value/)).toHaveCount(1);
     for (const label of ["Connect", "Replace"]) {
       await form.getByLabel("access", { exact: true }).fill("private-marker");
       await button(label).click();
@@ -61,15 +59,16 @@ try {
       "x-paws-csrf": site.adminCsrfToken,
       "content-type": "application/json",
     };
-    const { revision, entries } = await (await fetch(url, { headers })).json();
+    const { entries } = await (await fetch(url, { headers })).json();
     expect(
       (
         await fetch(url, {
           method: "PUT",
           headers,
           body: JSON.stringify({
-            expectedRevision: revision,
-            values: { "vm-provider:fake": entries[0].workspace },
+            id: entries[0].id,
+            expectedRevision: entries[0].revision,
+            values: { ...entries[0].workspace, count: 7 },
           }),
         })
       ).ok,

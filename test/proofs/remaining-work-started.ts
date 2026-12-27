@@ -1,8 +1,7 @@
-import { followUpMember } from "../follow-up-member";
-import { followUpSessionOwner } from "../../src/linear";
+import { TEST_STARTER } from "../start-work";
 import { listWorkItems, workStartSteps } from "../../src/db";
 import { join } from "node:path";
-import { ACME, ACME_B, type Proof } from "./harness";
+import { type Proof } from "./harness";
 
 const commit = (cwd: string, args: string[]) => ({
   type: "terminal" as const,
@@ -36,16 +35,12 @@ export default {
   covers: [
     "src/acp/ask-team*.ts",
     "src/core/remaining.ts",
-    "src/loop/dispatch.ts",
     "src/loop/left-for-later.ts",
     "src/follow-ups/save.ts",
-    "src/linear/**",
     "src/db/items.ts",
   ],
   summary:
-    "A merge saves both remaining parts for the delegator in Paws and links them in the original Linear session.",
-  secondIssue: true,
-  delegatePayload: { organizationId: "org", agentSession: { creatorId: "acme-user" } },
+    "A merge saves both remaining parts for the person who started the work and links them on its session.",
   agent: (input) =>
     input.purpose === "implement"
       ? [
@@ -57,18 +52,7 @@ export default {
         ]
       : [],
   async run(proof) {
-    await proof.store.run((q) =>
-      q.exec(
-        q.orm.insert(q.t.workspace).values({
-          id: "workspace",
-          name: "Acme",
-          linearOrganizationId: "org",
-          createdAt: 1,
-        }),
-      ),
-    );
-    await followUpMember(proof.store, "acme-user", proof.origin, "widgets");
-    await proof.delegate();
+    const { id: parentId } = await proof.start();
     await proof.waitFor(
       "both tool calls return",
       () => proof.toolResults(proof.launches[0]!).length === 2,
@@ -82,57 +66,41 @@ export default {
       { invalid, corrected },
     );
     if (!corrected?.ok) return;
-    const replies = () =>
-      proof.linear.progress.filter(
-        ({ kind, body, sessionId }) =>
-          kind === "response" && sessionId === ACME.sessionId && body.includes("Left for later"),
+    const replies = async () =>
+      (await proof.posts()).filter(
+        ({ kind, body, itemId }) =>
+          kind === "response" && itemId === parentId && body.includes("Left for later"),
       );
     await proof.waitFor(
       "the original session receives the remaining parts",
-      () => !!replies().length,
+      async () => !!(await replies()).length,
       150_000,
     );
     const items = await listWorkItems(proof.store);
-    const parent = items.find((item) => item.linearIssueId === ACME.issueId);
+    const parent = items.find((item) => item.id === parentId);
     proof.expect("the item merged", parent?.state === "merged", parent?.state);
-    const children = items.filter((item) => !item.linearIssueId);
+    const children = items.filter((item) => item.id !== parentId);
     const starts = await Promise.all(
       children.map((child) => proof.store.run((q) => workStartSteps(q, child.id))),
     );
-    const body = replies()[0]?.body;
+    const body = (await replies())[0]?.body;
     proof.expect(
-      "both parts are proposed for the delegator and linked once in the original session",
+      "both parts are proposed for the starter and linked once in the original session",
       children.length === 2 &&
-        replies().length === 1 &&
+        (await replies()).length === 1 &&
         children.every(
           (item) =>
             item.state === "proposed" &&
             body?.includes("/dashboard/issues/" + item.key) &&
             body.includes(item.title),
         ) &&
-        starts.every((start) => start?.proposedBy === "ada" && !start.startedAt),
+        starts.every((start) => start?.proposedBy === TEST_STARTER && !start.startedAt),
       { body, items: children.map((item) => item.key) },
     );
     proof.expect(
-      "no issue, project or child session was created in Linear",
-      !("createSubIssues" in proof.linear) &&
-        !("createPlanProject" in proof.linear) &&
-        !proof.linear.issueSessions.length,
-      "createSubIssues" in proof.linear,
-    );
-    proof.linear.briefParents.set(ACME_B.issueId, ACME.issueId);
-    proof.linear.briefCreators.set(ACME_B.issueId, "app");
-    const actor = await followUpSessionOwner(
-      proof.store,
-      proof.linear,
-      ACME_B.issueId,
-      "org",
-      "app",
-    );
-    proof.expect(
-      "a follow-up filed before the update still inherits its parent's delegator",
-      actor === "acme-user",
-      { actor },
+      "no issue was filed for them",
+      children.every((item) => item.issue === null),
+      children.map((item) => item.issue),
     );
     const descriptions = ["aisle", "store"].map(
       (unit) =>

@@ -2,7 +2,6 @@ import { JOB_KIND, type WorkItemState } from "../core";
 import {
   applyWorkItemEventSteps,
   cancelAdvancingJobsSteps,
-  enqueueIssueStatusSteps,
   enqueueJobOnceSteps,
   enqueueOutboxOnceSteps,
   getItemPullRequestSteps,
@@ -15,6 +14,11 @@ import type { StoredQuestion } from "../questions";
 import { questionSession } from "./item-reads";
 
 export const NOTHING_TO_PUBLISH_REASON = "nothing_to_publish";
+const COMPLETE_WITHOUT_CHANGE = "Complete without a change";
+export const EMPTY_LOCAL_CHANGE = {
+  body: "The agent made no changes, so there is no new branch to accept in your local folder. Complete this work or send it back to the agent?",
+  options: [COMPLETE_WITHOUT_CHANGE, "Send back to the agent"],
+};
 export const COMPLETE_WITHOUT_PULL = "Complete without a pull request";
 export const NOTHING_TO_PUBLISH_OPTIONS = [COMPLETE_WITHOUT_PULL, "Send back to the agent"];
 export const CLOSE_PULL_AND_COMPLETE = "Close the pull request and complete";
@@ -43,6 +47,7 @@ export function saysNoChangeNeeded(finalMessage: string): boolean {
 export function completesWithoutPull(question: Pick<StoredQuestion, "answer">): boolean {
   const answer = (question.answer ?? "").trim().toLowerCase();
   return (
+    answer === COMPLETE_WITHOUT_CHANGE.toLowerCase() ||
     answer === COMPLETE_WITHOUT_PULL.toLowerCase() ||
     answer === CLOSE_PULL_AND_COMPLETE.toLowerCase() ||
     answer === "complete"
@@ -77,7 +82,7 @@ export function* completeWithoutPullSteps(
       now,
     });
   const sessionId = questionSession(item);
-  if (sessionId && from === "awaiting_input")
+  if (from === "awaiting_input")
     yield* enqueueOutboxOnceSteps(q, {
       target: "linear",
       op: "activity",
@@ -89,10 +94,11 @@ export function* completeWithoutPullSteps(
         kind: "response",
         body: pull
           ? `Completed without merging, as asked: PR #${pull.pullNumber} is closed and branch \`${item.branchName}\` is deleted.`
-          : `Completed without a pull request, as asked: branch \`${item.branchName}\` has no commits ahead of main.`,
+          : item.delivery === "local_branch"
+            ? "Completed without changing your local folder, as requested."
+            : `Completed without a pull request, as asked: branch \`${item.branchName}\` has no commits ahead of main.`,
       },
       now,
     });
-  yield* enqueueIssueStatusSteps(q, (yield* getWorkItemSteps(q, itemId))!, "completed", now);
   return true;
 }

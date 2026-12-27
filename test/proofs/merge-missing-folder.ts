@@ -43,7 +43,7 @@ export default {
       if (state === "merge_queue") clock.advance(10_000);
       return state;
     };
-    await proof.delegate();
+    await proof.start();
     proof.expect(
       "the merge job fails three times with the missing folder",
       await proof.waitFor(
@@ -65,8 +65,8 @@ export default {
     );
     proof.expect(
       "the retried merge job merges without asking",
-      settled && (await proof.itemState()) === "merged" && proof.linear.questions.length === 0,
-      { state: await proof.itemState(), questions: proof.linear.questions, failures },
+      settled && (await proof.itemState()) === "merged" && (await proof.questions()).length === 0,
+      { state: await proof.itemState(), questions: await proof.questions(), failures },
     );
   },
 } satisfies Proof;

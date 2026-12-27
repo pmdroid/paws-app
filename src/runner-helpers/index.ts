@@ -1,6 +1,7 @@
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
   acknowledgeRunnerHelperSteps,
+  chooseAgentPackageSteps,
   endRunnerHelperSteps,
   getLinearSessionSteps,
   insertRunnerHelperSteps,
@@ -161,6 +162,8 @@ export function createRunnerHelpers(options: {
       issuedAt: at,
       expiresAt: at + runnerHelperLifetime(input.purpose),
     }) as HelperCommand;
+    const agentPackage = yield* chooseAgentPackageSteps(q, command, at);
+    if (agentPackage) command.agentPackage = agentPackage;
     const envelope = signRunnerCommand({
       keyId: options.keyId,
       privateKey: options.privateKey,
@@ -236,7 +239,8 @@ export function createRunnerHelpers(options: {
           workspaceId: command.workspaceId,
           repository: null,
           agent: command.profile.agent,
-          model: parsed.identity?.model ?? command.profile.model ?? null,
+          model: command.profile.model ?? null,
+          identity: parsed.identity,
           accountId: command.account?.accountId ?? null,
           observedAt: now(),
           agentLimits: parsed.agentLimits,

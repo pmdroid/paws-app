@@ -17,26 +17,55 @@ export type JsonValue =
   | readonly JsonValue[]
   | Readonly<{ [key: string]: JsonValue }>;
 
+export type PluginId = `${(typeof PLUGIN_KINDS)[number]}:${string}`;
+
+export type PluginSecretSlot = Readonly<{
+  id: string;
+  credentialKind: string;
+  label: string;
+  help?: string;
+}>;
+
+export type PluginSettingsField = Readonly<{
+  id: string;
+  label?: string;
+  help?: string;
+  // Why: One plugin can have a setting for the whole installation beside settings for each workspace.
+  scope?: "installation" | "workspace";
+}>;
+
+/* Why: The one way a plugin of any kind says what an admin can set. Paws stores the values, draws the page and checks them against the schema. */
+export type PluginSettingsDeclaration = Readonly<{
+  schemaVersion: number;
+  scope: "installation" | "workspace";
+  // Why: The plugin reads its settings only when Paws starts.
+  restartRequired?: boolean;
+  // Invariant: JSON Schema 2020-12 with the type "object".
+  schema: Readonly<Record<string, JsonValue>>;
+  defaults?: Readonly<Record<string, JsonValue>>;
+  // Security: The only settings a repository's `.agents/paws.yaml` on main may change.
+  repoOverrideKeys?: readonly string[];
+  // Security: Credentials go to the encrypted store, never into the values. A VM provider's own key uses the ID "token".
+  secrets?: readonly PluginSecretSlot[];
+  // Why: Order, labels, help and scope for the settings page. The schema's own title and description are used without it.
+  fields?: readonly PluginSettingsField[];
+}>;
+
 export type PluginDefinition = Readonly<{
   kind: (typeof PLUGIN_KINDS)[number];
   name: string;
   apiVersion: typeof PLUGIN_API_VERSION;
   implementationVersion: string;
   needs: readonly string[];
+  settings?: PluginSettingsDeclaration;
+  tools?: readonly import("./stage-api").StageTool[];
   vm?: import("./vm-api").VmLifecyclePolicy &
     Readonly<{
       label: string;
-      secret: { name: string; label: string; help?: string };
       member?: boolean;
-      settings?: PluginSettingsSpec;
     }>;
-  configuration?: Readonly<{
-    schemaVersion: number;
-    defaults?: Readonly<Record<string, JsonValue>>;
-    repoOverrideKeys: readonly string[];
-    secretSlots?: readonly { id: string; credentialKind: string }[];
-  }>;
-  configSchema: boolean | Readonly<Record<string, JsonValue>>;
+  // Why: Not settings. An issue source describes its connection here, and a check what the Closeout policy passes to it. Other kinds can't use it.
+  configSchema?: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 
 export function definePlugin<const T extends PluginDefinition>(definition: T): T {
@@ -44,7 +73,7 @@ export function definePlugin<const T extends PluginDefinition>(definition: T): T
 }
 
 export type VmCreateSpec = Readonly<{
-  options?: Readonly<Record<string, string | boolean>>;
+  options?: Readonly<Record<string, JsonValue>>;
   cpu?: number;
   memoryGb?: number;
   diskGb?: number;
@@ -250,21 +279,6 @@ export type VmFirstBootContext = Readonly<{
   runnerVersion: string;
   generation: number;
   enrollment: Readonly<{ token: string; expiresAt: number }>;
-}>;
-
-export type VmSettingsDescription = PluginSettingsSpec;
-export type PluginSettingsSpec = Readonly<{
-  scope: "workspace" | "installation";
-  restartRequired: boolean;
-  fields: readonly Readonly<{
-    id: string;
-    label: string;
-    type: "boolean" | "text" | "password";
-    help?: string;
-    required?: boolean;
-    pattern?: string;
-    choices?: readonly Readonly<{ value: string; label: string }>[];
-  }>[];
 }>;
 
 export type IssueLifecycleEvent = "start_requested" | "issue_changed" | "issue_closed";
@@ -582,6 +596,36 @@ export type IssueSourceCallback = Readonly<{
   callbackUrl: string;
 }>;
 
+/* Invariant: A person as the source knows them now. `organizationId` names the connected account. */
+export type IssueSourceMember = Readonly<{
+  userId: string;
+  organizationId: string;
+  active: boolean;
+  guest: boolean;
+  admin: boolean;
+  teamIds: readonly string[];
+}>;
+
+export type IssueSourcePerson = Omit<IssueSourceMember, "teamIds"> &
+  Readonly<{ organizationName: string; name: string; email: string }>;
+
+export type IssueSourceSignInCallback = IssueSourceCallback &
+  Readonly<{ codeVerifier: string; signal: AbortSignal }>;
+
+/* Invariant: Reads that the source answers itself, never from a cache, so a removed person loses access. */
+export interface IssueSourceMembers {
+  installation(signal?: AbortSignal): Promise<Readonly<{ id: string; name: string }>>;
+  member(organizationId: string, userId: string, signal?: AbortSignal): Promise<IssueSourceMember>;
+}
+
+/* Security: Signing in to Paws itself. The host keeps the browser's state and PKCE verifier, sessions, roles and workspaces. The source says who came back, and never keeps their token. */
+export interface IssueSourceSignIn extends IssueSourceMembers {
+  start(
+    request: IssueSourceConnectRequest & Readonly<{ codeVerifier: string }>,
+  ): Promise<{ kind: "redirect"; url: string }>;
+  callback(request: IssueSourceSignInCallback): Promise<IssueSourcePerson>;
+}
+
 export interface IssueSource {
   /* Security: When issue IDs are local to a site, return its canonical account ID. */
   site?(config: JsonValue): string | null;
@@ -601,6 +645,8 @@ export interface IssueSource {
       request: IssueSourceCallback & { state: string },
     ): Promise<string>;
   };
+  /* Invariant: Left out when people can't sign in to Paws with this source. */
+  signIn?: IssueSourceSignIn;
   start(
     context: IssueSourceContext,
     request: IssueSourceConnectRequest,
@@ -617,10 +663,11 @@ export interface IssueSource {
 export type * from "./agent-api";
 export type * from "./code-host-api";
 export type * from "./connected-app";
-export { defineApiKeySignIn } from "./key-check";
+export { defineApiKeySignIn, openRouterSignIn } from "./key-check";
 export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
 export type * from "./vm-api";
 
 export type * from "./stage-api";
 
 export type * from "./exporter-api";
+export type * from "./repository-tracker";

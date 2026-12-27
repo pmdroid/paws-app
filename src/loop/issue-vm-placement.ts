@@ -7,6 +7,7 @@ import {
   itemQuestionStatusSteps,
   latestItemIssueVmSteps,
   missingModelOptions,
+  pluginAgentLabel,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
   type ItemRunnerVerdicts,
@@ -42,6 +43,7 @@ export type IssueVmPlacementState = {
     q: Q,
     item: WorkItemRecord,
     config: Settings,
+    onBlocked?: (reason: string) => void,
   ) => Steps<AgentProfiles | undefined>;
   readonly readRepositoryAdmission: (item: WorkItemRecord) => Promise<void>;
   readonly noteRunnerSetup: (
@@ -150,7 +152,11 @@ export function* itemRunnersSteps(
   const agentDetail = yield* itemAgentWaitSteps(q, itemId);
   if (agentDetail) return { missing: "profile_missing", agentDetail };
   if (item.brief?.issueVmIntake) return { missing: "vm_intake" };
-  const profile = (yield* state.admissionProfilesSteps(q, item, config))?.implementer;
+  let blockedProfile: string | undefined;
+  const profile = (yield* state.admissionProfilesSteps(q, item, config, (reason) => {
+    blockedProfile = reason;
+  }))?.implementer;
+  if (blockedProfile) return { missing: "profile_missing", agentDetail: blockedProfile };
   if (!profile)
     return state.repositoryAdmissions.get(itemId)?.version === item.version ||
       item.state !== "queued"
@@ -165,6 +171,8 @@ export function* itemRunnersSteps(
   );
   const verdicts = runnerVerdictsOnly(outcome);
   if (!verdicts) return runnerVerdictsMissing(outcome)!;
+  const agentLabel = pluginAgentLabel(q, verdicts.agent);
+  if (agentLabel !== undefined) verdicts.agentLabel = agentLabel;
   if (profile.model) {
     const status = yield* itemQuestionStatusSteps(
       q,

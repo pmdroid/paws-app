@@ -66,6 +66,8 @@ test("pruning deletes only expired GitHub deliveries in bounded batches", async 
     expect(await prune()).toBe(1);
     expect(await prune()).toBe(0);
     expect(await ids()).toEqual(["at-cutoff", "recent"]);
+    await db.transaction((q) => pruneGitHubDeliveriesSteps(q, cutoff + 100 * DAY, 10));
+    expect(await ids()).toEqual(["recent"]);
   } finally {
     await close();
   }

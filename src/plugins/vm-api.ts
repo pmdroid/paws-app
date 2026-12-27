@@ -1,9 +1,9 @@
 import type {
   PluginDefinition,
+  PluginSettingsDeclaration,
   VmAdapter,
   VmRunnerBootstrap,
   VmCreateSpec,
-  VmSettingsDescription,
 } from "./api";
 
 import type { VmCatalogue, VmCapacity, VmProviderCatalogue } from "../core";
@@ -23,7 +23,6 @@ export interface VmSnapshots {
 
 /* Why: A plugin whose one form serves the whole installation. The plugin keeps and checks the settings, and Paws decides who may open the form. */
 export type VmPluginSetup = Readonly<{
-  description: VmSettingsDescription;
   // Why: The operator manages the settings, so the form only takes the first key.
   firstKeyOnly: boolean;
   // Invariant: False without usable settings. Paws then starts no driver, and an open bill stays open.
@@ -32,9 +31,13 @@ export type VmPluginSetup = Readonly<{
   // Invariant: Paws passes the text saved as "setup", under its lock, right before it opens a bill. False stops the create.
   current?: ((saved: string | null) => boolean) | undefined;
   note(): string;
+  // Why: A name the form has no field for is never shown. It only makes a form opened before it changed out of date, as after a new key.
   values(): Promise<Record<string, string | boolean | null>>;
-  // Invariant: Returns why it saved nothing, in words for the admin, or null.
-  save(values: Readonly<Record<string, string | boolean>>): Promise<string | null>;
+  // Invariant: Returns why it saved nothing, in words for the admin, or null. It gets every setting, "" for an empty one, and a secret under its ID only when the admin typed one. `shown` is what values() returned for the form, so a save over someone else's change can be refused.
+  save(
+    values: Readonly<Record<string, string | boolean>>,
+    shown?: Readonly<Record<string, string | boolean | null>>,
+  ): Promise<string | null>;
 }>;
 
 export interface VmProviderPlugin {
@@ -51,14 +54,16 @@ export interface VmProviderPlugin {
     // Invariant: Return the original IDs only after verifying every resource is gone, including on a retry.
     deleteOwned(name: string, ids: readonly string[]): Promise<readonly string[]>;
   };
-  definition: PluginDefinition & { readonly kind: "vm-provider" };
+  definition: PluginDefinition & {
+    readonly kind: "vm-provider";
+    readonly settings: PluginSettingsDeclaration;
+  };
   checkKey?(
     key: string,
     signal: AbortSignal,
   ): Promise<{
     state: "working" | "limited" | "rejected" | "unreachable";
   }>;
-  secret: Readonly<{ name: string; label: string }>;
   capabilities: Readonly<{ sleep: boolean; exec: boolean; snapshot: boolean }>;
   adapter: VmAdapter & {
     verifyInbound?(name: string): Promise<void>;

@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import {
   createPluginRegistry,
   runVmProviderContract,
+  settingNames,
+  vmKeyOf,
+  vmSettingsOf,
   type VmProviderContractFixture,
-  type VmSettingsDescription,
 } from "../src/plugins";
 
 type Fixture = VmProviderContractFixture & {
-  settings: VmSettingsDescription;
-  config?: Record<string, string | number>;
   check(): Promise<{ state: string; facts: { name: string; text: string; level: string }[] }>;
 };
 
@@ -18,12 +18,11 @@ export function vmContract(
 ) {
   describe(`VM contract / ${provider}`, () => {
     test("registered settings, secret, capabilities and key facts", async () => {
-      const { plugin, settings, config = {}, check } = fixture();
-      const registry = createPluginRegistry([{ definition: plugin.definition, config }]);
+      const { plugin, check } = fixture();
+      const registry = createPluginRegistry([{ definition: plugin.definition }]);
       expect(registry.resolveInstalled("vm-provider", provider)).toEqual(plugin.definition);
-      expect(plugin.secret.name).toBe(provider);
-      expect(plugin.secret.label.trim()).not.toBe("");
-      expect(settings.fields.length).toBeGreaterThan(0);
+      expect(vmKeyOf(plugin.definition)?.label.trim()).toBeTruthy();
+      expect(settingNames(vmSettingsOf(plugin.definition)).length).toBeGreaterThan(0);
       const result = await check();
       expect(result.state).toBe("working");
       expect(result.facts.length).toBeGreaterThan(0);

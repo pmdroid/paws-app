@@ -11,6 +11,7 @@ import { providerProgramPin } from "../src/runner-work";
 import { tempStore } from "./pglite";
 import { seed, seedCredential } from "./pglite-fixtures";
 import { workspaceWithRunners, NOW } from "./runner-slot-fixture";
+import { workspaceSettings } from "./plugin-values";
 
 test("only a runner with the workspace agent's exact program can take the saved profile", async () => {
   const { db, close } = await tempStore();
@@ -24,8 +25,7 @@ test("only a runner with the workspace agent's exact program can take the saved 
     expect(providerProgramPin(provider)).toEqual({ program: null });
     provider.definition = {
       ...provider.definition,
-      configSchema: { type: "object", properties: {} },
-      configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+      settings: workspaceSettings(),
     };
     const pin = {
       name: "sample-program",

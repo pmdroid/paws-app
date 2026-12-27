@@ -26,8 +26,19 @@
   "properties": {
     "version": { "const": 1 },
     "plugins": { "type": "object" },
-    "pipeline": {
-      "description": "Optional ordered verify stages. Validated against installed stages when experimental plugins are enabled."
+    "browser_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "port"],
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^[^\\u0000\\r\\n]+$"
+        },
+        "port": { "type": "integer", "minimum": 1024, "maximum": 65535 }
+      }
     },
     "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
     "agents": {

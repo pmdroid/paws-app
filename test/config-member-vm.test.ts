@@ -4,6 +4,7 @@ import {
   parseConfigToml,
   memberVmSection,
   SETTINGS_CONVERSION,
+  settingsSectionsOf,
 } from "../src/config";
 
 describe("[vm_sizes]", () => {
@@ -20,6 +21,17 @@ describe("[vm_sizes]", () => {
     expect(configFromSections({ vm_sizes: memberVmSection(settings) }).vmSizes).toEqual({
       offProviders: ["exe-dev"],
     });
+  });
+
+  test("a settings file with sizes from before the providers' catalogues still loads", () => {
+    const sizes = { cpu: 4, memory_gb: 8 };
+    const sections = settingsSectionsOf(
+      '[vm_sizes]\noff_providers = ["boat"]\n\n[vm_sizes.boat]\ncpu = 4\nmemory_gb = 8\n\n[vm_sizes.exe-dev]\ncpu = 4\nmemory_gb = 8\n',
+    );
+    expect(sections).toEqual({
+      vm_sizes: { off_providers: ["boat"], boat: sizes, "exe-dev": sizes },
+    });
+    expect(configFromSections(sections).vmSizes).toEqual({ offProviders: ["boat"] });
   });
 
   test("invalid values are refused with their key", () => {

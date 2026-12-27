@@ -158,6 +158,7 @@ describe("repository probes", () => {
     expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
       message: `probe is missing: ${PROBE}`,
+      probes: true,
     });
   });
 
@@ -227,6 +228,7 @@ describe("repository probes", () => {
     expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
       message: "probe path is not repository-relative: ../outside.ts",
+      probes: true,
     });
   });
 
@@ -248,6 +250,7 @@ describe("repository probes", () => {
     expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
       message: `probe is a symlink: ${PROBE}`,
+      probes: true,
     });
 
     const linkedDir = join(parent, "linked");
@@ -259,6 +262,7 @@ describe("repository probes", () => {
     expect(workspacePolicyFiles(linkedDir)).toEqual({
       ok: false,
       message: `probe is a symlink: ${PROBE}`,
+      probes: true,
     });
   });
 
@@ -279,6 +283,7 @@ describe("repository probes", () => {
     expect(workspacePolicyFiles(root)).toEqual({
       ok: false,
       message: `probe is larger than ${POLICY_MAX_BYTES} bytes: ${PROBE}`,
+      probes: true,
     });
   });
 });
@@ -408,6 +413,10 @@ describe("probes in repository config", () => {
         [PAWS]: "version: 1\ncloseout: { test: local }\nprobes: false\n",
       }),
       "`.agents/paws.yaml` is invalid: /probes must be array",
+    );
+    expectBlocked(
+      await origin({ [PUBLIC_POLICY_PATH]: BARE_POLICY, [PAWS]: "version: 1\npipeline: []\n" }),
+      "`.agents/paws.yaml` is invalid: replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
     );
     expectBlocked(
       await origin({ [PUBLIC_POLICY_PATH]: BARE_POLICY, [PAWS]: pawsProbes("failOn: P4") }),

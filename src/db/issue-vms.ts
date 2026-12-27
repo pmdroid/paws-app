@@ -226,6 +226,22 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
   return (row ?? null) as IssueVmPhaseRow | null;
 }
 
+export const DEDICATED_CHECK_RUNNER_REQUIRED =
+  "Check plugins require this work's awake dedicated VM; shared runners are not supported.";
+
+/* Invariant: Check plugins inspect a mutable checkout owned exclusively by this
+ * item. The existing issue-VM slot capacity is one, unlike shared runners. */
+export function* dedicatedCheckRunnerSteps(q: Q, itemId: string, runnerId: string) {
+  const vm = yield* latestItemIssueVmSteps(q, itemId);
+  if (!vm || vm.state !== "awake" || vm.runnerId !== runnerId || vm.releasedAt !== null)
+    return false;
+  const runner = q.t.runner;
+  const row = yield* q.one(
+    q.orm.select({ isolation: runner.isolation }).from(runner).where(eq(runner.id, runnerId)),
+  );
+  return row?.isolation === "issue_vm";
+}
+
 export function hasLiveIssueVm(latest: IssueVm | null): boolean {
   return (
     latest !== null &&
@@ -524,7 +540,7 @@ export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
   const { issueVm: v } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({ id: v.id, state: v.state, want: v.want, spec: v.spec })
+      .select({ id: v.id, state: v.state, want: v.want, spec: v.spec, operation: v.operation })
       .from(v)
       .where(and(eq(v.hostRunnerId, hostRunnerId), notInArray(v.state, ENDED_STATES)))
       .orderBy(v.id),
@@ -533,7 +549,9 @@ export function* liveHostIssueVmsSteps(q: Q, hostRunnerId: string) {
     id: row.id,
     spec: row.spec,
     state: row.state as IssueVmState,
-    want: row.want as IssueVm["want"],
+    want: (row.state === "awake" && row.operation === "sleep"
+      ? "asleep"
+      : row.want) as IssueVm["want"],
   }));
 }
 
@@ -820,17 +838,14 @@ export function* issueVmAwakeIntervalsSteps(
   return rows.map((row) => ({ ...row, provider: row.provider as IssueVmProvider }));
 }
 
-export type IssueVmSpendSettings = {
-  monthlyLimitUsd: number;
-  snapshots: Record<string, string | null>;
-};
+export type IssueVmSpendSettings = { monthlyLimitUsd: number };
 
 export function* issueVmSpendSettingsSteps(q: Q, workspaceId: string) {
   const { issueVmSpend: s } = q.t;
   return (
     (yield* q.one(
       q.orm
-        .select({ monthlyLimitUsd: s.monthlyLimitUsd, snapshots: s.snapshots })
+        .select({ monthlyLimitUsd: s.monthlyLimitUsd })
         .from(s)
         .where(eq(s.workspaceId, workspaceId)),
     )) ?? null
@@ -851,22 +866,11 @@ export function* recentIssueVmWorkspacesSteps(
   return rows.map((row) => row.workspaceId);
 }
 
-export function* clearIssueVmSnapshotSteps(
-  q: Q,
-  input: { workspaceId: string; provider: string; updatedBy: string; now: number },
-) {
-  const s = q.t.issueVmSpend;
-  yield* q.exec(
-    q.orm
-      .update(s)
-      .set({
-        snapshots: sql`${s.snapshots} - ${input.provider}::text`,
-        updatedBy: input.updatedBy,
-        updatedAt: input.now,
-      })
-      .where(eq(s.workspaceId, input.workspaceId)),
-  );
+export function* issueVmSnapshotSettingsSteps(q: Q) {
+  const { issueVmSpend: s } = q.t;
+  return yield* q.all(q.orm.select({ workspaceId: s.workspaceId, snapshots: s.snapshots }).from(s));
 }
+
 export function* saveIssueVmSpendSettingsSteps(
   q: Q,
   input: {
@@ -885,14 +889,7 @@ export function* saveIssueVmSpendSettingsSteps(
       .values({ workspaceId: input.workspaceId, monthlyLimitUsd: input.defaultLimitUsd, ...set })
       .onConflictDoUpdate({
         target: q.t.issueVmSpend.workspaceId,
-        set: {
-          ...set,
-          ...(set.snapshots
-            ? {
-                snapshots: sql`jsonb_strip_nulls(${q.t.issueVmSpend.snapshots} || ${JSON.stringify(set.snapshots)}::jsonb)`,
-              }
-            : {}),
-        },
+        set,
       }),
   );
 }

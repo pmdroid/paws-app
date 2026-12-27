@@ -148,8 +148,8 @@ describe("journal", () => {
 
   test("leaves other queues and retried jobs out", async () => {
     const db = await database();
-    await enqueueJob(db, { queue: JOB_KIND.catchup, now: 0 });
-    await completeJob(db, await claim(db, JOB_KIND.catchup), 1_000);
+    await enqueueJob(db, { queue: JOB_KIND.ciHistory, now: 0 });
+    await completeJob(db, await claim(db, JOB_KIND.ciHistory), 1_000);
     await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: "a" }, now: 0 });
     await failJob(db, await claim(db, JOB_KIND.resume), new Error("busy"), {
       now: 1_000,

@@ -1,6 +1,16 @@
-import { workAdmissionSteps, currentWorkAdmissionSteps } from "./admission";
+import {
+  workAdmissionSteps,
+  currentWorkAdmissionSteps,
+  runnerAccountRouteSteps,
+} from "./admission";
 import { providerCredentialSteps } from "./provider-credential";
-import { programTargets, resolveProviderLaunch, type ProviderPilot } from "./provider";
+import {
+  agentPackageLaunch,
+  programTargets,
+  resolveProviderLaunch,
+  type ProviderPilot,
+} from "./provider";
+import type { AgentProvider } from "../plugins";
 import { legacySignInMethod, runnerAccessFiles } from "../agent-auth";
 import { randomUUID, type KeyObject } from "node:crypto";
 import type { z } from "zod";
@@ -14,7 +24,7 @@ import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
   readAgentAuthSteps,
-  agentAccountSignInMethodSteps,
+  liveAccountBindingSteps,
   activeAccountRunnerWorkSteps,
   setAgentCredentialRefreshLeaseSteps,
   extendStalledRunnerWorkSteps,
@@ -62,13 +72,17 @@ import {
   getRunProfileSteps,
   recordRunAgentSetupSteps,
   recordRunnerAccountCapabilitySteps,
+  awaitedAgentPackagesSteps,
   recordRunnerAgentsSteps,
+  storedRunnerAgentReportsSteps,
   recordRunnerCapacityWakingSteps,
   recordRunnerHostStatusSteps,
   recordRunnerRepositoriesSteps,
   recordRunnerRuntimesSteps,
   recordRunnerSkillsSteps,
+  heldIssueVmAgentSteps,
   runnerAgentTargetsSteps,
+  chooseAgentPackageSteps,
   runnerAgentCurrentVersionSteps,
   runnerCancelPendingSteps,
   savesFinalCheckpointSteps,
@@ -141,6 +155,7 @@ import {
   type SignedRunnerCommand,
   withoutJournalTime,
   rotatingRunnerCredential,
+  fixedRunnerSignIn,
   MINIMUM_RUNNER_VERSION,
   runnerReleaseAtLeast,
   RUNNER_CREDENTIAL_REFRESH_MS,
@@ -173,10 +188,12 @@ import {
   type StoredRunnerEvent,
 } from "./events";
 
-function assertCodexFiles(agent: string, files: RunnerAgentCredentialFiles) {
+function assertAgentFiles(agent: string, files: RunnerAgentCredentialFiles) {
   if (
-    agent === "codex" &&
-    (files.length !== 1 || !RUNNER_AGENT_CREDENTIAL_FILES.codex.includes(files[0]!.path))
+    !legacyAgent(agent) ||
+    !files.length ||
+    (agent === "codex" && files.length !== 1) ||
+    files.some(({ path }) => !RUNNER_AGENT_CREDENTIAL_FILES[agent].includes(path))
   )
     throw new RunnerWorkFencedError();
 }
@@ -206,6 +223,8 @@ export const STOP_CHECKPOINT_WINDOW_MS = RUNNER_CHECKPOINT_LIMIT_MS + 30_000;
 
 export function createRunnerWork(options: {
   providerPilot?: ProviderPilot;
+  /* Why: Paws' own agents. Work on a sign-in of an agent that isn't here waits. */
+  agents?: readonly AgentProvider[];
   store: Db;
   keyId: string;
   privateKey: KeyObject;
@@ -214,8 +233,8 @@ export function createRunnerWork(options: {
   onFirstHeartbeat?: (runnerId: string) => Promise<void>;
   now?: () => number;
 }) {
-  const { store } = options;
-  const { eventKey } = options;
+  const { store, eventKey } = options;
+  const ownAgents = options.agents ?? [];
   const now = options.now ?? Date.now;
   const unsealableJournaledAt = new Map<string, number>();
   function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
@@ -543,8 +562,13 @@ export function createRunnerWork(options: {
     return reference;
   }
   function* queueSteps(q: Q, command: RunnerCommand) {
+    const agentPackage = yield* chooseAgentPackageSteps(q, command, now());
+    if (agentPackage) {
+      if (command.type === "run") command.provider = agentPackageLaunch(agentPackage);
+      else Object.assign(command, { agentPackage });
+    }
     if (command.type === "run") {
-      if (!legacyAgent(command.profile.agent) || command.provider?.implementation)
+      if (!legacyAgent(command.profile.agent))
         command.provider = yield* providerSteps(q, command, now());
       else if (options.providerPilot || q.agentProviders || command.resumeSessionId) {
         const snapshot = (yield* getRunProfileSteps(q, command.runId)) as {
@@ -560,7 +584,7 @@ export function createRunnerWork(options: {
       privateKey: options.privateKey,
       command,
     });
-    if (command.type !== "run" || !command.provider)
+    if (!externalProvider(command))
       yield* q.transaction((savepoint) => recordCommandAccountSteps(savepoint, command, now()));
     const admission = yield* workAdmissionSteps(q, command, now());
     if (admission === null)
@@ -932,8 +956,9 @@ export function createRunnerWork(options: {
                 (payload.provider.program && !supports.pluginPrograms)
               )
                 continue;
+              // Why: The work admission above already compared an agent package with the installed one.
               try {
-                yield* providerSteps(q, payload);
+                if (externalProvider(payload)) yield* providerSteps(q, payload);
               } catch (error) {
                 journalCaught(error, "runner-work.provider-unavailable", payload.itemId);
                 continue;
@@ -1036,7 +1061,7 @@ export function createRunnerWork(options: {
             if (q.workspaceAgents) {
               if (external && !credential && !waiting.has(envelope.payload)) continue;
               try {
-                yield* providerSteps(q, command);
+                if (external) yield* providerSteps(q, command);
               } catch (error) {
                 journalCaught(error, "runner-work.provider-changed", command.itemId);
                 continue;
@@ -1049,6 +1074,8 @@ export function createRunnerWork(options: {
           }
           const named = runnerCommandAccount(command);
           if (named && onDisk) continue;
+          const route = named && (yield* runnerAccountRouteSteps(q, named.account.accountId));
+          if (named && route?.agent !== named.agent) continue;
           const stored = named
             ? yield* readAgentCredentialSteps(q, secretsDir, named.account.accountId)
             : null;
@@ -1073,11 +1100,7 @@ export function createRunnerWork(options: {
               files && !(files.length === 1 && agentCredentialAuth(files) === "api_key");
             const blob = needsAccess
               ? JSON.stringify(
-                  runnerAccessFiles(
-                    stored.agent,
-                    stored.blob,
-                    yield* agentAccountSignInMethodSteps(q, named.account.accountId),
-                  ),
+                  runnerAccessFiles(ownAgents, stored.agent, stored.blob, route?.method),
                 )
               : stored.blob;
             if (
@@ -1107,7 +1130,7 @@ export function createRunnerWork(options: {
     currentCredential(runnerId: string, accountId: string) {
       const { secretsDir } = options;
       if (!secretsDir) throw new Error("Stored agent sign-ins are unavailable");
-      return store.run(function* (q) {
+      return store.transaction(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
         const account = yield* getAgentAccountSteps(q, runner.workspaceId, accountId);
         if (!(yield* activeAccountRunnerWorkSteps(q, runnerId, accountId, now())))
@@ -1119,20 +1142,17 @@ export function createRunnerWork(options: {
         )
           throw new RunnerWorkFencedError();
         if (yield* runnerSignInsOnDiskSteps(q, runnerId)) throw new RunnerWorkFencedError();
+        const route = yield* runnerAccountRouteSteps(q, accountId);
+        if (route?.agent !== account.agent) throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, now());
-        if (!stored?.blob || stored.refreshLease || !pem) throw new RunnerWorkFencedError();
+        if (!stored?.blob || stored.agent !== route.agent || stored.refreshLease || !pem)
+          throw new RunnerWorkFencedError();
         return {
           version: stored.version,
           sealed: sealForRunner(
             pem,
-            JSON.stringify(
-              runnerAccessFiles(
-                stored.agent,
-                stored.blob,
-                yield* agentAccountSignInMethodSteps(q, accountId),
-              ),
-            ),
+            JSON.stringify(runnerAccessFiles(ownAgents, stored.agent, stored.blob, route.method)),
             agentCredentialContext("current", accountId, stored.version),
           ),
         };
@@ -1153,6 +1173,8 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const { accountId, commandId, afterVersion } = input;
         yield* runnerSteps(q, runnerId);
+        const route = yield* runnerAccountRouteSteps(q, accountId);
+        if (route?.agent !== agent) throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
         const at = now();
         if (
@@ -1162,9 +1184,9 @@ export function createRunnerWork(options: {
           (stored.agent === "codex" && (yield* readAgentAuthSteps(q, accountId)))
         )
           throw new RunnerWorkFencedError();
-        if (!legacyAgent(stored.agent)) throw new RunnerWorkFencedError();
+        if (stored.agent !== agent) throw new RunnerWorkFencedError();
         const files = RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob));
-        assertCodexFiles(stored.agent, files);
+        assertAgentFiles(stored.agent, files);
         const oauth = rotatingRunnerCredential(files);
         const pem = yield* currentRunnerCertificatePemSteps(q, runnerId, at);
         if (!pem) throw new RunnerWorkFencedError();
@@ -1206,11 +1228,14 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const { accountId, commandId, leaseId, files } = input;
         yield* runnerSteps(q, runnerId);
+        const route = yield* runnerAccountRouteSteps(q, accountId);
+        if (!route || route.auth === "api_key") throw new RunnerWorkFencedError();
         const stored = yield* readAgentCredentialSteps(q, secretsDir, accountId, true);
         const lease = stored?.refreshLease;
         const at = now();
         if (
           !stored?.blob ||
+          stored.agent !== route.agent ||
           lease?.id !== leaseId ||
           lease.runnerId !== runnerId ||
           lease.commandId !== commandId ||
@@ -1222,7 +1247,7 @@ export function createRunnerWork(options: {
         const old = rotatingRunnerCredential(
           RunnerAgentCredentialFilesSchema.parse(JSON.parse(stored.blob)),
         );
-        assertCodexFiles(stored.agent, files);
+        assertAgentFiles(stored.agent, files);
         const fresh = rotatingRunnerCredential(files);
         if (
           !old ||
@@ -1240,9 +1265,7 @@ export function createRunnerWork(options: {
           runnerId,
           version: stored.version + 1,
           blob: JSON.stringify(files),
-          signInMethod:
-            (yield* agentAccountSignInMethodSteps(q, accountId)) ??
-            legacySignInMethod(stored.agent, files),
+          signInMethod: route.method ?? legacySignInMethod(stored.agent, files),
           now: at,
           auth: "subscription",
         });
@@ -1257,18 +1280,27 @@ export function createRunnerWork(options: {
       return store.transaction(function* (q) {
         const runner = yield* runnerSteps(q, runnerId);
         const account = yield* getAgentAccountSteps(q, runner.workspaceId, input.accountId);
+        const route = yield* runnerAccountRouteSteps(q, input.accountId);
         if (
           !legacyAgent(account.agent) ||
+          route?.agent !== account.agent ||
+          account.ownerUserId !== runner.userId ||
+          !(yield* liveAccountBindingSteps(q, runnerId, input.accountId)) ||
+          route.auth === "api_key" ||
+          fixedRunnerSignIn(input.files) ||
           (account.agent !== "claude" && (yield* readAgentAuthSteps(q, input.accountId)))
         )
           throw new RunnerWorkFencedError();
-        assertCodexFiles(account.agent, input.files);
+        assertAgentFiles(account.agent, input.files);
+        const method = legacySignInMethod(account.agent, input.files);
+        if (route.method !== null && route.method !== method) throw new RunnerWorkFencedError();
         const current = yield* readAgentCredentialSteps(q, secretsDir, input.accountId, true);
-        if (current?.refreshLease) return "stale_version";
-        if (current?.blob && (account.agent === "claude" || account.agent === "codex")) {
-          const saved = rotatingRunnerCredential(
-            RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob)),
-          );
+        if (current?.refreshLease || current?.blob === null) return "stale_version";
+        if (current) {
+          const previous = RunnerAgentCredentialFilesSchema.parse(JSON.parse(current.blob));
+          if (current.agent !== account.agent || fixedRunnerSignIn(previous))
+            throw new RunnerWorkFencedError();
+          const saved = rotatingRunnerCredential(previous);
           const incoming = rotatingRunnerCredential(input.files);
           if (saved?.deviceAccount && incoming?.deviceAccount !== saved.deviceAccount)
             return "stale_version";
@@ -1288,8 +1320,8 @@ export function createRunnerWork(options: {
           version: input.version,
           blob,
           now: now(),
-          auth: agentCredentialAuth(input.files),
-          signInMethod: legacySignInMethod(account.agent, input.files),
+          auth: "subscription",
+          signInMethod: route.method ?? method,
         });
         if (result !== "stale_version") return result;
         const stored = yield* readAgentCredentialSteps(q, secretsDir, input.accountId);
@@ -1366,12 +1398,21 @@ export function createRunnerWork(options: {
           if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
         }
         let programs: ReturnType<typeof programTargets> | undefined;
+        let held: RunnerInstalledAgent | null = null;
+        let known: Parameters<typeof recordRunnerAgentsSteps>[2] | undefined;
+        // Invariant: A runner below the minimum may refuse a whole list that names an agent package.
+        const hasPackages = q.workspaceAgents?.(runner.workspaceId).some((a) => a.packageTarget);
+        const supported =
+          (hasPackages || agentImplementations) &&
+          runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), MINIMUM_RUNNER_VERSION);
+        const takesPackages = agentImplementations && supported;
         if (agents) {
           const pilot = options.providerPilot;
-          const names = [...(q.agentProviders?.()?.keys() ?? [])];
+          const packages = [...(pilot?.approved?.keys() ?? [])].map((p) => p.definition.name);
+          const names = [...new Set([...(q.agentProviders?.()?.keys() ?? []), ...packages])];
           try {
             if (pluginPrograms)
-              programs = programTargets(pilot, runner.workspaceId, names, agentImplementations);
+              programs = programTargets(pilot, runner.workspaceId, names, takesPackages);
           } catch (error) {
             journalCaught(error, "control.heartbeat.programTargets", null);
           }
@@ -1380,8 +1421,27 @@ export function createRunnerWork(options: {
               ? programs?.matches(row)
               : !legacyAgent(row.agent) || row.status !== "current" || !row.target,
           );
-          yield* recordRunnerAgentsSteps(q, runnerId, reports, at);
+          const packaged = new Set(
+            reports
+              .filter((row) => row.implementation?.kind === "package" && row.status === "current")
+              .map((row) => row.agent),
+          );
+          const rows = reports.map((row) =>
+            packaged.has(row.agent) && row.status === "current" && !row.target
+              ? { ...row, status: "previous" as const }
+              : row,
+          );
+          held = pluginPrograms ? yield* heldIssueVmAgentSteps(q, runnerId, at) : null;
+          known = held ? [...rows, held] : rows;
         }
+        if (hasPackages && supported) {
+          // Why: Some heartbeats name no agents, and a runner without an installer never does. What is stored stays.
+          known ??= yield* storedRunnerAgentReportsSteps(q, runnerId);
+          const { workspaceId } = runner;
+          const awaited = yield* awaitedAgentPackagesSteps(q, runnerId, workspaceId, known, at);
+          known = [...awaited, ...known];
+        }
+        if (known) yield* recordRunnerAgentsSteps(q, runnerId, known, at);
         if (
           repositories !== undefined &&
           (yield* q.transaction((savepoint) =>
@@ -1401,7 +1461,11 @@ export function createRunnerWork(options: {
             if (parsed.success) targets.push(parsed.data);
           }
           if (pluginPrograms) {
-            const batch = programs && RunnerAgentTargetsSchema.safeParse(programs.merge(targets));
+            const batch =
+              programs &&
+              RunnerAgentTargetsSchema.safeParse(
+                programs.merge(targets).filter((target) => target.agent !== held?.agent),
+              );
             targets = batch?.success ? batch.data : undefined;
           }
         }

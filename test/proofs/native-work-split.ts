@@ -149,11 +149,11 @@ export default {
       split.closedAt !== null && split.drafts[1]!.blockedBy[0] === 0,
       split,
     );
-    await proof.flushLinear();
+    await proof.flushPosts();
     proof.expect(
       "nothing was posted to Linear",
-      proof.linear.questions.length === 0 && proof.linear.progress.length === 0,
-      { progress: proof.linear.progress, questions: proof.linear.questions },
+      (await proof.rowsForLinear()).length === 0,
+      await proof.rowsForLinear(),
     );
   },
 } satisfies Proof;

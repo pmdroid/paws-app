@@ -1,3 +1,8 @@
+import {
+  ownAgents,
+  createOpencodeProvider,
+  createGoogleAiPlanProvider,
+} from "../../test/plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +18,7 @@ import {
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
 import { createAgentAuth, googlePlan, runnerAccessFiles } from "./index";
-import { createOpencodeProvider, createGoogleAiPlanProvider } from "../plugins";
+
 import { fakeGoogleOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -47,7 +52,7 @@ async function setup() {
     acceptGoogleTermsSteps(
       q,
       { workspaceId: "w", accountId: id, userId: "user", now: time },
-      googlePlan()?.agent,
+      googlePlan(ownAgents())?.agent,
     ),
   );
   const auth = createAgentAuth({
@@ -133,13 +138,18 @@ test("a valid paste stores the credential encrypted, refreshes with DPoP and sig
     refresh: "google-refresh-1",
     metadata: { email: "plan@test.invalid", sub: "google-sub", dpopNonce: "nonce-1" },
   });
-  const [delivered] = runnerAccessFiles("opencode", credential!.blob!, "google-ai-plan");
+  const [delivered] = runnerAccessFiles(
+    ownAgents(),
+    "opencode",
+    credential!.blob!,
+    "google-ai-plan",
+  );
   expect(JSON.parse(Buffer.from(delivered!.data, "base64").toString())).toEqual({
     ...value,
     refresh: "",
   });
-  expect(() => runnerAccessFiles("opencode", credential!.blob!, "device")).toThrow();
-  expect(() => runnerAccessFiles("opencode", credential!.blob!, "unknown")).toThrow();
+  expect(() => runnerAccessFiles(ownAgents(), "opencode", credential!.blob!, "device")).toThrow();
+  expect(() => runnerAccessFiles(ownAgents(), "opencode", credential!.blob!, "unknown")).toThrow();
   const [account] = await s.db.run((q) => agentAccountOverviewSteps(q, "w", Date.now()));
   expect(account!.signInMethod).toBe("google-ai-plan");
   expect(await s.auth.refresh(s.id)).toBe(true);

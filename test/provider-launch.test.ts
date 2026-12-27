@@ -47,6 +47,7 @@ import {
 } from "../src/plugins";
 import { AGENT_PACKAGES } from "../src/agent-catalog";
 import { repositoryBinding } from "./repository-binding";
+import { workspaceSettings } from "./plugin-values";
 
 test("provider commands require a dedicated current binding, frozen profile and live gate at both assignment and delivery", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-pilot-"));
@@ -55,14 +56,12 @@ test("provider commands require a dedicated current binding, frozen profile and 
   const provider = createFakeAgentProvider();
   provider.definition = {
     ...provider.definition,
-    configSchema: { type: "object", properties: { label: { type: "string" } } },
-    configuration: { schemaVersion: 1, repoOverrideKeys: [] },
+    settings: workspaceSettings({ label: { type: "string" } }),
   };
   const installed = createAgentProviderRegistry({
     integrations: AGENT_PACKAGES,
     builtins: [],
-    pluginSystem: true,
-    experimental: () => [provider],
+    installed: () => [provider],
     allowed: new Set([agent]),
   });
   const db = postgresDb(store.db.orm, installed.labels);

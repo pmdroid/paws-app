@@ -1,11 +1,9 @@
-import { configFromSections, issueVmSettings } from "../config";
 import {
   createRunnerEnrollmentSteps,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
   lockIssueVmSteps,
   markIssueVmTokenMintedSteps,
-  readSettingSectionsSteps,
   setIssueVmProviderIdSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -21,17 +19,13 @@ import {
 import { journal } from "../journal";
 import { recordTailnetJoin } from "../vm-provider-checks";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
-import {
-  createBoatIssueVmDriver,
-  createBoatIssueVms,
-  type IssueBoatVmAdapter,
-  type PreparedSnapshots,
-} from "./boat";
+import type { PreparedVmAdapter } from "./own-vms";
+import { createPreparedIssueVms, type PreparedSnapshots } from "./prepared-vms";
 import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
 import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
-import { issueVmSpendLimitSteps, type PricedIssueVmProvider } from "./spend";
-import { exeDevCatalogue, exeDevVmDefinition, type SetupVmPlugin } from "../plugins";
+import { vmPluginValuesSteps } from "../plugin-settings";
+import type { SetupVmPlugin, VmProviderPlugin } from "../plugins";
 import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
 import { pluginBilling } from "./plugin-billing";
 import { createStartQueue } from "./start-queue";
@@ -40,14 +34,22 @@ const ENROLLMENT_MS = 10 * 60_000;
 const STARTS_PER_MINUTE = 10;
 const NAME = /^paws-(?:iv-)?([0-9a-z]{26})$/;
 
+type BuiltInVm = Pick<VmProviderPlugin, "definition" | "catalogue">;
+
 export type CloudIssueVmDriverOptions = {
   installed?: InstalledVmDrivers;
   setupVms?: readonly SetupVmPlugin[];
   store: Db;
-  exeDevVmAdapter: RemoteVmAdapter;
-  boatVmAdapter: IssueBoatVmAdapter;
-  readToken: (provider: PricedIssueVmProvider) => string | null | Promise<string | null>;
-  bootstrap: (provider: PricedIssueVmProvider) => Promise<RunnerBootstrap>;
+  remoteVms: readonly (BuiltInVm & {
+    adapter: RemoteVmAdapter;
+    createWith(values: Readonly<Record<string, unknown>>): {
+      runnerImage: boolean;
+      standalone: boolean;
+    };
+  })[];
+  preparedVms: readonly (BuiltInVm & { adapter: PreparedVmAdapter })[];
+  readToken: (provider: string) => string | null | Promise<string | null>;
+  bootstrap: (provider: string) => Promise<RunnerBootstrap>;
   preparedSnapshots?(provider: string): PreparedSnapshots | undefined;
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
@@ -112,7 +114,7 @@ export function createCloudIssueVmDrivers(
   const now = given.now ?? Date.now;
   const options = {
     ...given,
-    bootstrap: async (provider: PricedIssueVmProvider) =>
+    bootstrap: async (provider: string) =>
       recordingJoins(store, now, await given.bootstrap(provider)),
   };
   const queue = createStartQueue({
@@ -138,12 +140,13 @@ export function createCloudIssueVmDrivers(
     });
   }
 
-  async function snapshot(provider: PricedIssueVmProvider, id: string) {
-    if (provider === "exe-dev") return null;
+  async function snapshot(definition: BuiltInVm["definition"], id: string) {
     return store.run(function* (q) {
       const vm = yield* issueVmByIdSteps(q, id);
       if (vm === null) return null;
-      return (yield* issueVmSpendLimitSteps(q, vm.workspaceId)).snapshots[provider] ?? null;
+      const target = { definition, workspaceId: vm.workspaceId };
+      const { snapshot: chosen } = (yield* vmPluginValuesSteps(q, target)).values;
+      return typeof chosen === "string" ? chosen : null;
     });
   }
 
@@ -174,27 +177,37 @@ export function createCloudIssueVmDrivers(
     return token;
   }
 
-  const shared = (
-    provider: PricedIssueVmProvider,
-    getVm: (name: string) => Promise<ProviderVm>,
-  ) => ({
+  const shared = {
     store,
-    getVm,
-    snapshot: (id: string) => snapshot(provider, id),
     mintToken,
     now,
     onPhase: options.onPhase,
     reportProviderProgress: true,
+  };
+
+  const getVm =
+    (adapter: { inspect(name: string): Promise<Omit<ProviderVm, "name"> | null> }) =>
+    async (name: string) => {
+      const vm = await adapter.inspect(name);
+      if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
+      return { name, ...vm };
+    };
+
+  const rowOf = ({ definition, catalogue }: BuiltInVm) => ({
+    id: definition.name,
+    label: definition.vm?.label ?? definition.name,
+    ...definition.vm,
+    catalogue,
   });
 
-  const vms = (provider: PricedIssueVmProvider) => ({
+  const vms = (provider: string) => ({
     queue,
     readToken: () => options.readToken(provider),
     remember,
     ...(options.clock ? { clock: options.clock } : {}),
   });
 
-  const checked = (provider: PricedIssueVmProvider, driver: IssueVmDriver): IssueVmDriver => ({
+  const checked = (provider: string, driver: IssueVmDriver): IssueVmDriver => ({
     ...driver,
     async create(id, call) {
       await options.bootstrap(provider);
@@ -202,46 +215,47 @@ export function createCloudIssueVmDrivers(
     },
   });
 
-  const drivers: Record<string, IssueVmDriver> = {
-    "exe-dev": createProviderIssueVmDriver(
-      { id: exeDevVmDefinition.name, ...exeDevVmDefinition.vm, catalogue: exeDevCatalogue },
-      createRemoteIssueVms({
-        ...vms("exe-dev"),
-        adapter: options.exeDevVmAdapter,
-        loadBootstrap: () => options.bootstrap("exe-dev"),
-        loadSettings: () =>
-          store.run(function* (q) {
-            const sections = yield* readSettingSectionsSteps(q, ["issue_vm", "vm_options"]);
-            return issueVmSettings(configFromSections(sections).issueVm);
-          }),
+  const drivers: Record<string, IssueVmDriver> = {};
+  for (const vm of options.remoteVms) {
+    const { definition, adapter } = vm;
+    const provider = definition.name;
+    const machines = createRemoteIssueVms({
+      ...vms(provider),
+      adapter,
+      loadBootstrap: () => options.bootstrap(provider),
+      loadSettings: () =>
+        store.run(function* (q) {
+          const target = { definition, workspaceId: null };
+          return vm.createWith((yield* vmPluginValuesSteps(q, target)).values);
+        }),
+    });
+    drivers[provider] = createProviderIssueVmDriver(rowOf(vm), machines, {
+      ...shared,
+      snapshot: () => null,
+      verifyWake: verifyRemoteWake(adapter),
+      getVm: getVm(adapter),
+    });
+  }
+  for (const vm of options.preparedVms) {
+    const { definition, adapter } = vm;
+    const provider = definition.name;
+    const machines = createPreparedIssueVms({
+      ...vms(provider),
+      provider,
+      adapter,
+      rememberedId: (name) => issueVmProviderVmId(store, name),
+      bootstrap: lazyBootstrap(() => options.bootstrap(provider)),
+      prepared: options.preparedSnapshots?.(provider),
+    });
+    drivers[provider] = checked(
+      provider,
+      createProviderIssueVmDriver(rowOf(vm), machines, {
+        ...shared,
+        snapshot: (id) => snapshot(definition, id),
+        getVm: getVm(adapter),
       }),
-      {
-        verifyWake: verifyRemoteWake(options.exeDevVmAdapter),
-        ...shared("exe-dev", async (name) => {
-          const vm = await options.exeDevVmAdapter.inspect(name);
-          if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
-          return { name, ...vm };
-        }),
-      },
-    ),
-    boat: checked(
-      "boat",
-      createBoatIssueVmDriver(
-        createBoatIssueVms({
-          adapter: options.boatVmAdapter,
-          rememberedId: (name) => issueVmProviderVmId(store, name),
-          bootstrap: lazyBootstrap(() => options.bootstrap("boat")),
-          prepared: options.preparedSnapshots?.("boat"),
-          ...vms("boat"),
-        }),
-        shared("boat", async (name) => {
-          const vm = await options.boatVmAdapter.inspect(name);
-          if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
-          return vm;
-        }),
-      ),
-    ),
-  };
+    );
+  }
   const { installed, setupVms = [] } = given;
   const plugins = [
     // Invariant: Without settings a plugin gets no driver. One that knew no account could take a server for deleted.
@@ -254,7 +268,7 @@ export function createCloudIssueVmDrivers(
     try {
       const billing = pluginBilling(plugin, store, now, own);
       const driver = installedVmDriver(plugin, {
-        startupVmOptions: installed?.startupVmOptions,
+        startupSettings: installed?.startupSettings,
         billing,
         store,
         now,

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { applyWorkItemEvent, type Db } from "../src/db";
-import { hasPendingDelegationChanges } from "../src/intake";
 import { seed as insert } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -54,23 +53,6 @@ test("cancelling an item with a pending request leaves no reconciliation rows fo
     await applyWorkItemEvent(db, "cancelled", "cancel");
     assert.deepEqual(await reconciliationRows(db, "cancelled"), { requests: 0, effects: 0 });
     assert.deepEqual(await reconciliationRows(db, "live"), { requests: 1, effects: 0 });
-  } finally {
-    await close();
-  }
-});
-
-test("the delegation of a cancelled item is no longer held as reconciling", async () => {
-  const { db, close } = await tempStore();
-  try {
-    await seed(db);
-    await insert(db, (q) =>
-      q.orm
-        .delete(q.t.itemReconciliationRequest)
-        .where(eq(q.t.itemReconciliationRequest.itemId, "live")),
-    );
-    assert.equal(await hasPendingDelegationChanges(db, "delegation"), true);
-    await applyWorkItemEvent(db, "cancelled", "cancel");
-    assert.equal(await hasPendingDelegationChanges(db, "delegation"), false);
   } finally {
     await close();
   }

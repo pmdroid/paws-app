@@ -1,11 +1,11 @@
 import type { Page } from "@playwright/test";
 import { BRIEF_PLACEHOLDERS, defaultBriefTemplate } from "../../src/core";
+import { bundledAgents } from "../installed-agents-fixture";
 import { statusApi, type Screen } from "./screen";
 
 const path = "/workspace/brief";
 const commit = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
 const agents = ["claude", "codex"];
-const hookAgents = ["claude", "codex"];
 const settled = { installing: [], outOfDate: [], failed: [] };
 const pin = { sizeBytes: 4096, removedAt: null };
 
@@ -17,7 +17,6 @@ const api = {
     placeholders: BRIEF_PLACEHOLDERS,
   },
   "/api/settings/skills": {
-    agents,
     limitBytes: 50 * 1024 * 1024,
     updates: { "review-guide": "f0e1d2c3b4a5968778695a4b3c2d1e0f12345678" },
     projectRoots: { projects: { "acme/app": { root: "/srv/app/skills" } } },
@@ -59,7 +58,6 @@ const api = {
     ],
   },
   "/api/settings/hooks": {
-    agents: hookAgents,
     limit: 20,
     limitBytes: 50 * 1024 * 1024,
     skills: [{ name: "review-guide", agents: ["claude", "codex"] }],
@@ -77,7 +75,7 @@ const api = {
         matcher: null,
         command: "bun run fmt",
         timeoutSeconds: 60,
-        agents: hookAgents,
+        agents,
         skill: null,
       },
       {
@@ -148,5 +146,24 @@ export default [
       await page.locator("#hook-add > summary").click();
       await bottom(page);
     },
+  },
+  {
+    name: "workspace-brief-agent-missing",
+    path,
+    widths: [1440, 390],
+    api: { ...api, "/api/agents": { admin: true, agents: bundledAgents.slice(0, 1) } },
+    ready: "#hook-add",
+    act: async (page) => {
+      await page.locator("#hook-add > summary").click();
+      await bottom(page);
+    },
+  },
+  {
+    name: "workspace-brief-no-agent",
+    path,
+    widths: [1440, 390],
+    api: { ...api, "/api/agents": { admin: true, agents: [] } },
+    ready: "#skill-roots",
+    act: bottom,
   },
 ] satisfies Screen[];

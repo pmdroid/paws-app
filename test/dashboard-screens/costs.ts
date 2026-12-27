@@ -149,6 +149,27 @@ const api = {
   [costs("model")]: { total, entries: models },
   [costs("item")]: { total, entries: issues },
   [unusedRunnerTime]: unused,
+  "/api/settings/cost-budget": { monthlyUsd: 500 },
+  "/api/settings/alert-destinations": {
+    chat: {
+      service: "slack",
+      enabled: true,
+      last: {
+        status: "failed",
+        error: "The chat service refused the message with status 404.",
+        at: TODAY,
+      },
+    },
+    email: {
+      host: "smtp.example.com",
+      port: 587,
+      user: "paws@example.com",
+      sender: "paws@example.com",
+      recipients: ["ana@example.com", "ben@example.com"],
+      enabled: true,
+      last: { status: "sent", error: null, at: TODAY },
+    },
+  },
 };
 
 const nothing: CostTotals = {

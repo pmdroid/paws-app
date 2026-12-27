@@ -7,6 +7,7 @@ import {
 } from "../github";
 import { discoverGitHubInstallation, type InstalledApp } from "./github-installation";
 import { createGitHubInstallationCheck } from "./github-installation-check";
+import { verifyGitHubInstallation } from "./github-installation-verify";
 import { githubRepositoryChoices } from "./github-repository-choices";
 import { parsed } from "./github-api";
 import { z } from "zod";
@@ -41,6 +42,19 @@ export function createGitHubSetupCalls(http: typeof fetch = fetch) {
     },
     discover: (app: InstalledApp, repositories: readonly string[], signal: AbortSignal) =>
       discoverGitHubInstallation(within(signal), app, repositories, signal),
+    verify: (
+      app: InstalledApp & { installationId: string },
+      repositories: readonly string[],
+      userToken: string | null,
+      signal: AbortSignal,
+    ) =>
+      verifyGitHubInstallation(
+        within(signal, { redirect: "error" }),
+        app,
+        repositories,
+        userToken,
+        signal,
+      ),
     choices: (app: InstalledApp, userToken: string, selected: string | null, signal: AbortSignal) =>
       githubRepositoryChoices(
         within(signal, { redirect: "error" }),

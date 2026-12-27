@@ -1,6 +1,6 @@
 import { widgetAgent } from "./fixtures/widget-agent";
 import { getItemCandidate, latestMergeJobSummarySteps, listWorkItemsByStates } from "../../src/db";
-import { ACME, type Proof } from "./harness";
+import { type Proof } from "./harness";
 
 const template = "## Summary\n\n<!-- Describe this change -->\n\n- [ ] Verified";
 
@@ -14,14 +14,14 @@ export default {
     "src/closeout/**",
     "src/git/**",
     "packages/plugin-github/src/github/**",
-    "src/linear/**",
+    "src/work-start/**",
     "src/scheduler/**",
     "src/runner-backend/**",
     "src/db/items.ts",
     "src/db/commands.ts",
   ],
   summary:
-    "A delegated issue is implemented, passes Closeout, gets a pull request, merges into main and is marked done in Linear.",
+    "Work started from an issue is implemented, passes Closeout, gets a pull request, merges into main and marks its issue done.",
   files: { ".github/pull_request_template.md": template },
   policy: `specVersion: "0.1"
 items:
@@ -30,14 +30,14 @@ items:
 `,
   agent: widgetAgent,
   async run(proof) {
-    await proof.delegate();
+    await proof.start();
     const merged = await proof.waitFor(
       "the item is merged",
       async () =>
         ["merged", "failed", "manual", "cancelled"].includes((await proof.itemState()) ?? ""),
       120_000,
     );
-    await proof.waitFor("queued Linear activity is delivered", () => false, 1_000);
+    await proof.waitFor("queued posts are saved", () => false, 1_000);
     const turns = proof.launches.filter((launch) => launch.purpose === "implement");
     proof.expect("the implement turn ran once", turns.length === 1, {
       purposes: proof.launches.map((launch) => launch.purpose),
@@ -101,13 +101,15 @@ items:
       Boolean(candidate?.sha),
       candidate,
     );
-    const final = proof.linear.progress.at(-1);
+    const final = (await proof.posts()).at(-1);
     proof.expect(
-      "the Linear issue moved to its completed state, and the session got a final activity",
-      proof.linear.issueStateTypes.get(ACME.issueId) === "completed" &&
+      "the issue is marked done, and the session got a final response",
+      proof.issueUpdates.some(
+        ({ update }) => update.kind === "status" && update.status === "done",
+      ) &&
         final?.kind === "response" &&
         final.body.startsWith("Merged #1"),
-      { issue: proof.linear.issueStateTypes.get(ACME.issueId), final },
+      { issue: proof.issueUpdates, final },
     );
     const held = await proof.heldWork();
     proof.expect(

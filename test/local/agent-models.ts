@@ -23,6 +23,7 @@ import { createRunnerModels } from "../../src/runner-models";
 import { RunnerCommandSchema, verifyRunnerCommand } from "../../src/runner-protocol";
 import { workspaceId } from "../../src/workspace";
 import { copyMigratedPglite } from "../pglite";
+import { ownAgents } from "../plugin-sources";
 import { seedCredential, signInFixtureRunner } from "../pglite-fixtures";
 
 import { seedSlotOccupant } from "../runner-rows";
@@ -126,6 +127,7 @@ export async function probeAgentModels(
   const openCatalog = () =>
     createRunnerModels({
       store: db,
+      agents: ownAgents,
       work: work(),
       now: () => now,
       defaultProfiles: () => ({

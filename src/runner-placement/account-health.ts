@@ -17,7 +17,7 @@ import {
   type RunnerResult,
 } from "../runner-protocol";
 import { RUNNER_ONLINE_MS } from "./eligible";
-import { quotaSignal, type QuotaSignal } from "../core";
+import { isRoutedAccount, quotaSignal, type QuotaSignal } from "../core";
 
 export type AgentFailureKind =
   | "ok"
@@ -76,6 +76,7 @@ export type BindingUnavailableReason =
   | "exhausted"
   | "provider-restricted"
   | "unsupported-model"
+  | "unsupported-route"
   | "runner-fault";
 
 export type BindingReadiness =
@@ -133,6 +134,8 @@ export function* bindingReadinessSteps(
     return unavailable("removed");
   if (!workspaceAgent(q, binding.workspaceId, binding.agent) || binding.enabled !== 1)
     return unavailable("disabled");
+  if (isRoutedAccount(binding.agent, binding.signInMethod, binding.modelPin))
+    return unavailable("unsupported-route");
   if ((binding.lastSeenAt ?? 0) <= input.now - RUNNER_ONLINE_MS) return unavailable("offline");
   if (binding.refreshLease)
     return binding.refreshLease.expiresAt > input.now
@@ -199,6 +202,7 @@ export const BINDING_REASON_TEXT: Record<BindingUnavailableReason, string> = {
   "auth-required": "agent account sign-in needs repair",
   exhausted: "agent account quota cooldown",
   "provider-restricted": "agent provider restricted",
+  "unsupported-route": "This runner cannot use an OpenRouter account for this agent.",
   "unsupported-model": "model unavailable to the agent account",
   "runner-fault": "runner can't read the agent account's skills folder",
 };

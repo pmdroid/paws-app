@@ -1,7 +1,5 @@
 import { removeSecret, saveSecret } from "../credentials";
 import {
-  vmProviders,
-  vmProviderInfo,
   vmProviderTokenPath,
   savedVmProviderKeys,
   vmProviderTokenStatus,
@@ -10,11 +8,15 @@ import {
 } from "../config";
 import {
   deleteVmProviderCheckSteps,
+  openVmAllocationsSteps,
+  pluginInUseSteps,
+  pluginPackagesSteps,
   releaseTailnetIssueVmHoldsSteps,
   type Db,
   type VmProviderCheckRow,
   type VmProviderKeyName,
 } from "../db";
+import { KNOWN_VMS, knownVm } from "../plugins";
 import { isWorkspaceAdmin } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 
@@ -47,11 +49,11 @@ function providerKey(id: string, label: string) {
     check: id,
   };
 }
-export const keyName = (id: string) => (id === "exe-dev" ? "exeDev" : id);
+export const keyName = (id: string) => knownVm(id)?.keyName ?? id;
 export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
   ...Object.fromEntries(
-    vmProviders().flatMap((p) =>
-      "member" in p && p.member ? [[keyName(p.id), providerKey(p.id, p.secret.label)]] : [],
+    KNOWN_VMS.flatMap((p) =>
+      "member" in p ? [[keyName(p.id), providerKey(p.id, p.keyLabel)]] : [],
     ),
   ),
   tailscale: {
@@ -61,6 +63,27 @@ export const KEYS: Record<string, ReturnType<typeof providerKey>> = {
     check: "tailscale",
   },
 };
+/* Why: Only Hetzner's token deletes a server that still costs money, so it stays while its plugin is there or a server may exist. */
+export async function mayClearKey(
+  { store, pluginCatalogue }: Pick<RunnerVmKeysSettingsOptions, "store" | "pluginCatalogue">,
+  id: string,
+): Promise<boolean> {
+  if (!knownVm(id)?.ownSettings) return true;
+  const running = pluginCatalogue?.();
+  if (!store || !running || running.some((plugin) => plugin.id === id)) return false;
+  return store.run(function* (q) {
+    // Why: Another Paws on this database can start a server as long as the package is installed.
+    const installed = (yield* pluginPackagesSteps(q)).some(
+      (row) => row.kind === "vm-provider" && row.pluginId === id,
+    );
+    return (
+      !installed &&
+      !(yield* pluginInUseSteps(q, "vm-provider", id)) &&
+      (yield* openVmAllocationsSteps(q, id)).length === 0
+    );
+  });
+}
+
 export async function handleRunnerVmKeysSettingsRequest(
   request: Request,
   options: RunnerVmKeysSettingsOptions,
@@ -72,14 +95,14 @@ export async function handleRunnerVmKeysSettingsRequest(
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
     return json({ error: "Only workspace admins can manage runner VM keys." }, 403);
   const extra = (options.pluginCatalogue?.() ?? []).flatMap(({ id, credential }) =>
-    !vmProviderInfo(id) && credential?.key === id && id !== "tailscale"
+    !knownVm(id) && credential?.key === id && id !== "tailscale"
       ? [[id, providerKey(id, credential.label)] as const]
       : [],
   );
   const keysByName: typeof KEYS = { ...KEYS, ...Object.fromEntries(extra) };
   if (request.method === "DELETE")
     for (const id of savedVmProviderKeys(options.home))
-      keysByName[keyName(id)] ??= providerKey(id, id + " key");
+      if (await mayClearKey(options, id)) keysByName[keyName(id)] ??= providerKey(id, id + " key");
   const isKey = (name: unknown): name is string =>
     typeof name === "string" && Object.hasOwn(keysByName, name);
   const set = (name: string) => keysByName[name]!.status(options.home) === "readable";

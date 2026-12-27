@@ -33,6 +33,7 @@ const PAWS_ANSWER_KINDS = [
   "plan-approval",
   "split",
   "push-outage",
+  "visual-review",
   "policy-outage",
 ] as const;
 
@@ -43,9 +44,6 @@ export const isPawsAnswerKind = (kind: QuestionKind): kind is PawsAnswerKind =>
 
 const NOT_WAITING = "This question is no longer waiting";
 const REFUSED = "You cannot answer this question.";
-
-export const pawsAnswerNote = (name: string, answer: string): string =>
-  `Answered in Paws by ${name}: ${answer}`;
 
 export type QuestionAnswer = (input: {
   questionId: string;
@@ -83,19 +81,17 @@ async function answerPermission(
   const question = await store.run((q) => getQuestionSteps(q, questionId));
   const item = question ? await getWorkItem(store, question.itemId) : null;
   if (question?.status !== "open" || item === null) return { status: "waiting" };
-  const pawsOnly = pawsOnlySession(item);
   const viewer = { workspaceId: principal.workspaceId, sessionIds };
   if (!(await store.run((q) => workspaceReachesItemSteps(q, item, viewer))))
     return { status: "waiting" };
   const kind = question.kind;
   if (!isPawsAnswerKind(kind)) return { status: "not_answerable" };
   const member = await workspaceMember(store, principal.workspaceId, principal.userId);
-  const answeredBy = member?.linearUserId ?? (pawsOnly ? pawsAnswererId(principal.userId) : null);
+  const answeredBy = member?.linearUserId ?? pawsAnswererId(principal.userId);
   const refused = { status: "refused", subject: `${item.key} ${kind}` } as const;
   if (!workspaceMemberUsable(member) || !answeredBy || !canAnswer({ kind }, { id: answeredBy }))
     return refused;
   if (
-    pawsOnly &&
     item.issue === null &&
     !(await store.run((q) =>
       sourcelessItemDeciderSteps(q, {
@@ -108,11 +104,6 @@ async function answerPermission(
     return refused;
   return { status: "allowed", linearUserId: answeredBy, name: member.name };
 }
-
-export const pawsOnlySession = (item: {
-  linearIssueId: string | null;
-  sessionKey: string | null;
-}): boolean => item.linearIssueId === null && item.sessionKey === null;
 
 export const pawsAnswererId = (userId: string): string => `paws:${userId}`;
 

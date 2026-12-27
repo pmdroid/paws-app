@@ -7,7 +7,7 @@ import {
   recordIssueVmAllocation,
   reserveIssueVmAllocation,
 } from "../src/issue-vm/vm-allocation";
-import type { HetznerSetupDeps } from "../src/plugins/builtins/hetzner/setup";
+import type { HetznerSetupDeps } from "../packages/plugin-hetzner/src/setup";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { issueVmSpendSteps } from "../src/issue-vm/spend";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
@@ -211,7 +211,7 @@ const dashboard = {
   runnerApiUrl: "https://runner.example.com",
 };
 const settings = {
-  apiToken: "old-project",
+  token: "old-project",
   location: "fsn1",
   serverType: "cx23",
   serverHourlyUsd: "0.014",
@@ -259,7 +259,7 @@ test("a VM created while Paws checks a new token keeps the token that can delete
   await vm("vm");
   const { deps, running, create, token, during } = await configured(db);
   during(async () => expect(await create("vm")).toEqual({ ok: true }));
-  await expect(running.save({ apiToken: "new-project" }, deps)).rejects.toThrow("still open");
+  await expect(running.save({ token: "new-project" }, deps)).rejects.toThrow("still open");
   expect(token()).toBe("old-project");
   const kept = await openHetznerUiSetup(db, {}, dashboard);
   expect(kept.config!.installationId).toBe(running.config!.installationId);
@@ -269,7 +269,7 @@ test("a new token starts a new installation, and the running Paws creates nothin
   const { db, create: vm } = await fixture();
   await vm("vm");
   const { deps, running, create, token } = await configured(db);
-  await running.save({ apiToken: "new-project" }, deps);
+  await running.save({ token: "new-project" }, deps);
   expect(token()).toBe("new-project");
   expect(await create("vm")).toEqual({ ok: false, reason: "settings_changed" });
   const restarted = await openHetznerUiSetup(db, {}, dashboard);
@@ -286,12 +286,12 @@ test("a price change keeps the installation, and a token that can't be stored le
   const priced = await openHetznerUiSetup(db, {}, dashboard);
   expect(priced.config!.installationId).toBe(running.config!.installationId);
   failToken(true);
-  await expect(running.save({ apiToken: "new-project" }, deps)).rejects.toThrow("disk full");
+  await expect(running.save({ token: "new-project" }, deps)).rejects.toThrow("disk full");
   expect(token()).toBe("old-project");
   expect(await create("vm")).toEqual({ ok: false, reason: "settings_changed" });
   expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(false);
   failToken(false);
-  await running.save({ apiToken: "new-project", placement: true }, deps);
+  await running.save({ token: "new-project", placement: true }, deps);
   expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(true);
 });
 
@@ -310,7 +310,7 @@ test("an interrupted token change cannot re-enable placement with the previous p
   const { db } = await fixture();
   const { deps, running, failToken, token } = await configured(db);
   failToken(true);
-  await expect(running.save({ apiToken: "new-project", location: "nbg1" }, deps)).rejects.toThrow(
+  await expect(running.save({ token: "new-project", location: "nbg1" }, deps)).rejects.toThrow(
     "disk full",
   );
   const restarted = await openHetznerUiSetup(db, {}, dashboard);
@@ -319,7 +319,7 @@ test("an interrupted token change cannot re-enable placement with the previous p
   failToken(false);
   await expect(restarted.save({ placement: true }, deps)).rejects.toThrow("token");
   expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(false);
-  await restarted.save({ apiToken: "new-project", placement: true }, deps);
+  await restarted.save({ token: "new-project", placement: true }, deps);
   expect(token()).toBe("new-project");
   expect((await openHetznerUiSetup(db, {}, dashboard)).config!.placement).toBe(true);
 });

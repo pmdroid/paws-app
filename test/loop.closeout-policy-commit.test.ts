@@ -1,3 +1,4 @@
+import { attachTestWork, type TestIssue } from "./start-work";
 import { useFixtureSettings } from "./fixture-agent-defaults";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -13,8 +14,7 @@ import {
   listWorkItems,
   OutboxDispatcher,
 } from "../src/db";
-import { createFakeTracker, type AcceptedLinearEvent } from "../src/linear";
-import { attachOrchestrator, itemPathId } from "../src/loop";
+import { itemPathId } from "../src/loop";
 import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
@@ -22,8 +22,7 @@ import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
-const issue = { linearIssueId: "issue", identifier: "ENG-9", title: "Ok", subIssues: [] };
-const created = { dedupeKey: "c", action: "created", sessionId: "ses_1", issueId: "issue" };
+const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
 setDefaultTimeout(120_000);
 
 async function checksRun(input: RunAgentOptions): Promise<RunAgentResult> {
@@ -79,9 +78,9 @@ test("a check main adds after the branch base passes on the runner's policy, in 
     },
     db,
   );
-  const orchestrator = attachOrchestrator({
+  const orchestrator = attachTestWork({
     ...{ store: db, admission: workspaceAdmission(db), jobs, outbox, retryBaseMs: 10 },
-    ...{ tracker: createFakeTracker([{ ...issue, description: null }]) },
+    issues: [issue],
     ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
     repositories: [{ ...repository, remoteUrl: layout.bare }],
     remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
@@ -100,7 +99,7 @@ test("a check main adds after the branch base passes on the runner's policy, in 
       Bun.file(
         path.join(layout.pawsRoot, "runs", itemPathId(await state()), "closeout-verdict.json"),
       ).json();
-    await orchestrator.onLinearEvent({ ...created, payload: "{}" } as AcceptedLinearEvent);
+    await orchestrator.startIssue();
     const settled = async () => {
       const item = await state();
       return item !== undefined && (reviews > 0 || item.state === "awaiting_input");

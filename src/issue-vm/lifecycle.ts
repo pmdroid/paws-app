@@ -46,6 +46,7 @@ import {
   setIssueVmStateSteps,
 } from "./records";
 
+import { IssueVmAgentError, issueVmAgentSteps, waitForIssueVmAgent } from "./agent-ready";
 import { WakeCheckError } from "./wake-error";
 import { DEFAULT_ISSUE_VM, IssueVmTooLargeError } from "./resources";
 
@@ -178,6 +179,7 @@ export type IssueVmLifecycleOptions = {
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
   deadlineMs?: Partial<Record<IssueVmOperation | "reconcile" | "presence", number>>;
+  wait?: (ms: number, signal: AbortSignal) => Promise<unknown>;
 };
 
 export type IssueVmLifecycle = {
@@ -223,6 +225,7 @@ export function createIssueVmLifecycle(
     ...options.deadlineMs,
   };
   const checkedAt = new Map<string, number>();
+  const undriven = new Set<string>();
   const shutdown = new AbortController();
   const claims = new Set<Claim>();
   const advancing = new Map<string, Promise<void>>();
@@ -410,14 +413,16 @@ export function createIssueVmLifecycle(
       if (!claimed || shutdown.signal.aborted) return;
       onClaimed?.();
       let providerState: VmProviderState | undefined;
-      const result = await bounded(begun, op, deadlineAt - now(), (call) =>
-        driver[op](vm.id, {
+      const result = await bounded(begun, op, deadlineAt - now(), async (call) => {
+        await driver[op](vm.id, {
           ...call,
           saveState: (state) => {
             providerState = state;
           },
-        }),
-      );
+        });
+        if (op === "create")
+          await waitForIssueVmAgent(store, begun, deadlineAt, call.signal, now, options.wait);
+      });
       if (shutdown.signal.aborted || result === STOPPED) return;
       if (result === TIMED_OUT) await unknown(begun, MISSED[op]);
       else await settle(begun, op, providerState);
@@ -440,7 +445,11 @@ export function createIssueVmLifecycle(
       }
       const set: IssueVmMove =
         op === "create" || (op === "wake" && error instanceof WakeCheckError)
-          ? { state: "failed", operation: null, deadlineAt: null }
+          ? {
+              state: "failed",
+              operation: error instanceof IssueVmAgentError ? "create" : null,
+              deadlineAt: null,
+            }
           : { state: "unknown" };
       const hold = op === "create" ? createHold(error) : undefined;
       await stopped(begun, set, errorText(error), hold);
@@ -492,13 +501,19 @@ export function createIssueVmLifecycle(
         );
       }
     }
+    const agent =
+      released && vm.operation === "create"
+        ? await store.run((q) => issueVmAgentSteps(q, vm))
+        : null;
     const overdue =
       found === "awake" &&
       !released &&
       (vm.operation === "create" || vm.operation === "wake") &&
       now() > (vm.deadlineAt ?? 0);
     const set: IssueVmMove =
-      released && vm.operation === "create" && (vm.runnerId === null || found === "missing")
+      released &&
+      vm.operation === "create" &&
+      (vm.runnerId === null || found === "missing" || (agent && !agent.ready && !agent.bundled))
         ? { state: "failed", failure: vm.failure }
         : found === "missing"
           ? { state: "failed", failure: "The provider no longer lists the VM" }
@@ -579,7 +594,13 @@ export function createIssueVmLifecycle(
     const driver = Object.hasOwn(options.drivers, vm.provider)
       ? options.drivers[vm.provider]
       : undefined;
-    if (driver === undefined) throw new Error(`No issue VM driver for ${vm.provider}`);
+    if (driver === undefined) {
+      // Why: A provider's plugin only appears at a start, so one line for each VM says it all.
+      if (!undriven.has(vm.id))
+        journal(`issue_vm_kept vm=${vm.id} reason="No issue VM driver for ${vm.provider}"`);
+      undriven.add(vm.id);
+      return false;
+    }
     if (vm.state === "unknown") return reconcile(vm, driver);
     if (vm.operation !== null) {
       if (now() < (vm.deadlineAt ?? 0)) return false;

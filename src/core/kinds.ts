@@ -12,16 +12,14 @@ export const JOB_KIND = {
   pullReview: "github.pull_review",
   pullComments: "github.pull_comments",
   ciHistory: "github.ci_history",
-  linearComments: "linear.comments",
-  catchup: "linear.catchup",
-  linkAskReminder: "linear.link_ask_reminder",
-  reaskQuestion: "question.reask",
   itemLimitsSaved: "item.limits_saved",
   workSchedule: "work.schedule",
   runnerSetupCheck: "runner_setup.check",
   runnerRepositoryCheck: "runner_repository.check",
   schedulerTick: "scheduler.tick",
   runnerTurn: "runner.turn",
+  // Invariant: The job is stored under the name of the first provider that had snapshots.
+  vmSnapshots: "issue-vm.boat-snapshot",
 } as const;
 
 export const OUTBOX_ACTIVITY = {

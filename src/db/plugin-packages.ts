@@ -1,5 +1,6 @@
-import { and, asc, eq, isNull, lt, ne, sql } from "drizzle-orm";
-import type { Q } from "./db";
+import { and, asc, eq, isNotNull, isNull, like, lt, ne, notInArray, sql } from "drizzle-orm";
+import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import type { Q, Steps } from "./db";
 import type { pluginPackage } from "./schema-pg";
 
 export type StoredPluginPackage = typeof pluginPackage.$inferSelect;
@@ -23,6 +24,7 @@ export function* pluginPackagesSteps(q: Q) {
         version: p.version,
         kind: p.kind,
         pluginId: p.pluginId,
+        source: p.source,
         manifest: p.manifest,
         integrity: p.integrity,
         sha256: p.sha256,
@@ -64,8 +66,13 @@ export function* pluginProvidedByOtherSteps(
   return row?.package ?? null;
 }
 
-export function* insertPluginPackageSteps(q: Q, row: StoredPluginPackage) {
+export function* insertPluginPackageSteps(q: Q, row: typeof pluginPackage.$inferInsert) {
   yield* q.exec(q.orm.insert(q.t.pluginPackage).values(row));
+}
+
+export function* deletePluginVersionSteps(q: Q, name: string, version: string) {
+  const p = q.t.pluginPackage;
+  yield* q.exec(q.orm.delete(p).where(and(eq(p.package, name), eq(p.version, version))));
 }
 
 export function* deletePluginPackageSteps(q: Q, name: string) {
@@ -86,10 +93,40 @@ export function* onlyWorkspaceSteps(q: Q) {
   return rows.length === 1 ? rows[0]!.id : null;
 }
 
+export function* liveIssueVmIdsSteps(q: Q, provider: string, workspaceId?: string | null) {
+  const v = q.t.issueVm;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: v.id })
+      .from(v)
+      .where(
+        and(
+          eq(v.provider, provider),
+          isNull(v.deletedAt),
+          workspaceId ? eq(v.workspaceId, workspaceId) : undefined,
+        ),
+      )
+      .orderBy(asc(v.id)),
+  );
+  return rows.map(({ id }) => id);
+}
+
 export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
-  const { issueSourceInstall: s, issueVm: v, agentAccount: a } = q.t;
+  const { issueSourceInstall: s, issueVm: v, agentAccount: a, setting } = q.t;
+  const { workspaceGithubConnection: g } = q.t;
   // Why: Exports are switched on in settings files, so the database can't tell.
   if (kind === "connected-app" || kind === "exporter") return false;
+  // Why: GitHub Issues has no connection of its own. A setting lists the repositories it is switched on for.
+  if (kind === "issue-provider" && pluginId === "github-issues")
+    return (
+      (yield* q.one(
+        q.orm
+          .select({ key: setting.key })
+          .from(setting)
+          .where(and(like(setting.key, "github-issues.v1:%"), ne(setting.value, "[]")))
+          .limit(1),
+      )) !== undefined
+    );
   if (kind === "issue-provider")
     return (
       (yield* q.one(
@@ -97,6 +134,16 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
           .select({ id: s.id })
           .from(s)
           .where(and(eq(s.source, pluginId), ne(s.state, "disconnected")))
+          .limit(1),
+      )) !== undefined
+    );
+  if (kind === "code-host")
+    return (
+      (yield* q.one(
+        q.orm
+          .select({ id: g.workspaceId })
+          .from(g)
+          .where(and(isNotNull(g.secretId), isNotNull(g.installationId)))
           .limit(1),
       )) !== undefined
     );
@@ -110,6 +157,25 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
           .limit(1),
       )) !== undefined
     );
+  if (kind === "stage") {
+    const { workItem: w, workItemRepository: b, closeoutPolicySummary: c } = q.t;
+    return (
+      (yield* q.one(
+        q.orm
+          .select({ id: w.id })
+          .from(w)
+          .leftJoin(b, eq(b.itemId, w.id))
+          .leftJoin(c, eq(c.repository, sql`lower(${b.owner} || '/' || ${b.repo})`))
+          .where(
+            and(
+              notInArray(w.state, [...TERMINAL_WORK_ITEM_STATES, "failed"]),
+              sql`${c.summary}->'stages' @> jsonb_build_array(${pluginId}::text)`,
+            ),
+          )
+          .limit(1),
+      )) !== undefined
+    );
+  }
   return (
     (yield* q.one(
       q.orm
@@ -119,4 +185,22 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
         .limit(1),
     )) !== undefined
   );
+}
+
+/* Why: The source that a connection's stored events belong to, or null once it is disconnected. */
+export function* connectedIssueSourceSteps(q: Q, instance: string): Steps<string | null> {
+  const s = q.t.issueSourceInstall;
+  const row = yield* q.one(
+    q.orm
+      .select({ source: s.source })
+      .from(s)
+      .where(and(eq(s.instance, instance), eq(s.state, "connected")))
+      .limit(1),
+  );
+  if (row !== undefined) return row.source;
+  // Why: GitHub Issues stores no connection, and the ID of one is a digest, so only its beginning tells.
+  const github =
+    /^github-issues-[0-9a-f]{32}$/.test(instance) &&
+    (yield* pluginInUseSteps(q, "issue-provider", "github-issues"));
+  return github ? "github-issues" : null;
 }

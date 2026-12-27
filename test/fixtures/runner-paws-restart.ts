@@ -1,3 +1,4 @@
+import "../linear-engine";
 import { pinFixtureModel } from "../choose-fixture-agent";
 import { acceptedBundles, directGitRelay, publishingTo } from "../run-bundle-fake";
 import { bindFixtureAccounts } from "../pglite-fixtures";
@@ -17,22 +18,18 @@ import { startPaws } from "../../src/index";
 import {
   commandInstance,
   beginImplementRun,
-  bindLinearSessionTask,
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   enqueueJob,
   getWorkItem,
   insertQueuedItem,
-  listOutbox,
   listWorkItems,
   putWorkspaceUser,
-  recordLinearInstallation,
   saveTaskMode,
   setJournalSink,
   type Q,
 } from "../../src/db";
 import { JOB_KIND } from "../../src/core";
-import { createFakeTracker } from "../../src/linear";
 import { createFakeGitHub } from "../../packages/plugin-github/src/github";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerControl } from "../../src/runner-control";
@@ -49,6 +46,8 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../
 import { githubClient } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { runtimeProcess } from "./runner-runtime-process";
+import { ownAgents } from "../plugin-sources";
+import { postedTexts } from "../start-work";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
 
@@ -119,7 +118,6 @@ await git(["-C", source, "bundle", "create", join(root, "candidate.bundle"), "HE
 mkdirSync(home, { recursive: true });
 await migratedHome(home);
 
-const tracker = createFakeTracker();
 const github = createFakeGitHub();
 const signing = generateKeyPairSync("ed25519");
 let services!: {
@@ -166,9 +164,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     outbox,
     pawsRoot: home,
     home,
-    tracker,
     admission: workspaceAdmission(store),
-    linearTaskModes: true,
     outboxWaitMs: 50,
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl }],
     repositoryToken: async () => "fixture",
@@ -204,7 +200,7 @@ const start = () =>
       PAWS_DEFAULT_REVIEWER_AGENT: "codex",
       PAWS_DEFAULT_REVIEWER_MODEL: "review-model",
     },
-    { refreshAgentCatalog: false, refreshRepositories: false },
+    { refreshAgentCatalog: false, refreshRepositories: false, ownAgents: ownAgents() },
   );
 let paws = await start();
 await paws.ready;
@@ -504,27 +500,30 @@ async function until(label: string, done: () => boolean | Promise<boolean>) {
         errors,
         items: await listWorkItems(paws.store),
         commands: [...commands.values()],
-        activities: (await listOutbox(paws.store)).map((row) => row.payload),
+        activities: await postedTexts(paws.store),
       }),
     },
   );
 }
 async function addItem(id: string, answer = false) {
-  const sessionKey = `session-${id}`;
-  const item = await insertQueuedItem(paws.store, { id, sessionKey, now: Date.now() });
-  await recordLinearInstallation(paws.store, {
-    organizationId: "org",
-    oauthClientId: "app",
-    appUserId: "app-user",
-    sessionId: sessionKey,
-    teamId: "team",
-    observedAtMs: Date.now(),
-  });
-  await bindLinearSessionTask(paws.store, sessionKey, item.delegationId, {
-    actorId: "owner",
-  });
+  await insertQueuedItem(paws.store, { id, now: Date.now() });
   await seed(paws.store, (q) =>
-    q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, id)),
+    q.orm
+      .update(q.t.workItem)
+      .set({ ownerUserId: userId, linearIssueId: null, sessionKey: null })
+      .where(eq(q.t.workItem.id, id)),
+  );
+  await seed(paws.store, (q) =>
+    q.orm.insert(q.t.workStart).values({
+      itemId: id,
+      workspaceId: workspace.id,
+      idempotencyKey: `start:${id}`,
+      mode: answer ? "answer" : "code",
+      proposedBy: userId,
+      proposedAt: Date.now(),
+      startedBy: userId,
+      startedAt: Date.now(),
+    }),
   );
   if (answer) await saveTaskMode(paws.store, id, "answer");
   else
@@ -648,17 +647,13 @@ try {
     );
     const old = [...commands.values()].find((c) => c.type === "run")!;
     assert(old.type === "run");
-    const preparingKey = `preparing:${code}:${old.runId}`;
     const preparingRows = async () =>
-      (await listOutbox(paws.store)).filter((row) => row.idempotencyKey === preparingKey);
-    await waitFor(
-      () =>
-        tracker.progress.some(
-          ({ kind, body }) =>
-            kind === "thought" && body === "Preparing the checkout and runtimes on fixture.",
-        ),
-      { what: "Linear preparation thought before the agent reports activity" },
-    );
+      (await postedTexts(paws.store, "thought")).filter(
+        ({ body }) => body === "Preparing the checkout and runtimes on fixture.",
+      );
+    await waitFor(async () => (await preparingRows()).length > 0, {
+      what: "preparation thought before the agent reports activity",
+    });
     const oldExecution = executions.get(old.id);
     const branch = (await getWorkItem(paws.store, code))?.branchName;
     assert(
@@ -729,7 +724,7 @@ try {
     finish(activeCommand("review")!);
     await until("pull request after recovery", () => github.opened.length === 1);
     assert.equal((await getWorkItem(paws.store, code))?.acceptedHead, head);
-    const activities = (await listOutbox(paws.store)).map((row) => JSON.stringify(row.payload));
+    const activities = (await postedTexts(paws.store)).map(({ body }) => body);
     assert(activities.some((body) => body.includes("continuing from the branch")));
     assert(!activities.some((body) => body.includes("The runner stopped this run")));
     console.log("runner restart integration passed");
@@ -776,14 +771,14 @@ try {
         1,
       );
     }
-    const activities = (await listOutbox(paws.store)).filter((row) => row.op === "activity");
+    const activities = await postedTexts(paws.store);
     for (const command of [...commands.values()].filter(
       (c) => executions.has(c.id) && c.type !== "review",
     )) {
       for (const prefix of ["Before", "After"]) {
         const text = `${prefix} restart ${command.id}.`;
         assert.equal(
-          activities.filter((row) => (row.payload as { body?: string }).body === text).length,
+          activities.filter(({ body }) => body === text).length,
           1,
           `${command.type} ${text}`,
         );
