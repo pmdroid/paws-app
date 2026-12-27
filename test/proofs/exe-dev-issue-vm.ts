@@ -1,5 +1,5 @@
 import { fakeBoatAdapter } from "../fake-boat-plugin";
-import { createExeDevVmPlugin, builtInVms } from "../../src/plugins";
+import { createExeDevVmPlugin, builtInVms, exeDevVmDefinition } from "../../src/plugins";
 import { eq } from "drizzle-orm";
 import { vmProviderTokenPath } from "../../src/config";
 import { FakeClock } from "../../src/core";
@@ -31,6 +31,7 @@ import { reportIssueVmPhaseSteps } from "../../src/loop";
 import { dispatch } from "../../src/scheduler";
 import { workspaceAdmission } from "../fake-workspace";
 import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
+import { savePluginValues } from "../plugin-values";
 import { seedSettings } from "../saved-settings";
 import type { Proof } from "./harness";
 
@@ -225,10 +226,11 @@ export default {
     const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
     proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
     writeSecretFile(vmProviderTokenPath(home, "boat"), "fake-boat-token");
-    await seedSettings(
-      db,
-      "[issue_vm]\nper_member = 5\nexe_dev_image = true\nexe_dev_standalone = true\n",
-    );
+    await seedSettings(db, "[issue_vm]\nper_member = 5\n");
+    await savePluginValues(db, exeDevVmDefinition, null, {
+      exeDevImage: true,
+      exeDevStandalone: true,
+    });
     await queue("third");
     await place(40, []);
     const third = await vm("third");
