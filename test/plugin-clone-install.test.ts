@@ -247,6 +247,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "exe.dev",
     "Hetzner",
     "Jira",
+    "Linear",
     "Claude",
     "Codex",
     "OpenCode",
