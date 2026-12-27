@@ -445,3 +445,82 @@ test("a stage review uses the existing human link and requires exact current evi
     ),
   ).toBe(false);
 });
+
+test("a stage carries only exact image hashes into a new head and asks when one changes", async () => {
+  const { db, itemId, question } = await reviewing(true);
+  expect(
+    await decideLinkAsk(db, {
+      questionId: question.id,
+      decision: "approve",
+      note: null,
+      answeredBy: "lead",
+      actor,
+      now: NOW + 100,
+    }),
+  ).toBe("answered");
+  const item = (await getWorkItem(db, itemId))!;
+  const next = async (head: string, prefix: string, changed = false) => {
+    const evidence = [];
+    for (const [index, old] of refs().entries()) {
+      const id = prefix + index;
+      const sha256 = changed && index === 1 ? "f".repeat(64) : old.sha256;
+      await saveEvidence(db, {
+        id,
+        itemId,
+        runId: item.currentRunId!,
+        checkId: "visual-proof",
+        attempt: 2,
+        mediaType: "image/png",
+        sizeBytes: 10,
+        sha256,
+        displayName: index === 0 ? "Settings · Audit · 1440px" : "Settings · Audit · 390px",
+        headCommit: head,
+        createdAt: NOW + 200,
+      });
+      evidence.push({ id, sha256 });
+    }
+    const asked = await openStageReview(db, {
+      item,
+      checks: [
+        {
+          id: "visual-proof",
+          kind: "verify",
+          state: "missing",
+          message: "Screens differ",
+          stage: {
+            displayName: "Screenshots",
+            stageId: "screenshots",
+            visualReview: true,
+            findings: [],
+            evidence,
+          },
+        },
+      ],
+      sessionId: "ses_1",
+      publicUrl: "https://paws.example/",
+      base: "base",
+      head,
+      now: NOW + 300,
+    });
+    return { asked, evidence };
+  };
+  const identical = await next("new-head", "same");
+  expect(identical.asked).toBe(false);
+  expect(
+    await db.run((q) =>
+      stageReviewApprovedSteps(q, itemId, "visual-proof", "new-head", identical.evidence),
+    ),
+  ).toBe(true);
+  expect(await findOpenQuestion(db, "ses_1")).toBeNull();
+  const different = await next("another-head", "changed", true);
+  expect(different.asked).toBe(true);
+  const pending = (await findOpenQuestion(db, "ses_1"))!;
+  const review = await getVisualReview(db, pending.id);
+  expect(review?.evidenceIds).toEqual(different.evidence.map(({ id }) => id));
+  expect(review?.carried.map(({ evidenceId }) => evidenceId)).toEqual(["changed0"]);
+  expect(
+    await db.run((q) =>
+      stageReviewApprovedSteps(q, itemId, "visual-proof", "another-head", different.evidence),
+    ),
+  ).toBe(false);
+});
