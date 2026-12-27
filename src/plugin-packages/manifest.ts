@@ -55,6 +55,28 @@ const StageTools = z
         .max(8)
         .optional(),
       discardStderr: z.boolean().optional(),
+      outputJsonFields: z
+        .array(
+          z.strictObject({
+            name: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/),
+            type: z.enum(["string", "integer"]),
+          }),
+        )
+        .min(1)
+        .max(16)
+        .refine((fields) => new Set(fields.map(({ name }) => name)).size === fields.length)
+        .optional(),
+      httpsHosts: z
+        .array(
+          z
+            .string()
+            .max(253)
+            .regex(
+              /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+            ),
+        )
+        .max(8)
+        .optional(),
       refuseCandidateFiles: z.array(toolPath).max(16).optional(),
     }),
   )
