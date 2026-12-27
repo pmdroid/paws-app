@@ -425,6 +425,20 @@ test("a stage review uses the existing human link and requires exact current evi
     evidenceIds: ["ev-1", "ev-2"],
     headCommit: HEAD,
   });
+  const current = (await getWorkItem(db, itemId))!;
+  await db.transaction((q) => awaitQuestionSteps(q, current, question, NOW + 50));
+  expect((await getWorkItem(db, itemId))?.state).toBe("awaiting_input");
+  expect(
+    await decideLinkAsk(db, {
+      questionId: question.id,
+      decision: "approve",
+      note: null,
+      answeredBy: "someone",
+      actor,
+      now: NOW + 60,
+    }),
+  ).toBe("forbidden");
+  expect(await approved()).toBe(false);
   expect(
     await decideLinkAsk(db, {
       questionId: question.id,
@@ -435,6 +449,12 @@ test("a stage review uses the existing human link and requires exact current evi
       now: NOW + 100,
     }),
   ).toBe("answered");
+  expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
+  expect(
+    (await listJobs(db))
+      .filter((job) => job.queue === JOB_KIND.reverify)
+      .map((job) => [job.jobKey, job.payload]),
+  ).toEqual([[`visual-review-accepted:${question.id}`, { itemId, decide: true }]]);
   expect(await approved()).toBe(true);
   expect(await approved("different")).toBe(false);
   expect(await approved(HEAD, refs().slice(0, 1))).toBe(false);
