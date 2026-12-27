@@ -3,6 +3,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import {
   RunnerCommandSchema,
   RunnerRepositorySchema,
+  runnerAccountEchoed,
   runnerCommandAccount,
   RUNNER_LONG_HELPER_PROMPT_BYTES,
   RunnerHelperResultSchema,
@@ -56,6 +57,147 @@ function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandV
 function signed(command: RunnerCommand = run) {
   return signRunnerCommand({ keyId: "first", privateKey: first.privateKey, command });
 }
+
+const route = {
+  method: "openrouter",
+  agent: "codex",
+  accountId: "account-ada",
+  model: "recursive/flint-v1.1:free",
+  revision: 7,
+} as const;
+const account = { accountId: route.accountId, bindingId: "binding-ada", route };
+const routed = {
+  ...run,
+  account,
+  profile: { agent: route.agent, model: route.model },
+};
+const routedReview = {
+  ...routed,
+  type: "review",
+  reviewCommand: { base: "b".repeat(40) },
+} as const;
+
+test("routed commands require a sealed credential and results echo the signed pin", () => {
+  const claimCommand = mock(() => true);
+  const verifier = context({ claimCommand, accountBindings: new Set([account.bindingId]) });
+  const envelope = signed(routed);
+  for (const credential of [undefined, { version: 1 }, { version: 0, sealed: "YWJj" }]) {
+    expect(verifyRunnerCommand({ ...envelope, credential }, verifier)).toEqual({
+      ok: false,
+      reason: "account_unavailable",
+    });
+  }
+  expect(claimCommand).not.toHaveBeenCalled();
+  const signedTurn = { ...envelope, credential: { version: 1, sealed: "YWJj" } };
+  expect(verifyRunnerCommand(signedTurn, verifier)).toEqual({ ok: true, command: routed });
+  expect(runnerAccountEchoed(routed, { account: structuredClone(account) })).toBe(true);
+  for (const changed of [undefined, { ...route, revision: 8 }, { ...route, model: "other/x:free" }])
+    expect(runnerAccountEchoed(routed, { account: { ...account, route: changed } })).toBe(false);
+});
+
+test("only fresh Claude and Codex implementation turns and native Codex reviews accept routes", () => {
+  const claude = {
+    ...routed,
+    account: { ...account, route: { ...route, agent: "claude" } },
+    profile: { agent: "claude", model: route.model },
+  } as const;
+  const implementation = {
+    kind: "package",
+    package: "@pmdroid/paws-plugin-codex",
+    version: "1.0.0",
+    sha256: "f".repeat(64),
+  };
+  const pin = { name: "codex", version: "1.0.0", integrity: "sha512-" + "a".repeat(86) + "==" };
+  const program = {
+    id: "installed",
+    agent: "codex",
+    version: pin.version,
+    integrity: pin.integrity,
+    packages: [pin],
+    nativeVersion: null,
+    implementation,
+    program: {
+      package: pin.name,
+      command: "codex",
+      args: [],
+      limitPhrases: [],
+      restoresSessions: false,
+    },
+  };
+  const provider = {
+    providerId: "codex",
+    runnerIntegrationId: "plugin",
+    implementationVersion: implementation.version,
+    implementation,
+    program,
+    settingsSnapshotId: "e".repeat(64),
+  };
+  const native = { accountId: account.accountId, bindingId: account.bindingId };
+  for (const allowed of [
+    { ...routed, account: native, provider },
+    { ...routedReview, account: native, agentPackage: program },
+  ])
+    expect(RunnerCommandSchema.safeParse(allowed).success).toBe(true);
+  for (const command of [claude, routed, routedReview])
+    expect(RunnerCommandSchema.parse(command)).toEqual(command);
+  for (const command of [
+    { ...routed, profile: { ...routed.profile, effort: "high" } },
+    { ...routed, profile: { ...routed.profile, model: null } },
+    { ...routed, profile: { ...routed.profile, model: "other/model:free" } },
+    { ...routed, profile: claude.profile },
+    { ...routed, account: { ...account, accountId: "other" } },
+    {
+      ...routed,
+      hooks: [
+        {
+          id: "shell",
+          event: "stop",
+          matcher: null,
+          command: "true",
+          timeoutSeconds: 1,
+          agents: ["codex"],
+          skill: null,
+        },
+      ],
+    },
+    { ...routed, resumeSessionId: "native" },
+    { ...routed, provider },
+    { ...routedReview, agentPackage: program },
+    { ...claude, type: "review", reviewCommand: routedReview.reviewCommand },
+    { ...routedReview, fallback: true },
+    { ...routedReview, reviewCommand: undefined },
+    { ...common, type: "probe", account, profile: routed.profile },
+    { ...common, type: "login_check", account, agent: route.agent },
+  ])
+    expect(RunnerCommandSchema.safeParse(command).success).toBe(false);
+});
+
+test("the signed route has one exact free model and no provider settings", () => {
+  for (const patch of [
+    { method: "api-key" },
+    { baseUrl: "https://example.invalid" },
+    { revision: 0 },
+    { revision: 1.5 },
+    ...[
+      "vendor/paid",
+      "openrouter/free:free",
+      "openrouter/auto:free",
+      "../x:free",
+      "x/y/z:free",
+      "x/y:free:free",
+      'x/y"\n:free',
+    ].map((model) => ({ model })),
+  ]) {
+    const invalid = { ...route, ...patch };
+    expect(
+      RunnerCommandSchema.safeParse({
+        ...routed,
+        profile: { ...routed.profile, model: invalid.model },
+        account: { ...account, route: invalid },
+      }).success,
+    ).toBe(false);
+  }
+});
 
 const checks = {
   ...common,

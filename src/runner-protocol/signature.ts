@@ -195,6 +195,8 @@ export function verifyRunnerCommand(
       return { ok: false, reason: "unknown_agent" };
   }
   const named = runnerCommandAccount(command);
+  if (named?.account.route && (!opened.credential?.sealed || !opened.credential.version))
+    return { ok: false, reason: "account_unavailable" };
   if (
     named &&
     (runnerAccountAgentUnsupported(named.agent) ||

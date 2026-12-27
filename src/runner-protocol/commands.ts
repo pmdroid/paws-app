@@ -475,6 +475,23 @@ export const RunnerCommandSchema = z
     }),
   ])
   .refine((command) => {
+    if (!("account" in command) || !command.account?.route) return true;
+    const route = command.account.route;
+    if (command.type !== "run" && command.type !== "review") return false;
+    if (command.profile.agent !== route.agent || command.profile.model !== route.model)
+      return false;
+    return command.type === "run"
+      ? !command.provider &&
+          !command.hooks?.length &&
+          !command.resumeSessionId &&
+          !command.restoreSession &&
+          !command.profile.effort
+      : route.agent === "codex" &&
+          !!command.reviewCommand &&
+          !command.agentPackage &&
+          !command.fallback;
+  })
+  .refine((command) => {
     const pin = "agentPackage" in command ? command.agentPackage : undefined;
     if (!pin) return true;
     const starts =
