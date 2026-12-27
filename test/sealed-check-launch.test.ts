@@ -104,7 +104,7 @@ test.skipIf(!supported || !existsSync("/usr/bin/bwrap"))(
     const result = Bun.spawnSync(
       sealedCheckCommand(
         args,
-        ["/bin/sh", "-c", 'cat /tool/probe; if echo altered > /tool/probe; then exit 9; fi'],
+        ["/bin/sh", "-c", "cat /tool/probe; if echo altered > /tool/probe; then exit 9; fi"],
         [input(file, "verified")],
       ),
     );
