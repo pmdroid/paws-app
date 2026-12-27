@@ -1,7 +1,7 @@
 import { SUPPORTED_AGENTS } from "../core";
-import { opencodeSession } from "./builtins/opencode/session";
-import { claudeSession } from "./builtins/claude/session";
-import { codexSession } from "./builtins/codex/session";
+import { opencodeSession } from "../../packages/plugin-opencode/src/session";
+import { claudeSession } from "../../packages/plugin-claude/src/session";
+import { codexSession } from "../../packages/plugin-codex/src/session";
 
 import { validateAgentProvider } from "./agent-provider";
 import type { AgentProvider } from "./api";
@@ -15,18 +15,18 @@ import {
   type JsonValue,
   type PluginDefinition,
 } from "./api";
-import { createClaudeProvider } from "./builtins/claude";
-import { createCodexProvider } from "./builtins/codex";
-import { createHetznerPackage, isHetznerVmPlugin } from "./builtins/hetzner/package";
-import { createOpencodeProvider } from "./builtins/opencode";
-import { createJiraIssueSource } from "./builtins/jira";
+import { createClaudeProvider } from "../../packages/plugin-claude/src/plugin";
+import { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
+import { createHetznerPackage, isHetznerVmPlugin } from "../../packages/plugin-hetzner/src/package";
+import { createOpencodeProvider } from "../../packages/plugin-opencode/src/plugin";
+import { createJiraIssueSource } from "../../packages/plugin-jira/src/plugin";
 import { VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
 export { pluginSettingsOf, runSettingsOf, usesOldSettings, vmPluginKey, vmKeyOf } from "./settings";
 
-export { loadHootIntegration, type HootConfig } from "./builtins/hoot/settings";
-export { createHootApp } from "./builtins/hoot";
+export { loadHootIntegration, type HootConfig } from "../../packages/plugin-hoot/src/settings";
+export { createHootApp } from "../../packages/plugin-hoot/src/plugin";
 export {
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
@@ -215,7 +215,11 @@ export {
   POST_UPDATE_PROMPT,
 } from "./builtins/implement/prompt";
 export { reviewStage } from "./builtins/review";
-export { createExeDevVmPlugin, exeDevVmDefinition, exeDevVmSettings } from "./builtins/exe-dev";
+export {
+  createExeDevVmPlugin,
+  exeDevVmDefinition,
+  exeDevVmSettings,
+} from "../../packages/plugin-exe-dev/src/plugin";
 export {
   BOAT_ENDPOINT,
   createBoat,
@@ -228,7 +232,7 @@ export {
   boatVmDefinition,
   boatVmSettings,
   type BoatVmBootstrap,
-} from "./builtins/boat";
+} from "../../packages/plugin-boat/src/plugin";
 
 /* Why: These VM providers keep their own settings for the whole installation, so Paws starts them with access to those. */
 export const SETUP_VM_PACKAGES = [
@@ -242,7 +246,7 @@ export {
   hetznerVmTokenSettings,
   inspectHetznerServerType,
   type HetznerServerTypeFacts,
-} from "./builtins/hetzner";
+} from "../../packages/plugin-hetzner/src/plugin";
 
 export {
   createJiraIssueSource,
@@ -250,7 +254,7 @@ export {
   JIRA_DELIVERY_HEADER,
   JIRA_SIGNATURE_HEADER,
   type JiraIssueSourceOptions,
-} from "./builtins/jira";
+} from "../../packages/plugin-jira/src/plugin";
 
 export function builtinIssueSources(): IssueSource[] {
   return [createJiraIssueSource()];
@@ -296,13 +300,13 @@ export type { PluginSettingsSpec } from "./api";
 export { agentSignIn } from "./agent-provider";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
-export { parquetExporter } from "./builtins/parquet";
+export { parquetExporter } from "../../packages/plugin-cost-export/src/plugin";
 export {
   createOpenTelemetryExporter,
   type ExporterConfig,
   type ExporterLoaders,
   type ExporterSet,
-} from "./builtins/opentelemetry";
+} from "../../packages/plugin-opentelemetry/src/plugin";
 export type * from "./exporter-api";
 
 const agentSessions = { claude: claudeSession, codex: codexSession, opencode: opencodeSession };
@@ -358,9 +362,9 @@ export function createAgentProviderRegistry(options: {
 }
 
 export { createClaudeProvider, createCodexProvider, createOpencodeProvider };
-export { checkClaudeToken } from "./builtins/claude";
+export { checkClaudeToken } from "../../packages/plugin-claude/src/plugin";
 
-export { createGoogleAiPlanProvider } from "./builtins/opencode/google-ai-plan";
+export { createGoogleAiPlanProvider } from "../../packages/plugin-opencode/src/google-ai-plan";
 export function builtinAgentProviders(
   now = Date.now,
   check?: (token: string) => Promise<boolean>,
@@ -372,9 +376,9 @@ export function builtinAgentProviders(
     createOpencodeProvider(undefined, now, request),
   ];
 }
-export { boatCatalogue } from "./builtins/boat/catalogue";
-export { exeDevCatalogue } from "./builtins/exe-dev/catalogue";
-export { hetznerCatalogue } from "./builtins/hetzner/catalogue";
+export { boatCatalogue } from "../../packages/plugin-boat/src/catalogue";
+export { exeDevCatalogue } from "../../packages/plugin-exe-dev/src/catalogue";
+export { hetznerCatalogue } from "../../packages/plugin-hetzner/src/catalogue";
 
 export {
   runVmProviderContract,
@@ -395,5 +399,8 @@ export {
   type PluginInputs,
 } from "./configuration";
 
-export { githubIssuesDefinition, githubIssuesTracker } from "./builtins/github-issues";
+export {
+  githubIssuesDefinition,
+  githubIssuesTracker,
+} from "../../packages/plugin-github-issues/src/plugin";
 export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";

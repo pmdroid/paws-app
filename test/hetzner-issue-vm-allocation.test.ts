@@ -7,7 +7,7 @@ import {
   recordIssueVmAllocation,
   reserveIssueVmAllocation,
 } from "../src/issue-vm/vm-allocation";
-import type { HetznerSetupDeps } from "../src/plugins/builtins/hetzner/setup";
+import type { HetznerSetupDeps } from "../packages/plugin-hetzner/src/setup";
 import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { issueVmSpendSteps } from "../src/issue-vm/spend";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
