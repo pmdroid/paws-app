@@ -5,7 +5,9 @@ import { join } from "node:path";
 
 const CHILD_TIMEOUT_MS = 120_000;
 
-test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
+test.concurrent.skipIf(
+  process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0,
+)(
   "Paws.stop preserves a real runner mid-implementation, mid-review and mid-answer",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-restart-e2e-"));
@@ -40,8 +42,10 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
 for (const [stop, phase] of [
   ["crash", "running"],
   ["graceful", "preparing"],
-] as const)
-  test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0)(
+] as const) {
+  test.concurrent.skipIf(
+    process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0,
+  )(
     `runner ${stop} during ${phase} recovers from its branch through the real runtime`,
     async () => {
       const root = mkdtempSync(join(tmpdir(), "paws-runner-restart-e2e-"));
@@ -79,3 +83,4 @@ for (const [stop, phase] of [
     },
     CHILD_TIMEOUT_MS + 10_000,
   );
+}

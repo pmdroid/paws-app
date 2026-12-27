@@ -43,11 +43,7 @@ function graphSelected(selected: TestPlan): string[] {
   );
 }
 
-const proofTests = [
-  "test/bench-closeout.test.ts",
-  "test/conflict-checks-gate.test.ts",
-  "test/merge-repeated-failure.test.ts",
-];
+const proofTests = ["test/conflict-checks-gate.test.ts"];
 
 test("an unrelated browser script does not pull in the proof harness tests", async () => {
   const selected = await plan("scripts/verify-dashboard-ui.ts");

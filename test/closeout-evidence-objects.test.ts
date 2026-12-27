@@ -357,16 +357,14 @@ test("a startup upload that loses to a concurrent publish keeps the published co
   const { db, s3, objects, homeB, storageA, storageB } = await setup();
   const publisher = { root: await closeoutRun(db, homeB), objects };
   writeFileSync(join(publisher.root, ITEM, ...LOG.split("/")), "acme published meanwhile\n");
-  let raced = false;
+  let published: Promise<number> | null = null;
   const racing = () => {
     const sealed = objects();
     return {
       ...sealed,
       async write(key: string, bytes: Uint8Array) {
-        if (!raced) {
-          raced = true;
-          await publishCloseoutEvidence(db, publisher, ITEM);
-        }
+        published ??= publishCloseoutEvidence(db, publisher, ITEM);
+        await published;
         await sealed.write(key, bytes);
       },
     };
