@@ -1,22 +1,26 @@
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RunnerBrowser } from "../../runner-protocol";
+import { sealedCheckCommand } from "../sealed-launch";
+import { trustedCheckInstall } from "../isolated-guest";
 
 const byteLimit = 10 * 1024 * 1024;
 const runtime = createRequire(import.meta.url);
 const child = fileURLToPath(new URL("./child.ts", import.meta.url));
 
-export function browserSandboxArgs(
-  cwd: string,
-  scratch: string,
-  bun: string,
-  playwright: string,
-  entry: string,
-) {
+export function browserSandboxArgs(cwd: string, bun: string, playwright: string) {
   const mounts = [
     "/usr",
     "/bin",
@@ -58,14 +62,10 @@ export function browserSandboxArgs(
     "--ro-bind",
     playwright,
     "/driver/node_modules/playwright-core",
-    "--ro-bind",
-    entry,
-    "/driver/child.ts",
     "--bind",
     cwd,
     "/work",
-    "--bind",
-    scratch,
+    "--dir",
     "/scratch",
     "--setenv",
     "HOME",
@@ -75,21 +75,15 @@ export function browserSandboxArgs(
     "/usr/local/bin:/usr/bin:/bin",
     "--chdir",
     "/work",
-    "--",
-    "/driver/bun",
-    "--no-env-file",
-    "--config=/dev/null",
-    "/driver/child.ts",
   ];
 }
 
 export async function runBrowser(request: RunnerBrowser, cwd: string, signal: AbortSignal) {
-  const bwrap = Bun.which("bwrap", { PATH: "/usr/bin:/bin" });
-  if (!bwrap) throw new Error("Browser checks need bubblewrap on the runner.");
+  if (!Bun.which("bwrap", { PATH: "/usr/bin:/bin" }))
+    throw new Error("Browser checks need bubblewrap on the runner.");
   const scratch = mkdtempSync(join(tmpdir(), "paws-browser-"));
   try {
-    writeFileSync(
-      join(scratch, "request.json"),
+    const content = Buffer.from(
       JSON.stringify({
         ...request,
         scriptGzip: undefined,
@@ -97,23 +91,44 @@ export async function runBrowser(request: RunnerBrowser, cwd: string, signal: Ab
           maxOutputLength: 1024 * 1024,
         }).toString("utf8"),
       }),
-      {
-        mode: 0o600,
-        flag: "wx",
-      },
     );
-    const bun = realpathSync(process.execPath);
-    const playwright = dirname(runtime.resolve("playwright-core/package.json"));
-    const running = Bun.spawn(
-      [bwrap, ...browserSandboxArgs(realpathSync(cwd), scratch, bun, playwright, child)],
-      {
-        env: { PATH: "/usr/bin:/bin" },
-        stdout: "pipe",
-        stderr: "ignore",
-        stdin: "ignore",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
-      },
+    const requestPath = join(scratch, "request.json");
+    writeFileSync(requestPath, content, { mode: 0o600, flag: "wx" });
+    const bun = trustedCheckInstall(process.execPath);
+    const playwright = trustedCheckInstall(
+      dirname(runtime.resolve("playwright-core/package.json")),
+      true,
     );
+    const entry = trustedCheckInstall(child);
+    const source = readFileSync(entry);
+    const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+    const args = sealedCheckCommand(
+      browserSandboxArgs(realpathSync(cwd), bun, playwright),
+      ["/driver/bun", "--no-env-file", "--config=/dev/null", "/driver/child.ts"],
+      [
+        {
+          source: requestPath,
+          dest: "/scratch/request.json",
+          sha256: digest(content),
+          sizeBytes: content.length,
+          mode: "0400",
+        },
+        {
+          source: entry,
+          dest: "/driver/child.ts",
+          sha256: digest(source),
+          sizeBytes: source.length,
+          mode: "0400",
+        },
+      ],
+    );
+    const running = Bun.spawn(args, {
+      env: { PATH: "/usr/bin:/bin" },
+      stdout: "pipe",
+      stderr: "ignore",
+      stdin: "ignore",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
+    });
     const chunks: Uint8Array[] = [];
     let length = 0;
     try {

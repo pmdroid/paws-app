@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import type { CandidateSide, JsonValue, ObservationHandle, PageObservation } from "../plugins";
@@ -54,7 +55,10 @@ async function browserResult(
     report.output.path !== "browser.out"
   )
     throw new Error("The browser check did not return complete observations.");
-  const rows = rowsSchema.parse(JSON.parse(await output.text()));
+  const raw = Buffer.from(await output.arrayBuffer());
+  if (createHash("sha256").update(raw).digest("hex") !== report.output.sha256)
+    throw new Error("The browser check output checksum does not match its receipt.");
+  const rows = rowsSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)));
   if (
     rows.length !== paths.length ||
     new Set(rows.map((entry) => entry.path)).size !== paths.length ||

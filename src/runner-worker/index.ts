@@ -227,6 +227,7 @@ import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
 import { runTool, type ToolTransport } from "./tool";
 import { runBrowser } from "./browser";
+import { assertIsolatedCheckGuest } from "./isolated-guest";
 import { compactAcpEvent } from "./compact";
 import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
 import {
@@ -1873,7 +1874,8 @@ export async function executeRunnerCommand(
     phase("checkout");
     enterPhase("mise");
     const installed =
-      options.preserveStalled || (checks && command.tool !== undefined)
+      options.preserveStalled ||
+      (checks && (command.tool !== undefined || command.browser !== undefined))
         ? { binPaths: [] }
         : await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
@@ -1885,6 +1887,7 @@ export async function executeRunnerCommand(
       const name = command.browser ? "browser" : command.tool!.name;
       const started = Date.now();
       if (command.browser) {
+        assertIsolatedCheckGuest(ISSUE_VM_MARKER);
         const expected = command.browser.head;
         if (command.browser.on === "base")
           await invokeGit(["-C", worktree, "checkout", "--detach", expected]);
@@ -1907,6 +1910,14 @@ export async function executeRunnerCommand(
             ...options.toolTransport,
           });
       options.signal!.throwIfAborted();
+      if (
+        command.browser &&
+        ((await invokeGit(["-C", worktree, "rev-parse", "HEAD"])).trim() !== command.browser.head ||
+          (
+            await invokeGit(["-C", worktree, "status", "--porcelain", "--untracked-files=no"])
+          ).trim())
+      )
+        throw new Error("Browser candidate changed while it was being checked");
       const { bytes, ...report } = ran;
       const output = RunnerArtifactSchema.parse({
         id: randomUUID(),
