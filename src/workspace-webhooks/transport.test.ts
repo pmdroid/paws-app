@@ -1,4 +1,4 @@
-import { tailscalePlugin } from "../../test/network-fixture";
+import { testTailnet, testTailnetV6, tailscalePlugin } from "../../test/network-fixture";
 import { expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { postWebhook, webhookUrl } from "./transport";
@@ -89,7 +89,7 @@ test("pins validated DNS and TLS name, signs actual bytes, refuses redirects and
 
 test("delivers to a tailnet hostname only when every answer is a Tailscale address", async () => {
   const networks = [tailscalePlugin().addresses!];
-  const tailnet = { ...input, url: "https://hoot.tail1234.ts.net/hooks" };
+  const tailnet = { ...input, url: `https://hoot.${testTailnet}/hooks` };
   const targets: string[] = [];
   const post = (async (target: string | URL) => {
     targets.push(target.toString());
@@ -101,7 +101,7 @@ test("delivers to a tailnet hostname only when every answer is a Tailscale addre
     await postWebhook(tailnet, { networks, resolve: answer([["100.92.102.4", 4]]), post }),
   ).toBe(204);
   expect(
-    await postWebhook(tailnet, { networks, resolve: answer([["fd7a:115c:a1e0::1", 6]]), post }),
+    await postWebhook(tailnet, { networks, resolve: answer([[testTailnetV6, 6]]), post }),
   ).toBe(204);
   for (const addresses of [
     [["10.0.0.5", 4]],
@@ -117,7 +117,7 @@ test("delivers to a tailnet hostname only when every answer is a Tailscale addre
   await expect(
     postWebhook(input, { networks, resolve: answer([["100.92.102.4", 4]]), post }),
   ).rejects.toThrow();
-  expect(targets).toEqual(["https://100.92.102.4/hooks", "https://[fd7a:115c:a1e0::1]/hooks"]);
+  expect(targets).toEqual(["https://100.92.102.4/hooks", `https://[${testTailnetV6}]/hooks`]);
 });
 
 test("private webhook names and DNS answers must belong to the same network", async () => {

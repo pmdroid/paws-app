@@ -1,4 +1,4 @@
-import { tailscalePlugin } from "./network-fixture";
+import { testTailnet, tailscalePlugin } from "./network-fixture";
 import { isPrivateAddress } from "../src/network";
 import { expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   ensureLayout,
   pawsPaths,
+  readTailscaleAuthKey,
   tailscaleAuthKeyPath,
   tailscaleAuthKeyStatus,
   readVmProviderToken,
@@ -14,7 +15,7 @@ import {
   vmProviderTokenStatus,
 } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
-import { ProvisioningError, tailscaleAuthKeyReader } from "../src/provisioning";
+import { ProvisioningError } from "../src/provisioning";
 import { createFakeExeDev, FAKE_UNSCRIPTED_EXIT } from "./fake-exe-dev";
 
 async function code(promise: Promise<unknown>): Promise<string> {
@@ -191,7 +192,7 @@ test("the token reader reads ~/.paws/secrets/exe-dev-token through readSecretFil
 test("the auth key reader reads ~/.paws/secrets/tailscale-authkey through readSecretFile", () => {
   const home = mkdtempSync(join(tmpdir(), "paws-tailscale-"));
   ensureLayout(pawsPaths(home));
-  const read = tailscaleAuthKeyReader(home);
+  const read = () => readTailscaleAuthKey(home);
   expect(tailscaleAuthKeyPath(home)).toBe(join(pawsPaths(home).secretsDir, "tailscale-authkey"));
   expect(tailscaleAuthKeyStatus(home)).toBe("absent");
   expect(read()).toBeNull();
@@ -210,7 +211,7 @@ test("the auth key reader reads ~/.paws/secrets/tailscale-authkey through readSe
 
 test("only the selected plugin adds a host suffix", () => {
   const networks = [tailscalePlugin().addresses!];
-  expect(isPrivateAddress("agentbox.example.ts.net")).toBe(false);
-  expect(isPrivateAddress("AGENTBOX.EXAMPLE.TS.NET.", networks)).toBe(true);
-  expect(isPrivateAddress("ts.net.example.com", networks)).toBe(false);
+  expect(isPrivateAddress("agentbox." + testTailnet)).toBe(false);
+  expect(isPrivateAddress("AGENTBOX." + testTailnet.toUpperCase() + ".", networks)).toBe(true);
+  expect(isPrivateAddress(testTailnet + ".example.com", networks)).toBe(false);
 });

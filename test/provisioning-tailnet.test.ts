@@ -14,7 +14,7 @@ import { detaching, fakeClock } from "./provisioning-detached";
 
 const VM = "ada-paws";
 const AUTHKEY = "tskey-auth-kAbCdEf1CNTRL-0123456789abcdefGHIJKLmnopqrstuv";
-const PAWS = "https://agentbox.taile07e4.ts.net:8787";
+const PAWS = "https://agentbox.wg.internal:8787";
 const KEY = generateKeyPairSync("rsa", { modulusLength: 3072 });
 const PUBLIC_PEM = KEY.publicKey.export({ type: "spki", format: "pem" }).toString();
 
@@ -92,7 +92,7 @@ function simulate(state: Partial<Vm> = {}): { exe: FakeExeDev; vm: Vm } {
       ? {}
       : {
           exitCode: vm.reachExit,
-          stderr: "cannot resolve agentbox.taile07e4.ts.net\n",
+          stderr: "cannot resolve agentbox.wg.internal\n",
         },
   );
   exe.scriptExec(VM, /apt-get install -y .* systemd-resolved/, () => ({}));
@@ -129,7 +129,7 @@ function options(
     runnerVersion: "1.4.0",
     installer: "#!/bin/sh\n",
     mise: { version: "2026.10.18", sha256: "0".repeat(64) },
-    runnerApiUrl: "https://agentbox.taile07e4.ts.net:8788",
+    runnerApiUrl: "https://agentbox.wg.internal:8788",
     controlPlaneUrl: PAWS,
     serverCa: null,
     network: tailscalePlugin(authKey).join,
@@ -197,11 +197,11 @@ test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins,
     `> ${BOOTSTRAP_AUTHKEY_FILE}.part && mv -f ${BOOTSTRAP_AUTHKEY_FILE}.part ${BOOTSTRAP_AUTHKEY_FILE}`,
   );
   expect(sent[5]).not.toContain("/dev/stdin");
-  expect(sent[6]).toContain("host='agentbox.taile07e4.ts.net'");
-  expect(sent[6]).toContain("url='https://agentbox.taile07e4.ts.net:8787/health'");
+  expect(sent[6]).toContain("host='agentbox.wg.internal'");
+  expect(sent[6]).toContain("url='https://agentbox.wg.internal:8787/health'");
   expect(sent[7]).toContain("getent hosts probe.localhost");
   expect(sent[7]).toContain("github.com");
-  expect(sent[7]).toContain("agentbox.taile07e4.ts.net");
+  expect(sent[7]).toContain("agentbox.wg.internal");
   expect(vm.backend).toBe("Running");
 });
 
@@ -262,7 +262,7 @@ test("an expired or revoked auth key fails the tailnet step with how to replace 
   const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("network");
   expect(error.message).toBe(
-    "ada-paws: network credential rejected. Replace it on Workspace › Runner VMs.",
+    "ada-paws: network credential rejected. Replace it on Workspace › Plugins.",
   );
   expect(error.join).toBe("rejected");
 });
@@ -365,7 +365,7 @@ test("a VM that cannot reach Paws after the join is a clear tailnet failure", as
   const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("network");
   expect(error.message).toBe(
-    "ada-paws: network: the VM cannot reach this Paws at https://agentbox.taile07e4.ts.net:8787 (exit 2): cannot resolve agentbox.taile07e4.ts.net",
+    "ada-paws: network: the VM cannot reach this Paws at https://agentbox.wg.internal:8787 (exit 2): cannot resolve agentbox.wg.internal",
   );
 });
 

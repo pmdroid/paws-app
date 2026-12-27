@@ -9,7 +9,7 @@ import { createFakeExeDev } from "./fake-exe-dev";
 import { detaching, fakeClock } from "./provisioning-detached";
 
 const VM = "ada-paws";
-const PAWS = "https://agentbox.taile07e4.ts.net:8787";
+const PAWS = "https://agentbox.wg.internal:8787";
 const canRunSh = process.platform !== "win32" && existsSync("/bin/sh");
 const bin = mkdtempSync(join(tmpdir(), "paws-reach-"));
 
@@ -46,7 +46,7 @@ async function reachScript(): Promise<string> {
     runnerVersion: "1.4.0",
     installer: "#!/bin/sh\n",
     mise: { version: "2026.10.18", sha256: "0".repeat(64) },
-    runnerApiUrl: "https://agentbox.taile07e4.ts.net:8788",
+    runnerApiUrl: "https://agentbox.wg.internal:8788",
     controlPlaneUrl: PAWS,
     serverCa: null,
     network: tailscalePlugin(() => "tskey-auth-kAbCdEf1CNTRL-0123").join,
@@ -100,5 +100,5 @@ test.skipIf(!canRunSh)("a proxy's 502 page is not Paws and fails with exit 3", a
 test.skipIf(!canRunSh)("an unresolvable host fails with exit 2", async () => {
   const result = run(await reachScript(), { resolves: false, status: 200, body: paws(true) });
   expect(result.exitCode).toBe(2);
-  expect(result.stderr).toBe("cannot resolve agentbox.taile07e4.ts.net\n");
+  expect(result.stderr).toBe("cannot resolve agentbox.wg.internal\n");
 });

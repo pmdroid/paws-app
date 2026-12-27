@@ -3,10 +3,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { tailscaleAuthKeyPath } from "../../src/config";
+import { readTailscaleAuthKey, tailscaleAuthKeyPath } from "../../src/config";
 import { saveSecret } from "../../src/credentials";
 import { vmProviderCheckSteps } from "../../src/db";
-import { tailscaleAuthKeyReader } from "../../src/provisioning";
+
 import { createFakeTailscale, checkTailnetSetup, createTailnetKeys } from "./src";
 import { createVmProviderChecks, recordTailnetJoin } from "../../src/vm-provider-checks";
 import { describePglite, type PgliteTestDb } from "../../test/pglite-fixtures";
@@ -24,7 +24,10 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
   const home = mkdtempSync(join(tmpdir(), "paws-tailnet-check-"));
   homes.push(home);
   const tailscale = createFakeTailscale();
-  const keys = createTailnetKeys({ read: tailscaleAuthKeyReader(home), fetch: tailscale.fetch });
+  const keys = createTailnetKeys({
+    read: () => readTailscaleAuthKey(home),
+    fetch: tailscale.fetch,
+  });
   testNetwork(handle.db, home);
   const checks = createVmProviderChecks({
     db: handle.db,

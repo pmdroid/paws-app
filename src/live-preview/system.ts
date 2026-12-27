@@ -48,7 +48,12 @@ export function listeningInodes(table: string, port: number): string[] {
         fields[3] === "0A" &&
         Number.parseInt(fields[1]!.split(":")[1] ?? "", 16) === port,
     )
-    .map((fields) => fields[9]!);
+    .map((fields) => {
+      // Security: A preview that ignores HOST and binds every interface must be stopped.
+      if (/^0+:/.test(fields[1]!))
+        throw new Error("Preview must listen on HOST, not all interfaces.");
+      return fields[9]!;
+    });
 }
 
 function alive(pid: number): boolean {

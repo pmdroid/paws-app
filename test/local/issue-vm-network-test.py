@@ -116,11 +116,11 @@ class Rules(unittest.TestCase):
 
     def test_the_relay_forwards_only_the_paws_runner_urls_over_the_tailnet(self):
         config = pathlib.Path(tempfile.mkdtemp()) / "config.json"
-        config.write_text(json.dumps({"controlPlaneUrl": "https://paws.example.ts.net:8787", "runnerApiUrl": "https://paws.example.ts.net:8788/v1", "agentUser": "paws-agent"}))
-        resolve = lambda host, port, *rest: [(2, 1, 6, "", ({"paws.example.ts.net": "100.90.1.2", "api.example.ts.net": "100.90.1.3"}[host], port))] if host.endswith(".ts.net") else []
+        config.write_text(json.dumps({"controlPlaneUrl": "https://paws.example.test:8787", "runnerApiUrl": "https://paws.example.test:8788/v1", "agentUser": "paws-agent"}))
+        resolve = lambda host, port, *rest: [(2, 1, 6, "", ({"paws.example.test": "100.90.1.2", "api.example.test": "100.90.1.3"}[host], port))] if host.endswith(".example.test") else []
         relay = self.network.paws_relay(config, resolve)
         self.assertEqual(relay, [("10.199.0.1", "100.90.1.2", 8787), ("10.199.0.1", "100.90.1.2", 8788)])
-        config.write_text(json.dumps({"controlPlaneUrl": "ftp://paws.example.ts.net", "runnerApiUrl": "https://elsewhere:9000"}))
+        config.write_text(json.dumps({"controlPlaneUrl": "ftp://paws.example.test", "runnerApiUrl": "https://elsewhere:9000"}))
         self.assertEqual(self.network.paws_relay(config, resolve), [])
         self.assertEqual(self.network.paws_relay(config.parent / "missing.json", resolve), [])
         ruleset, _ = self.network.render([1], LINKS, ROUTES, relay)
@@ -136,14 +136,14 @@ class Rules(unittest.TestCase):
 
     def test_two_https_servers_on_443_each_keep_their_own_forward(self):
         config = pathlib.Path(tempfile.mkdtemp()) / "config.json"
-        config.write_text(json.dumps({"controlPlaneUrl": "https://paws.example.ts.net", "runnerApiUrl": "https://api.example.ts.net"}))
-        resolve = lambda host, port, *rest: [(2, 1, 6, "", ({"paws.example.ts.net": "100.90.1.2", "api.example.ts.net": "100.90.1.3"}[host], port))]
+        config.write_text(json.dumps({"controlPlaneUrl": "https://paws.example.test", "runnerApiUrl": "https://api.example.test"}))
+        resolve = lambda host, port, *rest: [(2, 1, 6, "", ({"paws.example.test": "100.90.1.2", "api.example.test": "100.90.1.3"}[host], port))]
         relay = self.network.paws_relay(config, resolve)
         self.assertEqual(relay, [("10.199.0.1", "100.90.1.3", 443), ("10.199.0.2", "100.90.1.2", 443)])
         ruleset, _ = self.network.render([1], LINKS, ROUTES, relay)
         self.assertIn('iifname "pawsvm*" ip daddr 10.199.0.1 tcp dport 443 dnat ip to 100.90.1.3', ruleset)
         self.assertIn('iifname "pawsvm*" ip daddr 10.199.0.2 tcp dport 443 dnat ip to 100.90.1.2', ruleset)
-        self.assertEqual(self.network.relay_hosts(self.network.paws_endpoints(config)), {"api.example.ts.net": "10.199.0.1", "paws.example.ts.net": "10.199.0.2"})
+        self.assertEqual(self.network.relay_hosts(self.network.paws_endpoints(config)), {"api.example.test": "10.199.0.1", "paws.example.test": "10.199.0.2"})
 
     def test_the_relay_carries_the_enrollment_and_runner_addresses_and_never_the_dashboard(self):
         config = pathlib.Path(tempfile.mkdtemp()) / "config.json"

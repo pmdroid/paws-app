@@ -118,7 +118,7 @@ export const RUNNER_CONFIG_PATH = "/etc/paws-runner/config.json";
 const ISSUE_VM_MARKER = "/etc/paws-runner/issue-vm";
 export const BOOTSTRAP_MISE_PATH = "/usr/local/bin/mise";
 export const BOOTSTRAP_TAILNET_KEY = `${BOOTSTRAP_STAGE_DIR}/tailnet-key.pem`;
-export const BOOTSTRAP_AUTHKEY_FILE = `${BOOTSTRAP_STAGE_DIR}/tailscale-authkey`;
+export const BOOTSTRAP_AUTHKEY_FILE = `${BOOTSTRAP_STAGE_DIR}/network-credential`;
 export const BOOTSTRAP_LOG_DIR = "/var/log/paws-bootstrap";
 const RUNNER_BINARY = "/opt/paws-runner/bin/paws-runner";
 const RUNNER_SERVICE = "paws-runner.service";
@@ -277,7 +277,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
           stage,
           vm +
             (refused === "rejected"
-              ? ": network credential rejected. Replace it on Workspace › Runner VMs."
+              ? ": network credential rejected. Replace it on Workspace › Plugins."
               : ": the VM is waiting for network approval."),
           { join: refused },
         );
@@ -634,14 +634,10 @@ function checkVm(step: BootstrapStep, vm: unknown): asserts vm is string {
   if (!isVmName(vm)) throw new BootstrapError(step, "The VM name is not valid.");
 }
 
-/* Security: Only a refusal built by Paws' own key source names a join outcome; its message holds no key. */
+/* Security: Only use the structured refusal. A credential provider error message can contain secrets. */
 function keyRefusal(error: unknown): TailnetJoinFailure | null {
   const join = (error as { name?: unknown; join?: unknown } | null)?.join;
-  return error instanceof Error &&
-    error.name === "TailnetKeyError" &&
-    (join === "rejected" || join === "failed")
-    ? join
-    : null;
+  return error instanceof Error && (join === "rejected" || join === "failed") ? join : null;
 }
 
 function failure(

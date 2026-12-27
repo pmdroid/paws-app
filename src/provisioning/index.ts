@@ -1,5 +1,3 @@
-import { readTailscaleAuthKey } from "../config";
-
 export {
   ACCOUNT_HOMES_TMPFS_COMMAND,
   enableIssueSwap,
@@ -56,8 +54,3 @@ export type {
   VmState,
   VmTokenReader,
 } from "./types";
-
-// Why: Reads the `tailscale-authkey` key each time, so a key saved later is picked up.
-export function tailscaleAuthKeyReader(home: string): () => string | null {
-  return () => readTailscaleAuthKey(home);
-}

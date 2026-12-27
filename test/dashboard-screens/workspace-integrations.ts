@@ -147,7 +147,7 @@ const local = {
         connectedAt: now - 86_400_000,
         problem: null,
         webhookPath: "/webhooks/issues/linear",
-        webhookUrl: "https://agentbox.example.ts.net/webhooks/issues/linear",
+        webhookUrl: "https://agentbox.example.test/webhooks/issues/linear",
         settings: {
           schema: {
             type: "object",

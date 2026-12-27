@@ -1,3 +1,4 @@
+import { testTailnet } from "../packages/plugin-tailscale/test-addresses";
 import { tailscalePlugin } from "./network-fixture";
 import { PINNED_TAILSCALE } from "../packages/plugin-tailscale/src/join";
 import { expect, test } from "bun:test";
@@ -157,10 +158,10 @@ test("the newest runner comes from the package repository, and GitHub is never a
   }
 });
 
-test("a Paws on a .ts.net host without a Tailscale auth key is refused before any exe.dev call", async () => {
+test("a Paws on a tailnet host without a Tailscale auth key is refused before any exe.dev call", async () => {
   for (const publicUrl of [
-    "https://agentbox.taile07e4.ts.net:8787",
-    "https://AGENTBOX.TAILE07E4.TS.NET",
+    `https://agentbox.${testTailnet}:8787`,
+    `https://AGENTBOX.${testTailnet.toUpperCase()}`,
   ]) {
     const { value, exeDev } = source({ publicUrl, network: keys(null) });
     await expect(createIssueVmBootstrap(value)("exe-dev")).rejects.toThrow(/Workspace › Plugins/);
@@ -178,7 +179,7 @@ test("a cloud VM refuses a loopback URL even without a plugin", async () => {
 });
 test("with an auth key the bootstrap joins the VM to the tailnet with the pinned Tailscale", async () => {
   const { value, exeDev } = source({
-    publicUrl: "https://agentbox.taile07e4.ts.net:8787",
+    publicUrl: `https://agentbox.${testTailnet}:8787`,
     network: keys("tskey-auth-kAbCdEf1CNTRL-0123456789"),
   });
   const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
@@ -188,8 +189,8 @@ test("with an auth key the bootstrap joins the VM to the tailnet with the pinned
   expect(commands.some((command) => command.includes("tskey-"))).toBe(false);
 });
 
-test("a .ts.net PAWS_RUNNER_URL needs an auth key and becomes the runner API URL", async () => {
-  const runnerUrl = "https://paws.example.ts.net:8788";
+test("a tailnet PAWS_RUNNER_URL needs an auth key and becomes the runner API URL", async () => {
+  const runnerUrl = `https://paws.${testTailnet}:8788`;
   const refused = source({ runnerUrl, network: keys(null) });
   await expect(createIssueVmBootstrap(refused.value)("exe-dev")).rejects.toThrow(
     /PAWS_RUNNER_URL is on your tailnet/,
@@ -324,7 +325,10 @@ test("with an enrollment address the VM gets that address and the CA, never the 
 });
 
 test("a tailnet enrollment address without the Tailscale key names its own setting", async () => {
-  const { value } = source({ network: keys(null), enrollmentUrl: "https://box.tail1.ts.net:8789" });
+  const { value } = source({
+    network: keys(null),
+    enrollmentUrl: `https://box.${testTailnet}:8789`,
+  });
   await expect(createIssueVmBootstrap(value)("exe-dev")).rejects.toThrow(
     "PAWS_RUNNER_ENROLLMENT_URL is on your tailnet",
   );

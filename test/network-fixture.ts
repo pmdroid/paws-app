@@ -20,3 +20,4 @@ export function testNetwork(db: object, home: string) {
     urls: [],
   });
 }
+export { testTailnet, testTailnetV6 } from "../packages/plugin-tailscale/test-addresses";

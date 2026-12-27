@@ -147,8 +147,8 @@ describe("public HTTPS terminated by a proxy", () => {
     });
 
     test("a runner certificate that does not cover PAWS_RUNNER_URL fails startup", async () => {
-      await expect(start({ PAWS_RUNNER_URL: "https://paws.example.ts.net:8788" })).rejects.toThrow(
-        "Runner HTTPS certificate does not cover paws.example.ts.net",
+      await expect(start({ PAWS_RUNNER_URL: "https://paws.example.test:8788" })).rejects.toThrow(
+        "Runner HTTPS certificate does not cover paws.example.test",
       );
     });
 
@@ -159,8 +159,8 @@ describe("public HTTPS terminated by a proxy", () => {
         validateTlsRenewal({ ...env, PAWS_RUNNER_TLS_KEY_PATH: other.PAWS_TLS_KEY_PATH }),
       ).toThrow("Runner TLS certificate and private key must be valid and match");
       expect(() =>
-        validateTlsRenewal({ ...env, PAWS_RUNNER_URL: "https://paws.example.ts.net:8788" }),
-      ).toThrow("paws.example.ts.net");
+        validateTlsRenewal({ ...env, PAWS_RUNNER_URL: "https://paws.example.test:8788" }),
+      ).toThrow("paws.example.test");
     });
   });
 

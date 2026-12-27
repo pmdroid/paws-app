@@ -200,7 +200,7 @@ Delegate an issue to Paws in Linear, and it starts work on a [folder of this com
    http://127.0.0.1:8787/api/settings/issue-sources/linear/callback
    ```
 
-   If you open Paws at its MagicDNS name, start with `https://<computer>.<tailnet>.ts.net:8787` instead.
+   If you open Paws at its MagicDNS name, start with `https://<full-magicdns-name>:8787` instead.
 
 4. In **Workspace › Integrations**, enter the app's client ID and client secret under Linear, save, and select **Connect**. Approve Paws in Linear.
 5. Open **Settings › Your account**, select **Link** next to Linear, and sign in with your own Linear account. Until you do, Paws starts nothing and adds a link to this page to the issue instead.
@@ -219,7 +219,7 @@ Linear can only send webhooks to a public address, and the dashboard must never 
 
    ```sh
    PAWS_WEBHOOK_PORT=8790
-   PAWS_WEBHOOK_URL=https://<computer>.<tailnet>.ts.net
+   PAWS_WEBHOOK_URL=https://<full-magicdns-name>
    ```
 
 2. Point the Funnel at that port. The first time, Tailscale asks you to allow Funnel for your tailnet:
