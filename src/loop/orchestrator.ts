@@ -7450,7 +7450,7 @@ export class Orchestrator {
                   preview,
                   paths as string[],
                   { base, head },
-                  async (command, runner) => {
+                  async (command, pinnedRunner) => {
                     await assertCurrent();
                     await this.waitForTaskRunner(item, head, undefined, deps.signal, assertCurrent);
                     const runId = `stage-browser-${itemPathId(item)}-${crypto.randomUUID()}`;
@@ -7462,7 +7462,7 @@ export class Orchestrator {
                       prompt: "",
                       checksCommand: command,
                       checkToolHead: head,
-                      ...(runner ? { checkRunnerId: runner } : {}),
+                      ...(pinnedRunner ? { checkRunnerId: pinnedRunner } : {}),
                       mainSha: base,
                       worktreePath: runnerWorkspace(this.runnerWaitState(), runId),
                       pawsRoot: this.options.pawsRoot,
