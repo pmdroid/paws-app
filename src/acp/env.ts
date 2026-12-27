@@ -1,7 +1,12 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { journal, journalCaught } from "../journal";
 import { isAbsolute, join, sep } from "node:path";
-import { agentAccessProfile, type AgentCredentialPath } from "./access-profiles";
+import { OpenRouterRouteSchema, type OpenRouterRoute } from "../runner-protocol";
+import {
+  ACCOUNT_SECRET_VARIABLES,
+  agentAccessProfile,
+  type AgentCredentialPath,
+} from "./access-profiles";
 
 export const ALLOWED_AGENT_ENV: readonly string[] = [
   "HOME",
@@ -212,13 +217,31 @@ function readCredential(home: number, path: CredentialPath): Record<string, unkn
   }
 }
 
-export function accountAgentEnv(agent: string, home: string): Record<string, string> {
+export function accountSecretValues(env: Record<string, string>): string[] {
+  return ACCOUNT_SECRET_VARIABLES.flatMap((name) => (env[name] ? [env[name]] : []));
+}
+
+export function accountAgentEnv(
+  agent: string,
+  home: string,
+  route?: OpenRouterRoute,
+): Record<string, string> {
+  if (
+    route !== undefined &&
+    (!OpenRouterRouteSchema.safeParse(route).success || route.agent !== agent)
+  )
+    throw unreadable(keyFile);
   const profile = agentAccessProfile(agent);
   if (!profile) return {};
   const directory = openHome(home);
-  if (directory === null) return {};
+  if (directory === null) {
+    if (route) throw unreadable(keyFile);
+    return {};
+  }
   try {
-    if (profile.oauthVariable) {
+    const credential = readCredential(directory, keyFile);
+    if (!Bun.deepEquals(credential?.route, route, true)) throw unreadable(keyFile);
+    if (!route && profile.oauthVariable) {
       const oauth = readCredential(directory, setup);
       if (oauth) {
         if (
@@ -230,16 +253,35 @@ export function accountAgentEnv(agent: string, home: string): Record<string, str
         return { [profile.oauthVariable]: oauth.token };
       }
     }
-    const credential = readCredential(directory, keyFile);
-    if (credential?.kind !== "api_key" || credential.agent !== agent) return {};
+    if (credential?.kind !== "api_key" || credential.agent !== agent) {
+      if (route) throw unreadable(keyFile);
+      return {};
+    }
     if (
       typeof credential.key !== "string" ||
       credential.key.includes("\0") ||
       !/^\S{1,512}$/.test(credential.key)
     ) {
+      if (route) throw unreadable(keyFile);
       journal(`agent account API key in ${join(home, keyFile)} is malformed; no key set`);
       return {};
     }
+    if (route && "openRouterKeyVariable" in profile)
+      return {
+        [profile.openRouterKeyVariable]: credential.key,
+        [profile.keyVariable]: "",
+        ANTHROPIC_BASE_URL: "https://openrouter.ai/api",
+        ANTHROPIC_MODEL: route.model,
+        ANTHROPIC_DEFAULT_MODEL: route.model,
+        ANTHROPIC_DEFAULT_FABLE_MODEL: route.model,
+        ANTHROPIC_DEFAULT_OPUS_MODEL: route.model,
+        ANTHROPIC_DEFAULT_SONNET_MODEL: route.model,
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: route.model,
+        CLAUDE_CODE_SUBAGENT_MODEL: route.model,
+        CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+      };
     return { [profile.keyVariable]: credential.key };
   } finally {
     closeSync(directory);

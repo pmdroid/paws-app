@@ -192,7 +192,8 @@ export function markRunnerAccountSignedIn(
   owners: RunnerAccountOwners = processOwners(),
   provider?: ProviderCapability,
 ): void {
-  const manifest = ManifestSchema.parse({ ...RunnerAccountSchema.parse(account), agent, provider });
+  const { accountId, bindingId } = RunnerAccountSchema.parse(account);
+  const manifest = ManifestSchema.parse({ accountId, bindingId, agent, provider });
   if (provider && providerHomeAgent(provider) !== agent)
     throw new RunnerAccountHomeError("Provider integration mismatch");
   const current = readManifest(home, false, owners);
@@ -423,6 +424,29 @@ export function runnerAgentCredentials(
           throw new RunnerAccountHomeError("OpenCode requires a tmpfs account root");
       }
       const paths = selected.validate(written);
+      const key = written.find((file) => file.path === profile.key);
+      if (account.route || key) {
+        const invalid = new RunnerAccountHomeError("Agent sign-in is unsafe");
+        if (!key) throw invalid;
+        let value;
+        try {
+          value = JSON.parse(Buffer.from(key.data, "base64").toString());
+        } catch {
+          throw invalid;
+        }
+        if (
+          !Bun.deepEquals(value?.route, account.route, true) ||
+          (account.route &&
+            (written.length !== 1 ||
+              account.route.agent !== agent ||
+              value.agent !== agent ||
+              value.kind !== "api_key" ||
+              typeof value.key !== "string" ||
+              !/^\S{1,512}$/.test(value.key) ||
+              value.key.includes("\0")))
+        )
+          throw invalid;
+      }
       const home = openRunnerAccountHome(agentHome, account, agent, { signIn: true, owners });
       if (tmpfs && !onTmpfs(dirname(home)))
         throw new RunnerAccountHomeError("Agent sign-ins on an issue VM need a tmpfs account root");
