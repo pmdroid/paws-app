@@ -1527,6 +1527,13 @@
       "when": 1798326399179,
       "tag": "0217_workspace_admin_link",
       "breakpoints": true
+    },
+    {
+      "idx": 218,
+      "version": "7",
+      "when": 1798329686165,
+      "tag": "0218_plugin_package_source",
+      "breakpoints": true
     }
   ]
 }
