@@ -1,6 +1,6 @@
 # Run Paws on your own, without GitHub or Linear
 
-A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace: you open the dashboard, install the plugin of one coding agent, sign that agent in, and Paws answers questions, writes plans and makes files. It can also change code in a copy of a [folder on the computer](#work-on-a-folder-of-this-computer), and add the finished change to the folder as a new branch once you accept it. Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
+A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace, though you can [take work from Linear](#work-from-linear): you open the dashboard, install the plugin of one coding agent, sign that agent in, and Paws answers questions, writes plans and makes files. It can also change code in a copy of a [folder on the computer](#work-on-a-folder-of-this-computer), and add the finished change to the folder as a new branch once you accept it. Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
 
 [What a standalone Paws can't do yet](#what-a-standalone-paws-cant-do-yet) lists the limits. To check a whole installation step by step, use the [checklist](#check-the-installation) at the end.
 
@@ -188,13 +188,61 @@ Good to know:
 - Paws brings the commits into the folder before it adds the branch. If the last step is refused, they stay there unused, and Git cleans them up by itself after some time.
 - Paws checks the folder right before it writes. A program that runs as you could still swap the folder in that moment. Don't use a folder that programs you don't trust can change.
 
+## Work from Linear
+
+Delegate an issue to Paws in Linear, and it starts work on a [folder of this computer](#work-on-a-folder-of-this-computer). Only your own issues start work: Paws stays open without sign-in for you alone, and refuses anyone in Linear who isn't linked to you.
+
+1. Add at least one folder under **New work**, as [above](#work-on-a-folder-of-this-computer). An issue from Linear always counts as a code change, so it needs one.
+2. Open **Workspace › Plugins**, select **Install** next to Linear under **Available**, and [restart Paws](#start-paws).
+3. In Linear, open **Settings › API** and create an OAuth application. You need to be an admin of the Linear workspace. The callback URL is the address where you open Paws, followed by a fixed path:
+
+   ```text
+   http://127.0.0.1:8787/api/settings/issue-sources/linear/callback
+   ```
+
+   If you open Paws at its MagicDNS name, start with `https://<computer>.<tailnet>.ts.net:8787` instead.
+
+4. In **Workspace › Integrations**, enter the app's client ID and client secret under Linear, save, and select **Connect**. Approve Paws in Linear.
+5. Open **Settings › Your account**, select **Link** next to Linear, and sign in with your own Linear account. Until you do, Paws starts nothing and adds a link to this page to the issue instead.
+
+Paws now checks Linear for new issues by itself. To have them arrive at once, [let webhooks in](#let-webhooks-in).
+
+With one folder, Paws works there. With several, it asks in the Linear session which one to use, and you answer with its name. The finished change waits on the work's page, where you [review and accept it](#review-and-accept-a-change). Follow the work in the Linear session or on its page in Paws. Paws adds a link to that page only when `PAWS_PUBLIC_URL` is set.
+
+Other people in your Linear workspace can't start work, answer Paws or stop it by message. They can still change the text of an issue you delegated, close it or take Paws off it. Paws follows that, also before the work has started, so delegate only issues where you trust the people who can edit them.
+
+### Let webhooks in
+
+Linear can only send webhooks to a public address, and the dashboard must never have one: whoever reaches it is its owner. So Paws takes webhooks on a second port, which answers nothing else and refuses every delivery without a valid signature. [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) makes that port public.
+
+1. Add two lines to `~/paws.env`, with your computer's name in Tailscale, and restart Paws:
+
+   ```sh
+   PAWS_WEBHOOK_PORT=8790
+   PAWS_WEBHOOK_URL=https://<computer>.<tailnet>.ts.net
+   ```
+
+2. Point the Funnel at that port. The first time, Tailscale asks you to allow Funnel for your tailnet:
+
+   ```sh
+   tailscale funnel --bg 8790
+   ```
+
+3. In **Workspace › Integrations**, copy the **Webhook URL** under Linear. It's there once Linear is connected.
+4. In the Linear app's settings, turn on webhooks, paste the address, and choose **Agent session events**, **Issues**, **Comments** and **Inbox notifications**.
+5. Copy the app's webhook signing secret into **Webhook signing secret** in Paws and save.
+
+Never point the Funnel at `8787`, the dashboard's port. Paws refuses what comes through a Funnel there, but only the webhook port is made for it. Don't use `tailscale funnel --tcp` either: it hides that a request came from outside.
+
+`tailscale funnel status` shows what is public. `tailscale funnel --bg 8790 off` closes it again, and Paws goes back to checking Linear by itself. The webhook port listens only on `127.0.0.1`, so nothing reaches it without the Funnel. If the Funnel uses another public port, `8443` or `10000`, add it to `PAWS_WEBHOOK_URL`.
+
 ## What a standalone Paws can't do yet
 
 - Change a branch that you already have. An accepted change always becomes a new branch, and you merge it yourself.
-- Connect GitHub or Linear while it is open without sign-in. That is why **Workspace › Plugins** lists neither them nor GitHub Issues.
+- Connect GitHub while it is open without sign-in. That is why **Workspace › Plugins** lists neither it nor GitHub Issues.
 - Serve more than one person, or a browser on another computer outside your tailnet. There are no invites.
-- Receive webhooks, or answer scripts and `curl`: only your own browser gets in.
-- Turn into a Paws with sign-in. To use Linear or GitHub, set up a new Paws with an empty database and [workspace access](workspace-access.md); the work of this one stays behind.
+- Answer scripts and `curl`: only your own browser gets in, and signed webhooks on [their own port](#let-webhooks-in).
+- Turn into a Paws with sign-in. To use GitHub, set up a new Paws with an empty database and [workspace access](workspace-access.md); the work of this one stays behind.
 - Run issue VMs on a computer without KVM, unless you use a [cloud provider](create-vm.md#issue-vms) and it can reach your two HTTPS addresses.
 
 Paws still contacts a few other addresses: the Paws and Ubuntu package repositories, your agent's model provider, and public lists of models. It works when the lists can't be reached.

@@ -1,4 +1,4 @@
-import { initializeAccountSettings } from "./account-settings";
+import { initializeAccountSettings, initializeTrackers } from "./account-settings";
 import { clearAllTextDrafts } from "./draft-store";
 import { setWorkspaceReader } from "./workspace-identity";
 import { initializeIssueViewPreference } from "./issue-view-preference";
@@ -230,9 +230,11 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   if (local) {
     renderMarkup(
       root,
-      `<div id="account-settings" data-settings-page="account"></div><section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">This Paws runs on this computer for one owner, so it can't connect Linear or GitHub yet.</p></section>`,
+      `<div id="account-settings" data-settings-page="account"></div><section data-settings-page="integrations">${settingsSection("Service connections")}<p class="settings-empty">This Paws runs on this computer for one owner, so it can't connect GitHub yet.</p></section>`,
     );
-    initializeIssueViewPreference(root.querySelector<HTMLElement>("#account-settings")!);
+    const account = root.querySelector<HTMLElement>("#account-settings")!;
+    initializeTrackers(account, session.csrfToken);
+    initializeIssueViewPreference(account);
     showWorkspaceSettingsPage(page());
     return true;
   }

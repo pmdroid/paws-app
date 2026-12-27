@@ -4,7 +4,7 @@ import { writeAgentSettings } from "./fixture-agent-defaults";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
-import { FakeClock } from "../src/core";
+import { FakeClock, type RepositoryBinding } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -30,7 +30,10 @@ const repositories = ["widgets", "gadgets"].map((repo) => ({
   remoteUrl: `https://github.com/acme/${repo}.git`,
 }));
 
-async function fixture(confidence: number) {
+async function fixture(
+  confidence: number,
+  candidates: readonly RepositoryBinding[] = repositories,
+) {
   const { db, close } = await tempStore();
   const root = tempHome();
   const settings = useMemorySettings(root);
@@ -54,7 +57,7 @@ async function fixture(confidence: number) {
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     clock,
-    repositories,
+    repositories: candidates,
     readRepositoryConfig: async (repository) => {
       read.push(repository);
       return parseRepositoryConfig(
@@ -112,4 +115,15 @@ test("an unsure suggestion leaves the queued item on the workspace default", asy
   await f.admit();
   expect(f.read).toEqual([]);
   expect((await f.profiles())?.implementer).toMatchObject({ agent: "claude", model: "opus" });
+});
+
+test("a source is not asked about folders of this computer", async () => {
+  const folders = ["local:01MAS1AN6PFM13C1SRYKEESW02", "local:01MAS1AN6PFM13C1SRYKEESW03"];
+  const f = await fixture(
+    0.9,
+    folders.map((owner) => ({ owner, repo: "", remoteUrl: "" })),
+  );
+  await f.admit();
+  expect(f.requests).toEqual([]);
+  expect(f.read).toEqual([]);
 });

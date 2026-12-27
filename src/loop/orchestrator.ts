@@ -3618,8 +3618,11 @@ export class Orchestrator {
     const read = this.options.sourceRepositorySuggestions;
     const issue = read && (await this.store.run((q) => sourceIssueOfItemSteps(q, item.id)));
     return read && issue
-      ? (candidates: readonly RepositoryBinding[], signal: AbortSignal) =>
-          read(issue, named(candidates), signal)
+      ? async (candidates: readonly RepositoryBinding[], signal: AbortSignal) => {
+          // Why: A source knows only repositories of a code host, never a folder of this computer.
+          const hosted = candidates.filter(({ owner }) => !isLocalRepository(owner));
+          return hosted.length === 0 ? [] : read(issue, named(hosted), signal);
+        }
       : null;
   }
 
