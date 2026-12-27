@@ -15,17 +15,19 @@ const input = (source: string, data: string) => ({
   mode: "0400" as const,
 });
 
-test.skipIf(!supported)("same-UID staging mutation cannot change a sealed launch descriptor", () => {
-  const file = join(tempHome(), "probe");
-  const text = "verified launch bytes";
-  writeFileSync(file, text);
-  const result = Bun.spawnSync([
-    PYTHON,
-    "-I",
-    "-B",
-    "-c",
-    SEALED_INPUTS_PYTHON +
-      `metadata = json.loads(sys.argv[1])
+test.skipIf(!supported)(
+  "same-UID staging mutation cannot change a sealed launch descriptor",
+  () => {
+    const file = join(tempHome(), "probe");
+    const text = "verified launch bytes";
+    writeFileSync(file, text);
+    const result = Bun.spawnSync([
+      PYTHON,
+      "-I",
+      "-B",
+      "-c",
+      SEALED_INPUTS_PYTHON +
+        `metadata = json.loads(sys.argv[1])
 protect_process()
 fd = seal(metadata)
 with open(metadata['source'], 'wb') as source:
@@ -43,11 +45,12 @@ except PermissionError:
 os.lseek(fd, 0, os.SEEK_SET)
 sys.stdout.buffer.write(os.read(fd, 4096))
 `,
-    JSON.stringify(input(file, text)),
-  ]);
-  expect(result.exitCode).toBe(0);
-  expect(result.stdout.toString()).toBe(text);
-});
+      JSON.stringify(input(file, text)),
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toBe(text);
+  },
+);
 
 test.skipIf(!supported)("a same-length replacement or symlink before launch is refused", () => {
   const root = tempHome();
@@ -59,7 +62,9 @@ test.skipIf(!supported)("a same-length replacement or symlink before launch is r
   expect(replaced.stderr.toString()).toContain("paws sealed launch: refused");
   const link = join(root, "link");
   symlinkSync(file, link);
-  const linked = Bun.spawnSync(sealedCheckCommand([], ["/bin/true"], [{ ...expected, source: link }]));
+  const linked = Bun.spawnSync(
+    sealedCheckCommand([], ["/bin/true"], [{ ...expected, source: link }]),
+  );
   expect(linked.exitCode).toBe(125);
   expect(linked.stderr.toString()).toContain("paws sealed launch: refused");
 });
@@ -67,9 +72,9 @@ test.skipIf(!supported)("a same-length replacement or symlink before launch is r
 test("an isolated launch rejects ambiguous destinations and invalid hashes", () => {
   const good = input("/temporary/probe", "expected");
   expect(() => sealedCheckCommand([], ["/bin/true"], [good, good])).toThrow("Invalid");
-  expect(() => sealedCheckCommand([], ["/bin/true"], [{ ...good, dest: "/tool/../secret" }])).toThrow(
-    "Invalid",
-  );
+  expect(() =>
+    sealedCheckCommand([], ["/bin/true"], [{ ...good, dest: "/tool/../secret" }]),
+  ).toThrow("Invalid");
   expect(() => sealedCheckCommand([], ["/bin/true"], [{ ...good, sha256: "wrong" }])).toThrow(
     "Invalid",
   );
