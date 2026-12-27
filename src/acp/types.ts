@@ -1,6 +1,6 @@
 import type { AccountRedaction } from "./account-redaction";
 import type { GitCommitIdentity, GitCommitPolicy, HookEvent, WorkspaceHook } from "../core";
-import type { RunnerCommand } from "../runner-protocol";
+import type { RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type { AgentProfile } from "../config";
 import type {
@@ -117,7 +117,11 @@ export interface RunAgentOptions {
   }>;
   readOnly?: boolean;
   sandbox?: { writable?: string };
-  checksCommand?: Pick<Extract<RunnerCommand, { type: "checks" }>, "rulecheckMode" | "testRetries">;
+  checkToolHead?: string;
+  checksCommand?: Pick<
+    Extract<RunnerCommand, { type: "checks" }>,
+    "rulecheckMode" | "testRetries" | "tool"
+  >;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];
@@ -227,6 +231,8 @@ export interface RunAgentResult {
   authRequired: boolean;
   errorMessage?: string;
   closeoutReport?: string;
+  toolReport?: RunnerResult["toolReport"];
+  checkToolOutput?: Blob;
   checkResults?: string;
   tokens?: number;
   usage?: {

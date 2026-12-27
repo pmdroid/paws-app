@@ -36,7 +36,7 @@ export type LoadedPlugin =
   | StagePlugin<StageNeed>
   | Exporter;
 
-type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "needs"> & {
+type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "needs" | "tools"> & {
   implementationVersion: string;
 };
 
@@ -136,6 +136,7 @@ export function definitionProblem(
     definition.apiVersion !== manifest.apiVersion && "API version",
     definition.implementationVersion !== manifest.version && "version",
     !sameNeeds(definition.needs, manifest.needs) && "needs",
+    !Bun.deepEquals(definition.tools ?? [], manifest.tools ?? []) && "tools",
   ].filter((name) => name !== false);
   return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
 }
