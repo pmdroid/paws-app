@@ -85,20 +85,15 @@ test("a restart with four recovering tasks resumes them one at a time, oldest fi
     await recoverOnStartup(db, clock.now());
     second = attach(clock);
     secondLoop = second.jobs.run(secondStop.signal, () => Bun.sleep(5));
-    const claimed = async () =>
-      (await listJobs(db)).filter(
-        (job) => job.queue === JOB_KIND.resume && job.status !== "pending",
-      ).length;
     let mostAtOnce = 0;
     await until(
       async () => {
-        const resuming = (await claimed()) - launches.length;
+        // Why: One read of the jobs, so a job claimed in between is neither missed nor taken as due.
+        const resumes = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
+        const resuming = resumes.filter((job) => job.status !== "pending").length - launches.length;
         mostAtOnce = Math.max(mostAtOnce, resuming);
         if (launches.length === 4) return true;
-        const due = (await listJobs(db)).some(
-          (job) =>
-            job.queue === JOB_KIND.resume && job.status === "pending" && job.runAt <= clock.now(),
-        );
+        const due = resumes.some((job) => job.status === "pending" && job.runAt <= clock.now());
         if (resuming <= 0 && !due) clock.advance(1_000);
         return false;
       },

@@ -435,10 +435,10 @@ test("an unreadable CI read retries the merge job and fails the task with the re
     expect(reads, await debug(layout, db)).toBeLessThanOrEqual(14);
     expect(
       (await postedTexts(db))
-        .filter((update) => update.kind === "error")
+        .filter((update) => update.kind === "response" && update.body.startsWith("Closed:"))
         .map((update) => update.body),
     ).toEqual([
-      `Stopped after 2 attempts. could not read GitHub CI and review threads. The accepted work is on branch \`${await branchOf(db, "ENG-93")}\`.`,
+      `Closed: Stopped after 2 attempts. could not read GitHub CI and review threads. The accepted work is on branch \`${await branchOf(db, "ENG-93")}\`.`,
     ]);
     expect(
       (await listJobs(db)).filter((job) => job.queue === JOB_KIND.merge).map((job) => job.status),

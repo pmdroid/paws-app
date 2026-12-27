@@ -6,7 +6,7 @@ import {
   getWorkItemSteps,
   lastRunnerEventSequenceSteps,
   openRunnerWorkCommandSteps,
-  pullRequestPostedSteps,
+  pullRequestOpenPostedSteps,
   runnerEventsAfterSteps,
   runnerHandoverSentSteps,
   runnerResultPayloadSteps,
@@ -55,7 +55,7 @@ export async function recordRunnerCheckpoint(
     });
     if (event.reason !== "stop" || !STOPPED.has(item.state)) return;
     const sessionId = item.sessionKey ?? item.id;
-    if (yield* pullRequestPostedSteps(q, sessionId)) return;
+    if (yield* pullRequestOpenPostedSteps(q, item.id)) return;
     yield* enqueueOutboxOnceSteps(q, {
       target: OUTBOX_ACTIVITY.target,
       op: OUTBOX_ACTIVITY.op,

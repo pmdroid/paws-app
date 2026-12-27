@@ -114,11 +114,7 @@ test("with own_turn, a suggestion turn that changes nothing keeps the accepted h
   expect(
     result.activities.slice(result.activities.indexOf(responses[0]!) + 1),
     result.detail,
-  ).toEqual([
-    { kind: "thought", body: "Fixing review findings for ENG-94, fix attempt 1 of 3." },
-    { kind: "thought", body: "Worked for less than a minute." },
-    responses[1]!,
-  ]);
+  ).toEqual([responses[1]!]);
 }, 120_000);
 
 test("with own_turn, a suggestion turn that commits gets a full Closeout; a fix the next review omits stays pending verification and a decline keeps its reason", async () => {

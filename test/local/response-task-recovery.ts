@@ -1,26 +1,27 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../../src/core";
 import {
   beginImplementRun,
   getRun,
   getWorkItem,
   insertQueuedItem,
+  insertWorkItemFileSteps,
   JobLoop,
-  listArtifacts,
   listJobs,
-  listOutbox,
-  markArtifact,
   OutboxDispatcher,
   prepareShutdown,
   recoverOnStartup,
-  saveArtifact,
   saveConversation,
   saveTaskMode,
+  workItemFilesSteps,
 } from "../../src/db";
 import { Orchestrator } from "../../src/loop";
 import { tempStore } from "../pglite";
+import { seed } from "../pglite-fixtures";
+import { postedTexts } from "../start-work";
 
 export async function probeResponseTaskRecovery(root: string) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -30,7 +31,13 @@ export async function probeResponseTaskRecovery(root: string) {
     mkdirSync(home, { mode: 0o700 });
     const { db, close } = await tempStore();
     const clock = new FakeClock(1000);
-    const item = await insertQueuedItem(db, { id: `item-${mode}`, sessionKey: `session-${mode}` });
+    const item = await insertQueuedItem(db, { id: `item-${mode}` });
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({ linearIssueId: null, sessionKey: null })
+        .where(eq(q.t.workItem.id, item.id)),
+    );
     const { run } = await beginImplementRun(db, item.id, clock.now());
     await saveTaskMode(db, item.id, mode);
     await saveConversation(
@@ -40,23 +47,22 @@ export async function probeResponseTaskRecovery(root: string) {
       null,
     );
     if (mode === "artifact") {
-      await saveArtifact(
-        db,
-        {
+      await db.run((q) =>
+        insertWorkItemFileSteps(q, {
           id: "published-screenshot",
           itemId: item.id,
-          runId: run.id,
-          path: "screenshot.png",
-          displayName: "Create VM",
-          mimeType: "image/png",
+          direction: "output",
+          source: "agent",
+          filename: "screenshot.png",
+          mediaType: "image/png",
           sizeBytes: 3,
           sha256: "a".repeat(64),
-          state: "pending",
-          assetUrl: null,
-        },
-        clock.now(),
+          addedBy: null,
+          grantId: null,
+          runId: run.id,
+          createdAt: clock.now(),
+        }),
       );
-      await markArtifact(db, "published-screenshot", "https://files.example.test/screenshot.png");
     }
     await prepareShutdown(db, clock.now());
     assert.equal((await getWorkItem(db, item.id))?.checkpoint, null);
@@ -79,6 +85,7 @@ export async function probeResponseTaskRecovery(root: string) {
       }),
     );
     let launches = 0;
+    const outputs = () => db.run((q) => workItemFilesSteps(q, item.id, "output"));
     const orchestrator = new Orchestrator({
       store: db,
       jobs,
@@ -117,15 +124,12 @@ export async function probeResponseTaskRecovery(root: string) {
       assert.equal(launches, 1);
       const trace = JSON.parse(readFileSync(tracePath, "utf8"));
       assert.match(JSON.stringify(trace.prompts), /The user answered: use the Create VM page/);
-      const responses = (await listOutbox(db))
-        .map((row) => row.payload as { kind?: string; body?: string })
-        .filter((payload) => payload.kind === "response");
+      const responses = await postedTexts(db, "response");
       assert.equal(responses.length, 1);
       assert.match(String(responses[0]!.body), /Completed the requested Create VM response/);
       if (mode === "artifact") {
-        assert.equal((await listArtifacts(db, item.id)).length, 1);
-        assert.equal((await listArtifacts(db, item.id))[0]?.state, "uploaded");
-        assert.match(String(responses[0]!.body), /https:\/\/files.example.test\/screenshot.png/);
+        assert.equal((await outputs()).length, 1);
+        assert.match(String(responses[0]!.body), /\/api\/work\/files\/published-screenshot/);
       }
       assert.deepEqual(await recoverOnStartup(db, clock.now()), []);
       observations.push({
@@ -135,7 +139,7 @@ export async function probeResponseTaskRecovery(root: string) {
         state: "completed",
         gitCheckpoint: null,
         priorAnswerPreserved: true,
-        publishedArtifacts: (await listArtifacts(db, item.id)).length,
+        publishedArtifacts: (await outputs()).length,
       });
     } finally {
       await orchestrator.shutdown();

@@ -457,7 +457,12 @@ describe("postgres", () => {
           generation: 0,
           delivery: "ordered",
           idempotencyKey: "pull-request-ready:pr",
-          payload: { sessionId: "pr-s", kind: "action", body: "Opened pull request #1." },
+          payload: {
+            sessionId: "pr-s",
+            itemId: "pr",
+            kind: "action",
+            body: "Opened pull request #1.",
+          },
           now: 1,
         }),
       );
@@ -479,7 +484,7 @@ describe("postgres", () => {
         "answer_stopped",
       );
       const closed = (await outbox(db))[1];
-      expect(closed).toMatchObject({ idempotencyKey: "closed:pr:0" });
+      expect(closed).toMatchObject({ idempotencyKey: "closed:pr:v1" });
       expect(closed!.payload).toMatchObject({
         kind: "response",
         body: "Closed: stopped\n\nOpen: one",

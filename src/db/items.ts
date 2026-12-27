@@ -76,7 +76,7 @@ import { closeFixRecordsSteps, type FixOutcome } from "./fix-records";
 import { journal } from "./journal";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { getLinearSessionGenerationSteps } from "./linear-sessions";
-import { pullRequestPostedSteps } from "./session-done";
+import { pullRequestOpenPostedSteps } from "./session-done";
 import { withOpenFindingsSteps } from "./stop-response";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
 import {
@@ -1841,13 +1841,13 @@ function* commitFailureSteps(
   yield* cancelOpenJobsSteps(q, { itemId: item.id, reason, now });
   const sessionId = item.sessionKey ?? item.id;
   const generation = yield* getLinearSessionGenerationSteps(q, sessionId);
-  const afterPr = yield* pullRequestPostedSteps(q, sessionId);
+  const afterPr = yield* pullRequestOpenPostedSteps(q, item.id);
   yield* enqueueOutboxOnceSteps(q, {
     target: OUTBOX_ACTIVITY.target,
     op: OUTBOX_ACTIVITY.op,
     orderingKey: sessionId,
     ...(afterPr ? { delivery: "ordered" as const, generation } : {}),
-    idempotencyKey: afterPr ? `closed:${item.id}:${generation}` : idempotencyKey(version),
+    idempotencyKey: afterPr ? `closed:${item.id}:v${version}` : idempotencyKey(version),
     payload: {
       sessionId,
       // Why: The session page of work with no Linear session lists only the posts that name the item.

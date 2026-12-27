@@ -7,7 +7,12 @@ const ROOT = join(import.meta.dir, "..");
 const GLOB = new Bun.Glob("{src,scripts,packages}/**/*.{ts,tsx,js,json,sql,css,html,md,sh}");
 
 /* Invariant: Shipped migrations never change, so they keep the names they were written with. */
-const EXEMPT = ["src/db/drizzle-pg/", "packages/plugin-linear/", "src/dashboard/dist/"];
+const EXEMPT = [
+  "src/db/drizzle-pg/",
+  "packages/plugin-linear/",
+  "src/dashboard/dist/",
+  "scripts/test-timings/",
+];
 
 function isCore(path: string): boolean {
   return (
