@@ -61,7 +61,9 @@ test("page visits use only handles from this invocation and stay within bounds",
     await context.visitPages({ ...request, paths: ["//evil.example"] });
     return pass;
   });
-  await expect(installStage(plugin)(attempt, host)).rejects.toThrow("Page visit exceeds its limits");
+  await expect(installStage(plugin)(attempt, host)).rejects.toThrow(
+    "Page visit exceeds its limits",
+  );
   expect(calls).toEqual(["base", "visit", "close"]);
   const foreign = stage(["visitPages"], async (_, context) => {
     await context.visitPages({

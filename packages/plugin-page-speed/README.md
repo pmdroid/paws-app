@@ -2,7 +2,28 @@
 
 Page speed is an optional Paws check plugin. Build the package with `bun src/index.ts plugin build packages/plugin-page-speed` from the Paws checkout and install it through Workspace › Plugins. A runner with the browser check capability is required.
 
-Add a stage called `page-speed` to the repository's Closeout settings on main. Its configuration accepts:
+Set the app's start command and port in `.agents/paws.yaml` on main:
+
+```yaml
+browser_check:
+  command: bun run start
+  port: 3000
+```
+
+Add a check in `.agents/closeout.yaml` on main:
+
+```yaml
+items:
+  - id: page-speed
+    kind: page-speed
+    gate: beforePR
+    config:
+      paths: ["/", "/reports"]
+      scriptGrowthPercent: 10
+      scriptGrowthBytes: 50000
+```
+
+Its configuration accepts:
 
 - `paths`: one to sixteen internal page paths. The plugin visits every page five times on the base and five times on the change.
 - `scriptGrowthPercent`: permitted percentage growth in script bytes (default 10).

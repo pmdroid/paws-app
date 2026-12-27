@@ -1,0 +1,99 @@
+import { expect, test } from "bun:test";
+import type { RunAgentOptions, RunAgentResult } from "../acp";
+import { parseRepositoryConfig } from "../repository-config";
+import { stageBrowserEnabled, stageBrowserPages } from "./stage-browser";
+
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQt0AAAAASUVORK5CYII=";
+const preview = { command: "bun start", port: 3000 };
+const commits = { base: "a".repeat(40), head: "b".repeat(40) };
+const request = { paths: ["/"], script: "({bytes:42})", viewport: { width: 1440, height: 900 } };
+
+function report(runner: string, path = "/", screenshotBase64 = png): RunAgentResult {
+  const output = new Blob([
+    JSON.stringify([{ path, status: 200, result: { bytes: 42 }, screenshotBase64 }]),
+  ]);
+  return {
+    role: "implementer",
+    stopReason: "end_turn",
+    timedOut: false,
+    cancelled: false,
+    authRequired: false,
+    agentExited: true,
+    checkRunnerId: runner,
+    checkToolOutput: output,
+    toolReport: {
+      name: "browser",
+      exitCode: 0,
+      durationMs: 15,
+      stderrTail: "",
+      output: {
+        id: "00000000-0000-4000-8000-000000000001",
+        path: "browser.out",
+        displayName: "Browser output",
+        mimeType: "application/json",
+        sizeBytes: output.size,
+        sha256: "a".repeat(64),
+        attachToIssue: false,
+      },
+    },
+  };
+}
+
+test("browser host pins the trusted commit, start command and runner for alternating visits", async () => {
+  const commands: [RunAgentOptions["checksCommand"], string | undefined][] = [];
+  const pages = stageBrowserPages(preview, ["/"], commits, async (command, runner) => {
+    commands.push([command, runner]);
+    return report("same-vm");
+  });
+  const base = await pages.launch("base");
+  const head = await pages.launch("head");
+  const first = await pages.visit({ handle: base, ...request });
+  await pages.visit({ handle: head, ...request });
+  expect(commands[0]?.[0]?.browser).toMatchObject({ preview, on: "base", head: commits.base });
+  expect(commands[1]?.[0]?.browser).toMatchObject({ preview, on: "head", head: commits.head });
+  expect(commands.map((value) => value[1])).toEqual([undefined, "same-vm"]);
+  expect(
+    Buffer.from(
+      Bun.gunzipSync(Buffer.from(commands[0]![0]!.browser!.scriptGzip, "base64")),
+    ).toString(),
+  ).toBe(request.script);
+  expect(first[0]?.result).toEqual({ bytes: 42 });
+  expect(first[0]?.screenshot.type).toBe("image/png");
+  await pages.close();
+  await expect(pages.visit({ handle: base, ...request })).rejects.toThrow("one at a time");
+});
+
+test("unexpected paths, screenshots and runner movement refuse the observation", async () => {
+  let response = report("vm");
+  const pages = stageBrowserPages(preview, ["/"], commits, async () => response);
+  const handle = await pages.launch("head");
+  await expect(pages.visit({ handle, ...request, paths: ["/other"] })).rejects.toThrow(
+    "trusted policy",
+  );
+  response = report("vm", "/other");
+  await expect(pages.visit({ handle, ...request })).rejects.toThrow("unexpected pages");
+  response = report("vm", "/", "invalid");
+  await expect(pages.visit({ handle, ...request })).rejects.toThrow("invalid screenshot");
+  response = report("vm");
+  await pages.visit({ handle, ...request });
+  response = report("other-vm");
+  await expect(pages.visit({ handle, ...request })).rejects.toThrow("runner changed");
+});
+
+test("a missing browser worker release stays disabled; the trusted start config is bounded", () => {
+  expect(stageBrowserEnabled()).toBe(false);
+  expect(stageBrowserEnabled([0, 1, 150], [0, 1, 149])).toBe(false);
+  expect(stageBrowserEnabled([0, 1, 150], [0, 1, 150])).toBe(true);
+  expect(
+    parseRepositoryConfig("version: 1\nbrowser_check: {command: bun start, port: 3000}")
+      .browser_check,
+  ).toEqual(preview);
+  expect(
+    parseRepositoryConfig("version: 1\nbrowser_check: {command: bun start, port: 80}").error,
+  ).toBeDefined();
+  expect(
+    parseRepositoryConfig("version: 1\nbrowser_check: {command: bun start, port: 3000, token: x}")
+      .error,
+  ).toBeDefined();
+});
