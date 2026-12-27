@@ -4,6 +4,7 @@ import { throwawayEnvironment } from "../scripts/throwaway-environment";
 import { runProof } from "./proofs/harness";
 import acceptedChange from "./proofs/standalone-accepted-change";
 import brokenSettings from "./proofs/standalone-broken-settings";
+import emptyChange from "./proofs/standalone-empty-change";
 import localFolder from "./proofs/standalone-local-folder";
 import stoppedRun from "./proofs/standalone-stopped-run";
 
@@ -16,6 +17,10 @@ afterEach(() => {
 });
 
 const scenarios = [
+  {
+    ...{ name: "standalone-empty-change", proof: emptyChange, claims: 4 },
+    does: "asks before completing a code request with no change",
+  },
   {
     ...{ name: "standalone-local-folder", proof: localFolder, claims: 8 },
     does: "passes its final checks with GitHub blocked, and the folder stays as it was",

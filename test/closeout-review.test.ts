@@ -30,10 +30,11 @@ const finding = (severity: Finding["severity"], explanation: string): Finding =>
 
 const jsonl = (...events: unknown[]) => events.map((event) => JSON.stringify(event)).join("\n");
 
-const codexEvents = (thread: string, text: string) =>
+const codexEvents = (thread: string, text: string, ...commands: unknown[]) =>
   jsonl(
     { type: "thread.started", thread_id: thread },
     { type: "turn.started" },
+    ...commands,
     { type: "item.completed", item: { id: "item_0", type: "reasoning", text: "Reading git diff" } },
     { type: "item.completed", item: { id: "item_1", type: "agent_message", text } },
     { type: "turn.completed", usage: { input_tokens: 10, output_tokens: 5 } },
@@ -111,6 +112,75 @@ describe("runReviewCommand runs the agent's review command", () => {
     model: string,
     extra: { base?: string; instructions?: string } = {},
   ) => runReviewCommand(runner, { agent, model, base: BASE, head: HEAD, cwd, ...extra });
+
+  const execution = (command: string, exit: number, output: string) => ({
+    type: "item.completed",
+    item: {
+      type: "command_execution",
+      command,
+      exit_code: exit,
+      status: exit === 0 ? "completed" : "failed",
+      aggregated_output: output,
+    },
+  });
+  const denied = execution("cat add.py", 1, "private output");
+  const failedRead = ok(codexEvents("thread", "[]", denied));
+
+  test("a failed inspection cannot produce a clean Codex review", async () => {
+    for (const events of [
+      [failedRead],
+      [
+        ok(
+          codexEvents(
+            "thread",
+            "[]",
+            denied,
+            execution("pwd", 1, ""),
+            execution("pwd", 0, "/work"),
+          ),
+        ),
+      ],
+      [ok(codexEvents("thread", "[]", denied, execution("pwd", 0, "/work")))],
+      [ok(codexEvents("thread", "[]", denied, execution("cat add.py", 0, "")))],
+      [ok(codexEvents("thread", "Looks good", denied)), ok(codexEvents("thread", "[]"))],
+    ]) {
+      const outcome = await review(createFakeReviewCommandRunner(events), "codex", "model");
+      expect(outcome).toMatchObject({ ok: false, reason: expect.stringContaining("inspection") });
+      expect(JSON.stringify(outcome)).not.toContain("private output");
+    }
+  });
+
+  test("a successful inspection retry or a diff permits a clean review", async () => {
+    for (const retry of [
+      execution("cat add.py", 0, "source"),
+      execution("show changes", 0, "diff --git a/foo b/foo\n@@ -1 +1 @@\n-old\n+new"),
+    ]) {
+      const runner = createFakeReviewCommandRunner([
+        ok(codexEvents("thread", "[]", denied, retry)),
+      ]);
+      expect(await review(runner, "codex", "model")).toMatchObject({ ok: true, findings: [] });
+    }
+  });
+
+  test("a failed command preserves actionable findings and terminal failures", async () => {
+    const findings = [finding("P1", "Broken addition")];
+    const runner = createFakeReviewCommandRunner([
+      ok(codexEvents("thread", JSON.stringify(findings), denied)),
+    ]);
+    expect(await review(runner, "codex", "model")).toMatchObject({ ok: true, findings });
+    const failed = { type: "turn.failed", error: { message: "interrupted" } };
+    for (const result of [
+      { ...failedRead, exitCode: 1, stderr: "interrupted" },
+      ok(failedRead.stdout + "\n" + jsonl(failed)),
+    ]) {
+      expect(await review(createFakeReviewCommandRunner([result]), "codex", "model")).toMatchObject(
+        {
+          ok: false,
+          reason: expect.stringContaining("interrupted"),
+        },
+      );
+    }
+  });
 
   test("Codex runs codex exec review without --output-schema and returns direct findings", async () => {
     const runner = createFakeReviewCommandRunner([

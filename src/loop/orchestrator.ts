@@ -231,6 +231,7 @@ import {
   type BranchArrival,
 } from "./branch-arrivals";
 import {
+  EMPTY_LOCAL_CHANGE,
   NOTHING_TO_PUBLISH_OPTIONS,
   NOTHING_TO_PUBLISH_REASON,
   UNCHANGED_PULL_OPTIONS,
@@ -16590,13 +16591,23 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
       item.state === "running" || item.state === "verifying"
         ? await this.store.transaction(function* (q) {
             const current = yield* getWorkItemSteps(q, item.id);
-            if (!current || current.state !== item.state || current.cancelRequested) return false;
-            if (closed === undefined && !(yield* getItemPullRequestSteps(q, item.id)))
+            if (
+              !current ||
+              current.state !== item.state ||
+              current.cancelRequested ||
+              current.currentRunId !== item.currentRunId
+            )
+              return false;
+            const localCode =
+              current.delivery === "local_branch" &&
+              (yield* getTaskModeSteps(q, current.id)) === "code";
+            if (!localCode && closed === undefined && !(yield* getItemPullRequestSteps(q, item.id)))
               return (yield* completeWithoutPullSteps(q, current.id, help.now, current.state))
                 ? "completed"
                 : false;
             const sessionId = help.session(current);
             if (!sessionId) return false;
+            const question = localCode ? EMPTY_LOCAL_CHANGE : help;
             yield* askSteps(
               q,
               {
@@ -16606,8 +16617,8 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
                 version: current.version,
               },
               "ci-help",
-              help.body,
-              { now: help.now, reason: help.reason, options: help.options },
+              question.body,
+              { now: help.now, reason: help.reason, options: question.options },
             );
             return true;
           })
