@@ -3,12 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { runAgent } from "../src/acp";
 import { startInstalledPlugins } from "../src/plugin-packages";
-import {
-  useSettingsStore,
-  boatTokenPath,
-  exeDevTokenPath,
-  vmProviderTokenPath,
-} from "../src/config";
+import { useSettingsStore, vmProviderTokenPath, vmProviders } from "../src/config";
 import { writeSecretFile } from "../src/credentials";
 import { tempHome } from "./helpers";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
@@ -51,7 +46,7 @@ import {
   issueVmName,
   markIssueVmAwakeSteps,
   recordIssueVmSteps,
-  ISSUE_VM_CATALOG,
+  issueVmSizes,
   type IssueVmDrivers,
 } from "../src/issue-vm";
 import { movePluginSettingsSteps, startupPluginSettingsSteps } from "../src/plugin-settings";
@@ -62,6 +57,7 @@ import {
   exeDevVmDefinition,
   type PluginSettingsDeclaration,
   type VmProviderPlugin,
+  builtInVms,
 } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import {
@@ -167,8 +163,7 @@ function cloud(bootstrap = createFakeBootstrap(), boat = createFakeBoat()) {
   return {
     exeDev,
     boat,
-    exeDevVmAdapter: exeDevAdapter(exeDev),
-    boatVmAdapter: fakeBoatAdapter(boat),
+    ...builtInVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(boat) }),
     readToken: () => "fake-key",
     bootstrap: async () => bootstrap,
     clock: { now: Date.now, sleep: async () => undefined },
@@ -342,7 +337,7 @@ test.each([
   const [interval] = await db.run((q) => q.all(q.orm.select().from(q.t.issueVmAwake)));
   expect(interval?.hourlyUsd).toBeCloseTo(hourlyUsd, 12);
   if (requested === undefined)
-    expect(ISSUE_VM_CATALOG.sizes["exe-dev"][2]?.stoppedHourlyUsd).toBeCloseTo(
+    expect(issueVmSizes(vmProviders())["exe-dev"]?.[2]?.stoppedHourlyUsd).toBeCloseTo(
       (25 * 0.08) / 730.5,
       12,
     );
@@ -435,7 +430,7 @@ test("a standalone refusal fails issue VM creation without trying pool placement
   const drivers = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...cloud(bootstrap),
-      exeDevVmAdapter: exeDevAdapter(exeDev),
+      ...builtInVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(createFakeBoat()) }),
     })["exe-dev"]!,
   };
   await tick(db, drivers);
@@ -461,7 +456,7 @@ test("exe.dev plugin refusal holds the provider", async () => {
   const drivers = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...cloud(),
-      exeDevVmAdapter: exeDevAdapter(exeDev),
+      ...builtInVms({ exeDev: exeDevAdapter(exeDev), boat: fakeBoatAdapter(createFakeBoat()) }),
     })["exe-dev"]!,
   };
   await tick(db, drivers);
@@ -508,7 +503,7 @@ test("reconcile a lost exe.dev response after rebuilding the plugin driver", asy
   const after = {
     "exe-dev": createIssueVmDrivers(db, undefined, {
       ...options,
-      exeDevVmAdapter: exeDevAdapter(provider),
+      ...builtInVms({ exeDev: exeDevAdapter(provider), boat: fakeBoatAdapter(createFakeBoat()) }),
     })["exe-dev"]!,
   };
   await createIssueVmSweep(db, { drivers: after })();
@@ -1107,8 +1102,8 @@ test.each([
   const db = await world();
   const home = tempHome();
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
-  writeSecretFile(exeDevTokenPath(home), "fake-key");
-  if (scenario !== "missing key") writeSecretFile(boatTokenPath(home), "fake-key");
+  writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-key");
+  if (scenario !== "missing key") writeSecretFile(vmProviderTokenPath(home, "boat"), "fake-key");
   if (scenario !== "default") expect((await orderRequest(db, boatFirst))!.status).toBe(200);
   if (scenario === "held")
     await db.run((q) =>
@@ -1347,7 +1342,7 @@ test("only bundled exe.dev stays eligible without an inbound check", async () =>
     ...options,
     installed: { providers: unsafe, bootstrap: options.bootstrap },
   });
-  writeSecretFile(exeDevTokenPath(home), "fake-key");
+  writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-key");
   writeSecretFile(vmProviderTokenPath(home, "fake"), "fake-key");
   expect(enabledIssueVmProviders(drivers, home)).toEqual(["host", "exe-dev"]);
   expect(drivers.fake).toBeUndefined();
@@ -1795,7 +1790,7 @@ test.each(["deadline", "live image", "live VM"])(
   },
 );
 
-async function lifetimeVm() {
+async function lifetimeVm(listsSizes = true) {
   const home = tempHome();
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
@@ -1822,7 +1817,7 @@ async function lifetimeVm() {
       billedWhile: "exists",
       price: () => size,
       smallest: () => size,
-      sizes: () => [size],
+      sizes: () => (listsSizes ? [size] : []),
     },
     adapter: {
       ...base!.adapter,
@@ -1941,27 +1936,38 @@ test("an unaffordable installation never makes a provider request", async () => 
   expect(await rows()).toEqual([]);
 });
 
-test("a first-boot plugin receives the reservation before its callback, even when it never allocates", async () => {
-  const { plugin, billing, seen, rows, queue, sweep } = await lifetimeVm();
-  let held = false;
-  plugin.runnerBootstrap = {
-    kind: "first-boot",
-    plan: () => ({ image: "fixture", startPoweredOff: true }),
-    render: () => "fixture startup data",
-  };
-  plugin.adapter.createFirstBoot = async () => {
-    held = (await rows())[0]?.endedAt === null;
-    throw Object.assign(new Error("refused"), { status: 402 });
-  };
-  billing.listOwned = async () => "not_allocated";
-  await queue();
-  await sweep();
-  expect(held).toBe(true);
-  expect((await rows())[0]?.endedAt).toBeNull();
-  await sweep();
-  expect(seen.deleted).toEqual([]);
-  expect((await rows())[0]?.cleanup).toBe("not_allocated");
-});
+test.each([
+  ["that lists its sizes", true],
+  ["that lists no sizes", false],
+])(
+  "a first-boot plugin %s receives the reservation before its callback, even when it never allocates",
+  async (_name, listsSizes) => {
+    const { plugin, billing, seen, rows, queue, sweep } = await lifetimeVm(listsSizes);
+    let held = false;
+    plugin.runnerBootstrap = {
+      kind: "first-boot",
+      plan: () => ({ image: "fixture", startPoweredOff: true }),
+      render: () => "fixture startup data",
+    };
+    plugin.adapter.createFirstBoot = async () => {
+      held = (await rows())[0]?.endedAt === null;
+      throw Object.assign(new Error("refused"), { status: 402 });
+    };
+    billing.listOwned = async () => "not_allocated";
+    const { catalogue } = plugin;
+    plugin.catalogue = { ...catalogue, sizes: () => [], smallest: () => null };
+    expect(issueVmDriverProblem(plugin)).toBe("The plugin offers no VM sizes.");
+    plugin.catalogue = catalogue;
+    expect(issueVmDriverProblem(plugin)).toBeNull();
+    await queue();
+    await sweep();
+    expect(held).toBe(true);
+    expect((await rows())[0]?.endedAt).toBeNull();
+    await sweep();
+    expect(seen.deleted).toEqual([]);
+    expect((await rows())[0]?.cleanup).toBe("not_allocated");
+  },
+);
 
 test("an open allocation stays with its installation when a provider changes accounts", async () => {
   const { db, plugin, seen, rows, queue, sweep, advance } = await lifetimeVm();

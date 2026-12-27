@@ -24,9 +24,9 @@ export {
 export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
 export { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
 export { vmAllocationChecks } from "./vm-allocation";
-export { createBoatIssueVms } from "./boat";
-export { BOAT_SNAPSHOT_EVERY_MS, BOAT_SNAPSHOT_JOB, createVmSnapshots } from "./snapshots";
-export type { BoatIssueVm, BoatIssueVmCreate, BoatIssueVmOptions, BoatIssueVms } from "./boat";
+export { createPreparedIssueVms } from "./prepared-vms";
+export { VM_SNAPSHOT_EVERY_MS, createVmSnapshots } from "./snapshots";
+export type { PreparedIssueVmOptions, PreparedIssueVms } from "./prepared-vms";
 export { issueVmDriverProblem } from "./plugin-driver";
 export { createIssueVmBootstrap } from "./bootstrap";
 export type { IssueVmBootstrapSource } from "./bootstrap";
@@ -54,12 +54,11 @@ export type {
   IssueVmReadiness,
   IssueVmRequest,
 } from "./lifecycle";
-export { createBoatIssueVmDriver } from "./boat";
 export { createHostIssueVmDriver } from "./host";
 export { issueVmProviderVmId, pluginVmId } from "./cloud";
 export type { HostIssueVmDriverOptions } from "./host";
 export { createFirstBootIssueVmDriver } from "./first-boot";
-export { issueVmName } from "./driver";
+export { createProviderIssueVmDriver, issueVmName } from "./driver";
 export type { IssueVmDriverOptions } from "./driver";
 export { createIssueVmReplacer, requestIssueVmReplacementSteps } from "./replace";
 export type {
@@ -82,9 +81,10 @@ export type { IssueVmDrivers } from "./dispatch";
 export { ISSUE_VM_DELETE_RETRY_MS } from "./delete";
 export {
   buildIssueVmProviders,
-  ISSUE_VM_CATALOG,
   issueVmAwakeRate,
   issueVmHourlyUsd,
+  issueVmProviderLabel,
+  issueVmSizes,
 } from "./resources";
 export { issueVmPhaseSteps, itemIssueVmStatusSteps, type IssueVmPhase } from "./phase";
 export { itemIssueVmAttemptsSteps, type IssueVmAttempt } from "./attempts";

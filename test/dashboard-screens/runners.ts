@@ -231,6 +231,7 @@ const api = {
         title: "Rate limit the public search endpoint",
         memberName: "Aisha Khan",
         provider: "exe-dev",
+        providerLabel: "exe.dev",
         hostRunnerName: null,
         runnerId: BUILD,
         spec: { vcpus: 8, memoryGb: 32 },

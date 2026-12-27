@@ -22,6 +22,8 @@ export const JOB_KIND = {
   runnerRepositoryCheck: "runner_repository.check",
   schedulerTick: "scheduler.tick",
   runnerTurn: "runner.turn",
+  // Invariant: The job is stored under the name of the first provider that had snapshots.
+  vmSnapshots: "issue-vm.boat-snapshot",
 } as const;
 
 export const OUTBOX_ACTIVITY = {

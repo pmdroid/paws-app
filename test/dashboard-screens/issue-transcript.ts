@@ -187,6 +187,7 @@ function standalone(): Record<string, unknown> {
   };
   detail.issueVm = {
     provider: "exe-dev",
+    providerLabel: "exe.dev",
     state: "awake",
     phase: "ready",
     since: startedAt,

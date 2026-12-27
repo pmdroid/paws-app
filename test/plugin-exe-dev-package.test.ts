@@ -12,7 +12,7 @@ import {
   WakeCheckError,
 } from "../src/issue-vm";
 import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
-import { createExeDev, createExeDevVmPlugin, isVmProviderError } from "../src/plugins";
+import { builtInVms, createExeDev, createExeDevVmPlugin, isVmProviderError } from "../src/plugins";
 import { createFakeBoat, createFakeBootstrap } from "../src/provisioning";
 import { fakeBoatPlugin } from "./fake-boat-plugin";
 import { createFakeExeDevApi } from "./fake-exe-dev-api";
@@ -60,8 +60,7 @@ async function installedExeDev(db: Db) {
 
 function driverOf(db: Db, { adapter }: Pick<ReturnType<typeof bundled>, "adapter">) {
   return createIssueVmDrivers(db, undefined, {
-    exeDevVmAdapter: adapter,
-    boatVmAdapter: fakeBoatPlugin(createFakeBoat()).adapter,
+    ...builtInVms({ exeDev: adapter, boat: fakeBoatPlugin(createFakeBoat()).adapter }),
     readToken: () => "exe-dev-key",
     bootstrap: async () => createFakeBootstrap(),
     clock: { now: Date.now, sleep: async () => undefined },

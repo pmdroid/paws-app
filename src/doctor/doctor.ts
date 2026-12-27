@@ -24,6 +24,7 @@ import {
 
 export type DoctorCheck = {
   name: string;
+  label?: string;
   ok: boolean;
   detail: string;
   fix?: string;
@@ -116,14 +117,8 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
     checks.push(note("deploy-lag", `deploy lag can't be checked: ${context.deployLagUnavailable}`));
   if (facts.secrets) checks.push(secretsCheck(facts.secrets), ...secretFileChecks(facts.secrets));
   for (const { id, label, status } of facts.vmKeys ?? []) {
-    checks.push(
-      providerKeyCheck(
-        id,
-        label,
-        status,
-        `Save a valid ${label} API key on its page under Workspace › Plugins (docs/create-vm.md).`,
-      ),
-    );
+    const fix = `Save a valid ${label} API key on its page under Workspace › Plugins (docs/create-vm.md).`;
+    checks.push({ ...providerKeyCheck(id, label, status, fix), label });
   }
 
   if (facts.tailscaleAuthKey !== undefined)

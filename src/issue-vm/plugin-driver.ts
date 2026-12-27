@@ -17,7 +17,7 @@ import { createProviderIssueVmDriver, type IssueVmDriverOptions } from "./driver
 import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createFirstBootIssueVmDriver } from "./first-boot";
 import { ISSUE_VM_REFUSED_STATUSES, PluginVmRefusal } from "./admission";
-import type { PreparedSnapshots } from "./boat";
+import type { PreparedSnapshots } from "./prepared-vms";
 import type { pluginBilling } from "./plugin-billing";
 import { WakeCheckError } from "./wake-error";
 
@@ -44,7 +44,10 @@ export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
         boot.plan().startPoweredOff !== true
       )
         return "The plugin cannot confirm a protected first boot.";
-      return plugin.catalogue.sizes().length ? null : "The plugin offers no VM sizes.";
+      // Why: A provider that makes any size on request lists none.
+      return plugin.catalogue.sizes().length || plugin.catalogue.smallest({})
+        ? null
+        : "The plugin offers no VM sizes.";
     } catch {
       return "The plugin could not report its first-boot configuration.";
     }
@@ -64,7 +67,7 @@ export function issueVmDriverProblem(plugin: VmProviderPlugin): string | null {
 export function verifyRemoteWake(adapter: Pick<RemoteVmAdapter, "verifyInbound" | "exec">) {
   return async (name: string) => {
     try {
-      // Security: Only the exe.dev copy that ships with Paws has no check. Its VMs' web proxy is private by default, and Paws never makes it public. issueVmDriverProblem refuses an installed plugin without one.
+      // Security: Only a built-in client may have no check: its VMs' web proxy is private by default, and Paws never makes it public. issueVmDriverProblem refuses an installed plugin without one.
       await adapter.verifyInbound?.(name);
       const result = await adapter.exec(name, ACCOUNT_HOMES_TMPFS_COMMAND, { timeoutMs: 60_000 });
       if (result.exitCode !== 0) throw new Error("Account homes are not in memory.");
@@ -247,7 +250,7 @@ export function installedVmDriver(
   const vms = createRemoteIssueVms({
     ...options,
     adapter: remote,
-    loadSettings: async () => ({ exeDevImage: false, exeDevStandalone: false }),
+    loadSettings: async () => ({ runnerImage: false, standalone: false }),
   });
   return createProviderIssueVmDriver(
     {

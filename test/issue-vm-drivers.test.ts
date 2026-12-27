@@ -1,3 +1,4 @@
+import { vmProviderInfo } from "../src/config";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -11,8 +12,8 @@ import {
   type IssueVm,
 } from "../src/db";
 import {
-  createBoatIssueVmDriver,
-  createBoatIssueVms,
+  createProviderIssueVmDriver,
+  createPreparedIssueVms,
   createHostIssueVmDriver,
   createIssueVmLifecycle,
   createStartQueue,
@@ -66,7 +67,8 @@ function boatSubject(store: Db): Subject {
   const clock = fakeClock();
   const ids = new Map<string, string>();
   const boat = createFakeBoat({ now: clock.now, lookup: (name) => ids.get(name) ?? null });
-  const vms = createBoatIssueVms({
+  const vms = createPreparedIssueVms({
+    provider: "boat",
     adapter: fakeBoatAdapter(boat),
     bootstrap: createFakeBootstrap(),
     queue: createStartQueue({ startsPerMinute: 10, clock }),
@@ -74,7 +76,7 @@ function boatSubject(store: Db): Subject {
     remember: (name, id) => void ids.set(name, id),
     clock,
   });
-  const driver = createBoatIssueVmDriver(vms, {
+  const driver = createProviderIssueVmDriver(vmProviderInfo("boat")!, vms, {
     store,
     getVm: (name) => boat.getVm(name),
     snapshot: () => "paws-issue-vm",

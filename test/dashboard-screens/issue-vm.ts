@@ -33,6 +33,7 @@ function attempt(index: number, change: Partial<StatusIssueVmAttempt> = {}): Sta
   return {
     attempt: 1,
     provider: "hetzner",
+    providerLabel: "Hetzner Cloud",
     state: index >= 6 ? "awake" : "creating",
     runner: index >= 6 ? "issue-vm-eng-104" : null,
     host: null,
@@ -91,6 +92,7 @@ function phase(index: number) {
         }
       : {
           provider: "hetzner",
+          providerLabel: "Hetzner Cloud",
           state: index >= 6 ? "awake" : "creating",
           phase: PHASES[index],
           since: iso(starts[index]!),
@@ -105,6 +107,7 @@ function failed() {
   const now = iso(ended + 30);
   const issueVm: StatusIssueVm = {
     provider: "hetzner",
+    providerLabel: "Hetzner Cloud",
     state: "failed",
     phase: "failed",
     since: iso(ended),

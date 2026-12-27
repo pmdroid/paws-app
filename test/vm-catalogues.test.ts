@@ -1,3 +1,4 @@
+import { vmProviders } from "../src/config";
 import { expect, test } from "bun:test";
 import {
   boatCatalogue,
@@ -5,7 +6,7 @@ import {
   hetznerCatalogue,
   createHetznerVmPlugin,
 } from "../src/plugins";
-import { ISSUE_VM_CATALOG, issueVmHourlyUsd } from "../src/issue-vm";
+import { issueVmCatalog, issueVmHourlyUsd, issueVmProviderLabel } from "../src/issue-vm/resources";
 
 test("boat sizes and hourly rates match exact CPU, memory and disk together", () => {
   expect(
@@ -57,15 +58,47 @@ test("an unconfigured Hetzner size stays absent and its price stays unknown even
   expect(issueVmHourlyUsd({ provider: "removed" })).toBeNull();
 });
 
+test("the page gets a new provider's sizes, limits and name from its own catalogue", () => {
+  const size = { cpu: 3, memoryGb: 5, diskGb: 70, hourlyUsd: 0.07, stoppedHourlyUsd: null };
+  const catalogue = {
+    ...boatCatalogue,
+    pricesCheckedOn: "2026-12-20",
+    sizes: () => [size],
+    limits: [{ cpu: 16, memoryGb: 64, diskGb: 500 }],
+  };
+  const { limits: _limits, ...unlimited } = catalogue;
+  const providers = [
+    { ...vmProviders()[0]!, id: "acme-vm", label: "Acme VMs", catalogue },
+    {
+      ...vmProviders()[0]!,
+      id: "any-size",
+      label: "Any Size",
+      catalogue: { ...unlimited, sizes: () => [] },
+    },
+  ];
+  expect(issueVmCatalog(providers)).toEqual({
+    checkedAt: "2026-12-20",
+    labels: { "acme-vm": "Acme VMs", "any-size": "Any Size" },
+    sizes: {
+      "acme-vm": [{ vcpus: 3, memoryGb: 5, diskGb: 70, hourlyUsd: 0.07, stoppedHourlyUsd: null }],
+      "any-size": [],
+    },
+    limits: { "acme-vm": [{ vcpus: 16, memoryGb: 64, diskGb: 500 }] },
+  });
+  expect(issueVmProviderLabel("acme-vm", providers)).toEqual({ providerLabel: "Acme VMs" });
+  expect(issueVmProviderLabel("removed", providers)).toEqual({});
+});
+
 test("dashboard and hourly spend use the same dated provider rates", () => {
-  expect(ISSUE_VM_CATALOG.checkedAt).toBe("2026-12-06");
+  const catalog = issueVmCatalog(vmProviders());
+  expect(catalog.checkedAt).toBe("2026-12-06");
   for (const [provider, catalogue] of [
     ["boat", boatCatalogue],
     ["exe-dev", exeDevCatalogue],
   ] as const) {
     for (const { cpu, memoryGb, diskGb, hourlyUsd, stoppedHourlyUsd } of catalogue.sizes()) {
       const provisionedSize = { vcpus: cpu, memoryGb, diskGb };
-      expect(ISSUE_VM_CATALOG.sizes[provider]).toContainEqual({
+      expect(catalog.sizes[provider]).toContainEqual({
         ...provisionedSize,
         hourlyUsd,
         stoppedHourlyUsd,

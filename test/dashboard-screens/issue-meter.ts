@@ -164,6 +164,7 @@ const setup = issueApi(
   {
     issueVm: {
       provider: "exe-dev",
+      providerLabel: "exe.dev",
       state: "awake",
       phase: "online",
       since: iso(ago(1)),
@@ -173,6 +174,7 @@ const setup = issueApi(
       {
         attempt: 1,
         provider: "exe-dev",
+        providerLabel: "exe.dev",
         state: "awake",
         runner: "issue-vm-eng-104",
         host: null,

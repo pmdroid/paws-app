@@ -64,7 +64,7 @@ function vm(
     id,
     itemId: "item-1",
     workspaceId: "workspace",
-    provider: "boat",
+    provider: "harbor",
     state: "asleep",
     createdAt: awake[0]?.startedAt ?? T0,
     stateAt: T0,

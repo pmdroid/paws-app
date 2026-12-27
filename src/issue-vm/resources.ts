@@ -1,6 +1,6 @@
 import type { VmProviderCatalogue, VmCapacity, VmSize, VmCatalogue } from "../core";
 import { vmProviders } from "../config";
-import { boatCatalogue, exeDevCatalogue, type VmProviderPlugin } from "../plugins";
+import type { VmProviderPlugin } from "../plugins";
 import { RUNNER_TEST_RESERVE, type TestCapacity, type IssueVm, type IssueVmSpec } from "../db";
 import { APT_DPKG_OPTIONS } from "../provisioning";
 import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
@@ -8,9 +8,6 @@ import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-co
 export const DEFAULT_ISSUE_VM: IssueVmSpec = { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] };
 
 type Size = { vcpus: number; memoryGb: number; diskGb: number };
-function displaySize<T extends { cpu: number }>({ cpu, ...rest }: T) {
-  return { vcpus: cpu, ...rest };
-}
 // Why: A provider that cannot report its price or sizes must not stop all placement.
 function readCatalogue<T>(read: () => T) {
   try {
@@ -71,43 +68,47 @@ export function buildIssueVmProviders(
   return [...providers.values()];
 }
 
-export function issueVmCatalog(providers: readonly VmProviderCatalogue[]) {
-  const dates = providers.flatMap(({ catalogue }) => catalogue.pricesCheckedOn ?? []);
-  const capacity = ({ cpu: vcpus, memoryGb, diskGb }: VmCapacity) => ({ vcpus, memoryGb, diskGb });
-  const sizes = new Map<
-    string,
-    (Size & { hourlyUsd: number | null; stoppedHourlyUsd: number | null })[]
-  >();
-  const limits = new Map<string, Size[]>();
-  for (const { id, catalogue } of providers) {
-    const listed = catalogue.sizes();
-    if (listed.length)
-      sizes.set(
-        id,
-        listed.map((row) => ({
-          ...capacity(row),
-          hourlyUsd: row.hourlyUsd,
-          stoppedHourlyUsd: row.stoppedHourlyUsd,
-        })),
-      );
-    if (catalogue.limits) limits.set(id, catalogue.limits.map(capacity));
-  }
-  return {
-    checkedAt: dates.sort()[0] ?? null,
-    labels: Object.fromEntries(providers.map((p) => [p.id, p.label])),
-    sizes: Object.fromEntries(sizes),
-    limits: Object.fromEntries(limits),
-  };
+type DisplaySize = Size & { hourlyUsd: number | null; stoppedHourlyUsd: number | null };
+
+const capacityOf = ({ cpu: vcpus, memoryGb, diskGb }: VmCapacity) => ({ vcpus, memoryGb, diskGb });
+
+/* Why: A provider that lists no sizes gets an empty list, so the page can say so. */
+export function issueVmSizes(
+  providers: readonly Pick<VmProviderCatalogue, "id" | "catalogue">[],
+): Readonly<Record<string, readonly DisplaySize[]>> {
+  return Object.fromEntries(
+    providers.map(({ id, catalogue }) => [
+      id,
+      catalogue.sizes().map((size) => ({
+        ...capacityOf(size),
+        hourlyUsd: size.hourlyUsd,
+        stoppedHourlyUsd: size.stoppedHourlyUsd,
+      })),
+    ]),
+  );
 }
 
-// Why: The bundled drivers still take their concrete size lists directly.
-export const ISSUE_VM_CATALOG = {
-  checkedAt: [boatCatalogue.pricesCheckedOn, exeDevCatalogue.pricesCheckedOn].sort()[0]!,
-  sizes: {
-    "exe-dev": exeDevCatalogue.sizes().map(displaySize),
-    boat: boatCatalogue.sizes().map(displaySize),
-  },
-};
+export function issueVmProviderLabel(
+  provider: string | null,
+  providers: readonly Pick<VmProviderCatalogue, "id" | "label">[] = vmProviders(),
+): { providerLabel?: string } {
+  const label = providers.find(({ id }) => id === provider)?.label;
+  return label === undefined ? {} : { providerLabel: label };
+}
+
+export function issueVmCatalog(providers: readonly VmProviderCatalogue[]) {
+  const dates = providers.flatMap(({ catalogue }) => catalogue.pricesCheckedOn ?? []);
+  return {
+    checkedAt: dates.sort()[0] ?? null,
+    labels: Object.fromEntries(providers.map(({ id, label }) => [id, label])),
+    sizes: issueVmSizes(providers),
+    limits: Object.fromEntries(
+      providers.flatMap(({ id, catalogue: { limits } }) =>
+        limits ? [[id, limits.map(capacityOf)]] : [],
+      ),
+    ),
+  };
+}
 
 const compareSizes = (a: Size, b: Size) =>
   a.vcpus - b.vcpus || a.memoryGb - b.memoryGb || a.diskGb - b.diskGb;
@@ -146,10 +147,6 @@ export function requireIssueVmSize<T extends Size>(sizes: readonly T[], spec: Is
 
 function wanted({ vcpus, memoryGb, diskGb }: Pick<IssueVmSpec, "vcpus" | "memoryGb" | "diskGb">) {
   return { cpu: vcpus, memoryGb, diskGb: diskGb ?? 0 };
-}
-export function exeDevIssueVmSize(spec: IssueVmSpec) {
-  const size = exeDevCatalogue.smallest(wanted(spec));
-  return size ? displaySize(size) : undefined;
 }
 export function confirmedIssueVmQuote(catalogue: VmCatalogue, selected: VmSize, ledger = false) {
   const { cpu, memoryGb, diskGb, hourlyUsd } = selected;
