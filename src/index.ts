@@ -299,7 +299,6 @@ import {
   parseLinearUserChange,
   cacheLinearMemberships,
   type LinearSource,
-  type LinearSourceInstall,
   type AcceptedLinearEvent,
   type LinearProjectScope,
 } from "./linear";
@@ -2025,11 +2024,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : undefined,
       );
     });
-  const verifyDelegatingMember = async (
+  const verifyHootMember = async (
     scope: LinearProjectScope,
     principal: Pick<WorkspacePrincipal, "workspaceId" | "userId">,
     signal: AbortSignal,
-    install?: Pick<LinearSourceInstall, "member">,
   ) => {
     if (!workspace || (await linearReconnect()) || (await linearRevoked())) return null;
     const current = await workspace.access;
@@ -2050,9 +2048,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       !canAct({ id: linearUserId, teamId: scope.teamId, member }, "delegate").allowed
     )
       return null;
-    const identity = install
-      ? await install.member(linearUserId, signal, { fresh: true })
-      : await linearConnection?.memberships.member(scope.organizationId, linearUserId, signal);
+    const identity = await linearConnection?.memberships.member(
+      scope.organizationId,
+      linearUserId,
+      signal,
+    );
     if (identity?.organizationId !== scope.organizationId) return null;
     const latest = await load();
     return latest?.linearUserId === linearUserId &&
@@ -2138,7 +2138,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               scope: issueVmDebugScope,
               install: (workspaceId) => linearSource.install(workspaceId),
               store,
-              member: verifyDelegatingMember,
             }),
           }
         : {}),
@@ -2163,7 +2162,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   !!workspace &&
                   !(await linearReconnect()) &&
                   !(await linearRevoked())),
-              member: verifyDelegatingMember,
+              member: verifyHootMember,
             }),
           }
         : {}),

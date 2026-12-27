@@ -1,9 +1,13 @@
 import { createHash, createHmac } from "node:crypto";
 import { consumeWorkspaceOAuthRequestSteps, saveWorkspaceOAuthRequestSteps, type Db } from "../db";
 import { exchangeGitHubUser, githubNoreplyEmail, type GitHubAppClient } from "./github-identity";
-import { cookieValue, workspaceSecret, workspaceTokenHash } from "./session";
+import {
+  beginLoginBrowser,
+  readLoginBrowser,
+  workspaceSecret,
+  workspaceTokenHash,
+} from "./session";
 
-const LOGIN_COOKIE = "__Host-paws-login";
 export const GITHUB_SIGN_IN_CALLBACK = "/auth/github/callback";
 
 export type GitHubSignInUser = { id: number; login: string; name: string; email: string };
@@ -11,13 +15,19 @@ export type GitHubSignInUser = { id: number; login: string; name: string; email:
 /* Invariant: Starts a GitHub App user authorization for signing in to a workspace without Linear. */
 export async function beginGitHubSignIn(
   store: Db,
-  options: { client: GitHubAppClient; origin: string; now: number; bootstrap: string | null },
+  options: {
+    client: GitHubAppClient;
+    origin: string;
+    now: number;
+    bootstrap: string | null;
+    mcp: string | null;
+  },
 ): Promise<Response> {
   const state = workspaceSecret();
-  const browser = workspaceSecret();
+  const { browser, browserHash, cookie } = beginLoginBrowser(options.mcp);
   const row = {
     stateHash: workspaceTokenHash(state),
-    browserHash: workspaceTokenHash(browser),
+    browserHash,
     bootstrapHash: options.bootstrap === null ? null : workspaceTokenHash(options.bootstrap),
     expiresAt: options.now + 10 * 60_000,
     provider: "github" as const,
@@ -39,7 +49,7 @@ export async function beginGitHubSignIn(
     status: 303,
     headers: {
       location: target.href,
-      "set-cookie": `${LOGIN_COOKIE}=${browser}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600`,
+      "set-cookie": cookie,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
     },
@@ -50,19 +60,14 @@ export async function completeGitHubSignIn(
   store: Db,
   request: Request,
   options: { client: GitHubAppClient; origin: string; now: number; fetch: typeof fetch },
-): Promise<{ user: GitHubSignInUser; bootstrapHash: string | null }> {
+): Promise<{ user: GitHubSignInUser; bootstrapHash: string | null; mcp: string | null }> {
   const url = new URL(request.url);
   const state = url.searchParams.get("state");
-  const browser = cookieValue(request, LOGIN_COOKIE);
-  if (
-    state === null ||
-    browser === null ||
-    !/^[A-Za-z0-9_-]{43}$/.test(state) ||
-    !/^[A-Za-z0-9_-]{43}$/.test(browser)
-  )
+  const attempt = readLoginBrowser(request);
+  if (state === null || attempt === null || !/^[A-Za-z0-9_-]{43}$/.test(state))
     throw new Error("The GitHub sign-in request is invalid or expired.");
+  const { browser, browserHash, mcp } = attempt;
   const stateHash = workspaceTokenHash(state);
-  const browserHash = workspaceTokenHash(browser);
   const pending = await store.run((q) =>
     consumeWorkspaceOAuthRequestSteps(q, stateHash, browserHash, options.now, "github"),
   );
@@ -81,6 +86,7 @@ export async function completeGitHubSignIn(
   return {
     user: { id, login, name, email: githubNoreplyEmail(id, login) },
     bootstrapHash: pending.bootstrapHash,
+    mcp,
   };
 }
 

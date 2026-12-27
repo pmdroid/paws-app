@@ -1,5 +1,6 @@
 export {
   cookieValue,
+  MAX_MCP_SIGN_IN_QUERY,
   issueWorkspaceBootstrap,
   issueWorkspaceSession,
   holdWorkspaceSessionSteps,
