@@ -47,7 +47,7 @@ To check that same delivery inside a guest, include F57 and F66 and use `--guest
 PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/matrix.ts F57 F66 --guest
 ```
 
-For F57, use `--kvm` to let Paws place the work and enroll the guest before implementation. Use the same verified image with Ubuntu cloud-init, `runuser` and a virtio network interface. The host also needs `qemu-img`, `/usr/bin/nc`, `/usr/sbin/ip` and permission to create user and network namespaces with `unshare`. Run in a disposable checkout with space for a temporary disk overlay. The browser and Paws run in a private network namespace with loopback only. QEMU forwards only the test enrollment and runner TLS ports. The guest runs the checkout’s runner code with scripted clients.
+For F57, use `--kvm` to let Paws place the work and enroll the guest before implementation. Use the same verified image with Ubuntu cloud-init, `runuser` and a virtio network interface. The host also needs `qemu-img`, `/usr/bin/nc`, `/usr/sbin/ip` and permission to create user, PID, mount and network namespaces with `unshare`. Run in a disposable checkout with space for a temporary disk overlay. The browser and Paws run in a private network namespace with loopback only. QEMU forwards only the test enrollment and runner TLS ports. The guest runs the checkout’s runner code with scripted clients.
 
 ```sh
 PAWS_TEST_VM_IMAGE=/absolute/path/to/image.raw bun --no-env-file .agents/skills/verify-paws/matrix.ts F57 F66 --kvm

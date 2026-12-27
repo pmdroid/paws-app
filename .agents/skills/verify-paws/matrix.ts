@@ -81,7 +81,17 @@ if (import.meta.main) {
       stderr: "inherit",
       env: { ...process.env, PAWS_EVIDENCE_DIR: directory },
     });
-    if ((await child.exited) === 0) return true;
+    const interrupt = () => {
+      child.kill("SIGTERM");
+      process.exitCode = 130;
+    };
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", interrupt);
+    const code = await child.exited;
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+    if (process.exitCode === 130) process.exit(130);
+    if (code === 0) return true;
     process.exitCode = 1;
     return false;
   };

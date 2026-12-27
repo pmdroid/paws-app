@@ -319,6 +319,10 @@ if (process.argv[2] === "--scripted") {
             "--map-current-user",
             "--keep-caps",
             "--net",
+            "--pid",
+            "--fork",
+            "--kill-child",
+            "--mount-proc",
             "/bin/sh",
             "-ec",
             '/usr/sbin/ip link set lo up && exec "$@"',
@@ -339,7 +343,15 @@ if (process.argv[2] === "--scripted") {
         stderr: "inherit",
       },
     );
-    assert.equal(await child.exited, 0);
+    const interrupt = () => child.kill(kvm ? "SIGKILL" : "SIGTERM");
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", interrupt);
+    try {
+      assert.equal(await child.exited, 0);
+    } finally {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", interrupt);
+    }
     console.log("PASS", await Bun.file(join(evidence, "accepted.json")).json());
   } finally {
     rmSync(root, { recursive: true, force: true });
