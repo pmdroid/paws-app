@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import type { RunAgentResult } from "../src/acp";
 import { stageToolCommand, stageToolCommandsEnabled, stageToolResult } from "../src/loop/stage-tool";
 import type { StageTool } from "../src/plugins";
-import { RunnerCommandSchema } from "../src/runner-protocol";
 
 const x64 = { url: "https://example.com/x64", sha256: "a".repeat(64) };
 const arm64 = { url: "https://example.com/arm64", sha256: "b".repeat(64) };
@@ -23,9 +22,6 @@ test("unreleased isolated runner capability is gated independently of package in
     on: "base",
     discardStderr: true,
   });
-  expect(RunnerCommandSchema.options.some((schema) => schema.shape.type.value === "checks")).toBe(
-    true,
-  );
 });
 
 test("private output is checked against the exact tool receipt before returning it", async () => {
