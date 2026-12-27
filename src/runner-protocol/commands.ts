@@ -253,7 +253,10 @@ export const RUNNER_TOOL_LIMITS = {
 } as const;
 
 /* Security: One executable, bound to its checksum. The runner starts it by path with these arguments and never through a shell. */
-const toolFile = z.string().regex(/^[a-zA-Z0-9._-]{1,100}$/).refine((value) => value !== "." && value !== "..");
+const toolFile = z
+  .string()
+  .regex(/^[a-zA-Z0-9._-]{1,100}$/)
+  .refine((value) => value !== "." && value !== "..");
 const toolDownload = z.strictObject({
   url: z.url({ protocol: /^https$/ }).max(2048),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -277,7 +280,10 @@ export const RunnerToolSchema = z.strictObject({
     .strictObject({
       downloads: z.strictObject({ x64: toolDownload, arm64: toolDownload }),
       on: z.enum(["base", "head"]),
-      trustedFiles: z.array(z.strictObject({ path: toolFile, content: z.string().max(65536) })).max(8).optional(),
+      trustedFiles: z
+        .array(z.strictObject({ path: toolFile, content: z.string().max(65536) }))
+        .max(8)
+        .optional(),
       discardStderr: z.boolean().optional(),
       refuseCandidateFiles: z.array(toolFile).max(16).optional(),
     })
