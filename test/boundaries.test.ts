@@ -370,10 +370,6 @@ function coreSources({ tests = false } = {}) {
 }
 
 const GITHUB_REGISTRATION = "code-host/bundled.ts";
-const GITHUB_EXCEPTIONS = [
-  // Why: Sign-in with GitHub has no plugin interface yet. PAS-4608 gives it one and removes this entry.
-  "auth/hosted-app.ts",
-];
 
 /* Why: Every relative path in the file counts, so a dynamic import and a require are found too. */
 function packageReferences(root: string, file: string, source: string): number {
@@ -390,32 +386,24 @@ function gitHubReferences(file: string, source: string): number {
   return packageReferences(GITHUB, file, source);
 }
 
-function gitHubImportViolations(
-  sources: readonly { file: string; source: string }[],
-  exceptions: readonly string[] = GITHUB_EXCEPTIONS,
-): string[] {
+function gitHubImportViolations(sources: readonly { file: string; source: string }[]): string[] {
   const found = new Map(
     sources.map(({ file, source }) => [relative(SRC, file), gitHubReferences(file, source)]),
   );
-  const violations = [...found]
+  return [...found]
     .filter(([file, count]) => {
       if (file === GITHUB_REGISTRATION) return count !== 1;
-      return count > 0 && !exceptions.includes(file);
+      return count > 0;
     })
     .map(([file, count]) =>
       file === GITHUB_REGISTRATION
         ? `${file} must import packages/plugin-github once, not ${count} times`
         : `${file} must not import packages/plugin-github; ask the active code host`,
     );
-  for (const file of exceptions)
-    if (!found.get(file))
-      violations.push(`${file} no longer imports GitHub; remove it from GITHUB_EXCEPTIONS`);
-  return violations;
 }
 
 describe("GitHub package", () => {
-  test("only the line that registers it and sign-in import it", () => {
-    expect(GITHUB_EXCEPTIONS).toHaveLength(1);
+  test("only the line that registers it imports it", () => {
     expect(gitHubImportViolations(coreSources())).toEqual([]);
   });
 
@@ -436,17 +424,11 @@ describe("GitHub package", () => {
     expect(gitHubReferences(file, 'import { gitHub } from "../code-host/github";')).toBe(0);
   });
 
-  test("names a second registration and a stale exception", () => {
+  test("names a second registration", () => {
     const line = 'import { gitHub } from "../../packages/plugin-github/src";\n';
     expect(
-      gitHubImportViolations(
-        [{ file: join(SRC, GITHUB_REGISTRATION), source: line.repeat(2) }],
-        ["auth/gone.ts"],
-      ),
-    ).toEqual([
-      "code-host/bundled.ts must import packages/plugin-github once, not 2 times",
-      "auth/gone.ts no longer imports GitHub; remove it from GITHUB_EXCEPTIONS",
-    ]);
+      gitHubImportViolations([{ file: join(SRC, GITHUB_REGISTRATION), source: line.repeat(2) }]),
+    ).toEqual(["code-host/bundled.ts must import packages/plugin-github once, not 2 times"]);
   });
 
   // Why: deploy/linux/package.py leaves this package out of the runner's archive, so an import would stop the runner from starting.

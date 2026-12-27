@@ -1,11 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { sharedWithPlugins } from "../core";
 
 type Operation = { name: string; now: () => number; owner?: string };
-const context = new AsyncLocalStorage<Operation>();
-let stalled = "idle";
-let longest = 5000;
-let slowest: { name: string; ms: number } | null = null;
-const active = new Map<string, number>();
+const state = sharedWithPlugins("host-operations", () => ({
+  context: new AsyncLocalStorage<Operation>(),
+  active: new Map<string, number>(),
+  stalled: "idle",
+  longest: 5000,
+  slowest: null as { name: string; ms: number } | null,
+}));
+const { context, active } = state;
 
 function leave(name: string): void {
   const count = (active.get(name) ?? 1) - 1;
@@ -21,10 +25,10 @@ export function measureHostOperation<T>(run: () => T): T {
     return run();
   } finally {
     const elapsed = operation.now() - at;
-    if (elapsed > (slowest?.ms ?? 0)) slowest = { name: operation.name, ms: elapsed };
-    if (elapsed > longest) {
-      longest = elapsed;
-      stalled = operation.name;
+    if (elapsed > (state.slowest?.ms ?? 0)) state.slowest = { name: operation.name, ms: elapsed };
+    if (elapsed > state.longest) {
+      state.longest = elapsed;
+      state.stalled = operation.name;
     }
   }
 }
@@ -57,9 +61,9 @@ export function activeHostOperations(): string {
 }
 
 export function sampleHostOperations(): string {
-  const name = stalled;
-  stalled = "idle";
-  longest = 5000;
+  const name = state.stalled;
+  state.stalled = "idle";
+  state.longest = 5000;
   return name;
 }
 
@@ -68,7 +72,7 @@ export function hostOperationOwner(): string | undefined {
 }
 
 export function sampleSlowestHostOperation(): { name: string; ms: number } | null {
-  const found = slowest;
-  slowest = null;
+  const found = state.slowest;
+  state.slowest = null;
   return found;
 }

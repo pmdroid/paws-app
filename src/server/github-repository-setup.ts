@@ -6,7 +6,6 @@ import {
   githubAppAuthorization,
   hash,
   newGitHubOAuthSecret,
-  verifyHostedGitHubRepositories,
   GitHubSetupRefusedError,
   type ActiveGitHubApp,
 } from "../auth";
@@ -208,7 +207,13 @@ export function createGitHubRepositorySetup(options: {
     }) {
       const { mappings, installationId } = input;
       const repositories = [...new Set(mappings.map((entry) => entry.repository))].sort();
-      await verifyHostedGitHubRepositories({ ...input, repositories, signal, fetch: http });
+      const refused = await options.github.verify(
+        { ...input.app, installationId },
+        repositories,
+        input.user?.token ?? null,
+        signal,
+      );
+      if (refused) throw new GitHubSetupRefusedError(refused.reason, refused.repository);
       const currentTeams = await options.teams(request, signal);
       if (mappings.some((entry) => !currentTeams.some((team) => team.id === entry.teamId)))
         return reply({ error: "Linear team access changed. Refresh and try again." }, 409);
