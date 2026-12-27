@@ -191,8 +191,7 @@ export async function runTool(
     for (const file of stage.trustedFiles ?? [])
       writeFileSync(join(toolDir, file.path), file.content, { flag: "wx", mode: 0o400 });
   }
-  // Security: The runner worker can see other accounts on its host. Do not let a
-  // check tool inherit that filesystem; if user namespaces are unavailable it blocks.
+  // Security: Prevent access to other host accounts; unavailable user namespaces block checks.
   const isolated = stage
     ? [
         "/usr/bin/bwrap",
