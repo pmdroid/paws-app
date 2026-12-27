@@ -11,12 +11,12 @@ import { createIssueVmLifecycle, createIssueVmSweep, recordIssueVmSteps } from "
 import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
 import { DEFAULT_ISSUE_VM } from "../src/issue-vm/resources";
 import { createHetznerVmPlugin } from "../src/plugins";
-import { loadHetznerIssueVmConfig as loadProfile } from "../src/plugins/builtins/hetzner/profile";
+import { loadHetznerIssueVmConfig as loadProfile } from "../packages/plugin-hetzner/src/profile";
 import {
   hetznerEndpoints,
   HetznerSetupRefused,
   type HetznerSetupDeps,
-} from "../src/plugins/builtins/hetzner/setup";
+} from "../packages/plugin-hetzner/src/setup";
 import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import {

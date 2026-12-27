@@ -1,5 +1,8 @@
+import { lookup } from "node:dns/promises";
 import { connect, isIP, type Socket } from "node:net";
 import { connect as connectTls, type TLSSocket } from "node:tls";
+import { publicAddress } from "../public-address";
+import { abortable } from "../workspace-webhooks";
 
 export type SmtpServer = { host: string; port: number; user: string; password: string };
 export type SmtpMessage = { from: string; to: readonly string[]; data: string };
@@ -8,6 +11,7 @@ export type SmtpOptions = {
   ca?: string | undefined;
   /* Why: Tests can't listen on the usual port. */
   directPort?: number | undefined;
+  publicOnly?: boolean;
   signal?: AbortSignal;
   beforeSend?: () => Promise<boolean>;
 };
@@ -57,6 +61,14 @@ function verified(socket: TLSSocket) {
   });
 }
 
+/* Security: The connection goes to the address that was checked, so a second lookup can't change it. */
+async function publicHost(host: string, signal: AbortSignal) {
+  const found = await abortable(lookup(host, { all: true }), signal).catch(() => []);
+  if (!found[0] || !found.every(publicAddress))
+    throw new Error("The mail server could not be reached at a public address.");
+  return found[0].address;
+}
+
 /* Security: The password and the message only go over a verified TLS connection. Port 465 starts
  * with TLS, and on any other port a server without STARTTLS is refused.
  */
@@ -65,7 +77,9 @@ export async function sendSmtp(server: SmtpServer, message: SmtpMessage, options
   const deadline = AbortSignal.timeout(TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
   signal.throwIfAborted();
-  const plain = port === (options.directPort ?? 465) ? null : connect({ host, port });
+  const address = options.publicOnly ? await publicHost(host, signal) : host;
+  signal.throwIfAborted();
+  const plain = port === (options.directPort ?? 465) ? null : connect({ host: address, port });
   let socket: Socket | null = plain;
   const stop = () => socket?.destroy();
   signal.addEventListener("abort", stop, { once: true });
@@ -79,7 +93,7 @@ export async function sendSmtp(server: SmtpServer, message: SmtpMessage, options
     }
     signal.throwIfAborted();
     const encrypted = connectTls({
-      ...{ host, port, ca: options.ca },
+      ...{ host: address, port, ca: options.ca },
       ...(isIP(host) ? {} : { servername: host }),
       ...(plain && { socket: plain }),
     });

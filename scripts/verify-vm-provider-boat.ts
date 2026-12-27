@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { createBoatVmPlugin } from "../src/plugins/builtins/boat";
+import { createBoatVmPlugin } from "../packages/plugin-boat/src/plugin";
 import { ProvisioningError } from "../src/provisioning";
 import { BOAT_ENDPOINT, createBoat } from "../src/plugins";
 

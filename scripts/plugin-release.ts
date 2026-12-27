@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   createNpmRegistry,
@@ -32,10 +32,18 @@ export interface PluginReleaseOptions {
 const integrityOf = (bytes: Uint8Array) =>
   `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
 
+/* Why: The code of every plugin has a folder in packages/, but only one with an entry can be built for npm. */
+function hasEntry(folder: string) {
+  const file = join(folder, "package.json");
+  if (!existsSync(file)) return false;
+  const { paws } = JSON.parse(readFileSync(file, "utf8")) as { paws?: { entry?: string } };
+  return paws?.entry !== undefined;
+}
+
 function chosen(names: readonly string[], packages: string) {
   const known = readdirSync(packages)
     .flatMap((folder) => /^plugin-(.+)$/.exec(folder)?.[1] ?? [])
-    .filter((name) => !UNPUBLISHED.includes(name))
+    .filter((name) => !UNPUBLISHED.includes(name) && hasEntry(join(packages, `plugin-${name}`)))
     .sort();
   const unknown = names.filter((name) => !known.includes(name));
   if (unknown.length)

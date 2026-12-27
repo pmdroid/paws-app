@@ -1,5 +1,5 @@
 import { vmContract } from "./vm-provider-contract";
-import { hetznerVmSettings } from "../src/plugins/builtins/hetzner";
+import { hetznerVmSettings } from "../packages/plugin-hetzner/src/plugin";
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   mkdirSync,

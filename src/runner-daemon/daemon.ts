@@ -1261,7 +1261,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         : undefined;
       const coding =
         agents && agentInventory(RunnerInstalledAgentsSchema.parse(agents), agentImplementations);
-      installedPrograms = coding ?? [];
+      // Invariant: A health pulse names no agents, so it changes nothing that is known about them.
+      if (coding !== undefined) installedPrograms = coding;
       const withSkills = reported === undefined ? body : { ...body, skills: reported };
       const withRuntimes =
         installed === undefined ? withSkills : { ...withSkills, runtimes: installed };
@@ -1369,7 +1370,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         }
       }
       const response = RunnerHeartbeatSchema.parse(reply);
-      agentImplementations = response.agentImplementations === true;
+      if (coding !== undefined) agentImplementations = response.agentImplementations === true;
       if (options.manageSystemPackages && response.packages !== undefined)
         writePackageRequests(options.root, response.packages);
       const level = response.protocolLevel?.split(".").map(Number);

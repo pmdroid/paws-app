@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { packPlugins, preparePlugins, verifyPlugins } from "../scripts/plugin-release";
@@ -87,7 +87,12 @@ test("another file on npm fails the check", async () => {
   expect(said()).toStartWith(`WRONG   ${ID} 1.2.0`);
 });
 
-test("GitHub and unknown plugins aren't packed", async () => {
+test("GitHub, unknown plugins and folders with no plugin entry aren't packed", async () => {
   for (const name of ["github", "nothing"])
     await expect(packPlugins([name])).rejects.toThrow(`Can't publish ${name}.`);
+  const packages = mkdtempSync(join(tmpdir(), "paws-plugin-release-"));
+  folders.push(packages);
+  mkdirSync(join(packages, "plugin-plain"));
+  writeFileSync(join(packages, "plugin-plain/package.json"), '{"name":"plain"}');
+  await expect(packPlugins(["plain"], { packages })).rejects.toThrow("Can't publish plain.");
 });

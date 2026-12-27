@@ -44,7 +44,7 @@ import { installedRunnerVersion } from "./runner-control";
 import { createAccountManagement, recheckWorkspaceKeys } from "./account-management";
 import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import {
   createVmProviderChecks,
@@ -517,7 +517,9 @@ import {
   type TlsRenewal,
 } from "./deployment";
 import {
+  ADMIN_LINK_MINUTES,
   canAct,
+  createAdminLink,
   isWorkspaceAdmin,
   startWorkspaceAccess,
   startLocalWorkspaceAccess,
@@ -3922,6 +3924,7 @@ Commands:
   paws                          start Paws on 127.0.0.1:8787
   paws install secrets          print the public URL and the browser setup link
   paws setup-link               print the browser setup link
+  paws admin-link [email]       print a link that signs in an admin once
   paws runner <command>         enroll and run a remote runner
   paws storage backfill         copy this host's Linear files to shared storage
   paws plugin build <folder>    build a plugin package from its source folder
@@ -3945,6 +3948,56 @@ export async function setupLinkMain(
     return 0;
   } catch (error) {
     journalCaught(error, "paws setup-link failed.", null);
+    return 1;
+  }
+}
+
+/* Why: Opens only the database, so it works while the saved secrets or Linear don't. */
+export async function adminLinkMain(
+  argv: string[],
+  source: EnvSource,
+  print: (text: string) => void = console.log,
+): Promise<number> {
+  if (argv.length > 1 || argv[0]?.startsWith("-")) {
+    console.error("usage: paws admin-link [email]");
+    return 1;
+  }
+  try {
+    const env = loadEnv(source);
+    if (env.publicUrl === null) {
+      console.error("Set PAWS_PUBLIC_URL to the address people open Paws at.");
+      return 1;
+    }
+    const url = databaseUrlOf(source);
+    const { pgliteDir } = pawsPaths(env.home);
+    if (url === null && !existsSync(pgliteDir)) {
+      console.error(
+        `There is no Paws database at ${pgliteDir}. Set PAWS_HOME, or PAWS_DATABASE_URL, as Paws has it.`,
+      );
+      return 1;
+    }
+    const { store, close } = await openPawsStore({ url, pgliteDir });
+    let made;
+    try {
+      made = await createAdminLink(store, { publicUrl: env.publicUrl, person: argv[0] ?? null });
+    } finally {
+      await close();
+    }
+    if ("error" in made) {
+      console.error(made.error);
+      return 1;
+    }
+    print(made.link);
+    console.error(
+      `Signs in ${made.name} once, within ${ADMIN_LINK_MINUTES} minutes. Don't share it.`,
+    );
+    return 0;
+  } catch (error) {
+    if (error instanceof PgliteInUseError)
+      console.error(
+        "Paws is running and has its database open. Stop Paws, run this again, then start Paws and open the link.",
+      );
+    else journalCaught(error, "paws admin-link failed.", null);
     return 1;
   }
 }
@@ -4101,6 +4154,7 @@ if (import.meta.main || compiled()) {
   if (command === "storage" && argv[1] === "backfill")
     process.exit(await storageBackfillMain(argv.slice(2), process.env));
   if (command === "plugin") process.exit(await runPluginCli(argv.slice(1)));
+  if (command === "admin-link") process.exit(await adminLinkMain(argv.slice(1), process.env));
   if (command === "setup-link") process.exit(await setupLinkMain(argv.slice(1), process.env));
   const unknown = argv.find((arg) => arg !== "--no-tunnel");
   if (unknown) {

@@ -33,6 +33,7 @@ export function* issueVmAgentSteps(q: Q, vm: Pick<IssueVm, "workspaceId" | "runn
     report?.status === "failed" ? (report.error ?? "the installer gave no reason") : null;
   return {
     name,
+    bundled: packaged !== undefined,
     ready:
       (report?.status === "current" && report.version === program.version) ||
       (packaged !== undefined && report?.status === "failed"),
@@ -87,6 +88,9 @@ export async function waitForIssueVmAgent(
     if (now() + POLL_MS >= deadlineAt || (failure !== null && found.want !== "awake")) {
       if (found.runnerId === null)
         throw new Error("The VM did not enroll a runner before its deadline");
+      // Why: The runner's own time limit ends soon after, and then the work uses the copy in Paws.
+      if (agent.bundled)
+        return journal(`issue_vm_agent_late vm=${vm.id} agent=${JSON.stringify(agent.name)}`);
       throw new IssueVmAgentError(
         `${agent.name} was not installed on the VM${failure ? `: ${failure}` : " before its deadline"}`,
       );
