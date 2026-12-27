@@ -200,6 +200,21 @@ test("Discarding a plan completes it from the wait with one answer_completed", a
   ]);
 });
 
+test("a failed recovery records crash budget exhaustion before takeover and cancellation", async () => {
+  const db = await database();
+  const item = await insertQueuedItem(db, { id: "recover", now: 1_000 });
+  await beginImplementRun(db, item.id, 1_000);
+  const recovering = await applyWorkItemEvent(db, item.id, "lease_expired", { now: 2_000 });
+  expect(await failWorkItem(db, recovering, "crashed", "Recovery failed.", 3_000)).toBe(true);
+  await applyWorkItemEvent(db, item.id, "take_over", { now: 4_000 });
+  await applyWorkItemEvent(db, item.id, "cancel", { now: 5_000 });
+  expect(await history(db, item.id, recovering.version)).toEqual([
+    "recovering -crash_budget_used-> failed",
+    "failed -take_over-> manual",
+    "manual -cancel-> cancelled",
+  ]);
+});
+
 test("a failure in the merge queue records work_failed, not a lease expiry", async () => {
   const db = await database();
   const item = await insertQueuedItem(db, { id: "eng-10", sessionKey: "ses", now: 1_000 });

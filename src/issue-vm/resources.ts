@@ -1,6 +1,5 @@
 import type { VmProviderCatalogue, VmCapacity, VmSize, VmCatalogue } from "../core";
-import { vmProviders } from "../config";
-import type { VmProviderPlugin } from "../plugins";
+import { knownVm, type VmProviderPlugin } from "../plugins";
 import { RUNNER_TEST_RESERVE, type TestCapacity, type IssueVm, type IssueVmSpec } from "../db";
 import { APT_DPKG_OPTIONS } from "../provisioning";
 import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
@@ -27,44 +26,43 @@ export function supportsVmBilling(billing: VmProviderPlugin["billing"]) {
   );
 }
 
+const safeCatalogue = ({
+  billedWhile,
+  pricesCheckedOn,
+  limits,
+  ...catalogue
+}: VmCatalogue): VmCatalogue => ({
+  billedWhile,
+  pricesCheckedOn,
+  limits,
+  sizes: () => readCatalogue(() => catalogue.sizes()) ?? [],
+  price: (size) => readCatalogue(() => catalogue.price(size)),
+  smallest: (spec) => readCatalogue(() => catalogue.smallest(spec)),
+});
+
 export function buildIssueVmProviders(
   installed: readonly VmProviderPlugin[],
-  setupVms: readonly Pick<VmProviderPlugin, "definition" | "catalogue">[] = [],
+  own: readonly Pick<VmProviderPlugin, "definition" | "catalogue">[] = [],
 ): readonly VmProviderCatalogue[] {
-  const providers = new Map<string, VmProviderCatalogue>(vmProviders().map((p) => [p.id, p]));
-  // Why: A provider that keeps its own settings has its size in those, not in the catalogue that ships.
-  for (const { definition, catalogue } of setupVms) {
-    const shipped = providers.get(definition.name);
-    if (shipped)
-      providers.set(shipped.id, {
-        ...shipped,
-        catalogue: {
-          ...shipped.catalogue,
-          sizes: () => readCatalogue(() => catalogue.sizes()) ?? [],
-        },
-      });
+  const providers = new Map<string, VmProviderCatalogue>();
+  for (const { definition, catalogue } of own) {
+    const { name: id, vm } = definition;
+    providers.set(id, {
+      id,
+      label: id,
+      ...vm,
+      catalogue: safeCatalogue(catalogue),
+      ...(knownVm(id)?.allocationLedger ? { allocationLedger: true } : {}),
+    });
   }
-  for (const {
-    definition,
-    catalogue,
-    adapter,
-    capabilities,
-    runnerBootstrap,
-    billing,
-  } of installed) {
+  for (const plugin of installed) {
+    const { definition, catalogue, adapter, capabilities, runnerBootstrap, billing } = plugin;
     const id = definition.name;
     if (!providers.has(id))
       providers.set(id, {
         id,
         label: definition.vm?.label ?? id,
-        catalogue: {
-          billedWhile: catalogue.billedWhile,
-          pricesCheckedOn: catalogue.pricesCheckedOn,
-          limits: catalogue.limits,
-          sizes: () => readCatalogue(() => catalogue.sizes()) ?? [],
-          price: (size) => readCatalogue(() => catalogue.price(size)),
-          smallest: (spec) => readCatalogue(() => catalogue.smallest(spec)),
-        },
+        catalogue: safeCatalogue(catalogue),
         ...(catalogue.billedWhile === "exists" && supportsVmBilling(billing)
           ? { allocationLedger: true }
           : {}),
@@ -103,9 +101,9 @@ export function issueVmSizes(
 
 export function issueVmProviderLabel(
   provider: string | null,
-  providers: readonly Pick<VmProviderCatalogue, "id" | "label">[] = vmProviders(),
+  providers: readonly Pick<VmProviderCatalogue, "id" | "label">[] = [],
 ): { providerLabel?: string } {
-  const label = providers.find(({ id }) => id === provider)?.label;
+  const { label } = providers.find(({ id }) => id === provider) ?? knownVm(provider) ?? {};
   return label === undefined ? {} : { providerLabel: label };
 }
 
@@ -182,7 +180,7 @@ export function confirmedIssueVmQuote(catalogue: VmCatalogue, selected: VmSize, 
 }
 export function issueVmHourlyUsd(
   { provider, spec, provisionedSize }: Pick<IssueVm, "provider" | "spec" | "provisionedSize">,
-  providers: readonly VmProviderCatalogue[] = vmProviders(),
+  providers: readonly VmProviderCatalogue[] = [],
 ) {
   const catalogue = providers.find((p) => p.id === provider)?.catalogue;
   if (catalogue?.billedWhile !== "awake") return null;
@@ -196,7 +194,7 @@ export function issueVmHourlyUsd(
 
 export function issueVmAwakeRate(
   interval: Parameters<typeof issueVmHourlyUsd>[0] & { hourlyUsd: number | null },
-  providers: readonly VmProviderCatalogue[] = vmProviders(),
+  providers: readonly VmProviderCatalogue[] = [],
 ) {
   const provider = providers.find(({ id }) => id === interval.provider);
   if (

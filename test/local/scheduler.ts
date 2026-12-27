@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { TEST_VMS } from "../vm-providers";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { count as rows, eq, like, sql, type SQL } from "drizzle-orm";
@@ -43,7 +44,7 @@ if (process.argv[2] === "--contender") {
   try {
     const url = readFileSync(join(root, "database-url"), "utf8");
     const pg = openPostgres(url);
-    const db = postgresDb(pg);
+    const db = postgresDb(pg, undefined, TEST_VMS);
     await db.orm.execute(sql`select 1`);
     writeFileSync(join(root, `ready-${contender}`), "");
     const deadline = Date.now() + 15_000;

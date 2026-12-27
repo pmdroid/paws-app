@@ -68,7 +68,7 @@ export async function handlePluginPackages(
     const plugins = await packages.list();
     const moved = await packages.moved();
     return json({
-      moved: moved.inUse,
+      moved: moved.inUse.map(({ vms: _vms, ...plugin }) => plugin),
       available: moved.available,
       canInstall: admin && (await packages.mayInstall(actor)),
       bundled: BUNDLED_PLUGINS.filter(

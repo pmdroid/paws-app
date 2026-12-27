@@ -13,10 +13,10 @@ import {
   type AgentProfiles,
   type EnvSource,
   type VmProviderTokenStatus,
-  vmProviders,
   type RuntimeConfig,
   type TailscaleAuthKeyStatus,
 } from "../config";
+import { KNOWN_VMS } from "../plugins";
 import {
   distinctWorkspaceRepositoriesSteps,
   issueSourceInstallsSteps,
@@ -155,13 +155,10 @@ export async function realProbeFacts(
 }
 
 export function vmProviderKeyFacts(home: string): Pick<ProbeFacts, "vmKeys"> {
-  const providers = vmProviders();
-  const defaultProvider = providers.find((p) => "member" in p && p.member);
   return {
-    vmKeys: providers.flatMap((provider) => {
-      const { id, label } = provider;
+    vmKeys: KNOWN_VMS.flatMap(({ id, label }) => {
       const status = vmProviderTokenStatus(home, id);
-      return provider === defaultProvider || status !== "absent" ? [{ id, label, status }] : [];
+      return status === "absent" ? [] : [{ id, label, status }];
     }),
   };
 }

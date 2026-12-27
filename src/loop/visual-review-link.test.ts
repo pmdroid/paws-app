@@ -53,7 +53,7 @@ const actor = { workspaceId: "ws", userId: "user-lead", name: "Lea" };
 
 const refs = () => ["ev-1", "ev-2"].map((id) => ({ id, sha256: id.padEnd(64, "0") }));
 
-async function evidence(db: Db, itemId: string, runId: string) {
+async function seedEvidence(db: Db, itemId: string, runId: string) {
   for (const [id, name] of [
     ["ev-1", "Settings · Audit · 1440px"],
     ["ev-2", "Settings · Audit · 390px"],
@@ -102,7 +102,7 @@ async function reviewing(stage = false) {
   await db.run((q) =>
     saveSchedulingContextSteps(q, { itemId: item.id, projectId: "project", projectLeadId: "lead" }),
   );
-  await evidence(db, item.id, run.id);
+  await seedEvidence(db, item.id, run.id);
   const current = (await getWorkItem(db, item.id))!;
   const asked = stage
     ? await openStageReview(db, {
