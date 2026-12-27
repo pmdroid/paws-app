@@ -79,3 +79,41 @@ test("an isolated launch rejects ambiguous destinations and invalid hashes", () 
     "Invalid",
   );
 });
+
+test.skipIf(!supported || !existsSync("/usr/bin/bwrap"))(
+  "a supported namespace receives the sealed bytes as a read-only file",
+  () => {
+    const file = join(tempHome(), "probe");
+    writeFileSync(file, "verified");
+    const mounts = ["/usr", "/bin", "/lib", "/lib64"].flatMap((path) =>
+      existsSync(path) ? ["--ro-bind", path, path] : [],
+    );
+    const args = [
+      "--unshare-all",
+      "--die-with-parent",
+      "--clearenv",
+      "--proc",
+      "/proc",
+      "--dev",
+      "/dev",
+      ...mounts,
+      "--dir",
+      "/tool",
+    ];
+    const probe = Bun.spawnSync(["/usr/bin/bwrap", ...args, "--", "/bin/true"]);
+    const result = Bun.spawnSync(
+      sealedCheckCommand(
+        args,
+        ["/bin/sh", "-c", 'cat /tool/probe; if echo altered > /tool/probe; then exit 9; fi'],
+        [input(file, "verified")],
+      ),
+    );
+    if (probe.exitCode !== 0) {
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stdout.length).toBe(0);
+      return;
+    }
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toBe("verified");
+  },
+);
