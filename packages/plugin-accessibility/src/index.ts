@@ -1,4 +1,4 @@
-import axe from "axe-core";
+import axeSource from "axe-core/axe.min.js" with { type: "text" };
 import {
   definePlugin,
   PLUGIN_API_VERSION,
@@ -18,7 +18,7 @@ const PagePath = z
       path.startsWith("/") &&
       !path.startsWith("//") &&
       !path.includes("\\") &&
-      !/[\u0000-\u0020\u007f]/.test(path),
+      !Array.from(path).some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127),
   );
 const Config = z.object({
   pages: z
@@ -54,7 +54,7 @@ const definition = definePlugin({
 
 // Security: Return selectors and remediation, not candidate HTML or arbitrary DOM text.
 const script = `(async () => {
-  ${axe.source}
+  ${axeSource}
   const result = await globalThis.axe.run();
   return result.violations.flatMap(rule => rule.nodes.map(node => ({
     rule: rule.id,
@@ -119,7 +119,7 @@ const accessibility = {
           report.push({ ...variant, ...finding, screenshot: image.id });
           if (finding.impact === "critical" || finding.impact === "serious") {
             findings.push({
-              severity: finding.impact === "critical" ? "P1" : "P2",
+              severity: "P1",
               location: finding.page,
               explanation: `${finding.rule}: ${finding.help} (${variant.colorScheme}, ${variant.viewport.width}px)`,
               evidence: `Element ${finding.element}; screenshot ${image.id}`,
@@ -143,7 +143,7 @@ const accessibility = {
                   summary: totalNew
                     ? "New problems found by the automatic check"
                     : "No new problems found by the automatic check",
-                  axe: axe.version,
+                  axe: "4.14.1",
                   results: report,
                 },
                 null,
