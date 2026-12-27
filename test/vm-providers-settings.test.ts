@@ -105,6 +105,26 @@ const send = (method: string, path: string, body: unknown, withCsrf = true) =>
     body: JSON.stringify(body),
   });
 
+test("the Tailscale entry says which kind of key is saved and whether Paws can check it", async () => {
+  const { providers, keys } = await instance();
+  const tailscale = async () =>
+    (
+      (await (await providers(new Request(`${base}/vm-providers`))).json()) as Record<
+        string,
+        unknown
+      >
+    ).tailscale;
+  await keys(send("PUT", "/runner-vm-keys", { tailscale: "tskey-auth-kAbCdEf1CNTRL-0123" }));
+  expect(await tailscale()).toEqual({ set: true, kind: "auth-key", check: null });
+  await keys(send("PUT", "/runner-vm-keys", { tailscale: "tskey-client-kAbC1CNTRL-s3cr3t" }));
+  expect(await tailscale()).toEqual({
+    set: true,
+    kind: "oauth-client",
+    canCheck: true,
+    check: null,
+  });
+});
+
 test("GET lists each provider, PUT turns boat off and on, and tailscale can't be turned off", async () => {
   const legacy = "[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n";
   const { db, configPath, audits, providers } = await instance(legacy);

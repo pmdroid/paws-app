@@ -5,6 +5,7 @@ import {
   gitHubWebhookSecret,
   loadGitHubAppCredentials,
   loadRuntime,
+  readTailscaleAuthKey,
   signInModeOf,
   tailscaleAuthKeyStatus,
   vmProviderTokenStatus,
@@ -22,10 +23,13 @@ import {
   oldestWorkspaceNameSteps,
   storedSignInSteps,
   storedWorkspaceModeSteps,
+  vmProviderCheckSteps,
   type Db,
+  type VmProviderCheckState,
 } from "../db";
 import { resolveLinearClient, type LinearClientResolution } from "../onboarding";
 import { readRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
+import { tailscaleCredentialKind } from "../tailnet";
 import type { DoctorCheck } from "./doctor";
 
 export type GitHubDoctorFacts = {
@@ -51,6 +55,11 @@ export type ProbeFacts = {
   githubDelivery?: { event: string; receivedAt: number } | null;
   vmKeys?: { id: string; label: string; status: VmProviderTokenStatus }[];
   tailscaleAuthKey?: TailscaleAuthKeyStatus;
+  /* Why: With an OAuth client the doctor reports its setup check from Workspace › Runner VMs. */
+  tailscaleSetup?: {
+    kind: "oauth-client" | "auth-key" | null;
+    check: { state: VmProviderCheckState; message: string } | null;
+  };
   publicUrl: string | null;
   repos: string[];
   closeout: {
@@ -137,7 +146,24 @@ export async function realProbeFacts(
     local: (await readPawsDb(store, (db) => db.run(storedWorkspaceModeSteps))) === "local",
     ...vmProviderKeyFacts(runtime.env.home),
     tailscaleAuthKey: tailscaleAuthKeyStatus(runtime.env.home),
+    tailscaleSetup: {
+      kind: tailscaleKind(runtime.env.home),
+      check: await readPawsDb(store, async (db) => {
+        const row = await db.run((q) => vmProviderCheckSteps(q, "tailscale"));
+        return row === null ? null : { state: row.state, message: row.message };
+      }),
+    },
   };
+}
+
+function tailscaleKind(home: string): "oauth-client" | "auth-key" | null {
+  try {
+    const kind = tailscaleCredentialKind(readTailscaleAuthKey(home, false));
+    return kind === null ? null : kind === "oauth-client" ? kind : "auth-key";
+  } catch (error) {
+    journalCaught(error, "probe.tailscaleKind", null);
+    return null;
+  }
 }
 
 export function vmProviderKeyFacts(home: string): Pick<ProbeFacts, "vmKeys"> {

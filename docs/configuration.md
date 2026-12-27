@@ -186,7 +186,7 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### VM providers
 
-`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key on its page under Workspace › Plugins, and the Tailscale auth key on Workspace › Runner VMs.
+`[vm_sizes]` names the providers turned off for new issue VMs (`off_providers`). A `provider` saved there by an older Paws is dropped when Paws starts. Save each provider's API key on its page under Workspace › Plugins, and the Tailscale OAuth client or auth key on Workspace › Runner VMs.
 
 Paws ignores the `PAWS_MEMBER_VM_*` variables of older versions and names them in its journal at startup (`member_vm_settings_ignored`). You can remove them.
 

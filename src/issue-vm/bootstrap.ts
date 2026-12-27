@@ -15,7 +15,13 @@ export type IssueVmBootstrapSource = {
   serverCa?: string | null;
   runnerControl: () => Promise<{ port?: number; serverVersion: string | null } | null>;
   latestRelease: () => Promise<string | null>;
-  tailscaleAuthKey?: () => string | null;
+  /* Why: The key saved on Workspace › Runner VMs: a pasted auth key, or an OAuth client that mints
+   * one key per VM.
+   */
+  tailnetKeys?: {
+    configured(): boolean;
+    authKey(vm: string): string | null | Promise<string | null>;
+  };
   providers: readonly RunnerBootstrapOptions["provider"][];
   guardBootstrap?: <T>(provider: string, name: string, action: () => Promise<T>) => Promise<T>;
   bootstrap?: RunnerBootstrap;
@@ -32,7 +38,7 @@ export function createIssueVmBootstrap(
       throw new Error(
         "Create VM needs PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_URL so the VM can reach this Paws.",
       );
-    const authKey = source.tailscaleAuthKey ?? (() => null);
+    const keys = source.tailnetKeys ?? { configured: () => false, authKey: () => null };
     const tailnetUrl = isTailnetUrl(controlPlaneUrl)
       ? source.enrollmentUrl
         ? "PAWS_RUNNER_ENROLLMENT_URL"
@@ -40,9 +46,9 @@ export function createIssueVmBootstrap(
       : isTailnetUrl(source.runnerUrl ?? null)
         ? "PAWS_RUNNER_URL"
         : null;
-    if (tailnetUrl !== null && authKey() === null)
+    if (tailnetUrl !== null && !keys.configured())
       throw new Error(
-        `Create VM needs a Tailscale auth key: ${tailnetUrl} is on a tailnet (.ts.net), so the VM must join it to reach this Paws. Save the key on Workspace › Runner VMs.`,
+        `Create VM needs a Tailscale OAuth client or auth key: ${tailnetUrl} is on a tailnet (.ts.net), so the VM must join it to reach this Paws. Save one on Workspace › Runner VMs.`,
       );
     const control = await source.runnerControl();
     if (!control) throw new Error("Create VM needs runner control to be configured.");
@@ -88,7 +94,11 @@ export function createIssueVmBootstrap(
         runnerApiUrl: runnerApi.origin,
         controlPlaneUrl: new URL(controlPlaneUrl).origin,
         serverCa: source.serverCa ?? null,
-        tailnet: { authKey, release: PINNED_TAILSCALE.amd64 },
+        tailnet: {
+          authKey: (vm) => keys.authKey(vm),
+          configured: () => keys.configured(),
+          release: PINNED_TAILSCALE.amd64,
+        },
       }),
     );
   };

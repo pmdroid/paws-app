@@ -248,7 +248,7 @@ test("an expired or revoked auth key fails the tailnet step with how to replace 
   const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinTailnet(VM));
   expect(error.step).toBe("tailnet");
   expect(error.message).toBe(
-    "ada-paws: tailnet: the Tailscale auth key saved on Workspace › Runner VMs is expired or revoked. Create a new one (reusable, pre-approved, tagged tag:paws-runner) and save it there, then retry.",
+    "ada-paws: tailnet: Tailscale refused the key from Workspace › Runner VMs: it is expired or revoked. Save an OAuth client (or a new reusable, pre-approved key tagged tag:paws-runner) there, then retry.",
   );
   expect(error.join).toBe("rejected");
 });
@@ -363,4 +363,64 @@ test("a private Paws CA is trusted by the reach check rather than skipped", asyn
   const reach = commands(exe).find((command) => command.includes("/health'"))!;
   expect(reach).toContain('--cacert "$ca"');
   expect(reach).not.toContain("--insecure");
+});
+
+test("with a key source that mints, the join asks for a key for this VM only when it has to join", async () => {
+  const asked: string[] = [];
+  const minting = (exe: FakeExeDev) => {
+    const given = options(exe);
+    return {
+      ...given,
+      tailnet: {
+        ...given.tailnet!,
+        configured: () => true,
+        authKey: (vm: string) => {
+          asked.push(vm);
+          return AUTHKEY;
+        },
+      },
+    };
+  };
+  const member = simulate({
+    version: PINNED_TAILSCALE.amd64.version,
+    backend: "Running",
+    daemon: true,
+  });
+  expect(await createRunnerBootstrap(minting(member.exe)).joinTailnet(VM)).toBe("member");
+  expect(asked).toEqual([]);
+  const fresh = simulate();
+  expect(await createRunnerBootstrap(minting(fresh.exe)).joinTailnet(VM)).toBe("joined");
+  expect(asked).toEqual([VM]);
+  expect(decrypt(commands(fresh.exe).find((command) => JOIN.test(command))!)).toBe(AUTHKEY);
+});
+
+test("a key source that is not configured skips the tailnet step without a VM command", async () => {
+  const { exe } = simulate();
+  const given = options(exe);
+  const bootstrap = createRunnerBootstrap({
+    ...given,
+    tailnet: { ...given.tailnet!, configured: () => false, authKey: () => AUTHKEY },
+  });
+  expect(await bootstrap.joinTailnet(VM)).toBe("skipped");
+  expect(commands(exe)).toEqual([]);
+});
+
+test("a refusal from the key source fails the tailnet step with its message and a rejected join", async () => {
+  const { exe } = simulate();
+  const given = options(exe);
+  const refusal = Object.assign(new Error("Tailscale would not make an auth key."), {
+    name: "TailnetKeyError",
+    join: "rejected" as const,
+  });
+  const bootstrap = createRunnerBootstrap({
+    ...given,
+    tailnet: {
+      ...given.tailnet!,
+      configured: () => true,
+      authKey: () => Promise.reject(refusal),
+    },
+  });
+  const error = await bootstrapError(bootstrap.joinTailnet(VM));
+  expect(error.message).toBe("tailnet: Tailscale would not make an auth key.");
+  expect(error.join).toBe("rejected");
 });
