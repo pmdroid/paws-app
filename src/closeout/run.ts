@@ -982,7 +982,6 @@ async function addReviewEvidence(
                 session: result.session,
                 model: result.model,
                 provider: result.provider,
-                ...(result.fallback === true ? { fallback: true } : {}),
               },
               findings: result.findings,
               artifacts: [],

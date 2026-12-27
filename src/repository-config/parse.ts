@@ -3,7 +3,7 @@ import Ajv2020 from "ajv/dist/2020";
 import type { ErrorObject } from "ajv/dist/2020";
 import { parse } from "yaml";
 import { z } from "zod";
-import { ignoredHelperProfile, repositoryAgentProfileSchema, withoutFast } from "../config";
+import { noteRetiredProfiles, repositoryAgentProfileSchema, withoutFast } from "../config";
 import { highRiskGlobError } from "../core";
 import { repositoryMergeSchema, repositorySplitsSchema, type SuggestedFindingsMode } from "./merge";
 import schema from "./schema/paws.schema.json" with { type: "json" };
@@ -144,10 +144,6 @@ const profile = repositoryAgentProfileSchema.transform(withoutFast);
 const agentsSchema = z.object({
   implementer: profile.optional(),
   reviewer: profile.optional(),
-  reviewer_fallback: repositoryAgentProfileSchema
-    .extend({ agent: z.enum(["claude", "codex"]) })
-    .transform(withoutFast)
-    .optional(),
   routing: routingSchema.optional(),
   google_ai_plan: z.boolean().optional(),
 });
@@ -199,8 +195,7 @@ export function parseRepositoryConfig(
     if ((pinned?.[key] ?? 0) > (max?.[key] ?? Infinity))
       return invalidRepositoryConfig(`/vm/pinned/${key} must not exceed /vm/max/${key}`);
   }
-  if (value.agents && typeof value.agents === "object" && "helper" in value.agents)
-    ignoredHelperProfile();
+  if (value.agents && typeof value.agents === "object") noteRetiredProfiles(value.agents);
   const agents = agentsSchema.optional().safeParse(value.agents);
   if (!agents.success) {
     const issue = agents.error.issues[0]!;

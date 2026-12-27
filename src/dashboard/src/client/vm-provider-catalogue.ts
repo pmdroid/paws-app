@@ -9,6 +9,8 @@ export type VmProviderCheck = {
 export type VmProviderEntry = {
   set: boolean;
   off?: boolean;
+  kind?: "oauth-client" | "auth-key";
+  canCheck?: boolean;
   check: VmProviderCheck | null;
 };
 

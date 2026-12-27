@@ -3,11 +3,9 @@ import type { MergeSettingsView } from "../merge-settings";
 import {
   conflictProneProblem,
   mergeSettingsBody,
-  mergeSettingsRequest,
   renderMergeSettings,
   mergeSaveBar,
 } from "./merge-settings";
-import { saveBarMarkup } from "./settings-save-bar";
 import { parseRoute } from "./route";
 import { WORKSPACE_PAGES } from "./settings-pages";
 
@@ -16,36 +14,6 @@ function data(): MergeSettingsView {
     default: { order: "queue", mainMoved: "overlap" },
   };
 }
-
-const REPOSITORY_SETTINGS = {
-  repositories: {
-    "acme/app": { packages: ["apps/*"], reviewApps: ["review-bot"], suggestedFindings: false },
-  },
-  highRiskPaths: [{ repository: "acme/app", paths: ["src/auth/**"] }],
-  highRiskRepositories: [
-    {
-      repository: "acme/app",
-      paths: ["src/auth/**"],
-      file: { state: "present", commit: "a".repeat(40), paths: ["infra/**"] },
-    },
-  ],
-  ignoredComments: [
-    {
-      repository: "acme/app",
-      ignoreCommentBots: ["codecov[bot]"],
-      ignoreCommentMarkers: ["<!-- deploy-security-proof -->"],
-    },
-  ],
-  parallelFiles: [{ repository: "acme/app", paths: ["src/index.ts"] }],
-};
-const REPOSITORY_KEYS = [
-  ...Object.keys(REPOSITORY_SETTINGS),
-  "packages",
-  "reviewApps",
-  "suggestedFindings",
-  "ignoreCommentBots",
-  "ignoreCommentMarkers",
-];
 
 describe("Settings → Merging", () => {
   test("is a workspace page after Agents", () => {
@@ -108,78 +76,6 @@ describe("Settings → Merging", () => {
     expect(
       renderMergeSettings({ data: data(), busy: null, error: null, saved: false }),
     ).not.toContain("High-risk approval");
-  });
-
-  test("saves no retired project lanes or rules, with the CSRF token", async () => {
-    let sent: { url: string; init: RequestInit } | null = null;
-    const fake = (async (url: URL, init: RequestInit) => {
-      sent = { url: String(url), init };
-      return Response.json(JSON.parse(String(init.body)));
-    }) as unknown as typeof fetch;
-    const old = {
-      ...data(),
-      projects: { "p-paws": { lane: "repository" } },
-      rules: [{ label: "Bug" }],
-    } as MergeSettingsView;
-    const body = mergeSettingsBody(old);
-    expect(await mergeSettingsRequest("http://127.0.0.1:8787", "PUT", body, "csrf", fake)).toEqual(
-      body,
-    );
-    expect(sent!.url).toBe("http://127.0.0.1:8787/api/settings/merging");
-    expect(JSON.parse(String(sent!.init.body))).toEqual({ default: data().default });
-    expect((sent!.init.headers as Record<string, string>)["x-paws-csrf"]).toBe("csrf");
-  });
-
-  test("Repository settings: no per-repository controls or pointer to paws.yaml, none saved", async () => {
-    const view = { ...data(), ...REPOSITORY_SETTINGS } as MergeSettingsView;
-    const html = renderMergeSettings({ data: view, busy: null, error: null, saved: false });
-    for (const gone of [
-      'id="merge-repository-settings"',
-      "Repository settings",
-      "Ignored PR comments",
-      "Repositories and projects",
-      "Package roots",
-      "Review GitHub App",
-      "Suggested findings",
-      "Add repository",
-      "acme/app",
-      "<textarea",
-      'name="repo-',
-      'name="risk-',
-      'name="ignore-',
-      'name="hot-hold"',
-    ])
-      expect(html).not.toContain(gone);
-
-    let sent: Record<string, unknown> | null = null;
-    const fake = (async (_url: URL, init: RequestInit) => {
-      sent = JSON.parse(String(init.body)) as Record<string, unknown>;
-      return Response.json({ ...sent, ...REPOSITORY_SETTINGS });
-    }) as unknown as typeof fetch;
-    await mergeSettingsRequest(
-      "http://127.0.0.1:8787",
-      "PUT",
-      mergeSettingsBody(view),
-      "csrf",
-      fake,
-    );
-    expect(sent!).toEqual({ default: data().default });
-    const json = JSON.stringify(sent);
-    for (const key of REPOSITORY_KEYS) expect(json).not.toContain(`"${key}"`);
-    const chrome = saveBarMarkup(
-      "merge",
-      mergeSaveBar({ data: view, busy: null, error: null, saved: true })!,
-    );
-    expect(chrome).toContain("Merging settings saved.");
-    expect(chrome).toContain('type="submit" form="merge-settings-form"');
-    expect(chrome).toContain('type="reset" form="merge-settings-form"');
-  });
-
-  test("Pull request comments: the page has no fields for the wait", () => {
-    const html = renderMergeSettings({ data: data(), busy: null, error: null, saved: false });
-    expect(html).not.toContain("Pull request comments");
-    expect(html).not.toContain('name="comment-quiet"');
-    expect(mergeSettingsBody(data())).not.toHaveProperty("commentWait");
   });
 
   test("Pull request checks: CI fix attempts show when the engine sends them", () => {
@@ -403,25 +299,6 @@ test("Linear session controls render saved choices and save only applicable minu
   expect(renderMergeSettings({ data: settings, busy: null, error: null, saved: false })).toContain(
     'min="1" max="120" step="1" required value="10"',
   );
-});
-
-test("a stored project lane shows no control and is not sent back", () => {
-  const value = Object.assign(data(), { projects: { abc: { lane: "repository" } } });
-  expect(mergeSettingsBody(value)).not.toHaveProperty("projects");
-  const html = renderMergeSettings({ data: value, busy: null, error: null, saved: false });
-  expect(html).not.toContain("project-lane-0");
-  expect(html).not.toContain("merge-add-project");
-});
-
-test("a stored conflictChecks list shows no section and is not sent back", () => {
-  const stored = Object.assign(data(), {
-    conflictChecks: [{ repository: "acme/platform", ids: ["lint"] }],
-  });
-  const html = renderMergeSettings({ data: stored, busy: null, error: null, saved: false });
-  expect(html).not.toContain("merge-conflict-checks");
-  expect(html).not.toContain("Checks after a conflict fix");
-  expect(html).not.toContain("conflict-checks-0");
-  expect(mergeSettingsBody(stored)).not.toHaveProperty("conflictChecks");
 });
 
 describe("grouped by the decision they control", () => {

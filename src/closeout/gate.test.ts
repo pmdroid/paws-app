@@ -164,12 +164,12 @@ describe("closeout gate", () => {
   });
 
   test.each([
-    { fallback: undefined, sameSession: false, failure: "differentModel" },
-    { fallback: true, sameSession: true, failure: "differentSession" },
-    { fallback: true, sameSession: false, failure: undefined },
+    { sameModel: true, sameSession: false, failure: "differentModel" },
+    { sameModel: false, sameSession: true, failure: "differentSession" },
+    { sameModel: false, sameSession: false, failure: undefined },
   ] as const)(
-    "checks independence and persists a same-model review ($fallback, $sameSession)",
-    async ({ fallback, sameSession, failure }) => {
+    "checks independence and persists an independent review ($sameModel, $sameSession)",
+    async ({ sameModel, sameSession, failure }) => {
       const repo = await originRepo({
         ".agents/closeout.yaml": policy([reviewItem("review")]),
         ".agents/skills/adversarial-review/SKILL.md": SKILL,
@@ -177,8 +177,8 @@ describe("closeout gate", () => {
       try {
         const producer = {
           ...candidate(),
-          session: sameSession ? candidate().session : "fallback-session",
-          ...(fallback ? { fallback } : {}),
+          session: sameSession ? candidate().session : "review-session",
+          ...(sameModel ? {} : { model: "gpt-other", provider: "openai" }),
         };
         const input = {
           worktree: repo.dir,

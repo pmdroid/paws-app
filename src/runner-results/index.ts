@@ -189,8 +189,6 @@ export function createRunnerResults(options: {
             ? result.account === undefined
             : runnerAccountEchoed(command, result)) ||
           result.role !== (command.type === "review" ? "reviewer" : "implementer") ||
-          (result.identity?.fallback === true &&
-            (command.type !== "review" || command.fallback !== true)) ||
           (command.type === "task" &&
             (result.candidateSha !== undefined || result.reviewText !== undefined)) ||
           (command.type === "checks" &&

@@ -3,8 +3,11 @@ import { dashboardIssuePath } from "../dashboard-links";
 import {
   nativeItemVisibilityKey,
   issueSourceInstallSteps,
+  memberSourceLinksSteps,
   pluginIssueItemSteps,
   workItemForSessionSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
   type Db,
   type Q,
 } from "../db";
@@ -60,19 +63,20 @@ function* labelledPhaseSteps(q: Q, itemId: string) {
   const { phase } = yield* itemIssueVmStatusSteps(q, itemId, Date.now());
   return phase && { ...phase, ...issueVmProviderLabel(phase.provider, q.vmProviders) };
 }
-type MemberCheck = (
-  scope: DebugScope,
-  principal: WorkspacePrincipal,
-  signal: AbortSignal,
-  install: DebugInstall,
-) => Promise<unknown>;
+function* linkedAdminSteps(q: Q, { workspaceId, userId }: WorkspacePrincipal, installId: string) {
+  const member = yield* workspaceMemberSteps(q, workspaceId, userId);
+  if (!workspaceMemberUsable(member) || !isWorkspaceAdmin(member.role)) return null;
+  const links = yield* memberSourceLinksSteps(q, workspaceId, userId);
+  const accounts = links.filter((link) => link.installId === installId);
+  return accounts.length === 1 ? accounts[0]!.externalId : null;
+}
+
 type Access = { principal: WorkspacePrincipal; origin: string; csrfToken: string };
 
 export function createIssueVmDebug(options: {
   scope: DebugScope;
   install: (workspaceId: string) => DebugInstall | null;
   store: Db;
-  member: MemberCheck;
 }) {
   return async (
     request: Request,
@@ -133,8 +137,22 @@ export function createIssueVmDebug(options: {
         const active = await current();
         return active?.id === initial.id && active.connectedAt === initial.connectedAt;
       };
-      if (!(await options.member(options.scope, access.principal, signal, install)))
-        return json({ error: "Your Linear access to the test team could not be verified." }, 403);
+      const linkedAdmin = () =>
+        options.store.run((q) => linkedAdminSteps(q, access.principal, initial.id));
+      const denied = () =>
+        json({ error: "Your Linear access to the test team could not be verified." }, 403);
+      const externalId = await linkedAdmin();
+      if (!externalId) return denied();
+      const member = await install.member(externalId, signal, { fresh: true });
+      if (
+        member.userId !== externalId ||
+        member.organizationId !== organizationId ||
+        !member.active ||
+        member.guest ||
+        !member.teamIds.includes(options.scope.teamId) ||
+        (await linkedAdmin()) !== externalId
+      )
+        return denied();
       if (!(await unchanged())) return unavailable();
       const issue = await install.projectIssues.status(options.scope, identifier, signal);
       const linearUrl = linearIssueLink(issue?.url ?? null, identifier);
@@ -172,6 +190,7 @@ export function createIssueVmDebug(options: {
         return { phase, startedAt: session.startedAt };
       });
       if (!(await unchanged())) return unavailable();
+      if ((await linkedAdmin()) !== externalId) return denied();
       return json({
         identifier,
         linearUrl,

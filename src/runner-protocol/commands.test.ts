@@ -9,6 +9,8 @@ import {
   RunnerHelperResultSchema,
   runnerHelperLifetime,
   signRunnerCommand,
+  StoredRunnerCommandSchema,
+  StoredRunnerResultSchema,
   verifyRunnerCommand,
   type RunnerCommand,
   type RunnerCommandVerifier,
@@ -164,7 +166,6 @@ test("only fresh Claude and Codex implementation turns and native Codex reviews 
     { ...routed, provider },
     { ...routedReview, agentPackage: program },
     { ...claude, type: "review", reviewCommand: routedReview.reviewCommand },
-    { ...routedReview, fallback: true },
     { ...routedReview, reviewCommand: undefined },
     { ...common, type: "probe", account, profile: routed.profile },
     { ...common, type: "login_check", account, agent: route.agent },
@@ -925,4 +926,27 @@ test("a consult helper reads up to five repositories and carries no tools, conve
     { ...helper, repositories: ["acme/web", "acme/web"] },
   ])
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
+});
+
+test("a stored review and its result from before the reviewer fallback was removed still load", () => {
+  const { prompt, ...rest } = run as Extract<RunnerCommand, { type: "run" }>;
+  const review = { ...rest, type: "review", prompt };
+  expect(RunnerCommandSchema.safeParse({ ...review, fallback: true }).success).toBe(false);
+  expect(StoredRunnerCommandSchema.parse({ ...review, fallback: true })).toEqual(
+    RunnerCommandSchema.parse(review),
+  );
+  const result = {
+    executionId: "01J00000000000000000000009",
+    commandId: "command-1",
+    role: "reviewer",
+    stopReason: "end_turn",
+    cancelled: false,
+    timedOut: false,
+    authRequired: false,
+    agentExited: true,
+    identity: { session: "s", model: "m", provider: "p" },
+  };
+  expect(
+    StoredRunnerResultSchema.parse({ ...result, identity: { ...result.identity, fallback: true } }),
+  ).toEqual(StoredRunnerResultSchema.parse(result));
 });

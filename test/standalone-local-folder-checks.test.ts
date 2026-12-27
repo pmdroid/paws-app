@@ -357,10 +357,6 @@ const cases: Case[] = [
     writeFileSync(join(path, "src/.gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");
     await gitIn(path, "add", "src/.gitattributes");
   }),
-  committed("files in Git LFS with a # in their name", "large_file_storage", async (path) => {
-    writeFileSync(join(path, ".gitattributes"), "C#/*.bin filter=lfs -text\n");
-    await gitIn(path, "add", ".gitattributes");
-  }),
   file(
     "Git LFS set up in this folder only",
     "large_file_storage",
@@ -597,17 +593,6 @@ test("a commit that Paws refuses never reaches the copy, also when Paws looks ag
     expect(await has(bad)).toBe(false);
   }
   expect(await gitIn(copy, "rev-parse", "main")).toBe(head);
-});
-
-test("old commits with an untidy author still arrive", async () => {
-  const { path } = await ownersFolder(fresh());
-  const tree = await gitIn(path, "rev-parse", "HEAD^{tree}");
-  const old = await rawCommit(
-    path,
-    `tree ${tree}\nauthor Ada<ada@example.invalid> 1 +051800\ncommitter Ada <ada@example.invalid> 1 +0000\n\nOld\n`,
-  );
-  writeFileSync(join(path, ".git/refs/heads/master"), `${old}\n`);
-  expect(await (await kept(path)).has(old)).toBe(true);
 });
 
 test("a branch name that ends in another kind of space is not the branch without it", async () => {

@@ -61,15 +61,6 @@ test("3 h of implementation and 2 h of CI fixes reach only the implementation li
   expect(await question()).toContain("Counted: implementation 3 h. Not counted: fixes 2 h.");
 });
 
-test("a saved fixes_minutes or closeout_minutes no longer limits anything", async () => {
-  const { limits, work } = await harness(
-    "[time_limits]\nfixes_minutes = 60\ncloseout_minutes = 30\n",
-  );
-  expect(limits).toEqual({ implementation: DEFAULT_MAX_AWAKE_MS, fixes: 0, closeout: 0 });
-  expect((await work(30 * MINUTE)).asked).toBeUndefined();
-  expect((await work(2 * HOUR, "review")).asked).toBeUndefined();
-});
-
 test("Closeout time does not count by default", async () => {
   const { clock, db, id, work } = await harness("");
   await work(10 * MINUTE);

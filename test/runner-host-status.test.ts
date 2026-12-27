@@ -14,7 +14,6 @@ import {
   markSkillRemovedSteps,
   putWorkspaceUser,
   saveSkill,
-  type Q,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-daemon";
@@ -31,7 +30,7 @@ import {
   workspaceTokenHash,
   type WorkspacePrincipal,
 } from "../src/workspace";
-import { insertWorkItem, json, seed } from "./pglite-fixtures";
+import { json, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const roots: string[] = [];
@@ -214,28 +213,6 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await upgradingTo()).toEqual({ to: "1.4.1" });
   expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
   expect(await upgradingTo()).toEqual({ to: null });
-});
-
-test("the runner list ignores legacy session holds", async () => {
-  const runner = await fixture();
-  expect((await runner.heartbeat(sample))!.status).toBe(200);
-  expect((await runner.list()).runners[0]!).not.toHaveProperty("pinned");
-  for (const id of ["PAS-1", "PAS-2", "PAS-3"]) await insertWorkItem(runner.db, id);
-  const hold = (itemId: string, pinnedRunnerId: string | null) => (q: Q) =>
-    q.orm.insert(q.t.itemHold).values({
-      itemId,
-      reason: "slot",
-      blockers: json(runner.db, []),
-      pinnedRunnerId,
-      pinnedSince: pinnedRunnerId === null ? null : runner.now(),
-    });
-  await seed(
-    runner.db,
-    hold("PAS-1", runner.runnerId),
-    hold("PAS-2", runner.runnerId),
-    hold("PAS-3", null),
-  );
-  expect((await runner.list()).runners[0]!).not.toHaveProperty("pinned");
 });
 
 test("the runner list says who a runner starts agents as", async () => {

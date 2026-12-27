@@ -238,11 +238,3 @@ test("runner-control refuses a malformed content length before reading", async (
     expect(await answer(response)).toEqual(expected(route.oversize));
   }
 });
-
-test("the retired Slack helper request endpoint is not routed", async () => {
-  const request = new Request("https://paws.test/v1/helper-commands/h1/request", {
-    method: "POST",
-    body: "{}",
-  });
-  expect(await helpers.fetch(request, RUNNER)).toBeNull();
-});

@@ -16,8 +16,6 @@ export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
 export type { AgentSettingsOptions } from "./handler";
 export { activeRunnerReadiness } from "./reviewer-runners";
-export { activeAgentFleet } from "./agent-fleet";
-export type { AgentFleet } from "./agent-fleet";
 export { SKILL_SETTINGS_PATH, handleSkillSettingsRequest } from "./skills";
 export type { SkillSettingsOptions } from "./skills";
 export { handleMergeSettingsRequest } from "./merging";

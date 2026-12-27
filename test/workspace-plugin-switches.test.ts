@@ -164,15 +164,6 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
     );
     expect(
       await store.run((q) =>
-        itemPluginProfilesWaitSteps(q, "newer", {
-          ...profile,
-          reviewer: { agent: "claude", model: null },
-          reviewerFallback: profile.reviewer,
-        }),
-      ),
-    ).toContain("Choose an enabled reviewer fallback");
-    expect(
-      await store.run((q) =>
         repositoryProfileSteps(q, undefined, "newer", "implementer", profile.reviewer),
       ),
     ).toBe("this agent is off for this workspace");

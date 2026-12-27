@@ -168,7 +168,6 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
   const deployLag = createDeployLagCheck(db, source, () => now);
   const alerts = await readAlerts(db, now, deployLag, {
     implementer: { agent: "codex" },
-    reviewer: { agent: "claude" },
   });
   expect(alerts.find(({ id }) => id === "issue_vm_setup_failing:boat")).toMatchObject({
     severity: critical ? "critical" : "warning",

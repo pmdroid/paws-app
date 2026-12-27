@@ -127,6 +127,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runner-runtime`             | Runner agent and runtime installation                                 |
 | `src/runner-transcript-config`   | Runner transcript configuration                                       |
 | `src/runner-transcripts`         | Transcript persistence, object storage and HTTP access                |
+| `src/restart`                    | Restart from the dashboard and stopping the process                   |
 | `src/runner-work`                | Runner work command coordination and HTTP routes                      |
 | `src/runner-worker`              | Agent turn execution and conversation compaction                      |
 | `src/runtimes`                   | Runtime definitions and parsing                                       |
@@ -140,6 +141,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
 | `src/storage-backfill`           | Copying a host's Linear files into shared storage                     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
+| `src/tailnet`                    | Tailscale API: OAuth client, keys per VM, device removal, setup check |
 | `src/telemetry`                  | OTLP export: settings, header secret and export status                |
 | `src/vm-hosts`                   | VM hosts: issue VM size and slots per machine                         |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |

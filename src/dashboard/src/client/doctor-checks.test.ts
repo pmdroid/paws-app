@@ -70,7 +70,7 @@ test("passing checks fold behind a count and keep their notes", () => {
     [...passing.querySelectorAll("[data-doctor-check] .ds-setting span")].map(
       (name) => name.textContent,
     ),
-  ).toContain("Tailscale auth key");
+  ).toContain("Tailscale key");
   expect(
     render(renderDoctorChecks([CHECKS[0]!, CHECKS[2]!])).querySelector("summary")?.textContent,
   ).toContain("All 2 checks pass, 1 with a note");

@@ -55,7 +55,7 @@ test("PUT then GET shows both keys set, and the readers see the saved values", a
   expect(readTailscaleAuthKey(home)).toBe("tskey-auth-1");
   expect(audits).toEqual([
     "settings.runner_vm_keys: Saved the exe.dev API token",
-    "settings.runner_vm_keys: Saved the Tailscale auth key",
+    "settings.runner_vm_keys: Saved the Tailscale key",
   ]);
 });
 
@@ -78,6 +78,16 @@ test("members, a missing CSRF token and a spaced key are refused", async () => {
   expect((await call(noCsrf)).status).toBe(403);
   expect((await call(put({ tailscale: "two words" }))).status).toBe(400);
   expect(readVmProviderToken(home, "exe-dev")).toBeNull();
+});
+
+test("the Tailscale slot takes an OAuth client secret or an auth key, nothing else", async () => {
+  const { home, call } = instance();
+  const wrong = await call(put({ tailscale: "not-a-tailscale-key" }));
+  expect(wrong.status).toBe(400);
+  expect(((await wrong.json()) as { error: string }).error).toContain("tskey-client-");
+  expect(readTailscaleAuthKey(home)).toBeNull();
+  expect((await call(put({ tailscale: "tskey-client-kAbC1CNTRL-s3cr3t" }))).status).toBe(200);
+  expect(readTailscaleAuthKey(home)).toBe("tskey-client-kAbC1CNTRL-s3cr3t");
 });
 
 describePglite((connect) => {

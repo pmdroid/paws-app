@@ -531,17 +531,6 @@ test("agent_quota_exhausted counts the paused items and turns critical a day bef
   );
 });
 
-test("agent_quota_exhausted asks for a reviewer fallback only when the reviewer has none", () => {
-  const detail = (agents: Parameters<typeof agentQuotaExhausted>[2]) =>
-    agentQuotaExhausted(quota(RESET, ["PAS-1"]), NOW, agents)[0]!.detail;
-  const codex = { agent: "codex" };
-  expect(detail({ reviewer: codex })).toEqual(
-    `${FREE} To keep reviews running meanwhile, set a reviewer fallback in Workspace › Agents.`,
-  );
-  expect(detail({ reviewer: codex, reviewerFallback: { agent: "claude" } })).toEqual(FREE);
-  expect(detail({ reviewer: { agent: "claude" } })).toEqual(FREE);
-});
-
 test("a workspace key cannot mask an exhausted implementer quota", async () => {
   const db = await store();
   const scope = { workspaceId: "ws-1", agent: "codex", createdAt: 0, updatedAt: NOW };

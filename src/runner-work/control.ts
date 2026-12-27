@@ -901,7 +901,6 @@ export function createRunnerWork(options: {
         agentImplementations?: boolean;
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
-        reviewFallback?: boolean;
         testRetries?: boolean;
       } = {},
     ): Promise<SignedRunnerCommand[]> {
@@ -984,14 +983,11 @@ export function createRunnerWork(options: {
               payload.profile = { ...profile, model: alias };
             const omitStopLimits =
               payload.type === "run" && payload.closeoutStopLimits && !supports.closeoutStopLimits;
-            const omitFallback =
-              payload.type === "review" && payload.fallback && !supports.reviewFallback;
             const omitTestRetries =
               payload.type === "checks" && payload.testRetries && !supports.testRetries;
-            if (alias || omitStopLimits || omitFallback || omitTestRetries) {
+            if (alias || omitStopLimits || omitTestRetries) {
               if (omitTestRetries) delete payload.testRetries;
               if (omitStopLimits) delete payload.closeoutStopLimits;
-              if (omitFallback) delete payload.fallback;
               signed.push(
                 signRunnerCommand({
                   keyId: options.keyId,
@@ -1634,19 +1630,25 @@ export function createRunnerWork(options: {
         if (input.sequence !== work.lastSequence + 1) throw new Error("Event sequence has a gap.");
         const sealed = sealRunnerEvent(eventKey, input, event);
         yield* insertRunnerEventSteps(q, key, sealed, at);
-        if (input.event.type === "preview" || input.event.type === "preview_review") {
+        const preview =
+          input.event.type === "preview"
+            ? input.event
+            : input.event.type === "question" && input.event.previewReview
+              ? { type: "preview_review" as const, ...input.event.previewReview }
+              : null;
+        if (preview) {
           if (command.type !== "run" || !command.livePreview)
             throw new Error("No preview assigned.");
           if (
-            input.event.type === "preview_review" &&
-            input.event.checks.some((id) => !command.livePreview?.checks?.some((c) => c.id === id))
+            preview.type === "preview_review" &&
+            preview.checks.some((id) => !command.livePreview?.checks?.some((c) => c.id === id))
           )
             throw new Error("Unknown preview check");
           yield* recordPreviewSteps(
             q,
             command.itemId,
             command.runId,
-            input.event,
+            preview,
             command.livePreview.timeLimitMinutes ?? 60,
             at,
           );
