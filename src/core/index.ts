@@ -309,3 +309,4 @@ export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } fro
 export { branchForIssue, squashCommitMessage } from "./branch-names";
 export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
 export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";
+export { LinearIntakeRefusedError } from "./intake-refused-error";

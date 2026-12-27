@@ -26,8 +26,8 @@ import { journalCaught } from "../journal";
 import { ADMIN_LINK_PATH } from "./admin-link";
 import { handleDecisions } from "./decisions";
 import { createGitHubAttributionLink } from "./github-attribution";
-import { LINEAR_GUEST_REFUSAL } from "./eligibility";
-import { LinearEntityNotFoundError, type AcceptedLinearEvent } from "../linear";
+import { isLinearEntityNotFound, LINEAR_GUEST_REFUSAL } from "./eligibility";
+import type { AcceptedLinearEvent } from "../linear";
 import type { IssueSourceMembers, IssueSourceSignIn } from "../plugins";
 import { beginGitHubSignIn, completeGitHubSignIn, GITHUB_SIGN_IN_CALLBACK } from "./github-sign-in";
 import { handleWorkspaceInvites } from "./invites";
@@ -387,7 +387,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     try {
       await refresh(workspaceKey, userId, true);
     } catch (error) {
-      if (error instanceof LinearEntityNotFoundError) return null;
+      if (isLinearEntityNotFound(error)) return null;
       journalCaught(error, "access.adminLink.refresh", null, "Linear could not be asked");
       await store.transaction(function* (q) {
         const member = yield* workspaceMemberSteps(q, workspaceKey, userId);

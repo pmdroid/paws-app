@@ -1,11 +1,11 @@
 import { journalCaught } from "../journal";
-import type { AcceptedLinearEvent } from "./events";
 import {
+  type AcceptedLinearEvent,
   parseAgentEvent,
   verifyLinearDelivery,
   WEBHOOK_CURSOR,
   WEBHOOK_SESSION_CURSOR,
-} from "./webhook";
+} from "../../packages/plugin-linear/src/linear";
 import { createBodyReader } from "../webhook-body";
 
 type LinearWebhookRouteOptions = {
