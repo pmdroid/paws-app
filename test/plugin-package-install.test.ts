@@ -11,9 +11,6 @@ import {
   pluginPackageSteps,
   putWorkspaceUser,
   saveCloseoutPolicySummarySteps,
-  recordRunnerHostStatusSteps,
-  saveVmHostSteps,
-  saveRunProfileSteps,
   type Db,
 } from "../src/db";
 import {

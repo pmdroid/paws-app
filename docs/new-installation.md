@@ -75,7 +75,7 @@ It is ready when it prints `Paws is ready for its first admin.` If your hosting 
 
 ## Install plugins
 
-Paws needs at least one coding agent to work: Claude, Codex or OpenCode. The reviewer is Codex unless you [set another](configuration.md#deployment-defaults). GitHub, Linear, exe.dev, Boat and Hetzner ship with Paws. Jira, GitHub Issues and the others in `packages/plugin-…` are up to you.
+Paws needs at least one coding agent to work: Claude, Codex or OpenCode. Its reviewer is Codex by default, so install that too or [set another](configuration.md#deployment-defaults). GitHub, Linear, exe.dev, Boat and Hetzner ship with Paws. Jira, GitHub Issues and the other plugins in this repository are up to you.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
 2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it:
