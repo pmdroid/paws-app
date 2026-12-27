@@ -3,7 +3,7 @@ import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
   createVmPluginHost,
-  startSetupVms,
+  ownVms,
 } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
 import { vmProviderKeyName } from "./settings";
@@ -47,16 +47,7 @@ import {
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
-import {
-  isProvisioningError,
-  ProvisioningError,
-  exeDevTokenReader,
-  tailscaleAuthKeyReader,
-  latestRunnerRelease,
-  type RunnerBootstrap,
-  type VmProvider,
-  type BoatProvider,
-} from "./provisioning";
+import { tailscaleAuthKeyReader, latestRunnerRelease } from "./provisioning";
 import {
   envelopeSubkey,
   moveCredentialGrants,
@@ -112,7 +103,6 @@ import {
   readSettingSections,
   ignoredAgentDefaults,
   savedVmProviderKeys,
-  vmProviderInfo,
   readVmProviderToken,
   experimentalSettings,
   resolveTimeLimits,
@@ -253,12 +243,10 @@ import {
 } from "./metrics";
 import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
 import {
-  builtInVms,
   runSettingsOf,
   vmKeyOf,
   type AgentProvider,
   type CodeHostPlugin,
-  type ExeDev,
   type IssueProviderInstance,
   type IssueSource,
   type PluginInstallation,
@@ -434,7 +422,6 @@ import { sessionPageActs } from "./session-mirror";
 import {
   createIssueVmDrivers,
   enabledIssueVmProviders,
-  issueVmProviderVmId,
   pluginVmId,
   VM_SNAPSHOT_EVERY_MS,
   createVmSnapshots,
@@ -660,7 +647,6 @@ export type StartOptions = {
   evidenceObjects?: EvidenceObjects;
   refreshRepositories?: boolean;
   refreshAgentCatalog?: boolean;
-  memberVm?: { exeDev: ExeDev; bootstrap: RunnerBootstrap };
   issueVmDrivers?: IssueVmDrivers;
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
 };
@@ -881,18 +867,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     vmHost,
     github: githubSignIn && options?.codeHosts?.length !== 0,
     runsLinear: (plugin) => linearEngineOf(plugin) !== null,
-  })
-    .then((started) => startSetupVms(started, vmHost))
-    .catch(async (error: unknown) => {
-      await database.close().catch(() => undefined);
-      throw error;
-    });
-  const { createBoat, createExeDev } = await import("./plugins");
+  }).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
+  const { knownVm } = await import("./plugins");
   if (options?.linearPlugin) useLinearEngine(startedPlugins.linear ?? null);
   const hasLinear = hasLinearEngine();
   const {
-    boat: installedBoat,
-    exeDev: installedExeDev,
+    boat: boatVm,
+    exeDev: exeDevVm,
     setupVms,
     ownAgents,
     ...installedPlugins
@@ -939,7 +923,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const { config: hootConfig } = hoot;
   const exporter = costExporter(installedPlugins);
   const monitoring = monitoringExporter(installedPlugins);
-  const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders, setupVms);
+  const ownVmPlugins = [exeDevVm, boatVm, ...setupVms].filter((plugin) => plugin !== null);
+  const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders, ownVmPlugins);
   const installedAgents = () => [
     ...ownAgents,
     ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
@@ -1115,13 +1100,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const issueTracker = installedPlugins.repositoryTracker;
   const vmPlugins = await Promise.try(async () => {
     const pluginModule = await import("./plugins");
-    const vms = [
-      { definition: pluginModule.exeDevVmDefinition },
-      { definition: pluginModule.boatVmDefinition },
-      ...setupVms,
-    ];
     const registry = pluginModule.createPluginRegistry(
-      vms.map(({ definition }) => ({ definition })),
+      ownVmPlugins.map(({ definition }) => ({ definition })),
     );
     if (agentProviders) {
       agentPlugins = pluginModule.createAgentProviderRegistry({
@@ -1148,11 +1128,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       : null;
     return {
       ...registry,
-      vms,
+      vms: ownVmPlugins,
       experimental,
       installations,
-      createExeDevVmPlugin: pluginModule.createExeDevVmPlugin,
-      createBoatVmPlugin: pluginModule.createBoatVmPlugin,
     };
   }).catch(async (error: unknown) => {
     savedSettings.release();
@@ -1427,7 +1405,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return used;
     },
   });
-  for (const { detail } of movedPluginChecks((await pluginPackages.moved()).inUse)) journal(detail);
+  for (const { detail } of movedPluginChecks(await pluginPackages.moved())) journal(detail);
   const agentCatalog = options?.refreshAgentCatalog
     ? createAgentCatalog({ store, registry: createNpmRegistry() })
     : null;
@@ -1589,7 +1567,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
 
-  const exeDevToken = exeDevTokenReader(paths.home);
   const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
   const linearSignIn = linearConnection && {
     ...linearConnection.memberships,
@@ -1903,59 +1880,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return undefined;
     });
   const tailscaleAuthKey = tailscaleAuthKeyReader(paths.home);
-  const providerVmId = async (name: string) =>
-    snapshotJobs.get("boat")?.vmId(name) ?? (await issueVmProviderVmId(store, name));
-  const boatVm =
-    installedBoat ??
-    vmPlugins.createBoatVmPlugin(
-      createBoat({
-        readToken: () => readVmProviderToken(paths.home, "boat"),
-        lookup: providerVmId,
-        caught: (error, where) => journalCaught(error, where, null),
-      }),
-      (error) => isProvisioningError(error) && error.code === "missing",
-    );
-  const boatAdapter = boatVm.adapter;
-  const boatProvider: BoatProvider = {
-    id: "boat",
-    createVm: boatAdapter.createRunnerVm,
-    async getVm(name) {
-      const vm = await boatAdapter.inspect(name);
-      if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
-      return vm;
-    },
-    deleteVm: boatAdapter.delete,
-    execVm: boatAdapter.exec,
-    stopVm: boatAdapter.sleep,
-    resumeVm: boatAdapter.wake,
-    closeInbound: boatAdapter.closeInbound,
-    verifyInbound: boatAdapter.verifyInbound,
-  };
-  const exeDevVm =
-    installedExeDev ??
-    vmPlugins.createExeDevVmPlugin(
-      options?.memberVm?.exeDev ??
-        createExeDev({
-          readToken: exeDevToken,
-          caught: (error, where) => journalCaught(error, where, null),
-          log: journal,
-        }),
-      (error) => isProvisioningError(error) && error.code === "missing",
-    );
-  const exeDevVmAdapter = exeDevVm.adapter;
   const vmProviderChecks = createVmProviderChecks({
     db: store,
     home: paths.home,
     checks: vmPluginKeyChecks(
       paths.home,
-      [exeDevVm, boatVm],
+      [exeDevVm, boatVm].filter((plugin) => plugin !== null),
       vmPlugins.experimental ? installedPlugins.vmProviders : [],
     ),
-    enabled: (id) => !!vmProviderInfo(id) || experimentalSettings(paths.home).pluginSystem,
+    enabled: (id) => !!knownVm(id) || experimentalSettings(paths.home).pluginSystem,
   });
   const installedVms = vmPlugins.experimental ? installedPlugins.vmProviders : [];
   const startupPlugins = await store.run(startupPluginSettingsSteps);
-  for (const plugin of [boatVm, ...installedVms]) {
+  for (const plugin of [...(boatVm ? [boatVm] : []), ...installedVms]) {
     const id = plugin.definition.name;
     const job = createVmSnapshots({
       startupSettings: startupPlugins,
@@ -1973,7 +1910,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (job && !snapshotJobs.has(id)) snapshotJobs.set(id, job);
   }
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    ...builtInVms({ exeDev: exeDevVmAdapter, boat: boatAdapter }),
+    ...ownVms({ exeDev: exeDevVm, boat: boatVm }),
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: (provider) => issueVmBootstrap(provider),
     installed: {
@@ -1991,37 +1928,26 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? (Object.keys(issueVmDrivers) as IssueVmProvider[])
       : [
           ...enabledIssueVmProviders(issueVmDrivers, paths.home, vmSizeSettings()).filter(
-            (id) =>
-              id === "host" || vmProviderInfo(id) || experimentalSettings(paths.home).pluginSystem,
+            (id) => id === "host" || knownVm(id) || experimentalSettings(paths.home).pluginSystem,
           ),
           ...setupVms.filter((vm) => vm.canPlace()).map(({ definition }) => definition.name),
         ];
-  const exeDevProvider: VmProvider = {
-    id: "exe-dev",
-    createVm: (name, size, request) =>
-      exeDevVmAdapter.create(name, size ?? {}, request?.key ?? name),
-    async getVm(name) {
-      const vm = await exeDevVmAdapter.inspect(name);
-      if (vm === null) throw new ProvisioningError("getVm", "missing", `No VM ${name}`);
-      return { name, ...vm };
-    },
-    deleteVm: exeDevVmAdapter.delete,
-    execVm: exeDevVmAdapter.exec,
-  };
   const issueVmBootstrap = createIssueVmBootstrap({
     tailscaleAuthKey,
     providers: [
-      exeDevProvider,
-      boatProvider,
+      ...(exeDevVm ? [{ id: "exe-dev", execVm: exeDevVm.adapter.exec }] : []),
+      ...(boatVm ? [{ id: "boat", execVm: boatVm.adapter.exec }] : []),
       ...installedVms.flatMap(({ definition, adapter }) =>
         typeof adapter.exec === "function"
           ? [{ id: definition.name, execVm: adapter.exec.bind(adapter) }]
           : [],
       ),
     ],
-    guardBootstrap: (id, name, action) =>
-      id === "boat" ? boatAdapter.bootstrap.withBootstrapFirewall(name, action) : action(),
-    ...(options?.memberVm ? { bootstrap: options.memberVm.bootstrap } : {}),
+    guardBootstrap: async (id, name, action) => {
+      if (id !== "boat") return action();
+      if (!boatVm) throw new Error("The Boat plugin is missing.");
+      return boatVm.adapter.bootstrap.withBootstrapFirewall(name, action);
+    },
     installer: () => {
       try {
         return readFileSync(assetPath("deploy/linux/install.sh"), "utf8");
@@ -2435,7 +2361,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             stored,
             "agent-provider",
           ),
-          place: pluginSetup(installedPlugins, stored, "vm-provider"),
+          place: pluginSetup(
+            { ...installedPlugins, vmProviders: [...vmPlugins.vms, ...installedVms] },
+            stored,
+            "vm-provider",
+          ),
         };
       },
       doctor: async (scope) => {
@@ -2468,7 +2398,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 ...installedPluginChecks(installedPlugins),
               ]
             : installedPluginChecks(installedPlugins);
-        const movedChecks = movedPluginChecks((await pluginPackages.moved()).inUse);
+        const movedChecks = movedPluginChecks(await pluginPackages.moved(scope?.workspaceId));
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
         );
@@ -2528,7 +2458,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const entries = [];
         for (const { kind, name: id } of [
           ...vmPlugins.list(),
-          ...(extra?.list() ?? []).filter(({ name }) => !vmProviderInfo(name)),
+          ...(extra?.list() ?? []).filter(({ name }) => !knownVm(name)),
         ]) {
           if (kind !== "vm-provider") continue;
           const builtin = vmPlugins.resolveInstalled(kind, id);

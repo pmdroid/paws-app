@@ -1,8 +1,8 @@
+import { isExeDevVm } from "../src/issue-vm";
 import { vmContract } from "./vm-provider-contract";
 import {
   type createExeDevPackage,
   createExeDevVmPlugin,
-  isExeDevVmPlugin,
 } from "../packages/plugin-exe-dev/src/plugin";
 import { bundledKeyCheck } from "../src/vm-provider-checks";
 import { beforeAll, describe, expect, test } from "bun:test";
@@ -112,8 +112,8 @@ describe("the check that a VM is private", () => {
   const show = `share show ${name} --json`;
 
   test("only the installed copy has it, and Paws takes no copy without it", () => {
-    expect(isExeDevVmPlugin(fixture("package").plugin)).toBe(true);
-    expect(isExeDevVmPlugin(fixture("bundled").plugin)).toBe(false);
+    expect(isExeDevVm(fixture("package").plugin)).toBe(true);
+    expect(isExeDevVm(fixture("bundled").plugin)).toBe(false);
   });
 
   test("a private VM passes right after it's created, and people the owner named don't matter", async () => {

@@ -1,4 +1,4 @@
-import { vmProviderInfo } from "../src/config";
+import { testVm } from "./vm-providers";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -77,7 +77,7 @@ function boatSubject(store: Db): Subject {
     remember: (name, id) => void ids.set(name, id),
     clock,
   });
-  const driver = createProviderIssueVmDriver(vmProviderInfo("boat")!, vms, {
+  const driver = createProviderIssueVmDriver(testVm("boat"), vms, {
     store,
     getVm: (name) => boat.getVm(name),
     snapshot: () => "paws-issue-vm",

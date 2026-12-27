@@ -6,7 +6,7 @@ import { vmProviderTokenPath } from "../src/config";
 import { removeSecret, saveSecret } from "../src/credentials";
 import { vmProviderChecksSteps, type Db } from "../src/db";
 import { setJournalSink } from "../src/journal";
-import { createExeDevVmPlugin } from "../src/plugins";
+import { createExeDevVmPlugin } from "../packages/plugin-exe-dev/src/plugin";
 import { createFakeExeDev } from "./fake-exe-dev";
 import {
   createVmProviderChecks,

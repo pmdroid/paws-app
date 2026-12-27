@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { matrixTable } from "../../../../test/workflow-matrix";
+import { WORK_ITEM_STATES } from "../../../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -8,7 +10,12 @@ import {
   type Db,
 } from "../../../db";
 import { parseIssueDetailResponse, parseIssueListResponse } from "../contract";
-import { createLiveStatusProvider, STATUS_RECENT_LIMIT, STATUS_RECENT_MS } from "./provider";
+import {
+  createLiveStatusProvider,
+  itemState,
+  STATUS_RECENT_LIMIT,
+  STATUS_RECENT_MS,
+} from "./provider";
 import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 
@@ -39,6 +46,15 @@ function provider(db: Db, sessionIds?: readonly string[]) {
 }
 
 describe("issue resources", () => {
+  test("every stored state has the dashboard label in the workflow matrix", () => {
+    const labels = matrixTable("Stored");
+    expect(labels).toHaveLength(WORK_ITEM_STATES.length);
+    for (const state of WORK_ITEM_STATES) {
+      const row = labels.find(([name]) => name === state);
+      expect(row?.[1]).toBe(itemState(state));
+    }
+  });
+
   test("the list keeps every open issue and the 50 latest finished in a day; older issues open directly", async () => {
     const db = await database();
     await insertQueuedItem(db, { id: "ENG-OPEN", title: "Open", now: NOW - 7 * STATUS_RECENT_MS });
