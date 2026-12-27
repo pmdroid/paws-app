@@ -10,6 +10,12 @@ import type { EvidenceStore } from "../evidence";
 import {
   createPluginRegistry,
   type JsonValue,
+  type CandidateSide,
+  type StageTool,
+  type ToolRequest,
+  type ToolResult,
+  type VisitPagesRequest,
+  type PageObservation,
   type ObservationHandle,
   type StageNeed,
   type StagePlugin,
@@ -39,6 +45,14 @@ export type StageHost = {
     profile: NonNullable<RunAgentOptions["profile"]>;
     timeoutMs: number;
     run(options: RunAgentOptions): Promise<RunAgentResult>;
+  };
+  tools?: {
+    run(tool: StageTool, request: ToolRequest): Promise<ToolResult>;
+  };
+  pages?: {
+    launch(on: CandidateSide): Promise<ObservationHandle>;
+    visit(request: VisitPagesRequest): Promise<readonly PageObservation[]>;
+    close(): Promise<void>;
   };
   evidence?: Pick<EvidenceStore, "save">;
   reportProgress?(note: string): Promise<void>;
@@ -150,10 +164,22 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
     }
     let started = false;
     let verified = false;
+    const observations = new Set<ObservationHandle>();
+    let visits = 0;
+    const tools = new Map(
+      (definition.tools ?? []).map((tool) => [tool.name, structuredClone(tool)]),
+    );
     let handle: ObservationHandle | undefined;
     const saved = new Set<string>();
     const capabilities: Partial<VerifyContext> = {
-      async launchTrustedCandidate() {
+      async launchTrustedCandidate(on = "head") {
+        if (on !== "head" && on !== "base") throw new Error("Unknown candidate side");
+        if (host.pages) {
+          const opened = await host.pages.launch(on);
+          observations.add(opened);
+          return opened;
+        }
+        if (on !== "head") throw new Error("Base launch unavailable");
         if (started) throw new Error("Candidate launch already requested");
         started = true;
         const candidate = host.candidate!;
@@ -167,6 +193,45 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
           throw new Error("Candidate failed to launch");
         handle = Object.freeze({}) as ObservationHandle;
         return handle;
+      },
+      async runTool(request) {
+        const tool = tools.get(request.tool);
+        if (!tool) throw new Error("Undeclared stage tool");
+        if (
+          (request.on !== "head" && request.on !== "base") ||
+          !Array.isArray(request.args) ||
+          request.args.length > 64 ||
+          request.args.some(
+            (arg) => typeof arg !== "string" || arg.length > 4096 || arg.includes("\0"),
+          )
+        )
+          throw new Error("Invalid tool request");
+        return host.tools!.run(tool, request);
+      },
+      async visitPages(request) {
+        if (!observations.has(request.handle)) throw new Error("Invalid observation handle");
+        if (
+          !Array.isArray(request.paths) ||
+          request.paths.length === 0 ||
+          request.paths.length > 20 ||
+          (visits += request.paths.length) > 160 ||
+          request.paths.some(
+            (path) =>
+              typeof path !== "string" ||
+              !path.startsWith("/") ||
+              path.startsWith("//") ||
+              path.includes("\\") ||
+              path.length > 2048 ||
+              [...path].some((character) => character.charCodeAt(0) <= 32),
+          ) ||
+          typeof request.script !== "string" ||
+          Buffer.byteLength(request.script) > 1024 * 1024 ||
+          ![request.viewport.width, request.viewport.height].every(
+            (n) => Number.isInteger(n) && n >= 1 && n <= 4096,
+          )
+        )
+          throw new Error("Page visit exceeds its limits");
+        return host.pages!.visit(request);
       },
       async runIndependentVerifier(given) {
         if (!handle || given !== handle || verified) throw new Error("Invalid observation handle");
@@ -190,7 +255,9 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
         await host.reportProgress!(note);
       },
     };
-    if (!host.candidate) delete capabilities.launchTrustedCandidate;
+    if (!host.candidate && !host.pages) delete capabilities.launchTrustedCandidate;
+    if (!host.tools) delete capabilities.runTool;
+    if (!host.pages) delete capabilities.visitPages;
     if (!host.isolatedVerifier || !needs.includes("launchTrustedCandidate"))
       delete capabilities.runIndependentVerifier;
     if (!host.evidence) delete capabilities.storeEvidence;
@@ -204,6 +271,7 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
         saved,
       );
     } finally {
+      if (host.pages) await host.pages.close();
       if (started) await host.candidate!.close();
     }
   };
