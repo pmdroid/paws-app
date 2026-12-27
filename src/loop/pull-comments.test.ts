@@ -48,7 +48,12 @@ import { readReviewChecks } from "./review-checks";
 import { worktreeBranch } from "./sources";
 import { pullCommentOutcome, seed } from "../../test/pglite-fixtures";
 import { tempStore } from "../../test/pglite";
-import { linkReviewers, permissionCalls, reviewer } from "../../test/linked-reviewers";
+import {
+  linkReviewers,
+  startWithReviewers,
+  permissionCalls,
+  reviewer,
+} from "../../test/linked-reviewers";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -113,11 +118,14 @@ function setState(db: Db, state: WorkItemState) {
   );
 }
 
-async function setup(threads = THREADS) {
+async function setup(threads = THREADS, start?: "dashboard" | "linear") {
   const { db, close } = await tempStore();
   closeStores.push(close);
-  await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
-  await linkReviewers(db, "eng-1", ["pascal", "rev", "status-service", "reviewer"]);
+  if (start) await startWithReviewers(db, "eng-1", ["member", "rev"], start);
+  else {
+    await insertQueuedItem(db, { id: "eng-1", now: 1, sessionKey: "s-1" });
+    await linkReviewers(db, "eng-1", ["pascal", "rev", "status-service", "reviewer"]);
+  }
   await bindWorkItemRepository(db, "eng-1", {
     owner: "acme",
     repo: "one",
@@ -293,6 +301,17 @@ const feedbackThoughts = async (db: Awaited<ReturnType<typeof setup>>["db"]) =>
     .map((row) => (row.payload as { kind: string; body: string }).body);
 
 describe("pull request comments restart the item", () => {
+  for (const start of ["dashboard", "linear"] as const)
+    test(`only a workspace member’s GitHub comment reaches the agent on work from ${start}`, async () => {
+      const { db, caps, conversation } = await setup([], start);
+      await conversation({ id: 1, author: "visitor", body: "Outsider message" });
+      await conversation({ id: 2, author: "rev", body: "Keep the original order." });
+      expect(await handlePullComments(db, "eng-1", caps)).toBe("restarted");
+      const text = (await handoff(db))?.handoff;
+      expect(text).toContain("Keep the original order.");
+      expect(text).not.toContain("Outsider message");
+    });
+
   test("an inline comment from a person restarts once with the comment and its thread", async () => {
     const { db, caps, inline } = await setup();
     await inline({

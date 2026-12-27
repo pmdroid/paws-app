@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { policyCoauthors, commitPolicyMessage, policyPullRequestCredit } from "../src/core";
 import { standaloneTeamId } from "../src/db";
 import { saveAndStartWork, saveWork, startWork } from "../src/work-start";
-import { delegatorCommitCredit } from "../src/workspace";
+import { delegatorCommitCredit, delegatorPullRequestToken } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -96,6 +96,7 @@ test("work started in Paws credits the starter's GitHub sign-in on commits and t
       "Sort widgets\n\nCo-authored-by: Ada Lovelace <7+ada@users.noreply.github.com>\n",
     );
     expect(policyPullRequestCredit(policy)).toBe("Credit: [@ada](https://github.com/ada)");
+    expect(await delegatorPullRequestToken(f.db, itemId, async () => "unused")).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
   } finally {
     fetchSpy.mockRestore();
@@ -116,6 +117,7 @@ test("the person who starts the work gets the credit, not the person who added i
     });
     if (!saved.ok) throw new Error(saved.refusal.message);
     expect(await delegatorCommitCredit(f.db, saved.item.id)).toBeNull();
+    expect(await delegatorPullRequestToken(f.db, saved.item.id, async () => "unused")).toBeNull();
     const started = await startWork(f.db, {
       actor: { workspaceId: WORKSPACE, userId: STARTER },
       itemId: saved.item.id,
@@ -149,6 +151,11 @@ test("a starter's linked GitHub account wins over their sign-in, and a revoked l
       name: "Ada at work",
       email: "70+ada-work@users.noreply.github.com",
     });
+    const token = () =>
+      delegatorPullRequestToken(f.db, itemId, async (workspaceId, userId) =>
+        workspaceId === WORKSPACE && userId === STARTER ? "starter-token" : null,
+      );
+    expect(await token()).toEqual({ login: "ada-work", token: "starter-token" });
     await seed(f.db, (q) =>
       q.orm
         .update(q.t.verifiedGithubAttribution)
@@ -156,6 +163,7 @@ test("a starter's linked GitHub account wins over their sign-in, and a revoked l
         .where(eq(q.t.verifiedGithubAttribution.userId, STARTER)),
     );
     expect(await delegatorCommitCredit(f.db, itemId)).toBeNull();
+    expect(await token()).toBeNull();
   } finally {
     await f.close();
   }

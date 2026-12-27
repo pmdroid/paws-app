@@ -606,7 +606,7 @@ export function* memberSourceLinksSteps(q: Q, workspaceId: string, userId: strin
   const t = q.t.linkedIdentity;
   return yield* q.all(
     q.orm
-      .select({ installId: t.installId })
+      .select({ installId: t.installId, externalId: t.externalId })
       .from(t)
       .where(and(eq(t.workspaceId, workspaceId), eq(t.userId, userId))),
   );

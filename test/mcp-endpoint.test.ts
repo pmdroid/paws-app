@@ -17,7 +17,6 @@ import {
   mcpStartRequestSteps,
   pendingMcpStartRequestsSteps,
   listMcpGrantsSteps,
-  putWorkspaceUser,
   revokeMcpGrantSteps,
   syncWorkspaceMember,
   upsertMcpClientSteps,
@@ -48,6 +47,7 @@ import {
   createWorkspaceAccess,
   issueWorkspaceSession,
   workspaceSessionCookie,
+  WORKSPACE_COOKIE,
 } from "../src/workspace";
 import { ALL_ITEMS, CHECK_DETAILS, NOW, OTHER_REPO, REPO } from "./mcp-runtime-fixtures";
 import { tempStore } from "./pglite";
@@ -96,7 +96,7 @@ async function makeWorld(
     yield* q.exec(
       q.orm
         .insert(q.t.workspace)
-        .values({ id: WORKSPACE, linearOrganizationId: "org-ws", name: "Acme", createdAt: 0 }),
+        .values({ id: WORKSPACE, linearOrganizationId: null, name: "Acme", createdAt: 0 }),
     );
     yield* q.exec(
       q.orm.insert(q.t.workspaceRepository).values([
@@ -104,20 +104,29 @@ async function makeWorld(
         { workspaceId: WORKSPACE, repository: OTHER_REPO, teamId: TEAM },
       ]),
     );
-  });
-  await putWorkspaceUser(db, {
-    id: USER,
-    linearUserId: "linear-ada",
-    name: "Ada",
-    email: "ada@example.test",
-  });
-  await syncWorkspaceMember(db, {
-    workspaceId: WORKSPACE,
-    userId: USER,
-    role: "member",
-    active: true,
-    teamIds: [TEAM],
-    now: START,
+    yield* q.exec(
+      q.orm.insert(q.t.workspaceUser).values({
+        id: USER,
+        githubId: 7,
+        name: "Ada",
+        email: "7+ada@users.noreply.github.com",
+      }),
+    );
+    yield* q.exec(
+      q.orm.insert(q.t.workspaceMember).values({
+        workspaceId: WORKSPACE,
+        userId: USER,
+        role: "member",
+        source: "invite",
+        active: 1,
+        checkedAt: START,
+      }),
+    );
+    yield* q.exec(
+      q.orm
+        .insert(q.t.workspaceUserTeam)
+        .values({ workspaceId: WORKSPACE, userId: USER, teamId: TEAM }),
+    );
   });
   const { token, session } = await issueWorkspaceSession(db, {
     workspaceId: WORKSPACE,
@@ -143,6 +152,7 @@ async function makeWorld(
   });
   const endpoint = createMcpEndpoint({
     store: db,
+    signInPath: "/auth/github",
     origin: () => origin,
     reader,
     ...(options.control ? { control: options.control } : {}),
@@ -510,12 +520,75 @@ describe("MCP endpoint over direct requests", () => {
       );
     });
 
-    test("without a Paws session the member is asked to sign in", async () => {
+    test("GitHub sign-in returns to consent for the requesting MCP app", async () => {
       const { challenge } = pkce();
-      const response = await getAuthorize(world, authorizeParams(world, challenge), false);
+      const params = authorizeParams(world, challenge, { state: "client + state & #1" });
+      const response = await getAuthorize(world, params, false);
       expect(response.status).toBe(401);
       expect(response.headers.get("location")).toBeNull();
-      expect(await response.text()).toContain("Sign in to Paws");
+      const html = await response.text();
+      expect(html).toContain("Sign in to Paws");
+      const signIn = new URL(html.match(/href="([^"]+)"/)![1]!, ORIGIN);
+      expect(signIn.pathname).toBe("/auth/github");
+      const access = createWorkspaceAccess({
+        store: world.db,
+        publicUrl: ORIGIN,
+        clientId: "",
+        installedOrganization: null,
+        now: () => world.clock.now,
+        githubAttributionClient: { clientId: "app-client", clientSecret: "fixture-secret" },
+        fetch: (async (input: string | URL | Request) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (url === "https://github.com/login/oauth/access_token")
+            return Response.json({ access_token: "ghu_fixture", scope: "", token_type: "bearer" });
+          if (url === "https://api.github.com/user")
+            return Response.json({ id: 7, login: "ada", type: "User", name: "Ada" });
+          throw new Error("Unexpected GitHub request");
+        }) as typeof fetch,
+      });
+      const begun = (await access.handle(new Request(signIn.href)))!;
+      expect(begun.status).toBe(303);
+      const state = location(begun).searchParams.get("state");
+      const callback = new URL("/auth/github/callback", ORIGIN);
+      callback.search = new URLSearchParams({ state: state!, code: "fixture" }).toString();
+      const loginCookie = begun.headers.get("set-cookie")!.split(";")[0]!;
+      const complete = (cookie: string) =>
+        access.handle(new Request(callback.href, { headers: { cookie } }));
+      expect((await complete(loginCookie + "&state=changed"))?.status).toBe(400);
+      const signedIn = (await complete(loginCookie))!;
+      await access.stop();
+      expect(signedIn.status).toBe(303);
+      const target = signedIn.headers.get("location")!;
+      expect(target).toBe("/oauth/authorize?" + params);
+      world.cookie = signedIn.headers
+        .getSetCookie()
+        .find((s) => s.startsWith(WORKSPACE_COOKIE + "="))!
+        .split(";")[0]!;
+      const consent = await world.send(
+        new Request(ORIGIN + target, { headers: { cookie: world.cookie } }),
+      );
+      expect(consent.status).toBe(200);
+      const page = await consent.text();
+      expect(page).toContain("Claude Code");
+      world.csrf = page.match(/name="csrf" value="([^"]+)"/)![1]!;
+      const allowed = await postAuthorize(world, params);
+      expect(allowed.status).toBe(302);
+      const back = location(allowed);
+      expect(back.origin + back.pathname).toBe(REDIRECT);
+      expect(back.searchParams.get("state")).toBe(params.get("state"));
+      expect(back.searchParams.get("code")).toBeString();
+    });
+
+    test("a request too long for the login cookie can be restarted after signing in", async () => {
+      const { challenge } = pkce();
+      const params = authorizeParams(world, challenge, {
+        client_id: "https://example.com/" + "a".repeat(3950),
+      });
+      const response = await getAuthorize(world, params, false);
+      expect(response.status).toBe(401);
+      const html = await response.text();
+      expect(html).toContain('href="/auth/github"');
+      expect(html).toContain("start the connection again from the app");
     });
 
     test("a loopback redirect on another port is accepted", async () => {
@@ -651,6 +724,7 @@ describe("MCP endpoint over direct requests", () => {
       world = await makeWorld(ORIGIN);
       const lying = createMcpEndpoint({
         store: world.db,
+        signInPath: "/auth/github",
         origin: () => ORIGIN,
         reader: world.reader,
         registrationKey: randomBytes(32),
@@ -1370,21 +1444,13 @@ describe("MCP endpoint over direct requests", () => {
           store: world.db,
           publicUrl: origin,
           clientId: "fixture",
-          installedOrganization: { id: "org-ws", name: "Acme" },
-          memberships: {
-            installation: async () => ({ id: "org-ws", name: "Acme" }),
-            member: async (organizationId, userId) => ({
-              organizationId,
-              userId,
-              active: true,
-              guest: false,
-              admin: false,
-              teamIds: [TEAM],
-            }),
-          },
+          installedOrganization: null,
         }),
       });
       try {
+        const signIn = await fetch(`${origin}/oauth/authorize?client_id=test`);
+        expect(signIn.status).toBe(401);
+        expect(await signIn.text()).toContain('href="/auth/github?mcp=');
         const response = await fetch(`${origin}/api/mcp-connections/start-requests/decide`, {
           method: "POST",
           headers: {
@@ -1485,6 +1551,7 @@ describe("MCP endpoint over direct requests", () => {
   describe("local mode", () => {
     test("without a configured origin the endpoint answers nothing", async () => {
       const local = createMcpEndpoint({
+        signInPath: "/auth/github",
         store: world.db,
         origin: () => null,
         reader: world.reader,

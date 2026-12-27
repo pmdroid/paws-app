@@ -1,9 +1,13 @@
 import { createHmac } from "node:crypto";
 import { consumeWorkspaceOAuthRequestSteps, saveWorkspaceOAuthRequestSteps, type Db } from "../db";
 import type { IssueSourcePerson, IssueSourceSignIn } from "../plugins";
-import { cookieValue, workspaceSecret, workspaceTokenHash } from "./session";
+import {
+  beginLoginBrowser,
+  readLoginBrowser,
+  workspaceSecret,
+  workspaceTokenHash,
+} from "./session";
 
-const LOGIN_COOKIE = "__Host-paws-login";
 const CALLBACK = "/auth/linear/callback";
 
 export async function beginWorkspaceOAuth(
@@ -14,10 +18,11 @@ export async function beginWorkspaceOAuth(
     now: number;
     bootstrap: string | null;
     assignmentHash?: string | null;
+    mcp?: string | null;
   },
 ): Promise<Response> {
   const state = workspaceSecret();
-  const browser = workspaceSecret();
+  const { browser, browserHash, cookie } = beginLoginBrowser(options.mcp);
   // Invariant: Before the request is saved, so a source that can't start leaves nothing behind.
   const { url } = await options.signIn.start({
     callbackUrl: options.origin + CALLBACK,
@@ -26,7 +31,7 @@ export async function beginWorkspaceOAuth(
   });
   const row = {
     stateHash: workspaceTokenHash(state),
-    browserHash: workspaceTokenHash(browser),
+    browserHash,
     bootstrapHash: options.bootstrap === null ? null : workspaceTokenHash(options.bootstrap),
     expiresAt: options.now + 10 * 60_000,
     assignmentHash: options.assignmentHash,
@@ -40,7 +45,7 @@ export async function beginWorkspaceOAuth(
     status: 303,
     headers: {
       location: url,
-      "set-cookie": `${LOGIN_COOKIE}=${browser}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600`,
+      "set-cookie": cookie,
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
     },
@@ -55,19 +60,15 @@ export async function completeWorkspaceOAuth(
   identity: IssueSourcePerson;
   bootstrapHash: string | null;
   assignmentHash: string | null;
+  mcp: string | null;
 }> {
   const url = new URL(request.url);
   const state = url.searchParams.get("state");
-  const browser = cookieValue(request, LOGIN_COOKIE);
-  if (
-    state === null ||
-    browser === null ||
-    !/^[A-Za-z0-9_-]{43}$/.test(state) ||
-    !/^[A-Za-z0-9_-]{43}$/.test(browser)
-  )
+  const attempt = readLoginBrowser(request);
+  if (state === null || attempt === null || !/^[A-Za-z0-9_-]{43}$/.test(state))
     throw new Error("The Linear sign-in request is invalid or expired.");
+  const { browser, browserHash, mcp } = attempt;
   const stateHash = workspaceTokenHash(state);
-  const browserHash = workspaceTokenHash(browser);
   const pending = await store.run((q) =>
     consumeWorkspaceOAuthRequestSteps(q, stateHash, browserHash, options.now),
   );
@@ -81,6 +82,7 @@ export async function completeWorkspaceOAuth(
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
     }),
     bootstrapHash: pending.bootstrapHash,
+    mcp,
     assignmentHash: pending.assignmentHash ?? null,
   };
 }

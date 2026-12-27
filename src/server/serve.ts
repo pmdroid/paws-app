@@ -495,8 +495,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   }
   let mcpEndpoint: McpEndpoint | undefined;
   function mcp(): McpEndpoint | null {
-    // Why: MCP clients sign in with Linear, which a local Paws doesn't have.
-    if (!workspaceAccess || workspaceAccess.mode === "local" || !store) return null;
+    if (!workspaceAccess?.signIn || !store) return null;
     if (mcpEndpoint === undefined) {
       const access = workspaceAccess;
       const env = options.statusEnv ?? process.env;
@@ -504,6 +503,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       const control = workControl();
       mcpEndpoint = createMcpEndpoint({
         store,
+        signInPath: workspaceAccess.signIn === "github" ? "/auth/github" : "/auth/linear",
         ...(control ? { control } : {}),
         origin: () => access.origin,
         reader: createLiveRuntimeReader({
