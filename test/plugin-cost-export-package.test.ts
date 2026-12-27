@@ -10,13 +10,13 @@ import { setJournalSink } from "../src/journal";
 import { listJobs, pgSchema, type Db, type JobContext, type JobHandler } from "../src/db";
 import {
   costExporter,
+  createFakeNpmRegistry,
   createPluginPackages,
   monitoringExporter,
   movedPluginChecks,
   startInstalledPlugins,
 } from "../src/plugin-packages";
 import { MOVED_PLUGINS } from "../src/plugins";
-import { createFakeNpmRegistry } from "../src/agent-catalog";
 import { installPackagedPlugin, storePlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
@@ -58,8 +58,7 @@ async function storeExporter(
 
 test("the cost export runs only while its package is installed", async () => {
   const { db, home } = await fixture();
-  const start = () =>
-    startInstalledPlugins({ store: db, folder: home, off: false, integrations: {} });
+  const start = () => startInstalledPlugins({ store: db, folder: home, off: false });
   expect(costExporter(await start())).toBeNull();
   await installPackagedPlugin(db, "cost-export");
   const exporter = costExporter(await start());
@@ -72,8 +71,7 @@ test("a broken export package never runs, and the last one installed runs", asyn
   const { db, home } = await fixture();
   const lines: string[] = [];
   cleanup.push(setJournalSink((line) => lines.push(line)));
-  const start = () =>
-    startInstalledPlugins({ store: db, folder: home, off: false, integrations: {} });
+  const start = () => startInstalledPlugins({ store: db, folder: home, off: false });
   await storeExporter(db, "@acme/broken", "broken", {});
   await storeExporter(db, "@acme/monitor", "monitor", {
     part: "monitoring: { check() {}, open() {} }",

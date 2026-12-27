@@ -372,39 +372,6 @@ test("the runner reports only old inventory until Paws requests implementation r
   expect(agentInventory(rows, true).map((r) => RunnerInstalledAgentSchema.parse(r))).toEqual(rows);
 });
 
-test.each(["claude", "codex", "opencode"])(
-  "only an approved %s package reaches a capable runner",
-  async (agent) => {
-    const provider = createFakeAgentProvider(agent, "plugin");
-    const approval = { ...implementation, package: `@pmdroid/paws-plugin-${agent}` };
-    const approved = new Map([[provider, approval]]);
-    const pilot = { approved, forWorkspace: () => ({ resolve: () => provider }) };
-    const targets = (enabled = true) => programTargets(pilot, "workspace", [agent], enabled);
-    provider.program = { ...plugin, agent };
-    expect(targets(false).merge([])).toEqual([]);
-    const other = { ...approval, sha256: "b".repeat(64) };
-    approved.set(createFakeAgentProvider(agent), other);
-    const programs = targets();
-    const target = programs.merge([])[0]!;
-    expect(target).toMatchObject({ implementation: approval });
-    expect(programs.merge([{ ...update, agent }])).toEqual([target]);
-    const { id, version } = target;
-    const receipt = { agent, target: id, version, status: "current" as const };
-    expect(programs.matches({ ...receipt, implementation: approval })).toBe(true);
-    expect(programs.matches({ ...receipt, implementation: other })).toBe(false);
-    expect(programs.matches({ ...receipt, version: "2.0.0", implementation: approval })).toBe(
-      false,
-    );
-    for (const candidate of [{ ...approval, package: "foreign" }, other]) {
-      const program = { ...plugin, agent, implementation: candidate };
-      provider.program = program;
-      expect(() => targets()).toThrow();
-    }
-    approved.clear();
-    expect(() => targets()).toThrow();
-  },
-);
-
 test("an agent whose program is wrong leaves the other agents their updates", () => {
   const agents = new Map(
     ["acme-agent", "broken"].map((name) => {
@@ -421,16 +388,14 @@ test("an agent whose program is wrong leaves the other agents their updates", ()
   const pilot = { forWorkspace: () => ({ resolve: (name: string) => agents.get(name)! }) };
   const names = [...agents.keys()];
   const runner = host();
-  runner.open(() => 0).apply(programTargets(pilot, "workspace", names, false).merge([]));
+  runner.open(() => 0).apply(programTargets(pilot, "workspace", names));
   expect(agentRequestFile(pilot, names)).toBe(
     readFileSync(join(runner.state, "agent-requests.json"), "utf8"),
   );
   expect(agentRequestFile(pilot, ["broken"])).toBeNull();
-  expect(
-    programTargets(pilot, "workspace", names, false)
-      .merge([update])
-      .map((target) => target.agent),
-  ).toEqual([update.agent, "acme-agent"]);
+  expect(programTargets(pilot, "workspace", names).map((target) => target.agent)).toEqual([
+    "acme-agent",
+  ]);
 });
 
 test("a program whose files are gone or changed is not ready, asks for a repair and leaves others ready", () => {

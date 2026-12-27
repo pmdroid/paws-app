@@ -5,9 +5,10 @@ import {
   createNpmRegistry,
   NPM_REGISTRY_URL,
   type NpmRegistry,
+  packPluginPackage,
   type RegistryFetch,
-} from "../src/agent-catalog";
-import { packPluginPackage, runPluginCli } from "../src/plugin-packages";
+  runPluginCli,
+} from "../src/plugin-packages";
 import { MOVED_PLUGINS } from "../src/plugins";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -46,7 +47,7 @@ function options(names: readonly string[], given: PluginReleaseOptions) {
 }
 
 async function published(registry: NpmRegistry, id: string, version: string) {
-  const found = await registry.fetchPackage(id, null);
+  const found = await registry.fetchPackage(id);
   return found.status === "ok" ? (found.versions[version] ?? null) : null;
 }
 

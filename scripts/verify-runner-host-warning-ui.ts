@@ -46,7 +46,6 @@ const server = Bun.serve({
         workspaceReady: true,
         runners: [runner],
         serverVersion: null,
-        agentVersions: [],
       });
     return (
       (await handleStatusRequest(request, {

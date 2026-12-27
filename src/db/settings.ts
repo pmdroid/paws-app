@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, like, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { enqueueJobSteps } from "./jobs";
@@ -84,22 +84,6 @@ export async function replaceSetting(
       )) !== undefined
     );
   });
-}
-
-export function* advanceSettingSteps(q: Q, key: string, value: string, now: number) {
-  const { setting } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .insert(setting)
-      .values({ key, value, updatedAt: now })
-      .onConflictDoUpdate({
-        target: setting.key,
-        set: { value, updatedAt: now },
-        setWhere: lt(setting.value, value),
-      })
-      .returning({ key: setting.key }),
-  );
-  return row !== undefined;
 }
 
 export async function updateSetting(

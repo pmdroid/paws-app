@@ -1,7 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { createFakeNpmRegistry } from "../src/agent-catalog";
+import {
+  createFakeNpmRegistry,
+  createPluginPackages,
+  handlePluginPackages,
+  movedPluginChecks,
+} from "../src/plugin-packages";
 import {
   beginImplementRun,
   bindWorkItemRepository,
@@ -13,11 +18,6 @@ import {
   saveCloseoutPolicySummarySteps,
   type Db,
 } from "../src/db";
-import {
-  createPluginPackages,
-  handlePluginPackages,
-  movedPluginChecks,
-} from "../src/plugin-packages";
 import { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS, type MovedPlugin } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
 import { refreshCloseoutPolicySummary } from "../src/loop";
@@ -86,8 +86,7 @@ async function fixture(
   const publish = (content: Entry[], name = NAME, version = "1.0.0", integrity?: string) => {
     const bytes = archive(content);
     npm.publish(name, version, {
-      publishedAt: NOW,
-      integrity: integrity ?? `sha512-${sha("sha512", bytes, "base64")}`,
+      dist: { integrity: integrity ?? `sha512-${sha("sha512", bytes, "base64")}` },
     });
     files.set(
       `https://registry.test/${name}/-/${name.split("/").at(-1)}-${version}.tgz`,
@@ -175,6 +174,18 @@ test("a bad package is refused and nothing is stored", async () => {
     throw new Error("connection reset");
   });
   await refuse("could not download the package");
+});
+
+test("a malformed version in npm's list doesn't hide the others", async () => {
+  const npm = createFakeNpmRegistry();
+  npm.publish(NAME, "1.0.0", { dist: { integrity: "sha512-a" } });
+  npm.publish(NAME, "1.0.1", { dist: "gone" });
+  npm.publish(NAME, "1.0.2", "nope");
+  expect(await npm.registry.fetchPackage(NAME)).toEqual({
+    status: "ok",
+    versions: { "1.0.0": { integrity: "sha512-a" }, "1.0.1": { integrity: null } },
+  });
+  expect(await npm.registry.fetchPackage("other")).toEqual({ status: "not-found" });
 });
 
 test("a download that never ends is stopped", async () => {

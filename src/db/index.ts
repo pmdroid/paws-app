@@ -57,7 +57,6 @@ export { UnknownDatabaseError } from "./db-check";
 export * from "./linear-budget";
 export {
   afterCommit,
-  type ApprovedAgentPackage,
   observeDb,
   postgresDb,
   type Db,
@@ -148,7 +147,6 @@ export * from "./runner-runtimes";
 export * from "./skills";
 export * from "./hooks";
 export * from "./linear-webhook";
-export * from "./agent-versions";
 export * from "./workspace-agents";
 export * from "./runner-repositories";
 export * from "./runner-agents";

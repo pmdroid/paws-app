@@ -1,10 +1,7 @@
 import { SUPPORTED_AGENTS } from "../core";
 import type { AgentProvider, AgentSignIn } from "./api";
 
-export function validateAgentProvider(
-  provider: AgentProvider,
-  integrations: Readonly<Record<string, unknown>>,
-) {
+export function validateAgentProvider(provider: AgentProvider) {
   const {
     definition: { name },
     runnerIntegrationId,
@@ -16,7 +13,7 @@ export function validateAgentProvider(
       ? !provider.program ||
         provider.program?.agent !== name ||
         provider.program.program?.restoresSessions !== provider.restoresSessions
-      : !!provider.program || !Object.hasOwn(integrations, runnerIntegrationId)) ||
+      : !!provider.program || !SUPPORTED_AGENTS.some((agent) => agent === runnerIntegrationId)) ||
     !/^[a-z][a-z0-9-]*$/.test(runnerIntegrationId)
   )
     throw new Error(`Unknown runner integration for "${name}".`);
