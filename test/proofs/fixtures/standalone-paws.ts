@@ -9,7 +9,12 @@ import { chooseAgent } from "../../choose-fixture-agent";
 import { localEnv, openLocalPaws } from "../../local-paws";
 import { createRunnerCaFixture } from "../../local/runner-ca";
 import type { ProofContext } from "../harness";
-import { startVmHost, type AgentSteps, type PawsAddresses } from "./standalone-vms";
+import {
+  startVmHost,
+  type AgentPrograms,
+  type AgentSteps,
+  type PawsAddresses,
+} from "./standalone-vms";
 
 const PACKAGES = "https://get.paws.boo/apt/";
 
@@ -125,7 +130,13 @@ export function machineEnv(root: string, home: string, path: string) {
 // Why: The owner signs in one agent and adds the computer that runs the issue VMs.
 export async function addVmHost(
   paws: Awaited<ReturnType<typeof openPaws>>,
-  input: { root: string; signIn: string; limit: number; steps: AgentSteps },
+  input: {
+    root: string;
+    signIn: string;
+    limit: number;
+    steps: AgentSteps;
+    programs?: AgentPrograms;
+  },
 ) {
   const { send, session, request } = paws;
   await chooseAgent(paws.paws.store, session.workspaceId, session.userId);
@@ -142,6 +153,7 @@ export async function addVmHost(
     token: offered.token,
     paws: offered.config as PawsAddresses,
     steps: input.steps,
+    programs: input.programs,
   });
   const listed = (await (await request("/api/runners")).json()) as {
     runners: { id: string; name: string }[];
