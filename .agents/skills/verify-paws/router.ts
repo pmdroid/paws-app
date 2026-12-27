@@ -48,6 +48,10 @@ export async function openRouter(key: string, socket?: string, request = globalT
   const token = randomUUID();
   const calls = { messages: 0, responses: 0, refused: 0, errors: [] as number[] };
   const tools: string[] = [];
+  const observedRequests: Record<"messages" | "responses", string | null> = {
+    messages: null,
+    responses: null,
+  };
   let remaining = 45;
   let toolRounds = 8;
   let reviewRounds = 6;
@@ -130,8 +134,10 @@ export async function openRouter(key: string, socket?: string, request = globalT
       });
       const body = socket && endpoint === "responses" ? await result.arrayBuffer() : result.body;
       console.log("Relay", endpoint, result.status);
-      if (result.ok) calls[endpoint]++;
-      else calls.errors.push(result.status);
+      if (result.ok) {
+        calls[endpoint]++;
+        observedRequests[endpoint] = data.model;
+      } else calls.errors.push(result.status);
       return new Response(body, {
         status: result.status,
         headers: {
@@ -149,7 +155,7 @@ export async function openRouter(key: string, socket?: string, request = globalT
       await server.stop(true);
       const spent = (await usage()) - initial;
       console.log(JSON.stringify({ model, calls, spent }));
-      return { model, calls, tools, spent };
+      return { model, observedRequests, calls, tools, spent };
     },
   };
 }
