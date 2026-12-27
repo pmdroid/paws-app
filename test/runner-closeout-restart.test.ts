@@ -368,6 +368,25 @@ async function fixture(
     head,
     runnerId,
     workspaceId: workspace.id,
+    async dedicateRunner() {
+      await seed(
+        db,
+        (q) =>
+          q.orm.update(q.t.runner).set({ isolation: "issue_vm" }).where(eq(q.t.runner.id, runnerId)),
+        (q) =>
+          q.orm.insert(q.t.issueVm).values({
+            id: "fixture-vm",
+            workspaceId: workspace.id,
+            itemId: item.id,
+            memberUserId: userId,
+            provider: "fixture",
+            runnerId,
+            state: "awake",
+            createdAt: now,
+            stateAt: now,
+          }),
+      );
+    },
     addItem,
     grant,
     root,
@@ -1395,12 +1414,18 @@ test("a signed check tool returns its private output without the issue publicati
       { name: "scan", version: "1.0.0", downloads: { x64: download, arm64: download } },
       { tool: "scan", on: "base", args: ["--json"] },
     );
-    const completed = f.services.backend.forItem(f.item.id)({
+    const request = {
       ...f.checks(new AbortController().signal),
       profile: undefined,
       checksCommand,
       checkToolHead: f.head,
-    });
+    };
+    await expect(f.services.backend.forItem(f.item.id)(request)).rejects.toThrow(
+      "shared runners are not supported",
+    );
+    expect(f.placed).toHaveLength(0);
+    await f.dedicateRunner();
+    const completed = f.services.backend.forItem(f.item.id)(request);
     await f.until(() => f.placed.length === 1);
     const command = f.placed[0]!;
     if (command.type !== "checks") throw new Error("Expected a checks command");
