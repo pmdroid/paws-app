@@ -294,7 +294,7 @@ test("Runner VMs shows Direct with no cloud plugins and saves only the listed ne
   document.body.innerHTML = `${renderSettingsPage("runner-vms")}<div id="page-chrome"></div>`;
   const root = document.querySelector<HTMLElement>("#runner-vm-keys")!;
   createRunnerVmKeys().mount(root, ENGINE);
-  const form = await waitFor(() => root.querySelector<HTMLFormElement>("[data-network]"));
+  const form = await waitFor(() => root.querySelector<HTMLFormElement>("[data-network]")!);
   expect(root.textContent).toContain("Direct");
   form.querySelector<HTMLInputElement>("#network-private")!.value = "10.8.0.0/24, *.wg.internal";
   form.querySelector<HTMLInputElement>("#network-preview")!.value = "10.8.0.12";
