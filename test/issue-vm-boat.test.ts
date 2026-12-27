@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BOAT_PREPARE_COMMAND } from "../src/plugins/builtins/boat";
+import { BOAT_PREPARE_COMMAND } from "../packages/plugin-boat/src/plugin";
 import { fakeBoatAdapter } from "./fake-boat-plugin";
 import {
   IssueVmLifecycleError,

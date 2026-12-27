@@ -1,8 +1,8 @@
 import { openVmAllocationsSteps, type Db, type Q } from "../src/db";
 import { createVmPluginHost, vmSetupCurrentSteps } from "../src/issue-vm/plugin-setup";
 import type { SetupVmPlugin, VmProviderPlugin } from "../src/plugins";
-import { hetznerVmSettings } from "../src/plugins/builtins/hetzner";
-import { openHetznerSetup, type HetznerEndpoints } from "../src/plugins/builtins/hetzner/setup";
+import { hetznerVmSettings } from "../packages/plugin-hetzner/src/plugin";
+import { openHetznerSetup, type HetznerEndpoints } from "../packages/plugin-hetzner/src/setup";
 
 type Source = { PAWS_HETZNER_ISSUE_VM?: string };
 

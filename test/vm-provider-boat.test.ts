@@ -8,7 +8,7 @@ import {
   createBoatPackage,
   createBoatVmPlugin,
   isBoatVmPlugin,
-} from "../src/plugins/builtins/boat";
+} from "../packages/plugin-boat/src/plugin";
 import { isProvisioningError, type ExeDevFetch } from "../src/provisioning";
 import { BOAT_ENDPOINT, createBoat } from "../src/plugins";
 
