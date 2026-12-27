@@ -250,9 +250,8 @@ try {
     mode === "legacy"
       ? "public URL alone opens nothing without a way to sign in"
       : "public opt-in protects production API over verified HTTPS",
-    health.status === (mode === "legacy" ? 200 : 503) &&
-      JSON.stringify(healthReport.failedChecks) ===
-        JSON.stringify(mode === "legacy" ? [] : ["linearWebhook"]) &&
+    health.status === 200 &&
+      healthReport.failedChecks.length === 0 &&
       paws.server.hostname === "127.0.0.1" &&
       status.status === (mode === "legacy" || mode === "failed" ? 503 : 401),
     {

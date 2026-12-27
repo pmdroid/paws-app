@@ -276,12 +276,6 @@ describe("server health", () => {
       "old delivery",
       (q) => q.orm.update(q.t.githubDelivery).set({ receivedAt: NOW - HOUR - 1 }),
     ],
-    [
-      "linearWebhook",
-      "never received",
-      (q) => q.orm.delete(q.t.syncCursor).where(eq(q.t.syncCursor.name, "linear:webhook")),
-    ],
-    ["githubWebhook", "never received", (q) => q.orm.delete(q.t.githubDelivery)],
   ])("returns 503 for %s (%s)", async (name, _label, change) => {
     const db = await healthyStore();
     await seed(db, change);
@@ -425,12 +419,20 @@ describe("server health", () => {
     expect(body.checks.githubWebhook).toEqual({ status: "skipped", reason: "not_configured" });
   });
 
+  test("a new Paws is ready before its first webhook and says that none has come", async () => {
+    const { status, body } = await probe(await emptyStore());
+    expect(status).toBe(200);
+    expect(body.failedChecks).toEqual([]);
+    expect(body.checks.linearWebhook).toEqual({ status: "skipped", reason: "never_received" });
+    expect(body.checks.githubWebhook).toEqual({ status: "skipped", reason: "never_received" });
+  });
+
   test("only providers with configured secrets require fresh deliveries", async () => {
     const db = await healthyStore();
     await seed(
       db,
       (q) => q.orm.delete(q.t.syncCursor),
-      (q) => q.orm.delete(q.t.githubDelivery),
+      (q) => q.orm.update(q.t.githubDelivery).set({ receivedAt: NOW - HOUR - 1 }),
     );
     const server = startServer({
       store: db,
