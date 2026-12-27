@@ -1,17 +1,15 @@
-import { readVmPluginOptions } from "../config";
 import {
   issueVmByIdSteps,
-  issueVmSpendSettingsSteps,
   lockPluginPackagesSteps,
   lockSettingSectionsSteps,
   pluginPackagesSteps,
-  readSettingSectionsSteps,
   vmAllocationForUpdateSteps,
   type Db,
   type Q,
   type Steps,
 } from "../db";
-import type { VmProviderPlugin } from "../plugins";
+import { vmPluginValuesSteps } from "../plugin-settings";
+import { vmSettingsOf, type VmProviderPlugin } from "../plugins";
 import type { IssueVmCall, IssueVmDriver } from "./lifecycle";
 import { vmSetupCurrentSteps } from "./plugin-setup";
 import { createIssueVmProgressReporter } from "./provider-progress";
@@ -23,11 +21,10 @@ import {
 } from "./vm-allocation";
 
 type Size = {
-  snapshot?: string;
   cpu?: number;
   memoryGb?: number;
   diskGb?: number;
-  options?: Readonly<Record<string, string | boolean>>;
+  options?: Readonly<Record<string, unknown>>;
 };
 
 async function receipt<T>(read: () => Promise<T>) {
@@ -103,20 +100,13 @@ export function pluginBilling(
       const current = catalogue.price({ cpu, memoryGb, diskGb });
       if (current?.hourlyUsd !== price.hourlyUsd || current.stoppedHourlyUsd !== price.hourlyUsd)
         return false;
-      const form = definition.vm?.settings;
       const vm = yield* issueVmByIdSteps(q, vmId);
       if (!vm) return false;
-      if (plugin.capabilities.snapshot) {
-        const admin = (yield* issueVmSpendSettingsSteps(q, vm.workspaceId))?.snapshots[provider];
-        if ((admin || undefined) !== size.snapshot) return false;
-      }
-      if (!form) return true;
+      if (!vmSettingsOf(definition)) return true;
       yield* lockSettingSectionsSteps(q);
-      const sections = yield* readSettingSectionsSteps(q, ["vm_options"]);
-      return (
-        JSON.stringify(readVmPluginOptions(sections, provider, form, vm.workspaceId)) ===
-        JSON.stringify(size.options)
-      );
+      const { workspaceId } = vm;
+      const { values } = yield* vmPluginValuesSteps(q, { definition, workspaceId }, "saved");
+      return JSON.stringify(values) === JSON.stringify(size.options);
     };
     const reserved = await reserveIssueVmAllocation(store, {
       ...claim(vmId, call),

@@ -27,7 +27,7 @@ test("with the experimental switch off, only an admin's GitHub Issues choice is 
       entries: [],
       githubIssues: ["acme/web"],
     });
-    expect((await request("PUT", { expectedRevision: 0, values: {} })).status).toBe(404);
+    expect((await request("PUT", { id, expectedRevision: 0, values: {} })).status).toBe(404);
     const binding = { id, slot: "access", version: 0, secret: "private-marker" };
     expect((await request("POST", binding)).status).toBe(404);
   } finally {
@@ -58,8 +58,9 @@ test("installed provider settings validate on save, resolve trusted main and nev
     const data = await (await request("GET", undefined, true)).json();
     expect(data).toMatchObject({
       admin: false,
-      revision: 0,
-      entries: [{ id, effective: { allow: true, count: 2 }, sources: { count: "default" } }],
+      entries: [
+        { id, revision: 0, effective: { allow: true, count: 2 }, sources: { count: "default" } },
+      ],
     });
     const change = { repository: "acme/web", githubIssues: true };
     expect((await request("POST", change, true)).status).toBe(403);
@@ -69,12 +70,18 @@ test("installed provider settings validate on save, resolve trusted main and nev
     expect((await request("POST", change)).status).toBe(200);
     expect(await (await request("GET")).json()).toMatchObject({ githubIssues: ["acme/web"] });
     expect((await request("POST", { ...change, githubIssues: false })).status).toBe(200);
-    const save = { expectedRevision: 0, values: { [id]: { allow: false, count: 3 } } };
+    const save = { id, expectedRevision: 0, values: { allow: false, count: 3 } };
     expect((await request("PUT", save, true)).status).toBe(403);
     expect((await request("PUT", save, false, "", "wrong")).status).toBe(403);
-    for (const values of [{ unknown: {} }, { [id]: { count: -1 } }, { [id]: { access: "plain" } }])
-      expect((await request("PUT", { ...save, values })).status).toBe(400);
-    expect((await request("PUT", save)).status).toBe(200);
+    for (const wrong of [
+      { id: "unknown" },
+      { values: { count: -1 } },
+      { values: { access: "plain" } },
+      { values: undefined },
+    ])
+      expect((await request("PUT", { ...save, ...wrong })).status).toBe(400);
+    const accepted = await request("PUT", save);
+    expect(await accepted.json()).toEqual({ saved: true, revision: 1 });
     expect((await request("PUT", save)).status).toBe(409);
     expect((await request("GET", undefined, false, "?repository=another/project")).status).toBe(
       403,
@@ -83,6 +90,7 @@ test("installed provider settings validate on save, resolve trusted main and nev
     expect(repo).toMatchObject({
       entries: [
         {
+          revision: 1,
           effective: { allow: false, count: 4 },
           sources: { allow: "workspace", count: "trusted-main" },
         },
@@ -151,17 +159,17 @@ test("unconfigured agent forms remain editable and removed settings survive unre
         expect.objectContaining({ id: agent, schema: entry.definition.configSchema }),
       ]),
     });
-    const save = (expectedRevision: number, values: unknown) =>
-      request({ expectedRevision, values });
-    expect((await save(0, { [id]: { count: 3 } })).status).toBe(200);
-    expect((await save(1, { [agent]: { mode: false } })).status).toBe(400);
-    expect((await save(1, { [agent]: { mode: "saved" } })).status).toBe(200);
+    const save = (plugin: string, expectedRevision: number, values: unknown) =>
+      request({ id: plugin, expectedRevision, values });
+    expect((await save(id, 0, { count: 3 })).status).toBe(200);
+    expect((await save(agent, 0, { mode: false })).status).toBe(400);
+    expect((await save(agent, 0, { mode: "saved" })).status).toBe(200);
     site.installations.pop();
     const removed = await request();
     expect(removed.status).toBe(200);
     expect(await removed.text()).not.toContain(agent);
-    expect((await save(2, { [agent]: { mode: "replacement" } })).status).toBe(400);
-    expect((await save(2, { [id]: { count: 4 } })).status).toBe(200);
+    expect((await save(agent, 1, { mode: "replacement" })).status).toBe(400);
+    expect((await save(id, 1, { count: 4 })).status).toBe(200);
     site.installations.push(entry);
     expect(await (await request()).json()).toMatchObject({
       entries: expect.arrayContaining([

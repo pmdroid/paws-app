@@ -16,12 +16,17 @@ const INTERPOLATION = /\$\{\s*([A-Za-z_$][\w$]*)\s*\}/g;
 
 export function apiForFile(file: string): Api | null {
   if (file.startsWith("packages/plugin-github/")) return "github";
-  if (file.startsWith("src/linear/") || file === "src/doctor/probe.ts") return "linear";
+  if (
+    file.startsWith("packages/plugin-linear/") ||
+    file.startsWith("src/linear/") ||
+    file === "src/doctor/probe.ts"
+  )
+    return "linear";
   return null;
 }
 
 const VARIANTS: Record<string, Record<string, string>[]> = {
-  "src/linear/start-session.ts": [
+  "packages/plugin-linear/src/linear/start-session.ts": [
     { operation: "agentSessionCreateOnIssue", inputType: "AgentSessionCreateOnIssue" },
     { operation: "agentSessionCreateOnComment", inputType: "AgentSessionCreateOnComment" },
   ],

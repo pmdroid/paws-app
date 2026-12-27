@@ -15,6 +15,7 @@ export default {
     "src/git/**",
     "packages/plugin-github/src/github/**",
     "src/linear/**",
+    "packages/plugin-linear/src/linear/**",
     "src/scheduler/**",
     "src/runner-backend/**",
     "src/db/items.ts",

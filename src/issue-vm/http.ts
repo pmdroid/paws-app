@@ -190,9 +190,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     };
   }
   const read = () => db.run(current);
-  const response = ({ snapshots: _snapshots, ...spend }: Awaited<ReturnType<typeof read>>) =>
-    json(spend);
-  if (request.method === "GET") return response(await read());
+  if (request.method === "GET") return json(await read());
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
     return json({ error: "CSRF token missing" }, 403);
@@ -204,7 +202,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     changes = "Expected a JSON body";
   }
   if (typeof changes === "string") return json({ error: changes }, 400);
-  if (Object.keys(changes).length === 0) return response(await read());
+  if (Object.keys(changes).length === 0) return json(await read());
   const update = changes;
   const saved = await db.transaction(function* (q) {
     yield* saveIssueVmSpendSettingsSteps(q, {
@@ -223,7 +221,7 @@ async function handleSpend(request: Request, options: IssueVmHttpOptions, now: n
     });
     return yield* current(q);
   });
-  return response(saved);
+  return json(saved);
 }
 
 function describe(name: string | null, userId: string, grant: { limit: number; endsAt: number }) {

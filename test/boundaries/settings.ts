@@ -8,6 +8,7 @@ export default [
   "config",
   "credentials",
   "core",
+  "plugin-settings",
   "plugins",
   "db",
   "skills",
