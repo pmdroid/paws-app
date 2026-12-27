@@ -490,6 +490,11 @@ function issuePage(
   railDefault = true,
 ): string {
   const item = snapshot.issue;
+  const preview = snapshot.preview;
+  const previewLink =
+    preview && safeHref(preview.url)
+      ? `<div id="live-preview" class="issue-status-row"><a class="btn compact" target="_blank" rel="noopener noreferrer" href="${esc(preview.url)}">Open live preview</a>${preview.head ? `<button type="button" class="btn compact" data-approve-preview="${esc(JSON.stringify(preview))}">Approve ${esc(preview.head.slice(0, 7))}</button>` : ""}<small class="issue-started">Tailnet access required</small></div>`
+      : "";
   const itemSession = item.session?.id ?? item.runId ?? item.workItemId ?? "";
   for (const question of snapshot.questions) {
     const sessionId = question.runId || itemSession;
@@ -836,6 +841,7 @@ function issuePage(
     const history = historyBody ? issueDialog("issue-history", "Run history", historyBody) : "";
     const conversation = `<div class="issue-conversation">${transcript}${steerForm(steer)}</div>`;
     return `${pageHeading("issues")}${issueLayout({
+      preview: previewLink,
       view: mode,
       full,
       id: item.id,
@@ -915,6 +921,7 @@ function issuePage(
     <header class="issue-heading">
       <div class="issue-id-row"><span class="lin-id">${esc(item.id)}</span>${status}${delegated ? `<span>${esc(ago(delegated, snapshot.generatedAt).replace(/ ago$/, ""))} since delegated</span>` : ""}${issueActions(item, linear)}</div>
       <h1 class="issue-title">${esc(item.title)}</h1>${originLine(item, snapshot.generatedAt)}
+      ${previewLink}
       <p id="issue-costs" class="mt-2 text-xs tabular-nums text-muted-foreground" hidden></p>
     </header>
     ${journeyStepper(closeoutBlocked ? { ...now, reason: "" } : now, {

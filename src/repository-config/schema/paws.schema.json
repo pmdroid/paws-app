@@ -6,26 +6,51 @@
   "additionalProperties": false,
   "required": ["version"],
   "$defs": {
-    "cpus": { "type": "number", "exclusiveMinimum": 0, "maximum": 64 },
-    "memoryGb": { "type": "number", "exclusiveMinimum": 0, "maximum": 256 },
-    "strings": { "type": "array", "items": { "type": "string" } },
+    "cpus": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 64
+    },
+    "memoryGb": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 256
+    },
+    "strings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "rulecheck": {
       "type": "object",
       "additionalProperties": false,
-      "properties": { "mode": { "enum": ["shadow", "enforce"] } }
+      "properties": {
+        "mode": {
+          "enum": ["shadow", "enforce"]
+        }
+      }
     },
     "vmSize": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "cpus": { "$ref": "#/$defs/cpus" },
-        "memory_gb": { "$ref": "#/$defs/memoryGb" }
+        "cpus": {
+          "$ref": "#/$defs/cpus"
+        },
+        "memory_gb": {
+          "$ref": "#/$defs/memoryGb"
+        }
       }
     }
   },
   "properties": {
-    "version": { "const": 1 },
-    "plugins": { "type": "object" },
+    "version": {
+      "const": 1
+    },
+    "plugins": {
+      "type": "object"
+    },
     "browser_check": {
       "type": "object",
       "additionalProperties": false,
@@ -37,10 +62,18 @@
           "maxLength": 4096,
           "pattern": "^[^\\u0000\\r\\n]+$"
         },
-        "port": { "type": "integer", "minimum": 1024, "maximum": 65535 }
+        "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        }
       }
     },
-    "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
     "agents": {
       "type": "object",
       "additionalProperties": false,
@@ -50,59 +83,133 @@
         "reviewer_fallback": true,
         "helper": true,
         "routing": true,
-        "google_ai_plan": { "type": "boolean" }
+        "google_ai_plan": {
+          "type": "boolean"
+        }
       }
     },
-    "rulecheck": { "$ref": "#/$defs/rulecheck" },
+    "rulecheck": {
+      "$ref": "#/$defs/rulecheck"
+    },
     "probes": {
       "type": "array",
       "maxItems": 64,
-      "items": { "type": "object" }
+      "items": {
+        "type": "object"
+      }
     },
     "closeout": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "test": { "enum": ["runner", "ci"] },
-        "check_results": { "enum": ["poll", "notify"] }
+        "test": {
+          "enum": ["runner", "ci"]
+        },
+        "check_results": {
+          "enum": ["poll", "notify"]
+        }
       }
     },
     "limits": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "ci_fix_attempts": { "type": "integer", "minimum": 1, "maximum": 10 },
-        "ci_reruns": { "type": "integer", "minimum": 0, "maximum": 3 },
-        "closeout_stall_retries": { "type": "integer", "minimum": 0, "maximum": 3 },
-        "turn_recoveries": { "type": "integer", "minimum": 0, "maximum": 5 },
-        "stop_hook_refusals": { "type": "integer", "minimum": 1, "maximum": 10 },
-        "closeout_unavailable": { "type": "integer", "minimum": 1, "maximum": 10 },
-        "item_spend_usd": { "type": "number", "minimum": 0, "maximum": 10000 },
-        "item_turns": { "type": "integer", "minimum": 0, "maximum": 1000 }
+        "ci_fix_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "ci_reruns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "closeout_stall_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "turn_recoveries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        },
+        "stop_hook_refusals": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "closeout_unavailable": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "item_spend_usd": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "item_turns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
       }
     },
     "merge": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "packages": { "$ref": "#/$defs/strings" },
-        "parallel_files": { "$ref": "#/$defs/strings" },
-        "high_risk_paths": { "$ref": "#/$defs/strings" },
-        "review_apps": { "$ref": "#/$defs/strings" },
-        "ignore_comment_bots": { "$ref": "#/$defs/strings" },
-        "ignore_comment_markers": { "$ref": "#/$defs/strings" },
-        "suggested_findings": { "enum": ["off", "next_turn", "own_turn"] },
-        "comment_quiet_seconds": { "type": "integer", "minimum": 0, "maximum": 3600 },
-        "comment_max_wait_seconds": { "type": "integer", "minimum": 0, "maximum": 3600 }
+        "packages": {
+          "$ref": "#/$defs/strings"
+        },
+        "parallel_files": {
+          "$ref": "#/$defs/strings"
+        },
+        "high_risk_paths": {
+          "$ref": "#/$defs/strings"
+        },
+        "review_apps": {
+          "$ref": "#/$defs/strings"
+        },
+        "ignore_comment_bots": {
+          "$ref": "#/$defs/strings"
+        },
+        "ignore_comment_markers": {
+          "$ref": "#/$defs/strings"
+        },
+        "suggested_findings": {
+          "enum": ["off", "next_turn", "own_turn"]
+        },
+        "comment_quiet_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "comment_max_wait_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        }
       }
     },
     "splits": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean" },
-        "max_sub_issues": { "type": "integer", "minimum": 1, "maximum": 5 },
-        "approvals_before_auto": { "type": "integer", "minimum": 0, "maximum": 10 }
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_sub_issues": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "approvals_before_auto": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        }
       }
     },
     "vm": {
@@ -113,17 +220,172 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "cpus": { "$ref": "#/$defs/cpus" },
-            "memory_gb": { "$ref": "#/$defs/memoryGb" },
-            "disk_gb": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 }
+            "cpus": {
+              "$ref": "#/$defs/cpus"
+            },
+            "memory_gb": {
+              "$ref": "#/$defs/memoryGb"
+            },
+            "disk_gb": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000
+            }
           }
         },
-        "max": { "$ref": "#/$defs/vmSize" },
-        "pinned": { "$ref": "#/$defs/vmSize" },
+        "max": {
+          "$ref": "#/$defs/vmSize"
+        },
+        "pinned": {
+          "$ref": "#/$defs/vmSize"
+        },
         "packages": {
           "type": "array",
           "maxItems": 100,
-          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9+.-]{0,99}$" }
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9+.-]{0,99}$"
+          }
+        }
+      }
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^[^\\x00\\r\\n]+$"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[!-~]*$",
+          "maxLength": 2048
+        },
+        "expose": {
+          "enum": ["node_port", "service"]
+        },
+        "time_limit_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 240
+        },
+        "fixtures": {
+          "type": "object",
+          "maxProperties": 64,
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+          },
+          "uniqueItems": true,
+          "maxItems": 64
+        }
+      },
+      "required": ["command", "port"]
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "pattern": "^secrets-provider:[a-z0-9-]+$"
+        },
+        "default_for": {
+          "type": "array",
+          "items": {
+            "enum": ["checks", "preview", "agent"]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "values": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*://[^\\s]+$",
+                "maxLength": 1024
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]*://[^\\s]+$",
+                    "maxLength": 1024
+                  },
+                  "for": {
+                    "type": "array",
+                    "items": {
+                      "enum": ["checks", "preview", "agent"]
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "required": ["ref"]
+              }
+            ]
+          }
+        }
+      },
+      "required": ["provider", "values"]
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^agent-tool:[a-z0-9-]+(/[a-z0-9-]+)?$",
+        "maxLength": 128
+      },
+      "uniqueItems": true,
+      "maxItems": 64
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ci_main_failed": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "start": {
+              "enum": ["propose", "start"]
+            },
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "uniqueItems": true,
+              "maxItems": 64
+            }
+          }
         }
       }
     }

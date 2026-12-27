@@ -18,6 +18,7 @@ import {
   RunnerCommandSchema,
   StoredRunnerCommandSchema,
   RunnerEventSchema,
+  RunnerPreviewReviewSchema,
   RunnerTestPermitEventSchema,
   RECALL_LIMITS,
   HostToolArgumentsSchema,
@@ -48,6 +49,7 @@ const artifact = z.strictObject({
 });
 const question = z.strictObject({
   type: z.literal("question"),
+  previewReview: RunnerPreviewReviewSchema.optional(),
   requestId: z.uuid(),
   question: z.string().min(1).max(16_384),
   context: z.string().min(1).max(16_384).optional(),
@@ -726,6 +728,7 @@ export function openExecutionJournal(root: string) {
             event = {
               type: "question",
               text: asked.data.question,
+              ...(asked.data.previewReview ? { previewReview: asked.data.previewReview } : {}),
               ...(asked.data.context === undefined ? {} : { context: asked.data.context }),
               options: asked.data.options,
             };

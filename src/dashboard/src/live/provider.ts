@@ -1,3 +1,4 @@
+import { livePreviewSteps } from "../../../db";
 import {
   issueVmProviderLabel,
   itemIssueVmAttemptsSteps,
@@ -374,6 +375,7 @@ type ItemDetail = IssueScope &
     | "followUps"
     | "filedFrom"
     | "ciRuns"
+    | "preview"
     | "issueVm"
     | "issueVmAttempts"
     | "untrustedFeedback"
@@ -636,6 +638,7 @@ function toIssueDetail(detail: ItemDetail): IssueDetailResponse {
     project: detail.project,
     issue: detail.issue,
     costItemId: detail.costItemId,
+    ...(detail.preview ? { preview: detail.preview } : {}),
     ...(detail.issueVm === undefined ? {} : { issueVm: detail.issueVm }),
     ...(detail.issueVmAttempts?.length ? { issueVmAttempts: detail.issueVmAttempts } : {}),
     earlierSessions: detail.items.filter((item) => item !== detail.issue),
@@ -772,7 +775,21 @@ async function readItemDetail(
     0,
     items.findIndex((item) => item.endedAt === undefined),
   );
+  const previewRun = records[issueIndex]!.currentRunId;
+  const preview = previewRun
+    ? await store.run((q) => livePreviewSteps(q, records[issueIndex]!.id, previewRun, nowMs))
+    : null;
   const detail = {
+    ...(preview?.url
+      ? {
+          preview: {
+            itemId: preview.itemId,
+            runId: preview.runId,
+            url: preview.url,
+            ...(preview.head && !preview.approvedBy ? { head: preview.head } : {}),
+          },
+        }
+      : {}),
     ...withoutOutputs({ ...scope, items }),
     issue: items[issueIndex]!,
     agentChecks: await agentChecksFor(store, records[issueIndex]!.currentRunId, env),

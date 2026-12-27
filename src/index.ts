@@ -180,6 +180,7 @@ import {
   maintainPglite,
   jobRunAtByKeySteps,
   getPullRequestDraftSteps,
+  issueVmByIdSteps,
   getWorkItemRepositorySteps,
   getWorkspaceSteps,
   listSkillsSteps,
@@ -1755,6 +1756,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ];
   const issueVmBootstrap = createIssueVmBootstrap({
     tailnetKeys,
+    previewTag: async (name) => {
+      const id = /^paws-(?:iv-|vm-)?([a-z0-9]{26})$/.exec(name)?.[1];
+      if (!id) return null;
+      const repository = await store.run(function* (q) {
+        const vm = yield* issueVmByIdSteps(q, id.toUpperCase());
+        return vm ? yield* getWorkItemRepositorySteps(q, vm.itemId) : null;
+      });
+      if (!repository) return null;
+      const file = await readRepositoryConfig(repositoryIdOf(repository));
+      return file.preview ? (envSource.PAWS_PREVIEW_VM_TAG ?? "tag:paws-vm") : null;
+    },
     providers: [
       ...(exeDevVm ? [{ id: "exe-dev", execVm: exeDevVm.adapter.exec }] : []),
       ...(boatVm ? [{ id: "boat", execVm: boatVm.adapter.exec }] : []),

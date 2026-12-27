@@ -30,6 +30,7 @@ export interface IssueLayoutSlots {
   simple: string;
   next: string;
   main: string;
+  preview?: string;
   controls: string;
   rail: string;
 }
@@ -130,6 +131,7 @@ export function issueLayout(slots: IssueLayoutSlots): string {
         "div",
         ' class="issue-status-row"',
       )}
+      ${slots.preview ?? ""}
       ${details?.request ? `<div id="issue-description"${details.expanded ? "" : " hidden"}>${details.request}</div>` : ""}
     </section>
     ${slot("summary", slots.summary, "div", ' class="issue-summary"')}

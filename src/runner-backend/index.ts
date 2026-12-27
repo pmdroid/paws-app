@@ -19,6 +19,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { relative, sep } from "node:path";
 import {
   isIssueVmTargetSteps,
+  livePreviewSteps,
   unansweredRunnerQuestionsSteps,
   setRunnerWorkConsumedSequenceSteps,
   askedQuestionRowSteps,
@@ -1960,6 +1961,8 @@ export function createRemoteAgentRunner(options: {
                   repository: scoped.repository ? repositoryIdOf(scoped.repository) : null,
                 }));
               if (githubRead) readCommand = commandId;
+              const dedicated =
+                input.livePreview && (await store.run((q) => isIssueVmTargetSteps(q, selected.id)));
               const promptInputs = isChecks
                 ? undefined
                 : await (async () => {
@@ -2204,6 +2207,14 @@ export function createRemoteAgentRunner(options: {
                         ...(turnNeeds(input).workspace === "read-only" && input.reviewCommand
                           ? {
                               reviewCommand: reviewContext(input.reviewCommand),
+                            }
+                          : {}),
+                        ...(dedicated && input.livePreview
+                          ? {
+                              livePreview: {
+                                ...input.livePreview,
+                                expose: input.livePreview.expose ?? ("node_port" as const),
+                              },
                             }
                           : {}),
                         ...(skillsInputId !== undefined ? { skillsInputId } : {}),
@@ -2854,9 +2865,59 @@ export function createRemoteAgentRunner(options: {
                   event.type === "ci_rerun" ||
                   event.type === "remember" ||
                   event.type === "recall" ||
+                  (event.type === "question" && event.previewReview) ||
                   event.type === "tool") &&
                 (await results.answered(assigned.runId, assigned.generation, row.sequence)) !==
                   null;
+              if (
+                event.type === "preview" &&
+                event.state === "ready" &&
+                event.url &&
+                assigned.type === "run" &&
+                assigned.livePreview
+              ) {
+                const text = "Preview on the tailnet: " + event.url;
+                if (input.postUpdate)
+                  await input.postUpdate
+                    .post(text, origin, true)
+                    .catch(() => journal("preview tracker update unavailable"));
+                else await emit({ type: "progress", text }, origin);
+              }
+              if (
+                event.type === "preview" &&
+                event.state === "stopped" &&
+                event.reason === "failed"
+              ) {
+                await emit(
+                  {
+                    type: "progress",
+                    text: (event.message ?? "The live preview could not start.") + "\n",
+                    visible: true,
+                  },
+                  origin,
+                );
+              }
+              if (event.type === "question" && event.previewReview && !answered) {
+                let approved = false;
+                while (!signal.aborted) {
+                  await check();
+                  const current = await store.run((q) =>
+                    livePreviewSteps(q, itemId, assigned.runId, now()),
+                  );
+                  if (!current || current.head !== event.previewReview.head) break;
+                  if (current.approvedBy) {
+                    approved = true;
+                    break;
+                  }
+                  await delay(1500, undefined, { signal });
+                }
+                await answerOwned({
+                  runId: assigned.runId,
+                  generation: assigned.generation,
+                  sequence: row.sequence,
+                  answer: approved ? "approved" : "expired",
+                });
+              }
               if (answered && event.type === "artifact" && event.dropped === undefined)
                 publishedEffects = true;
               if (event.type === "closeout_policy" && !answered) {
@@ -3098,6 +3159,7 @@ export function createRemoteAgentRunner(options: {
                 );
               if (
                 event.type === "question" &&
+                !event.previewReview &&
                 (await results.answered(assigned.runId, assigned.generation, row.sequence)) === null
               ) {
                 if (question) {

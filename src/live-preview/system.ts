@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+import { PREVIEW_PORT_RANGE } from "../runner-protocol";
 import { execFile, spawn } from "node:child_process";
 import {
   closeSync,
@@ -129,6 +131,25 @@ export function createLivePreviewSystem(options: { lockDirectory: string }): Liv
       const found = new Set<number>([root]);
       for (const pid of found) for (const child of children.get(pid) ?? []) found.add(child);
       return found;
+    },
+    async freePort(slot) {
+      const status = await this.tailscale(["serve", "status", "--json"]);
+      if (status.code !== 0) return null;
+      const config = JSON.parse(status.stdout) as { TCP?: Record<string, unknown> };
+      // Invariant: Concurrent slots draw from disjoint subsets of the range.
+      const available: number[] = [];
+      for (
+        let p = PREVIEW_PORT_RANGE.first + slot - 1;
+        p <= PREVIEW_PORT_RANGE.last;
+        p += PREVIEW_SLOT_LIMIT
+      ) {
+        if (!config?.TCP?.[p]) available.push(p);
+      }
+      while (available.length) {
+        const p = available.splice(randomInt(available.length), 1)[0]!;
+        if (!(await this.answers(p))) return p;
+      }
+      return null;
     },
     async claimSlot() {
       mkdirSync(options.lockDirectory, { recursive: true, mode: 0o700 });

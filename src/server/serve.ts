@@ -4,7 +4,8 @@ import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { handleIssueSourceRequest, ISSUE_SOURCES_PATH, type IssueSources } from "../issue-sources";
 import type { AgentProvider, Exporter } from "../plugins";
 import { handleInstalledAgentsRequest } from "./installed-agents";
-import { workspacePluginSwitchesSteps } from "../db";
+import { sameToken, readJson } from "../settings";
+import { approvePreview, workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
 import { routeHootIntegration } from "./hoot-integration";
@@ -1009,6 +1010,30 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sessionIds = await store.run((q) =>
         workspaceSessionIdsSteps(q, workspaceId, userId, clientId),
       );
+      if (path === "/api/questions/preview") {
+        if (request.method !== "POST" || !sameToken(request.headers.get("x-paws-csrf"), csrfToken))
+          return new Response(null, { status: 403 });
+        const data = await readJson(request).catch(() => null);
+        if (
+          !data ||
+          typeof data !== "object" ||
+          !("itemId" in data) ||
+          typeof data.itemId !== "string" ||
+          !("runId" in data) ||
+          typeof data.runId !== "string" ||
+          !("head" in data) ||
+          typeof data.head !== "string" ||
+          !("url" in data) ||
+          typeof data.url !== "string"
+        )
+          return new Response(null, { status: 400 });
+        const ok = await approvePreview(
+          store,
+          { workspaceId, userId, sessionIds },
+          { itemId: data.itemId, runId: data.runId, url: data.url, head: data.head },
+        );
+        return Response.json({ ok }, { status: ok ? 200 : 409 });
+      }
       if (path === "/api/execution-controls" && secrets.executionControls !== undefined) {
         const response = await secrets.executionControls(request, access.principal, sessionIds);
         if (response !== null) return response;

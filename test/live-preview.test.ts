@@ -10,7 +10,7 @@ import {
   type RunnerPreviewEvent,
 } from "../src/runner-protocol";
 
-const preview = { command: "bun run dev", port: 5173, path: "/items" };
+const preview = { expose: "service" as const, command: "bun run dev", port: 5173, path: "/items" };
 
 function events() {
   const seen: RunnerPreviewEvent[] = [];
@@ -204,4 +204,26 @@ test("a run that ends while the preview starts stops it without waiting for read
   });
   expect(system.killed).toEqual([4100]);
   expect(system.released).toEqual([1]);
+});
+
+test("a node preview uses only its own HTTPS port and removes it on stop", async () => {
+  const system = createFakeLivePreviewSystem();
+  const { emit, seen } = events();
+  const live = await startLivePreview({
+    preview: { command: "bun dev", port: 3000 },
+    system,
+    emit,
+    runner: "vm1",
+    worktree: "/work",
+    path: "/bin",
+  });
+  expect(live?.url).toBe("https://paws-vm.tail0.ts.net:20417/");
+  expect(
+    RunnerEventSchema.safeParse({ ...seen[1], url: "https://vm.tail.ts.net:21000/" }).success,
+  ).toBe(false);
+  await live!.stop("run_ended");
+  expect(system.tailscaleCalls.slice(1)).toEqual([
+    ["serve", "--bg", "--https=20417", "http://127.0.0.1:3000"],
+    ["serve", "--https=20417", "off"],
+  ]);
 });

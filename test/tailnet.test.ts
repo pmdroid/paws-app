@@ -64,6 +64,17 @@ test("with an OAuth client each VM gets its own single-use, pre-approved, tagged
   expect(tailscale.calls.filter((call) => call.path === "oauth/token")).toHaveLength(1);
 });
 
+test("only a preview VM gets the extra tag on its single-use key", async () => {
+  const tailscale = createFakeTailscale();
+  const keys = keysFor(tailscale);
+  await keys.authKey(VM, undefined, "tag:paws-vm");
+  await keys.authKey(VM);
+  expect(tailscale.keys.map(({ tags }) => tags)).toEqual([
+    [PAWS_RUNNER_TAG, "tag:paws-vm"],
+    [PAWS_RUNNER_TAG],
+  ]);
+});
+
 test("a pasted auth key is used as it is and nothing calls Tailscale", async () => {
   const tailscale = createFakeTailscale();
   const keys = keysFor(tailscale, "tskey-auth-kAbCdEf1CNTRL-0123");

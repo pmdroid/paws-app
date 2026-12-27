@@ -15,6 +15,7 @@ export function createFakeLivePreviewSystem(
     listenerPids?: (number | null)[];
     answersAfter?: number;
     warmAfter?: number;
+    port?: number | null;
     slots?: number;
     suffix?: string;
     onSleep?: () => void;
@@ -48,6 +49,9 @@ export function createFakeLivePreviewSystem(
     async tree() {
       return new Set([pid, ...(options.children ?? [])]);
     },
+    async freePort() {
+      return options.port === undefined ? 20417 : options.port;
+    },
     async claimSlot() {
       if (taken >= (options.slots ?? 1)) return null;
       const slot = ++taken;
@@ -58,7 +62,10 @@ export function createFakeLivePreviewSystem(
       return args[0] === "status"
         ? {
             code: 0,
-            stdout: JSON.stringify({ MagicDNSSuffix: options.suffix ?? "tail0.ts.net" }),
+            stdout: JSON.stringify({
+              Self: { DNSName: "paws-vm.tail0.ts.net." },
+              MagicDNSSuffix: options.suffix ?? "tail0.ts.net",
+            }),
             stderr: "",
           }
         : { code: 0, stdout: "", stderr: "" };

@@ -40,6 +40,7 @@ import {
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import {
   checkoutPolicyFiles,
+  anyPathMatches,
   createCloseoutSession,
   createReviewCommandRunner,
   type CloseoutSessionEvent,
@@ -770,6 +771,7 @@ export type RunnerWorkerEvent =
   | { type: "acp"; event: AcpEvent }
   | {
       type: "question";
+      previewReview?: { head: string; checks: string[] };
       requestId: string;
       question: string;
       context?: string;
@@ -3421,6 +3423,53 @@ export async function executeRunnerCommand(
         delete result.candidateSha;
         failHandover("publication");
         result.run = { ...result.run, ...run };
+      }
+    }
+    if (
+      command.type === "run" &&
+      command.livePreview?.checks?.length &&
+      result.candidateSha &&
+      preview &&
+      options.answer &&
+      !options.signal?.aborted
+    ) {
+      const live = await preview;
+      const head = result.candidateSha;
+      const changed = (
+        await invokeGit([
+          "-C",
+          worktree,
+          "diff",
+          "--name-only",
+          "-z",
+          command.repository.mainSha ?? command.repository.baseSha,
+          head,
+        ])
+      )
+        .split("\0")
+        .filter(Boolean);
+      const ids = command.livePreview.checks
+        .filter((c) => !c.paths?.length || anyPathMatches(c.paths, changed, c.except))
+        .map((c) => c.id);
+      if (live && ids.length) {
+        const requestId = randomUUID();
+        emit({
+          type: "question",
+          question: "Approve the live preview for commit " + head + " in Paws.",
+          options: [],
+          previewReview: { checks: ids, head },
+          requestId,
+        });
+        const cancel = new AbortController();
+        const signal = AbortSignal.any([
+          cancel.signal,
+          ...(options.signal ? [options.signal] : []),
+        ]);
+        try {
+          await Promise.race([live.stopped, options.answer(requestId, signal)]);
+        } finally {
+          cancel.abort();
+        }
       }
     }
     if (command.type === "run" && handoverFailure) {

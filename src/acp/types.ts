@@ -97,6 +97,7 @@ export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => voi
 export type AgentIdentity = { session: string; model: string; provider: string };
 
 export interface RunAgentOptions {
+  livePreview?: import("../runner-protocol").RunnerLivePreview;
   route?: OpenRouterRoute;
   openCodeHome?: string;
   turnRecoveries?: number | undefined;

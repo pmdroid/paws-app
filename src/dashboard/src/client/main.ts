@@ -1245,6 +1245,25 @@ async function copyText(button: HTMLButtonElement, value: string) {
 function onClick(event: MouseEvent): void {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  const preview = target.closest<HTMLButtonElement>("[data-approve-preview]");
+  if (preview?.dataset.approvePreview) {
+    preview.disabled = true;
+    void fetch("/api/questions/preview", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: preview.dataset.approvePreview,
+    })
+      .then((response) => {
+        if (response.ok) return refresh();
+        preview.textContent = "Preview changed. Reload to review.";
+        return false;
+      })
+      .catch(() => {
+        preview.disabled = false;
+        preview.textContent = "Retry approval";
+      });
+    return;
+  }
   const actions = document.querySelector<HTMLDetailsElement>(".issue-actions-menu[open]");
   if (actions && (!actions.contains(target) || target.closest("a,button"))) actions.open = false;
   const copy = target.closest<HTMLButtonElement>("[data-copy-branch],[data-copy-issue]");

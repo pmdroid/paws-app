@@ -32,7 +32,7 @@ const PRICES_PATH = "/api/settings/runner-prices";
 const TAILSCALE = {
   key: "tailscale",
   label: "Tailscale OAuth client secret or auth key",
-  help: "Runner VMs that need a tailnet use this. Best is an OAuth client for tag:paws-runner with the auth_keys and devices:core scopes, plus policy_file:read and dns:read for a full check: Paws makes a single-use key for each VM and removes the VM from the tailnet when it deletes it. A reusable, pre-authorized auth key tagged tag:paws-runner also works. In your tailnet policy, let admins own tag:paws-runner and allow it to reach the Paws host on ports 8787 and 8788.",
+  help: "Preview VMs also need access to the preview tag (default tag:paws-vm), even when Paws is public. Best is an OAuth client for tag:paws-runner with the auth_keys and devices:core scopes, plus policy_file:read and dns:read for a full check: Paws makes a single-use key for each VM and removes the VM from the tailnet when it deletes it. A reusable, pre-authorized auth key tagged tag:paws-runner also works. In your tailnet policy, let admins own tag:paws-runner and allow it to reach the Paws host on ports 8787 and 8788.",
 };
 const HEALTH: Record<string, [Tone, string]> = {
   working: ["ok", "Working"],
