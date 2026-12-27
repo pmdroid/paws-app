@@ -13,13 +13,6 @@ const checked = (state: string, message: string, facts: Record<string, string>) 
   checkedAt: now - 180_000,
   lastWorkingAt: null,
 });
-const configuration = (id: string, label: string, value: string) => ({
-  scope: "workspace",
-  canEdit: true,
-  restartRequired: false,
-  fields: [{ id, label, type: "text", help: "Leave empty to start from the provider's image." }],
-  values: { [id]: value },
-});
 const size = (vcpus: number, usd: number) => ({
   vcpus,
   memoryGb: vcpus * 2,
@@ -33,7 +26,6 @@ const exeDev = {
   credential: { key: "exeDev", label: "exe.dev API token", help: "Connect an exe.dev account." },
   canCheck: true,
   canPlace: true,
-  configuration: configuration("image", "Runner image", ""),
   status: {
     set: true,
     off: false,
@@ -44,13 +36,15 @@ const exeDev = {
     }),
   },
 };
-const boat = {
+export const rejected = checked("rejected", "boat answered 401: the key was revoked.", {
+  key: "boat answered 401",
+});
+export const boat = {
   id: "boat",
   label: "Boat",
   credential: { key: "boat", label: "Boat API key", help: "Connect a Boat workspace." },
   canCheck: true,
   canPlace: true,
-  configuration: configuration("snapshot", "Issue VM snapshot", "runner-base-12"),
   status: {
     set: true,
     off: false,
@@ -62,44 +56,11 @@ const boat = {
     }),
   },
 };
-const hetzner = {
+export const hetzner = {
   id: "hetzner",
   label: "Hetzner Cloud",
   canPlace: false,
   note: "Enter a Hetzner Cloud token, location, server type and prices, then restart Paws.",
-  configuration: {
-    scope: "installation",
-    canEdit: true,
-    restartRequired: true,
-    fields: [
-      { id: "apiToken", label: "Hetzner Cloud API token", type: "password" },
-      { id: "location", label: "Location", type: "text", required: true },
-      { id: "serverType", label: "Server type", type: "text", required: true },
-      {
-        id: "serverHourlyUsd",
-        label: "Server price per hour in USD",
-        type: "text",
-        required: true,
-      },
-      {
-        id: "ipv4HourlyUsd",
-        label: "Public IPv4 price per hour in USD",
-        type: "text",
-        required: true,
-      },
-      { id: "firewallId", label: "Existing firewall ID (optional)", type: "text" },
-      { id: "placement", label: "Allow new Hetzner issue VMs", type: "boolean" },
-    ],
-    values: {
-      apiToken: null,
-      location: null,
-      serverType: null,
-      serverHourlyUsd: null,
-      ipv4HourlyUsd: null,
-      firewallId: "",
-      placement: false,
-    },
-  },
   status: { set: false, off: true, check: null },
 };
 const tailscale = {
@@ -109,7 +70,11 @@ const tailscale = {
   }),
 };
 
-const providers = (plugins: object[]) => ({ plugins, tailscale, nextCheckAt: now + 2_700_000 });
+export const providers = (plugins: object[]) => ({
+  plugins,
+  tailscale,
+  nextCheckAt: now + 2_700_000,
+});
 const api = {
   ...statusApi(),
   "/api/runners": {
@@ -150,7 +115,6 @@ export default [
           label: "Archive Cloud",
           installed: false,
           credential: { key: "archive", label: "Archive key", help: "" },
-          configuration: configuration("snapshot", "Snapshot", "nightly"),
           status: {
             set: true,
             check: null,
@@ -170,16 +134,6 @@ export default [
     ready,
     act: async (page: Page) =>
       await page.locator("[data-runner-price]").last().scrollIntoViewIfNeeded(),
-  },
-  {
-    name: "workspace-runner-vms-open",
-    path,
-    api,
-    ready,
-    act: async (page: Page) => {
-      await page.locator("#runner-vm-details-boat").click();
-      await page.locator("#runner-vm-configure-boat").click();
-    },
   },
   {
     name: "workspace-runner-vms-problems",
@@ -206,18 +160,11 @@ export default [
           ...boat,
           status: {
             ...boat.status,
-            check: checked("rejected", "boat answered 401: the key was revoked.", {
-              key: "boat answered 401",
-            }),
+            check: rejected,
           },
         },
       ]),
     },
     ready,
-    act: async (page: Page) => {
-      await page.locator('[data-provider-on="boat"]').press("Space");
-      await page.locator("#runner-vm-details-boat").click();
-      await page.locator("#runner-vm-replace-boat").click();
-    },
   },
 ] satisfies Screen[];

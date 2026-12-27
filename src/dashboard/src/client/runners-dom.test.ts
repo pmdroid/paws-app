@@ -705,9 +705,9 @@ test.each([true, false])("empty Issue VMs with provider configured: %s", async (
     return;
   }
   expect(section.querySelector("p")?.textContent).toBe(
-    "Issue VMs aren't set up. Enable a provider plugin in Workspace › Runner VMs or add a VM host.",
+    "Issue VMs aren't set up. Enable a provider plugin in Workspace › Plugins or add a VM host.",
   );
-  expect(section.querySelector("a")?.getAttribute("href")).toBe("/dashboard/workspace/runner-vms");
+  expect(section.querySelector("a")?.getAttribute("href")).toBe("/dashboard/workspace/plugins");
   section.querySelector<HTMLElement>("[data-add-vm-host]")!.click();
   expect(root.querySelector("#runner-add-dialog")?.textContent).toContain("KVM: not known");
 });

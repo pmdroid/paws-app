@@ -121,7 +121,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
         id,
         label,
         status,
-        `Save a valid ${label} API key on Workspace › Runner VMs (docs/create-vm.md).`,
+        `Save a valid ${label} API key on its page under Workspace › Plugins (docs/create-vm.md).`,
       ),
     );
   }

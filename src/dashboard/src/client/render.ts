@@ -177,7 +177,10 @@ export function render(model: RenderModel): Rendered {
             : PAGE_ROOTS[model.route.view]
               ? PAGE_ROOTS[model.route.view]!
               : settingsPage
-                ? renderSettingsPage(settingsPage)
+                ? renderSettingsPage(
+                    settingsPage,
+                    route.view === "workspace" ? route.plugin : undefined,
+                  )
                 : model.route.view === "evidence"
                   ? renderEvidence(model)
                   : model.route.view === "overview"

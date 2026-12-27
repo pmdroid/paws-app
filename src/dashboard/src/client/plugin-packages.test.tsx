@@ -32,6 +32,7 @@ const tracker = {
 let window: Window;
 let root: HTMLElement;
 let listing: PluginListing;
+let pages: { id: string; label: string }[] | null;
 let calls: { method: string; body: unknown }[];
 let answers: (() => Response | Promise<Response>)[];
 
@@ -50,9 +51,14 @@ beforeEach(() => {
     outdatedRunners: [],
     available: [],
   };
+  pages = [];
   calls = [];
   answers = [];
   globalThis.fetch = (async (url: URL, init: RequestInit) => {
+    if (url.pathname === "/api/settings/plugins")
+      return pages
+        ? Response.json({ admin: true, repositories: [], entries: pages })
+        : Response.json({ error: "Paws is restarting." }, { status: 503 });
     if (init.method === "GET") return Response.json(listing);
     const { body } = init;
     calls.push({
@@ -364,4 +370,32 @@ test("someone who can't install sees the list without the form", async () => {
   expect(text()).toContain("Acme Tracker");
   expect(root.querySelector("form")).toBeNull();
   expect(root.querySelectorAll("button")).toHaveLength(0);
+});
+
+test("each running plugin links to its own settings page", async () => {
+  listing.plugins = [tracker, { ...tracker, id: "harbor", kind: "vm-provider", label: "Harbor" }];
+  pages = [
+    { id: "issue-provider:acme-tracker", label: "Acme Tracker" },
+    { id: "issue-provider:linear", label: "Linear" },
+    { id: "agent-provider:quill", label: "Quill" },
+  ];
+  await open();
+  const links = [...root.querySelectorAll('a[aria-label^="Settings of"]')].map((link) => [
+    link.getAttribute("aria-label"),
+    link.getAttribute("href"),
+  ]);
+  expect(links).toEqual([
+    ["Settings of Acme Tracker", "/workspace/plugins/issue-provider/acme-tracker"],
+    ["Settings of Linear", "/workspace/plugins/issue-provider/linear"],
+    ["Settings of Quill", "/workspace/plugins/agent-provider/quill"],
+  ]);
+  expect(text()).toContain("Other plugins");
+});
+
+test("the plugin list still opens when the settings can't be read", async () => {
+  pages = null;
+  await open();
+  expect(text()).toContain("Linear");
+  expect(text()).toContain("so their links are missing. Reload to try again.");
+  expect(root.querySelector('a[aria-label^="Settings of"]')).toBeNull();
 });

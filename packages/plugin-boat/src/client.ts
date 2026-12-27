@@ -598,7 +598,7 @@ async function bearer(
     throw new VmProviderError(
       operation,
       "no_token",
-      `boat ${operation}: the boat key is missing or unreadable. Save it on Workspace › Runner VMs.`,
+      `boat ${operation}: the boat key is missing or unreadable. Save it on its page under Workspace › Plugins.`,
     );
   return trimmed;
 }

@@ -19,7 +19,7 @@ export type Route =
   | { view: "evidence"; id: string | null }
   | { view: "notebooks" }
   | { view: "settings"; page?: UserSettingsPage }
-  | { view: "workspace"; page?: WorkspacePage };
+  | { view: "workspace"; page?: WorkspacePage; plugin?: string };
 
 export function routerBase(pathname: string): string {
   return isDashboardPath(pathname) ? DASHBOARD_PATH : "";
@@ -69,6 +69,8 @@ export function matchRoute(path: string): Route | null {
       if (id === "findings") return { view: "findings" };
       return isUserSettingsPage(id) ? { view: "settings", page: id } : { view: "settings" };
     case "workspace":
+      if (id === "plugins" && parts.length === 4)
+        return { view: "workspace", page: id, plugin: `${parts[2]}:${parts[3]}` };
       return isWorkspacePage(id) ? { view: "workspace", page: id } : { view: "workspace" };
     default:
       return null;
@@ -77,6 +79,8 @@ export function matchRoute(path: string): Route | null {
 
 export function routePath(route: Route): string {
   if (route.view === "overview") return "/";
+  if (route.view === "workspace" && route.plugin)
+    return `/workspace/plugins/${route.plugin.split(":").map(encodeURIComponent).join("/")}`;
   if (route.view === "settings" || route.view === "workspace")
     return route.page ? `/${route.view}/${route.page}` : `/${route.view}`;
   if (route.view === "mergeQueue") return "/merge-queue";

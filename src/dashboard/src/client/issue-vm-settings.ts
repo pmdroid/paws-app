@@ -631,7 +631,6 @@ export function createIssueVmSettings() {
     );
   };
   const providersSection = () => {
-    const link = `<a href="${routeHref({ view: "workspace", page: "runner-vms" })}">Workspace › Runner VMs</a>`;
     const rows = (providers?.plugins ?? []).map((plugin) => {
       const lines = plugin.installed === false ? "" : vmSizeLines(plugin.id);
       return settingsRow(
@@ -639,21 +638,15 @@ export function createIssueVmSettings() {
           label: plugin.label,
           hint:
             plugin.installed === false
-              ? "Reinstall the plugin to manage existing VMs. Remove saved settings under Runner VMs."
+              ? "Reinstall the plugin to manage existing VMs. Remove its key under Runner VMs."
               : lines
                 ? `Usual size for issue VMs on ${plugin.label}. Paws picks the smallest one that fits the repository.`
                 : `Issue VMs on ${plugin.label}.`,
         },
-        `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}</div>`,
+        `<div data-vm-provider="${esc(plugin.id)}">${providerState(plugin)}${lines ? list(lines) : ""}${plugin.installed === false ? "" : `<p><a href="${routeHref({ view: "workspace", page: "plugins", plugin: `vm-provider:${plugin.id}` })}" aria-label="Settings of ${esc(plugin.label)}">Settings</a></p>`}</div>`,
       );
     });
-    return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${settingsRow(
-      {
-        label: "Provider plugins",
-        hint: "Turn a provider on or off, save its key and choose a snapshot.",
-      },
-      `<p>${link}</p>${note("plugins")}`,
-    )}</section>`;
+    return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;
   };
   const memberSizesSection = () => {
     const lines = providerNames().map(([id, label]) => vmSizeLines(id, label));

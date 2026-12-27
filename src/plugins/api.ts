@@ -291,7 +291,6 @@ export type VmFirstBootContext = Readonly<{
   enrollment: Readonly<{ token: string; expiresAt: number }>;
 }>;
 
-export type VmSettingsDescription = PluginSettingsSpec;
 export type PluginSettingsSpec = Readonly<{
   scope: "workspace" | "installation";
   restartRequired: boolean;

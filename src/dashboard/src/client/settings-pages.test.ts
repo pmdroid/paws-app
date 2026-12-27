@@ -4,7 +4,7 @@ import { bundledAgents } from "../../../../test/installed-agents-fixture";
 import { createBriefSettings } from "./brief-settings";
 import { createHookSettings, type HookListing } from "./hooks";
 import { render } from "./render";
-import { parseRoute } from "./route";
+import { parseRoute, routeHref } from "./route";
 import {
   SETTINGS_PAGES,
   USER_SETTINGS_PAGES,
@@ -103,6 +103,29 @@ test("settings search keeps the query in ?q= and opens the page holding a matche
   expect(parseRoute("/workspace/merging")).toEqual({ view: "workspace", page: "merging" });
 });
 
+test("each plugin has its own page under Workspace › Plugins", () => {
+  const route = { view: "workspace", page: "plugins", plugin: "vm-provider:harbor" } as const;
+  expect(parseRoute("/workspace/plugins/vm-provider/harbor")).toEqual(route);
+  expect(routeHref(route)).toEndWith("/workspace/plugins/vm-provider/harbor");
+  expect(parseRoute("/workspace/plugins/vm-provider")).toEqual({
+    view: "workspace",
+    page: "plugins",
+  });
+  const page = () => {
+    const doc = new Window().document;
+    doc.body.innerHTML = render({ route, phase: "ready", error: null, engineUrl: ENGINE }).content;
+    return doc;
+  };
+  setSettingsAdmin(true);
+  expect(page().querySelector("#plugin-page")?.getAttribute("data-plugin")).toBe(route.plugin);
+  expect(page().querySelector("#plugin-connection")).not.toBeNull();
+  expect(page().querySelector("#plugin-packages")).toBeNull();
+  setSettingsAdmin(false);
+  expect(page().querySelector("#plugin-page")).not.toBeNull();
+  expect(page().querySelector("#plugin-connection")).toBeNull();
+  setSettingsAdmin(true);
+});
+
 test("Agent instructions holds the brief, then skills, then hooks", () => {
   expect(SETTINGS_PAGES.find((page) => page.id === "brief")).toMatchObject({
     id: "brief",
@@ -120,7 +143,6 @@ test("Agent instructions holds the brief, then skills, then hooks", () => {
 
 test("every Settings and Workspace page shows its title and description with tabs on directory pages", () => {
   setSettingsAdmin(true);
-  setSettingsAdmin(true, true);
   for (const page of SETTINGS_PAGES) {
     const doc = new Window().document;
     doc.body.innerHTML = renderSettingsPage(page.id);
