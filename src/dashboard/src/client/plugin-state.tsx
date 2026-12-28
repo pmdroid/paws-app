@@ -21,6 +21,7 @@ type PluginHealth = {
   state: "working" | "attention" | "failing";
   checkedAt: number | null;
   text?: string;
+  fix?: string;
 };
 export type PluginHealthList = Record<string, PluginHealth>;
 
@@ -93,13 +94,15 @@ export function PluginHealthState({
   return <StatusGlyph state={glyph} label={label} />;
 }
 
+const sentence = (text = "") => text.replace(/[^.!?]$/, "$&.");
+
 export function healthDetail(id: string, health: PluginHealthList | null | undefined): string {
   const own = health?.[id];
   if (!own) return "";
   const checked = own.checkedAt
     ? `Checked ${ago(new Date(own.checkedAt).toISOString(), new Date().toISOString())}.`
     : "";
-  return [own.text, checked].filter(Boolean).join(" ");
+  return [sentence(own.text), own.fix, checked].filter(Boolean).join(" ");
 }
 
 export function WorkspaceSwitch({

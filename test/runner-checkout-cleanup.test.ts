@@ -14,12 +14,13 @@ import {
   recordLinearInstallation,
 } from "../src/db";
 import { createRunnerWorkCleaner } from "../src/runner-execution";
-import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../src/runner-protocol";
+import type { RunnerCommand } from "../src/runner-protocol";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
+import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 
 async function tornDownRun(state: string) {
   const root = mkdtempSync(join(tmpdir(), "paws-checkout-cleanup-"));
@@ -98,7 +99,7 @@ async function tornDownRun(state: string) {
     const reply = await work.heartbeat(
       "box",
       1,
-      { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
+      { runnerVersion: CURRENT_RUNNER_RELEASE },
       undefined,
       undefined,
       undefined,

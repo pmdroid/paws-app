@@ -268,7 +268,6 @@ export async function openRunnerRuntime(options: {
         | "restoreCredentials"
         | "prepareCredentials"
         | "releaseCredentials"
-        | "belowMinimum"
         | "filesystems"
       >
     >;
@@ -2370,7 +2369,7 @@ export async function openRunnerRuntime(options: {
         if (!entry.task) prepare(entry);
       }
     }
-    if (!unreachable && !options.daemon.belowMinimum?.() && active.size < concurrency()) {
+    if (!unreachable && active.size < concurrency()) {
       for (const command of commands) {
         if (!isLeasedRunnerCommand(command)) continue;
         if (active.has(key(command))) continue;

@@ -33,7 +33,7 @@ import {
   keepTaskLinearReadSteps,
   keepTaskMergeSettingsSteps,
   mergeCallInFlightSteps,
-  readSessionDone,
+  itemTrackerSessionSteps,
   saveCandidateRiskSteps,
   itemWorkspaceGitHubMembers,
   answeredItemQuestionBodiesSteps,
@@ -1101,6 +1101,8 @@ export type OrchestratorOptions = {
       probeProfiles?: ProbeProfile[];
     },
   ) => Steps<IssueVmPlacement | null>;
+  // Why: The runner release new issue VMs get, so a VM with another one is replaced at its next turn.
+  issueVmRunner?: () => { version: string; since: number } | null;
   runnerSetupNeed?: (itemId: string, use: AgentUse, now: number) => Promise<RunnerSetupNeed | null>;
   repositoryRefusals?: (
     itemId: string,
@@ -8088,7 +8090,7 @@ The ${reviewer.agent} reviewer has waited 30 minutes for a runner upgrade (${rea
         filed: yield* itemFiledIssuesSteps(q, item.id, "source"),
       };
     });
-    const sessionDone = (await readSessionDone(this.store)).sessionDone;
+    const { sessionDone } = await this.store.run((q) => itemTrackerSessionSteps(q, item.id));
     const summaryRun = runs.findLast((stored) => stored.checkpoint?.resultBody?.trim());
     await this.post(
       item,

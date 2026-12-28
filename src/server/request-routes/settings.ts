@@ -20,7 +20,6 @@ export const routes: readonly string[] = `
 /api/settings/issue-vm/provider-order
 /api/settings/issue-vm/spend
 /api/settings/item-limits
-/api/settings/linear-session
 /api/settings/merging
 /api/settings/plugin-packages
 /api/settings/plugins

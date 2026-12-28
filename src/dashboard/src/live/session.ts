@@ -2,7 +2,7 @@ import type { WorkBrief } from "../../../core";
 import {
   itemMirroredSteps,
   itemQuestionRowsSteps,
-  linearQuestionMirrorSteps,
+  itemTrackerSessionSteps,
   sessionActivitySteps,
   trackerLabel,
   trackerName,
@@ -49,7 +49,8 @@ export function* sessionTimelineSteps(
     ? yield* workspaceMemberNamesSteps(q, null)
     : [];
   const mirror =
-    (!pawsOnly || (yield* itemMirroredSteps(q, item.id))) && (yield* linearQuestionMirrorSteps(q));
+    (!pawsOnly || (yield* itemMirroredSteps(q, item.id))) &&
+    (yield* itemTrackerSessionSteps(q, item.id)).mirrorQuestions;
   const nameOf = (answeredBy: string | null) =>
     answeredBy === null
       ? null

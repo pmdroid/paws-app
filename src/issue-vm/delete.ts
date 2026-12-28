@@ -137,7 +137,7 @@ export function createIssueVmDeleter(
         journal(`issue_vm_deleting vm=${vm.id} item=${vm.itemId} from=${vm.state}`);
         if (old)
           journal(
-            `issue_vm_recycled vm=${vm.id} agent=${old.agent} had=${old.had} current=${old.current}`,
+            `issue_vm_recycled vm=${vm.id} reason=agent agent=${old.agent} had=${old.had} current=${old.current}`,
           );
       }
       return claimed.map(({ vm }) => vm.id);

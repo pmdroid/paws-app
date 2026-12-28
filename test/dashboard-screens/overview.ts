@@ -213,11 +213,15 @@ standalone.questions = [
     },
   },
 ];
-standalone.linearWebhook = {
-  warning: "Linear session webhooks aren't arriving; Paws is polling every minute",
-  lastVerifiedAt: ago(8 * HOUR),
-  fix: "Check the Paws webhook in Linear’s API settings.",
-};
+standalone.trackerAlerts = [
+  {
+    id: "issue-provider:linear",
+    label: "Linear",
+    text: "Linear session webhooks aren't arriving; Paws is polling every minute",
+    fix: "In Linear, open Settings > API > Applications > Paws and re-enable its webhook.",
+    lastOkAt: ago(8 * HOUR),
+  },
+];
 for (const issue of standalone.issues) {
   issue.repository = ["PAW-286", "PAW-278", "PAW-275"].includes(issue.id) ? other : repository;
   if (issue.id === "PAW-281") {

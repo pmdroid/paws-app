@@ -20,7 +20,6 @@ import {
   insertRun,
   reviewFindingKey,
   saveReviewFindingIssue,
-  LINEAR_WEBHOOK_FIX,
   joinMergeQueue,
   keepTaskMergeSettings,
   putWorkspaceUser,
@@ -2341,22 +2340,32 @@ describe("live status provider", () => {
     expect(statusIntegrity(await listRecords(provider))).toEqual([]);
   });
 
-  test("the overview carries the warning when Linear may have disabled the webhook", async () => {
+  test("the overview carries what the viewer's trackers say about their webhooks", async () => {
     const db = await database();
-    const overview = async (atMs: number) =>
-      await createLiveStatusProvider(db, { now: () => new Date(atMs) }).overview();
-    expect((await overview(10_000)).linearWebhook).toBeNull();
-    await seed(db, (q) =>
-      q.orm.insert(q.t.syncCursor).values({ name: "linear:webhook", cursorMs: 1000 }),
-    );
-    expect((await overview(10_000)).linearWebhook).toBeNull();
-    await seed(db, (q) =>
-      q.orm.insert(q.t.syncCursor).values({ name: "linear:webhook-missed", cursorMs: 5000 }),
-    );
-    expect((await overview(10_000)).linearWebhook).toEqual({
-      warning: "Linear session webhooks aren't arriving; Paws is polling every minute",
-      fix: LINEAR_WEBHOOK_FIX,
-      lastVerifiedAt: new Date(1000).toISOString(),
-    });
+    const alert = {
+      id: "issue-provider:orbit",
+      label: "Orbit",
+      text: "No webhook arrived for an hour",
+      fix: "Turn the webhook on again.",
+    };
+    const asked: string[] = [];
+    const overview = (viewer?: { workspaceId: string; userId: string }) =>
+      createLiveStatusProvider(db, {
+        ...(viewer ? { viewer } : {}),
+        trackerAlerts: async (workspaceId) => {
+          asked.push(workspaceId);
+          return [
+            { ...alert, lastOkAt: 1000 },
+            { ...alert, lastOkAt: null },
+          ];
+        },
+      }).overview();
+    expect((await overview()).trackerAlerts).toEqual([]);
+    expect(asked).toEqual([]);
+    expect((await overview({ workspaceId: "ws", userId: "ada" })).trackerAlerts).toEqual([
+      { ...alert, lastOkAt: new Date(1000).toISOString() },
+      { ...alert, lastOkAt: null },
+    ]);
+    expect(asked).toEqual(["ws"]);
   });
 });

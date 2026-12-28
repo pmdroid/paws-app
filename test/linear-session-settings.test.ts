@@ -1,165 +1,217 @@
-import { afterEach, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
-import { useSettingsStore } from "../src/config";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { createJiraIssueSource } from "../packages/plugin-jira/src/plugin";
+import { createLinearSource, linearSourceDefinition } from "../packages/plugin-linear/src/linear";
 import {
+  insertQueuedItem,
+  itemTrackerSessionSteps,
   putWorkspaceUserSteps,
-  readSettingSectionsSteps,
+  setWorkspacePluginSwitchSteps,
   syncWorkspaceMemberSteps,
+  type Db,
 } from "../src/db";
-import {
-  handleLinearSessionSettingsRequest,
-  type LinearSessionSettingsOptions,
-} from "../src/settings";
-import { sectionSettings } from "./saved-settings";
-import { tempHome } from "./helpers";
+import type { IssueSource } from "../src/plugins";
+import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { withTrackers } from "./tracker-settings";
+import { callPluginPage, trackerAdministration } from "./trackers";
+import { wireSourceHost } from "./wire-sources";
 
-const url = "http://127.0.0.1:8787/api/settings/linear-session";
+const LINEAR = "issue-provider:linear";
+const SESSION = ["mirrorQuestions", "sessionDone", "sessionQuietMinutes"];
+const PEOPLE = { ada: "admin", sam: "member", kim: "member" } as const;
+type Person = keyof typeof PEOPLE;
 
-const cleanups: (() => void | Promise<void>)[] = [];
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-});
+let store: { db: Db; close(): Promise<void> };
+let db: Db;
+let stops: (() => Promise<void>)[];
 
-async function instance() {
-  const { db, close } = await tempStore();
-  const home = tempHome();
-  const settings = await useSettingsStore(home, sectionSettings(db));
-  cleanups.push(close, () => {
-    settings.release();
-    rmSync(home, { recursive: true, force: true });
-  });
+beforeEach(async () => {
+  store = await tempStore();
+  db = withTrackers(store.db, [linearSourceDefinition]);
+  stops = [];
   await db.transaction(function* (q) {
     yield* q.exec(
       q.orm
         .insert(q.t.workspace)
-        .values({ id: "W1", linearOrganizationId: "ORG1", name: "acme", createdAt: 0 }),
+        .values({ id: "ws", linearOrganizationId: "org", name: "Acme", createdAt: 0 }),
     );
-    for (const [id, role] of [
-      ["u1", "member"],
-      ["u2", "admin"],
-    ] as const) {
+    for (const [id, role] of Object.entries(PEOPLE)) {
       yield* putWorkspaceUserSteps(q, {
         id,
-        linearUserId: `lin-${id}`,
+        linearUserId: `linear-${id}`,
         name: id,
-        email: `${id}@x`,
+        email: `${id}@example.com`,
       });
-      const member = { workspaceId: "W1", userId: id, role, active: true, teamIds: [], now: 1 };
+      const member = { workspaceId: "ws", userId: id, role, active: true, teamIds: [], now: 1 };
       yield* syncWorkspaceMemberSteps(q, member);
     }
   });
-  const audits: string[] = [];
-  const options = (userId: string, role: string): LinearSessionSettingsOptions => ({
-    home,
-    csrfToken: "csrf",
-    role,
-    store: db,
-    workspaceId: "W1",
-    userId,
-    audit: async (action, subject) => {
-      audits.push(`${action}: ${subject}`);
-    },
+});
+
+afterEach(async () => {
+  for (const stop of stops) await stop();
+  await store.close();
+});
+
+async function site(sources: readonly IssueSource[]) {
+  const { host, intake } = await wireSourceHost(db, {
+    issueSources: sources,
+    sourceFetch: (async () => {
+      throw new Error("No test calls a tracker.");
+    }) as unknown as typeof fetch,
   });
-  return { db, options, audits };
+  stops.push(() => intake.stop());
+  const plugins = trackerAdministration(db, host);
+  const call = (who: Person, method: string, path: string, body?: unknown) =>
+    callPluginPage(
+      db,
+      plugins,
+      { workspaceId: "ws", userId: who, role: PEOPLE[who] },
+      method,
+      path,
+      { body },
+    );
+  const entry = async (who: Person, id = LINEAR) =>
+    (await call(who, "GET", "")).answer.entries.find((shown: { id: string }) => shown.id === id);
+  return {
+    entry,
+    async saveOwn(who: Person, values: object) {
+      const { revision } = (await entry(who)).member;
+      const body = { pluginId: LINEAR, expectedRevision: revision, values };
+      return (await call(who, "PUT", "/values", body)).status;
+    },
+    async save(who: Person, values: object) {
+      const { revision } = await entry(who);
+      return (await call(who, "PUT", "", { id: LINEAR, expectedRevision: revision, values }))
+        .status;
+    },
+  };
 }
 
-const put = (body: unknown) =>
-  new Request(url, {
-    method: "PUT",
-    headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
-    body: JSON.stringify(body),
+const linear = () => site([createLinearSource()]);
+
+/* Why: A delegated issue: one person started it, or it only has an owner. */
+async function item(id: string, people: { startedBy?: Person; owner?: Person }) {
+  await insertQueuedItem(db, { id, title: id });
+  await seed(
+    db,
+    (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({
+          issueProvider: "linear",
+          issueExternalId: id,
+          issueKey: id,
+          ownerUserId: people.owner ?? null,
+        })
+        .where(eq(q.t.workItem.id, id)),
+    (q) =>
+      q.orm.insert(q.t.workStart).values({
+        itemId: id,
+        workspaceId: "ws",
+        idempotencyKey: id,
+        mode: "code",
+        proposedBy: "ada",
+        proposedAt: 1,
+        ...(people.startedBy ? { startedBy: people.startedBy, startedAt: 1 } : {}),
+      }),
+  );
+}
+
+const sessionOf = (id: string) => db.run((q) => itemTrackerSessionSteps(q, id));
+const level = async (id: string) => (await sessionOf(id)).updates;
+
+describe("the Linear plugin's session settings", () => {
+  test("a member sets and clears their own level and can't change the workspace default", async () => {
+    const paws = await linear();
+    const own = async (who: Person) => {
+      const { values, defaults } = (await paws.entry(who)).member;
+      return [values.updates ?? null, defaults.updates];
+    };
+    expect(await own("sam")).toEqual([null, "standard"]);
+    expect(await paws.saveOwn("sam", { updates: "quiet" })).toBe(200);
+    expect(await own("sam")).toEqual(["quiet", "standard"]);
+    expect(await own("kim")).toEqual([null, "standard"]);
+
+    expect(await paws.save("sam", { updates: "detailed" })).toBe(403);
+    expect(await paws.save("sam", { mirrorQuestions: false })).toBe(403);
+    expect(await paws.saveOwn("sam", { mirrorQuestions: false })).toBe(400);
+    expect(await paws.saveOwn("sam", { updates: "loud" })).toBe(400);
+    expect(await own("sam")).toEqual(["quiet", "standard"]);
+
+    expect(await paws.save("ada", { updates: "detailed" })).toBe(200);
+    expect([await own("sam"), await own("kim")]).toEqual([
+      ["quiet", "detailed"],
+      [null, "detailed"],
+    ]);
+    expect(await paws.saveOwn("sam", {})).toBe(200);
+    expect(await own("sam")).toEqual([null, "detailed"]);
   });
 
-test("a member sets and clears their own level", async () => {
-  const { options } = await instance();
-  const member = options("u1", "member");
-  const read = await handleLinearSessionSettingsRequest(new Request(url), member);
-  expect(await read!.json()).toEqual({
-    detail: null,
-    workspaceDefault: "standard",
-    mirrorQuestions: true,
+  test("whoever started the work decides its level, else its owner, else the workspace", async () => {
+    const paws = await linear();
+    await item("started", { startedBy: "sam", owner: "kim" });
+    await item("owned", { owner: "kim" });
+    await item("nobody", {});
+    const levels = async () => [
+      await level("started"),
+      await level("owned"),
+      await level("nobody"),
+    ];
+    expect(await levels()).toEqual(["standard", "standard", "standard"]);
+    await paws.save("ada", { updates: "detailed" });
+    await paws.saveOwn("kim", { updates: "standard" });
+    expect(await levels()).toEqual(["detailed", "standard", "detailed"]);
+    await paws.saveOwn("sam", { updates: "quiet" });
+    expect(await levels()).toEqual(["quiet", "standard", "detailed"]);
   });
-  const set = await handleLinearSessionSettingsRequest(put({ detail: "quiet" }), member);
-  expect(await set!.json()).toEqual({
-    detail: "quiet",
-    workspaceDefault: "standard",
-    mirrorQuestions: true,
-  });
-  const admin = await handleLinearSessionSettingsRequest(new Request(url), options("u2", "admin"));
-  expect(await admin!.json()).toEqual({
-    detail: null,
-    workspaceDefault: "standard",
-    mirrorQuestions: true,
-  });
-  const cleared = await handleLinearSessionSettingsRequest(put({ detail: null }), member);
-  expect(await cleared!.json()).toEqual({
-    detail: null,
-    workspaceDefault: "standard",
-    mirrorQuestions: true,
-  });
-  const bad = await handleLinearSessionSettingsRequest(put({ detail: "loud" }), member);
-  expect(bad!.status).toBe(400);
-});
 
-test("only an admin changes the workspace default", async () => {
-  const { db, options, audits } = await instance();
-  const denied = await handleLinearSessionSettingsRequest(
-    put({ workspaceDefault: "quiet" }),
-    options("u1", "member"),
-  );
-  expect(denied!.status).toBe(403);
-  const saved = await handleLinearSessionSettingsRequest(
-    put({ workspaceDefault: "detailed" }),
-    options("u2", "admin"),
-  );
-  expect(saved!.status).toBe(200);
-  expect(await saved!.json()).toEqual({
-    detail: null,
-    workspaceDefault: "detailed",
-    mirrorQuestions: true,
+  test("an admin sets when the session finishes and whether questions show in Linear", async () => {
+    const paws = await linear();
+    await item("one", { startedBy: "sam" });
+    const { schema } = await paws.entry("ada");
+    expect(Object.keys(schema.properties)).toEqual(expect.arrayContaining(SESSION));
+    const settled = {
+      mirrorQuestions: false,
+      sessionDone: "settled" as const,
+      sessionQuietMinutes: 25,
+    };
+    expect(await paws.save("ada", settled)).toBe(200);
+    expect(await sessionOf("one")).toEqual({ updates: "standard", ...settled });
+    for (const sessionQuietMinutes of [0, 121, 1.5])
+      expect(await paws.save("ada", { sessionQuietMinutes })).toBe(400);
   });
-  expect(await db.run((q) => readSettingSectionsSteps(q, ["linear_session"]))).toEqual({
-    linear_session: { detail: "detailed" },
-  });
-  expect(audits).toEqual(["settings.linear_session: Set the Linear session default to detailed"]);
-});
 
-test("only an admin turns off mirroring questions to Linear, and the default is kept", async () => {
-  const { db, options, audits } = await instance();
-  const denied = await handleLinearSessionSettingsRequest(
-    put({ mirrorQuestions: false }),
-    options("u1", "member"),
-  );
-  expect(denied!.status).toBe(403);
-  await handleLinearSessionSettingsRequest(
-    put({ workspaceDefault: "quiet" }),
-    options("u2", "admin"),
-  );
-  const off = await handleLinearSessionSettingsRequest(
-    put({ mirrorQuestions: false }),
-    options("u2", "admin"),
-  );
-  expect(await off!.json()).toEqual({
-    detail: null,
-    workspaceDefault: "quiet",
-    mirrorQuestions: false,
+  test("a level saved before the plugin was switched off shows again when it is back", async () => {
+    const paws = await linear();
+    await item("one", { startedBy: "sam" });
+    await paws.saveOwn("sam", { updates: "quiet" });
+    const turn = (enabled: boolean, expectedRevision: number) =>
+      db.transaction((q) =>
+        setWorkspacePluginSwitchSteps(
+          q,
+          { workspaceId: "ws", userId: "ada" },
+          { id: LINEAR, enabled, expectedRevision },
+          1,
+        ),
+      );
+    expect(await turn(false, 0)).toMatchObject({ status: 200 });
+    expect((await paws.entry("sam")).member ?? null).toBeNull();
+    expect(await turn(true, 1)).toMatchObject({ status: 200 });
+    expect((await paws.entry("sam")).member.values).toEqual({ updates: "quiet" });
+    expect(await level("one")).toBe("quiet");
   });
-  expect(await db.run((q) => readSettingSectionsSteps(q, ["linear_session"]))).toEqual({
-    linear_session: { detail: "quiet", mirror_questions: false },
+
+  test("a workspace with only Jira has none of them", async () => {
+    const jira = await site([createJiraIssueSource()]);
+    for (const who of ["ada", "sam"] as const) {
+      const entry = await jira.entry(who, "issue-provider:jira");
+      const names = [entry.schema, entry.member.schema].flatMap(({ properties }) =>
+        Object.keys(properties),
+      );
+      expect(names.filter((name) => ["updates", ...SESSION].includes(name))).toEqual([]);
+      expect(await jira.entry(who)).toBeUndefined();
+    }
   });
-  const bad = await handleLinearSessionSettingsRequest(
-    put({ mirrorQuestions: "no" }),
-    options("u2", "admin"),
-  );
-  expect(bad!.status).toBe(400);
-  const on = await handleLinearSessionSettingsRequest(
-    put({ mirrorQuestions: true }),
-    options("u2", "admin"),
-  );
-  expect(((await on!.json()) as { mirrorQuestions: boolean }).mirrorQuestions).toBe(true);
-  expect(audits.slice(1)).toEqual([
-    "settings.linear_question_mirror: Turned off mirroring questions to the Linear agent session",
-    "settings.linear_question_mirror: Turned on mirroring questions to the Linear agent session",
-  ]);
 });

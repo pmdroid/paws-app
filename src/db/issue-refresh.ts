@@ -26,6 +26,23 @@ export function* sourceIssueHistorySteps(q: Q, instance: string, externalId: str
   };
 }
 
+export function* sourceWorkOpenSteps(q: Q, instance: string): Steps<boolean> {
+  const { workItem } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: workItem.id })
+      .from(workItem)
+      .where(
+        and(
+          eq(workItem.issueInstance, instance),
+          notInArray(workItem.state, [...TERMINAL_WORK_ITEM_STATES]),
+        ),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
+}
+
 export function* openSourceIssueWorkSteps(
   q: Q,
   issue: { instance: string; externalId: string },

@@ -116,8 +116,6 @@ import {
   handleItemLimitSettingsRequest,
   ITEM_LIMIT_SETTINGS_PATH,
   handleExperimentalSettingsRequest,
-  handleLinearSessionSettingsRequest,
-  LINEAR_SESSION_SETTINGS_PATH,
   handleStorageSettingsRequest,
   STORAGE_CHECK_PATH,
   STORAGE_SETTINGS_PATH,
@@ -315,6 +313,7 @@ export type ServerOptions = {
   closeoutHome?: string;
   readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
+  trackerAlerts?: LiveStatusOptions["trackerAlerts"];
   evidenceRoot?: string;
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
@@ -586,6 +585,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(store ? { store } : {}),
           ...(statusEnv ? { statusEnv } : {}),
           ...(options.checkActivity ? { checkActivity: options.checkActivity } : {}),
+          ...(options.trackerAlerts ? { trackerAlerts: options.trackerAlerts } : {}),
           ...(closeoutHome ? { closeoutHome } : {}),
           readAgentTranscript: options.readAgentTranscript,
           ...(evidenceRoot ? { evidenceRoot } : {}),
@@ -728,6 +728,7 @@ type Secrets = {
   closeoutHome?: string;
   readAgentTranscript?: StatusServerOptions["readAgentTranscript"];
   checkActivity?: LiveStatusOptions["checkActivity"];
+  trackerAlerts?: LiveStatusOptions["trackerAlerts"];
   evidenceRoot?: string;
   evidenceDir?: string;
   evidenceObjects?: EvidenceObjects;
@@ -839,8 +840,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             /^\/[a-z][a-z0-9-]*\/callback$/.test(path.slice(ISSUE_SOURCES_PATH.length))
           ) &&
           path !== PLUGIN_ACTIONS_PATH &&
-          path !== PLUGIN_VALUES_PATH &&
-          path !== LINEAR_SESSION_SETTINGS_PATH) ||
+          path !== PLUGIN_VALUES_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
       const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
       if (
@@ -1319,8 +1319,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       }),
     });
   }
-  if (secrets.linearMissing && path === LINEAR_SESSION_SETTINGS_PATH)
-    return Response.json({ error: "This Paws has no Linear plugin." }, { status: 404 });
   if (path === VM_PROVIDERS_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleVmProvidersSettingsRequest(request, {
@@ -1428,26 +1426,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     }))!;
   }
-  if (path === LINEAR_SESSION_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
-    const store = secrets.store;
-    return (await handleLinearSessionSettingsRequest(request, {
-      home: secrets.agentSettings.home,
-      csrfToken,
-      store,
-      workspaceId: principal?.workspaceId ?? null,
-      userId: principal?.userId ?? null,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (path === ITEM_LIMIT_SETTINGS_PATH && secrets.agentSettings && secrets.store) {
     const store = secrets.store;
     return (await handleItemLimitSettingsRequest(request, {
@@ -1538,13 +1516,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       })) ??
       (await handleMergeSettingsRequest(request, {
         ...shared,
-        ...(principal === undefined
-          ? {}
-          : { role: principal.role, workspaceId: principal.workspaceId }),
+        ...(principal === undefined ? {} : { role: principal.role }),
         ...(secrets.riskSettingsChanged ? { changed: secrets.riskSettingsChanged } : {}),
         ...(secrets.store
           ? {
-              store: secrets.store,
               hotFiles: (rule) => secrets.store!.run((q) => hotFilesSteps(q, Date.now(), rule)),
               overlapHolds: () => secrets.store!.run((q) => overlapHoldsSteps(q)),
             }
@@ -1584,6 +1559,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           ...(secrets.riskApproval ? { riskApproval: secrets.riskApproval } : {}),
           ...(secrets.statusEnv ? { env: secrets.statusEnv } : {}),
           ...(secrets.checkActivity ? { checkActivity: secrets.checkActivity } : {}),
+          ...(secrets.trackerAlerts ? { trackerAlerts: secrets.trackerAlerts } : {}),
           ...(secrets.closeoutHome
             ? {
                 closeoutHome: secrets.closeoutHome,

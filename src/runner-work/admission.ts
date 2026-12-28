@@ -10,15 +10,9 @@ import {
   runnerAccountUnsupportedSteps,
   runnerAgentPinSteps,
   runnerCommandEnvelopeSteps,
-  runnerHostVersionSteps,
   type Q,
 } from "../db";
-import {
-  externalProvider,
-  MINIMUM_RUNNER_VERSION,
-  runnerReleaseAtLeast,
-  type RunnerCommand,
-} from "../runner-protocol";
+import { externalProvider, type RunnerCommand } from "../runner-protocol";
 
 /* Security: Without a signed route the agent sends its key to its own maker, so only that maker's
  * key may leave Paws. With one, the account must still hold the key and the provider must still
@@ -72,8 +66,6 @@ export function* workAdmissionSteps(q: Q, command: RunnerCommand) {
     const saved = profile?.profiles?.implementer?.agent;
     if (saved && saved !== agent) return null;
   }
-  if (!runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runnerId), MINIMUM_RUNNER_VERSION))
-    return null;
   const recorded = yield* commandAccountSteps(q, command.id);
   if (
     !recorded?.named ||

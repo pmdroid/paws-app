@@ -360,6 +360,20 @@ test("a plugin without settings says so and shows its health", async () => {
   expect(text()).toContain("This plugin has no settings.");
 });
 
+test("a plugin's page says what is wrong and what to do, in the plugin's words", async () => {
+  health = {
+    [harbor.id]: {
+      state: "attention",
+      checkedAt: null,
+      text: "Nothing arrived for an hour",
+      fix: "Turn the webhook on again.",
+    },
+  };
+  await open();
+  await waitFor(() => status()?.includes("Nothing arrived"), { what: "health" });
+  expect(status()).toContain("Nothing arrived for an hour. Turn the webhook on again.");
+});
+
 test("a plugin that keeps its own settings says why they don't show", async () => {
   entries = [
     { ...harbor, schema: false as never, fields: [], secrets: [], state: "off", ownSettings: true },

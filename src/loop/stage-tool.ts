@@ -1,22 +1,14 @@
 import { createHash } from "node:crypto";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import type { StageTool, ToolRequest, ToolResult } from "../plugins";
-import {
-  MINIMUM_RUNNER_VERSION,
-  runnerReleaseAtLeast,
-  RUNNER_TOOL_LIMITS,
-  type RunnerVersion,
-} from "../runner-protocol";
+import { RUNNER_TOOL_LIMITS } from "../runner-protocol";
 
-/* Invariant: A version must be published with the isolated stage-tool protocol and
- * runner sandbox before this is set. Merely merging the code is not enough. */
-const STAGE_TOOL_RUNNER_RELEASE: RunnerVersion | null = null;
+/* Invariant: Set only once a published runner release ships the isolated stage-tool protocol and
+ * runner sandbox. Merely merging the code is not enough. */
+const STAGE_TOOL_RUNNER_RELEASED = false;
 
-export function stageToolCommandsEnabled(
-  required: RunnerVersion | null = STAGE_TOOL_RUNNER_RELEASE,
-  minimum: RunnerVersion = MINIMUM_RUNNER_VERSION,
-) {
-  return required !== null && runnerReleaseAtLeast(minimum.join("."), required);
+export function stageToolCommandsEnabled() {
+  return STAGE_TOOL_RUNNER_RELEASED;
 }
 
 export function stageToolCommand(

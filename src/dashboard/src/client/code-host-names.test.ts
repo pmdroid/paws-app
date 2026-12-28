@@ -23,8 +23,6 @@ const merging = (upToDateRule: string[] = []) =>
       riskGate: { on: true },
       autoApproveHighRisk: false,
       ciFixAttempts: 3,
-      sessionDone: "settled",
-      sessionQuietMinutes: 10,
       overlapHold: true,
       conflictProneAfter: 2,
       conflictProneDays: 7,

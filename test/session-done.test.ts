@@ -1,12 +1,9 @@
 import { and, asc, eq, like, sql } from "drizzle-orm";
 import { afterEach, describe, expect, test } from "bun:test";
-import { useMemorySettings } from "../src/config";
 import {
-  readSessionDone,
   recordCarriedAccept,
   recordItemPullRequest,
   recordSessionActivitySteps,
-  saveSessionDone,
   sessionMirrorEventsSteps,
   type Db,
   type SessionActivityKind,
@@ -15,11 +12,10 @@ import {
 import type { PullCi } from "../packages/plugin-github/src/github";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import { answerQuestionSteps, openQuestionSteps } from "../src/questions";
-import { handleMergeSettingsRequest } from "../src/settings";
-import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { startTestWork, testIssue } from "./start-work";
+import { saveTrackerValues, withTrackers } from "./tracker-settings";
 
 const OPENED = 1_000_000;
 const MINUTE = 60_000;
@@ -34,8 +30,8 @@ afterEach(async () => {
 async function opened(settings: Partial<SessionDoneSettings>, state = "merge_queue") {
   const store = await tempStore();
   close = store.close;
-  const db = store.db;
-  await saveSessionDone(db, { sessionDone: "ci_green", sessionQuietMinutes: 10, ...settings });
+  const db = withTrackers(store.db);
+  await saveTrackerValues(db, { sessionDone: "ci_green", sessionQuietMinutes: 10, ...settings });
   const item = await startTestWork(db, testIssue("ACME-7"));
   await seed(db, (q) => q.orm.update(q.t.workItem).set({ state, acceptedHead: "head-1" }));
   await recordItemPullRequest(db, {
@@ -316,41 +312,5 @@ describe("when Paws finishes the session", () => {
     const { db } = await opened({ sessionDone: "pull_request" });
     expect(await finish(db, "pending", OPENED + MINUTE)).toEqual([]);
     expect(await responses(db)).toEqual([BODY]);
-  });
-});
-
-describe("the session setting on the Merging settings API", () => {
-  const request = (method = "GET", body?: unknown) =>
-    new Request("http://127.0.0.1:8787/api/settings/merging", {
-      method,
-      headers: { "Content-Type": "application/json", "x-paws-csrf": "test-token" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-
-  test("GET and PUT read and save it in the database; invalid values are refused", async () => {
-    const store = await tempStore();
-    close = store.close;
-    const configPath = tempHome();
-    useMemorySettings(configPath);
-    const options = { home: configPath, csrfToken: "test-token", store: store.db };
-    const read = async () => (await handleMergeSettingsRequest(request(), options))!.json();
-    expect(await read()).toMatchObject({ sessionDone: "pull_request", sessionQuietMinutes: 10 });
-    const put = (body: object) =>
-      handleMergeSettingsRequest(
-        request("PUT", { default: { order: "queue", mainMoved: "ci" }, ...body }),
-        options,
-      );
-    const saved = await put({ sessionDone: "settled", sessionQuietMinutes: 25 });
-    expect(saved?.status).toBe(200);
-    expect(await saved!.json()).toMatchObject({ sessionDone: "settled", sessionQuietMinutes: 25 });
-    expect(await readSessionDone(store.db)).toMatchObject({ sessionQuietMinutes: 25 });
-    for (const body of [
-      { sessionDone: "merged" },
-      { sessionDone: null },
-      ...[0, 121, 2.5, null].map((n) => ({ sessionQuietMinutes: n })),
-    ])
-      expect((await put(body))?.status).toBe(400);
-    expect((await put({}))?.status).toBe(200);
-    expect(await read()).toMatchObject({ sessionDone: "settled", sessionQuietMinutes: 25 });
   });
 });

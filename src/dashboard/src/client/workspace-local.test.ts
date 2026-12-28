@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import { createElement } from "react";
 import { codeHost, gitHubEntry } from "../../../../test/dashboard-screens/code-host";
+import { linearEntry } from "../../../../test/dashboard-screens/workspace-plugins";
 import { localSessionResponse } from "../../../../test/local-session";
 import { waitFor } from "../../../../test/wait-for";
 import { CodeHostSetupPart } from "./code-host-page";
@@ -123,7 +124,6 @@ test("a local owner saves the GitHub App on the GitHub page without signing in t
 });
 
 function answerHosted(role: "admin" | "member") {
-  const updates = { detail: null, workspaceDefault: "standard", mirrorQuestions: true };
   globalThis.fetch = (async (input: string) => {
     if (input === "/api/auth/session")
       return Response.json({
@@ -136,7 +136,7 @@ function answerHosted(role: "admin" | "member") {
       });
     if (input.startsWith("/api/settings/issue-sources"))
       return Response.json({ sources: [{ source: "linear", label: "Linear", linked: true }] });
-    if (input === "/api/settings/linear-session") return Response.json(updates);
+    if (input === "/api/settings/plugins") return Response.json({ entries: [linearEntry] });
     if (input === "/api/mcp-connections") return Response.json({ connections: [] });
     return Response.json({ configured: false });
   }) as unknown as typeof fetch;
@@ -145,16 +145,28 @@ function answerHosted(role: "admin" | "member") {
 const sections = (selector: string) =>
   [...document.querySelectorAll(`${selector} h2`)].map((heading) => heading.textContent);
 
+const UPDATES = "Updates on issues you delegate";
+
 for (const role of ["admin", "member"] as const)
   test(`Connections holds what is personal for ${role === "admin" ? "an admin" : "a member"}`, async () => {
     answerHosted(role);
     expect(await initializeWorkspaceAccess(() => "connections")).toBe(true);
-    await waitFor(() => document.querySelector("#linear-updates-default") !== null);
-    expect(sections("#connections-settings")).toEqual(["Linear updates", "MCP connections"]);
-    expect(document.querySelector("#linear-updates-workspace")).toBeNull();
+    const updates = () =>
+      document.querySelector<HTMLSelectElement>(`#connections-settings [aria-label="${UPDATES}"]`);
+    await waitFor(() => updates() !== null);
+    expect([...updates()!.options].map((option) => option.textContent)).toEqual([
+      "Use workspace default (Standard)",
+      "Quiet",
+      "Standard",
+      "Detailed",
+    ]);
+    expect(sections("#connections-settings")).toEqual(["Linear", "MCP connections"]);
+    const page = document.querySelector("#connections-settings")!.textContent;
+    expect(page).not.toContain("Mirror questions to Linear");
+    expect(page).not.toContain("When Paws finishes the Linear session");
     expect(document.querySelector<HTMLElement>("#account-settings")!.hidden).toBe(true);
     expect(sections("#account-settings")).toEqual(
-      expect.not.arrayContaining(["Linear updates", "MCP connections"]),
+      expect.not.arrayContaining(["Linear", "MCP connections"]),
     );
     showWorkspaceSettingsPage("plugins");
     expect(document.querySelector<HTMLElement>("#connections-settings")!.hidden).toBe(true);

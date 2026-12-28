@@ -34,15 +34,10 @@ const saves: string[][] = [];
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  async fetch(incoming) {
-    const path = new URL(incoming.url).pathname;
-    let request = incoming;
-    if (path === "/api/settings/merging" && incoming.method === "PUT") {
-      const sent = await incoming.json();
-      saves.push(Object.keys(sent));
-      const { sessionDone: _done, sessionQuietMinutes: _quiet, ...body } = sent;
-      request = new Request(incoming, { body: JSON.stringify(body) });
-    }
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/settings/merging" && request.method === "PUT")
+      saves.push(Object.keys(await request.clone().json()));
     if (path === "/api/auth/session") return localSessionResponse("ui-fixture");
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });

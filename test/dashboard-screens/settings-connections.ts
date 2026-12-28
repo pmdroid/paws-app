@@ -13,11 +13,6 @@ const api = {
     ],
   },
   "/api/settings/plugins": { admin: true, entries: [linearEntry, jiraEntry, gitHubEntry()] },
-  "/api/settings/linear-session": {
-    detail: null,
-    workspaceDefault: "standard",
-    mirrorQuestions: true,
-  },
   "/api/mcp-connections": {
     connections: [
       {
