@@ -46,7 +46,7 @@ const SHARED_UMASK = 0o007;
 
 const configuration = z.strictObject({
   controlPlaneUrl: z.string().max(2048),
-  runnerApiUrl: z.string().max(2048),
+  runnerApiUrl: z.unknown(),
   allowedRepositories: z
     .array(z.string().regex(/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+|local:[0-9A-HJKMNP-TV-Z]{26})$/))
     .max(256)
@@ -132,7 +132,7 @@ function configFields(error: z.ZodError): string {
   return fields.length > 0 ? `: ${fields.join(", ")}` : "";
 }
 
-export function loadConfig(path: string, runnerUid: number) {
+export function loadConfig(path: string, runnerUid: number, log?: (line: string) => void) {
   if (!isAbsolute(path))
     throw new RunnerCliFailure("config", "Runner configuration must use an absolute path.");
   let fd: number;
@@ -175,7 +175,12 @@ export function loadConfig(path: string, runnerUid: number) {
         "config",
         `Runner configuration has invalid fields${configFields(parsed.error)}.`,
       );
-    return parsed.data;
+    const { runnerApiUrl, ...config } = parsed.data;
+    if (runnerApiUrl !== undefined)
+      log?.(
+        `runnerApiUrl in ${path} is no longer used. The runner sends everything to controlPlaneUrl.`,
+      );
+    return config;
   } finally {
     closeSync(fd);
   }
@@ -332,7 +337,7 @@ export async function runRunnerCli(
       dropToRunner(ids);
       const daemon = openRunnerDaemon({
         root: "/var/lib/paws-runner",
-        ...loadConfig(args[1], ids.runnerUid),
+        ...loadConfig(args[1], ids.runnerUid, error),
       });
       try {
         if (token === null && daemon.status().phase !== "paired")
@@ -375,7 +380,7 @@ export async function runRunnerCli(
       throw new RunnerCliFailure("usage", "Invalid daemon command.");
     if (process.getuid?.() !== ids.runnerUid)
       throw new RunnerCliFailure("identity", "Runner service identity is invalid.");
-    const config = loadConfig(args[1]!, ids.runnerUid);
+    const config = loadConfig(args[1]!, ids.runnerUid, error);
     const issueVm = existsSync(ISSUE_VM_MARKER);
     const accountHomes = join("/var/lib/paws-agent", RUNNER_ACCOUNT_HOMES);
     const daemonIds = accounts(config.agentUser);

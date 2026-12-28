@@ -14,6 +14,6 @@ const WorkCommandSchema = StoredRunnerCommandSchema.refine((command) =>
 export const RunnerJobSchema = z.strictObject({
   executionId: ExecutionIdSchema,
   command: WorkCommandSchema,
-  credentials: z.strictObject({ certificate: z.string().min(1).max(16_384) }).optional(),
+  returnsSignIn: z.literal(true).optional(),
 });
 export type RunnerJob = z.infer<typeof RunnerJobSchema>;

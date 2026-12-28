@@ -222,7 +222,7 @@ export function createDirectWorkerSupervisor(options: {
     if (job.command.type === "task")
       ensureDirectory(join(taskRoot, executionId), options.spool.agentGid, 0o770);
     const provider = externalProvider(job.command);
-    if (!named || (!provider && !job.credentials)) return undefined;
+    if (!named || (!provider && !job.returnsSignIn)) return undefined;
     return openRunnerAccountHome(agentHome, named.account, named.agent, {
       folders: !asAgent,
       provider,

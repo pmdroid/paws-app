@@ -1,7 +1,11 @@
 import { journalCaught } from "../journal";
-import type { ClientRequest } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
 import { Agent, request } from "node:https";
-import { RUNNER_IDENTITY_REJECTED, RUNNER_REVOKED_FENCED } from "../runner-identity";
+import {
+  RUNNER_IDENTITY_REJECTED,
+  RUNNER_REVOKED_FENCED,
+  RUNNER_TOKEN_HEADER,
+} from "../runner-protocol";
 
 const connections = new Agent({ keepAlive: true });
 
@@ -88,15 +92,44 @@ export function httpsOrigin(value: string): string {
   return url.origin;
 }
 
-type RunnerRequest = {
+type PawsRequest = {
   origin: string;
   path: string;
   method: "GET" | "POST";
-  body?: unknown;
   serverCa?: string;
-  identity?: { key: string; certificate: string };
+  token?: string;
   runGrant?: string;
 };
+type RunnerRequest = PawsRequest & { body?: unknown };
+
+// Security: Every request to Paws starts here, so each one checks the address and carries the token.
+export function pawsRequest(
+  input: PawsRequest,
+  options: {
+    agent: Agent | false;
+    headers: Record<string, string | number>;
+    signal?: AbortSignal;
+  },
+  answered?: (response: IncomingMessage) => void,
+): ClientRequest {
+  return request(
+    new URL(input.path, input.origin),
+    {
+      method: input.method,
+      agent: options.agent,
+      rejectUnauthorized: true,
+      minVersion: "TLSv1.3",
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(input.serverCa ? { ca: input.serverCa } : {}),
+      headers: {
+        ...options.headers,
+        ...(input.token ? { [RUNNER_TOKEN_HEADER]: input.token } : {}),
+        ...(input.runGrant ? { authorization: `Bearer ${input.runGrant}` } : {}),
+      },
+    },
+    answered,
+  );
+}
 
 export async function requestJson(input: RunnerRequest, timeoutMs?: number): Promise<unknown> {
   const bytes = await requestBytes(input, "application/json", 16 * 1024 * 1024, timeoutMs);
@@ -132,18 +165,12 @@ function sendStream(
     const url = new URL(input.path, input.origin);
     let timedOut = false;
     let responded = false;
-    const req = request(
-      url,
+    const req = pawsRequest(
+      input,
       {
-        method: input.method,
         agent,
-        rejectUnauthorized: true,
-        minVersion: "TLSv1.3",
-        ...(input.serverCa ? { ca: input.serverCa } : {}),
-        ...(input.identity ? { key: input.identity.key, cert: input.identity.certificate } : {}),
         headers: {
           accept,
-          ...(input.runGrant ? { authorization: `Bearer ${input.runGrant}` } : {}),
           ...(body ? { "content-type": "application/json", "content-length": body.length } : {}),
         },
       },
@@ -216,18 +243,12 @@ function sendBytes(
     const url = new URL(input.path, input.origin);
     let timedOut = false;
     let responded = false;
-    const req = request(
-      url,
+    const req = pawsRequest(
+      input,
       {
-        method: input.method,
         agent,
-        rejectUnauthorized: true,
-        minVersion: "TLSv1.3",
-        ...(input.serverCa ? { ca: input.serverCa } : {}),
-        ...(input.identity ? { key: input.identity.key, cert: input.identity.certificate } : {}),
         headers: {
           accept,
-          ...(input.runGrant ? { authorization: `Bearer ${input.runGrant}` } : {}),
           ...(body ? { "content-type": "application/json", "content-length": body.length } : {}),
         },
       },

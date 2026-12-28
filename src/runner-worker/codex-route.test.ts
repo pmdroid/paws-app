@@ -11,7 +11,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitIn, ownersFolder } from "../../test/local-folder";
-import { serverIdentity } from "../../test/local/runner-daemon";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "../../test/runner-account-home";
 import { waitFor } from "../../test/wait-for";
 import { ZodError } from "zod";
@@ -67,7 +66,6 @@ async function fixture(config?: string) {
   const repositoryBundle = join(root, "repository.bundle");
   await gitIn(path, "bundle", "create", repositoryBundle, "--all");
   chmodSync(repositoryBundle, 0o600);
-  const credentials = { certificate: (await serverIdentity(join(root, "keys"))).cert };
   const work = {
     ...common,
     expiresAt: Date.now() + 60_000,
@@ -117,7 +115,7 @@ if(phase!=="acp"){
       }),
     );
     return executeRunnerCommand({
-      job: { executionId, credentials, command },
+      job: { executionId, returnsSignIn: true, command },
       repositoryBundle: command.type === "probe" ? undefined : repositoryBundle,
       outputDirectory,
       workRoot,

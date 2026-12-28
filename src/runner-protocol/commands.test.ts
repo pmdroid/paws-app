@@ -1,5 +1,4 @@
 import { expect, mock, test } from "bun:test";
-import { generateKeyPairSync, sign } from "node:crypto";
 import {
   RunnerCommandSchema,
   RunnerRepositorySchema,
@@ -8,17 +7,15 @@ import {
   RUNNER_LONG_HELPER_PROMPT_BYTES,
   RunnerHelperResultSchema,
   runnerHelperLifetime,
-  signRunnerCommand,
+  runnerCommandEnvelope,
+  savedRunnerCommand,
   StoredRunnerCommandSchema,
   StoredRunnerResultSchema,
-  verifyRunnerCommand,
+  checkRunnerCommand,
   type RunnerCommand,
   type RunnerCommandVerifier,
 } from "./index";
-import { signPayload } from "./signature";
 
-const first = generateKeyPairSync("ed25519");
-const second = generateKeyPairSync("ed25519");
 const common = {
   id: "command-1",
   runnerId: "runner-1",
@@ -42,7 +39,6 @@ const run: RunnerCommand = {
 function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandVerifier {
   const claimed = new Set<string>();
   return {
-    trustedKeys: new Map([["first", first.publicKey]]),
     runnerId: common.runnerId,
     workspaceId: common.workspaceId,
     now: 1500,
@@ -56,8 +52,8 @@ function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandV
   };
 }
 
-function signed(command: RunnerCommand = run) {
-  return signRunnerCommand({ keyId: "first", privateKey: first.privateKey, command });
+function sent(command: RunnerCommand = run) {
+  return runnerCommandEnvelope(command);
 }
 
 const route = {
@@ -79,19 +75,22 @@ const routedReview = {
   reviewCommand: { base: "b".repeat(40) },
 } as const;
 
-test("routed commands require a sealed credential and results echo the signed pin", () => {
+test("routed commands require a delivered sign-in and results echo the pin", () => {
   const claimCommand = mock(() => true);
   const verifier = context({ claimCommand, accountBindings: new Set([account.bindingId]) });
-  const envelope = signed(routed);
-  for (const credential of [undefined, { version: 1 }, { version: 0, sealed: "YWJj" }]) {
-    expect(verifyRunnerCommand({ ...envelope, credential }, verifier)).toEqual({
+  const envelope = sent(routed);
+  for (const credential of [undefined, { version: 1 }, { version: 0, files: [] }]) {
+    expect(checkRunnerCommand({ ...envelope, credential }, verifier)).toEqual({
       ok: false,
       reason: "account_unavailable",
     });
   }
   expect(claimCommand).not.toHaveBeenCalled();
-  const signedTurn = { ...envelope, credential: { version: 1, sealed: "YWJj" } };
-  expect(verifyRunnerCommand(signedTurn, verifier)).toEqual({ ok: true, command: routed });
+  const turn = { ...envelope, credential: { version: 1, files: [] } };
+  expect(checkRunnerCommand(turn, verifier)).toEqual({
+    ok: true,
+    command: routed,
+  });
   expect(runnerAccountEchoed(routed, { account: structuredClone(account) })).toBe(true);
   for (const changed of [undefined, { ...route, revision: 8 }, { ...route, model: "other/x:free" }])
     expect(runnerAccountEchoed(routed, { account: { ...account, route: changed } })).toBe(false);
@@ -215,7 +214,7 @@ const checks = {
 
 test("checks are accountless and their repository must be allowed", () => {
   expect(runnerCommandAccount(RunnerCommandSchema.parse(checks))).toBeNull();
-  expect(verifyRunnerCommand(signed(checks), context({ allowedRepositories: [] }))).toEqual({
+  expect(checkRunnerCommand(sent(checks), context({ allowedRepositories: [] }))).toEqual({
     ok: false,
     reason: "repository_denied",
     repository: "acme/project",
@@ -311,15 +310,15 @@ test.each<RunnerCommand>([
   { ...common, type: "cancel", runId: "run-1", generation: 2 },
   { ...common, type: "upgrade", version: "1.2.3", sha256: "b".repeat(64) },
 ])("signed $type commands verify with their complete typed payload", (command) => {
-  expect(verifyRunnerCommand(signed(command), context())).toEqual({ ok: true, command });
+  expect(checkRunnerCommand(sent(command), context())).toEqual({ ok: true, command });
 });
 
 test.each(["policy", "rulecheck"])(
   "a signed run with closeoutChecks %s is rejected before admission",
   (closeoutChecks) => {
-    const envelope = signPayload("first", first.privateKey, { ...run, closeoutChecks });
+    const envelope = { payload: { ...run, closeoutChecks } };
     const claimCommand = mock(() => true);
-    expect(verifyRunnerCommand(envelope, context({ claimCommand }))).toEqual({
+    expect(checkRunnerCommand(envelope, context({ claimCommand }))).toEqual({
       ok: false,
       reason: "unsupported_closeout_checks",
     });
@@ -333,7 +332,7 @@ test("signed bot-only commit policies preserve an explicit absent credit", () =>
     credit: null,
   };
   const command = { ...run, commitPolicy };
-  expect(verifyRunnerCommand(signed(command), context())).toEqual({ ok: true, command });
+  expect(checkRunnerCommand(sent(command), context())).toEqual({ ok: true, command });
   expect(
     RunnerCommandSchema.safeParse({
       ...command,
@@ -369,42 +368,23 @@ test("a local repository travels under its own name", () => {
   expect(RunnerCommandSchema.safeParse(command).success).toBe(true);
 });
 
-test("signing is stable across object insertion order and absent optional fields", () => {
+test("an envelope is stable across object insertion order and absent optional fields", () => {
   const reordered = {
     ...run,
     repository: { baseSha: repository.baseSha, id: repository.id },
     profile: { model: null, agent: "claude" as const, effort: undefined },
   };
-  expect(signed(reordered)).toEqual(signed());
-  expect(verifyRunnerCommand(signed(reordered), context()).ok).toBe(true);
-});
-
-test("tampering with signed payload fails before consuming a command ID", () => {
-  let claims = 0;
-  const envelope = signed();
-  const payload = JSON.parse(Buffer.from(envelope.payload, "base64url").toString());
-  payload.prompt = "Different instructions";
-  expect(
-    verifyRunnerCommand(
-      { ...envelope, payload: Buffer.from(JSON.stringify(payload)).toString("base64url") },
-      context({
-        claimCommand: () => {
-          claims++;
-          return true;
-        },
-      }),
-    ),
-  ).toEqual({ ok: false, reason: "invalid_signature" });
-  expect(claims).toBe(0);
+  expect(sent(reordered)).toEqual(sent());
+  expect(checkRunnerCommand(sent(reordered), context()).ok).toBe(true);
 });
 
 test.each([{ runnerId: "other" }, { workspaceId: "other" }])(
-  "identity mismatch rejects an otherwise valid signature without burning replay state",
+  "identity mismatch rejects a command without burning replay state",
   (identity) => {
     let claims = 0;
     expect(
-      verifyRunnerCommand(
-        signed(),
+      checkRunnerCommand(
+        sent(),
         context({
           ...identity,
           claimCommand: () => {
@@ -423,26 +403,31 @@ test.each([
   { now: 2000, reason: "expired" },
   { now: Number.NaN, reason: "not_yet_valid" },
 ])("command time bounds reject $reason", ({ now, reason }) => {
-  expect(verifyRunnerCommand(signed(), context({ now }))).toEqual({ ok: false, reason });
+  expect(checkRunnerCommand(sent(), context({ now }))).toEqual({ ok: false, reason });
 });
 
-test("repository authorization is separate from signer trust", () => {
-  expect(verifyRunnerCommand(signed(), context({ allowedRepositories: ["acme/another"] }))).toEqual(
-    { ok: false, reason: "repository_denied", repository: "acme/project" },
-  );
+test("repositories outside the allowlist are refused", () => {
+  expect(checkRunnerCommand(sent(), context({ allowedRepositories: ["acme/another"] }))).toEqual({
+    ok: false,
+    reason: "repository_denied",
+    repository: "acme/project",
+  });
 });
 
 test("a runner without an allowlist accepts every repository", () => {
-  expect(verifyRunnerCommand(signed(), context({ allowedRepositories: undefined })).ok).toBe(true);
+  expect(checkRunnerCommand(sent(), context({ allowedRepositories: undefined })).ok).toBe(true);
 });
 
 test("atomic replay claims reject duplicate commands and fail closed on storage failure", () => {
   const verifier = context();
-  const envelope = signed();
-  expect(verifyRunnerCommand(envelope, verifier).ok).toBe(true);
-  expect(verifyRunnerCommand(envelope, verifier)).toEqual({ ok: false, reason: "replayed" });
+  const envelope = sent();
+  expect(checkRunnerCommand(envelope, verifier).ok).toBe(true);
+  expect(checkRunnerCommand(envelope, verifier)).toEqual({
+    ok: false,
+    reason: "replayed",
+  });
   expect(
-    verifyRunnerCommand(
+    checkRunnerCommand(
       envelope,
       context({
         claimCommand: () => {
@@ -451,28 +436,6 @@ test("atomic replay claims reject duplicate commands and fail closed on storage 
       }),
     ),
   ).toEqual({ ok: false, reason: "replay_unavailable" });
-});
-
-test("operator key rotation trusts both keys during overlap and denies the removed key", () => {
-  const envelope = signRunnerCommand({
-    keyId: "second",
-    privateKey: second.privateKey,
-    command: run,
-  });
-  const trustedKeys = new Map([
-    ["first", first.publicKey],
-    ["second", second.publicKey],
-  ]);
-  expect(verifyRunnerCommand(envelope, context({ trustedKeys })).ok).toBe(true);
-  trustedKeys.delete("second");
-  expect(verifyRunnerCommand(envelope, context({ trustedKeys }))).toEqual({
-    ok: false,
-    reason: "untrusted_key",
-  });
-  expect(verifyRunnerCommand({ ...signed(), signature: envelope.signature }, context())).toEqual({
-    ok: false,
-    reason: "invalid_signature",
-  });
 });
 
 test.each([
@@ -499,45 +462,39 @@ test.each([
   expect(RunnerRepositorySchema.safeParse({ ...repository, remoteUrl }).success).toBe(false);
 });
 
-test("valid signatures cannot authorize noncanonical JSON, unsupported payloads or envelope keys", () => {
-  const envelope = signed();
-  const bytes = Buffer.from(envelope.payload, "base64url");
-  const whitespace = Buffer.concat([Buffer.from(" "), bytes]);
-  const noncanonical = {
-    ...envelope,
-    payload: whitespace.toString("base64url"),
-    signature: sign(null, whitespace, first.privateKey).toString("base64url"),
-  };
-  expect(verifyRunnerCommand(noncanonical, context())).toEqual({
+test("noncanonical commands, unsupported payloads and unknown envelope keys are refused", () => {
+  const envelope = sent();
+  const extra = { ...run, profile: { ...profile, effort: undefined, extra: true } };
+  expect(checkRunnerCommand({ payload: extra }, context())).toEqual({
     ok: false,
-    reason: "noncanonical_payload",
+    reason: "invalid_payload",
   });
-  const unsupported = Buffer.from('{"type":"exec"}');
-  expect(
-    verifyRunnerCommand(
-      {
-        ...envelope,
-        payload: unsupported.toString("base64url"),
-        signature: sign(null, unsupported, first.privateKey).toString("base64url"),
-      },
-      context(),
-    ),
-  ).toEqual({ ok: false, reason: "invalid_payload" });
-  expect(verifyRunnerCommand({ ...envelope, credential: "fixture" }, context())).toEqual({
+  expect(checkRunnerCommand({ payload: { type: "exec" } }, context())).toEqual({
     ok: false,
-    reason: "invalid_envelope",
+    reason: "invalid_payload",
   });
-  expect(verifyRunnerCommand({ ...envelope, payload: `${envelope.payload}=` }, context())).toEqual({
-    ok: false,
-    reason: "invalid_envelope",
-  });
+  for (const invalid of [
+    { ...envelope, credential: "fixture" },
+    { ...envelope, signature: "fixture" },
+    { payload: "fixture" },
+    null,
+  ])
+    expect(checkRunnerCommand(invalid, context())).toEqual({
+      ok: false,
+      reason: "invalid_envelope",
+    });
 });
 
-test("signing refuses non-Ed25519 keys", () => {
-  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  expect(() =>
-    signRunnerCommand({ keyId: "wrong", privateKey: key.privateKey, command: run }),
-  ).toThrow("Ed25519");
+test("a saved envelope is read in the signed form of older releases and in today's", () => {
+  const payload = Buffer.from(JSON.stringify(run)).toString("base64url");
+  const signedBefore = JSON.stringify({ keyId: "k", payload, signature: "s" });
+  expect(savedRunnerCommand(signedBefore)).toEqual(run);
+  expect(savedRunnerCommand(JSON.stringify(runnerCommandEnvelope(run)))).toEqual(run);
+});
+
+test("a command that is too large is never put in an envelope", () => {
+  const prompt = "x".repeat(393_216);
+  expect(() => runnerCommandEnvelope({ ...run, prompt })).toThrow();
 });
 
 test("helper commands accept only bounded session-owned routing purposes", () => {
@@ -742,9 +699,9 @@ test("a signed probe_write helper names one repository and its probe path under 
   };
   const bound = { now: 2000, accountBindings: new Set(["binding-ada"]) };
   expect(
-    verifyRunnerCommand(signed(write), context({ ...bound, allowedRepositories: ["ACME/WEB"] })),
+    checkRunnerCommand(sent(write), context({ ...bound, allowedRepositories: ["ACME/WEB"] })),
   ).toEqual({ ok: true, command: write });
-  expect(verifyRunnerCommand(signed(write), context(bound))).toEqual({
+  expect(checkRunnerCommand(sent(write), context(bound))).toEqual({
     ok: false,
     reason: "repository_denied",
     repository: "acme/web",
@@ -877,12 +834,10 @@ test("a task carries offered tools under the host tool rules, and refuses any ot
   ]) {
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
     const claimCommand = mock(() => true);
-    expect(
-      verifyRunnerCommand(
-        signPayload("first", first.privateKey, refused),
-        context({ claimCommand }),
-      ),
-    ).toEqual({ ok: false, reason: "invalid_payload" });
+    expect(checkRunnerCommand({ payload: refused }, context({ claimCommand }))).toEqual({
+      ok: false,
+      reason: "invalid_payload",
+    });
     expect(claimCommand).not.toHaveBeenCalled();
   }
 });
