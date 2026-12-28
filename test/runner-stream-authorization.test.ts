@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createSecureServer } from "node:http2";
 import { Agent, request } from "node:https";
 import type { TLSSocket } from "node:tls";
+import { RunnerRequestError, RunnerTransportError } from "../src/runner-daemon";
 import { requestBytes, requestJson, requestStream } from "../src/runner-daemon/transport";
 import { RUNNER_TOKEN_HEADER } from "../src/runner-protocol";
 import { SERVER_TLS } from "./fixtures/server-tls";
@@ -137,6 +138,51 @@ test("a daemon request after the address drops its pooled connection opens a fre
     expect(await requestJson(call)).toEqual({ served: 2 });
     expect(await requestBytes(call, "application/json", 1024)).toBeInstanceOf(Buffer);
   } finally {
+    await address.stop();
+  }
+});
+
+test("only a refusal from Paws itself is final, and a request too large for the proxy is too", async () => {
+  let status = 404;
+  const address = await serveRunners({
+    authorize: async (hash) => (hash === runnerTokenHash() ? { id: "runner" } : null),
+    route: async () => new Response(null, { status }),
+  });
+  const proxy = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: SERVER_TLS,
+    fetch: () => Response.json({ error: "Runner work is fenced." }, { status }),
+  });
+  const ask = async (origin: string, letter = "a") => {
+    const call = {
+      origin,
+      path: "/v1/commands",
+      method: "GET" as const,
+      serverCa: SERVER_TLS.cert,
+      token: runnerToken(letter),
+    };
+    const failed = (error: unknown) => error;
+    return [
+      await requestJson(call).catch(failed),
+      await requestStream(call, "application/json", 1024, () => {}, 5_000).catch(failed),
+    ];
+  };
+  const behindProxy = `https://localhost:${proxy.port}`;
+  const refusals = (error: unknown) => (error as RunnerRequestError).status;
+  try {
+    for (status of [401, 403, 404, 409]) {
+      expect((await ask(address.origin)).map(refusals)).toEqual([status, status]);
+      for (const error of await ask(behindProxy)) {
+        expect(error).toBeInstanceOf(RunnerTransportError);
+        expect((error as RunnerTransportError).code).toBe(`HTTP_${status}`);
+      }
+    }
+    expect((await ask(address.origin, "b")).map(refusals)).toEqual([403, 403]);
+    status = 413;
+    expect((await ask(behindProxy)).map(refusals)).toEqual([413, 413]);
+  } finally {
+    await proxy.stop(true);
     await address.stop();
   }
 });

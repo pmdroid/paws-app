@@ -65,6 +65,7 @@ export {
 } from "./command-envelope";
 export {
   RunnerAccessTokenSchema,
+  RUNNER_ANSWER_HEADER,
   RUNNER_IDENTITY_REJECTED,
   RUNNER_REVOKED_FENCED,
   RUNNER_TOKEN_HEADER,

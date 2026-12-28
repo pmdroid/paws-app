@@ -6,6 +6,7 @@ import {
   isCodeHostReadPath,
   isGitReadPath,
   RunnerAccessTokenSchema,
+  RUNNER_ANSWER_HEADER,
   RUNNER_IDENTITY_REJECTED,
   RUNNER_REVOKED_FENCED,
   RUNNER_TOKEN_HEADER,
@@ -187,26 +188,32 @@ export function createRunnerApi<Runner extends { id: string }>(options: {
     }
   }
 
+  async function respond(request: Request, timeout: ConnectionTimeout) {
+    const started = now();
+    const unknown = (response: Response) => {
+      record(request, started, response.status, false, "");
+      return response;
+    };
+    if (stopped) return unknown(refusal(503));
+    if (new URL(request.url).protocol !== "https:") return unknown(refusal(400));
+    const token = RunnerAccessTokenSchema.safeParse(request.headers.get(RUNNER_TOKEN_HEADER));
+    if (!token.success) return unknown(identityRefusal(false));
+    let runner: Runner | null;
+    try {
+      runner = await options.authorize(workspaceTokenHash(token.data));
+    } catch (error) {
+      journalCaught(error, "runner-api.authorize", null);
+      return unknown(refusal(503));
+    }
+    if (!runner) return unknown(identityRefusal(false));
+    return stopped ? unknown(refusal(503)) : handle(request, timeout, runner);
+  }
+
   return {
     async fetch(request, timeout = () => undefined) {
-      const started = now();
-      const unknown = (response: Response) => {
-        record(request, started, response.status, false, "");
-        return response;
-      };
-      if (stopped) return unknown(refusal(503));
-      if (new URL(request.url).protocol !== "https:") return unknown(refusal(400));
-      const token = RunnerAccessTokenSchema.safeParse(request.headers.get(RUNNER_TOKEN_HEADER));
-      if (!token.success) return unknown(identityRefusal(false));
-      let runner: Runner | null;
-      try {
-        runner = await options.authorize(workspaceTokenHash(token.data));
-      } catch (error) {
-        journalCaught(error, "runner-api.authorize", null);
-        return unknown(refusal(503));
-      }
-      if (!runner) return unknown(identityRefusal(false));
-      return stopped ? unknown(refusal(503)) : handle(request, timeout, runner);
+      const response = await respond(request, timeout);
+      response.headers.set(RUNNER_ANSWER_HEADER, "1");
+      return response;
     },
     disconnect(runnerId) {
       revoked.add(runnerId);

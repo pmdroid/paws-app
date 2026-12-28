@@ -758,3 +758,19 @@ test("a relay without a grant or without Paws answers 503, and closing it ends a
   await code.close();
   expect((await clone).code).not.toBe(0);
 }, 60_000);
+
+test("the relay tells Git to try again when a proxy answers in place of Paws", async () => {
+  const proxy = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: SERVER_TLS,
+    fetch: () => new Response("<html>Not here</html>", { status: 404 }),
+  });
+  const code = await relayTo(`https://localhost:${proxy.port}`).run();
+  try {
+    expect((await refs(code.url)).status).toBe(503);
+  } finally {
+    await code.close();
+    await proxy.stop(true);
+  }
+});
