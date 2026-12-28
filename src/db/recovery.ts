@@ -26,6 +26,7 @@ import {
   getWorkItemSteps,
   listInFlightItemsSteps,
   listWorkItemsByStatesSteps,
+  markResumedSteps,
   saveCheckpointSteps,
 } from "./items";
 import type { WorkItemRecord } from "./items";
@@ -248,6 +249,8 @@ function* decideRecoverySteps(
         holds &&
         item.state === "verifying" &&
         (yield* hasOpenReverifySteps(q, item.id));
+  if (followed && decision.type === "resume" && !decision.reattach)
+    yield* markResumedSteps(q, item.id, now);
   if (
     !followed &&
     (yield* applyDecisionSteps(q, item, decision, now, {
