@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import { eq } from "drizzle-orm";
-import { listJobs, pgSchema, type Job } from "../src/db";
+import { listJobs, pgSchema, requeueOrphanedWork, type Job } from "../src/db";
 import {
   AGENT_QUEUES,
   FIXTURES,
@@ -254,6 +254,86 @@ test("orphan recovery sends an unconfirmed merge back to the lane exactly once",
     await w.start();
     await w.settle();
     expect(await check()).toBe(recovered);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a second startup after the retry window keeps the first unclaimed resume", async () => {
+  const w = await World.seeded(["running"]);
+  try {
+    await w.start();
+    const pending = live(await itemJobs(w, "running")).filter((j) => j.queue === JOB_KIND.resume);
+    expect(pending).toHaveLength(1);
+    w.advance(HOUR);
+    await w.start();
+    expect(live(await itemJobs(w, "running")).filter((j) => j.queue === JOB_KIND.resume)).toEqual(
+      pending,
+    );
+  } finally {
+    await w.close();
+  }
+});
+
+test.each(["recovering", "verifying_candidate", "merge_inflight", "merge_queue"] as const)(
+  "competing sweeps leave one continuation for %s",
+  async (id) => {
+    const w = await World.seeded([id]);
+    try {
+      await w.db.orm.update(pgSchema.job).set({ status: "dead", finishedAt: w.now });
+      w.advance(HOUR);
+      const recovered = await Promise.all([
+        requeueOrphanedWork(w.db, w.now),
+        requeueOrphanedWork(w.db, w.now + 1),
+      ]);
+      expect(recovered.flat()).toEqual([id]);
+      expect(live(await itemJobs(w, id))).toHaveLength(1);
+      expect(await violations(w.db, w.now)).toEqual([]);
+    } finally {
+      await w.close();
+    }
+  },
+);
+
+test.each(["version", "run"] as const)(
+  "a pending orphan resume for an obsolete %s cannot block startup",
+  async (stale) => {
+    const w = await World.seeded(["recovering"]);
+    try {
+      const [old] = live(await itemJobs(w, "recovering"));
+      const obsolete =
+        stale === "version"
+          ? { itemVersion: -1 }
+          : { payload: { ...(old!.payload as object), runId: "old" } };
+      await w.db.orm.update(pgSchema.job).set(obsolete).where(eq(pgSchema.job.id, old!.id));
+      await w.start();
+      const replacement = live(await itemJobs(w, "recovering")).filter((j) => j.id !== old!.id);
+      expect(replacement).toHaveLength(1);
+      expect(replacement[0]?.payload).toMatchObject({ reason: "process_restart" });
+    } finally {
+      await w.close();
+    }
+  },
+);
+
+test("a failed merge recovery write leaves the lane and accepted head intact for retry", async () => {
+  const id = "merge_queue";
+  const w = await World.seeded([id]);
+  try {
+    await w.db.orm.update(pgSchema.job).set({ status: "dead", finishedAt: w.now });
+    w.advance(HOUR);
+    const before = await dump(w.db);
+    await failWrites(w.db, "AFTER INSERT ON job");
+    const failure = await requeueOrphanedWork(w.db, w.now).catch((error: unknown) => error);
+    await allowWrites(w.db);
+    expect(injectedWriteFailure(failure)).toBe(true);
+    expect(await dump(w.db)).toEqual(before);
+    expect(await requeueOrphanedWork(w.db, w.now)).toEqual([id]);
+    expect(await factsOf(w.db, id)).toMatchObject({
+      state: "verifying",
+      acceptedHead: "head",
+      liveJobs: [JOB_KIND.reverify + ":pending"],
+    });
   } finally {
     await w.close();
   }
