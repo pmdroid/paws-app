@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
-import { mountPluginPackages, type PluginListing } from "./plugin-packages";
+import { PLUGIN_KINDS } from "../../../plugins/api";
+import { mountPluginPackages, pluginKindLabel, type PluginListing } from "./plugin-packages";
 import { unmountReactRoots } from "./react-roots";
 import { settleReactWork } from "./settle-react";
 
@@ -307,6 +308,36 @@ test("a new Paws offers its known plugins, and all of them need one restart", as
     { package: "@acme/paws-quill", version: "1.0.0" },
     { package: "@acme/paws-orbit", version: "1.0.0" },
   ]);
+});
+
+test("every plugin kind that Paws knows has a name, and an unknown one reads as a plugin", () => {
+  for (const kind of PLUGIN_KINDS) expect(pluginKindLabel(kind)).not.toBe("Plugin");
+  expect(pluginKindLabel("future-kind")).toBe("Plugin");
+});
+
+test("the plugins on offer show the name of their kind", async () => {
+  listing.available = [
+    ["vault", "secrets-provider"],
+    ["tools", "agent-tool"],
+    ["ci", "event-source"],
+    ["next", "future-kind"],
+  ].map(([id, kind]) => ({
+    ...orbit,
+    package: `@acme/paws-${id}`,
+    id: id!,
+    kind: kind!,
+    label: id!,
+  }));
+  await open();
+  await shows("@acme/paws-next");
+  for (const part of [
+    "Secrets provider · @acme/paws-vault",
+    "Agent tool · @acme/paws-tools",
+    "Event source · @acme/paws-ci",
+    "Plugin · @acme/paws-next",
+  ])
+    expect(text()).toContain(part);
+  expect(text()).not.toContain("undefined");
 });
 
 test("a member sees that work waits and that an admin has to act", async () => {

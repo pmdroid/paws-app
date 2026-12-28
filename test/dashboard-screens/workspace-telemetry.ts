@@ -62,4 +62,14 @@ export default [
     ready: '[data-telemetry="off"]',
     widths: [1440],
   },
+  {
+    name: "workspace-telemetry-missing",
+    path,
+    api: {
+      ...api,
+      "/api/settings/telemetry": { ...telemetry, enabled: false, available: false },
+    },
+    ready: "[data-telemetry-missing]",
+    widths: [1440],
+  },
 ] satisfies Screen[];

@@ -1,6 +1,9 @@
 import { contextFacts, contextSection, workspaceContext } from "./workspace-context";
 import { readCsrfToken } from "./csrf";
 import { ago, esc } from "./format";
+import { journalCaught } from "../journal";
+import { routeHref } from "./route";
+import { setPluginPageHidden } from "./settings-pages";
 import { settingsStatus } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
@@ -19,6 +22,23 @@ type Status = { error: string | null } & Record<
   { lastExportAt: number | null; failuresLastHour: number }
 >;
 type View = Settings & { headerValue: "set" | "notSet"; available?: boolean; status: Status };
+
+/* Why: Without its plugin the export can't run. Only an export left on still needs this page, to turn it off. */
+const withoutPlugin = (view: Pick<View, "available" | "enabled">) =>
+  view.available === false && !view.enabled;
+
+export async function checkTelemetryPage(engine: string): Promise<void> {
+  try {
+    const response = await fetch(new URL("/api/settings/telemetry", engine), {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) return;
+    setPluginPageHidden("telemetry", withoutPlugin((await response.json()) as View));
+  } catch (error) {
+    journalCaught(error, "telemetry-settings.checkTelemetryPage", null);
+  }
+}
 
 const PRESETS = {
   grafana: ["Grafana Cloud", "Authorization", "cumulative", ""],
@@ -449,7 +469,7 @@ export function createTelemetrySettings() {
         : null,
     );
   const summary = () => {
-    const current = draft;
+    const current = data && withoutPlugin(data) ? null : draft;
     workspaceContext(
       root,
       current
@@ -470,15 +490,15 @@ export function createTelemetrySettings() {
     );
   };
   const stopped = (view: View) =>
-    settingsRow(
-      {
-        label: "Export OpenTelemetry",
-        hint: `${view.enabled ? "It has stopped because its plugin isn't running." : "Its plugin isn't running."} Install the OpenTelemetry plugin under Workspace › Plugins${view.enabled ? ", or turn the export off" : ""}. Your settings and credentials stay saved.`,
-      },
-      view.enabled
-        ? `<button class="btn compact" type="button" data-telemetry="off"${busy ? " disabled" : ""}>Turn off</button>${saveError ? `<div role="alert">${settingsStatus("bad", saveError)}</div>` : ""}`
-        : settingsStatus("off", "Off"),
-    );
+    withoutPlugin(view)
+      ? `<div class="col items-start" data-telemetry-missing><p class="settings-empty">Telemetry export needs the OpenTelemetry plugin. Install it under Workspace › Plugins to set it up.</p><a class="btn compact" href="${esc(routeHref({ view: "workspace", page: "plugins" }))}">Open Plugins</a></div>`
+      : settingsRow(
+          {
+            label: "Export OpenTelemetry",
+            hint: "It has stopped because its plugin isn't running. Install the OpenTelemetry plugin under Workspace › Plugins, or turn the export off. Your settings and credentials stay saved.",
+          },
+          `<button class="btn compact" type="button" data-telemetry="off"${busy ? " disabled" : ""}>Turn off</button>${saveError ? `<div role="alert">${settingsStatus("bad", saveError)}</div>` : ""}`,
+        );
   const paint = () => {
     summary();
     const retry = engine
@@ -522,6 +542,7 @@ export function createTelemetrySettings() {
   };
   const reset = (view: View) => {
     data = view;
+    setPluginPageHidden("telemetry", withoutPlugin(view));
     draft = structuredClone({
       enabled: view.enabled,
       endpoint: view.endpoint,

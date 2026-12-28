@@ -265,9 +265,18 @@ export const userSettingsPages = () => USER_SETTINGS_PAGES;
 let linearRuns = true;
 /* Why: A Paws without a Linear plugin shows no Linear settings. */
 export const hasLinearPlugin = () => linearRuns;
-export const workspacePages = () => WORKSPACE_PAGES;
+/* Why: A page that only a plugin fills is left out while that plugin isn't running and the page
+ * holds nothing to turn off, so nobody meets settings that can't work. */
+const pluginPagesHidden = new Set<WorkspacePage>();
+export const workspacePages = () =>
+  WORKSPACE_PAGES.filter((page) => !pluginPagesHidden.has(page.id));
 
 const settingsRoleListeners = new Set<() => void>();
+let pagesVersion = 0;
+function pagesChanged(): void {
+  pagesVersion++;
+  for (const listener of [...settingsRoleListeners]) listener();
+}
 const MEMBER_PAGES: readonly string[] = [
   "agents",
   "item-limits",
@@ -299,13 +308,27 @@ export function setSettingsAdmin(admin: boolean, linear = true): void {
   if (settingsAdmin === admin && linearRuns === linear) return;
   linearRuns = linear;
   settingsAdmin = admin;
-  for (const listener of [...settingsRoleListeners]) listener();
+  pagesChanged();
+}
+
+export function setPluginPageHidden(page: WorkspacePage, hidden: boolean): void {
+  if (pluginPagesHidden.has(page) === hidden) return;
+  if (hidden) pluginPagesHidden.add(page);
+  else pluginPagesHidden.delete(page);
+  pagesChanged();
 }
 
 export function onSettingsRoleChange(listener: () => void, signal: AbortSignal): void {
   settingsRoleListeners.add(listener);
   signal.addEventListener("abort", () => settingsRoleListeners.delete(listener), { once: true });
 }
+
+export function subscribeSettingsPages(listener: () => void): () => void {
+  settingsRoleListeners.add(listener);
+  return () => settingsRoleListeners.delete(listener);
+}
+
+export const settingsPagesVersion = () => pagesVersion;
 
 export function isUserSettingsPage(page: string | null | undefined): page is UserSettingsPage {
   return USER_SETTINGS_PAGES.some((entry) => entry.id === page);
