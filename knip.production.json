@@ -1,4 +1,12 @@
 {
+  "packages/plugin-linear/src/linear/context.ts": "Webhook context cases in test/linear-context.test.ts",
+  "packages/plugin-linear/src/linear/fake-access.ts": "Fake tracker access in integration tests",
+  "packages/plugin-linear/src/linear/fake-agent-issues.ts": "Fake tracker issues in integration tests",
+  "packages/plugin-linear/src/linear/fake-issue-lifecycle.ts": "Fake tracker lifecycle in integration tests",
+  "packages/plugin-linear/src/linear/fake.ts": "Scripted tracker for tests and the capacity exercise",
+  "packages/plugin-linear/src/linear/index.ts": "Tracker imports for tests and scripts/demo-reset.ts",
+  "packages/plugin-linear/src/linear/issue-lifecycle.ts": "Lifecycle and rate budget cases in test/linear-issue-lifecycle.test.ts and test/linear-budget.test.ts",
+  "packages/plugin-linear/src/linear/merge-conflict-request.ts": "Prompt recognition cases in test/linear-context.test.ts",
   "src/acp/testing/fake-agent.ts": "Scripted ACP test agent",
   "src/acp/testing/script.ts": "Scripted ACP test agent",
   "src/agent-auth/fake.ts": "Agent authentication test doubles",
