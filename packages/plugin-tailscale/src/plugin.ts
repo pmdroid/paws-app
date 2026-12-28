@@ -43,7 +43,7 @@ export const tailscaleDefinition = definePlugin({
   kind: "network",
   name: "tailscale",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
+  implementationVersion: "0.1.1",
   needs: [],
   settings: tailscaleSettings,
 });
