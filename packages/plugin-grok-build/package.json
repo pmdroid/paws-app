@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-grok-build",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Grok Build as a coding agent for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Grok Build",
+    "entry": "src/index.ts"
+  }
+}
