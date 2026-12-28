@@ -9,6 +9,7 @@ import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
+  createNewVmRunnerRelease,
   createVmPluginHost,
   ownVms,
   guardVmBootstrap,
@@ -705,13 +706,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
   const snapshotJobs = new Map<string, NonNullable<ReturnType<typeof createVmSnapshots>>>();
+  const newVmRunner = createNewVmRunnerRelease({
+    installed: installedRunnerVersion(),
+    latest: () => latestRunnerRelease(),
+  });
   const vmHost = createVmPluginHost({
     store: database.store,
     home: paths.home,
     source: envSource,
     publicUrl: runnerAddress?.enrollment?.url ?? runtime.publicUrl,
     serverCa: runnerCa,
-    runnerVersion: installedRunnerVersion(),
+    runnerRelease: newVmRunner,
     vmId: async (provider, name) =>
       snapshotJobs.get(provider)?.vmId(name) ?? (await pluginVmId(database.store, provider, name)),
   });
@@ -1461,7 +1466,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       providers: installedVms,
       startupSettings: startupPlugins,
       bootstrap: (plugin) => issueVmBootstrap(plugin.definition.name),
-      runnerVersion: installedRunnerVersion() ?? undefined,
+      runnerVersion: newVmRunner.current()?.version,
     },
     setupVms,
     preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
@@ -1516,13 +1521,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     publicUrl: runtime.publicUrl,
     enrollmentUrl: runnerAddress?.enrollment?.url ?? null,
     serverCa: runnerCa,
-    latestRelease: () => latestRunnerRelease(),
+    runnerRelease: () => newVmRunner.resolve(),
     runnerControl: async () => {
       await runnerReady;
-      if (runnerHttp) return { serverVersion: runnerHttp.control.serverVersion() };
-      return runnerConfig === null && runnerDispatch?.root
-        ? { serverVersion: installedRunnerVersion() }
-        : null;
+      return runnerHttp !== undefined || (runnerConfig === null && Boolean(runnerDispatch?.root));
     },
   });
   const placement = createRunnerPlacement({
@@ -2613,6 +2615,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   { restoreForRun },
                 ),
               onRunnerHostRefusals: runnerHostRefusals.report,
+              issueVmRunner: () => newVmRunner.current(),
               issueVm: function* (q, itemId, now, opts) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;

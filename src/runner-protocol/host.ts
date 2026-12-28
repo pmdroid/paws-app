@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { runnerReleaseAtLeast } from "./lease";
-import type { RunnerVersion } from "./versions";
+import { runnerReleaseAtLeast, type RunnerVersion } from "./lease";
 
 const bytes = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const load = z.number().nonnegative().max(1_000_000);

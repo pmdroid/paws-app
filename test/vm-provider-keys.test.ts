@@ -12,6 +12,7 @@ import { claimIssueVmCreateSteps, deletePluginPackageSteps, type Db } from "../s
 import {
   createIssueVmBootstrap,
   createIssueVmDrivers,
+  createNewVmRunnerRelease,
   createVmPluginHost,
   guardVmBootstrap,
   issueVmName,
@@ -76,7 +77,8 @@ async function paws<T extends ReturnType<(typeof PROVIDERS)[Provider]>>(
     const folder = join(home, `run-${folders++}`);
     mkdirSync(folder);
     const vmHost = createVmPluginHost({
-      ...{ store: db, home, source: {}, serverCa: null, runnerVersion: null },
+      ...{ store: db, home, source: {}, serverCa: null },
+      runnerRelease: createNewVmRunnerRelease({ installed: "1.4.0", latest: async () => null }),
       publicUrl: "https://paws.example.invalid",
       vmId: (id, name) => pluginVmId(db, id, name),
     });
@@ -87,8 +89,8 @@ async function paws<T extends ReturnType<(typeof PROVIDERS)[Provider]>>(
     const bootstrap = createIssueVmBootstrap({
       installer: () => "",
       publicUrl: "https://paws.example.invalid",
-      runnerControl: async () => ({ serverVersion: "1.4.0" }),
-      latestRelease: async () => null,
+      runnerControl: async () => true,
+      runnerRelease: async () => "1.4.0",
       providers: vms.map(({ definition, adapter }) => ({
         id: definition.name,
         execVm: adapter.exec,

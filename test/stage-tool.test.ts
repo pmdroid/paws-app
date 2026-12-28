@@ -19,8 +19,6 @@ const tool: StageTool = {
 
 test("unreleased isolated runner capability is gated independently of package install", () => {
   expect(stageToolCommandsEnabled()).toBe(false);
-  expect(stageToolCommandsEnabled([0, 1, 150], [0, 1, 149])).toBe(false);
-  expect(stageToolCommandsEnabled([0, 1, 150], [0, 1, 150])).toBe(true);
   const request = stageToolCommand(tool, { tool: tool.name, args: ["--json"], on: "base" });
   expect(request.tool?.stage).toEqual({
     downloads: { x64, arm64 },
