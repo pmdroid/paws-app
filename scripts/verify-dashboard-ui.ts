@@ -56,11 +56,10 @@ const PAGE_RESOURCE =
 
 const AGENT_ACCOUNTS = [
   ["A1", "claude", true, { refreshedAt: Date.now() - 600_000, runner: null }],
-  ["A2", "claude", false, null],
+  ["A2", "opencode", false, null],
   ["A3", "codex", false, { refreshedAt: Date.now() - 60_000, runner: null }],
 ].map(([id, agent, extraUsage, credential], index) => ({
   ...{ id, agent, extraUsage, credential, signingIn: false },
-  createdAt: Date.now() - 86_400_000,
   usage:
     index === 0
       ? {
@@ -68,7 +67,6 @@ const AGENT_ACCOUNTS = [
           limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 7_200_000 }],
         }
       : null,
-  ...(index === 2 ? { oldKey: true } : {}),
 }));
 
 const PROVIDER_KEYS = [
@@ -1169,7 +1167,6 @@ async function captureDesignScreens() {
       },
       {
         ...AGENT_ACCOUNTS[2],
-        oldKey: undefined,
         usage: {
           observedAt: now - 60_000,
           limits: [
@@ -2323,7 +2320,7 @@ async function verifyDashboard() {
                 limits: [{ window: "5h", usedPercent: 100, resetsAt: Date.now() + 3_600_000 }],
               },
             },
-          ].map((account) => ({ ...account, id: account.agent, createdAt: 1 })),
+          ].map((account) => ({ ...account, id: account.agent })),
         },
       }),
     );
@@ -2465,12 +2462,9 @@ async function verifyDashboard() {
       );
       await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Settings");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
-      await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 2 : 0);
+      await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
       expect(last!.y + last!.height).toBeLessThanOrEqual(900);
-      await expect(reader.locator("#agent-account-settings")).toContainText(
-        "Not used any more. Save the key under Providers.",
-      );
       if (canManage) {
         await reader.route("**/api/runners/agent-accounts/provider-keys/anthropic", (route) =>
           route.fulfill({

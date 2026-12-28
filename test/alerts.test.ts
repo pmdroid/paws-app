@@ -548,7 +548,8 @@ test("a workspace key cannot mask an exhausted quota", async () => {
           id: "workspace",
           ownerUserId: null,
           auth: "api_key",
-          label: "workspace",
+          signInMethod: "openai",
+          label: "OpenAI",
         },
       ]),
     (q) =>
@@ -593,7 +594,7 @@ test("a workspace key cannot mask an exhausted quota", async () => {
   await seed(db, (q) => q.orm.update(q.t.agentAccountHealth).set({ scopeId: "workspace" }));
   expect(await critical()).toMatchObject({
     severity: "critical",
-    detail: expect.stringContaining("Codex · Workspace · API key"),
+    detail: expect.stringContaining("Codex · Workspace · OpenAI"),
   });
 });
 

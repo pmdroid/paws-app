@@ -5,8 +5,8 @@ import { openAgentDeviceDialog } from "./agent-device-dialog";
 import { signInOption } from "./agent-sign-in-options";
 import { addAgentNotice, agentName, loadAgents, refreshAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
-import { addedTime, esc } from "./format";
-import { OLD_KEY_NOTE, providerKeyInput, providerKeyRow, type ProviderKey } from "./provider-keys";
+import { esc } from "./format";
+import { providerKeyInput, providerKeyRow, type ProviderKey } from "./provider-keys";
 import { agentAccountsHeader } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import {
@@ -23,12 +23,9 @@ const UNREADABLE_AGENTS =
 export type CentralAccount = {
   id: string;
   agent: string;
-  createdAt: number;
   extraUsage: boolean;
   enabled?: boolean;
   signingIn: boolean;
-  /* Why: A key from before providers. It stays saved until someone removes it, and no work uses it. */
-  oldKey?: true;
   health?: "healthy" | "expiring";
   credential: { refreshedAt: number; runner: string | null; expiresAt?: number } | null;
   usage: AgentAccountUsage | null;
@@ -74,7 +71,6 @@ function limitReached(account: CentralAccount) {
 }
 
 export function accountState(account: CentralAccount) {
-  if (account.oldKey) return ["stopped", "Not used"] as const;
   if (account.enabled === false) return ["stopped", "Disabled"] as const;
   if (account.signingIn) return ["running", "Signing in"] as const;
   if (!account.credential) return ["awaiting_input", "Signed out"] as const;
@@ -150,11 +146,7 @@ function signInOf(account: CentralAccount, view: AccountsView, kind: SignInKind)
   return agent?.signIns.find((method) => method.kind === kind);
 }
 
-/* Why: An older Paws let a member add several accounts of one agent, so the time tells those apart. */
-const addedOn = ({ createdAt }: CentralAccount) => `Added ${addedTime(createdAt)}`;
-
 function accountTitle(account: CentralAccount, view: AccountsView): string {
-  if (account.oldKey) return "API key";
   if (account.signIn) return account.signIn.label;
   const agent = view.agents?.find(({ id }) => id === account.agent);
   const methods = agent?.signIns.filter(({ kind }) => kind !== "browser") ?? [];
@@ -173,7 +165,7 @@ function confirmation(account: CentralAccount, view: AccountsView, busy: string)
           "Keep signed in",
         ]
       : [
-          `Remove this ${name} ${account.oldKey ? "key" : "account"}?`,
+          `Remove this ${name} account?`,
           "Paws stops using it and forgets its sign-in. Runs using it stop at their next request.",
           "remove-confirm",
           "Remove account",
@@ -225,24 +217,21 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
   ].join("")}</div>`;
 }
 
-function accountRow(account: CentralAccount, view: AccountsView, duplicate = false) {
+function accountRow(account: CentralAccount, view: AccountsView) {
   const name = esc(agentName(view.agents ?? [], account.agent));
   const title = esc(accountTitle(account, view));
   const busy = view.busy ? " disabled" : "";
-  const added = addedOn(account);
-  const addedLine = duplicate ? `<p class="ds-hint" data-account-added>${added}</p>` : "";
-  const remove = `<button class="btn compact danger" type="button" data-account-action="remove"${busy}>Remove<span class="sr-only"> the ${name} ${account.oldKey ? "key" : "account"}, ${added}</span></button>`;
   const status = view.canManage ? "" : accountStatus(account, view.runners);
   const statusLine = status ? `<p class="ds-hint" data-account-status>${esc(status)}</p>` : "";
   const error =
     view.rowError?.id === account.id
       ? `<p class="acct-message acct-error" role="alert" data-account-error>${esc(view.rowError.message)}</p>`
       : "";
-  const missing = view.agents && !view.agents.some(({ id }) => id === account.agent);
-  if (account.oldKey || missing) {
+  if (view.agents && !view.agents.some(({ id }) => id === account.agent)) {
+    const remove = `<button class="btn compact danger" type="button" data-account-action="remove"${busy}>Remove<span class="sr-only"> the ${name} account</span></button>`;
     const row = gridRow(
       { className: "acct-row", id: `account-row-${account.id}`, tabIndex: -1 },
-      `<div class="acct-title"><strong>${title}</strong>${addedLine}</div><span class="acct-detail">${account.oldKey ? OLD_KEY_NOTE : "Agent not installed"}</span><span></span><div class="acct-manage">${view.canManage ? remove : ""}</div>`,
+      `<div class="acct-title"><strong>${title}</strong></div><span class="acct-detail">Agent not installed</span><span></span><div class="acct-manage">${view.canManage ? remove : ""}</div>`,
     );
     return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && view.removing === account.id ? confirmation(account, view, busy) : ""}</li>`;
   }
@@ -260,7 +249,7 @@ function accountRow(account: CentralAccount, view: AccountsView, duplicate = fal
       ? '<p class="ds-hint">Runs skip this account</p>'
       : `${expiry}${renew}${accountUsage(account)}`;
   const manage = view.canManage
-    ? `<button class="btn compact" type="button" data-account-manage data-account-action="${open ? "close" : "open"}" aria-expanded="${open}" aria-label="${open ? "Close" : "Manage"} ${name}${duplicate ? `, ${added}` : ""}">${open ? "Close" : "Manage"}</button>`
+    ? `<button class="btn compact" type="button" data-account-manage data-account-action="${open ? "close" : "open"}" aria-expanded="${open}" aria-label="${open ? "Close" : "Manage"} ${name}">${open ? "Close" : "Manage"}</button>`
     : "";
   const row = gridRow(
     {
@@ -270,7 +259,7 @@ function accountRow(account: CentralAccount, view: AccountsView, duplicate = fal
       role: "group",
       "aria-label": `${agentName(view.agents ?? [], account.agent)} account`,
     },
-    `<div class="acct-title"><strong>${title}</strong>${usageUpdated(account)}${addedLine}${duplicate && view.canManage && !open ? remove : ""}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
+    `<div class="acct-title"><strong>${title}</strong>${usageUpdated(account)}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
   );
   const panel = open || [view.confirm, view.removing].includes(account.id);
   return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy) : ""}</li>`;
@@ -283,13 +272,14 @@ function keyError({ name }: ProviderKey, view: AccountsView): string {
 }
 
 /* Why: Choosing how to sign in adds the account, so there is nothing else to fill in. */
-function signInOptions(agent: InstalledAgent, rows: CentralAccount[], view: AccountsView): string {
-  const enabled = rows.filter((row) => row.enabled !== false);
-  const used = enabled.length
-    ? enabled.some((row) => row.credential || row.signingIn)
-    : rows.length > 0;
+function signInOptions(
+  agent: InstalledAgent,
+  account: CentralAccount | undefined,
+  view: AccountsView,
+): string {
+  const used =
+    account && (account.enabled === false || account.credential !== null || account.signingIn);
   if (!view.canManage || used || !agent.signIns.length) return "";
-  const [account] = enabled;
   const browser = account && view.browser?.id === account.id ? view.browser : null;
   const open = browser && {
     url: browser.url,
@@ -301,9 +291,6 @@ function signInOptions(agent: InstalledAgent, rows: CentralAccount[], view: Acco
   );
   return `<div class="acct-panel" data-sign-in-options="${esc(agent.id)}"${account ? ` data-option-account="${esc(account.id)}"` : ""}>${options.join("")}</div>`;
 }
-
-const DUPLICATES =
-  "Paws needs one account per agent and uses the oldest one first. Remove the ones you don't use.";
 
 export function renderAgentAccountSettings(view: AccountsView): string {
   const message = view.error
@@ -320,11 +307,8 @@ export function renderAgentAccountSettings(view: AccountsView): string {
   const groups = [...agents, ...Array.from(removed, (id) => ({ id, signIns: null }))]
     .map((agent) => {
       const { id, signIns } = agent;
-      const all = accounts.filter((account) => account.agent === id);
-      const oldKeys = all.filter((account) => account.oldKey);
-      const rows = all.filter((account) => !account.oldKey);
+      const account = accounts.find((row) => row.agent === id);
       const off = view.offAgents?.includes(id);
-      const duplicates = rows.length > 1;
       const note = off
         ? "Off for this workspace"
         : !view.agents
@@ -333,13 +317,11 @@ export function renderAgentAccountSettings(view: AccountsView): string {
             ? "This agent is not installed. Its saved accounts cannot run."
             : !signIns.length
               ? "This agent has no login of its own."
-              : duplicates
-                ? DUPLICATES
-                : "";
-      const options = signIns && !off ? signInOptions(agent as InstalledAgent, rows, view) : "";
-      if (!all.length && !note && !options) return "";
-      const list = all.length
-        ? `<ol class="acct-list" data-agent-group="${esc(id)}">${rows.map((row) => accountRow(row, view, duplicates)).join("")}${oldKeys.map((row) => accountRow(row, view)).join("")}</ol>`
+              : "";
+      const options = signIns && !off ? signInOptions(agent as InstalledAgent, account, view) : "";
+      if (!account && !note && !options) return "";
+      const list = account
+        ? `<ol class="acct-list" data-agent-group="${esc(id)}">${accountRow(account, view)}</ol>`
         : "";
       return `<section class="acct-group">${settingsSection(agentName(agents, id))}${note && `<p class="acct-message">${note}</p>`}${list}${options}</section>`;
     })
@@ -437,8 +419,11 @@ export function createAgentAccountSettings(): {
         await load().catch((failed) =>
           journalCaught(failed, "agent-account-settings.run.load", null),
         );
+      const drawn =
+        id?.startsWith(providerKeyInput("")) || view.accounts?.some((account) => account.id === id);
       if (
         id &&
+        drawn &&
         ((status === 403 && NOT_YOURS.has(message)) ||
           id.startsWith(providerKeyInput("")) ||
           view.browser?.id === id)
@@ -454,7 +439,7 @@ export function createAgentAccountSettings(): {
   const accountFor = async (agent: string, id: string | undefined) => {
     if (id) return id;
     const created = await request<{ id: string }>("/api/runners/agent-accounts", "POST", { agent });
-    const account = { agent, createdAt: Date.now(), extraUsage: false, signingIn: false };
+    const account = { agent, extraUsage: false, signingIn: false };
     view.accounts = [
       ...(view.accounts ?? []),
       { ...account, id: created.id, credential: null, usage: null },
@@ -516,6 +501,8 @@ export function createAgentAccountSettings(): {
         "Starting sign-in…",
         async () => {
           const account = await accountFor(agent, id);
+          // Why: The terms may have been accepted in another tab since the list was read.
+          await load();
           const added = view.accounts?.find((entry) => entry.id === account);
           const terms = added && signInOf(added, view, "browser")?.notice;
           const asks = Boolean(terms && !added?.noticeAccepted);

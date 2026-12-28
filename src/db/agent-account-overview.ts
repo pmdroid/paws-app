@@ -1,7 +1,7 @@
 import { providerUsageSteps } from "./account-provider-usage";
 import { agentAuthFailureSteps } from "./agent-auth";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { AgentAccountError, listAgentBindingsSteps, OLD_KEY_METHOD } from "./agent-accounts";
+import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
 import {
   agentCredentialSecretJoin,
   putAgentCredentialSecretSteps,
@@ -14,14 +14,12 @@ import type { RunnerAgentLimit } from "./runners";
 export type AgentAccountOverview = {
   id: string;
   agent: string;
-  /* Why: A member can still have two accounts of one agent from an older Paws. Only this tells them apart. */
-  createdAt: number;
   extraUsage: boolean;
   enabled: boolean;
   signingIn: boolean;
   signIn?: { id: string; label: string };
-  /* Invariant: Set only on an API key: the provider it belongs to, or the method of a key from before providers. */
-  keyMethod?: string;
+  /* Invariant: Set only on an API key of an inference provider. */
+  apiKey?: true;
   noticeAccepted?: true;
   credential: { refreshedAt: number; runner: string | null } | null;
   usage: {
@@ -54,7 +52,6 @@ export function* agentAccountOverviewSteps(
       .select({
         id: a.id,
         agent: a.agent,
-        createdAt: a.createdAt,
         extraUsage: a.extraUsage,
         enabled: a.enabled,
         auth: a.auth,
@@ -140,11 +137,10 @@ export function* agentAccountOverviewSteps(
   return accounts.map((row) => ({
     id: row.id,
     agent: row.agent,
-    createdAt: row.createdAt,
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
-    ...(row.auth === "api_key" ? { keyMethod: row.signInMethod ?? OLD_KEY_METHOD } : {}),
+    ...(row.auth === "api_key" ? { apiKey: true as const } : {}),
     ...(row.noticeAcceptedAt === null ? {} : { noticeAccepted: true as const }),
     ...signInView(signInOf(row), allowances.get(row.id)),
     credential:

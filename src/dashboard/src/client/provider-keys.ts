@@ -22,8 +22,6 @@ const STATES = {
   "not-installed": ["attention", "Not installed"],
 } as const;
 
-export const OLD_KEY_NOTE = "Not used any more. Save the key under Providers.";
-
 const both = new Intl.ListFormat("en", { type: "conjunction" });
 
 function hint({ state, saved, agents }: ProviderKey): string {

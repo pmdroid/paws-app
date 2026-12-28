@@ -293,26 +293,6 @@ test("capacity excludes ownerless workspace API keys even when no personal accou
   expect((await reader(db).capacity(scope())).accounts).toEqual([]);
 });
 
-test("capacity leaves out a key saved before providers, which no work can use", async () => {
-  const db = await workspace();
-  const key = (signInMethod: string | null) => ({
-    id: `key-${signInMethod}`,
-    workspaceId: "ws",
-    ownerUserId: "member",
-    agent: signInMethod === "north" ? "codex" : "claude",
-    auth: "api_key" as const,
-    label: `Key ${signInMethod}`,
-    signInMethod,
-    createdAt: NOW,
-    updatedAt: NOW,
-  });
-  await seed(db, (q) =>
-    q.orm.insert(q.t.agentAccount).values([key(null), key("api-key"), key("north")]),
-  );
-  const { accounts } = await reader(db).capacity(scope());
-  expect(accounts.map(({ agent }) => agent)).toEqual(["codex"]);
-});
-
 test("private Linear follow-ups follow live team access, including nested and started work", async () => {
   await checkPrivacy("session");
 });

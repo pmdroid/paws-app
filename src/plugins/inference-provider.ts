@@ -6,12 +6,9 @@ const protocols: readonly string[] = INFERENCE_PROTOCOLS;
 
 /* Security: Keys go to these addresses, so each is checked before the plugin starts. */
 export function inferenceProviderProblem({
-  definition: { name },
   endpoints,
   key,
-}: Pick<InferenceProvider, "definition" | "endpoints" | "key">) {
-  // Why: Keys saved before providers existed are stored under this name, and nothing uses them.
-  if (name === "api-key") return "A provider can't be named api-key.";
+}: Pick<InferenceProvider, "endpoints" | "key">) {
   const entries = Object.entries(endpoints);
   if (!entries.length) return "The provider names no address.";
   for (const [protocol, address] of entries) {

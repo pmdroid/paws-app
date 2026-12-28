@@ -14,7 +14,6 @@ const account = (
 ) => ({
   id,
   agent,
-  createdAt: at("2026-09-14T09:00:00.000Z"),
   extraUsage: false,
   signingIn: false,
   credential: { refreshedAt: minutesAgo(40), runner: null },
@@ -56,14 +55,12 @@ const states = [
       expiresAt: at("2026-10-12T09:00:00.000Z"),
     },
   },
-  account("A3", "claude", { credential: null, createdAt: at("2026-08-03T09:00:00.000Z") }),
   account("A4", "codex", {
     usage: {
       observedAt: minutesAgo(3),
       limits: [{ window: "Weekly", usedPercent: 100, resetsAt: at("2026-10-09T20:35:00.000Z") }],
     },
   }),
-  account("A5", "codex", { oldKey: true }),
   plan,
 ];
 const sample = account("A7", "sample-agent");

@@ -199,43 +199,36 @@ describePglite((connect) => {
         .insert(q.t.workspaceUser)
         .values({ id: "owner", linearUserId: "owner", name: "Ada", email: "ada@test.invalid" }),
     );
-    const create = () =>
-      db.transaction((q) =>
-        createAgentAccountSteps(q, {
-          ownerUserId: "owner",
-          workspaceId: "acme",
-          agent: "claude",
-          now: NOW,
-        }),
-      );
-    const old = (id: string, ownerUserId: string | null, key: object = {}) =>
+    const mine = await db.transaction((q) =>
+      createAgentAccountSteps(q, {
+        ownerUserId: "owner",
+        workspaceId: "acme",
+        agent: "claude",
+        now: NOW,
+      }),
+    );
+    const add = (id: string, ownerUserId: string | null, key: object = {}) =>
       seed(db, (q) =>
         q.orm.insert(q.t.agentAccount).values({
           id,
           workspaceId: "acme",
           ownerUserId,
           agent: "codex",
-          label: `Old name ${id}`,
+          label: `Label ${id}`,
           createdAt: NOW,
           updatedAt: NOW,
           ...key,
         }),
       );
     const name = (id: string) => db.run((q) => agentAccountNameSteps(q, id));
-    const mine = await create();
-    // Why: Older Paws versions left more than one account of an agent, so storing a second must work.
-    const second = await create();
-    await old("OLD", "owner");
-    await old("SHARED", null);
-    await old("LEFT", "someone who left");
-    await old("OLD-KEY", "owner", { auth: "api_key", signInMethod: "api-key" });
-    await old("KEY", "owner", { auth: "api_key", signInMethod: "openai", label: "OpenAI" });
+    await add("MEMBER", "owner");
+    await add("SHARED", null);
+    await add("LEFT", "someone who left");
+    await add("KEY", "owner", { auth: "api_key", signInMethod: "openai", label: "OpenAI" });
     expect(await name(mine.id)).toBe("Claude · Ada");
-    expect(await name(second.id)).toBe("Claude · Ada");
-    expect(await name("OLD")).toBe("Codex · Ada");
+    expect(await name("MEMBER")).toBe("Codex · Ada");
     expect(await name("SHARED")).toBe("Codex · Workspace");
     expect(await name("LEFT")).toBe("Codex");
-    expect(await name("OLD-KEY")).toBe("Codex · Ada · API key");
     expect(await name("KEY")).toBe("Codex · Ada · OpenAI");
     expect(await name("unknown")).toBeNull();
   });

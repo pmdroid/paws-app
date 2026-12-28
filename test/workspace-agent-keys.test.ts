@@ -105,7 +105,6 @@ test("workspace keys are checked by their provider and stored encrypted without 
         changed?: boolean;
         machines?: boolean;
         keys?: unknown;
-        oldKeys?: unknown;
       };
       return { status: response.status, ...answer };
     };
@@ -173,7 +172,6 @@ test("workspace keys are checked by their provider and stored encrypted without 
           agents: ["Codex", "OpenCode"],
         },
       ],
-      oldKeys: [],
     });
     expect(await payer("PUT", { payer: "workspace", from: "workspace" })).toMatchObject({
       status: 409,

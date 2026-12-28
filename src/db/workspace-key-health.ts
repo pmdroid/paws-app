@@ -1,6 +1,5 @@
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
-import { OLD_KEY_METHOD } from "./agent-accounts";
 import {
   agentAuthFailureSteps,
   claimAgentAuthSteps,
@@ -110,7 +109,6 @@ export function* failedWorkspaceKeysSteps(q: Q, workspaceId?: string): Steps<Fai
       .where(
         and(
           workspaceKeyWhere(q),
-          ne(a.signInMethod, OLD_KEY_METHOD),
           workspaceId === undefined ? undefined : eq(a.workspaceId, workspaceId),
         ),
       )

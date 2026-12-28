@@ -579,12 +579,9 @@ describePglite((connect) => {
       await s.keyOf(accountId, agent === "claude" ? "anthropic" : "openai");
       expect(await one.ask()).toEqual({ state: "ready", version: 1, files: key } as never);
       expect((await one.poll())[0]?.credential?.version).toBe(1);
-      // Security: An older key names no provider, so Paws can't know where the agent would send it.
-      for (const other of ["north", "api-key"]) {
-        await s.keyOf(accountId, other);
-        expect(await one.poll()).toEqual([]);
-        await expect(one.ask()).rejects.toThrow(RunnerWorkFencedError);
-      }
+      await s.keyOf(accountId, "north");
+      expect(await one.poll()).toEqual([]);
+      await expect(one.ask()).rejects.toThrow(RunnerWorkFencedError);
     }
   });
 

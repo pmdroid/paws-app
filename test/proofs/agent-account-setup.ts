@@ -9,7 +9,7 @@ import { widgetAgent } from "./fixtures/widget-agent";
 import { ACME, type Proof } from "./harness";
 
 const origin = "https://paws.example";
-const line = `You haven't signed in a Claude account with a subscription in Paws yet. Add one in Settings › Agent accounts: ${origin}/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.`;
+const line = `You haven't signed in to Claude in Paws yet. Sign in under Settings › Agent accounts: ${origin}/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.`;
 let runnerId = "";
 export default {
   covers: [
@@ -49,12 +49,20 @@ export default {
       authenticatedAt: Date.now(),
       teamIds: [],
     };
-    const account = await data.createAgentAccount(db, {
-      workspaceId: workspace.id,
-      ownerUserId: userId,
-      agent: "claude",
-      now: principal.authenticatedAt,
+    const api = createAccountManagement({
+      store: db,
+      secretsDir: join(pawsRoot, "secrets"),
+      providers: ownAgents(undefined, async () => true),
     });
+    const accounts = "http://127.0.0.1/api/runners/agent-accounts";
+    // Why: The fixture's runner comes with a signed-in Claude account, and a member has one per agent.
+    const [account] = await db.run((q) => data.listAgentAccountsSteps(q, workspace.id));
+    if (!account) throw new Error("The fixture did not add a Claude account");
+    const signedOut = await api(
+      new Request(`${accounts}/${account.id}/credential`, { method: "DELETE" }),
+      principal,
+    );
+    if (!signedOut?.ok) throw new Error(`Signing out failed (${signedOut?.status})`);
     await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });
     const [item] = await data.listWorkItems(db);
     if (!item) throw new Error("The start did not create an item");
@@ -90,13 +98,8 @@ export default {
         (job) => job.queue === "runner_setup.check" && job.status === "pending",
       );
     await proof.waitFor("the initial setup check to finish", async () => !(await pendingCheck()));
-    const api = createAccountManagement({
-      store: db,
-      secretsDir: join(pawsRoot, "secrets"),
-      providers: ownAgents(undefined, async () => true),
-    });
     const response = await api(
-      new Request(`http://127.0.0.1/api/runners/agent-accounts/${account.id}/token`, {
+      new Request(`${accounts}/${account.id}/token`, {
         method: "PUT",
         body: JSON.stringify({ token: "sk-ant-oat01-good" }),
       }),

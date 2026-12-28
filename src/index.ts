@@ -143,7 +143,6 @@ import {
   convertConfigSettingsSteps,
   settingSectionsStore,
   openPawsStore,
-  duplicateAgentAccountsSteps,
   PgliteInUseError,
   type PawsStore,
   prepareShutdown,
@@ -888,10 +887,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   await importLinearUploadManifests(store, paths.secretsDir);
   const linearArtifactObjects = () => sharedObjects;
   await store.run(clearUsagePausesSteps);
-  for (const duplicate of await store.run(duplicateAgentAccountsSteps))
-    journal(
-      `Member ${duplicate.ownerUserId} has ${duplicate.count} ${duplicate.agent} ${duplicate.provider ? `keys for ${duplicate.provider}` : "accounts"} in workspace ${duplicate.workspaceId}. Remove all but one.`,
-    );
   const sourceEnv = integrationEnvironment(envSource);
   const instance = await store.run((q) =>
     registerInstanceSteps(q, {

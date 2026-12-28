@@ -8,12 +8,10 @@ import {
   type CentralAccount,
 } from "./agent-account-settings";
 
-const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-28T12:00:00.000Z");
 const account = (id: string, agent: string, change: Partial<CentralAccount> = {}) => ({
   id,
   agent,
-  createdAt: NOW - DAY,
   extraUsage: false,
   signingIn: false,
   credential: { refreshedAt: NOW, runner: null },
@@ -88,31 +86,6 @@ test("a plugin's text can't add markup, and only an https link is drawn", () => 
   }
 });
 
-test("several accounts of one agent from an older Paws are told apart and can be removed", () => {
-  const page = render([
-    account("A1", "claude"),
-    account("A2", "claude", { createdAt: NOW - DAY - 5 * 60_000 }),
-    account("A3", "codex"),
-  ]);
-  const rows = ["A1", "A2", "A3"].map((id) => page.querySelector(`[data-account-id="${id}"]`)!);
-  const added = rows.map((row) => row.querySelector("[data-account-added]")?.textContent);
-  expect(added[0]).toStartWith("Added ");
-  expect(added[1]).not.toBe(added[0]);
-  expect(added[2]).toBeUndefined();
-  const removes = rows.map((row) => Boolean(row.querySelector('[data-account-action="remove"]')));
-  expect(removes).toEqual([true, true, false]);
-  expect(page.textContent).toContain("Remove the ones you don't use.");
-});
-
-test("a disabled duplicate doesn't hide how to sign in to the other account", () => {
-  const page = render([
-    account("A1", "claude", { enabled: false }),
-    account("A2", "claude", { credential: null }),
-  ]);
-  const shown = page.querySelector('[data-sign-in-options="claude"]');
-  expect(shown?.getAttribute("data-option-account")).toBe("A2");
-});
-
 test("a browser sign-in draws its terms and sign-in page as links only with an https address", () => {
   const browser = (address: string) =>
     render([account("A1", "claude", { credential: null, noticeAccepted: true })], {
@@ -126,16 +99,6 @@ test("a browser sign-in draws its terms and sign-in page as links only with an h
   expect(links(browser("javascript:alert(1)"))).toEqual([]);
   const url = "https://north.example/terms";
   expect(links(browser(url))).toEqual([url, url]);
-});
-
-test("a key from before providers can only be removed", () => {
-  const page = render([account("A1", "codex", { oldKey: true })]);
-  const row = page.querySelector('[data-account-id="A1"]')!;
-  expect(row.textContent).toContain("Not used any more. Save the key under Providers.");
-  expect([...row.querySelectorAll("button")].map((button) => button.dataset.accountAction)).toEqual(
-    ["remove"],
-  );
-  expect(options(page, "codex")).toEqual(["device"]);
 });
 
 test("a provider's key row takes its words from the provider's plugin", () => {

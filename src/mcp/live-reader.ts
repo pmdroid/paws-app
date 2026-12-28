@@ -11,7 +11,6 @@ import {
   runnerFleetOccupancySteps,
   workspaceSessionIdsSteps,
   nativeWorkSteps,
-  OLD_KEY_METHOD,
   itemVisibleWith,
   type AgentAccountOverview,
   type Db,
@@ -239,7 +238,7 @@ function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<Capaci
     at,
     policy.payer.ownerUserId,
   )) {
-    if (!account.enabled || account.keyMethod === OLD_KEY_METHOD) continue;
+    if (!account.enabled) continue;
     const state = yield* accountStateSteps(q, scope.workspaceId, account, at);
     byAgent.set(account.agent, [...(byAgent.get(account.agent) ?? []), state]);
   }

@@ -14,10 +14,8 @@ import {
   bindAgentAccountSteps,
   centralAgentAccountsSteps,
   createAgentAccountSteps,
-  duplicateAgentAccountsSteps,
   listAgentBindingsSteps,
   recordAccountObservationSteps,
-  oldKeyAccountsSteps,
   ownerHasSignedInAgentAccountSteps,
   providerKeyAccountsSteps,
   providerUsageSteps,
@@ -708,106 +706,6 @@ describePglite((connect) => {
     }
   });
 
-  test("a key from before providers is never used, stays saved and can be removed", async () => {
-    const handle = await connect();
-    const { db } = handle;
-    const secretsDir = mkdtempSync(join(tmpdir(), "old-key-"));
-    try {
-      await withoutForeignKeys(db);
-      await seed(db, (q) =>
-        q.orm.insert(q.t.workspace).values({ id: "acme", name: "acme", createdAt: NOW }),
-      );
-      await seed(db, (q) =>
-        q.orm.insert(q.t.workspaceMember).values({
-          workspaceId: "acme",
-          userId: "ada",
-          role: "admin",
-          source: "manual",
-          active: 1,
-          checkedAt: NOW,
-        }),
-      );
-      const old = async (ownerUserId: string | null, signInMethod: string | null) => {
-        const { id } = await db.transaction((q) =>
-          createAgentAccountSteps(q, {
-            workspaceId: "acme",
-            ownerUserId: "ada",
-            agent: "codex",
-            now: NOW,
-          }),
-        );
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.agentAccount)
-            .set({ ownerUserId, auth: "api_key", signInMethod })
-            .where(eq(q.t.agentAccount.id, id)),
-        );
-        await seed(
-          db,
-          (q) =>
-            q.orm.insert(q.t.agentAccountCredential).values({
-              accountId: id,
-              agent: "codex",
-              ciphertext: "",
-              version: 1,
-              updatedAt: NOW,
-            }),
-          sealedCredentialSecret(id, NOW),
-        );
-        return id;
-      };
-      const mine = [await old("ada", "api-key"), await old("ada", null)];
-      const shared = await old(null, "api-key");
-      const agents = ownAgents();
-      const { providers: inferenceProviders } = testInferenceProviders([]);
-      await shareProviderKeys({ store: db, secretsDir, inferenceProviders, agents: () => agents });
-      const api = createAccountManagement({
-        store: db,
-        secretsDir,
-        now: () => NOW,
-        providers: agents,
-        inferenceProviders,
-      });
-      const send = async (method: string, path: string, who = principal) => {
-        const url = `http://localhost/api/runners/agent-accounts${path}`;
-        const response = (await api(new Request(url, { method }), who))!;
-        return {
-          status: response.status,
-          body: (await response.json()) as Record<string, unknown>,
-        };
-      };
-      for (const provider of [undefined, "openai", "north"])
-        for (const workspace of [false, true])
-          expect(
-            await db.run((q) =>
-              ownerHasSignedInAgentAccountSteps(
-                q,
-                { workspaceId: "acme", ownerUserId: "ada", types: {}, workspace },
-                { agent: "codex", ...(provider ? { provider } : {}) },
-              ),
-            ),
-          ).toBe(false);
-      const { accounts } = (await send("GET", "")).body as {
-        accounts: Record<string, unknown>[];
-      };
-      expect(accounts.map(({ id }) => id).toSorted()).toEqual(mine.toSorted());
-      expect(accounts.map(({ oldKey }) => oldKey)).toEqual([true, true]);
-      expect((await send("GET", "/payer")).body.oldKeys).toMatchObject([{ id: shared }]);
-      const member = { ...principal, userId: "bea", role: "member" as const };
-      for (const id of [...mine, shared])
-        expect((await send("DELETE", `/${id}`, member)).status).toBe(403);
-      for (const id of [...mine, shared]) expect((await send("DELETE", `/${id}`)).status).toBe(200);
-      expect((await send("GET", "")).body.accounts).toEqual([]);
-      for (const ownerUserId of ["ada", null])
-        expect(
-          await db.run((q) => oldKeyAccountsSteps(q, { workspaceId: "acme", ownerUserId })),
-        ).toEqual([]);
-    } finally {
-      rmSync(secretsDir, { recursive: true, force: true });
-      await handle.close();
-    }
-  });
-
   test("members add, sign out and toggle extra usage on their own agent accounts", async () => {
     const handle = await connect();
     const { db } = handle;
@@ -862,9 +760,6 @@ describePglite((connect) => {
           now: NOW - 1,
         }),
       );
-      expect((await db.run(duplicateAgentAccountsSteps)).map((row) => row.ownerUserId)).toEqual([
-        "ada",
-      ]);
       expect((await send("PUT", `/${work.id}/extra-usage`, { extraUsage: true })).status).toBe(200);
       expect((await send("POST", `/${home.id}/sign-in`)).status).toBe(400);
       await seed(
@@ -894,7 +789,6 @@ describePglite((connect) => {
         {
           id: home.id,
           agent: "claude",
-          createdAt: NOW - 1,
           extraUsage: false,
           enabled: true,
           signingIn: false,
@@ -904,7 +798,6 @@ describePglite((connect) => {
         {
           id: work.id,
           agent: "claude",
-          createdAt: NOW,
           extraUsage: true,
           enabled: true,
           signingIn: false,

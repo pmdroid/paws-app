@@ -1,6 +1,6 @@
-import { and, asc, eq, isNull, ne, or } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { ulid } from "../core";
-import { OLD_KEY_METHOD, removeAgentAccountSteps } from "./agent-accounts";
+import { removeAgentAccountSteps } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 
 /* Invariant: A null owner is the workspace itself. */
@@ -29,29 +29,11 @@ export function* providerKeyAccountsSteps(
       .select({ id: a.id, agent: a.agent, provider: a.signInMethod, label: a.label })
       .from(a)
       .where(
-        and(
-          ownedKeys(q, owner),
-          provider === undefined
-            ? ne(a.signInMethod, OLD_KEY_METHOD)
-            : eq(a.signInMethod, provider),
-        ),
+        and(ownedKeys(q, owner), provider === undefined ? undefined : eq(a.signInMethod, provider)),
       )
       .orderBy(asc(a.agent), asc(a.id)),
   );
   return rows.map((row) => ({ ...row, provider: row.provider! }));
-}
-
-export function* oldKeyAccountsSteps(q: Q, owner: KeyOwner) {
-  const a = q.t.agentAccount;
-  return yield* q.all(
-    q.orm
-      .select({ id: a.id, agent: a.agent, createdAt: a.createdAt })
-      .from(a)
-      .where(
-        and(ownedKeys(q, owner), or(eq(a.signInMethod, OLD_KEY_METHOD), isNull(a.signInMethod))),
-      )
-      .orderBy(asc(a.agent), asc(a.id)),
-  );
 }
 
 /* Why: Every owner of a saved key, so an agent installed later gets the key at the next start. */
@@ -65,7 +47,7 @@ export function* providerKeyOwnersSteps(q: Q): Steps<(KeyOwner & { provider: str
         provider: a.signInMethod,
       })
       .from(a)
-      .where(and(eq(a.auth, "api_key"), isNull(a.removedAt), ne(a.signInMethod, OLD_KEY_METHOD))),
+      .where(and(eq(a.auth, "api_key"), isNull(a.removedAt))),
   );
   return rows.map((row) => ({ ...row, provider: row.provider! }));
 }

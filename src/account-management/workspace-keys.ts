@@ -4,7 +4,6 @@ import {
   emitJobReady,
   failedWorkspaceKeysSteps,
   lockWorkspaceKeysSteps,
-  oldKeyAccountsSteps,
   providerKeyAccountsSteps,
   setWorkspacePayerSteps,
   workspaceKeyPassedSteps,
@@ -62,15 +61,14 @@ const PayerChange = z.strictObject({ payer: payerSchema, from: payerSchema.optio
 
 async function payerView(principal: WorkspacePrincipal, host: Host) {
   const owner = { workspaceId: principal.workspaceId, ownerUserId: null };
-  const { payer, keys, oldKeys } = await host.store.run(function* (q) {
+  const { payer, keys } = await host.store.run(function* (q) {
     return {
       payer: yield* workspacePayerSteps(q, owner.workspaceId),
       keys: yield* providerKeyStatesSteps(q, owner, host),
-      oldKeys: yield* oldKeyAccountsSteps(q, owner),
     };
   });
   if (!isWorkspaceAdmin(principal.role)) return { payer };
-  return { payer, machines: (await host.canRunWork?.(principal)) ?? false, keys, oldKeys };
+  return { payer, machines: (await host.canRunWork?.(principal)) ?? false, keys };
 }
 
 /* Why: One accepted key is enough. Work that names another provider says that its key is missing. */

@@ -4,7 +4,6 @@ import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import {
   accountsWithoutMethodSteps,
   agentAccountSignInMethodSteps,
-  OLD_KEY_METHOD,
   setAgentAccountAuthSteps,
   setAgentAccountSignInMethodSteps,
   type Db,
@@ -55,13 +54,7 @@ export async function backfillAgentSignIns(
       }
       if ((yield* agentAccountSignInMethodSteps(q, id)) !== null) return;
       const auth = agentCredentialAuth(files);
-      if ((row.auth && row.auth !== auth) || (!row.owner && auth !== "api_key")) return;
-      // Why: Nothing uses a key from before providers, and it must never count as a plan sign-in. That needs no running plugin.
-      if (auth === "api_key") {
-        yield* setAgentAccountAuthSteps(q, id, auth);
-        yield* setAgentAccountSignInMethodSteps(q, id, OLD_KEY_METHOD);
-        return;
-      }
+      if (!row.owner || auth === "api_key" || (row.auth && row.auth !== auth)) return;
       let provider: AgentProvider;
       try {
         provider = resolve(agent);

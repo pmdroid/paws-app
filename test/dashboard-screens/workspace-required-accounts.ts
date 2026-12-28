@@ -9,7 +9,6 @@ const payer = {
     providerKey("anthropic", "ready", ["Claude", "OpenCode"]),
     providerKey("openai", "missing", ["Codex", "OpenCode"]),
   ],
-  oldKeys: [],
 };
 
 const screens = [
@@ -50,7 +49,6 @@ export default [
           providerKey("openai", "refused", ["Codex", "OpenCode"]),
           providerKey("openrouter", "off", ["Claude", "Codex", "OpenCode"]),
         ],
-        oldKeys: [{ id: "A9", agent: "codex", createdAt: Date.parse("2026-11-02T09:00:00.000Z") }],
       },
     },
   },

@@ -1,6 +1,5 @@
 import { eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { RETIRED_AGENT_NAMES, SUPPORTED_AGENTS } from "../core";
-import { OLD_KEY_METHOD } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 import { runnerAgentLabel } from "./runner-agents";
 
@@ -14,7 +13,7 @@ function accountHolderSql(q: Q): SQL<string> {
     .select({ name: memberNameSql(u) })
     .from(u)
     .where(eq(u.id, a.ownerUserId));
-  return sql<string>`concat_ws(' · ', case when ${a.ownerUserId} is null then 'Workspace' else (${member}) end, case when ${a.auth} = 'api_key' then case when coalesce(${a.signInMethod}, ${OLD_KEY_METHOD}) = ${OLD_KEY_METHOD} then 'API key' else ${a.label} end end)`;
+  return sql<string>`concat_ws(' · ', case when ${a.ownerUserId} is null then 'Workspace' else (${member}) end, case when ${a.auth} = 'api_key' then ${a.label} end)`;
 }
 
 export function agentAccountNameSql(q: Q): SQL<string | null> {

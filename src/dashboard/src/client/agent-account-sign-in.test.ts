@@ -28,7 +28,6 @@ let refuse: boolean;
 const account = (id: string): CentralAccount => ({
   id,
   agent: "claude",
-  createdAt: 1,
   extraUsage: false,
   signingIn: false,
   credential: null,

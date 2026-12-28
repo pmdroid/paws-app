@@ -7,10 +7,6 @@ import {
   type AgentAccountOverview,
   agentAccountRouteSteps,
   agentCredentialCiphertextSteps,
-  lockWorkspaceKeysSteps,
-  OLD_KEY_METHOD,
-  oldKeyAccountsSteps,
-  stillWorkspaceAdminSteps,
   bindToOwnerRunnersSteps,
   getAgentAccountSteps,
   agentAccountOverviewSteps,
@@ -167,19 +163,6 @@ export function createAccountManagement(
       return login?.kind === "token" || login?.kind === "device" ? { signIn: login.kind } : {};
     };
     try {
-      const removes = accountId !== undefined && !action && method === "DELETE";
-      if (removes && isWorkspaceAdmin(principal.role)) {
-        const owner = { workspaceId, ownerUserId: null };
-        const removed = await store.transaction(function* (q) {
-          yield* lockWorkspaceKeysSteps(q, workspaceId);
-          if (!(yield* oldKeyAccountsSteps(q, owner)).some(({ id }) => id === accountId))
-            return false;
-          if (!(yield* stillWorkspaceAdminSteps(q, { workspaceId, userId }))) return false;
-          yield* removeAgentAccountSteps(q, { workspaceId, accountId, now: now() });
-          return true;
-        });
-        if (removed) return json({ ok: true });
-      }
       const requireOwner = async (id: string) => {
         const account = await store.run((q) => getAgentAccountSteps(q, workspaceId, id));
         if (!belongsToMember(account))
@@ -188,8 +171,7 @@ export function createAccountManagement(
             "Agent account belongs to another member",
           );
         const signIn = await store.run((q) => agentAccountRouteSteps(q, id));
-        const oldKey = (signIn?.method ?? OLD_KEY_METHOD) === OLD_KEY_METHOD;
-        if (signIn?.auth === "api_key" && !(removes && oldKey))
+        if (signIn?.auth === "api_key")
           throw new AgentAccountError(
             "invalid",
             "This is an API key. Save or remove keys under Providers.",
@@ -221,9 +203,8 @@ export function createAccountManagement(
           agentAccountOverviewSteps(q, workspaceId, now(), userId),
         );
         const metadata = await store.transaction(function* (q) {
-          function* details({ keyMethod, ...account }: AgentAccountOverview) {
+          function* details(account: AgentAccountOverview) {
             const { agent, id } = account;
-            if (keyMethod !== undefined) return { ...account, usage: null, oldKey: true };
             const unavailable = () => ({
               ...account,
               usage: { limits: [], observedAt: now(), unavailable: "Agent not installed" },
@@ -287,9 +268,7 @@ export function createAccountManagement(
             }
           }
           const result = [];
-          for (const account of accounts)
-            if (account.keyMethod === undefined || account.keyMethod === OLD_KEY_METHOD)
-              result.push(yield* details(account));
+          for (const account of accounts) if (!account.apiKey) result.push(yield* details(account));
           const installed = q.agentProviders?.();
           const ids = new Set(
             [...(installed?.keys() ?? []), ...result.map((a) => a.agent)].filter(

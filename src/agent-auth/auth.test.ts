@@ -841,10 +841,10 @@ test("a stored grant with its device code in settings is moved to the secret sto
   expect(s.fake.calls.at(-1)).toContain("/deviceauth/token");
 });
 
-test("backfill records old member and workspace methods once without replacing credentials", async () => {
+test("backfill records old member methods once without replacing credentials", async () => {
   const s = await setup(true);
   const cases = [
-    ["workspace-key", "claude", ".paws/api-key.json", "api-key", null],
+    ["key", "claude", ".paws/api-key.json", null, "user"],
     ["oauth", "claude", ".claude/.credentials.json", null, "user"],
     ["settings", "claude", ".claude/.claude.json", null, "user"],
     ["setup", "claude", ".claude/paws-oauth.json", "setup-token", "user"],
@@ -903,7 +903,6 @@ test("backfill records old member and workspace methods once without replacing c
   const accounts = await s.db.run((q) =>
     agentAccountOverviewSteps(q, "workspace", s.now(), "user"),
   );
-  expect(accounts.some((a) => a.id === "workspace-key")).toBe(false);
   expect(accounts.find((a) => a.id === s.id)?.credential).toBeTruthy();
 });
 
