@@ -173,6 +173,18 @@ function processStat(proc: string, entry: string): ProcessStat | undefined {
   };
 }
 
+/* Why: Turns, Docker and the user manager run as the runner's user outside its process tree. A
+ * process in any other cgroup outlived its turn.
+ */
+const RUNNER_CGROUP =
+  /\/(?:paws-runner|paws-agent@[0-9A-HJKMNP-TV-Z]{26}|paws-agent-docker|paws-helper-[0-9a-f-]{36}|dbus(?:-broker)?)\.service(?:\/|$)|\/docker-[0-9a-f]{64}\.scope(?:\/|$)|\/user@\d+\.service\/init\.scope$/m;
+
+function inRunnerCgroup(proc: string, pid: number): boolean {
+  return RUNNER_CGROUP.test(
+    attempt(() => readFileSync(join(proc, String(pid), "cgroup"), "utf8")) ?? "",
+  );
+}
+
 export function createStraySampler(proc: string, rootPid: number, uid: number) {
   let previous = new Map<string, { ticks: number; at: number }>();
   return (): RunnerStrayProcess[] => {
@@ -202,7 +214,7 @@ export function createStraySampler(proc: string, rootPid: number, uid: number) {
     const found: RunnerStrayProcess[] = [];
     for (const pid of owned) {
       const stat = table.get(pid)!;
-      if (pid <= 1 || insideRunner(pid)) continue;
+      if (pid <= 1 || insideRunner(pid) || inRunnerCgroup(proc, pid)) continue;
       const key = `${pid}:${stat.started}`;
       seen.set(key, { ticks: stat.ticks, at: uptime });
       const age = Math.max(0, uptime - stat.started / TICKS_PER_SECOND);

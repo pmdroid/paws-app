@@ -114,7 +114,6 @@ async function turn(
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     launch: {
       command: process.execPath,
       args: [fakeAgent, join(root, "trace.json"), script],

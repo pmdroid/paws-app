@@ -121,7 +121,6 @@ if(phase!=="acp"){
       workRoot,
       home,
       signal,
-      resultsGid: process.getgid!(),
       launch: {
         command: process.execPath,
         args: [

@@ -157,7 +157,7 @@ describe("runner failure causes", () => {
     const cases: [string, string][] = [
       [tempFile(`{ ${secret}, oops }`), "Runner configuration is not valid JSON."],
       [
-        tempFile(JSON.stringify({ controlPlaneUrl: 1, runnerApiUrl: "x", [TOKEN]: TOKEN })),
+        tempFile(JSON.stringify({ controlPlaneUrl: 1, [TOKEN]: TOKEN })),
         "Runner configuration has invalid fields: controlPlaneUrl, an unknown key.",
       ],
       [
@@ -174,16 +174,13 @@ describe("runner failure causes", () => {
     }
   });
 
-  test("a configuration without agentUser runs agents as paws-agent; an explicit value stays", () => {
+  test("a configuration with a key this version does not know is refused", () => {
     const base = {
       controlPlaneUrl: "https://paws.example",
-      runnerApiUrl: "https://runners.example",
     };
-    const load = (value: object) =>
-      loadConfig(tempFile(JSON.stringify(value)), process.getuid!()).agentUser;
-    expect(load(base)).toBe("paws-agent");
-    expect(load({ ...base, agentUser: "runner" })).toBe("runner");
-    expect(load({ ...base, agentUser: "paws-agent" })).toBe("paws-agent");
+    const load = (value: object) => loadConfig(tempFile(JSON.stringify(value)), process.getuid!());
+    expect(load(base).controlPlaneUrl).toBe(base.controlPlaneUrl);
+    expect(() => load({ ...base, retiredSetting: "value" })).toThrow("an unknown key");
   });
 
   test("the token value never appears in any cause", () => {

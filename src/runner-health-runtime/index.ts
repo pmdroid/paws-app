@@ -14,7 +14,7 @@ import { createHealthStore } from "./health-ddl";
 import { healthExecution } from "./health-schema";
 import { RunnerRequestError, type RunnerDaemon } from "../runner-daemon";
 import {
-  createDirectWorkerSupervisor,
+  createWorkerSupervisor,
   publishRunnerHelperRepository,
   publishRunnerJob,
   readRunnerCredentials,
@@ -24,7 +24,6 @@ import {
   type RunnerResults,
   type RunnerSpool,
 } from "../runner-execution";
-import type { RunnerAgentUser } from "../runner-protocol";
 import {
   RUNNER_HELPER_REPOSITORIES,
   RunnerCommandSchema,
@@ -111,7 +110,6 @@ export async function openRunnerHealthRuntime(options: {
     >;
   spool: RunnerSpool;
   results: RunnerResults;
-  agentUser?: RunnerAgentUser;
   conversations?: () => number;
   broker?: RunnerBrokerClient;
   now?: () => number;
@@ -140,11 +138,10 @@ export async function openRunnerHealthRuntime(options: {
       .run();
   const broker =
     options.broker ??
-    createDirectWorkerSupervisor({
+    createWorkerSupervisor({
       stateRoot: join(options.root, "workers"),
       spool: options.spool,
       results: options.results,
-      agentUser: options.agentUser,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
       prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
     });
@@ -586,7 +583,7 @@ export async function openRunnerHealthRuntime(options: {
     }
     return "held";
   }
-  async function step(admit: boolean) {
+  async function step() {
     postWriteFailures();
     for (const entry of [...talks.values()])
       if ((await advance(entry)) !== "held") talks.delete(entry.id);
@@ -597,7 +594,7 @@ export async function openRunnerHealthRuntime(options: {
       slot = outcome === "released";
     }
     const room = talks.size < (options.conversations?.() ?? 0);
-    if (!admit || closed || (!slot && !room)) return;
+    if (closed || (!slot && !room)) return;
     await options.daemon.pollHelperCommands?.();
     if (slot) await options.daemon.pollCommands();
     if (closed) return;
@@ -778,9 +775,9 @@ export async function openRunnerHealthRuntime(options: {
         commandId: entry.command.id,
       })),
     }),
-    tick(admit = true) {
+    tick() {
       if (closed) return Promise.reject(new Error("Runner health runtime is closed"));
-      ticking ??= step(admit).finally(() => {
+      ticking ??= step().finally(() => {
         ticking = undefined;
       });
       return ticking;

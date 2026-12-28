@@ -83,7 +83,6 @@ SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 ASSETS = {
     "agents.json",
     "paws-agent@.service",
-    "paws-agent-sweep@.service",
     "paws-runner.service",
     "paws-runner-agents.path",
     "paws-runner-agents.service",

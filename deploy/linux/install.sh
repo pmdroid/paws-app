@@ -210,13 +210,12 @@ docker_engine=""
 if command -v dockerd >/dev/null 2>&1; then
   docker_engine=1
 fi
-if [ -z "$docker_access" ] && [ -n "$docker_engine" ] && [ ! -e /etc/systemd/system/paws-docker.service ] \
-  && [ ! -e /etc/systemd/system/paws-agent-docker.service ] \
+if [ -z "$docker_access" ] && [ -n "$docker_engine" ] \
   && [ ! -e /etc/systemd/user/paws-agent-docker.service ] \
   && ( : < /dev/tty ) 2>/dev/null; then
   printf '%s\n' \
     "Docker Engine is installed on this host. Agent jobs can get rootless Docker: a separate Docker" \
-    "daemon that runs as the account agents run as (paws-agent by default), not as root, without the docker group. It needs" \
+    "daemon that runs as paws-runner, the account agents run as, not as root, without the docker group. It needs" \
     "the rootlesskit, uidmap, slirp4netns and dbus-user-session packages, which this installer adds." > /dev/tty
   printf '%s' "Set up rootless Docker for agent jobs? [y/N] " > /dev/tty
   answer=""

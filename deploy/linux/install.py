@@ -75,30 +75,51 @@ class Journal:
         self.end(name)
 
 
-def adopt_tree(path, uid, gid, mode, directory_mode=None, skip=frozenset(), shallow=frozenset()):
-    """Give path's tree to uid:gid; paths in skip, and everything below them, are left alone. Paths in shallow are adopted without what is below them."""
-    info = path.lstat()
-    os.lchown(path, uid, gid)
-    if stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode):
-        os.chmod(path, mode)
-        if path in shallow:
+def take_over_tree(path, owners, uid, gid):
+    """Give what `owners` hold in path's tree to uid:gid alone. Returns (entries changed, entries left as they are).
+
+    A folder changes after what is in it, so a run that was cut short starts again.
+    """
+    counts = {"changed": 0, "left": 0}
+
+    # Security: Agents wrote these trees. Every step uses an open folder and follows no link, so root changes nothing outside them.
+    def visit(name, parent, device):
+        try:
+            descriptor = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
+        except OSError:
+            counts["left"] += 1
             return
-        for child in path.iterdir():
-            if child in skip:
-                continue
-            child_info = child.lstat()
-            child_mode = stat.S_IMODE(child_info.st_mode)
-            if directory_mode and stat.S_ISDIR(child_info.st_mode):
-                child_mode = directory_mode(child_mode)
-            adopt_tree(child, uid, gid, child_mode, directory_mode, skip, shallow)
+        try:
+            info = os.fstat(descriptor)
+            if info.st_uid not in owners or info.st_dev != (device or info.st_dev):
+                counts["left"] += 1
+                return
+            entry = f"/proc/self/fd/{descriptor}"
+            if stat.S_ISDIR(info.st_mode):
+                folder = os.open(entry, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    for child in os.listdir(folder):
+                        visit(child, folder, info.st_dev)
+                finally:
+                    os.close(folder)
+            mode = stat.S_IMODE(info.st_mode) & 0o700 | (0o700 if stat.S_ISDIR(info.st_mode) else 0)
+            if stat.S_ISLNK(info.st_mode):
+                if (info.st_uid, info.st_gid) == (uid, gid):
+                    return
+                os.chown(name, uid, gid, dir_fd=parent, follow_symlinks=False)
+            elif (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (uid, gid, mode):
+                os.chown(entry, uid, gid)
+                os.chmod(entry, mode)
+            else:
+                return
+            counts["changed"] += 1
+        except (OSError, RecursionError):
+            counts["left"] += 1
+        finally:
+            os.close(descriptor)
 
-
-def group_shared(mode):
-    return (mode & 0o700) | (mode & 0o700) >> 3
-
-
-def group_inherited(mode):
-    return mode & ~stat.S_ISGID
+    visit(path, None, None)
+    return counts["changed"], counts["left"]
 
 
 def unsafe_reason(path, info):
@@ -153,94 +174,85 @@ def write_atomic(path, content, mode, owner=None):
         pathlib.Path(temporary).unlink(missing_ok=True)
 
 
-def approved_docker_gid(groups):
-    """The docker group's id when paws-runner may belong to it: a real group no other name or Paws group shares."""
-    try:
-        docker = grp.getgrnam(DOCKER_GROUP)
-    except KeyError:
-        return None
-    if docker.gr_gid <= 0 or docker.gr_gid in groups.values():
-        return None
-    if any(group.gr_gid == docker.gr_gid and group.gr_name != DOCKER_GROUP for group in grp.getgrall()):
-        return None
-    return docker.gr_gid
-
-
-def service_groups():
-    groups = {}
-    for name in ("paws-runner", "paws-agent", "paws-results", "paws-check-input"):
-        try:
-            groups[name] = grp.getgrnam(name).gr_gid
-        except KeyError:
-            pass
-    return groups
-
-
-STATE_DIRECTORIES = (
-    ("/var/lib/paws-runner", "paws-runner", "paws-runner", 0o700),
-    ("/var/lib/paws-agent", "paws-runner", "paws-agent", 0o2770),
-    ("/var/lib/paws-runner-spool", "paws-runner", "paws-agent", 0o2750),
-    ("/var/lib/paws-agent-results", "paws-runner", "paws-results", 0o2770),
-)
+RUNNER = "paws-runner"
+# Why: Hosts that ran agents as a second account keep it, but nothing runs as it any more.
+FORMER_AGENT = "paws-agent"
+STATE_DIRECTORIES = ("/var/lib/paws-runner", "/var/lib/paws-agent", "/var/lib/paws-runner-spool", "/var/lib/paws-agent-results")
+ACCOUNT_HOMES = pathlib.Path("/var/lib/paws-agent/.paws-accounts")
 POLKIT_RULE = pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules")
 RUNNER_CONFIG = pathlib.Path("/etc/paws-runner/config.json")
-SHARED_DIRECTORIES = {"/var/lib/paws-agent": group_shared, "/var/lib/paws-agent-results": group_inherited}
-UNWALKED = frozenset(pathlib.Path("/var/lib/paws-agent", name) for name in ("work", ".cache"))
-# Security: Only the agent account may chmod its state. Keep account metadata owned by paws-runner.
-AGENT_STATE = (".bun", ".cache", ".claude", ".claude.json", ".codex", ".config", ".grok", ".local")
+RUNNER_SETTINGS = ("controlPlaneUrl", "allowedRepositories", "serverCa", "concurrency", "conversationConcurrency")
+ISSUE_VM = pathlib.Path("/etc/paws-runner/issue-vm")
 
 
-def state_directories():
-    return [(path, pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid, mode) for path, owner, group, mode in STATE_DIRECTORIES]
-
-
-def validate_state_directories(lstat=os.lstat):
-    for path, uid, gid, mode in state_directories():
+def validate_state_directories(runner, lstat=os.lstat):
+    for path in STATE_DIRECTORIES:
         info = lstat(path)
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_gid != gid or info.st_mode & 0o7777 != mode:
+        if not stat.S_ISDIR(info.st_mode) or (info.st_uid, info.st_gid, info.st_mode & 0o7777) != (runner.pw_uid, runner.pw_gid, 0o700):
             raise ValueError(f"Unsafe runner installation state directory: {path}")
 
 
-def validate_identity_separation():
-    accounts = {}
-    for name in ("paws-runner", "paws-agent"):
+def runner_account():
+    """The paws-runner account, once it is one that agents can run as."""
+    runner = pwd.getpwnam(RUNNER)
+    if runner.pw_uid <= 0 or runner.pw_gid != grp.getgrnam(RUNNER).gr_gid or runner.pw_gid <= 0 or runner.pw_shell != "/usr/sbin/nologin" or runner.pw_dir != "/var/lib/paws-runner":
+        raise ValueError("Unsafe runner service account")
+    # Security: Agents run as this account, so another group's rights would be theirs. On an issue VM that includes docker.
+    allowed = [group.gr_gid for group in grp.getgrall() if group.gr_gid > 0 and (group.gr_name.startswith("paws-") or group.gr_name == DOCKER_GROUP and not ISSUE_VM.exists())]
+    if not {runner.pw_gid, *os.getgrouplist(RUNNER, runner.pw_gid)} <= {*allowed}:
+        raise ValueError("Runner service account has an unrelated supplemental group")
+    return runner
+
+
+def take_over_agent_state(directories=STATE_DIRECTORIES[1:], homes=ACCOUNT_HOMES):
+    """Give the folders agents worked in to paws-runner, on a host where a second account shared them."""
+    runner = pwd.getpwnam(RUNNER)
+    owners = {runner.pw_uid}
+    with contextlib.suppress(KeyError):
+        owners.add(pwd.getpwnam(FORMER_AGENT).pw_uid)
+    changed = left = 0
+    for path in map(pathlib.Path, directories):
         try:
-            accounts[name] = pwd.getpwnam(name)
-        except KeyError:
-            pass
-    groups = service_groups()
-    identifiers = [account.pw_uid for account in accounts.values()]
-    if any(identifier <= 0 for identifier in identifiers) or len(set(identifiers)) != len(identifiers) or any(identifier <= 0 for identifier in groups.values()) or len(set(groups.values())) != len(groups):
-        raise ValueError("Runner service identities must be distinct")
-    private_groups = {groups[name] for name in ("paws-runner", "paws-check-input") if name in groups}
-    allowed_names = {"paws-runner": ("paws-runner", "paws-agent", "paws-results", "paws-check-input"), "paws-agent": ("paws-agent", "paws-results")}
-    # Security: Remove Docker group membership only if this installer recorded adding it.
-    docker = approved_docker_gid(groups)
-    for name, account in accounts.items():
-        membership = set(os.getgrouplist(name, account.pw_gid))
-        if name != "paws-runner" and private_groups & membership:
-            raise ValueError("Untrusted service identity belongs to a private runner group")
-        allowed = {groups[group] for group in allowed_names[name] if group in groups}
-        if name == "paws-runner" and docker is not None:
-            allowed.add(docker)
-        if not membership <= allowed:
-            raise ValueError("Runner service identity has an unrelated supplemental group")
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (runner.pw_uid, runner.pw_gid, 0o700):
+            continue
+        for tree in [homes, path] if homes.is_mount() and homes.parent == path else [path]:
+            counts = take_over_tree(tree, owners, runner.pw_uid, runner.pw_gid)
+            changed, left = changed + counts[0], left + counts[1]
+    if changed or left:
+        print(json.dumps({"event": "agent_state_taken_over", "changed": changed, "left": left}), file=sys.stderr)
 
 
-# Security: Keep agent Docker sockets isolated. Sharing the runner daemon would expose its identity keys and spool.
+def stop_former_agent():
+    """Stop what still runs as the second account: its user manager with its Docker daemon, and its cleanups."""
+    try:
+        account = pwd.getpwnam(FORMER_AGENT)
+    except KeyError:
+        return
+    if (LINGER / FORMER_AGENT).exists():
+        release.command([LOGINCTL, "disable-linger", FORMER_AGENT])
+    failure = run_tool([SYSTEMCTL, "stop", "--", f"user@{account.pw_uid}.service", "paws-agent-sweep@*.service"], timeout=180)
+    if failure is not None:
+        raise ValueError(f"Could not stop what runs as {FORMER_AGENT}: {failure}")
+
+
+# Security: Docker for agents is rootless. The root daemon would make every agent root on this host.
 DOCKER_GROUP = "docker"
 DOCKER_ACCESS_ENV = "PAWS_RUNNER_DOCKER_ACCESS"
 DOCKER_RISK = "Members of the docker group control the Docker daemon, which runs as root: every agent and check this runner executes can then act as root on this host, and the runner's systemd hardening does not contain it."
 DOCKER_PATH = "/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin"
 DOCKER_PREREQUISITES = (("rootlesskit", "rootlesskit"), ("newuidmap", "uidmap"), ("newgidmap", "uidmap"), ("slirp4netns", "slirp4netns"))
 DOCKER_LAUNCHER = pathlib.Path("/usr/lib/paws-runner-package/dockerd-rootless.sh")
-DOCKER_UNIT = pathlib.Path("/etc/systemd/system/paws-docker.service")
+DOCKER_UNIT = pathlib.Path("/etc/systemd/user/paws-agent-docker.service")
 DOCKER_DATA = pathlib.Path("/var/lib/paws-runner-docker")
 DOCKER_SUBORDINATE = {"uid": pathlib.Path("/etc/subuid"), "gid": pathlib.Path("/etc/subgid")}
 DOCKER_SUBORDINATE_COUNT = 65536
-AGENT_DOCKER_UNIT = pathlib.Path("/etc/systemd/user/paws-agent-docker.service")
-AGENT_DOCKER_DATA = pathlib.Path("/var/lib/paws-agent-docker")
-AGENT_DOCKER_TMPFILES = pathlib.Path("/etc/tmpfiles.d/paws-agent-docker.conf")
+DOCKER_RUNTIME = "/run/paws-agent-docker"
+DOCKER_SOCKET = f"{DOCKER_RUNTIME}/docker.sock"
+DOCKER_LOGS = "journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service"
+DOCKER_TMPFILES = pathlib.Path("/etc/tmpfiles.d/paws-agent-docker.conf")
 USER_DELEGATE = pathlib.Path("/etc/systemd/system/user@.service.d/delegate.conf")
 USER_DELEGATE_CONTENT = "[Service]\nDelegate=cpu cpuset io memory pids\n"
 LOGINCTL = "/usr/bin/loginctl"
@@ -253,32 +265,16 @@ USERMOD = "/usr/sbin/usermod"
 GPASSWD = "/usr/bin/gpasswd"
 
 
-def docker_daemons():
-    """The rootless daemon for each agentUser: the account it runs as, its unit, data and runtime directory."""
-    return {
-        "runner": {"account": "paws-runner", "unit": DOCKER_UNIT, "data": DOCKER_DATA, "runtime": "paws-docker", "serves": "runner work"},
-        "paws-agent": {"account": "paws-agent", "unit": AGENT_DOCKER_UNIT, "data": AGENT_DOCKER_DATA, "runtime": "paws-agent-docker", "serves": "agent jobs as paws-agent", "manager": "user"},
-    }
-
-
-def docker_socket(daemon):
-    return f"/run/{daemon['runtime']}/docker.sock"
-
-
-def docker_unit_content(daemon):
-    account, data, runtime = daemon["account"], daemon["data"], daemon["runtime"]
-    user = daemon.get("manager") == "user"
-    unit = f"ConditionUser={account}" if user else "Wants=network-online.target\nAfter=network-online.target"
-    service = "" if user else f"User={account}\nGroup={account}\nRuntimeDirectory={runtime}\nRuntimeDirectoryMode=0700\nEnvironment=XDG_RUNTIME_DIR=/run/{runtime}\n"
+def docker_unit_content():
     return f"""[Unit]
-Description=Rootless Docker daemon for Paws {daemon['serves']}
-{unit}
+Description=Rootless Docker daemon for Paws agent jobs
+ConditionUser={RUNNER}
 
 [Service]
 Type=simple
-{service}Environment=HOME={data}
+Environment=HOME={DOCKER_DATA}
 Environment=PATH={DOCKER_PATH}
-ExecStart={DOCKER_LAUNCHER} --data-root {data}/data --exec-root /run/{runtime}/exec --pidfile /run/{runtime}/docker.pid --host unix://{docker_socket(daemon)} --exec-opt native.cgroupdriver={"systemd" if user else "cgroupfs"}
+ExecStart={DOCKER_LAUNCHER} --data-root {DOCKER_DATA}/data --exec-root {DOCKER_RUNTIME}/exec --pidfile {DOCKER_RUNTIME}/docker.pid --host unix://{DOCKER_SOCKET} --exec-opt native.cgroupdriver=systemd
 Delegate=yes
 KillMode=mixed
 Restart=on-failure
@@ -288,12 +284,12 @@ LimitNPROC=infinity
 TasksMax=infinity
 
 [Install]
-WantedBy={"default.target" if user else "multi-user.target"}
+WantedBy=default.target
 """
 
 
 # Why: Written from the host paths, before a test can point the paths elsewhere.
-DOCKER_UNIT_CONTENTS = {name: docker_unit_content(daemon) for name, daemon in docker_daemons().items()}
+DOCKER_UNIT_CONTENT = docker_unit_content()
 
 
 DOCKER_PROBE = r'''
@@ -352,10 +348,10 @@ def docker_access_choice(environ=os.environ):
     return value or None
 
 
-def docker_report(status, message, changed=False, daemon=None, reachable=None):
+def docker_report(status, message, changed=False, reachable=None):
     report = {"status": status, "changed": changed, "message": message}
-    if daemon is not None:
-        report["agentJobs"] = {"user": daemon["account"], "daemon": daemon["unit"].name, "socket": docker_socket(daemon), "reachable": reachable}
+    if reachable is not None:
+        report["agentJobs"] = {"user": RUNNER, "daemon": DOCKER_UNIT.name, "socket": DOCKER_SOCKET, "reachable": reachable}
     return report
 
 
@@ -367,12 +363,13 @@ def run_tool(arguments, timeout=60):
     return None
 
 
-def docker_probe(account, socket, tries=30):
-    """What an account sees at a rootless socket, waiting up to `tries` seconds for the daemon."""
+def docker_probe(tries=30):
+    """What paws-runner sees at the rootless socket, waiting up to `tries` seconds for the daemon."""
     outcome = "daemon-unavailable"
     for _ in range(tries):
         try:
-            result = subprocess.run(["/usr/sbin/runuser", "--user", account, "--", "/usr/bin/env", "-i", "PATH=" + DOCKER_PATH, "LANG=C.UTF-8", "/usr/bin/python3", "-I", "-B", "-c", DOCKER_PROBE, socket], env=release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            # Security: An agent shares this account. Without the installer's terminal it can't type into it.
+            result = subprocess.run(["/usr/sbin/runuser", "--user", RUNNER, "--", "/usr/bin/env", "-i", "PATH=" + DOCKER_PATH, "LANG=C.UTF-8", "/usr/bin/python3", "-I", "-B", "-c", DOCKER_PROBE, DOCKER_SOCKET], env=release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, start_new_session=True)
         except subprocess.TimeoutExpired:
             return outcome
         outcome = result.stdout.decode(errors="replace").strip() if result.returncode == 0 else "daemon-unavailable"
@@ -442,43 +439,36 @@ def write_if_changed(path, content):
     return True
 
 
-def user_systemctl(daemon, *arguments):
-    return [SYSTEMCTL, "--user", f"--machine={daemon['account']}@", *arguments]
+def user_systemctl(*arguments):
+    return [SYSTEMCTL, "--user", f"--machine={RUNNER}@", *arguments]
 
 
-def remove_rootless_docker(*names):
-    daemons = [docker_daemons()[name] for name in names or docker_daemons()]
-    present = [unit for unit in (daemon["unit"] for daemon in daemons if daemon.get("manager") != "user") if unit.exists() or unit.is_symlink()]
-    for unit in present:
-        run_tool([SYSTEMCTL, "disable", "--now", "--", unit.name])
-        unit.unlink()
-    if present:
-        release.command([SYSTEMCTL, "daemon-reload"])
-    users = [daemon for daemon in daemons if daemon.get("manager") == "user" and (daemon["unit"].exists() or daemon["unit"].is_symlink())]
-    for daemon in users:
-        run_tool(user_systemctl(daemon, "stop", "--", daemon["unit"].name))
-        run_tool([SYSTEMCTL, "--global", "disable", "--", daemon["unit"].name])
-        daemon["unit"].unlink()
-        AGENT_DOCKER_TMPFILES.unlink(missing_ok=True)
-    return bool(present or users)
+def remove_rootless_docker():
+    if not (DOCKER_UNIT.exists() or DOCKER_UNIT.is_symlink()):
+        return False
+    run_tool(user_systemctl("stop", "--", DOCKER_UNIT.name))
+    run_tool([SYSTEMCTL, "--global", "disable", "--", DOCKER_UNIT.name])
+    DOCKER_UNIT.unlink()
+    DOCKER_TMPFILES.unlink(missing_ok=True)
+    return True
 
 
-def start_user_docker(daemon, owner, content):
-    """Run a daemon as a user unit: the delegate drop-in, its socket directory, linger, then the unit. Returns (files changed, failure)."""
-    name, account = daemon["unit"].name, daemon["account"]
+def start_rootless_docker(owner):
+    """Run the daemon as a user unit: the delegate drop-in, its socket directory, linger, then the unit. Returns (files changed, failure)."""
+    name = DOCKER_UNIT.name
     delegate = write_if_changed(USER_DELEGATE, USER_DELEGATE_CONTENT)
-    directory = write_if_changed(AGENT_DOCKER_TMPFILES, f"d /run/{daemon['runtime']} 0700 {account} {account} -\n")
-    unit = write_if_changed(daemon["unit"], content)
+    directory = write_if_changed(DOCKER_TMPFILES, f"d {DOCKER_RUNTIME} 0700 {RUNNER} {RUNNER} -\n")
+    unit = write_if_changed(DOCKER_UNIT, DOCKER_UNIT_CONTENT)
     if delegate:
         release.command([SYSTEMCTL, "daemon-reload"])
     steps = [
-        ([TMPFILES, "--create", str(AGENT_DOCKER_TMPFILES)], 60),
-        ([LOGINCTL, "enable-linger", account], 60),
+        ([TMPFILES, "--create", str(DOCKER_TMPFILES)], 60),
+        ([LOGINCTL, "enable-linger", RUNNER], 60),
         ([SYSTEMCTL, "restart" if delegate else "start", "--", f"user@{owner.pw_uid}.service"], 120),
-        (user_systemctl(daemon, "start", "--", "dbus.socket"), 60),
+        (user_systemctl("start", "--", "dbus.socket"), 60),
         ([SYSTEMCTL, "--global", "enable", "--", name], 60),
-        *([(user_systemctl(daemon, "daemon-reload"), 60)] if unit else []),
-        (user_systemctl(daemon, "restart" if unit or delegate else "start", "--", name), 120),
+        *([(user_systemctl("daemon-reload"), 60)] if unit else []),
+        (user_systemctl("restart" if unit or delegate else "start", "--", name), 120),
     ]
     for arguments, timeout in steps:
         failure = run_tool(arguments, timeout=timeout)
@@ -487,24 +477,19 @@ def start_user_docker(daemon, owner, content):
     return delegate or directory or unit, None
 
 
-def rootless_docker(choice, agent_user=None):
+def rootless_docker(choice):
     """Set up, keep or remove the rootless Docker daemon for agent jobs.
 
-    `grant` sets up the daemon of the account agents run as (agentUser, read from the host config
-    when not given) when Docker Engine and its rootless tools are installed, and removes the other
-    account's; `deny`, or a host without Docker Engine, removes both. Without a choice an existing
-    setup is kept and refreshed. Runs as root after the service identities exist. It never installs a package.
+    `grant` sets it up when Docker Engine and its rootless tools are installed; `deny`, or a host
+    without Docker Engine, removes it. Without a choice an existing setup is kept and refreshed.
+    Runs as root after the service account exists. It never installs a package.
     """
-    # Why: An unreadable config is the runner's to report; agents then run as the default, paws-agent.
-    served, unserved = ("runner", "paws-agent") if (agent_user or configured_agent_user(RUNNER_CONFIG)) == "runner" else ("paws-agent", "runner")
-    daemon, other = docker_daemons()[served], docker_daemons()[unserved]["unit"]
-    account, unit, socket = daemon["account"], daemon["unit"], docker_socket(daemon)
-    logs = f"journalctl _SYSTEMD_USER_UNIT={unit.name}" if daemon.get("manager") == "user" else f"journalctl -u {unit.name}"
+    unit = DOCKER_UNIT.name
     try:
-        owner = pwd.getpwnam(account)
+        owner = pwd.getpwnam(RUNNER)
     except KeyError:
-        return docker_report("missing-account", f"The {account} service account does not exist; install the runner package first.")
-    configured = unit.exists() or other.exists()
+        return docker_report("missing-account", f"The {RUNNER} service account does not exist; install the runner package first.")
+    configured = DOCKER_UNIT.exists()
     if shutil.which("dockerd", path=DOCKER_PATH) is None:
         removed = remove_rootless_docker()
         return docker_report("absent", "Docker Engine is not installed" + ("; removed the rootless Docker daemon for agent jobs." if removed else "; nothing changed."), removed)
@@ -512,8 +497,8 @@ def rootless_docker(choice, agent_user=None):
         removed = remove_rootless_docker()
         intro = "Docker access was declined" if choice == "deny" else "Agent jobs cannot use Docker"
         done = "removed the rootless Docker daemon for agent jobs; its images and data stay" if removed else "nothing changed"
-        return docker_report("declined" if choice == "deny" else "opt-in-required", f"{intro}; {done}. To give agent jobs a rootless Docker daemon of their own: sudo {DOCKER_ACCESS_ENV}=grant dpkg-reconfigure paws-runner", removed)
-    missing = sorted({package for command, package in DOCKER_PREREQUISITES if shutil.which(command, path=DOCKER_PATH) is None} | ({"dbus-user-session"} if daemon.get("manager") == "user" and not DOCKER_USER_BUS.exists() else set()))
+        return docker_report("declined" if choice == "deny" else "opt-in-required", f"{intro}; {done}. To give agent jobs a rootless Docker daemon: sudo {DOCKER_ACCESS_ENV}=grant dpkg-reconfigure paws-runner", removed)
+    missing = sorted({package for command, package in DOCKER_PREREQUISITES if shutil.which(command, path=DOCKER_PATH) is None} | (set() if DOCKER_USER_BUS.exists() else {"dbus-user-session"}))
     if missing:
         return docker_report("missing-prerequisites", f"Rootless Docker for agent jobs needs {', '.join(missing)}; nothing changed. Install them (sudo apt-get install {' '.join(missing)}), then reconfigure the runner.")
     try:
@@ -522,75 +507,55 @@ def rootless_docker(choice, agent_user=None):
         launcher = None
     if launcher is None or hashlib.sha256(launcher).hexdigest() != release.DOCKERD_ROOTLESS_SHA256:
         return docker_report("missing-launcher", f"{DOCKER_LAUNCHER} is missing or not the launcher this package ships; nothing changed. Reinstall the paws-runner package.")
-    # Why: Agents that now run as another account never keep the earlier account's daemon.
-    changed = remove_rootless_docker(unserved)
-    changed = bool(add_subordinate_ids(account)) or changed
-    changed = docker_data_directory(owner, daemon["data"]) or changed
-    if daemon.get("manager") == "user":
-        files, failure = start_user_docker(daemon, owner, DOCKER_UNIT_CONTENTS[served])
-    elif files := write_if_changed(unit, DOCKER_UNIT_CONTENTS[served]):
-        release.command([SYSTEMCTL, "daemon-reload"])
-        failure = run_tool([SYSTEMCTL, "enable", "--", unit.name]) or run_tool([SYSTEMCTL, "restart", "--", unit.name], timeout=120)
-    else:
-        failure = run_tool([SYSTEMCTL, "enable", "--now", "--", unit.name], timeout=120)
+    changed = bool(add_subordinate_ids(RUNNER))
+    changed = docker_data_directory(owner, DOCKER_DATA) or changed
+    files, failure = start_rootless_docker(owner)
     changed = changed or files
     if failure is not None:
-        return docker_report("start-failed", f"Could not start {unit.name}: {failure}. Check {logs}; agent jobs cannot use Docker until it runs.", changed, daemon, False)
-    probe = docker_probe(account, socket)
-    # Why: The other account must not reach it: paws-runner never drives paws-agent's containers, nor the reverse.
-    stranger = docker_daemons()[unserved]["account"]
-    if probe in ("ready", "no-cgroups") and docker_probe(stranger, socket, tries=1) != "permission-denied":
-        return docker_report("not-isolated", f"{stranger} can open {socket}, which only {account} may. Check the mode of /run/{daemon['runtime']} and {logs} before relying on the agentUser isolation.", changed, daemon, True)
+        return docker_report("start-failed", f"Could not start {unit}: {failure}. Check {DOCKER_LOGS}; agent jobs cannot use Docker until it runs.", changed, False)
+    probe = docker_probe()
     if probe == "ready":
-        return docker_report("granted" if changed else "ready", ("Set up" if changed else "Kept") + f" a rootless Docker daemon for agent jobs ({unit.name}, running as {account} at {socket}); new agent jobs get DOCKER_HOST for it.", changed, daemon, True)
+        return docker_report("granted" if changed else "ready", ("Set up" if changed else "Kept") + f" a rootless Docker daemon for agent jobs ({unit}, running as {RUNNER} at {DOCKER_SOCKET}); new agent jobs get DOCKER_HOST for it.", changed, True)
     if probe == "no-cgroups":
-        return docker_report("no-cgroups", no_cgroups_message(daemon), changed, daemon, True)
+        return docker_report("no-cgroups", no_cgroups_message(), changed, True)
     if probe == "daemon-unavailable":
-        return docker_report("daemon-unavailable", f"{unit.name} is enabled, but the daemon at {socket} did not answer. Check {logs}; agent jobs cannot use Docker until it does.", changed, daemon, False)
-    return docker_report(probe, f"{unit.name} is enabled, but {account} could not use the daemon at {socket} ({probe}). Check {logs}.", changed, daemon, False)
+        return docker_report("daemon-unavailable", f"{unit} is enabled, but the daemon at {DOCKER_SOCKET} did not answer. Check {DOCKER_LOGS}; agent jobs cannot use Docker until it does.", changed, False)
+    return docker_report(probe, f"{unit} is enabled, but {RUNNER} could not use the daemon at {DOCKER_SOCKET} ({probe}). Check {DOCKER_LOGS}.", changed, False)
 
 
-def no_cgroups_message(daemon):
-    return f"{daemon['unit'].name} answers at {docker_socket(daemon)}, but its CgroupDriver is none: containers get no memory, CPU or pids limits and kind cannot start. Rootless Docker gets cgroups only from {daemon['account']}'s systemd user manager (linger, dbus-user-session, the systemd cgroup driver, and user@.service delegating cpu cpuset io memory pids); reconfigure the runner with sudo {DOCKER_ACCESS_ENV}=grant dpkg-reconfigure paws-runner."
+def no_cgroups_message():
+    return f"{DOCKER_UNIT.name} answers at {DOCKER_SOCKET}, but its CgroupDriver is none: containers get no memory, CPU or pids limits and kind cannot start. Rootless Docker gets cgroups only from {RUNNER}'s systemd user manager (linger, dbus-user-session, the systemd cgroup driver, and user@.service delegating cpu cpuset io memory pids); reconfigure the runner with sudo {DOCKER_ACCESS_ENV}=grant dpkg-reconfigure paws-runner."
 
 
 def docker_check():
-    """`install.py docker-check`: whether the account agents run as reaches its daemon now, and whether that daemon has cgroups. It changes nothing."""
-    daemon = docker_daemons()["runner" if configured_agent_user(RUNNER_CONFIG) == "runner" else "paws-agent"]
-    probe = docker_probe(daemon["account"], docker_socket(daemon), tries=1)
+    """`install.py docker-check`: whether paws-runner reaches its daemon now, and whether that daemon has cgroups. It changes nothing."""
+    probe = docker_probe(tries=1)
     if probe == "no-cgroups":
-        return docker_report(probe, no_cgroups_message(daemon), daemon=daemon, reachable=True)
+        return docker_report(probe, no_cgroups_message(), reachable=True)
     if probe == "ready":
-        return docker_report(probe, f"{daemon['account']} reaches {daemon['unit'].name} at {docker_socket(daemon)}, and its containers get cgroups.", daemon=daemon, reachable=True)
-    return docker_report(probe, f"{daemon['account']} could not use the daemon at {docker_socket(daemon)} ({probe}).", daemon=daemon, reachable=False)
+        return docker_report(probe, f"{RUNNER} reaches {DOCKER_UNIT.name} at {DOCKER_SOCKET}, and its containers get cgroups.", reachable=True)
+    return docker_report(probe, f"{RUNNER} could not use the daemon at {DOCKER_SOCKET} ({probe}).", reachable=False)
 
 
-def agent_linger(agent_user=None):
-    served, unserved = ("paws-runner", "paws-agent") if (agent_user or configured_agent_user(RUNNER_CONFIG)) == "runner" else ("paws-agent", "paws-runner")
+def runner_linger():
     try:
-        pwd.getpwnam(served)
+        pwd.getpwnam(RUNNER)
     except KeyError:
-        return docker_report("missing-account", f"The {served} service account does not exist; install the runner package first.")
-    changed = False
-    if (LINGER / unserved).exists():
-        failure = run_tool([LOGINCTL, "disable-linger", unserved])
+        return docker_report("missing-account", f"The {RUNNER} service account does not exist; install the runner package first.")
+    changed = not (LINGER / RUNNER).exists()
+    if changed:
+        failure = run_tool([LOGINCTL, "enable-linger", RUNNER], timeout=120)
         if failure is not None:
-            return docker_report("disable-failed", f"Could not turn off linger for {unserved}: {failure}. Turn it off with loginctl disable-linger {unserved}.")
-        changed = True
-    if not (LINGER / served).exists():
-        failure = run_tool([LOGINCTL, "enable-linger", served], timeout=120)
-        if failure is not None:
-            return docker_report("enable-failed", f"Could not turn on linger for {served}: {failure}. Sandboxed helper turns cannot start until {served} has a systemd user manager: run loginctl enable-linger {served}.", changed)
-        changed = True
-    return docker_report("enabled", ("Turned on" if changed else "Kept") + f" linger for {served}, so its systemd user manager runs and sandboxed helper turns can start.", changed)
+            return docker_report("enable-failed", f"Could not turn on linger for {RUNNER}: {failure}. Sandboxed helper turns cannot start until {RUNNER} has a systemd user manager: run loginctl enable-linger {RUNNER}.")
+    return docker_report("enabled", ("Turned on" if changed else "Kept") + f" linger for {RUNNER}, so its systemd user manager runs and sandboxed helper turns can start.", changed)
 
 
-def configure_agent_linger():
+def configure_runner_linger():
     try:
-        report = agent_linger()
+        report = runner_linger()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        report = docker_report("check-failed", f"Could not set up linger for the agent account: {' '.join(str(error).split())[:300]}. Sandboxed helper turns may not start; reconfigure the runner to try again.")
-    print("Agent user manager: " + report["message"], file=sys.stderr)
+        report = docker_report("check-failed", f"Could not set up linger for {RUNNER}: {' '.join(str(error).split())[:300]}. Sandboxed helper turns may not start; reconfigure the runner to try again.")
+    print("Runner user manager: " + report["message"], file=sys.stderr)
     return report
 
 
@@ -660,7 +625,6 @@ def prerequisites():
     if b"--chdir" not in release.command(["/usr/bin/env", "--help"]):
         raise ValueError("GNU env with --chdir is required at /usr/bin/env")
     release.command(["/usr/bin/systemctl", "--version"])
-    validate_identity_separation()
 
 
 def admitted_release(manifest, fingerprint, reinstall=False):
@@ -689,7 +653,7 @@ def admitted_release(manifest, fingerprint, reinstall=False):
 
 def active_executions():
     """The agent and check units still running, as systemctl lists them; raises when systemctl cannot say."""
-    return release.command(["/usr/bin/systemctl", "list-units", "--all", "--state=active,activating,deactivating", "--no-legend", "--no-pager", "--plain", "paws-agent@*.service", "paws-agent-sweep@*.service", "paws-check@*.service", "paws-check-witness@*.service"]).strip()
+    return release.command(["/usr/bin/systemctl", "list-units", "--all", "--state=active,activating,deactivating", "--no-legend", "--no-pager", "--plain", "paws-agent@*.service"]).strip()
 
 
 def refuse_active_executions():
@@ -884,66 +848,24 @@ def asset_target(name):
     return None
 
 
-def default_agent_user(path=RUNNER_CONFIG):
-    """Add `"agentUser": "paws-agent"` to the host config when it names no agent user; an explicit value stays.
-
-    A host without a config yet gets none here: the enrollment command writes it after the package,
-    and the runner reads a missing key as "paws-agent". Returns whether the file changed.
-    """
+def drop_unread_settings(path=RUNNER_CONFIG):
+    """Take settings this release does not read out of the host config, because the runner refuses to start with one."""
     try:
         info = os.lstat(path)
         config = json.loads(release.read_regular(path, 65536))
     except (OSError, ValueError):
         # Why: Missing, or unreadable: the runner reports a bad config itself, and the install leaves it.
-        return False
-    if not isinstance(config, dict) or "agentUser" in config:
-        return False
-    write_atomic(path, (json.dumps({**config, "agentUser": "paws-agent"}) + "\n").encode(), stat.S_IMODE(info.st_mode), (info.st_uid, info.st_gid))
-    return True
+        return []
+    if not isinstance(config, dict):
+        return []
+    dropped = sorted(config.keys() - set(RUNNER_SETTINGS))
+    if dropped:
+        write_atomic(path, (json.dumps({key: value for key, value in config.items() if key not in dropped}) + "\n").encode(), stat.S_IMODE(info.st_mode), (info.st_uid, info.st_gid))
+        print(f"Removed settings this release does not use from {path}: {', '.join(dropped)}", file=sys.stderr)
+    return dropped
 
 
-def configured_agent_user(path=RUNNER_CONFIG):
-    """The user agents run as: the host config's agentUser, "paws-agent" when it names none, None when it is unreadable."""
-    try:
-        config = json.loads(release.read_regular(path, 65536))
-    except FileNotFoundError:
-        return "paws-agent"
-    except (OSError, ValueError):
-        return None
-    return config.get("agentUser", "paws-agent") if isinstance(config, dict) else None
-
-
-def agent_state_to_hand_over(home, config=RUNNER_CONFIG):
-    """Each agent's state in the agent home and its account homes when agents run as paws-agent, else none. Links are not followed."""
-    if configured_agent_user(config) != "paws-agent":
-        return frozenset()
-    homes = [home]
-    accounts = home / ".paws-accounts"
-    with contextlib.suppress(FileNotFoundError):
-        if stat.S_ISDIR(accounts.lstat().st_mode):
-            homes += [child for child in sorted(accounts.iterdir()) if stat.S_ISDIR(child.lstat().st_mode)]
-    return frozenset(base / name for base in homes for name in AGENT_STATE)
-
-
-def hand_over_agent_state(paths, uid, gid, lstat=os.lstat, lchown=os.lchown):
-    """Give each path's tree to uid:gid. Modes stay as they are, and links are changed, never followed.
-
-    Returns how many entries changed owner, so a second run returns 0.
-    """
-    changed = 0
-    pending = sorted(paths)
-    while pending:
-        path = pending.pop()
-        try:
-            info = lstat(path)
-        except FileNotFoundError:
-            continue
-        if (info.st_uid, info.st_gid) != (uid, gid):
-            lchown(path, uid, gid)
-            changed += 1
-        if stat.S_ISDIR(info.st_mode):
-            pending += [path / name for name in sorted(os.listdir(path))]
-    return changed
+RETIRED_UNITS = ("paws-docker.service", "paws-agent-sweep@.service")
 
 
 def switch_release(unpacked, destination, pointers, offline=False):
@@ -962,27 +884,13 @@ def switch_release(unpacked, destination, pointers, offline=False):
         if target is not None:
             write_atomic(target, (assets / name).read_bytes(), 0o644)
     release.command(["/usr/bin/systemd-sysusers", "/etc/sysusers.d/paws-runner.conf"])
+    if not offline:
+        stop_former_agent()
+    take_over_agent_state()
     release.command(["/usr/bin/systemd-tmpfiles", "--create", "/etc/tmpfiles.d/paws-runner.conf"])
     root_directory(pathlib.Path("/etc/paws-runner"))
-    default_agent_user()
-    # Why: With agents as paws-agent their state is handed to paws-agent below; adopting it would take it back.
-    agent_state = agent_state_to_hand_over(pathlib.Path("/var/lib/paws-agent"))
-    for path, uid, gid, mode in state_directories():
-        if path in SHARED_DIRECTORIES:
-            adopt_tree(pathlib.Path(path), uid, gid, mode, SHARED_DIRECTORIES[path], agent_state, UNWALKED)
-    shutil.rmtree("/var/lib/paws-runner-members", ignore_errors=True)
-    validate_identity_separation()
-    runner = pwd.getpwnam("paws-runner")
-    agent = pwd.getpwnam("paws-agent")
-    runner_group = grp.getgrnam("paws-runner")
-    agent_group = grp.getgrnam("paws-agent")
-    results_group = grp.getgrnam("paws-results")
-    if runner.pw_uid <= 0 or agent.pw_uid <= 0 or runner.pw_uid == agent.pw_uid or runner.pw_gid != runner_group.gr_gid or agent.pw_gid != agent_group.gr_gid or runner.pw_gid == agent.pw_gid or runner.pw_shell != "/usr/sbin/nologin" or agent.pw_shell != "/usr/sbin/nologin" or runner.pw_dir != "/var/lib/paws-runner" or agent.pw_dir != "/var/lib/paws-agent" or "paws-agent" in runner_group.gr_mem:
-        raise ValueError("Unsafe runner service identities")
-    validate_state_directories()
-    if "paws-runner" not in agent_group.gr_mem or not {"paws-runner", "paws-agent"} <= set(results_group.gr_mem):
-        raise ValueError("Unsafe runner service identities")
-    hand_over_agent_state(agent_state, agent.pw_uid, agent.pw_gid)
+    drop_unread_settings()
+    validate_state_directories(runner_account())
     current = BASE / "current"
     if current.exists() and not current.is_symlink():
         raise ValueError("Unsafe current release pointer")
@@ -994,14 +902,11 @@ def switch_release(unpacked, destination, pointers, offline=False):
     if offline:
         return
     release.command(["/usr/bin/systemctl", "daemon-reload"])
-    retired = ("paws-runner-broker.socket", "paws-runner-broker.service", "paws-check@.service", "paws-check-witness@.service")
-    present = [name for name in retired if pathlib.Path("/etc/systemd/system", name).exists()]
+    present = [name for name in RETIRED_UNITS if pathlib.Path("/etc/systemd/system", name).exists()]
     if present:
-        if "paws-runner-broker.socket" in present:
-            release.command(["/usr/bin/systemctl", "disable", "--now", "--", "paws-runner-broker.socket"])
-        stop = [name for name in present if "@" not in name and name != "paws-runner-broker.socket"]
-        if stop:
-            release.command(["/usr/bin/systemctl", "stop", "--", *stop])
+        running = [name for name in present if "@" not in name]
+        if running:
+            release.command(["/usr/bin/systemctl", "disable", "--now", "--", *running])
         for name in present:
             pathlib.Path("/etc/systemd/system", name).unlink()
         release.command(["/usr/bin/systemctl", "daemon-reload"])
@@ -1020,99 +925,6 @@ def lock_install():
         os.close(lock)
         raise
     return lock
-
-
-def process_tmp_references(root, proc):
-    held = set()
-    for process in proc.iterdir():
-        if not process.name.isdecimal():
-            continue
-        links = [process / "cwd"]
-        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
-            links.extend((process / "fd").iterdir())
-        for link in links:
-            try:
-                target = os.readlink(link)
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            for path in {target, target.removesuffix(" (deleted)")}:
-                parts = pathlib.Path(path).parts
-                depth = len(root.parts)
-                if parts[:depth] == root.parts and len(parts) > depth:
-                    held.add(parts[depth])
-    return held
-
-
-def directory_mount(fd):
-    with open(f"/proc/self/fdinfo/{fd}") as info:
-        for line in info:
-            if line.startswith("mnt_id:"):
-                return line.split()[1]
-    raise OSError("Could not identify temporary directory mount")
-
-
-def remove_agent_tmp(parent, name, info, device, mount, uid, totals):
-    if info.st_dev != device or info.st_uid != uid:
-        raise OSError("Temporary entry has a different device or owner")
-    if stat.S_ISDIR(info.st_mode):
-        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        try:
-            opened = os.fstat(fd)
-            if (not os.path.samestat(info, opened) or info.st_ctime_ns != opened.st_ctime_ns
-                    or directory_mount(fd) != mount):
-                raise OSError("Temporary directory changed or is a mount point")
-            for child in os.listdir(fd):
-                child_info = os.stat(child, dir_fd=fd, follow_symlinks=False)
-                remove_agent_tmp(fd, child, child_info, device, mount, uid, totals)
-            if not os.path.samestat(info, os.stat(name, dir_fd=parent, follow_symlinks=False)):
-                raise OSError("Temporary directory changed during cleanup")
-            os.rmdir(name, dir_fd=parent)
-        finally:
-            os.close(fd)
-    else:
-        current = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        if not os.path.samestat(info, current) or current.st_ctime_ns != info.st_ctime_ns:
-            raise OSError("Temporary entry changed during cleanup")
-        os.unlink(name, dir_fd=parent)
-        totals["bytes"] += info.st_size
-
-
-def cleanup_agent_tmp(roots=(pathlib.Path("/tmp"), pathlib.Path("/var/tmp")),
-                      owner=pwd.getpwnam, proc=pathlib.Path("/proc")):
-    totals = {"event": "agent_tmp_cleanup", "removed": 0, "skipped": 0, "bytes": 0}
-    cutoff = time.time() - 6 * 3600
-    try:
-        uid = owner("paws-agent").pw_uid
-    except KeyError:
-        uid = None
-    for root in roots:
-        if uid is None:
-            break
-        try:
-            parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except OSError:
-            continue
-        try:
-            names = os.listdir(parent)
-            try:
-                held = process_tmp_references(root, proc)
-                device, mount = os.fstat(parent).st_dev, directory_mount(parent)
-            except OSError:
-                totals["skipped"] += len(names)
-                continue
-            for name in names:
-                try:
-                    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                    if info.st_uid == uid and info.st_mtime <= cutoff and name not in held:
-                        remove_agent_tmp(parent, name, info, device, mount, uid, totals)
-                        totals["removed"] += 1
-                        continue
-                except (OSError, RecursionError):
-                    pass
-                totals["skipped"] += 1
-        finally:
-            os.close(parent)
-    print(json.dumps(totals), file=sys.stderr)
 
 
 def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: None, journal=None, defer=None, offline=False):
@@ -1176,8 +988,6 @@ def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: No
             journal.end("agents")
             if defer is not None and active_executions():
                 return defer(), prepared
-            if not offline:
-                cleanup_agent_tmp()
             journal.start("stop-to-start")
             try:
                 if not offline:
@@ -2107,14 +1917,14 @@ def process_package_requests(requests=PACKAGE_REQUESTS, status_path=PACKAGE_STAT
 def trusted_package_config(path=RUNNER_CONFIG):
     try:
         info = path.lstat()
-        return info.st_uid == 0 and not info.st_mode & 0o022 and configured_agent_user(path) == "paws-agent"
+        return info.st_uid == 0 and not info.st_mode & 0o022
     except FileNotFoundError:
         return False
 
 
 def main():
     if sys.argv[1:] == ["package-requests"]:
-        if not pathlib.Path("/etc/paws-runner/issue-vm").exists() and trusted_package_config():
+        if not ISSUE_VM.exists() and trusted_package_config():
             process_package_requests()
         return
     if sys.argv[1:] == ["docker-check"]:
@@ -2140,7 +1950,7 @@ def main():
         installed["agents"] = finish_agents(agents)
         # Why: The installer leaves the runner service stopped, so it starts without a removed docker group.
         installed["docker"] = configure_docker_access(docker)
-        installed["linger"] = configure_agent_linger()
+        installed["linger"] = configure_runner_linger()
         print(json.dumps(installed))
 
 

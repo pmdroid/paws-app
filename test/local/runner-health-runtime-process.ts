@@ -289,7 +289,7 @@ if (mode === "prepare") {
   writeFileSync(join(server, "ready"), "ready");
 } else if (mode === "worker") {
   const id = process.argv[4]!;
-  const job = readRunnerJob({ root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 }, id);
+  const job = readRunnerJob({ root: join(root, "spool"), runnerUid: 1001 }, id);
   assert.throws(() => readFileSync(join(root, "daemon", "identity", "state.json")));
   if (
     (job.command.type === "probe" || job.command.type === "helper") &&
@@ -334,7 +334,6 @@ if (mode === "prepare") {
     outputDirectory: join(root, "results", id),
     workRoot: join(root, "agent", "work"),
     home: join(root, "agent"),
-    resultsGid: 1003,
     launch: {
       command: process.execPath,
       args: ["--no-env-file", "/proof/fake-agent.js", agentLog, script],
@@ -403,8 +402,8 @@ if (mode === "prepare") {
             },
           }
         : daemon,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1001 },
     broker: {
       start: () => Promise.reject(new Error("Runner broker is unavailable")),
       stop: () => Promise.reject(new Error("Runner broker is unavailable")),
@@ -428,7 +427,7 @@ if (mode === "prepare") {
     if (mode === "first") await new Promise(() => {});
     while (current()) {
       assert(Date.now() < deadline, "Helper generation fence did not stop worker");
-      await health.tick(false);
+      await health.tick();
       await Bun.sleep(20);
     }
   }

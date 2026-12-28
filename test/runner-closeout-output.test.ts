@@ -132,7 +132,6 @@ test("the checks command journals growing output at two-second intervals", async
       outputDirectory,
       workRoot: join(root, "work"),
       home: join(root, "home"),
-      resultsGid: process.getgid!(),
       signal: stop.signal,
     } satisfies Parameters<typeof executeRunnerCommand>[0];
     executionId = journal.admit(input.job.command, issuedAt)!.id;

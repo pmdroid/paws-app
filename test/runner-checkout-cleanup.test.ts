@@ -142,8 +142,8 @@ test("the runtime passes the runs Paws names on a heartbeat to its cleaner", asy
     root,
     repositoryRoot: join(root, "repositories"),
     home: root,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1002 },
     broker: {
       start: async () => ({ alreadyAdmitted: false }),
       stop: async () => {},

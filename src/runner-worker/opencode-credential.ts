@@ -175,7 +175,7 @@ export function collectOpenCodeCredential(home: string, placed: string): boolean
   const target = join(home, OPENCODE_CREDENTIAL_FILE);
   const temporary = `${target}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(temporary, current, { mode: 0o660, flag: "wx" });
+    writeFileSync(temporary, current, { mode: 0o600, flag: "wx" });
     renameSync(temporary, target);
   } finally {
     rmSync(temporary, { force: true });

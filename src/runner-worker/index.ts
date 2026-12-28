@@ -57,7 +57,6 @@ import {
   readFileSync,
   constants,
   fchmodSync,
-  fchownSync,
   fstatSync,
   fsyncSync,
   mkdirSync,
@@ -131,8 +130,7 @@ import {
   resolveOpencodeCommand,
 } from "../acp";
 import {
-  shareAgentConfigFolders,
-  shareRunnerWorkRoot,
+  openRunnerWorkRoot,
   createRunnerResultDirectory,
   openRunnerAccountHome,
   executionAccount,
@@ -146,8 +144,6 @@ import {
   codexAccountTurn,
   onTmpfs,
   writeReturnedCredentials,
-  openRunnerCheckoutToGroup,
-  openRunnerRunStatesToGroup,
   readRunnerJob,
   readRunnerJobInputs,
   type RunnerJobInputs,
@@ -156,8 +152,6 @@ import {
   runnerSessionBundlePath,
   runnerHelperRepositories,
   RunnerJobSchema,
-  sharedDirectoryAllowed,
-  type RunnerAccountOwners,
   type RunnerJob,
   type RunnerResults,
   type RunnerSpool,
@@ -259,8 +253,6 @@ export interface RunnerWorkerOptions {
   outputDirectory: string;
   workRoot: string;
   home: string;
-  resultsGid: number;
-  owners?: RunnerAccountOwners;
   signal?: AbortSignal;
   runAgent?: (options: RunAgentOptions) => Promise<RunAgentResult>;
   launch?: Pick<RunAgentOptions, "command" | "args" | "env">;
@@ -834,15 +826,14 @@ function reportedUsage(
 
 const ACTIVITY_JOURNAL_LIMIT = 15 * 1024 * 1024;
 
-function outputFile(directory: string, name: string, resultsGid: number): number {
+function outputFile(directory: string, name: string): number {
   const fd = openSync(
     join(directory, name),
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o640,
+    0o600,
   );
   try {
-    fchownSync(fd, process.getuid!(), resultsGid);
-    fchmodSync(fd, 0o640);
+    fchmodSync(fd, 0o600);
     return fd;
   } catch (error) {
     closeSync(fd);
@@ -851,14 +842,14 @@ function outputFile(directory: string, name: string, resultsGid: number): number
 }
 
 function replaceOutputFile(
-  options: { outputDirectory: string; resultsGid: number },
+  options: { outputDirectory: string },
   name: string,
   contents: string,
 ): void {
   const stagingName = `.${name}-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
   try {
-    const fd = outputFile(options.outputDirectory, stagingName, options.resultsGid);
+    const fd = outputFile(options.outputDirectory, stagingName);
     try {
       writeFileSync(fd, contents);
       fsyncSync(fd);
@@ -872,7 +863,7 @@ function replaceOutputFile(
 }
 
 function returnFiles(
-  options: { outputDirectory: string; resultsGid: number },
+  options: { outputDirectory: string },
   home: string,
   executionId: string,
   files: string,
@@ -881,12 +872,12 @@ function returnFiles(
   else replaceOutputFile(options, "credentials.json", files);
 }
 
-function createJournal(options: { outputDirectory: string; resultsGid: number }): number {
+function createJournal(options: { outputDirectory: string }): number {
   const journalName = `.events-${randomUUID()}.tmp`;
   const journalPath = join(options.outputDirectory, journalName);
   let journal: number | undefined;
   try {
-    journal = outputFile(options.outputDirectory, journalName, options.resultsGid);
+    journal = outputFile(options.outputDirectory, journalName);
     fsyncSync(journal);
     renameSync(journalPath, join(options.outputDirectory, "events.jsonl"));
     const directory = openSync(options.outputDirectory, constants.O_RDONLY | constants.O_DIRECTORY);
@@ -994,7 +985,7 @@ async function snapshotAgentSession(
   try {
     if (redact && redact(session.sessionId) !== session.sessionId) return;
     options.openCodeExecution?.clean();
-    const fd = outputFile(options.outputDirectory, stagingName, options.resultsGid);
+    const fd = outputFile(options.outputDirectory, stagingName);
     let bundle: Awaited<ReturnType<typeof writeFileSessionBundle>>;
     try {
       const target = {
@@ -1212,7 +1203,7 @@ async function partialSnapshotClone(
 }
 
 function refuseSignIn(
-  options: Pick<RunnerWorkerOptions, "outputDirectory" | "resultsGid" | "resume">,
+  options: Pick<RunnerWorkerOptions, "outputDirectory" | "resume">,
   executionId: string,
   command: Exclude<RunnerJob["command"], { type: "checks" }>,
   errorMessage?: string,
@@ -1285,8 +1276,6 @@ export async function executeRunnerCommand(
   if (
     ![options.outputDirectory, options.workRoot, options.home].every(isAbsolute) ||
     (options.skills !== undefined && !isAbsolute(options.skills)) ||
-    !Number.isSafeInteger(options.resultsGid) ||
-    options.resultsGid < 0 ||
     (repository || probeWrite !== undefined) !== (options.repositoryBundle !== undefined) ||
     (options.repositoryBlobs !== undefined && !repository)
   )
@@ -1319,10 +1308,7 @@ export async function executeRunnerCommand(
   )
     return refuseSignIn(options, job.executionId, command);
   const home = binding
-    ? openRunnerAccountHome(options.home, binding.account, binding.agent, {
-        provider,
-        ...(options.owners ? { owners: options.owners } : {}),
-      })
+    ? openRunnerAccountHome(options.home, binding.account, binding.agent, { provider })
     : options.workRoot;
   let temporary = options.openCodeExecution;
   const issueVm = existsSync(ISSUE_VM_MARKER);
@@ -1373,20 +1359,9 @@ export async function executeRunnerCommand(
     const folder = join(home, agentFolder);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const info = lstatSync(folder);
-    const self = process.getuid?.();
-    if (info.uid === self && options.owners && self !== options.owners.runnerUid) {
-      if (info.mode & 0o007) chmodSync(folder, 0o770);
-    } else if (info.uid === self) chmodSync(folder, 0o700);
-    else if (
-      !info.isDirectory() ||
-      !options.owners ||
-      !sharedDirectoryAllowed(info, {
-        owners: [options.owners.runnerUid],
-        gid: options.owners.agentGid,
-        mode: 0o770,
-      })
-    )
-      throw new Error("Agent provider folder is not shared with the agent group");
+    if (!info.isDirectory() || info.uid !== process.getuid?.())
+      throw new Error("Agent provider folder is not a private directory");
+    chmodSync(folder, 0o700);
   }
   /* Invariant: A run's Codex home links each entry of `.codex`; a missing `sessions` folder would
    * leave the rollout in that run's own folder, where the turn-end snapshot can't find it.
@@ -1415,7 +1390,7 @@ export async function executeRunnerCommand(
   const resumed = options.resume === true;
   const resumedId = resumed && !checks ? resumedSession(options.outputDirectory) : undefined;
   if (!resumed) {
-    const claim = outputFile(options.outputDirectory, ".worker-claim", options.resultsGid);
+    const claim = outputFile(options.outputDirectory, ".worker-claim");
     try {
       fsyncSync(claim);
     } finally {
@@ -1446,7 +1421,6 @@ export async function executeRunnerCommand(
   let startWorkPlan: string | undefined;
   const workStart = new AbortController();
   let githubRead: GitHubReadConfig | undefined;
-  let checkout: string | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
   const envByTarget = targetEnvironments(command, options.inputs?.inputFiles ?? []);
@@ -1585,32 +1559,18 @@ export async function executeRunnerCommand(
         assertIsolatedCheckGuest(ISSUE_VM_MARKER);
       }
     }
-    if (
-      issueVm &&
-      (issueOpenCode ||
-        (process.getuid?.() === options.owners?.agentUid &&
-          options.owners?.agentUid !== options.owners?.runnerUid &&
-          existsSync(join(options.home, RUNNER_ACCOUNT_HOMES))))
-    ) {
+    if (issueVm && (issueOpenCode || existsSync(join(options.home, RUNNER_ACCOUNT_HOMES)))) {
       if (issueOpenCode && !job.returnsSignIn) throw new Error("Missing OpenCode sign-in return");
-      temporary = await prepareOpenCodeExecution(
-        options.home,
-        options.owners,
-        job.executionId,
-        issueOpenCode,
-      );
+      temporary = await prepareOpenCodeExecution(options.home, job.executionId, issueOpenCode);
       if (temporary) options = { ...options, openCodeExecution: temporary };
     }
     options.signal?.throwIfAborted();
-    shareRunnerWorkRoot(options.workRoot, options.owners);
-    if (!checks && options.owners && process.env.HOME)
-      shareAgentConfigFolders(process.env.HOME, options.owners, { report: false });
+    openRunnerWorkRoot(options.workRoot);
     const worktree = join(
       options.workRoot,
       command.type === "run" ? command.runId : (talk?.runId ?? job.executionId),
     );
     if (checks || (command.type === "run" && !resumed)) removeLeftoverCheckout(worktree);
-    checkout = worktree;
     const env = {
       PATH: "/usr/bin:/bin",
       HOME: home,
@@ -1942,11 +1902,7 @@ export async function executeRunnerCommand(
         sha256: createHash("sha256").update(bytes).digest("hex"),
         attachToIssue: false,
       });
-      const file = outputFile(
-        options.outputDirectory,
-        `artifact-${output.id}.bytes`,
-        options.resultsGid,
-      );
+      const file = outputFile(options.outputDirectory, `artifact-${output.id}.bytes`);
       try {
         writeFileSync(file, bytes);
         fsyncSync(file);
@@ -2453,11 +2409,7 @@ export async function executeRunnerCommand(
                 createHash("sha256").update(bytes).digest("hex") !== artifact.sha256
               )
                 throw new Error("Runner artifact snapshot changed");
-              const file = outputFile(
-                options.outputDirectory,
-                `artifact-${artifact.id}.bytes`,
-                options.resultsGid,
-              );
+              const file = outputFile(options.outputDirectory, `artifact-${artifact.id}.bytes`);
               try {
                 writeFileSync(file, bytes);
                 fsyncSync(file);
@@ -2848,7 +2800,7 @@ export async function executeRunnerCommand(
         if (!existsSync(path)) {
           await invokeGit(["-C", worktree, "update-ref", ref, saved.sha]);
           try {
-            closeSync(outputFile(options.outputDirectory, name, options.resultsGid));
+            closeSync(outputFile(options.outputDirectory, name));
             const bases = [
               run.repository.baseSha,
               ...(run.repository.mainSha ? [run.repository.mainSha] : []),
@@ -2875,8 +2827,7 @@ export async function executeRunnerCommand(
               const info = fstatSync(bundle);
               if (!info.isFile() || info.size > 536_870_912)
                 throw new Error("Runner checkpoint exceeds size limit");
-              fchownSync(bundle, process.getuid!(), options.resultsGid);
-              fchmodSync(bundle, 0o640);
+              fchmodSync(bundle, 0o600);
               fsyncSync(bundle);
             } finally {
               closeSync(bundle);
@@ -3296,7 +3247,7 @@ export async function executeRunnerCommand(
         if (sha !== command.repository.baseSha) {
           const candidatePath = join(options.outputDirectory, "candidate.bundle");
           if (options.preserveStalled) rmSync(candidatePath, { force: true });
-          const fd = outputFile(options.outputDirectory, "candidate.bundle", options.resultsGid);
+          const fd = outputFile(options.outputDirectory, "candidate.bundle");
           closeSync(fd);
           const excluded = bases.filter((base) => base !== sha);
           await fillMissingObjects({
@@ -3321,8 +3272,7 @@ export async function executeRunnerCommand(
             const info = fstatSync(candidate);
             if (!info.isFile() || info.size > 536_870_912)
               throw new Error("Runner candidate exceeds size limit");
-            fchownSync(candidate, process.getuid!(), options.resultsGid);
-            fchmodSync(candidate, 0o640);
+            fchmodSync(candidate, 0o600);
             fsyncSync(candidate);
           } finally {
             closeSync(candidate);
@@ -3534,10 +3484,6 @@ export async function executeRunnerCommand(
       } catch (error) {
         journalCaught(error, "runner-worker.removeAddedRepositories", command.itemId);
       }
-    if (options.owners && process.getuid?.() !== options.owners.runnerUid) {
-      if (checkout) openRunnerCheckoutToGroup(checkout);
-      openRunnerRunStatesToGroup(options.workRoot);
-    }
     closeSync(eventJournal);
   }
 }
@@ -3657,14 +3603,9 @@ export async function runRunnerWorker(options: {
   resume?: boolean;
   skills?: string;
 }): Promise<RunnerWorkerResult> {
-  if (process.getuid?.() === 0 || process.getuid?.() !== options.results.agentUid)
+  if (process.getuid?.() === 0 || process.getuid?.() !== options.results.runnerUid)
     throw new Error("Runner worker identity is invalid");
   const spool = options.spool;
-  const owners = {
-    runnerUid: spool.runnerUid,
-    agentGid: spool.agentGid,
-    agentUid: options.results.agentUid,
-  };
   const job = readRunnerJob(spool, options.executionId);
   const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
   const binding = executionAccount(job.command);
@@ -3695,7 +3636,7 @@ export async function runRunnerWorker(options: {
     else if (
       !binding ||
       !(installed.auth ? [installed.auth] : (["api-key", "access-only"] as const)).some((auth) =>
-        providerSignInReady(options.home, binding.account, owners, {
+        providerSignInReady(options.home, binding.account, {
           provider: held,
           auth,
           publicFields: {},
@@ -3708,7 +3649,7 @@ export async function runRunnerWorker(options: {
   }
   if (signInError && job.command.type !== "checks")
     return refuseSignIn(
-      { outputDirectory, resultsGid: options.results.resultsGid, resume: options.resume },
+      { outputDirectory, resume: options.resume },
       job.executionId,
       job.command,
       signInError,
@@ -3741,8 +3682,6 @@ export async function runRunnerWorker(options: {
     outputDirectory,
     workRoot: options.workRoot,
     home: options.home,
-    resultsGid: options.results.resultsGid,
-    owners,
     signal: options.signal,
     resume: options.resume,
     preserveStalled:

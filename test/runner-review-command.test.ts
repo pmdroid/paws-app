@@ -186,7 +186,6 @@ esac
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     launch: { command: "/forbidden-acp-agent", env: { PATH: `${RUNNER_BIN_DIR}:/usr/bin:/bin` } },
     ...(input.withRuntime ? { mise: { path: mise } } : {}),
     providerCli: () => cli,

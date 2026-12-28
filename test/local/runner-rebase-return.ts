@@ -144,7 +144,7 @@ export async function probeRunnerRebaseReturn(
       JSON.stringify({ model: "fixture-model", steps: [...steps, { type: "end" }] }),
     );
     const outputDirectory = join(root, `output-${index}`);
-    mkdirSync(outputDirectory, { mode: 0o750 });
+    mkdirSync(outputDirectory, { mode: 0o700 });
     const result = await execute({
       job: current,
       repositoryBundle: snapshot.bundle,
@@ -152,7 +152,6 @@ export async function probeRunnerRebaseReturn(
       outputDirectory,
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: {
         command: process.execPath,
         args: [

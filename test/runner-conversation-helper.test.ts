@@ -102,7 +102,6 @@ async function converse(
     outputDirectory: join(root, "output"),
     workRoot: join(root, "work"),
     home: join(root, "home"),
-    resultsGid: process.getgid!(),
     launch: {
       command: process.execPath,
       args: [
@@ -415,8 +414,8 @@ test(
     withFixture(async ({ root }) => {
       const executionId = "1".repeat(26);
       const worktree = join(root, "work", executionId);
-      mkdirSync(worktree, { mode: 0o770 });
-      chmodSync(worktree, 0o770);
+      mkdirSync(worktree, { mode: 0o700 });
+      chmodSync(worktree, 0o700);
       const { repository, bundle } = sourceRepository(root);
       const now = Date.now();
       const review: Extract<RunnerCommand, { type: "review" }> = {
@@ -450,7 +449,6 @@ test(
         outputDirectory: join(root, "output"),
         workRoot: join(root, "work"),
         home: join(root, "home"),
-        resultsGid: process.getgid!(),
         launch: {
           command: process.execPath,
           args: [

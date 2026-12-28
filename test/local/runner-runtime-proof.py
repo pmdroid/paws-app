@@ -18,14 +18,14 @@ shutil.copytree("/input", root)
 root.chmod(0o755)
 permanent = (root / "failure-case").read_text() == "permanent"
 assert (root / "daemon" / "identity" / "state.json").is_file()
-for directory, uid, gid, mode in (("server", 1004, 1004, 0o700), ("daemon", 1001, 1001, 0o700), ("runtime", 1001, 1001, 0o700), ("repositories", 1001, 1001, 0o700), ("host", 1004, 1004, 0o700), ("spool", 1001, 1002, 0o2750), ("agent", 1002, 1002, 0o700), ("results", 1002, 1003, 0o770), ("receipts", 0, 0, 0o700)):
+for directory, uid, gid, mode in (("server", 1004, 1004, 0o700), ("daemon", 1001, 1001, 0o700), ("runtime", 1001, 1001, 0o700), ("repositories", 1001, 1001, 0o700), ("host", 1004, 1004, 0o700), ("spool", 1001, 1001, 0o700), ("agent", 1001, 1001, 0o700), ("results", 1001, 1001, 0o700), ("receipts", 0, 0, 0o700)):
     target = root / directory
     target.mkdir(exist_ok=True)
     for path in (target, *target.rglob("*")):
         os.chown(path, uid, gid)
     target.chmod(mode)
 (root / "agent" / "work").mkdir(mode=0o700)
-os.chown(root / "agent" / "work", 1002, 1002)
+os.chown(root / "agent" / "work", 1001, 1001)
 workers = {}
 started = []
 stopped = []
@@ -39,7 +39,7 @@ def actor(mode, uid, execution_id=None):
     arguments = ["/proof/bun", "--no-env-file", "/proof/runtime.js", mode, str(root)]
     if execution_id:
         arguments.append(execution_id)
-    process = subprocess.Popen(arguments, stdout=log, stderr=log, env={"PATH": "/usr/bin:/bin", "HOME": str(root / {1001: "daemon", 1002: "agent", 1004: "server"}[uid]), "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"}, user=uid, group=uid, extra_groups=[1002, 1003] if uid == 1001 else ([1003] if uid == 1002 else []), start_new_session=True)
+    process = subprocess.Popen(arguments, stdout=log, stderr=log, env={"PATH": "/usr/bin:/bin", "HOME": str(root / ("server" if uid == 1004 else "agent" if mode == "worker" else "daemon")), "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"}, user=uid, group=uid, extra_groups=[], start_new_session=True)
     actors.append(process)
     return process
 
@@ -48,7 +48,7 @@ def control(operation, execution_id, template="paws-agent"):
     assert template == "paws-agent"
     if operation == "start":
         assert execution_id not in workers
-        workers[execution_id] = actor("worker", 1002, execution_id)
+        workers[execution_id] = actor("worker", 1001, execution_id)
         started.append(execution_id)
     elif operation in ("kill", "stop"):
         worker = workers.get(execution_id)
@@ -88,9 +88,9 @@ def serve_workers(listener):
                     response = {"ok": True, "alreadyAdmitted": True}
                 else:
                     directory = root / "results" / execution_id
-                    directory.mkdir(mode=0o750)
-                    os.chown(directory, 1002, 1003)
-                    directory.chmod(0o750)
+                    directory.mkdir(mode=0o700)
+                    os.chown(directory, 1001, 1001)
+                    directory.chmod(0o700)
                     response = {"ok": False} if control("start", execution_id).returncode else {"ok": True, "alreadyAdmitted": False}
                     if response["ok"]:
                         admitted.add(execution_id)
@@ -190,24 +190,24 @@ try:
         elif kind == "hardlink":
             source = directory / "hardlink-source"
             source.write_bytes(b"linked")
-            os.chown(source, 1002, 1003)
-            source.chmod(0o640)
+            os.chown(source, 1001, 1001)
+            source.chmod(0o600)
             os.link(source, path)
         else:
             path.write_bytes(b"invalid")
-            os.chown(path, 0 if kind == "owner" else 1002, 1002 if kind == "group" else 1003)
-            path.chmod(0o660 if kind == "mode" else 0o640)
+            os.chown(path, 0 if kind == "owner" else 1001, 1001)
+            path.chmod(0o640 if kind == "mode" else 0o600)
             if kind == "size":
                 with path.open("r+b") as stream:
                     stream.truncate(200 * 1024 * 1024 + 1)
         rejected.append(path.name)
-    for kind in ("symlink", "hardlink", "owner", "group", "mode", "size"):
+    for kind in ("symlink", "hardlink", "owner", "mode", "size"):
         invalid_file(kind)
     rejected += ["artifact-invalid.bytes", "artifact-../../server/server.key.bytes"]
     (root / "reader-cases.json").write_text(json.dumps({"executionId": started[1 if permanent else 0], "valid": valid.name, "rejected": rejected}))
     reader = actor("reader", 1001)
     assert reader.wait(timeout=5) == 0
-    print(json.dumps({"passed": True, "network": "none", "uids": {"coordinator": 1004, "daemon": 1001, "agent": 1002}, "workCommands": 4, "httpsResults": len(results), "questionsAnswered": len(results), "artifactsUploaded": len(results), "canonicalCandidatePublished": not permanent, "failureCase": (root / "failure-case").read_text(), "transientPreparationAndPublicationRetried": (root / "failure-case").read_text() == "all", "permanentClientErrorReleasesSlot": permanent, "lostReceiptsRetriedWithoutDuplicates": True, "transcriptChunkAndSealReceiptsRetried": True, "sealedRawObjects": len(transcripts), "sealAcknowledgedBeforeResult": True, "fullRawTranscriptOver10MiB": not permanent, "lifecycleRows": len(events), "durableTranscriptOffsets": offsets, "protectedArtifactReaderRejections": len(rejected), "readOnlyReview": True, "hungNetworkLeaseStoppedWorker": True, "crashedDaemonLeavesWorkerAlive": True, "reopenStopsInterruptedWorker": True, "executionsStarted": 4, "relaunches": 0}))
+    print(json.dumps({"passed": True, "network": "none", "uids": {"coordinator": 1004, "daemon": 1001, "agent": 1001}, "workCommands": 4, "httpsResults": len(results), "questionsAnswered": len(results), "artifactsUploaded": len(results), "canonicalCandidatePublished": not permanent, "failureCase": (root / "failure-case").read_text(), "transientPreparationAndPublicationRetried": (root / "failure-case").read_text() == "all", "permanentClientErrorReleasesSlot": permanent, "lostReceiptsRetriedWithoutDuplicates": True, "transcriptChunkAndSealReceiptsRetried": True, "sealedRawObjects": len(transcripts), "sealAcknowledgedBeforeResult": True, "fullRawTranscriptOver10MiB": not permanent, "lifecycleRows": len(events), "durableTranscriptOffsets": offsets, "protectedArtifactReaderRejections": len(rejected), "readOnlyReview": True, "hungNetworkLeaseStoppedWorker": True, "crashedDaemonLeavesWorkerAlive": True, "reopenStopsInterruptedWorker": True, "executionsStarted": 4, "relaunches": 0}))
 finally:
     journal_path = root / "runtime" / "executions.db"
     if journal_path.exists():

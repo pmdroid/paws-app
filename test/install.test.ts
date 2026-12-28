@@ -410,9 +410,7 @@ test("the installer's Docker prompt offers rootless Docker for agent jobs, not t
   expect(end).toBeGreaterThan(start);
   const prompt = text.slice(start, end);
   expect(prompt).toContain("Set up rootless Docker for agent jobs? [y/N]");
-  expect(prompt).toContain(
-    "runs as the account agents run as (paws-agent by default), not as root",
-  );
+  expect(prompt).toContain("runs as paws-runner, the account agents run as, not as root");
   expect(prompt).not.toContain("Add the paws-runner service account to the docker group");
 });
 

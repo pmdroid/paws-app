@@ -620,7 +620,7 @@ test("the polkit rule lets paws-runner start and stop issue VM units and only st
     `paws-issue-vm-other@${A}-1-2-4.service`,
   ])
     expect(decide("start", unit)).toBeUndefined();
-  expect(decide("start", `paws-issue-vm@${A}-1-2-4.service`, "paws-agent")).toBeUndefined();
+  expect(decide("start", `paws-issue-vm@${A}-1-2-4.service`, "nobody")).toBeUndefined();
 });
 
 test("the systemd sign-in check starts the VM's check unit and reads why it failed", async () => {

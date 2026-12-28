@@ -80,7 +80,7 @@ async function relayTo(
   const directory = join(root, "turn.gh");
   const open = async (runId = "run") => {
     const turn = { runId, generation: 1 };
-    const opened = await relay.open(turn, { directory, gid: process.getgid!() });
+    const opened = await relay.open(turn, { directory });
     cleanups.push(() => opened.close());
     return opened;
   };
@@ -142,12 +142,12 @@ test("a write is refused with Paws' reason and never reaches GitHub", async () =
   expect(github.asked).toEqual([]);
 });
 
-test("only the runner and the agent's group reach the socket, and nothing is left when the turn ends", async () => {
+test("only the runner's own user reaches the socket, and nothing is left when the turn ends", async () => {
   const { directory, open } = await relayTo(file("read"));
   const { socketPath, close } = await open();
   expect(socketPath).toBe(join(directory, "api.sock"));
-  expect(statSync(directory).mode & 0o777).toBe(0o750);
-  expect(statSync(socketPath).mode & 0o777).toBe(0o660);
+  expect(statSync(directory).mode & 0o777).toBe(0o700);
+  expect(statSync(socketPath).mode & 0o777).toBe(0o600);
   expect((await ask(socketPath, "/repos/acme/widgets")).body).toBe("read");
   await close();
   expect(existsSync(directory)).toBe(false);

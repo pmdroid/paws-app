@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
-  statSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,13 +8,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   codexAccountTurn,
-  collectRetiredCodexTurns,
   runnerAgentCredentials,
   runnerSignInsLeft,
-  shareRunnerAgentState,
 } from "../src/runner-execution";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -101,37 +98,6 @@ test("only the removed binding's turns are cleaned up after confirmed supersessi
   expect(existsSync(sibling.directory)).toBe(true);
 });
 
-test("a later agent only consumes the runner's retirement for that exact directory", () => {
-  const { turn, root, home } = fixture();
-  const folder = dirname(turn.directory);
-  const name = basename(folder) + "." + statSync(folder).ino;
-  const marker = join(home, name + ".retired");
-  const uid = process.getuid!();
-  writeFileSync(marker, "wrong", { mode: 0o640 });
-  chmodSync(marker, 0o640);
-  collectRetiredCodexTurns(root, uid);
-  expect(existsSync(folder)).toBe(true);
-  writeFileSync(marker, name);
-  shareRunnerAgentState(home, { runnerUid: uid, agentGid: process.getgid!() });
-  collectRetiredCodexTurns(root, uid + 1);
-  expect(existsSync(folder)).toBe(true);
-  collectRetiredCodexTurns(root, uid);
-  expect(existsSync(folder)).toBe(false);
-  expect(existsSync(marker)).toBe(false);
-});
-
-test("a stopped writer cannot strand a retirement request on the VM", () => {
-  const { home, turn, root } = fixture();
-  const staged = join(
-    home,
-    basename(dirname(turn.directory)) +
-      ".12.retired.2147483646-00000000-0000-4000-8000-000000000001.tmp",
-  );
-  writeFileSync(staged, "");
-  runnerSignInsLeft(root);
-  expect(existsSync(staged)).toBe(false);
-  expect(existsSync(turn.directory)).toBe(true);
-});
 test("a malformed lease cannot replace an observed sign-in", () => {
   const { source, target, turn } = fixture();
   writeFileSync(source, JSON.stringify({ tokens: { access_token: {}, refresh_token: "" } }));

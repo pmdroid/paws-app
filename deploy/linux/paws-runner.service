@@ -9,7 +9,6 @@ StartLimitBurst=5
 Type=exec
 User=paws-runner
 Group=paws-runner
-SupplementaryGroups=paws-agent paws-results
 Environment=HOME=/var/lib/paws-runner
 StateDirectory=paws-runner
 StateDirectoryMode=0700
@@ -23,7 +22,7 @@ Restart=on-failure
 RestartSec=5s
 KillMode=control-group
 TimeoutStopSec=30s
-UMask=0007
+UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict

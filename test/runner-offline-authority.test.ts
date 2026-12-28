@@ -173,16 +173,14 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const resultsDir = {
     root: join(root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, resultsDir.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === resultsDir.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const task: RunnerCommand = {
     id: first.id,
@@ -228,9 +226,9 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
         execution = id;
         const directory = join(resultsDir.root, id);
         mkdirSync(directory);
-        chmodSync(directory, 0o750);
+        chmodSync(directory, 0o700);
         writeFileSync(join(directory, "events.jsonl"), "");
-        chmodSync(join(directory, "events.jsonl"), 0o640);
+        chmodSync(join(directory, "events.jsonl"), 0o600);
         return { alreadyAdmitted: false };
       },
       async stop() {
@@ -382,7 +380,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
           },
         }),
       );
-      chmodSync(join(resultsDir.root, execution, "result.json"), 0o640);
+      chmodSync(join(resultsDir.root, execution, "result.json"), 0o600);
       finished = true;
     },
     async pawsOutage(ms: number) {

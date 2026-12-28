@@ -120,7 +120,6 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
           metrics: unknown;
           os: unknown;
           version: unknown;
-          agentUser?: string | null;
           unhealthy?: string | null;
           idle: boolean;
         }[];
@@ -206,19 +205,6 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await upgradingTo()).toEqual({ to: "1.4.1" });
   expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
   expect(await upgradingTo()).toEqual({ to: null });
-});
-
-test("the runner list says who a runner starts agents as", async () => {
-  const runner = await fixture();
-  expect((await runner.heartbeat({ runnerVersion: "0.1.84" }))!.status).toBe(200);
-  expect((await runner.list()).runners[0]!.agentUser).toBeNull();
-  expect(
-    (await runner.heartbeat({ runnerVersion: "0.1.84", agentUser: "paws-agent" }))!.status,
-  ).toBe(200);
-  expect((await runner.list()).runners[0]!.agentUser).toBe("paws-agent");
-  expect((await runner.heartbeat({ runnerVersion: "0.1.84", agentUser: "root" }))!.status).toBe(
-    403,
-  );
 });
 
 test("a failed health check is kept until a heartbeat reports a passing one", async () => {
@@ -605,6 +591,33 @@ test("the host sampler reports processes of the runner user outside the runner's
     ageSeconds: 810,
     cpuPercent: 160,
   });
+  const cgroup = (pid: number, path: string) =>
+    writeFileSync(join(proc, String(pid), "cgroup"), `0::${path}\n`);
+  const manager = "/user.slice/user-990.slice/user@990.service";
+  const seen = () => sampleHost().strayProcesses?.map(({ pid }) => pid);
+  cgroup(
+    200,
+    "/system.slice/system-paws\\x2dagent.slice/paws-agent@01K00000000000000000000000.service",
+  );
+  expect(seen()).toEqual([201]);
+  for (const path of [
+    "/system.slice/paws-runner.service",
+    `/system.slice/docker-${"a".repeat(64)}.scope`,
+    `${manager}/init.scope`,
+    `${manager}/app.slice/paws-agent-docker.service`,
+    `${manager}/session.slice/dbus.service`,
+  ]) {
+    cgroup(201, path);
+    expect(seen()).toEqual([]);
+  }
+  for (const path of [
+    `${manager}/app.slice/left-over.service`,
+    "/user.slice/user-990.slice/session-2.scope",
+    "/system.slice/paws-agent@not-a-turn.service",
+  ]) {
+    cgroup(201, path);
+    expect(seen()).toEqual([201]);
+  }
   const otherUser = createRunnerHostSampler({
     workRoot: root,
     procRoot: proc,

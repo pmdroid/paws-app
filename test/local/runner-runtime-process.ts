@@ -350,7 +350,7 @@ if (mode === "prepare") {
     valid: `artifact-${string}.bytes`;
     rejected: `artifact-${string}.bytes`[];
   };
-  const options = { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 };
+  const options = { root: join(root, "results"), runnerUid: 1001 };
   assert.equal(
     readRunnerResultFile(options, cases.executionId, cases.valid).toString(),
     "assigned base\n",
@@ -360,7 +360,7 @@ if (mode === "prepare") {
   console.log(JSON.stringify({ artifactReaderRejections: cases.rejected.length }));
 } else if (mode === "worker") {
   const id = process.argv[4]!;
-  const spool = { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 };
+  const spool = { root: join(root, "spool"), runnerUid: 1001 };
   const job = readRunnerJob(spool, id);
   assert(job.command.type === "run" || job.command.type === "review");
   assert.throws(() => readFileSync(join(root, "daemon", "identity", "state.json")));
@@ -412,7 +412,6 @@ if (mode === "prepare") {
     outputDirectory: join(root, "results", id),
     workRoot: join(root, "agent", "work"),
     home: join(root, "agent"),
-    resultsGid: 1003,
     launch: {
       command: process.execPath,
       args: ["--no-env-file", "/proof/fake-agent.js", agentLog, script],
@@ -554,8 +553,8 @@ if (mode === "prepare") {
         return daemon.heartbeat();
       },
     },
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1001 },
     repositoryRoot: join(root, "repositories"),
     home: join(root, "daemon"),
     broker: {

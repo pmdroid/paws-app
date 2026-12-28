@@ -1,17 +1,19 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import {
-  createDirectWorkerSupervisor,
+  createWorkerSupervisor,
   createRunnerSkillInstaller,
   markRunnerAccountSignedIn,
   openRunnerAccountHome,
   publishRunnerJob,
+  RUNNER_SKILLS_ENV,
   type RunnerJob,
 } from "../src/runner-execution";
+import { agentSystemctl } from "./agent-systemctl";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const roots: string[] = [];
@@ -45,13 +47,14 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test("direct worker supervisor admits an execution once and kills its process group", async () => {
+test("the supervisor admits an execution once and stops its worker", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-worker-supervisor-"));
   roots.push(root);
   let pid = 0;
-  const supervisor = createDirectWorkerSupervisor({
+  const supervisor = createWorkerSupervisor({
     stateRoot: join(root, "workers"),
-    launch(executionId) {
+    agentEnvRoot: root,
+    systemctl: agentSystemctl(root, (executionId) => {
       const child = spawn(
         process.execPath,
         ["-e", `setTimeout(() => {}, 30000); void ${JSON.stringify(executionId)}`],
@@ -62,55 +65,13 @@ test("direct worker supervisor admits an execution once and kills its process gr
       );
       pid = remember(child.pid);
       return child;
-    },
+    }),
   });
   expect(await supervisor.start(id)).toEqual({ alreadyAdmitted: false });
   expect(await supervisor.start(id)).toEqual({ alreadyAdmitted: true });
   await supervisor.stop(id);
   expect(alive(pid)).toBe(false);
   await supervisor.stop(id);
-});
-
-test("stop kills a worker that has not become its process group", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-worker-supervisor-"));
-  roots.push(root);
-  const env = { ...process.env };
-  delete env.BUN_FEATURE_FLAG_NO_ORPHANS;
-  const started = spawnSync(
-    process.execPath,
-    [
-      "-e",
-      [
-        'const {spawn}=require("node:child_process");',
-        'const child=spawn(process.execPath,["-e","setTimeout(()=>{},30000)"],{stdio:"ignore"});',
-        "child.unref();",
-        "process.stdout.write(String(child.pid));",
-      ].join(""),
-    ],
-    { encoding: "utf8", env },
-  );
-  const pid = Number(started.stdout);
-  if (!Number.isSafeInteger(pid) || pid <= 1) {
-    throw new Error(`orphan worker did not start: ${started.stderr}`);
-  }
-  remember(pid);
-  let groupMissing = false;
-  try {
-    process.kill(-pid, 0);
-  } catch (error) {
-    groupMissing = (error as NodeJS.ErrnoException).code === "ESRCH";
-  }
-  expect(groupMissing).toBe(true);
-  expect(alive(pid)).toBe(true);
-  const supervisor = createDirectWorkerSupervisor({
-    stateRoot: join(root, "workers"),
-    launch() {
-      return { pid, unref() {} };
-    },
-  });
-  expect(await supervisor.start(id)).toEqual({ alreadyAdmitted: false });
-  await supervisor.stop(id);
-  expect(alive(pid)).toBe(false);
 });
 
 const probe = {
@@ -128,16 +89,16 @@ const probe = {
 
 function prepared(root: string) {
   const spoolRoot = join(root, "spool");
-  mkdirSync(spoolRoot, { mode: 0o750 });
-  chmodSync(spoolRoot, 0o750);
+  mkdirSync(spoolRoot, { mode: 0o700 });
+  chmodSync(spoolRoot, 0o700);
   const resultsRoot = join(root, "results");
-  mkdirSync(resultsRoot, { mode: 0o770 });
-  chmodSync(resultsRoot, 0o770);
-  const spool = { root: spoolRoot, runnerUid: process.getuid!(), agentGid: process.getgid!() };
+  mkdirSync(resultsRoot, { mode: 0o700 });
+  chmodSync(resultsRoot, 0o700);
+  const spool = { root: spoolRoot, runnerUid: process.getuid!() };
   publishRunnerJob(spool, probe);
   return {
     spool,
-    results: { root: resultsRoot, agentUid: process.getuid!(), resultsGid: process.getgid!() },
+    results: { root: resultsRoot, runnerUid: process.getuid!() },
   };
 }
 
@@ -146,11 +107,12 @@ test("a failed launch removes the admission receipt and leaves the result direct
   roots.push(root);
   const { spool, results } = prepared(root);
   let fail = true;
-  const supervisor = createDirectWorkerSupervisor({
+  const supervisor = createWorkerSupervisor({
     stateRoot: join(root, "workers"),
     spool,
     results,
-    launch() {
+    agentEnvRoot: root,
+    systemctl: agentSystemctl(root, () => {
       if (fail) throw new Error("Runner worker did not start");
       const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
         detached: true,
@@ -158,7 +120,7 @@ test("a failed launch removes the admission receipt and leaves the result direct
       });
       remember(child.pid);
       return child;
-    },
+    }),
   });
   await expect(supervisor.start(id)).rejects.toThrow("Runner worker did not start");
   expect(existsSync(join(results.root, id))).toBe(false);
@@ -196,7 +158,7 @@ test("a new agent home has the current skills when its first worker starts, pinn
   signInRunnerAccount(agentHome, "codex");
   const holds: string[] = [];
   let seen = "";
-  const supervisor = createDirectWorkerSupervisor({
+  const supervisor = createWorkerSupervisor({
     stateRoot: join(root, "workers"),
     spool,
     results,
@@ -212,15 +174,19 @@ test("a new agent home has the current skills when its first worker starts, pinn
         skills.release(executionId);
       },
     },
-    launch(_executionId, _home, _log, _resume, _tag, folder) {
-      seen = readFileSync(join(folder!, ".claude/skills/impeccable/SKILL.md"), "utf8");
+    agentEnvRoot: root,
+    systemctl: agentSystemctl(root, (_executionId, env) => {
+      seen = readFileSync(
+        join(env[RUNNER_SKILLS_ENV]!, ".claude/skills/impeccable/SKILL.md"),
+        "utf8",
+      );
       const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
         detached: true,
         stdio: "ignore",
       });
       remember(child.pid);
       return child;
-    },
+    }),
   });
   await supervisor.start("01K00000000000000000000001");
   expect(seen).toBe("impeccable");
@@ -261,25 +227,29 @@ test("a crashed worker resumes on the skills folder it started with, after an up
   });
   await skills.sync([await skill("2.4.1")]);
   const launched: { executionId: string; folder: string; seen: string; pid: number }[] = [];
-  const supervisor = createDirectWorkerSupervisor({
+  const supervisor = createWorkerSupervisor({
     stateRoot: join(root, "workers"),
     spool,
     results,
     agentHome,
     skills,
-    launch(executionId, _home, _log, _resume, _tag, folder) {
+    agentEnvRoot: root,
+    systemctl: agentSystemctl(root, (executionId, env) => {
       const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
         detached: true,
         stdio: "ignore",
       });
       launched.push({
         executionId,
-        folder: folder!,
-        seen: readFileSync(join(folder!, ".claude/skills/impeccable/SKILL.md"), "utf8"),
+        folder: env[RUNNER_SKILLS_ENV]!,
+        seen: readFileSync(
+          join(env[RUNNER_SKILLS_ENV]!, ".claude/skills/impeccable/SKILL.md"),
+          "utf8",
+        ),
         pid: remember(child.pid),
       });
       return child;
-    },
+    }),
   });
   await supervisor.start(first);
   await skills.sync([await skill("2.5.0")]);
@@ -331,7 +301,7 @@ test("a named job holds its binding home while it runs and never falls back to t
   markRunnerAccountSignedIn(bindingHome, account, "codex");
   const preparedHomes: string[] = [];
   const launched: string[] = [];
-  const supervisor = createDirectWorkerSupervisor({
+  const supervisor = createWorkerSupervisor({
     stateRoot: join(root, "workers"),
     spool,
     results,
@@ -341,23 +311,24 @@ test("a named job holds its binding home while it runs and never falls back to t
       hold: () => undefined,
       release: () => {},
     },
-    launch(_executionId, home) {
-      launched.push(home);
+    agentEnvRoot: root,
+    systemctl: agentSystemctl(root, (executionId) => {
+      launched.push(executionId);
       const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
         detached: true,
         stdio: "ignore",
       });
       remember(child.pid);
       return child;
-    },
+    }),
   });
   await supervisor.start(named);
-  expect(launched).toEqual([agentHome]);
+  expect(launched).toEqual([named]);
   expect(preparedHomes).toEqual([bindingHome]);
   expect(existsSync(join(bindingHome, ".paws-active", named))).toBe(true);
   await supervisor.stop(named);
   expect(existsSync(join(bindingHome, ".paws-active", named))).toBe(false);
 
   await expect(supervisor.start(unheld)).rejects.toThrow(/not signed in/);
-  expect(launched).toEqual([agentHome]);
+  expect(launched).toEqual([named]);
 });

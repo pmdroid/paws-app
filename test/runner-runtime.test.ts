@@ -63,8 +63,8 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
     root,
     repositoryRoot: join(root, "repositories"),
     home: root,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1002 },
     broker: {
       async start() {
         calls.push("start");
@@ -175,10 +175,9 @@ for (const failure of ["hung", "rejected"] as const)
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     mkdirSync(spool.root);
-    chmodSync(spool.root, 0o750);
+    chmodSync(spool.root, 0o700);
     let release!: () => void;
     const termination = new Promise<void>((resolve) => {
       release = resolve;
@@ -197,7 +196,7 @@ for (const failure of ["hung", "rejected"] as const)
       cleanupRetryMs: 1,
       onError: (error) => errors.push(error.message),
       spool,
-      results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+      results: { root: join(root, "results"), runnerUid: 1002 },
       broker: {
         async start() {
           calls.push("start");
@@ -334,8 +333,8 @@ test("command rejections are reported once", async () => {
     root,
     repositoryRoot: join(root, "repositories"),
     home: root,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1002 },
     onError: (error) => errors.push(error.message),
     broker: {
       async start() {
@@ -428,8 +427,8 @@ test("lowering concurrency or falling below the minimum version holds back new w
     home: root,
     concurrency: () => limit,
     stopWaitMs: 50,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1002 },
     broker: {
       async start() {
         return { alreadyAdmitted: false };
@@ -553,8 +552,8 @@ test("an execution an older release ended is confirmed only after the broker sto
     root,
     repositoryRoot: join(root, "repositories"),
     home: root,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1002 },
     broker: {
       async start() {
         throw new Error("unused");
@@ -677,10 +676,9 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     mkdirSync(spool.root);
-    chmodSync(spool.root, 0o750);
+    chmodSync(spool.root, 0o700);
     const reports: { runId: string; generation: number }[][] = [];
     const terminations: { runId: string; generation: number; commandId: string }[][] = [];
     const errors: string[] = [];
@@ -699,7 +697,7 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       cleanupRetryMs: 1,
       onError: (error) => errors.push(error.message),
       spool,
-      results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+      results: { root: join(root, "results"), runnerUid: 1002 },
       broker: {
         async start() {
           calls.push("start");

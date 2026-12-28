@@ -172,7 +172,6 @@ async function fixture(
       outputDirectory: output,
       workRoot,
       home: agentHome,
-      resultsGid: process.getgid!(),
       launch: options.fromPackage
         ? { command: options.fromPackage.program, args: ["acp"] }
         : {
@@ -538,11 +537,6 @@ for (const children of [true, false])
   );
 
 const vm = linux && existsSync("/dev/shm");
-const owners = {
-  runnerUid: -1,
-  agentUid: process.getuid?.() ?? 0,
-  agentGid: process.getgid?.() ?? 0,
-};
 for (const [mode, fromPackage] of [
   ...["restore", "busy", "full", "load", "legacy-64m"].map((name) => [name, false] as const),
   ...["restore", "full", "load", "untested"].map((name) => [name, true] as const),
@@ -555,7 +549,7 @@ for (const [mode, fromPackage] of [
       const f = await fixture("opencode", openId, vmHome);
       const sessionProgram = join(f.root, "opencode");
       const otherId = "01J00000000000000000000003";
-      const other = (await prepareOpenCodeExecution(vmHome, owners, otherId, true))!;
+      const other = (await prepareOpenCodeExecution(vmHome, otherId, true))!;
       writeFileSync(other.env.OPENCODE_DB, "unrelated");
       const content = JSON.stringify({
         info: { id: openId },
@@ -564,7 +558,7 @@ for (const [mode, fromPackage] of [
       const limit = 16 * 1024 * 1024 + Math.ceil(2.25 * Buffer.byteLength(content));
       const legacyCapacity = 64 * 1024 * 1024;
       const otherUsage = 48 * 1024 * 1024;
-      const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true, () =>
+      const execution = (await prepareOpenCodeExecution(vmHome, EXECUTION, true, () =>
         mode === "legacy-64m" ? legacyCapacity - otherUsage : limit - (mode === "busy" ? 1 : 0),
       ))!;
       writeFileSync(
@@ -655,7 +649,7 @@ for (const interrupted of [false, true])
       const vmHome = mkdtempSync("/dev/shm/paws-cancel-");
       roots.push(vmHome);
       const f = await fixture("opencode", openId, vmHome);
-      const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true))!;
+      const execution = (await prepareOpenCodeExecution(vmHome, EXECUTION, true))!;
       const returned = join(f.home, ".paws-returned", EXECUTION);
       if (interrupted) mkdirSync(returned, { recursive: true });
       const secret = "synthetic-key-2477";
@@ -693,7 +687,7 @@ test.skipIf(!vm)(
     const vmHome = mkdtempSync("/dev/shm/paws-package-");
     roots.push(vmHome);
     const f = await fixture("opencode", openId, vmHome);
-    const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true))!;
+    const execution = (await prepareOpenCodeExecution(vmHome, EXECUTION, true))!;
     mkdirSync(join(f.home, ".paws"), { recursive: true });
     const access = "synthetic-access-4678";
     writeFileSync(

@@ -100,7 +100,7 @@ async function withRunner(
   const root = mkdtempSync(join(tmpdir(), "paws-runner-credentials-"));
   const memory = issueVm ? mkdtempSync("/dev/shm/paws-issue-vm-") : null;
   const home = join(memory ?? root, "agent-home");
-  mkdirSync(home, { mode: 0o770 });
+  mkdirSync(home, { mode: 0o700 });
   const store = memory ? join(memory, "credentials") : undefined;
   if (store) mkdirSync(store, { mode: 0o700 });
   const active = new Set<string>();
@@ -179,7 +179,7 @@ async function withRunner(
       root: join(root, "daemon"),
       controlPlaneUrl: address.origin,
       serverCa: SERVER_TLS.cert,
-      agentCredentials: runnerAgentCredentials(home, undefined, issueVm),
+      agentCredentials: runnerAgentCredentials(home, issueVm),
       refreshAgentCredential: provider,
       accountBindings: () =>
         pluginBinding
@@ -465,8 +465,7 @@ test("a stored sign-in is written for the run, an agent-owned 0600 refresh reach
     const credentials = join(accountHome, ".claude/.credentials.json");
     const state = join(accountHome, ".claude/.claude.json");
     expect(readFileSync(credentials, "utf8")).toBe('{"claudeAiOauth":{"refreshToken":"r1"}}');
-    expect(statSync(credentials).mode & 0o777).toBe(0o660);
-    expect(statSync(credentials).gid).toBe(process.getgid!());
+    expect(statSync(credentials).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(state, "utf8"))).toEqual({ oauthAccount: { id: "a" } });
 
     rmSync(credentials);
@@ -940,7 +939,7 @@ test("a command whose sign-in can't be written is refused and accepted when it c
     plane.commands = () => [command("check-3", "login_check")];
     rmSync(home, { recursive: true });
     expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
-    mkdirSync(home, { mode: 0o770 });
+    mkdirSync(home, { mode: 0o700 });
     const polled = await daemon.pollCommands();
     expect(polled.rejected).toEqual([]);
     expect(polled.commands.map(({ id }) => id)).toEqual(["check-3"]);
@@ -952,8 +951,8 @@ test("a sign-in the runner can't write is journaled once an hour for its binding
   await withRunner(async ({ daemon, home, plane }) => {
     const issued = command("check-4", "login_check");
     plane.commands = () => [{ ...issued, expiresAt: issued.issuedAt + 7_200_000 }];
-    mkdirSync(join(home, ".paws-accounts/binding-1"), { recursive: true });
-    chmodSync(join(home, ".paws-accounts/binding-1"), 0o777);
+    mkdirSync(join(home, ".paws-accounts"), { recursive: true });
+    symlinkSync(home, join(home, ".paws-accounts/binding-1"));
     const lines: string[] = [];
     const restore = setJournalSink((line) => lines.push(line));
     try {
@@ -961,7 +960,7 @@ test("a sign-in the runner can't write is journaled once an hour for its binding
         expect((await daemon.pollCommands()).rejected).toEqual(["account_unavailable"]);
       const logged = () => lines.filter((line) => line.includes("daemon.receiveCredential"));
       expect(logged()).toHaveLength(1);
-      expect(logged()[0]).toContain("open to other users");
+      expect(logged()[0]).toContain("not a directory");
       plane.now = Date.now() + 3_600_000;
       await daemon.pollCommands();
       expect(logged()).toHaveLength(2);
@@ -1235,10 +1234,10 @@ test.skipIf(onTmpfs(tmpdir()))(
   () => {
     const home = mkdtempSync(join(tmpdir(), "paws-issue-vm-disk-"));
     try {
-      chmodSync(home, 0o770);
-      expect(() =>
-        runnerAgentCredentials(home, undefined, true).write(account, "claude", stored),
-      ).toThrow("Agent sign-ins on an issue VM need a tmpfs account root");
+      chmodSync(home, 0o700);
+      expect(() => runnerAgentCredentials(home, true).write(account, "claude", stored)).toThrow(
+        "Agent sign-ins on an issue VM need a tmpfs account root",
+      );
       expect(() =>
         openRunnerDaemon({ root: join(home, "daemon"), ...urls, credentialStore: home }),
       ).toThrow("Runner credential store must be a private tmpfs folder.");
@@ -1281,9 +1280,9 @@ test.skipIf(!shmTmpfs)(
 test("an issue VM refuses OpenCode sign-ins on persistent storage", () => {
   const home = mkdtempSync(join(tmpdir(), "paws-issue-vm-opencode-"));
   try {
-    expect(() =>
-      runnerAgentCredentials(home, undefined, true).write(account, "opencode", stored),
-    ).toThrow("OpenCode requires a tmpfs account root");
+    expect(() => runnerAgentCredentials(home, true).write(account, "opencode", stored)).toThrow(
+      "OpenCode requires a tmpfs account root",
+    );
     expect(existsSync(join(home, ".paws-accounts"))).toBe(false);
   } finally {
     rmSync(home, { recursive: true, force: true });

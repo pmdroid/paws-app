@@ -10,6 +10,7 @@ import os
 import pathlib
 import platform
 import pwd
+import re
 import shlex
 import shutil
 import stat
@@ -1287,40 +1288,14 @@ class FakeDockerHost:
     """A fake root for rootless Docker setup: accounts, groups, the files it writes, and recording systemctl, usermod and gpasswd."""
 
     UNIT = """[Unit]
-Description=Rootless Docker daemon for Paws runner work
-Wants=network-online.target
-After=network-online.target
+Description=Rootless Docker daemon for Paws agent jobs
+ConditionUser=paws-runner
 
 [Service]
 Type=simple
-User=paws-runner
-Group=paws-runner
-RuntimeDirectory=paws-docker
-RuntimeDirectoryMode=0700
-Environment=XDG_RUNTIME_DIR=/run/paws-docker
 Environment=HOME=/var/lib/paws-runner-docker
 Environment=PATH=/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
-ExecStart=/usr/lib/paws-runner-package/dockerd-rootless.sh --data-root /var/lib/paws-runner-docker/data --exec-root /run/paws-docker/exec --pidfile /run/paws-docker/docker.pid --host unix:///run/paws-docker/docker.sock --exec-opt native.cgroupdriver=cgroupfs
-Delegate=yes
-KillMode=mixed
-Restart=on-failure
-RestartSec=5s
-LimitNOFILE=infinity
-LimitNPROC=infinity
-TasksMax=infinity
-
-[Install]
-WantedBy=multi-user.target
-"""
-    AGENT_UNIT = """[Unit]
-Description=Rootless Docker daemon for Paws agent jobs as paws-agent
-ConditionUser=paws-agent
-
-[Service]
-Type=simple
-Environment=HOME=/var/lib/paws-agent-docker
-Environment=PATH=/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
-ExecStart=/usr/lib/paws-runner-package/dockerd-rootless.sh --data-root /var/lib/paws-agent-docker/data --exec-root /run/paws-agent-docker/exec --pidfile /run/paws-agent-docker/docker.pid --host unix:///run/paws-agent-docker/docker.sock --exec-opt native.cgroupdriver=systemd
+ExecStart=/usr/lib/paws-runner-package/dockerd-rootless.sh --data-root /var/lib/paws-runner-docker/data --exec-root /run/paws-agent-docker/exec --pidfile /run/paws-agent-docker/docker.pid --host unix:///run/paws-agent-docker/docker.sock --exec-opt native.cgroupdriver=systemd
 Delegate=yes
 KillMode=mixed
 Restart=on-failure
@@ -1332,18 +1307,18 @@ TasksMax=infinity
 [Install]
 WantedBy=default.target
 """
-    AGENT_COMMANDS = [
+    START = [
         "systemctl daemon-reload",
         "systemd-tmpfiles --create {root}/etc/tmpfiles.d/paws-agent-docker.conf",
-        "loginctl enable-linger paws-agent",
+        "loginctl enable-linger paws-runner",
         "systemctl restart -- user@{uid}.service",
-        "systemctl --user --machine=paws-agent@ start -- dbus.socket",
+        "systemctl --user --machine=paws-runner@ start -- dbus.socket",
         "systemctl --global enable -- paws-agent-docker.service",
-        "systemctl --user --machine=paws-agent@ daemon-reload",
-        "systemctl --user --machine=paws-agent@ restart -- paws-agent-docker.service",
+        "systemctl --user --machine=paws-runner@ daemon-reload",
+        "systemctl --user --machine=paws-runner@ restart -- paws-agent-docker.service",
     ]
 
-    def __init__(self, installer, root, members=(), agent_user="runner"):
+    def __init__(self, installer, root, members=()):
         self.installer = installer
         self.root = root
         self.bin = root / "bin"
@@ -1355,6 +1330,8 @@ WantedBy=default.target
         # Why: paws-runner is the test's own user, so the data directory can be given to it without root.
         uid, gid = os.getuid() or 60980, os.getgid() or 60980
         self.accounts = {"paws-runner": SimpleNamespace(pw_name="paws-runner", pw_uid=uid, pw_gid=gid), "paws-agent": SimpleNamespace(pw_name="paws-agent", pw_uid=uid + 1, pw_gid=60979)}
+        self.accounts["paws-runner"].pw_shell = "/usr/sbin/nologin"
+        self.accounts["paws-runner"].pw_dir = "/var/lib/paws-runner"
         self.groups = {"paws-runner": [gid, []], "paws-agent": [60979, ["paws-runner"]], "paws-results": [60981, ["paws-runner", "paws-agent"]], "docker": [60988, None], "sudo": [27, []]}
         for name in ("dockerd", "rootlesskit", "newuidmap", "newgidmap", "slirp4netns"):
             self.tool(name, "exit 0\n")
@@ -1370,7 +1347,6 @@ WantedBy=default.target
         (root / "var/lib").mkdir(parents=True)
         (root / "state").mkdir()
         (root / "etc/paws-runner").mkdir()
-        (root / "etc/paws-runner/config.json").write_text(json.dumps({"agentUser": agent_user}))
         launcher = root / "usr/lib/paws-runner-package/dockerd-rootless.sh"
         launcher.parent.mkdir(parents=True)
         shutil.copyfile(pathlib.Path(sys.argv[1]).with_name("dockerd-rootless.sh"), launcher)
@@ -1379,7 +1355,6 @@ WantedBy=default.target
         (root / "usr/lib/systemd/user/dbus.socket").write_text("[Socket]\n")
         self.probe = "ready"
         self.probes = []
-        self.shared = False
 
     def tool(self, name, body):
         path = self.bin / name
@@ -1392,8 +1367,8 @@ WantedBy=default.target
     def commands(self):
         return self.log.read_text().splitlines()
 
-    def agent_commands(self):
-        return [command.format(root=self.root, uid=self.accounts["paws-agent"].pw_uid) for command in self.AGENT_COMMANDS]
+    def start_commands(self):
+        return [command.format(root=self.root, uid=self.accounts["paws-runner"].pw_uid) for command in self.START]
 
     def getpwnam(self, name):
         if name not in self.accounts:
@@ -1426,18 +1401,16 @@ WantedBy=default.target
             mock.patch.object(installer.os, "getgrouplist", self.getgrouplist),
             mock.patch.object(installer, "write_atomic", self.write_atomic),
             mock.patch.object(installer, "docker_probe", self.docker_probe),
-            mock.patch.object(installer, "RUNNER_CONFIG", self.path("/etc/paws-runner/config.json")),
-            mock.patch.object(installer, "AGENT_DOCKER_UNIT", self.path("/etc/systemd/user/paws-agent-docker.service")),
-            mock.patch.object(installer, "AGENT_DOCKER_TMPFILES", self.path("/etc/tmpfiles.d/paws-agent-docker.conf")),
+            mock.patch.object(installer, "ISSUE_VM", self.path("/etc/paws-runner/issue-vm")),
+            mock.patch.object(installer, "DOCKER_UNIT", self.path("/etc/systemd/user/paws-agent-docker.service")),
+            mock.patch.object(installer, "DOCKER_TMPFILES", self.path("/etc/tmpfiles.d/paws-agent-docker.conf")),
             mock.patch.object(installer, "USER_DELEGATE", self.path("/etc/systemd/system/user@.service.d/delegate.conf")),
             mock.patch.object(installer, "LOGINCTL", str(self.bin / "loginctl")),
             mock.patch.object(installer, "LINGER", self.path("/var/lib/systemd/linger")),
             mock.patch.object(installer, "DOCKER_USER_BUS", self.path("/usr/lib/systemd/user/dbus.socket")),
             mock.patch.object(installer, "TMPFILES", str(self.bin / "systemd-tmpfiles")),
-            mock.patch.object(installer, "AGENT_DOCKER_DATA", self.path("/var/lib/paws-agent-docker")),
             mock.patch.object(installer, "DOCKER_PATH", str(self.bin)),
             mock.patch.object(installer, "DOCKER_LAUNCHER", self.path("/usr/lib/paws-runner-package/dockerd-rootless.sh")),
-            mock.patch.object(installer, "DOCKER_UNIT", self.path("/etc/systemd/system/paws-docker.service")),
             mock.patch.object(installer, "DOCKER_DATA", self.path("/var/lib/paws-runner-docker")),
             mock.patch.object(installer, "DOCKER_SUBORDINATE", {"uid": self.path("/etc/subuid"), "gid": self.path("/etc/subgid")}),
             mock.patch.object(installer, "DOCKER_GROUP_GRANT", self.path("/state/docker-group.json")),
@@ -1446,10 +1419,9 @@ WantedBy=default.target
             mock.patch.object(installer, "GPASSWD", str(self.bin / "gpasswd")),
         ]
 
-    def docker_probe(self, account, socket, tries=30):
-        self.probes.append((account, socket))
-        owner = "paws-agent" if socket == "/run/paws-agent-docker/docker.sock" else "paws-runner"
-        return self.probe if account == owner or self.shared else "permission-denied"
+    def docker_probe(self, tries=30):
+        self.probes.append(tries)
+        return self.probe
 
     def snapshot(self):
         return {str(path.relative_to(self.root)): (path.read_bytes() if path.is_file() else None, stat.S_IMODE(path.lstat().st_mode)) for path in sorted(self.root.rglob("*")) if path != self.log}
@@ -1487,66 +1459,36 @@ class DockerAccess(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             for patch in self.host.patches():
                 stack.enter_context(patch)
-            self.installer.validate_identity_separation()
+            return self.installer.runner_account()
 
-    def test_grant_with_agent_user_runner_sets_up_only_the_paws_runner_daemon(self):
+    def test_grant_sets_up_one_daemon_for_the_account_agents_run_as(self):
         host = self.host
         host.path("/etc/subuid").write_text("pascal:100000:65536\nbuilder:300000:10000\n")
         report = self.configure("grant")
         self.assertEqual((report["status"], report["changed"]), ("granted", True), report)
-        self.assertEqual(host.path("/etc/systemd/system/paws-docker.service").read_text(), FakeDockerHost.UNIT)
-        self.assertFalse(host.path("/etc/systemd/system/paws-agent@.service.d").exists())
+        self.assertEqual(report["agentJobs"], {"user": "paws-runner", "daemon": "paws-agent-docker.service", "socket": "/run/paws-agent-docker/docker.sock", "reachable": True})
+        self.assertEqual(host.path("/etc/systemd/user/paws-agent-docker.service").read_text(), FakeDockerHost.UNIT)
+        self.assertEqual(host.path("/etc/systemd/system/user@.service.d/delegate.conf").read_text(), "[Service]\nDelegate=cpu cpuset io memory pids\n")
+        self.assertEqual(host.path("/etc/tmpfiles.d/paws-agent-docker.conf").read_text(), "d /run/paws-agent-docker 0700 paws-runner paws-runner -\n")
         data = host.path("/var/lib/paws-runner-docker").lstat()
         self.assertTrue(stat.S_ISDIR(data.st_mode))
         self.assertEqual((data.st_uid, data.st_gid, stat.S_IMODE(data.st_mode)), (host.accounts["paws-runner"].pw_uid, host.accounts["paws-runner"].pw_gid, 0o700))
         # Why: The highest range ends at 310000; the next 65536-aligned id is 327680. An empty file starts at 100000.
         self.assertEqual(host.path("/etc/subuid").read_text(), "pascal:100000:65536\nbuilder:300000:10000\npaws-runner:327680:65536\n")
         self.assertEqual(host.path("/etc/subgid").read_text(), "paws-runner:100000:65536\n")
-        self.assertEqual(host.commands(), ["usermod --add-subuids 327680-393215 paws-runner", "usermod --add-subgids 100000-165535 paws-runner", "systemctl daemon-reload", "systemctl enable -- paws-docker.service", "systemctl restart -- paws-docker.service"])
-        self.assertIn("/run/paws-docker/docker.sock", report["message"])
-        self.assertEqual(report["agentJobs"], {"user": "paws-runner", "daemon": "paws-docker.service", "socket": "/run/paws-docker/docker.sock", "reachable": True})
-        self.assertFalse(host.path("/etc/systemd/system/paws-agent-docker.service").exists())
-        self.assertEqual(host.probes, [("paws-runner", "/run/paws-docker/docker.sock"), ("paws-agent", "/run/paws-docker/docker.sock")])
+        self.assertEqual(host.commands(), ["usermod --add-subuids 327680-393215 paws-runner", "usermod --add-subgids 100000-165535 paws-runner", *host.start_commands()])
+        self.assertIn("/run/paws-agent-docker/docker.sock", report["message"])
+        self.assertEqual(host.probes, [30])
         self.assertNotIn("dockerGroup", report)
 
-    def test_grant_with_agent_user_paws_agent_sets_up_a_separate_daemon_for_paws_agent(self):
-        host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "agent", agent_user="paws-agent")
-        # Why: paws-agent is the test's own user here too, so its data directory can be given to it without root.
-        host.accounts["paws-agent"] = SimpleNamespace(pw_name="paws-agent", pw_uid=host.accounts["paws-runner"].pw_uid, pw_gid=host.accounts["paws-runner"].pw_gid)
-        report = self.configure("grant", host)
-        self.assertEqual((report["status"], report["changed"]), ("granted", True), report)
-        self.assertEqual(report["agentJobs"], {"user": "paws-agent", "daemon": "paws-agent-docker.service", "socket": "/run/paws-agent-docker/docker.sock", "reachable": True})
-        self.assertEqual(host.path("/etc/systemd/user/paws-agent-docker.service").read_text(), FakeDockerHost.AGENT_UNIT)
-        self.assertEqual(host.path("/etc/systemd/system/user@.service.d/delegate.conf").read_text(), "[Service]\nDelegate=cpu cpuset io memory pids\n")
-        self.assertEqual(host.path("/etc/tmpfiles.d/paws-agent-docker.conf").read_text(), "d /run/paws-agent-docker 0700 paws-agent paws-agent -\n")
-        self.assertFalse(host.path("/etc/systemd/system/paws-docker.service").exists())
-        self.assertFalse(host.path("/etc/systemd/system/paws-agent-docker.service").exists())
-        self.assertTrue(host.path("/var/lib/paws-agent-docker").is_dir())
-        self.assertFalse(host.path("/var/lib/paws-runner-docker").exists())
-        self.assertEqual(host.path("/etc/subuid").read_text(), "paws-agent:100000:65536\n")
-        self.assertEqual(host.commands(), ["usermod --add-subuids 100000-165535 paws-agent", "usermod --add-subgids 100000-165535 paws-agent", *host.agent_commands()])
-        self.assertEqual(host.probes, [("paws-agent", "/run/paws-agent-docker/docker.sock"), ("paws-runner", "/run/paws-agent-docker/docker.sock")])
-
-    def test_switching_agent_user_moves_docker_to_the_new_account_and_back(self):
-        self.configure("grant")
-        self.host.path("/etc/paws-runner/config.json").write_text(json.dumps({"agentUser": "paws-agent"}))
-        self.host.accounts["paws-agent"] = SimpleNamespace(pw_name="paws-agent", pw_uid=self.host.accounts["paws-runner"].pw_uid, pw_gid=self.host.accounts["paws-runner"].pw_gid)
-        self.host.log.write_text("")
+    def test_an_update_moves_a_daemon_of_the_former_agent_account_to_paws_runner(self):
+        host = self.host
+        host.path("/etc/systemd/user").mkdir(parents=True)
+        host.path("/etc/systemd/user/paws-agent-docker.service").write_text(FakeDockerHost.UNIT.replace("ConditionUser=paws-runner", "ConditionUser=paws-agent"))
         report = self.configure(None)
-        self.assertEqual((report["status"], report["agentJobs"]["daemon"]), ("granted", "paws-agent-docker.service"))
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
-        self.assertEqual(self.host.commands()[:2], ["systemctl disable --now -- paws-docker.service", "systemctl daemon-reload"])
-        self.host.path("/etc/paws-runner/config.json").write_text(json.dumps({"agentUser": "runner"}))
-        self.host.log.write_text("")
-        report = self.configure(None)
-        self.assertEqual((report["status"], report["agentJobs"]["user"]), ("granted", "paws-runner"))
-        self.assertEqual(self.host.commands()[:2], ["systemctl --user --machine=paws-agent@ stop -- paws-agent-docker.service", "systemctl --global disable -- paws-agent-docker.service"])
-        self.assertNotIn("loginctl disable-linger paws-agent", self.host.commands())
-        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
-        self.assertFalse(self.host.path("/etc/tmpfiles.d/paws-agent-docker.conf").exists())
-        self.assertEqual(sorted(path.name for path in self.host.path("/etc/systemd/system").iterdir()), ["paws-docker.service", "user@.service.d"])
-        self.assertEqual(self.configure("deny")["status"], "declined")
-        self.assertEqual(sorted(path.name for path in self.host.path("/etc/systemd/system").iterdir()), ["user@.service.d"])
+        self.assertEqual((report["status"], report["agentJobs"]["user"]), ("granted", "paws-runner"), report)
+        self.assertEqual(host.path("/etc/systemd/user/paws-agent-docker.service").read_text(), FakeDockerHost.UNIT)
+        self.assertEqual(host.commands()[2:], host.start_commands())
 
     def linger(self, host=None):
         host = host or self.host
@@ -1554,36 +1496,50 @@ class DockerAccess(unittest.TestCase):
             for patch in host.patches():
                 stack.enter_context(patch)
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
-            return self.installer.configure_agent_linger()
+            return self.installer.configure_runner_linger()
 
-    def test_the_agent_account_gets_linger_whether_or_not_docker_is_granted(self):
-        for agent_user, account in (("paws-agent", "paws-agent"), ("runner", "paws-runner")):
-            host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / agent_user, agent_user=agent_user)
-            self.assertEqual(self.configure("deny", host)["status"], "declined")
-            report = self.linger(host)
-            self.assertEqual((report["status"], report["changed"]), ("enabled", True), report)
-            self.assertEqual(host.commands(), [f"loginctl enable-linger {account}"])
-            self.assertIn(account, report["message"])
-
-    def test_declining_docker_keeps_the_agent_accounts_linger(self):
-        host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "kept", agent_user="paws-agent")
-        host.accounts["paws-agent"] = SimpleNamespace(pw_name="paws-agent", pw_uid=host.accounts["paws-runner"].pw_uid, pw_gid=host.accounts["paws-runner"].pw_gid)
-        self.configure("grant", host)
-        host.path("/var/lib/systemd/linger").mkdir(parents=True)
-        host.path("/var/lib/systemd/linger/paws-agent").touch()
-        host.log.write_text("")
-        self.assertEqual(self.configure("deny", host)["status"], "declined")
-        report = self.linger(host)
-        self.assertEqual((report["status"], report["changed"]), ("enabled", False), report)
-        self.assertNotIn("loginctl disable-linger paws-agent", host.commands())
-        self.assertFalse(any(command.startswith("loginctl") for command in host.commands()), host.commands())
-
-    def test_switching_agent_user_moves_linger_to_the_new_account(self):
-        self.host.path("/var/lib/systemd/linger").mkdir(parents=True)
-        self.host.path("/var/lib/systemd/linger/paws-agent").touch()
+    def test_paws_runner_gets_linger_whether_or_not_docker_is_granted(self):
+        self.assertEqual(self.configure("deny")["status"], "declined")
         report = self.linger()
         self.assertEqual((report["status"], report["changed"]), ("enabled", True), report)
-        self.assertEqual(self.host.commands(), ["loginctl disable-linger paws-agent", "loginctl enable-linger paws-runner"])
+        self.assertEqual(self.host.commands(), ["loginctl enable-linger paws-runner"])
+        self.assertIn("paws-runner", report["message"])
+
+    def test_declining_docker_keeps_linger(self):
+        self.configure("grant")
+        self.host.path("/var/lib/systemd/linger").mkdir(parents=True)
+        self.host.path("/var/lib/systemd/linger/paws-runner").touch()
+        self.host.log.write_text("")
+        self.assertEqual(self.configure("deny")["status"], "declined")
+        report = self.linger()
+        self.assertEqual((report["status"], report["changed"]), ("enabled", False), report)
+        self.assertFalse(any(command.startswith("loginctl") for command in self.host.commands()), self.host.commands())
+
+    def former_agent(self):
+        with contextlib.ExitStack() as stack:
+            for patch in self.host.patches():
+                stack.enter_context(patch)
+            self.installer.stop_former_agent()
+
+    def test_an_update_stops_what_runs_as_the_former_agent_account_and_keeps_the_account(self):
+        self.host.path("/var/lib/systemd/linger").mkdir(parents=True)
+        self.host.path("/var/lib/systemd/linger/paws-agent").touch()
+        self.former_agent()
+        stop = f"systemctl stop -- user@{self.host.accounts['paws-agent'].pw_uid}.service paws-agent-sweep@*.service"
+        self.assertEqual(self.host.commands(), ["loginctl disable-linger paws-agent", stop])
+        self.host.path("/var/lib/systemd/linger/paws-agent").unlink()
+        self.host.log.write_text("")
+        self.former_agent()
+        self.assertEqual(self.host.commands(), [stop])
+        del self.host.accounts["paws-agent"]
+        self.host.log.write_text("")
+        self.former_agent()
+        self.assertEqual(self.host.commands(), [])
+
+    def test_an_update_stops_when_the_former_agent_account_cannot_be_stopped(self):
+        self.host.tool("systemctl", "echo 'Failed to stop' >&2\nexit 1\n")
+        with self.assertRaisesRegex(ValueError, "Could not stop what runs as paws-agent: Failed to stop"):
+            self.former_agent()
 
     def test_a_failed_linger_is_reported_with_what_it_blocks(self):
         self.host.tool("loginctl", "echo 'Could not enable linger: Access denied' >&2\nexit 1\n")
@@ -1592,13 +1548,12 @@ class DockerAccess(unittest.TestCase):
         self.assertIn("Access denied", report["message"])
         self.assertIn("Sandboxed helper turns cannot start", report["message"])
 
-    def test_paws_agent_docker_needs_dbus_user_session(self):
-        host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "nobus", agent_user="paws-agent")
-        host.path("/usr/lib/systemd/user/dbus.socket").unlink()
-        report = self.configure("grant", host)
+    def test_docker_needs_dbus_user_session(self):
+        self.host.path("/usr/lib/systemd/user/dbus.socket").unlink()
+        report = self.configure("grant")
         self.assertEqual(report["status"], "missing-prerequisites")
         self.assertIn("dbus-user-session", report["message"])
-        self.assertEqual(host.commands(), [])
+        self.assertEqual(self.host.commands(), [])
 
     def test_docker_check_reports_a_running_daemon_without_cgroups(self):
         self.host.probe = "no-cgroups"
@@ -1608,7 +1563,7 @@ class DockerAccess(unittest.TestCase):
             report = self.installer.docker_check()
         self.assertEqual((report["status"], report["agentJobs"]["user"], report["changed"]), ("no-cgroups", "paws-runner", False))
         self.assertIn("CgroupDriver is none", report["message"])
-        self.assertEqual(self.host.commands(), [])
+        self.assertEqual((self.host.commands(), self.host.probes), ([], [1]))
 
     def test_a_daemon_without_cgroups_is_reported_with_the_fix(self):
         self.host.probe = "no-cgroups"
@@ -1617,17 +1572,6 @@ class DockerAccess(unittest.TestCase):
         self.assertIn("CgroupDriver is none", report["message"])
         self.assertIn("systemd user manager", report["message"])
 
-    def test_each_daemon_socket_is_closed_to_the_other_account(self):
-        units = self.installer.DOCKER_UNIT_CONTENTS
-        for line in ("User=paws-runner", "Group=paws-runner", "RuntimeDirectory=paws-docker", "RuntimeDirectoryMode=0700", "--host unix:///run/paws-docker/docker.sock "):
-            self.assertIn(line, units["runner"])
-        for line in ("ConditionUser=paws-agent", "--host unix:///run/paws-agent-docker/docker.sock "):
-            self.assertIn(line, units["paws-agent"])
-        self.host.shared = True
-        report = self.configure("grant")
-        self.assertEqual(report["status"], "not-isolated")
-        self.assertIn("paws-agent can open /run/paws-docker/docker.sock", report["message"])
-
     def test_a_second_grant_changes_nothing(self):
         self.configure("grant")
         before = self.host.snapshot()
@@ -1635,7 +1579,7 @@ class DockerAccess(unittest.TestCase):
         report = self.configure("grant")
         self.assertEqual((report["status"], report["changed"]), ("ready", False))
         self.assertEqual(self.host.snapshot(), before)
-        self.assertEqual(self.host.commands(), ["systemctl enable --now -- paws-docker.service"])
+        self.assertEqual(self.host.commands(), [command.replace(" restart ", " start ") for command in self.host.start_commands() if not command.endswith("daemon-reload")])
 
     def test_a_missing_prerequisite_is_reported_and_nothing_is_set_up(self):
         for name in ("slirp4netns", "newgidmap"):
@@ -1645,7 +1589,7 @@ class DockerAccess(unittest.TestCase):
         self.assertEqual((report["status"], report["changed"]), ("missing-prerequisites", False))
         self.assertIn("needs slirp4netns, uidmap", report["message"])
         self.assertNotIn("rootlesskit", report["message"])
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
         self.assertEqual((self.host.snapshot(), self.host.commands()), (before, []))
 
     def test_package_configuration_finishes_when_a_prerequisite_is_missing(self):
@@ -1684,7 +1628,7 @@ class DockerAccess(unittest.TestCase):
         installed = json.loads(output.getvalue().strip().splitlines()[-1])
         self.assertEqual(installed["docker"]["status"], "missing-prerequisites")
         self.assertIn(("start", "--", "paws-runner.service"), order)
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
 
     def test_deny_removes_the_unit_and_keeps_the_data_and_ids(self):
         self.configure("grant")
@@ -1693,10 +1637,10 @@ class DockerAccess(unittest.TestCase):
         self.host.log.write_text("")
         report = self.configure("deny")
         self.assertEqual((report["status"], report["changed"]), ("declined", True))
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
         self.assertTrue(self.host.path("/var/lib/paws-runner-docker/data").is_dir())
         self.assertEqual((self.host.path("/etc/subuid").read_text(), self.host.path("/etc/subgid").read_text()), ids)
-        self.assertEqual(self.host.commands(), ["systemctl disable --now -- paws-docker.service", "systemctl daemon-reload"])
+        self.assertEqual(self.host.commands(), ["systemctl --user --machine=paws-runner@ stop -- paws-agent-docker.service", "systemctl --global disable -- paws-agent-docker.service"])
         self.host.log.write_text("")
         again = self.configure("deny")
         self.assertEqual((again["status"], again["changed"], self.host.commands()), ("declined", False, []))
@@ -1709,14 +1653,14 @@ class DockerAccess(unittest.TestCase):
         self.assertEqual((self.host.snapshot(), self.host.commands()), (before, []))
         self.configure("grant")
         self.assertEqual(self.configure(None)["status"], "ready")
-        self.assertTrue(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertTrue(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
 
     def test_a_host_without_docker_engine_gets_no_daemon(self):
         self.configure("grant")
         (self.host.bin / "dockerd").unlink()
         report = self.configure("grant")
         self.assertEqual((report["status"], report["changed"]), ("absent", True))
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
         self.assertTrue(self.host.path("/var/lib/paws-runner-docker").is_dir())
 
     def test_an_upgrade_removes_the_docker_group_membership_paws_recorded_adding(self):
@@ -1743,14 +1687,25 @@ class DockerAccess(unittest.TestCase):
         self.assertFalse(any(command.startswith("gpasswd") for command in host.commands()))
         self.assertEqual(host.members.read_text().split(), ["paws-runner"])
 
-    def test_identity_validation_still_rejects_other_groups(self):
-        self.host.members.write_text("paws-runner\npaws-agent\n")
-        with self.assertRaisesRegex(ValueError, "unrelated supplemental group"):
-            self.validate()
+    def test_the_account_agents_run_as_may_not_belong_to_other_groups(self):
+        self.assertEqual(self.validate().pw_name, "paws-runner")
         self.host.members.write_text("paws-runner\n")
+        self.validate()
         self.host.groups["sudo"][1].append("paws-runner")
         with self.assertRaisesRegex(ValueError, "unrelated supplemental group"):
             self.validate()
+
+    def test_an_issue_vm_refuses_the_docker_group_for_the_account_agents_run_as(self):
+        self.host.members.write_text("paws-runner\n")
+        self.host.path("/etc/paws-runner/issue-vm").touch()
+        with self.assertRaisesRegex(ValueError, "unrelated supplemental group"):
+            self.validate()
+
+    def test_the_service_account_must_be_the_one_the_package_makes(self):
+        account = self.host.accounts["paws-runner"]
+        for field, value in (("pw_uid", 0), ("pw_gid", 0), ("pw_shell", "/bin/bash"), ("pw_dir", "/root")):
+            with self.subTest(field=field), mock.patch.object(account, field, value), self.assertRaisesRegex(ValueError, "Unsafe runner service account"):
+                self.validate()
 
     def test_the_vendored_launcher_is_checked_against_its_pinned_sha256(self):
         vendored = pathlib.Path(sys.argv[1]).with_name("dockerd-rootless.sh").read_bytes()
@@ -1768,7 +1723,7 @@ class DockerAccess(unittest.TestCase):
         self.host.path("/usr/lib/paws-runner-package/dockerd-rootless.sh").write_bytes(vendored + b"# changed\n")
         report = self.configure("grant")
         self.assertEqual(report["status"], "missing-launcher")
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
 
     def test_postrm_remove_and_purge_clean_up_rootless_docker(self):
         package = load("deb-package")
@@ -1781,7 +1736,7 @@ class DockerAccess(unittest.TestCase):
             (root / "bin/systemctl").chmod(0o755)
             (root / "bin/loginctl").write_text(f'#!/bin/sh\nprintf "loginctl %s\\n" "$*" >> {shlex.quote(str(log))}\n')
             (root / "bin/loginctl").chmod(0o755)
-            for name in ("etc/systemd/system/paws-docker.service", "etc/systemd/system/paws-agent-docker.service", "etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/sysctl.d/60-paws-runner-userns.conf", "etc/profile.d/paws-runtime.sh", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/paws-agent-docker/data/image", "var/lib/systemd/linger/paws-agent"):
+            for name in ("etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/sysctl.d/60-paws-runner-userns.conf", "etc/profile.d/paws-runtime.sh", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/paws-agent-docker/data/image", "var/lib/systemd/linger/paws-runner"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text("x")
             (root / "etc/subuid").write_text("pascal:100000:65536\npaws-runner:165536:65536\npaws-agent:262144:65536\n")
@@ -1792,11 +1747,8 @@ class DockerAccess(unittest.TestCase):
             for argument in ("remove", "purge") if action == "purge" else ("remove",):
                 result = run(argument)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
-            for unit in ("paws-docker.service", "paws-agent-docker.service"):
-                self.assertFalse((root / "etc/systemd/system" / unit).exists())
-                self.assertIn(f"disable --now -- {unit}", log.read_text().splitlines())
             self.assertIn("daemon-reload", log.read_text().splitlines())
-            for line in ("--user --machine=paws-agent@ stop -- paws-agent-docker.service", "--global disable -- paws-agent-docker.service", "loginctl disable-linger paws-agent"):
+            for line in ("--user --machine=paws-runner@ stop -- paws-agent-docker.service", "--global disable -- paws-agent-docker.service", "loginctl disable-linger paws-runner"):
                 self.assertIn(line, log.read_text().splitlines())
             for name in ("etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/tmpfiles.d/paws-agent-docker.conf"):
                 self.assertFalse((root / name).exists())
@@ -1887,7 +1839,7 @@ class DockerAccess(unittest.TestCase):
             mock.patch.object(installer, "finish_agents", lambda agents: order.append(("finish_agents",)) or {}),
             mock.patch.object(installer, "prune", lambda: {"removed": []}),
             mock.patch.object(installer, "configure_docker_access", configure_docker_access),
-            mock.patch.object(installer, "configure_agent_linger", lambda: order.append(("linger",)) or {"status": "enabled"}),
+            mock.patch.object(installer, "configure_runner_linger", lambda: order.append(("linger",)) or {"status": "enabled"}),
             mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}),
         ]
         with contextlib.ExitStack() as stack:
@@ -1907,96 +1859,30 @@ class DockerAccess(unittest.TestCase):
 
 
 class StateDirectories(unittest.TestCase):
-    IDS = {"paws-runner": 60980, "paws-agent": 60979, "paws-results": 60981}
+    RUNNER = SimpleNamespace(pw_uid=60980, pw_gid=60980)
 
     def setUp(self):
         self.installer = load("install")
-        self.temporary = tempfile.TemporaryDirectory(prefix="paws-state-directories-")
-        self.root = pathlib.Path(self.temporary.name)
-        self.gids = dict(self.IDS)
-        self.stack = contextlib.ExitStack()
-        self.stack.enter_context(mock.patch.object(self.installer.pwd, "getpwnam", lambda name: SimpleNamespace(pw_uid=self.IDS[name])))
-        self.stack.enter_context(mock.patch.object(self.installer.grp, "getgrnam", lambda name: SimpleNamespace(gr_gid=self.gids[name])))
-        self.layout = {path: SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=self.IDS[owner], st_gid=self.IDS[group]) for path, owner, group, mode in self.installer.STATE_DIRECTORIES}
+        self.layout = {path: self.directory(0o700) for path in self.installer.STATE_DIRECTORIES}
 
-    def tearDown(self):
-        self.stack.close()
-        self.temporary.cleanup()
+    def directory(self, mode, uid=60980, gid=60980):
+        return SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=uid, st_gid=gid)
 
     def validate(self):
-        self.installer.validate_state_directories(lambda path: self.layout[path])
+        self.installer.validate_state_directories(self.RUNNER, lambda path: self.layout[path])
 
     def test_tmpfiles_creates_what_the_installer_validates(self):
         tmpfiles = pathlib.Path(sys.argv[1]).with_name("paws-runner.tmpfiles").read_text().splitlines()
-        created = [(path, owner, group, int(mode, 8)) for kind, path, mode, owner, group, _ in (line.split() for line in tmpfiles) if kind == "d" and path.startswith("/var/lib/")]
-        self.assertEqual(created, list(self.installer.STATE_DIRECTORIES))
+        created = [line.split() for line in tmpfiles if line.startswith("d /var/lib/")]
+        self.assertEqual([line[1] for line in created], list(self.installer.STATE_DIRECTORIES))
+        self.assertEqual({tuple(line[2:5]) for line in created}, {("0700", "paws-runner", "paws-runner")})
 
-    def test_shared_trees_belong_to_the_runner_and_reach_agents_through_a_group(self):
-        shared = {path: (owner, group, mode) for path, owner, group, mode in self.installer.STATE_DIRECTORIES if path in self.installer.SHARED_DIRECTORIES}
-        self.assertEqual(shared, {
-            "/var/lib/paws-agent": ("paws-runner", "paws-agent", 0o2770),
-            "/var/lib/paws-agent-results": ("paws-runner", "paws-results", 0o2770),
-        })
+    def test_every_state_directory_is_the_runners_alone(self):
         self.validate()
-
-    def test_validation_refuses_the_earlier_private_layout_and_other_access(self):
-        for path, mode in (("/var/lib/paws-agent", 0o700), ("/var/lib/paws-agent-results", 0o750), ("/var/lib/paws-agent", 0o2777), ("/var/lib/paws-agent", 0o770)):
-            with self.subTest(path=path, mode=oct(mode)):
-                before = self.layout[path]
-                self.layout[path] = SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=before.st_uid, st_gid=before.st_gid)
-                try:
-                    with self.assertRaisesRegex(ValueError, path):
-                        self.validate()
-                finally:
-                    self.layout[path] = before
-
-    def test_validation_refuses_a_tree_outside_the_agent_group(self):
-        self.gids["paws-agent"] = 60990
-        with self.assertRaisesRegex(ValueError, "/var/lib/paws-agent$"):
-            self.validate()
-
-    def test_an_upgrade_adopts_earlier_trees_group_shared_with_setgid_only_on_the_roots(self):
-        for name in ("agent/.paws-accounts/binding/.claude", "results/01K00000000000000000000000"):
-            (self.root / name).mkdir(parents=True, mode=0o700)
-        (self.root / "results/01K00000000000000000000000").chmod(0o750)
-        (self.root / "agent/.paws-accounts/binding/account.json").write_text("{}")
-        (self.root / "agent/.paws-accounts/binding/account.json").chmod(0o600)
-        modes, owners = {}, {}
-        with mock.patch.object(self.installer.os, "chmod", lambda path, mode: modes.__setitem__(str(pathlib.Path(path).relative_to(self.root)), mode)), mock.patch.object(self.installer.os, "lchown", lambda path, uid, gid: owners.__setitem__(str(pathlib.Path(path).relative_to(self.root)), (uid, gid))):
-            self.installer.adopt_tree(self.root / "agent", 60980, 60979, 0o2770, self.installer.SHARED_DIRECTORIES["/var/lib/paws-agent"])
-            self.installer.adopt_tree(self.root / "results", 60980, 60981, 0o2770, self.installer.SHARED_DIRECTORIES["/var/lib/paws-agent-results"])
-        self.assertEqual(modes, {
-            "agent": 0o2770,
-            "agent/.paws-accounts": 0o770,
-            "agent/.paws-accounts/binding": 0o770,
-            "agent/.paws-accounts/binding/.claude": 0o770,
-            "results": 0o2770,
-            "results/01K00000000000000000000000": 0o750,
-        })
-        self.assertEqual(owners["agent/.paws-accounts/binding/account.json"], (60980, 60979))
-        self.assertEqual(owners["results/01K00000000000000000000000"], (60980, 60981))
-
-    def test_an_upgrade_adopts_work_and_cache_without_walking_them(self):
-        agent = self.root / "agent"
-        run = agent / "work/01K00000000000000000000000/.venv/lib"
-        run.mkdir(parents=True, mode=0o700)
-        for index in range(10000):
-            (run / f"{index}.py").touch(mode=0o600)
-        (agent / ".cache/bun").mkdir(parents=True, mode=0o700)
-        (agent / ".cache/bun/blob").touch(mode=0o600)
-        (agent / ".paws-skills").mkdir(mode=0o700)
-        (agent / ".paws-skills/skill.md").touch(mode=0o640)
-        calls = []
-        with mock.patch.object(self.installer.os, "chmod", lambda path, mode: calls.append(("chmod", str(pathlib.Path(path).relative_to(self.root)), mode))), mock.patch.object(self.installer.os, "lchown", lambda path, uid, gid: calls.append(("lchown", str(pathlib.Path(path).relative_to(self.root)), (uid, gid)))):
-            self.installer.adopt_tree(agent, 60980, 60979, 0o2770, self.installer.SHARED_DIRECTORIES["/var/lib/paws-agent"], frozenset(), {agent / "work", agent / ".cache"})
-        self.assertEqual(sorted(calls), sorted([
-            ("lchown", "agent", (60980, 60979)), ("chmod", "agent", 0o2770),
-            ("lchown", "agent/work", (60980, 60979)), ("chmod", "agent/work", 0o770),
-            ("lchown", "agent/.cache", (60980, 60979)), ("chmod", "agent/.cache", 0o770),
-            ("lchown", "agent/.paws-skills", (60980, 60979)), ("chmod", "agent/.paws-skills", 0o770),
-            ("lchown", "agent/.paws-skills/skill.md", (60980, 60979)),
-        ]))
-        self.assertEqual(self.installer.UNWALKED, {pathlib.Path("/var/lib/paws-agent/work"), pathlib.Path("/var/lib/paws-agent/.cache")})
+        for path in self.installer.STATE_DIRECTORIES:
+            for other in (self.directory(0o2770), self.directory(0o750), self.directory(0o700, uid=60979), self.directory(0o700, gid=60979), SimpleNamespace(st_mode=stat.S_IFLNK | 0o700, st_uid=60980, st_gid=60980)):
+                with self.subTest(path=path, other=other), mock.patch.dict(self.layout, {path: other}), self.assertRaisesRegex(ValueError, f"{path}$"):
+                    self.validate()
 
 
 class RootDirectories(unittest.TestCase):
@@ -2238,7 +2124,7 @@ class RunnerUpgrade(unittest.TestCase):
             mock.patch.object(installer, "switch_release", self.switch),
             mock.patch.object(installer, "finish_agents", self.record("finish_agents", {})),
             mock.patch.object(installer, "configure_docker_access", self.record("docker", {"status": "absent"})),
-            mock.patch.object(installer, "configure_agent_linger", self.record("linger", {"status": "enabled"})),
+            mock.patch.object(installer, "configure_runner_linger", self.record("linger", {"status": "enabled"})),
             mock.patch.object(installer.shutil, "rmtree", self.contained(installer.shutil.rmtree)),
             # Why: Python 3.14 also uses the patched shutil.rmtree to clean temporary directories.
             mock.patch.object(tempfile, "tempdir", str(self.root)),
@@ -2660,28 +2546,58 @@ class AgentUnit(unittest.TestCase):
         self.assertIn("paws-runner.polkit", self.installer.release.ASSETS)
         self.assertEqual(self.installer.asset_target("paws-runner.polkit"), pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules"))
         self.assertEqual(self.installer.asset_target("paws-agent@.service"), pathlib.Path("/etc/systemd/system/paws-agent@.service"))
-        rule = (self.assets / "paws-runner.polkit").read_text()
-        for needed in ('"org.freedesktop.systemd1.manage-units"', 'subject.user !== "paws-runner"', 'verb === "start" || verb === "stop"', "^paws-agent@[0-7][0-9A-HJKMNP-TV-Z]{25}\\.service$"):
-            self.assertIn(needed, rule)
+
+    def test_nothing_on_the_host_runs_as_a_second_account(self):
+        for name in self.installer.release.ASSETS:
+            path = self.assets / name
+            if name.endswith((".service", ".sysusers", ".tmpfiles", ".polkit")):
+                self.assertNotRegex(path.read_text(), r"(User|Group|SupplementaryGroups)=paws-(agent|results)|^[ugm] paws-(agent|results)|paws-agent paws-|paws-results", name)
+        self.assertEqual([line.split()[1] for line in (self.assets / "paws-runner.sysusers").read_text().splitlines() if line[:1] in "ugm" and line], ["paws-runner"])
+        self.assertNotIn("SupplementaryGroups", self.unit("paws-runner.service"))
 
     def test_tmpfiles_makes_the_agent_environment_directory(self):
         lines = (self.assets / "paws-runner.tmpfiles").read_text().splitlines()
-        self.assertIn("d /run/paws-runner/agent 2750 paws-runner paws-agent -", lines)
-        self.assertLess(lines.index("d /run/paws-runner 0755 root root -"), lines.index("d /run/paws-runner/agent 2750 paws-runner paws-agent -"))
+        self.assertIn("d /run/paws-runner/agent 0700 paws-runner paws-runner -", lines)
+        self.assertLess(lines.index("d /run/paws-runner 0755 root root -"), lines.index("d /run/paws-runner/agent 0700 paws-runner paws-runner -"))
+
+    def test_the_agent_unit_runs_as_paws_runner_and_can_gain_no_rights(self):
+        unit = self.unit("paws-agent@.service")
+        self.assertEqual((unit["User"], unit["Group"]), (["paws-runner"], ["paws-runner"]))
+        self.assertEqual((unit["NoNewPrivileges"], unit["CapabilityBoundingSet"]), (["yes"], [""]))
+        self.assertEqual((unit["KillMode"], unit["PrivateTmp"], unit["UMask"]), (["control-group"], ["yes"], ["0077"]))
+        self.assertIn("HOME=/var/lib/paws-agent", unit["Environment"])
+        for key in ("StateDirectory", "RuntimeDirectory", "PermissionsStartOnly", "ExecStartPre", "ExecStopPost"):
+            self.assertNotIn(key, unit)
+        self.assertIn("-/run/paws-runner/agent", self.unit("paws-runner.service")["ReadWritePaths"])
+
+    def test_systemd_opens_no_file_that_an_agent_can_replace(self):
+        # Why: systemd opens these as root, and agents write to /run/paws-runner/agent.
+        unit = self.unit("paws-agent@.service")
+        self.assertNotIn("EnvironmentFile", unit)
+        for key in ("StandardInput", "StandardOutput", "StandardError"):
+            self.assertNotRegex("".join(unit.get(key, [])), "file:|append:|truncate:")
+
+    def start(self, execution, folder):
+        """Run the unit's ExecStart the way systemd does, with the agent folder and the runner command replaced."""
+        runner = folder / "paws-runner"
+        runner.write_text('#!/bin/sh\nprintf "%s|" "$@"\necho "resume=${PAWS_RESUME-} value=${VALUE-}"\n')
+        runner.chmod(0o755)
+        line = self.unit("paws-agent@.service")["ExecStart"][0].replace("$$", "$").replace("%i", execution)
+        line = line.replace("/run/paws-runner/agent", str(folder)).replace("/opt/paws-runner/bin/paws-runner", str(runner))
+        return subprocess.run(shlex.split(line), env={"PATH": "/usr/bin:/bin"}, capture_output=True, timeout=30)
 
     def test_the_agent_unit_takes_its_launch_from_the_runner(self):
-        unit = self.unit("paws-agent@.service")
-        self.assertEqual(unit["EnvironmentFile"], ["/run/paws-runner/agent/%i.env"])
-        self.assertEqual(unit["ExecStart"], ["/opt/paws-runner/bin/paws-runner runner worker --execution-id %i $PAWS_RESUME"])
-        self.assertEqual(unit["StandardOutput"], ["append:/run/paws-runner/agent/%i.log"])
-        self.assertEqual(unit["StandardError"], unit["StandardOutput"])
-        self.assertEqual(unit["UMask"], ["0007"])
-        self.assertEqual(unit["User"], ["paws-agent"])
-        self.assertEqual(unit["KillMode"], ["control-group"])
-        self.assertIn("PAWS_AGENT_USER=paws-agent", unit["Environment"])
-        self.assertNotIn("StateDirectory", unit)
-        self.assertNotIn("StateDirectoryMode", unit)
-        self.assertIn("-/run/paws-runner/agent", self.unit("paws-runner.service")["ReadWritePaths"])
+        execution = "01K00000000000000000000000"
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = pathlib.Path(temporary)
+            (folder / f"{execution}.env").write_text("PAWS_RESUME='--resume'\nVALUE='two words $HOME'\n")
+            result = self.start(execution, folder)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+            self.assertEqual((folder / f"{execution}.log").read_text(), f"runner|worker|--execution-id|{execution}|--resume|resume=--resume value=two words $HOME\n")
+            (folder / f"{execution}.env").write_text("VALUE=''\n")
+            self.start(execution, folder)
+            self.assertIn(f"runner|worker|--execution-id|{execution}|resume= value=\n", (folder / f"{execution}.log").read_text())
+            self.assertNotEqual(self.start("01K00000000000000000000001", folder).returncode, 0)
 
     def test_runner_creates_a_private_credential_store_on_every_start(self):
         unit = self.unit("paws-runner.service")
@@ -2691,7 +2607,7 @@ class AgentUnit(unittest.TestCase):
         self.assertEqual(unit["RuntimeDirectoryPreserve"], ["no"])
 
 
-class AgentUserDefault(unittest.TestCase):
+class RunnerSettings(unittest.TestCase):
     def setUp(self):
         self.installer = load("install")
         self.temporary = tempfile.TemporaryDirectory()
@@ -2705,122 +2621,156 @@ class AgentUserDefault(unittest.TestCase):
         self.config.write_text(content)
         self.config.chmod(0o640)
 
-    def test_a_fresh_install_writes_no_config_and_the_runner_defaults_to_paws_agent(self):
-        self.assertFalse(self.installer.default_agent_user(self.config))
-        self.assertFalse(self.config.exists())
+    def drop(self):
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            dropped = self.installer.drop_unread_settings(self.config)
+        return dropped, output.getvalue()
 
-    def test_an_upgrade_keeps_an_explicit_runner(self):
-        self.write('{"concurrency": 2, "agentUser": "runner"}')
-        self.assertFalse(self.installer.default_agent_user(self.config))
-        self.assertEqual(self.config.read_text(), '{"concurrency": 2, "agentUser": "runner"}')
+    def test_the_settings_are_the_ones_the_runner_reads(self):
+        source = pathlib.Path(sys.argv[1]).parents[2] / "src/runner-cli/index.ts"
+        block = source.read_text().split("const configuration = z.strictObject({\n")[1].split("\n});")[0]
+        self.assertEqual(tuple(re.findall(r"^  (\w+):", block, re.M)), self.installer.RUNNER_SETTINGS)
 
-    def test_an_upgrade_without_the_key_adds_paws_agent_and_keeps_the_rest(self):
-        self.write('{"controlPlaneUrl": "https://paws.example", "concurrency": 3}')
+    def test_an_update_takes_out_settings_the_runner_would_refuse_to_start_with(self):
+        self.write('{"controlPlaneUrl": "https://paws.example", "runnerApiUrl": "https://old.example", "concurrency": 3, "agentUser": "runner"}')
         before = self.config.stat()
-        self.assertTrue(self.installer.default_agent_user(self.config))
-        self.assertEqual(json.loads(self.config.read_text()), {"controlPlaneUrl": "https://paws.example", "concurrency": 3, "agentUser": "paws-agent"})
+        dropped, output = self.drop()
+        self.assertEqual(dropped, ["agentUser", "runnerApiUrl"])
+        self.assertIn("agentUser, runnerApiUrl", output)
+        self.assertEqual(json.loads(self.config.read_text()), {"controlPlaneUrl": "https://paws.example", "concurrency": 3})
         after = self.config.stat()
         self.assertEqual((after.st_uid, after.st_gid, after.st_mode & 0o7777), (before.st_uid, before.st_gid, 0o640))
-        self.assertFalse(self.installer.default_agent_user(self.config))
+        self.assertEqual(self.drop(), ([], ""))
 
-    def test_an_unreadable_config_is_left_for_the_runner_to_report(self):
+    def test_a_missing_or_unreadable_config_is_left_for_the_runner_to_report(self):
+        self.assertEqual(self.drop(), ([], ""))
+        self.assertFalse(self.config.exists())
         self.write("{not json")
-        self.assertFalse(self.installer.default_agent_user(self.config))
+        self.assertEqual(self.drop(), ([], ""))
         self.assertEqual(self.config.read_text(), "{not json")
         self.config.unlink()
         self.config.symlink_to(self.config.with_name("elsewhere.json"))
-        self.config.with_name("elsewhere.json").write_text("{}")
-        self.assertFalse(self.installer.default_agent_user(self.config))
-        self.assertEqual(self.config.with_name("elsewhere.json").read_text(), "{}")
+        self.config.with_name("elsewhere.json").write_text('{"agentUser": "runner"}')
+        self.assertEqual(self.drop(), ([], ""))
+        self.assertEqual(self.config.with_name("elsewhere.json").read_text(), '{"agentUser": "runner"}')
 
 
-AGENT_HOME_FOLDERS = (".codex", ".claude", ".grok", ".bun/bin", ".config/opencode", ".local/share/opencode", ".cache/opencode", "work/acme-app", ".paws-skills/versions", ".paws-accounts/01JBINDINGA000000000000000/.codex")
-AGENT_HOME_FILES = (".codex/auth.json", ".claude.json", ".config/opencode/opencode.json", "work/acme-app/README.md", ".paws-accounts/01JBINDINGA000000000000000/account.json", ".paws-accounts/01JBINDINGA000000000000000/.codex/auth.json")
+AGENT_HOME_FOLDERS = (".codex", ".claude", ".config/opencode", "work/acme-app/.git", ".paws-skills/versions", ".paws-accounts/01JBINDINGA000000000000000/.codex")
+AGENT_HOME_FILES = (".codex/auth.json", ".claude.json", "work/acme-app/README.md", ".paws-accounts/01JBINDINGA000000000000000/account.json")
 
 
 def agent_home_fixture(home):
-    """An agent home as an earlier install left it: paws-runner:paws-agent, files 0660, directories 2770 where the host allows setgid."""
+    """An agent home as an earlier release left it: open to a group, with programs, links and a read-only file."""
     for name in AGENT_HOME_FOLDERS:
         (home / name).mkdir(parents=True)
     for name in AGENT_HOME_FILES:
         (home / name).write_text("{}")
         (home / name).chmod(0o660)
+    (home / "work/acme-app/run.sh").write_text("#!/bin/sh\n")
+    (home / "work/acme-app/run.sh").chmod(0o775)
+    (home / "work/acme-app/.git/object").write_text("x")
+    (home / "work/acme-app/.git/object").chmod(0o440)
+    (home / "work/acme-app/link").symlink_to("README.md")
     for path in [home, *home.rglob("*")]:
-        if path.is_dir():
+        if path.is_dir() and not path.is_symlink():
+            path.chmod(0o770)
             with contextlib.suppress(PermissionError):
                 path.chmod(0o2770)
-            if path.stat().st_mode & 0o2000 == 0:
-                path.chmod(0o770)
 
 
-class AgentStateHandover(unittest.TestCase):
-    RUNNER, AGENT, AGENT_GROUP = 60980, 60978, 60979
-    HANDED_OVER = (".codex", ".codex/auth.json", ".claude", ".claude.json", ".grok", ".bun", ".bun/bin", ".config/opencode/opencode.json", ".local/share/opencode", ".cache/opencode", ".paws-accounts/01JBINDINGA000000000000000/.codex/auth.json")
-    KEPT = ("work", "work/acme-app/README.md", ".paws-skills/versions", ".paws-accounts", ".paws-accounts/01JBINDINGA000000000000000", ".paws-accounts/01JBINDINGA000000000000000/account.json")
+TAKEN_OVER = {"work/acme-app/README.md": 0o600, "work/acme-app/run.sh": 0o700, "work/acme-app/.git/object": 0o400, "work/acme-app/.git": 0o700, ".codex/auth.json": 0o600, ".paws-accounts": 0o700, ".": 0o700}
 
+
+class AgentStateTakeover(unittest.TestCase):
     def setUp(self):
         self.installer = load("install")
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.root = pathlib.Path(self.temporary.name)
+        self.root = pathlib.Path(self.temporary.name).resolve()
         self.home = self.root / "agent"
         agent_home_fixture(self.home)
-        self.modes = {path: stat.S_IMODE(path.lstat().st_mode) for path in [self.home, *self.home.rglob("*")]}
-        # Why: Ownership is simulated: every entry starts as paws-runner:paws-agent, as `adopt_tree` leaves it.
-        self.owners = {}
+        self.uid, self.gid = os.getuid(), os.getgid()
 
-    def lstat(self, path):
-        info = os.lstat(path)
-        uid, gid = self.owners.get(pathlib.Path(path), (self.RUNNER, self.AGENT_GROUP))
-        return SimpleNamespace(st_mode=info.st_mode, st_uid=uid, st_gid=gid)
+    def take_over(self, path=None, owners=None):
+        return self.installer.take_over_tree(path or self.home, owners or {self.uid}, self.uid, self.gid)
 
-    def install(self, agent_user):
-        """What switch_release does to the agent home: adopt it for paws-runner, then hand agent state over."""
-        config = self.root / "config.json"
-        config.write_text(json.dumps({"agentUser": agent_user}))
-        chmods = []
-        state = self.installer.agent_state_to_hand_over(self.home, config)
-        with mock.patch.object(self.installer.os, "lchown", lambda path, uid, gid: self.owners.__setitem__(pathlib.Path(path), (uid, gid))), mock.patch.object(self.installer.os, "chmod", lambda path, mode: chmods.append(pathlib.Path(path))):
-            self.installer.adopt_tree(self.home, self.RUNNER, self.AGENT_GROUP, 0o2770, self.installer.group_shared, state)
-            changed = self.installer.hand_over_agent_state(state, self.AGENT, self.AGENT, self.lstat, lambda path, uid, gid: self.owners.__setitem__(pathlib.Path(path), (uid, gid)))
-        return changed, chmods
+    def modes(self):
+        return {str(path.relative_to(self.home)): stat.S_IMODE(path.lstat().st_mode) for path in [self.home, *self.home.rglob("*")] if not path.is_symlink()}
 
-    def owner(self, name):
-        return self.owners.get(self.home / name, (self.RUNNER, self.AGENT_GROUP))
+    def test_the_tree_ends_open_to_its_owner_alone_and_a_second_run_changes_nothing(self):
+        changed, left = self.take_over()
+        self.assertGreater(changed, len(TAKEN_OVER))
+        self.assertEqual(left, 0)
+        modes = self.modes()
+        self.assertEqual({name: modes[name] for name in TAKEN_OVER}, TAKEN_OVER)
+        self.assertEqual([name for name, mode in modes.items() if mode & 0o7077], [])
+        self.assertEqual(os.readlink(self.home / "work/acme-app/link"), "README.md")
+        self.assertEqual(self.take_over(), (0, 0))
 
-    def test_paws_agent_gets_its_state_with_modes_kept_and_a_second_run_changes_nothing(self):
-        changed, chmods = self.install("paws-agent")
-        self.assertGreater(changed, len(self.HANDED_OVER))
-        for name in self.HANDED_OVER:
-            self.assertEqual(self.owner(name), (self.AGENT, self.AGENT), name)
-            self.assertNotIn(self.home / name, chmods, name)
-        for name in self.KEPT:
-            self.assertEqual(self.owner(name), (self.RUNNER, self.AGENT_GROUP), name)
-        self.assertEqual({path: stat.S_IMODE(path.lstat().st_mode) for path in self.modes}, self.modes)
-        handed = dict(self.owners)
-        changed, chmods = self.install("paws-agent")
-        self.assertEqual(changed, 0)
-        self.assertEqual(self.owners, handed)
-        self.assertFalse({self.home / name for name in self.HANDED_OVER} & set(chmods))
+    def test_a_program_loses_its_setuid_and_setgid_bits(self):
+        program = self.home / "work/acme-app/run.sh"
+        program.chmod(0o6755)
+        self.take_over()
+        self.assertEqual(stat.S_IMODE(program.stat().st_mode), 0o700)
 
-    def test_runner_leaves_ownership_as_it_is(self):
-        changed, _ = self.install("runner")
-        self.assertEqual(changed, 0)
-        self.assertEqual(set(self.owners.values()), {(self.RUNNER, self.AGENT_GROUP)})
+    def test_a_link_an_agent_planted_is_not_followed(self):
+        outside = self.root / "etc"
+        outside.mkdir()
+        (outside / "shadow").write_text("secret")
+        (outside / "shadow").chmod(0o644)
+        outside.chmod(0o755)
+        (self.home / "folder").symlink_to(outside)
+        (self.home / "file").symlink_to(outside / "shadow")
+        shutil.rmtree(self.home / ".paws-accounts")
+        (self.home / ".paws-accounts").symlink_to(outside)
+        self.assertEqual(self.take_over()[1], 0)
+        self.assertEqual((stat.S_IMODE((outside / "shadow").stat().st_mode), stat.S_IMODE(outside.stat().st_mode)), (0o644, 0o755))
+        top = self.root / "top"
+        top.symlink_to(outside)
+        self.take_over(top)
+        self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o755)
 
-    def test_a_missing_config_reads_as_paws_agent_and_an_unreadable_one_hands_nothing_over(self):
-        self.assertIn(self.home / ".codex", self.installer.agent_state_to_hand_over(self.home, self.root / "missing.json"))
-        (self.root / "broken.json").write_text("{not json")
-        self.assertEqual(self.installer.agent_state_to_hand_over(self.home, self.root / "broken.json"), frozenset())
+    def test_an_entry_of_another_account_is_left_with_what_is_in_it(self):
+        before = self.modes()
+        self.assertEqual(self.take_over(owners={self.uid + 1}), (0, 1))
+        self.assertEqual(self.modes(), before)
+
+    def test_a_run_that_was_cut_short_starts_again(self):
+        real, calls = os.chmod, []
+        def chmod(path, mode, **options):
+            calls.append(path)
+            if len(calls) == 5:
+                raise KeyboardInterrupt()
+            real(path, mode, **options)
+        with mock.patch.object(self.installer.os, "chmod", chmod), self.assertRaises(KeyboardInterrupt):
+            self.take_over()
+        self.assertNotEqual(stat.S_IMODE(self.home.stat().st_mode), 0o700)
+        self.take_over()
+        self.assertEqual([name for name, mode in self.modes().items() if mode & 0o7077], [])
+
+    def update(self):
+        accounts = {"paws-runner": SimpleNamespace(pw_uid=self.uid, pw_gid=self.gid)}
+        output = io.StringIO()
+        with mock.patch.object(self.installer.pwd, "getpwnam", accounts.__getitem__), contextlib.redirect_stderr(output):
+            self.installer.take_over_agent_state((str(self.home), str(self.root / "missing")), self.home / ".paws-accounts")
+        return output.getvalue()
+
+    def test_an_update_takes_the_folders_over_once(self):
+        self.assertEqual(json.loads(self.update())["event"], "agent_state_taken_over")
+        # Why: The walk reads every file of every checkout, so an update that finds the folder private skips it.
+        (self.home / "work/acme-app/README.md").chmod(0o664)
+        self.assertEqual(self.update(), "")
+        self.assertEqual(stat.S_IMODE((self.home / "work/acme-app/README.md").stat().st_mode), 0o664)
 
 
-class AgentStateHandoverAsAgent(unittest.TestCase):
-    """A real handover: needs root to chown, so it skips elsewhere, like the setgid tests."""
+class AgentStateTakeoverAsRoot(unittest.TestCase):
+    """The takeover between real accounts: it needs root to chown, so it skips elsewhere."""
 
-    AGENT, OTHER = 65534, 65533
+    RUNNER, AGENT, OTHER = 65534, 65533, 65532
 
     @unittest.skipUnless(sys.platform == "linux" and os.geteuid() == 0, "chown to another user needs root")
-    def test_the_agent_user_can_chmod_its_handed_over_state(self):
+    def test_the_runner_can_change_and_delete_what_the_former_agent_account_left(self):
         installer = load("install")
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
@@ -2828,31 +2778,38 @@ class AgentStateHandoverAsAgent(unittest.TestCase):
             home = root / "agent"
             agent_home_fixture(home)
             for path in [home, *home.rglob("*")]:
-                os.lchown(path, self.OTHER, self.AGENT)
-            auth = home / ".codex/auth.json"
-            self.assertNotEqual(self.chmod_as_agent(auth), 0)
-            config = root / "config.json"
-            config.write_text('{"agentUser": "paws-agent"}')
-            modes = {path: stat.S_IMODE(path.lstat().st_mode) for path in home.rglob("*")}
-            installer.hand_over_agent_state(installer.agent_state_to_hand_over(home, config), self.AGENT, self.AGENT)
-            self.assertEqual({path: stat.S_IMODE(path.lstat().st_mode) for path in home.rglob("*")}, modes)
-            self.assertEqual((home / "work").stat().st_uid, self.OTHER)
-            self.assertEqual(self.chmod_as_agent(auth), 0)
-            self.assertEqual(stat.S_IMODE(auth.stat().st_mode), 0o600)
+                os.lchown(path, self.AGENT, self.AGENT)
+            os.lchown(home, self.RUNNER, self.AGENT)
+            foreign = home / "work/acme-app/container-file"
+            foreign.write_text("x")
+            os.chown(foreign, self.OTHER, self.OTHER)
+            foreign.chmod(0o644)
+            secret = root / "secret"
+            secret.write_text("root's")
+            secret.chmod(0o600)
+            os.link(secret, home / "hardlink")
+            self.assertNotEqual(self.as_runner(lambda: shutil.rmtree(home / "work")), 0)
+            changed, left = installer.take_over_tree(home, {self.RUNNER, self.AGENT}, self.RUNNER, self.RUNNER)
+            self.assertGreater(changed, len(TAKEN_OVER))
+            self.assertEqual(left, 2)
+            self.assertEqual({(path.lstat().st_uid, path.lstat().st_gid) for path in [home, *home.rglob("*")] if path not in (foreign, home / "hardlink")}, {(self.RUNNER, self.RUNNER)})
+            self.assertEqual((foreign.stat().st_uid, stat.S_IMODE(foreign.stat().st_mode)), (self.OTHER, 0o644))
+            self.assertEqual((secret.stat().st_uid, stat.S_IMODE(secret.stat().st_mode)), (0, 0o600))
+            self.assertEqual(self.as_runner(lambda: (home / ".codex/auth.json").write_text("new")), 0)
+            self.assertEqual(self.as_runner(lambda: shutil.rmtree(home / "work")), 0)
 
-    def chmod_as_agent(self, path):
+    def as_runner(self, action):
         child = os.fork()
         if child == 0:
             try:
                 os.setgroups([])
-                os.setgid(self.AGENT)
-                os.setuid(self.AGENT)
-                os.chmod(path, 0o600)
+                os.setgid(self.RUNNER)
+                os.setuid(self.RUNNER)
+                action()
                 os._exit(0)
             except OSError:
                 os._exit(1)
         return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
-
 
 
 APT_SOURCE = "Types: deb\nURIs: https://get.paws.boo/apt\nSuites: stable\nComponents: main\nSigned-By: /usr/share/keyrings/paws-archive-keyring.gpg\n"

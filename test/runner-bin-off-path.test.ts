@@ -102,7 +102,6 @@ test("a sign-in check and the Codex usage read run the CLI Paws located, not a P
     outputDirectory,
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: { command: process.execPath, args: [fake, join(root, "trace.json"), script] },
     providerCli: (cli) => `/opt/paws-runner/bin/${cli}`,
     loginCommand: async (command, _args, env) => {

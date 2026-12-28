@@ -438,7 +438,7 @@ describePglite((connect) => {
         writeAgentAuthSteps(q, claude.id, JSON.stringify({ state: "signed-in" })),
       );
       const [redelivery] = await work.commands("new");
-      runnerAgentCredentials(home, undefined, true).write(
+      runnerAgentCredentials(home, true).write(
         claudeBinding,
         "claude",
         redelivery!.credential!.files!,

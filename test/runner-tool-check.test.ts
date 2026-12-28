@@ -88,7 +88,6 @@ async function scene(script: string, dedicatedIssueVm = false) {
         outputDirectory,
         workRoot: join(root, "work"),
         home,
-        resultsGid: process.getgid!(),
         toolTransport: transport,
         ...(signal ? { signal } : {}),
       }),

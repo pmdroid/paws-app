@@ -6,7 +6,7 @@ import {
   codeHostReadPath,
 } from "../runner-protocol";
 import { once } from "node:events";
-import { chmod, chown, mkdir, rm } from "node:fs/promises";
+import { chmod, mkdir, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { addAbortSignal } from "node:stream";
@@ -15,13 +15,11 @@ import { askPaws, boundedBody, type PawsConnection } from "./git-relay";
 
 type Turn = Readonly<{ runId: string; generation: number }>;
 
-/* Security: The folder and its socket belong to the runner. Only the agent's group can reach them,
- * they read for one turn only, and close() removes both.
- */
+// Security: The socket reads for one turn only, and close() removes it with its folder.
 export interface CodeHostRelay {
   open(
     turn: Turn,
-    place: Readonly<{ directory: string; gid: number }>,
+    place: Readonly<{ directory: string }>,
   ): Promise<Readonly<{ socketPath: string; close(): Promise<void> }>>;
 }
 
@@ -74,7 +72,7 @@ export function createCodeHostRelay(
   }
 
   return {
-    async open(turn, { directory, gid }) {
+    async open(turn, { directory }) {
       const socketPath = join(directory, "api.sock");
       const stop = new AbortController();
       let reading = 0;
@@ -117,10 +115,7 @@ export function createCodeHostRelay(
         await mkdir(directory, { mode: 0o700 });
         server.listen(socketPath);
         await once(server, "listening");
-        await chown(socketPath, -1, gid);
-        await chmod(socketPath, 0o660);
-        await chown(directory, -1, gid);
-        await chmod(directory, 0o750);
+        await chmod(socketPath, 0o600);
       } catch (error) {
         await close();
         throw error;

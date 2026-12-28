@@ -16,7 +16,6 @@ import {
   OPENCODE_EXECUTION_PREFIX,
   RUNNER_ACCOUNT_HOMES,
   startTime,
-  type RunnerAccountOwners,
 } from "../runner-execution";
 import { withFileLock } from "../runner-mise";
 import { OPENCODE_DATABASE } from "./opencode-credential";
@@ -48,14 +47,11 @@ function live(scope: string, id: string) {
 
 export async function prepareOpenCodeExecution(
   agentHome: string,
-  owners: RunnerAccountOwners | undefined,
   id: string,
   create: boolean,
   free = available,
 ) {
-  const self = process.getuid?.();
-  if (!self || self !== owners?.agentUid || self === owners.runnerUid)
-    throw new Error("Only paws-agent may manage OpenCode execution folders");
+  if (!process.getuid?.()) throw new Error("Root may not manage OpenCode execution folders");
   const root = join(agentHome, RUNNER_ACCOUNT_HOMES);
   if (!lstatSync(root).isDirectory() || !onTmpfs(root))
     throw new Error("OpenCode requires a tmpfs account root");

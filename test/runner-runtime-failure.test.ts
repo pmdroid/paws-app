@@ -32,10 +32,9 @@ async function fixture(
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   mkdirSync(spool.root);
-  chmodSync(spool.root, 0o750);
+  chmodSync(spool.root, 0o700);
   const shared = {
     id: "command",
     runnerId: "runner",
@@ -87,8 +86,7 @@ async function fixture(
     spool,
     results: {
       root: join(root, "results"),
-      agentUid: process.getuid!(),
-      resultsGid: process.getgid!(),
+      runnerUid: process.getuid!(),
     },
     repositoryRoot: join(root, "repositories"),
     home: root,
@@ -103,9 +101,9 @@ async function fixture(
     broker: {
       async start(id) {
         if (options.phase) {
-          mkdirSync(join(root, "results", id), { recursive: true, mode: 0o750 });
-          chmodSync(join(root, "results"), 0o770);
-          writeFileSync(join(root, "results", id, "phase.txt"), options.phase, { mode: 0o640 });
+          mkdirSync(join(root, "results", id), { recursive: true, mode: 0o700 });
+          chmodSync(join(root, "results"), 0o700);
+          writeFileSync(join(root, "results", id, "phase.txt"), options.phase, { mode: 0o600 });
         }
         starts.push(id);
         return { alreadyAdmitted: false };

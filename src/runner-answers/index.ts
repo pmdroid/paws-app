@@ -3,7 +3,6 @@ import {
   closeSync,
   constants,
   fchmodSync,
-  fchownSync,
   fstatSync,
   fsyncSync,
   renameSync,
@@ -66,14 +65,13 @@ function openAnswers(spool: RunnerSpool, executionId: string, create: boolean): 
     if (process.getuid?.() !== spool.runnerUid)
       throw new Error("Only the runner may publish answers");
     try {
-      mkdirSync(directory, { mode: 0o750 });
+      mkdirSync(directory, { mode: 0o700 });
       const fd = openSync(
         directory,
         constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
       );
       try {
-        fchownSync(fd, spool.runnerUid, spool.agentGid);
-        fchmodSync(fd, 0o750);
+        fchmodSync(fd, 0o700);
         fsyncSync(fd);
       } finally {
         closeSync(fd);
@@ -85,11 +83,7 @@ function openAnswers(spool: RunnerSpool, executionId: string, create: boolean): 
   }
   const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   const info = fstatSync(fd);
-  if (
-    info.uid !== spool.runnerUid ||
-    info.gid !== spool.agentGid ||
-    (info.mode & 0o7777) !== 0o750
-  ) {
+  if (info.uid !== spool.runnerUid || (info.mode & 0o7777) !== 0o700) {
     closeSync(fd);
     throw new Error("Unsafe runner answer directory");
   }
@@ -113,11 +107,7 @@ export function readRunnerAnswer(
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
     );
     const metadata = fstatSync(published);
-    if (
-      metadata.uid !== spool.runnerUid ||
-      metadata.gid !== spool.agentGid ||
-      (metadata.mode & 0o7777) !== 0o750
-    )
+    if (metadata.uid !== spool.runnerUid || (metadata.mode & 0o7777) !== 0o700)
       throw new Error("Unsafe runner answer directory");
     file = openSync(
       `/proc/self/fd/${published}/answer.json`,
@@ -128,8 +118,7 @@ export function readRunnerAnswer(
       !info.isFile() ||
       info.nlink !== 1 ||
       info.uid !== spool.runnerUid ||
-      info.gid !== spool.agentGid ||
-      (info.mode & 0o7777) !== 0o640 ||
+      (info.mode & 0o7777) !== 0o600 ||
       info.size > 524_288
     )
       throw new Error("Unsafe runner answer file");
@@ -166,20 +155,18 @@ export function publishRunnerAnswer(
   let file: number | undefined;
   let pending: number | undefined;
   try {
-    mkdirSync(temporary, { mode: 0o750 });
+    mkdirSync(temporary, { mode: 0o700 });
     pending = openSync(
       temporary,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
     );
-    fchownSync(pending, spool.runnerUid, spool.agentGid);
-    fchmodSync(pending, 0o750);
+    fchmodSync(pending, 0o700);
     file = openSync(
       `${temporary}/answer.json`,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
-      0o640,
+      0o600,
     );
-    fchownSync(file, spool.runnerUid, spool.agentGid);
-    fchmodSync(file, 0o640);
+    fchmodSync(file, 0o600);
     writeFileSync(file, JSON.stringify(answer));
     fsyncSync(file);
     fsyncSync(pending);
