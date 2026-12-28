@@ -508,7 +508,7 @@ test.each(imageCases)("exe.dev plugin runner image outcome=%s", async (scenario)
     "installStatus",
     "installStatus",
     "stageToken",
-    "joinTailnet",
+    "joinNetwork",
     "enroll",
     "startRunner",
   ]);

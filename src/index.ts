@@ -1767,7 +1767,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     setupVms,
     preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
     onPhase: reportIssueVmPhaseSteps,
-    forgetTailnetDevice: network?.forgetMachine
+    forgetNetworkMachine: network?.forgetMachine
       ? (vmId, provider) =>
           network.forgetMachine!({ vmId, provider, name: "paws-iv-" + vmId.toLowerCase() })
       : undefined,

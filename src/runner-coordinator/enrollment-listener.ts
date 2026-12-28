@@ -55,7 +55,7 @@ export async function startEnrollmentListener(
   };
 }
 
-/* Why: A VM that joins a tailnet asks `/health` on this address and takes any answer that names Paws as proof that it can reach it. */
+/* Why: A VM on a private network asks `/health` on this address and takes any answer that names Paws as proof that it can reach it. */
 function notFound(): Response {
   return Response.json(
     { service: "paws", error: "Not found." },

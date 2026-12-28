@@ -40,7 +40,7 @@ export function createGitHubSetupPages(options: {
         home: options.home,
         env: options.env,
         github: options.github,
-        // Security: A local Paws has two names for itself. `refuseLocalRequest` let only those two or its tailnet address through.
+        // Security: A local Paws has two names for itself. `refuseLocalRequest` let only those two or its private network address through.
         origin: local ? new URL(request.url).origin : workspace.origin,
         mode: workspace.mode,
         cache,

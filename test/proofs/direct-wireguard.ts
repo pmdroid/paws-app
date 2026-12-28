@@ -39,7 +39,7 @@ export default {
     provider.scriptExec(vm, /runner enroll/, () => ({
       stdout: JSON.stringify({ paired: true, runnerId: "wg1", workspaceId: "owner" }),
     }));
-    const outcome = await bootstrap.joinTailnet(vm);
+    const outcome = await bootstrap.joinNetwork(vm);
     const runner = await bootstrap.enroll(vm);
     const commands = provider.calls.flatMap((c) => (c.operation === "execVm" ? [c.command] : []));
     proof.expect(
