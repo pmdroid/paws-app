@@ -1,6 +1,7 @@
 import axeSource from "axe-core/axe.min.js" with { type: "text" };
 import {
   definePlugin,
+  optionsSchema,
   PLUGIN_API_VERSION,
   type EvidenceRef,
   type StagePlugin,
@@ -9,25 +10,19 @@ import {
 import { z } from "zod";
 import { comparePages } from "./results";
 
-const PagePath = z
-  .string()
-  .min(1)
-  .max(512)
-  .refine(
-    (path) =>
-      path.startsWith("/") &&
-      !path.startsWith("//") &&
-      !path.includes("\\") &&
-      !Array.from(path).some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127),
-  );
-const Config = z.object({
-  pages: z
-    .array(PagePath)
-    .min(1)
-    .max(20)
-    .refine((pages) => new Set(pages).size === pages.length),
-  colorSchemes: z.enum(["both", "light", "dark"]).default("both"),
+const options = z.strictObject({
+  pages: z.array(z.string().max(512)).min(1).max(20).meta({ title: "Pages", uniqueItems: true }),
+  colorSchemes: z.enum(["both", "light", "dark"]).default("both").meta({ title: "Color schemes" }),
 });
+const isPagePath = (path: string) =>
+  path.startsWith("/") &&
+  !path.startsWith("//") &&
+  !path.includes("\\") &&
+  !Array.from(path).some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127);
+// Why: A schema for Paws can't say these rules, so the check looks at them when it runs.
+const Config = options.refine(
+  ({ pages }) => pages.every(isPagePath) && new Set(pages).size === pages.length,
+);
 
 const definition = definePlugin({
   kind: "stage",
@@ -35,21 +30,7 @@ const definition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: ["launchTrustedCandidate", "visitPages", "storeEvidence"],
-  configSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["pages"],
-    properties: {
-      pages: {
-        type: "array",
-        minItems: 1,
-        maxItems: 20,
-        uniqueItems: true,
-        items: { type: "string", maxLength: 512 },
-      },
-      colorSchemes: { enum: ["both", "light", "dark"], default: "both" },
-    },
-  },
+  configSchema: optionsSchema(options),
 });
 
 // Security: Return selectors and remediation, not candidate HTML or arbitrary DOM text.
