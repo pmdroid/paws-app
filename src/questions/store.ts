@@ -23,7 +23,6 @@ export type QuestionKind =
   | "time-limit"
   | "visual-review"
   | "github-auth"
-  | "plan-approval"
   | "split"
   | "link"
   | "push-outage"

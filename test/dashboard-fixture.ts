@@ -2,6 +2,8 @@ import { ownAgents } from "./plugin-sources";
 import { TEST_VMS } from "./vm-providers";
 import { TEST_AGENTS } from "./agent-facts";
 import { TEST_INFERENCE } from "./inference-catalogue";
+import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
+import { codeHostGuide } from "../src/plugins";
 import { createCostsHandler } from "../src/costs";
 import { useMemorySettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -169,6 +171,7 @@ export async function startDashboardFixture(
     publicUrl: origin,
     clientId: "fixture",
     githubAttributionClient: { clientId: "fixture", clientSecret: "synthetic" },
+    codeHost: codeHostGuide(createGitHubCodeHost()),
   });
   const tracker = options.trackerSettings
     ? await wireSourceHost(db, {

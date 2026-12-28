@@ -201,13 +201,19 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
     ? [STEPS, AGENT_STEP]
     : [setup.local ? LOCAL_STEPS : STANDALONE_STEPS, STANDALONE_AGENT_STEP];
   const { codeHost = "ready", agent: agentPlugin = "ready", place = "ready" } = setup.plugins ?? {};
-  const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => ({
-    ...own,
-    title: "Connect " + pastAgentName(agent),
-    hint: REASONS[state] + TYPES[type],
-    action: { ...own.action!, label: state === "expired" ? "Sign in again" : "Add account" },
-    done: () => false,
-  }));
+  const needs = setup.accountNeeds?.map(({ agent, type, state }): Step => {
+    const refusedKey = type === "api_key" && state === "expired";
+    const label = refusedKey ? "Save a new key" : "Sign in again";
+    return {
+      ...own,
+      title: "Connect " + pastAgentName(agent),
+      hint: refusedKey
+        ? "The provider refused your key. Save a new key under Providers."
+        : REASONS[state] + TYPES[type],
+      action: { ...own.action!, label: state === "expired" ? label : "Add account" },
+      done: () => false,
+    };
+  });
   if (setup.workspacePays && !admin)
     return setup.delegated && agentPlugin === "ready"
       ? ""

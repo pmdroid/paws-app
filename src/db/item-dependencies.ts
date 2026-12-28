@@ -9,7 +9,6 @@ import {
 } from "../core";
 import { type Q } from "./db";
 import { jsonText } from "./json-text";
-import { CODE } from "./tasks";
 import { ITEM_DEPENDENCY, listItemBlockerNodesSteps, type DependencyNode } from "./task-blocks";
 
 export type ItemDependencyTarget = {
@@ -54,7 +53,6 @@ export type DependencyBlockerItem = {
   id: string;
   key: string;
   state: WorkItemState;
-  withoutCode: boolean;
   cancelRequested: number;
   mergeSha: string | null;
   delivery: Delivery;
@@ -73,8 +71,7 @@ export function* listDependencyBlockerItemsSteps(
   nodes: readonly DependencyNode[],
   forItemId?: string,
 ) {
-  const { remoteMergeFact, workItem, workItemSpecification, workItemTask, workStart, question } =
-    q.t;
+  const { remoteMergeFact, workItem, workItemSpecification, workStart, question } = q.t;
   const own = alias(workStart, "own_start");
   const elsewhere =
     forItemId === undefined
@@ -100,7 +97,6 @@ export function* listDependencyBlockerItemsSteps(
         id: workItem.id,
         key: itemKeySql(workItem),
         state: workItem.state,
-        mode: workItemTask.mode,
         cancelRequested: workItem.cancelRequested,
         mergeSha: remoteMergeFact.mergeSha,
         delivery: workItem.delivery,
@@ -124,7 +120,6 @@ export function* listDependencyBlockerItemsSteps(
         issueExternalId: workItem.issueExternalId,
       })
       .from(workItem)
-      .leftJoin(workItemTask, eq(workItemTask.itemId, workItem.id))
       .leftJoin(remoteMergeFact, eq(remoteMergeFact.itemId, workItem.id))
       .leftJoin(workItemSpecification, eq(workItemSpecification.itemId, workItem.id))
       .where(
@@ -164,11 +159,10 @@ export function* listDependencyBlockerItemsSteps(
         );
   const splitClosed = new Set(closedSplits.map((row) => row.itemId));
   const wanted = new Set(itemIds);
-  for (const { issueProvider, issueExternalId, mode, ...row } of rows) {
+  for (const { issueProvider, issueExternalId, ...row } of rows) {
     const item: DependencyBlockerItem = {
       ...row,
       state: row.state as WorkItemState,
-      withoutCode: mode !== null && mode !== CODE,
       splitClosed: splitClosed.has(row.id),
     };
     const keys = [

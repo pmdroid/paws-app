@@ -5,5 +5,5 @@ export {
   hash,
   newGitHubOAuthSecret,
   authorizeHostedGitHubUser,
-  GitHubSetupRefusedError,
+  SetupRefusedError,
 } from "./hosted-app";

@@ -2,9 +2,9 @@ import { journalCaught } from "../journal";
 import { esc } from "./format";
 import { initializeLinearSettings, type UpdateScope } from "./linear-settings";
 import { initializeMcpConnections } from "./mcp-connections-settings";
+import { mountPersonalPlugins } from "./plugin-personal";
 import { loadWhenShown } from "./settings-loads";
 import { renderMarkup } from "./theme";
-import { initializeWorkspaceAttribution } from "./workspace-attribution";
 
 const SOURCES_PATH = "/api/settings/issue-sources";
 
@@ -35,12 +35,16 @@ export type ConnectionsOptions = {
 
 export function initializeConnections(root: HTMLElement, options: ConnectionsOptions): void {
   const { csrfToken, local } = options;
-  const credit = !local || !options.codeHostMissing;
   initializeTrackers(root, csrfToken, {
     updates: !local,
-    empty: credit ? "" : "Nothing to connect yet. Add a tracker or GitHub plugin first.",
+    empty:
+      local && options.codeHostMissing
+        ? "Nothing to connect yet. Add a tracker or GitHub plugin first."
+        : "",
   });
-  if (credit) initializeWorkspaceAttribution(root, csrfToken, local ? "owner" : "operator");
+  const plugins = document.createElement("div");
+  root.append(plugins);
+  loadWhenShown("connections", () => mountPersonalPlugins(plugins));
   if (!local) initializeMcpConnections(root, csrfToken);
 }
 
@@ -72,7 +76,7 @@ function initializeTrackers(
       .then((sources) => {
         if (updates) showUpdates(updatesHost, csrf, "personal", sources);
         section.hidden = Boolean(sources.length) || !empty;
-        renderMarkup(section, `<p class="settings-empty">${esc(empty)}</p>`);
+        renderMarkup(section, `<p class="settings-empty" data-connections-empty>${esc(empty)}</p>`);
       })
       .catch((error: unknown) => {
         journalCaught(error, "connections-settings.trackers", null);

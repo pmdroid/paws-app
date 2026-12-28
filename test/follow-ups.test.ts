@@ -110,35 +110,6 @@ const clearBlockers = (db: Db, key: string) =>
     setWorkDependenciesSteps(q, { ...ADA, repositories: ["acme/widgets"], key, dependsOn: [] }),
   );
 
-test("split parts retain remote and native blockers and original keys after a partial filing", async () => {
-  const db = await openStore();
-  const origin = await startedOrigin(db);
-  const input = {
-    originItemId: origin.id,
-    splitId: "partial",
-    actor: ADA,
-    repository: "acme/widgets",
-    drafts: [...drafts, { ...drafts[1]!, title: "Finish the list", blockedBy: [0, 1] }],
-    previousIssues: [null, "old-issue", null],
-    now: 2_000,
-  };
-  const save = () => db.transaction((q) => saveAndStartSplitChildrenSteps(q, input));
-  const saved = await save();
-  if (!saved.ok) throw new Error(saved.refusal.message);
-  expect(saved.items.map((item) => item.title)).toEqual(["Add the sort key", "Finish the list"]);
-  const last = saved.items[1]!;
-  expect((await db.run((q) => workStartSteps(q, last.id)))?.idempotencyKey).toBe("split:partial:3");
-  expect(await save()).toMatchObject({ ok: true, created: false, items: saved.items });
-  expect(await clearBlockers(db, last.identifier)).toEqual({
-    ok: false,
-    reason: "managed_relation",
-  });
-  const blockers = await db.run((q) => listItemBlockerNodesSteps(q, last));
-  expect(blockers).toHaveLength(2);
-  expect(blockers).toContainEqual({ kind: "item", ref: saved.items[0]!.id });
-  expect(blockers).toContainEqual({ kind: "linear", ref: "old-issue" });
-});
-
 test("a split of native work saves its parts as started child work items in order", async () => {
   const db = await openStore();
   const origin = await startedOrigin(db);

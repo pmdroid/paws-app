@@ -420,26 +420,6 @@ test("an existing group filing cannot be duplicated from a review", async () => 
   expect(await proposals()).toHaveLength(0);
 });
 
-test("a prior individual link survives an attempted group save even without a claim", async () => {
-  const { db, row, group, proposals, stored } = await bothRoutes();
-  await saveReviewFindingIssue(db, {
-    key,
-    repository: row.repository,
-    path: row.path,
-    lines: row.lines,
-    sourceKind: "linear",
-    sourceRef: "old",
-    identifier: "PAS-91",
-    url: "https://example.invalid/PAS-91",
-    itemId: "PAS-633",
-    filedBy: null,
-    filedAt: NOW,
-  });
-  expect((await group())?.status).toBe(409);
-  expect(await proposals()).toHaveLength(0);
-  expect(await stored()).toMatchObject([{ identifier: "PAS-91" }]);
-});
-
 test.each(["group", "review"])(
   "a %s click racing the other route saves one proposal",
   async (first) => {

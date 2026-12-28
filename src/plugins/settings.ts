@@ -48,6 +48,43 @@ export function settingScope(settings: PluginSettingsDeclaration, key: string) {
   return own === "installation" ? own : "workspace";
 }
 
+export type SettingsEntry = Readonly<Record<string, JsonValue>> & Readonly<{ id: string }>;
+
+/* Why: Paws gives a plugin with a secret per entry one entry at a time. Null for every other plugin. */
+export function settingEntries(
+  settings: PluginSettingsDeclaration | null | undefined,
+  values: Readonly<Record<string, unknown>> = {},
+): readonly SettingsEntry[] | null {
+  const list = settings?.secrets?.find(({ per }) => per)?.per;
+  if (!list) return null;
+  const entries = values[list];
+  return Array.isArray(entries)
+    ? entries.filter((entry): entry is SettingsEntry => typeof entry?.id === "string")
+    : [];
+}
+
+export const entrySlot = (slot: string, entry: string) => `${slot}-${entry}`;
+
+export type EntrySecretSlot = PluginSecretSlot & Readonly<{ entry?: string }>;
+
+/* Invariant: The secrets that can be saved with these values: a secret per entry is there once for each of them. */
+export function secretSlots(
+  settings: PluginSettingsDeclaration | null | undefined,
+  values?: Readonly<Record<string, unknown>>,
+): EntrySecretSlot[] {
+  const entries = settingEntries(settings, values) ?? [];
+  return (settings?.secrets ?? []).flatMap(({ per, ...slot }) =>
+    per
+      ? entries.map(({ id }) => ({
+          ...slot,
+          id: entrySlot(slot.id, id),
+          label: `${id} ${slot.label}`,
+          entry: id,
+        }))
+      : [slot],
+  );
+}
+
 export type SettingsPart = "workspace" | "member" | "repository";
 
 /* Invariant: What one form holds: the workspace's own settings with the defaults it sets for others, or what one person or one repository sets. Runs get only the workspace's part. */

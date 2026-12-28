@@ -2,18 +2,13 @@ import { z } from "zod";
 import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretName,
-  clearLegacyAgentCredentialSteps,
-  legacyAgentCredentialsSteps,
-  putAgentCredentialSecretSteps,
   resumeAccountCredentialSteps,
   writeAgentCredentialCiphertextSteps,
   type AgentCredentialCiphertext,
   type AgentCredentialWrite,
-  type Db,
   type Q,
   type Steps,
 } from "../db";
-import { journal, journalCaught } from "../journal";
 import { openSecret, sealSecret } from "./files";
 
 export const API_KEY_FILE = ".paws/api-key.json";
@@ -80,33 +75,4 @@ export function* writeAgentCredentialSteps(
   if (result === "written" && replaced)
     yield* resumeAccountCredentialSteps(q, input.accountId, input.now);
   return result;
-}
-
-export async function migrateAgentCredentials(store: Db, secretsDir: string): Promise<number> {
-  let moved = 0;
-  for (const row of await store.run(legacyAgentCredentialsSteps)) {
-    const name = agentCredentialSecretName(row.accountId);
-    try {
-      await store.transaction(function* (q) {
-        const blob = openSecret(
-          secretsDir,
-          `agent-account-credential:${row.accountId}`,
-          row.ciphertext,
-        );
-        const sealed = sealSecret(secretsDir, name, blob);
-        yield* putAgentCredentialSecretSteps(q, row.accountId, sealed, Date.now());
-        const stored = yield* agentCredentialCiphertextSteps(q, row.accountId);
-        if (stored?.ciphertext !== sealed || openSecret(secretsDir, name, sealed) !== blob)
-          throw new Error("The moved agent account credential did not verify.");
-        if (!(yield* clearLegacyAgentCredentialSteps(q, row.accountId, row.ciphertext)))
-          throw new Error("The agent account credential changed while it was moved.");
-      });
-      moved += 1;
-    } catch (error) {
-      journalCaught(error, "credentials.migrateAgentCredentials", null);
-    }
-  }
-  if (moved > 0)
-    journal(`Moved ${moved} agent account ${moved === 1 ? "sign-in" : "sign-ins"} into secrets.`);
-  return moved;
 }

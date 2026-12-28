@@ -31,6 +31,8 @@ export type PluginSecretSlot = Readonly<{
   help?: string;
   // Why: A private key has several lines, and some services give it as a file. Without it the secret is one line.
   input?: "line" | "text" | "file";
+  // Invariant: Names a list of the workspace. Each entry has its own secret, saved under the entry's `id`. While it's saved, the entry can't be removed or get another `url`.
+  per?: string;
 }>;
 
 export type PluginSettingScope = "installation" | "workspace" | "member" | "repository";

@@ -205,8 +205,8 @@ export function createEvents(
         const repo = repos.value.find((r) => r.id === event.repository);
         if (!repo) continue;
         const override =
-          p.definition.name === "ci-main" && file.mainCommit === event.commit
-            ? file.events?.ci_main_failed
+          p.repositoryEvent && file.mainCommit === event.commit
+            ? file.events?.[p.repositoryEvent]
             : undefined;
         // Security: A repository can narrow the workspace policy, but can't opt itself into automatic starts.
         const allowed = Array.isArray(v.checks) ? v.checks : [];

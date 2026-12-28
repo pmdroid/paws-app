@@ -114,7 +114,7 @@ export function* liveIssueVmIdsSteps(q: Q, provider: string, workspaceId?: strin
 export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
   const { issueSourceInstall: s, issueVm: v, agentAccount: a, setting } = q.t;
   const { workspaceGithubConnection: g } = q.t;
-  // Why: Exports are switched on in settings files, so the database can't tell.
+  // Why: An export can always be removed. Nothing is exported until it is installed again.
   if (kind === "connected-app" || kind === "exporter") return false;
   // Why: GitHub Issues has no connection of its own. A setting lists the repositories it is switched on for.
   if (kind === "issue-provider" && pluginId === "github-issues")

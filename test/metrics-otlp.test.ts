@@ -1,5 +1,4 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { rmSync } from "node:fs";
 import { ExportResultCode } from "@opentelemetry/core";
 import {
   AggregationTemporality,
@@ -14,14 +13,9 @@ import {
 } from "./plugin-sources";
 import { metricMinutesSteps, type Db } from "../src/db";
 import { BUCKET_BOUNDS_MS, createMetricsRecorder, flushMetrics } from "../src/metrics";
-import { handleTelemetrySettingsRequest } from "../src/settings";
-import {
-  createTelemetry,
-  parseTelemetrySettings,
-  telemetryHeader,
-  type TelemetrySettings,
-} from "../src/telemetry";
-import { tempHome } from "./helpers";
+import type { MonitoringSettings } from "../src/plugins";
+import { createTelemetry, type SavedMonitoring } from "../src/telemetry";
+import { monitoringSettings } from "./monitoring-settings";
 import { tempStore } from "./pglite";
 
 const MINUTE = 60_000;
@@ -52,15 +46,8 @@ function setup(options: { fail?: boolean } = {}) {
   return { memory, telemetry, failed };
 }
 
-function settings(metrics: Partial<TelemetrySettings["metrics"]> = {}): TelemetrySettings {
-  const parsed = parseTelemetrySettings({ enabled: true, endpoint: "https://otel.example.com/" });
-  return {
-    ...parsed,
-    alerts: { ...parsed.alerts, enabled: false },
-    items: { ...parsed.items, enabled: false },
-    metrics: { ...parsed.metrics, ...metrics },
-  };
-}
+const settings = (metrics: Partial<MonitoringSettings["metrics"]> = {}) =>
+  monitoringSettings({ alerts: { enabled: false }, items: { enabled: false }, metrics });
 
 function exported(memory: InMemoryMetricExporter): MetricData[] {
   return memory
@@ -92,32 +79,21 @@ function minuteOf(clock: { at: number }) {
   return recorder;
 }
 
-test("a worker refresh follows web saves and header sync without overlapping applies", async () => {
+test("a refresh takes saved values and a new header, and applies the same ones once", async () => {
   const db = await store();
-  const web = setup().telemetry;
   const { telemetry: worker, memory } = setup();
-  const webHome = tempHome();
-  const workerHome = tempHome();
-  closers.push(async () => {
-    await Promise.all([web.shutdown(), worker.shutdown()]);
-    for (const home of [webHome, workerHome]) rmSync(home, { recursive: true, force: true });
-  });
-  const save = async (body: object) =>
-    handleTelemetrySettingsRequest(
-      new Request("http://127.0.0.1:8787/api/settings/telemetry", {
-        method: "PUT",
-        headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
-        body: JSON.stringify(body),
-      }),
-      { home: webHome, store: db, telemetry: web, csrfToken: "csrf", audit: async () => {} },
-    );
-  const tick = () => worker.refresh(db, workerHome);
+  closers.push(() => worker.shutdown());
+  let saved: SavedMonitoring = { values: {}, secrets: new Map() };
+  const save = (next: MonitoringSettings, header?: string) => {
+    const values = next as unknown as SavedMonitoring["values"];
+    saved = { values, secrets: new Map(header === undefined ? [] : [["header", header]]) };
+  };
+  const tick = () => worker.refresh(db, async () => saved);
   await tick();
   const apply = worker.apply.bind(worker);
   const applied = spyOn(worker, "apply");
 
-  expect((await save({ ...settings(), headerValue: "new-header" }))?.status).toBe(200);
-  expect(await web.flush("metrics")).toBe(true);
+  save(settings());
   expect(await worker.flush("metrics")).toBe(false);
   await tick();
   await flushMinute(db, worker, minuteOf({ at: START + 1_000 }), START + MINUTE);
@@ -129,11 +105,12 @@ test("a worker refresh follows web saves and header sync without overlapping app
   const entered = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
   applied.mockImplementationOnce(async (next, header) => {
+    const applying = apply(next, header);
     entered.resolve();
     await resume.promise;
-    await apply(next, header);
+    await applying;
   });
-  await telemetryHeader.write(workerHome, "new-header");
+  save(settings(), "new-header");
   const refreshing = tick();
   try {
     await entered.promise;
@@ -144,11 +121,16 @@ test("a worker refresh follows web saves and header sync without overlapping app
     resume.resolve();
     await refreshing;
   }
-  await tick();
-  expect(applied).toHaveBeenCalledTimes(2);
 
-  expect((await save({ enabled: false }))?.status).toBe(200);
+  // Why: The save's own refresh passes a slower one that read the values before the save.
+  const slow = Promise.withResolvers<SavedMonitoring>();
+  const late = worker.refresh(db, () => slow.promise);
+  const before = saved;
+  save({ ...settings(), enabled: false });
   await tick();
+  slow.resolve(before);
+  await late;
+  expect(worker.settings().enabled).toBe(false);
   worker.exportMetricMinutes(minuteOf({ at: START + MINUTE }).drain(START + 2 * MINUTE));
   expect(await worker.flush("metrics")).toBe(false);
 });
@@ -205,7 +187,10 @@ test("nothing is sent while export or the metrics signal is off", async () => {
 test("minutes merge below the interval, cumulative keeps running totals and averages replace histograms", async () => {
   const { memory, telemetry } = setup();
   await telemetry.apply(
-    settings({ intervalMinutes: 5, temporality: "cumulative", durations: "average" }),
+    {
+      ...settings({ intervalMinutes: 5, durations: "average" }),
+      connection: { ...settings().connection, temporality: "cumulative" },
+    },
     null,
   );
   const clock = { at: START + 1_000 };

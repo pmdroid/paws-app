@@ -5,7 +5,7 @@ import { createDeployLagCheck, runningDeployIncludes } from "../src/alerts";
 import { registerInstance, stopInstance, type Db } from "../src/db";
 import { blockingIssuesSteps, checkBlockerHolds, itemReadiness } from "../src/intake";
 import { tempStore } from "./pglite";
-import { savedWithoutCode, seed } from "./pglite-fixtures";
+import { seed } from "./pglite-fixtures";
 import {
   startTestWork,
   TEST_STARTER,
@@ -83,19 +83,6 @@ test("a blocker started in Paws releases its dependent only with a confirmed mer
     }
     await setItem(f.db, blocker.id, { state: "merged", cancelRequested: 1 });
     expect(await f.ready()).toBe(false);
-  } finally {
-    await f.close();
-  }
-});
-
-test("a saved blocker without code releases its dependent once it is complete", async () => {
-  const f = await fixture();
-  try {
-    const blocker = await f.start({});
-    await f.db.run((q) => savedWithoutCode(q, blocker.id));
-    expect(await f.ready()).toBe(false);
-    await setItem(f.db, blocker.id, { state: "completed" });
-    expect(await f.ready()).toBe(true);
   } finally {
     await f.close();
   }

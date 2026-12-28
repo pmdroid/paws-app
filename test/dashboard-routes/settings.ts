@@ -109,12 +109,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/storage/check", "preserved", "src/settings", {
     sample: "/api/settings/storage/check",
   }),
-  api("GET PUT", "/api/settings/telemetry", "canonical", "src/settings", {
-    sample: "/api/settings/telemetry",
-  }),
-  api("POST", "/api/settings/telemetry/check", "canonical", "src/settings", {
-    sample: "/api/settings/telemetry/check",
-  }),
   api("GET POST", "/api/settings/webhooks", "canonical", "src/workspace-webhooks", {
     sample: "/api/settings/webhooks",
     member: 403,
@@ -143,16 +137,6 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/alert-destinations",
     member: 403,
   }),
-  ...(
-    [
-      ["GET PUT", "/api/settings/cost-export"],
-      ["POST", "/api/settings/cost-export/check"],
-      ["POST", "/api/settings/cost-export/run"],
-      ["GET", "/api/settings/cost-export/runs"],
-    ] as const
-  ).map(([method, path]) =>
-    api(method, path, "canonical", "src/cost-export", { sample: path, member: 403 }),
-  ),
   api("POST", "/api/settings/probes/collect", "canonical", "src/probe-collector", {
     sample: "/api/settings/probes/collect",
   }),

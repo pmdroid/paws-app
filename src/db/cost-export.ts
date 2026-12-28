@@ -32,7 +32,7 @@ export function* costExportRunsSteps(q: Q, workspaceId: string) {
       .from(costExportRun)
       .where(eq(costExportRun.workspaceId, workspaceId))
       .orderBy(desc(costExportRun.startedAt), desc(costExportRun.id))
-      .limit(50),
+      .limit(10),
   );
 }
 

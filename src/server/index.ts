@@ -9,7 +9,7 @@ export {
   loadHootIntegration,
 } from "./hoot-integration";
 export { codeHostChecks } from "./code-host-health";
-export { createGitHubSetupPages } from "./github-setup-pages";
+export { createGitHubSetupPages, gitHubUserSignIn } from "./github-setup-pages";
 export { createHostedGitHubConnect } from "./github-connect";
 export { createGitHubStatusCache, type GitHubStatusCache } from "./github-status-cache";
 export {
@@ -17,7 +17,7 @@ export {
   type InstallationRepositoryCache,
 } from "./github-installation-cache";
 
-export { createGitHubRepositorySetup } from "./github-repository-setup";
+export { createRepositorySetup } from "./repository-setup";
 
 export type { HealthReport } from "./health";
 export { createIssueVmDebug, parseIssueVmDebugScope } from "./issue-vm-debug";

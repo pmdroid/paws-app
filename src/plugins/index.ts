@@ -23,6 +23,11 @@ export {
   settingsPart,
   TRACKER_BUTTONS,
   vmKeyOf,
+  entrySlot,
+  secretSlots,
+  settingEntries,
+  type EntrySecretSlot,
+  type SettingsEntry,
 } from "./settings";
 export { vmSettingsOf, vmSettingValues, wrongSetting } from "./vm-settings";
 export { isPluginSettingsError } from "./settings-schema";
@@ -39,6 +44,7 @@ export {
   type PluginAction,
   type PluginActionContext,
   type PluginActionResult,
+  type PluginFact,
   type PluginActions,
   type PluginSettingsStatus,
   type ConnectedApp,
@@ -130,6 +136,8 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       );
     if (definition.settings !== undefined && !validSettings(definition.settings))
       throw new Error(`Plugin "${name}" has invalid settings.`);
+    if (definition.kind !== "agent-tool" && definition.settings?.secrets?.some(({ per }) => per))
+      throw new Error(`Plugin "${name}" isn't an agent tool, so it can't have a secret per entry.`);
     const stray = definition.settings?.links?.find(
       ({ url }) => !pluginAddress(url, definition.hosts),
     );
@@ -242,6 +250,7 @@ export { inferenceProviderProblem } from "./inference-provider";
 export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
+export { codeHostGuide, type CodeHostGuide } from "./code-host-guide";
 export { agentProgramTarget, agentSignIn, isOwnAgent } from "./agent-provider";
 export { signInFiles, signInModes } from "./agent-sign-in";
 export { createFakeAgentProvider } from "./fake-agent-provider";

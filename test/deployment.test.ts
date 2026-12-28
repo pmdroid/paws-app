@@ -11,7 +11,6 @@ import {
   type PublicTls,
 } from "../src/deployment";
 import { startPaws } from "../src/index";
-import { setJournalSink } from "../src/journal";
 import { startServer } from "../src/server";
 import { createWorkspaceAccess, type WorkspaceAccess } from "../src/workspace";
 import { tempHome } from "./helpers";
@@ -104,33 +103,6 @@ describe("public HTTPS terminated by a proxy", () => {
     );
     expect(publicTlsProxy({})).toBe(false);
   });
-
-  test("settings of the old runner address are named in one log line and change nothing", async () => {
-    const old = {
-      PAWS_RUNNER_HOST: "nowhere.invalid",
-      PAWS_RUNNER_PORT: "8788",
-      PAWS_RUNNER_URL: "http://not-an-origin",
-      PAWS_RUNNER_TLS_KEY_PATH: "/missing/key",
-      PAWS_RUNNER_TLS_CERT_PATH: "/missing/cert",
-    };
-    const lines: string[] = [];
-    const restore = setJournalSink((line) => lines.push(line));
-    let paws: Awaited<ReturnType<typeof startPaws>> | undefined;
-    try {
-      paws = await startPaws({ ...proxied, PAWS_HOME: tempHome(), ...old });
-      await paws.ready;
-      expect((await fetch(`http://127.0.0.1:${paws.server.port}/health`)).status).toBe(200);
-      const request = { headers: { host: "paws.example" } };
-      const work = await fetch(`http://127.0.0.1:${paws.server.port}/v1/commands`, request);
-      expect(work.status).toBe(403);
-    } finally {
-      restore();
-      await paws?.stop();
-    }
-    const told = lines.filter((line) => line.includes("no longer used"));
-    expect(told).toHaveLength(1);
-    expect(told[0]).toContain(`${Object.keys(old).join(", ")} are no longer used`);
-  }, 60_000);
 
   describe("the private enrollment address", () => {
     const NAMES = "DNS:join.paws.invalid,DNS:runner.paws.invalid,IP:127.0.0.1";

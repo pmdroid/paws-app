@@ -326,11 +326,6 @@ test("a check installs like other plugins, and stays while open work needs it", 
   await refused();
   await summary(["other"], later + 1);
   expect(await refresh(later + 2)).toBe(false);
-  await seed(db, (q) =>
-    q.orm.update(q.t.closeoutPolicySummary).set({ summary: { ok: true, commit: "a", checks: [] } }),
-  );
-  // Why: An older Paws saved no stage names, so its summary is read again at once.
-  expect(await refresh(later + 2)).toBe(true);
   expect(await packages.remove(actor, NAME)).toBe(true);
 
   await install();

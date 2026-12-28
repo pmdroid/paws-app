@@ -377,7 +377,6 @@ async function openToTheNetwork(store: Db, extra: Partial<ServerOptions> = {}) {
     store,
     local: true,
     publicDashboard: false,
-    credential: async () => null,
   });
   const { access } = startLocalWorkspaceAccess({ store });
   return startServer({ hostname: "0.0.0.0", port: 0, store, workspaceAccess: access, ...extra });

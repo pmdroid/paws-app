@@ -12,6 +12,7 @@ import {
 } from "../src/dashboard/test/fixtures";
 import { createProvider as createAnthropicProvider } from "../packages/plugin-anthropic/src/plugin";
 import { startDashboardFixture } from "../test/dashboard-fixture";
+import { gitHubEntry } from "../test/dashboard-screens/code-host";
 import { pluginEntry } from "../test/dashboard-screens/screen";
 import { seed } from "../test/pglite-fixtures";
 import {
@@ -103,7 +104,7 @@ async function open(width: number, cookie = f.cookie, timezoneId?: string) {
       },
     }),
   );
-  await context.route("**/api/workspaces/github-setup*", (route) =>
+  await context.route("**/api/workspaces/repository-setup*", (route) =>
     route.fulfill({ json: { signedIn: false, mappings: [] } }),
   );
   const page = await context.newPage();
@@ -200,7 +201,7 @@ async function prepareDashboard() {
           json: { status: "needs_repositories", canManage: true, requiresSignIn: false },
         }),
       );
-      await page.route("**/api/workspaces/github-setup*", (route) =>
+      await page.route("**/api/workspaces/repository-setup*", (route) =>
         route.request().method() === "PUT"
           ? route.fulfill({ status: 409, json: { error: REFUSAL } })
           : route.fulfill({
@@ -674,100 +675,19 @@ async function verifyCostsSettings() {
         json: { status: "connected", canManage: true, requiresSignIn: false, repositoryCount: 1 },
       }),
     );
-    const s3 = "/api/settings/cost-export";
-    let storageKind: "local" | "s3" = "s3";
-    await page.route("**/api/settings/storage", (route) =>
-      route.fulfill({ json: { kind: storageKind } }),
-    );
-    let csrfToken: string | null = null;
-    const expectWrite = (route: Route, method: string) => {
-      expect(route.request().method()).toBe(method);
-      expect(route.request().headers()["x-paws-csrf"] === csrfToken).toBe(true);
-      return route.request().postDataJSON();
-    };
-    await page.route(`**${s3}`, (route) => {
-      if (route.request().method() === "GET") return route.fulfill({ json: { enabled: true } });
-      expect(expectWrite(route, "PUT")).toEqual({ enabled: false });
-      return route.fulfill({ json: { enabled: false } });
-    });
-    const from = "2026-10-01";
-    const to = "2026-10-14";
-    const run = {
-      id: "run",
-      trigger: "manual",
-      fromDay: from,
-      toDay: to,
-      status: "ok",
-      rows: 24,
-      files: 28,
-      error: null,
-    };
-    await page.route(`**${s3}/runs`, (route) =>
-      route.fulfill({
-        json: {
-          runs: [
-            { ...run, id: "prior", trigger: "schedule", status: "failed", error: "Access denied" },
-          ],
-        },
-      }),
-    );
-    await page.route(`**${s3}/check`, (route) => {
-      expectWrite(route, "POST");
-      return route.fulfill({
-        status: 502,
-        json: { ok: false, error: "S3 denied the connection check." },
-      });
-    });
-    await page.route(`**${s3}/run`, (route) => {
-      expect(expectWrite(route, "POST")).toEqual({ from, to });
-      return route.fulfill({ json: run });
-    });
-
     await page.goto(`${f.origin}/dashboard/costs`);
-    csrfToken = await page.locator('meta[name="paws-csrf"]').getAttribute("content");
     await page.getByRole("button", { name: "Cost settings" }).click();
     const prices = page.getByRole("region", { name: "Prices" });
     await expect(prices).toContainText("models.dev");
     await expect(prices.locator("input")).toHaveCount(0);
 
-    const save = page.getByRole("button", { name: "Save export settings" });
-    const form = page.getByRole("form", { name: "Daily export settings" });
-    await expect(form.locator("input")).toHaveCount(1);
-    const toggle = form.getByRole("switch", { name: "Enabled" });
-    const storageLink = form.getByRole("link", { name: "Settings › Storage" });
-    await expect(storageLink.locator("..")).toHaveText(
-      "Exports go to paws/costs/ in the storage bucket set in Settings › Storage.",
-    );
-    await toggle.uncheck();
-    await save.click();
-    await expect(page.getByText("Export settings saved.")).toBeVisible();
-    await page.getByRole("button", { name: "Check connection" }).click();
-    await expect(page.getByRole("alert")).toHaveText("S3 denied the connection check.");
-
-    await page.getByLabel("From day").fill(from);
-    await page.getByLabel("To day").fill("2027-01-01");
-    const submit = page.getByRole("button", { name: "Export now" });
-    await submit.click();
-    await expect(page.getByText("Choose a range of 1 to 92 days in UTC.")).toBeVisible();
-    await page.getByLabel("To day").fill(to);
-    await submit.click();
-    const history = page.getByRole("table", { name: "Latest export runs" });
-    await expect(history.getByRole("row").nth(1)).toContainText("Manual");
-    await expect(history.getByRole("row").nth(1)).toContainText("Succeeded");
+    const link = page.getByRole("region", { name: "Cost export" }).getByRole("link");
+    await expect(link).toHaveText("Cost export");
     await page.getByRole("button", { name: "Cost overview" }).scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: join(out, `costs-settings-${width}.png`) });
-    storageKind = "local";
-    await page.unroute(`**${s3}/check`);
-    await page.goto(`${f.origin}/dashboard/costs`);
-    await page.getByRole("button", { name: "Cost settings" }).click();
-    await expect(toggle).toBeDisabled();
-    await expect(form.getByRole("alert")).toHaveText(
-      "Cost export needs S3 storage: set PAWS_S3_* or Workspace › Storage.",
-    );
-    await page.screenshot({ path: join(out, `costs-settings-local-${width}.png`) });
-    await storageLink.click();
-    await expect(page.getByRole("heading", { name: "Storage", exact: true })).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(/\/plugins\/exporter\/parquet$/);
     await page.context().close();
   }
   expect(errors).toEqual([]);
@@ -1327,7 +1247,7 @@ async function verifyIntegrations(admin: Page, width: number) {
       },
     }),
   );
-  await admin.route("**/api/workspaces/github-setup*", (route) =>
+  await admin.route("**/api/workspaces/repository-setup*", (route) =>
     route.fulfill({
       json: {
         signedIn: true,
@@ -1343,6 +1263,13 @@ async function verifyIntegrations(admin: Page, width: number) {
       },
     }),
   );
+  await admin.route("**/api/settings/plugins*", (route) =>
+    route.fulfill({
+      json: route.request().url().includes("?")
+        ? { health: {}, log: [] }
+        : { admin: true, entries: [gitHubEntry()] },
+    }),
+  );
   await visit(
     admin,
     width,
@@ -1350,14 +1277,18 @@ async function verifyIntegrations(admin: Page, width: number) {
     "/dashboard/workspace/integrations",
     "Integrations",
   );
-  const github = admin.locator("#workspace-github-integration");
-  await expect(github.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
-  await expect(github.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
-  await expect(github.getByLabel("Match acme/app to Team")).toBeChecked();
-  await expect(github.getByLabel("Match acme/site to Team")).not.toBeChecked();
-  await expect(github.getByRole("button", { name: "Save repository access" })).toBeVisible();
+  await admin.getByRole("link", { name: "Choose repositories" }).click();
+  const repositories = admin.locator("#code-host-repositories");
+  await expect(repositories.locator("[data-status] .ds-status")).toHaveText("Connected · acme");
+  await expect(repositories.getByRole("button", { name: /Sign in|Refresh/ })).toHaveCount(0);
+  await expect(repositories.getByLabel("Match acme/app to Team")).toBeChecked();
+  await expect(repositories.getByLabel("Match acme/site to Team")).not.toBeChecked();
+  await expect(repositories.getByRole("button", { name: "Save repository access" })).toBeVisible();
+  await admin.screenshot({ path: join(out, `plugin-github-${width}.png`), fullPage: true });
+  await admin.goBack();
+  await admin.unroute("**/api/settings/plugins*");
   await admin.unroute("**/api/workspaces/github-connect");
-  await admin.unroute("**/api/workspaces/github-setup*");
+  await admin.unroute("**/api/workspaces/repository-setup*");
 }
 
 async function verifyDashboard() {
@@ -1912,72 +1843,6 @@ async function verifyDashboard() {
     await admin.unroute("**/api/settings/storage-usage");
     await admin.unroute("**/api/settings/storage");
     await admin.unroute("**/api/settings/storage/check");
-    const telemetrySignal = (enabled: boolean, rest: Record<string, unknown>) => ({
-      enabled,
-      ...rest,
-    });
-    let telemetry: Record<string, unknown> = {
-      enabled: false,
-      endpoint: "",
-      protocol: "http/protobuf",
-      headerName: "Authorization",
-      environment: "",
-      metrics: telemetrySignal(true, {
-        intervalMinutes: 1,
-        temporality: "delta",
-        durations: "histogram",
-      }),
-      alerts: telemetrySignal(true, { minSeverity: "warning", sendCleared: true }),
-      items: telemetrySignal(true, { scope: "all", includeRepositoryAndRunner: true }),
-      traces: telemetrySignal(false, { which: "all", detail: "stages_and_checks", slowHours: 4 }),
-      headerValue: "set",
-      status: {
-        error: null,
-        metrics: { lastExportAt: Date.now() - 12_000, failuresLastHour: 0 },
-        logs: { lastExportAt: null, failuresLastHour: 0 },
-        traces: { lastExportAt: null, failuresLastHour: 0 },
-      },
-    };
-    await admin.route("**/api/settings/telemetry", async (route) => {
-      if (route.request().method() === "PUT") {
-        const body = route.request().postDataJSON();
-        expect(body.headerValue).toBeUndefined();
-        telemetry = { ...telemetry, ...body };
-      }
-      await route.fulfill({ json: telemetry });
-    });
-    await admin.route("**/api/settings/telemetry/check", (route) =>
-      route.fulfill({ json: { ok: false, status: 401, error: "Unauthorized" } }),
-    );
-    await visit(admin, width, "telemetry-off", "/dashboard/workspace/telemetry", "Telemetry");
-    await expect(admin.locator("[data-telemetry-status]")).toHaveCount(0);
-    await expect(admin.locator("#telemetry-headerValue")).toHaveCount(0);
-    await admin.locator("#telemetry-replace").click();
-    await expect(admin.locator("#telemetry-headerValue")).toHaveValue("");
-    await admin.locator(".ds-choice", { hasText: "Traces" }).click();
-    await admin.locator("#telemetry-endpoint").fill("https://otel.example.test");
-    await admin.locator("#telemetry-protocol").selectOption("grpc");
-    await admin.getByRole("button", { name: "Send test" }).click();
-    await expect(admin.getByRole("alert")).toHaveText("Test export failed (401): Unauthorized");
-    await admin.screenshot({ path: join(out, `telemetry-configure-${width}.png`), fullPage: true });
-    await admin.locator(".ds-choice", { hasText: "Export telemetry" }).click();
-    await admin.locator("#telemetry-save").click();
-    await expect(admin.getByText("Telemetry settings saved.")).toBeVisible();
-    await expect(admin.locator("[data-telemetry-status]")).toContainText("Metrics exported");
-    await expect(admin.locator("#telemetry-traces-slowHours")).toBeVisible();
-    expect(telemetry).toMatchObject({ enabled: true, protocol: "grpc", traces: { enabled: true } });
-    await admin.screenshot({ path: join(out, `telemetry-on-${width}.png`), fullPage: true });
-    const telemetryMember = await open(width);
-    await visit(
-      telemetryMember,
-      width,
-      "telemetry-member",
-      "/dashboard/workspace/telemetry",
-      "Settings",
-    );
-    await expect(telemetryMember.locator("#telemetry-settings")).toHaveCount(0);
-    await telemetryMember.close();
-
     const auditEntry = (id: number, actorName: string | null, action: string, subject: string) => ({
       ...{ id, actorId: actorName ? `user-${id}` : null, actorName, action, subject },
       createdAt: Date.now() - id * 3_600_000,

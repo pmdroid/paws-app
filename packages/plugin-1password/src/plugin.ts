@@ -63,6 +63,7 @@ async function command(token: string, args: string[], signal: AbortSignal) {
 export function createProvider(read = command): SecretsProvider {
   return {
     definition,
+    references: ["op://"],
     async resolve(context, request) {
       const token = await context.secret("service-account-token");
       const { vaults } = (await context.settings()) as Settings;

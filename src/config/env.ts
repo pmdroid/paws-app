@@ -1,6 +1,5 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { noteIgnoredAgentVariables } from "./agents";
 import { DEFAULT_CI_FIX_ATTEMPTS, MAX_CI_FIX_ATTEMPTS } from "./merge";
 import { deploymentEnv, ENV_SETTINGS, envSetting } from "./env-settings";
 
@@ -43,7 +42,6 @@ export function loadDeploymentDefaults(source: EnvSource = process.env): Deploym
     throw new Error(
       `${ENV_SETTINGS.merge.ciFixAttempts} must be an integer from 1 to ${MAX_CI_FIX_ATTEMPTS}`,
     );
-  noteIgnoredAgentVariables(source);
   return { ciFixAttempts, env: deploymentEnv(source) };
 }
 

@@ -177,7 +177,6 @@ export * from "./work-groups";
 export * from "./runner-work";
 export * from "./runner-health";
 export * from "./agent-models";
-export * from "./leftover-machines";
 export * from "./issue-vms";
 export * from "./issue-vm-overtime";
 export * from "./vm-provider";
@@ -252,7 +251,6 @@ export * from "./cost-export";
 export * from "./alert-destinations";
 export * from "./cost-budget";
 export * from "./run-bundles";
-export * from "./connection-reads";
 
 export * from "./workspace-webhooks";
 export * from "./mcp-connections";
@@ -267,7 +265,6 @@ export * from "./issue-provider-events";
 export * from "./issue-refresh";
 export * from "./issue-source-updates";
 export * from "./issue-sources";
-export * from "./linear-plugin-path";
 export * from "./provider-launch";
 export type { AgentFacts } from "./db";
 export {

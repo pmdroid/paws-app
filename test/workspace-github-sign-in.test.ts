@@ -28,6 +28,7 @@ import {
   createAdminLink,
   workspaceTokenHash,
   createWorkspaceAccess,
+  requestWorkspaceSession,
   WORKSPACE_COOKIE,
 } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -401,10 +402,11 @@ test("only a successful first GitHub sign-in saves the App and enables subsequen
   expect((await get())?.status).toBe(410);
   expect((await post()).status).toBe(410);
   expect((await get("/auth/github"))?.status).toBe(303);
-  const attribution = await first.handle(
-    new Request(ORIGIN + "/api/workspaces/github-attribution", { headers: { cookie } }),
-  );
-  expect(await attribution?.json()).toMatchObject({ configured: true });
+  const signedIn = new Request(ORIGIN + "/api/settings/plugins", { headers: { cookie } });
+  const { principal } = (await requestWorkspaceSession(db, signedIn, Date.now()))!;
+  expect(await first.githubAccount(signedIn, principal).read()).toMatchObject({
+    notConfigured: null,
+  });
 });
 
 test("a competing App write rolls back the first admin claim and keeps the setup link", async () => {

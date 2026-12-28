@@ -14,7 +14,7 @@ export const PluginSwitch = z.strictObject({
   id: z
     .string()
     .regex(
-      /^(?:(?:issue-provider|agent-provider|agent-tool|event-source|secrets-provider|inference-provider):[a-z][a-z0-9-]*|secrets-provider:1password)$/,
+      /^(?:issue-provider|agent-provider|agent-tool|event-source|secrets-provider|inference-provider):[a-z0-9][a-z0-9-]*$/,
     ),
   enabled: z.boolean(),
   expectedRevision: z.number().int().nonnegative(),

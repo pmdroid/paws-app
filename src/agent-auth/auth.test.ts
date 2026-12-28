@@ -824,25 +824,6 @@ test("an expired device grant is swept from the secret store", async () => {
   expect(grant.setting).not.toContain("deviceId");
   expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "expired" });
 });
-test("a stored grant with its device code in settings is moved to the secret store", async () => {
-  const s = await setup();
-  const device = {
-    userCode: "USER-CODE",
-    verificationUri: "https://example.invalid/device",
-    interval: 5,
-    expiresAt: s.now() + 600_000,
-    deviceId: "legacy-device-marker",
-  };
-  const state = { state: "pending", device, nextPoll: s.now(), failures: 0, retryAt: 0 };
-  await s.db.transaction((q) => writeAgentAuthSteps(q, "device:" + s.id, JSON.stringify(state)));
-  await s.auth.tick();
-  const grant = await pendingGrant(s);
-  expect(grant.secret).toBe("legacy-device-marker");
-  expect(grant.setting).not.toContain("legacy-device-marker");
-  expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "pending" });
-  expect(s.fake.calls.at(-1)).toContain("/deviceauth/token");
-});
-
 test("a missing provider leaves a signed-in account intact until it returns", async () => {
   const s = await setup(true);
   const auth = createAgentAuth({ store: s.db, secretsDir: s.dir, providers: [], now: s.now });

@@ -26,7 +26,7 @@ export const USER_SETTINGS_PAGES = [
     name: "Connections",
     description: "Your own accounts in other services, and the clients you let into Paws.",
 
-    sections: ["Linear updates", "GitHub credit", "MCP connections"],
+    sections: ["Linear updates", "GitHub", "MCP connections"],
   },
 ] as const;
 
@@ -105,23 +105,6 @@ export const WORKSPACE_PAGES = [
     name: "Alerts",
     description: "Problems Paws sees right now. An alert goes away when its cause does.",
     sections: ["Active"],
-  },
-  {
-    id: "telemetry",
-    name: "Telemetry",
-    description: "Export metrics, alerts, items and traces to an OpenTelemetry collector.",
-
-    sections: [
-      "Export OpenTelemetry",
-      "Destination",
-      "Preset",
-      "Endpoint",
-      "Protocol",
-      "Header",
-      "Environment",
-      "What to export",
-      "Send test",
-    ],
   },
   {
     id: "virtual-machines",
@@ -247,14 +230,10 @@ export const userSettingsPages = () => USER_SETTINGS_PAGES;
 let linearRuns = true;
 /* Why: A Paws without the plugin shows none of its settings. */
 export const hasLinearPlugin = () => linearRuns;
-/* Why: A page that only a plugin fills is left out while that plugin isn't running and the page
- * holds nothing to turn off, so nobody meets settings that can't work. */
-const pluginPagesHidden = new Set<WorkspacePage>();
-const menuOrder = () =>
+export const workspacePages = () =>
   ["overview" as const, ...workspaceGroups.flatMap(([, ids]) => ids)].map((id) =>
     WORKSPACE_PAGES.find((page) => page.id === id)!,
   );
-export const workspacePages = () => menuOrder().filter((page) => !pluginPagesHidden.has(page.id));
 
 const settingsRoleListeners = new Set<() => void>();
 let pagesVersion = 0;
@@ -276,7 +255,7 @@ function memberCanOpen(page: string | null | undefined): boolean {
 
 export function ownSettingsPages(): readonly { id: SettingsPage; name: string }[] {
   if (settingsAdmin) return userSettingsPages();
-  return [...userSettingsPages(), ...menuOrder().filter((page) => memberPage(page.id))];
+  return [...userSettingsPages(), ...workspacePages().filter((page) => memberPage(page.id))];
 }
 
 export function openableSettingsPages(): readonly (typeof SETTINGS_PAGES)[number][] {
@@ -292,13 +271,6 @@ export function setSettingsAdmin(admin: boolean, linear = true): void {
   if (settingsAdmin === admin && linearRuns === linear) return;
   linearRuns = linear;
   settingsAdmin = admin;
-  pagesChanged();
-}
-
-export function setPluginPageHidden(page: WorkspacePage, hidden: boolean): void {
-  if (pluginPagesHidden.has(page) === hidden) return;
-  if (hidden) pluginPagesHidden.add(page);
-  else pluginPagesHidden.delete(page);
   pagesChanged();
 }
 
@@ -431,7 +403,6 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => str
   storage: () => mountPoint("storage-settings") + mountPoint("storage-disk-settings"),
   limits: () => mountPoint("limit-settings"),
   "item-limits": () => mountPoint("item-limit-settings"),
-  telemetry: () => mountPoint("telemetry-settings"),
   alerts: () => mountPoint("alert-settings"),
   "virtual-machines": () =>
     mountPoint("issue-vm-settings", "settings-vms") + (settingsAdmin ? mountPoint("test-vm") : ""),
