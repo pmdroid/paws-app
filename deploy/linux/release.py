@@ -71,7 +71,6 @@ REQUIRED = {
     "bin/rulecheck-evaluator",
     "app/package.json",
     "app/bun.lock",
-    "app/src/index.ts",
     "app/src/runner-cli/main.ts",
     "app/src/acp/ask-team-mcp.ts",
     "app/src/process/process-anchor.ts",

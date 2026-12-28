@@ -174,7 +174,7 @@ export PAWS_RUNNER_ALLOW_HTTP_BASE=1
 case $1 in
   install)
     if sh /install.sh --runner 2> /tmp/runner.err; then exit 1; fi
-    grep -q 'There is no paws-runner RPM yet' /tmp/runner.err
+    grep -q 'There is no paws-runner RPM' /tmp/runner.err
     test ! -e /etc/yum.repos.d/paws.repo
     bash /rpm-command.sh /etc/yum.repos.d/fedora-updates.repo sh /install.sh 1.0.0 | tee /tmp/install.out
     grep -q 'Set the public URL and TLS paths in /etc/paws/control-plane.env' /tmp/install.out

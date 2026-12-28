@@ -16,7 +16,20 @@ spec = importlib.util.spec_from_file_location("paws_release", pathlib.Path(__fil
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 SAFE_NAME = re.compile(r"[A-Za-z0-9@._+-]+")
-CONTROL_PLANE_ONLY = frozenset({"src/dashboard", "packages/plugin-github/src", "packages/plugin-linear/src"})
+CONTROL_PLANE_ONLY = frozenset({"src/dashboard", "src/db/drizzle-pg"})
+# Why: `check_imports` fails the build when the runner needs a plugin or an npm package that is missing here.
+RUNNER_PLUGINS = ("claude", "codex", "opencode", "tailscale")
+RUNNER_DEPENDENCIES = (
+    "@agentclientprotocol/sdk",
+    "@electric-sql/pglite",
+    "ajv",
+    "drizzle-orm",
+    "fast-xml-parser",
+    "playwright-core",
+    "smol-toml",
+    "yaml",
+    "zod",
+)
 
 
 def read_package_file(path, limit):
@@ -75,9 +88,11 @@ def runtime_dependencies(content):
 
 
 def runner_packages(manifest, modules):
-    """Top-level packages the runner can load: the production dependencies and everything they depend on."""
-    root = json.loads(manifest)
-    pending = [name for field in ("dependencies", "optionalDependencies") for name in (root.get(field) or {})]
+    """Top-level packages the runner loads: its own dependencies and everything they depend on."""
+    unknown = set(RUNNER_DEPENDENCIES) - runtime_dependencies(manifest)
+    if unknown:
+        raise ValueError("The runner needs a package that package.json doesn't list: " + ", ".join(sorted(unknown)))
+    pending = list(RUNNER_DEPENDENCIES)
     seen = set()
     while pending:
         name = pending.pop()
@@ -117,6 +132,24 @@ def install_production(bun, source, workspace):
         detail = " ".join(completed.stderr.decode(errors="replace").splitlines()[-8:])[:800]
         raise ValueError(f"Production dependency install failed: {detail}")
     return workspace / "node_modules"
+
+
+def check_imports(artifact):
+    """Load what the packaged runner starts, with its own Bun and packages, so a file left out by mistake fails the build."""
+    with tempfile.TemporaryDirectory(prefix="paws-runner-imports-") as workspace:
+        root = pathlib.Path(workspace).resolve()
+        with tarfile.open(artifact, "r:") as archive:
+            archive.extractall(root, filter="data")
+        completed = subprocess.run(
+            [str(root / "bin/bun"), "--no-env-file", "--config=/dev/null", str(pathlib.Path(__file__).with_name("runner-imports.ts").resolve()), str(root / "app")],
+            cwd=root,
+            env={**release.COMMAND_ENV, "HOME": str(root)},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=300,
+        )
+    if completed.returncode != 0:
+        raise ValueError("The packaged runner can't load what it needs: " + completed.stderr.decode(errors="replace")[:4000])
 
 
 def pack(arguments):
@@ -159,8 +192,8 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
         add_content(archive, "app/package.json", manifest)
         add_content(archive, "app/bun.lock", read_package_file(source / "bun.lock", 16_777_216))
         required_by_packed = set()
-        plugins = sorted(path.relative_to(source).as_posix() for path in source.glob("packages/plugin-*/src"))
-        for directory, base in (("src", source / "src"), *((name, source / name) for name in plugins if name not in CONTROL_PLANE_ONLY), ("node_modules", modules)):
+        plugins = [f"packages/plugin-{name}/src" for name in RUNNER_PLUGINS]
+        for directory, base in (("src", source / "src"), *((name, source / name) for name in plugins), ("node_modules", modules)):
             if base.is_symlink() or not base.is_dir():
                 raise ValueError("Runtime source and dependencies must be directories")
             bin_directory = base / ".bin"
@@ -208,10 +241,9 @@ def pack_with(arguments, source, bun, runtime, manifest, development, modules):
         for name in sorted(release.ASSETS):
             add_content(archive, f"deploy/linux/{name}", read_package_file(source / "deploy/linux" / name, 1_048_576))
     members = release.inspect_archive(artifact)
-    if any(name.startswith("app/src/dashboard/") for name in members):
-        raise ValueError("The dashboard must not ship in the runner package")
     if not launcher_targets <= members.keys():
         raise ValueError("Adapter launcher target is missing from the release")
+    check_imports(artifact)
     with artifact.open("rb") as completed:
         digest_state = hashlib.sha256()
         while chunk := completed.read(1_048_576):

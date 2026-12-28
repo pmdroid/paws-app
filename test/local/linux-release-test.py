@@ -35,6 +35,16 @@ DEVELOPMENT = ("typescript", "oxlint", "@types/bun")
 REPOSITORY = pathlib.Path(sys.argv[1]).resolve().parents[2]
 
 
+def load_packager():
+    specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
+    packager = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(packager)
+    packager.RUNNER_PLUGINS = ()
+    packager.RUNNER_DEPENDENCIES = ("adapter", "media")
+    packager.check_imports = mock.Mock()
+    return packager
+
+
 def synthetic_source(source):
     for name in release.REQUIRED:
         path = source / name.removeprefix("app/")
@@ -138,9 +148,7 @@ class ReleaseVerification(unittest.TestCase):
         self.assertFalse(any(arguments[1] == "stop" for arguments in calls))
 
     def test_packaged_launcher_targets_are_validated_and_archived(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         for index, target in enumerate(("adapter/dist/cli.js", "adapter/.hidden/cli.js", "adapter/dist/cli!.js")):
             with self.subTest(target=target):
                 source = self.root / ("source-" + str(index))
@@ -172,9 +180,7 @@ class ReleaseVerification(unittest.TestCase):
                             packager.pack(arguments)
 
     def test_dependency_files_with_unsafe_names_are_left_out(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         source = self.root / "source-unsafe"
         synthetic_source(source)
         fixture = source / "node_modules/media/test/fixtures/av01,aac.avi"
@@ -198,9 +204,7 @@ class ReleaseVerification(unittest.TestCase):
                 packager.pack(argparse.Namespace(**{**vars(arguments), "output": self.root / "package-unsafe-src"}))
 
     def test_production_install_runs_the_pinned_bun_apart_from_the_checkout(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         source = self.root / "source-install"
         synthetic_source(source)
         (source / "bun.lock").write_bytes(b"synthetic lockfile")
@@ -223,9 +227,7 @@ class ReleaseVerification(unittest.TestCase):
                 packager.install_production(pathlib.Path("/pinned/bun"), source, self.root / "install-failed")
 
     def test_packed_dependencies_are_production_glibc_packages_only(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         source = self.root / "source-production"
         synthetic_source(source)
         (source / "node_modules/only-in-checkout").mkdir()
@@ -298,9 +300,7 @@ class ReleaseVerification(unittest.TestCase):
         self.assertEqual(requested, [release.mise_url("linux-x64"), release.mise_url("linux-arm64")])
 
     def test_mise_with_a_wrong_checksum_fails_the_package_build(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         source = self.root / "source-mise"
         synthetic_source(source)
         runtime = self.root / "bun-mise"
@@ -417,7 +417,7 @@ class ReleaseVerification(unittest.TestCase):
                     self.verify()
 
     def test_duplicate_member_and_unsafe_modes_fail(self):
-        for name, mode in (("app/src/index.ts", 0o644), ("app/src/extra.ts", 0o4777), ("app/src/extra.ts", 0o666)):
+        for name, mode in (("app/src/runner-cli/main.ts", 0o644), ("app/src/extra.ts", 0o4777), ("app/src/extra.ts", 0o666)):
             with self.subTest(name=name, mode=mode):
                 member = tarfile.TarInfo(name)
                 member.mode = mode
@@ -2844,7 +2844,7 @@ class NodeExporter(unittest.TestCase):
 
     def bind(self):
         with contextlib.redirect_stderr(io.StringIO()) as journal:
-            event = load("deb-control").bind_node_exporter(self.root, lambda arguments: self.calls.append(arguments), lambda: {"100.101.102.103"})
+            event = load("deb-control").bind_node_exporter(self.root, lambda arguments: self.calls.append(arguments))
         return event, journal.getvalue()
 
     def assertBound(self, expected, previous):
@@ -2866,12 +2866,6 @@ class NodeExporter(unittest.TestCase):
         self.defaults.chmod(0o640)
         self.assertBound(self.DEFAULT.replace(b'ARGS=""', b'ARGS="--web.listen-address=127.0.0.1:9100"'), "default")
         self.assertEqual(stat.S_IMODE(self.defaults.stat().st_mode), 0o640)
-
-    def test_the_hand_installed_tailscale_address_is_rewritten(self):
-        for line in (b'ARGS="--web.listen-address=100.101.102.103:9100"\n', b"  ARGS = '--web.listen-address=100.101.102.103:9100'\n"):
-            self.calls.clear()
-            self.defaults.write_bytes(b"# hand install\n" + line)
-            self.assertBound(b'# hand install\nARGS="--web.listen-address=127.0.0.1:9100"\n', "tailscale")
 
     def test_custom_args_are_left_byte_for_byte(self):
         for content in (

@@ -519,7 +519,7 @@ test("installer refuses a runner on a dnf host and an empty dnf repository key",
       const env = { ...envFor(origin, directory, aptLog, installed), PATH: bin };
       const runner = await install(["--runner"], env);
       expect(runner.code).not.toBe(0);
-      expect(runner.stderr).toContain("There is no paws-runner RPM yet");
+      expect(runner.stderr).toContain("There is no paws-runner RPM");
       const empty = await install([], env);
       expect(empty.code).not.toBe(0);
       expect(empty.stderr).toContain("Empty repository key");

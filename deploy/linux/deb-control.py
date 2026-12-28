@@ -69,15 +69,7 @@ def admit():
         sys.exit(str(error))
 
 
-def tailscale_ipv4():
-    try:
-        result = subprocess.run(["/usr/bin/tailscale", "ip", "-4"], env=installer.release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return set()
-    return set(result.stdout.decode(errors="replace").split()) if result.returncode == 0 else set()
-
-
-def exporter_previous(lines, addresses):
+def exporter_previous(lines):
     found = [index for index, line in enumerate(lines) if EXPORTER_LINE.fullmatch(line.rstrip("\n"))]
     if not found:
         return None, "missing"
@@ -86,15 +78,10 @@ def exporter_previous(lines, addresses):
     value = EXPORTER_LINE.fullmatch(lines[found[0]].rstrip("\n")).group(1).strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         value = value[1:-1].strip()
-    if value == "":
-        return found[0], "default"
-    match = re.fullmatch(r"--web\.listen-address=(\d+\.\d+\.\d+\.\d+):9100", value)
-    if match and match.group(1) in addresses():
-        return found[0], "tailscale"
-    return None, None
+    return (found[0], "default") if value == "" else (None, None)
 
 
-def bind_node_exporter(root=pathlib.Path("/"), command=None, addresses=tailscale_ipv4):
+def bind_node_exporter(root=pathlib.Path("/"), command=None):
     if not any((root / folder / EXPORTER).exists() for folder in ("usr/lib/systemd/system", "lib/systemd/system")):
         return None
     defaults = root / "etc/default/prometheus-node-exporter"
@@ -104,7 +91,7 @@ def bind_node_exporter(root=pathlib.Path("/"), command=None, addresses=tailscale
     except FileNotFoundError:
         content, mode = b"", 0o644
     lines = content.decode("utf-8", errors="surrogateescape").splitlines(keepends=True)
-    index, previous = exporter_previous(lines, addresses)
+    index, previous = exporter_previous(lines)
     if previous is None:
         return None
     if index is None:

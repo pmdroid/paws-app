@@ -152,7 +152,7 @@ fi
 
 need curl
 if ! command -v apt-get >/dev/null 2>&1 && command -v dnf >/dev/null 2>&1; then
-  [ "$target" = control-plane ] || die "There is no paws-runner RPM yet: install the runner on a Debian or Ubuntu host"
+  [ "$target" = control-plane ] || die "There is no paws-runner RPM: install the runner on a Debian or Ubuntu host"
   manager=dnf
 else
   need apt-get

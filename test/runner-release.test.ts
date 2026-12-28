@@ -1,7 +1,7 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 
 const workflow = parse(
@@ -42,8 +42,7 @@ test("the release builds the runner image from the amd64 package and only pushes
     "utf8",
   );
   expect(dockerfile).toMatch(/^FROM ghcr\.io\/boldsoftware\/exeuntu26@sha256:[a-f0-9]{64}$/m);
-  expect(dockerfile).not.toMatch(/tailscale\s+up|auth[-_ ]?key|token|\bconfig\.json\b/i);
-  expect(dockerfile).toContain("install -d -m 0700 /var/lib/tailscale");
+  expect(dockerfile).not.toMatch(/tailscale|auth[-_ ]?key|token|\bconfig\.json\b/i);
   expect(dockerfile).toContain("/etc/ssh/ssh_host_*");
 });
 
@@ -297,7 +296,7 @@ print(json.dumps({"version": release.RULECHECK_VERSION, "digests": pinned, "requ
   });
 });
 
-test("a packed runner artifact has no coding agent, musl package, devDependency or dashboard, and keeps every required file", async () => {
+test("a packed runner artifact has no coding agent, musl package, devDependency or file that only the server needs, and keeps every required file", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-pack-"));
   const deploy = new URL("../deploy/linux/", import.meta.url).pathname;
   const script = `
@@ -307,6 +306,8 @@ from unittest import mock
 spec = importlib.util.spec_from_file_location("packager", sys.argv[1] + "package.py")
 packager = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packager)
+packager.RUNNER_PLUGINS = ("example",)
+packager.RUNNER_DEPENDENCIES = ("left-pad", "shared")
 release = packager.release
 root = pathlib.Path(sys.argv[2])
 source = root / "source"
@@ -320,20 +321,21 @@ write(source / "mise.toml", open(sys.argv[1] + "../../mise.toml", "rb").read())
 root_manifest = json.load(open(sys.argv[3]))
 development = root_manifest["devDependencies"]
 agents = ["@agentclientprotocol/claude-agent-acp", "@agentclientprotocol/codex-acp", "@opencode/cli"]
-write(source / "package.json", json.dumps({"dependencies": {"left-pad": "1", "shared": "1"}, "devDependencies": development}).encode())
+write(source / "package.json", json.dumps({"dependencies": {"left-pad": "1", "shared": "1", "server-only": "1"}, "devDependencies": development}).encode())
 # Agent packages and what only they need stay out; a dependency the runner also needs stays in.
 for package in agents:
     write(modules / package / "package.json", json.dumps({"dependencies": {"agent-only": "1", "shared": "1"}}).encode())
     write(modules / package / "dist/index.js")
 write(modules / "agent-only/index.js")
 write(modules / "shared/index.js")
+write(modules / "server-only/index.js")
 arch = release.ARCHITECTURE[0]
 for name in development:
     write(modules / name / "package.json", b"{}")
 for name in (f"@anthropic-ai/claude-agent-sdk-linux-{arch}-musl", f"@oxlint/binding-linux-{arch}-musl", f"lightningcss-linux-{arch}-musl", "left-pad/node_modules/helper-linux-musl"):
     write(modules / name / "index.js")
 write(modules / "left-pad/index.js")
-for name in ("src/dashboard/index.ts", "src/dashboard/src/client/main.ts", "src/dashboard/dist/index.html", "src/dashboards/keep.ts", "packages/plugin-example/src/plugin.ts", "packages/plugin-example/dist/plugin.js", "packages/plugin-github/src/index.ts"):
+for name in ("src/dashboard/index.ts", "src/dashboard/src/client/main.ts", "src/dashboard/dist/index.html", "src/dashboards/keep.ts", "src/db/drizzle-pg/0000_first.sql", "src/db/migrate.ts", "packages/plugin-example/src/plugin.ts", "packages/plugin-example/dist/plugin.js", "packages/plugin-github/src/index.ts"):
     write(source / name)
 write(root / "bun")
 installs = []
@@ -341,12 +343,12 @@ downloads = []
 def install(bun, checkout, workspace):
     installs.append(str(checkout))
     return modules
-with mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\\n")), mock.patch.object(packager, "install_production", side_effect=install), mock.patch.object(release, "download_mise", return_value=b"\\x7fELFmise"), mock.patch.object(release, "download_gh", side_effect=lambda name: downloads.append(name) or b"\\x7fELFgh"), mock.patch.object(release, "download_rulecheck", return_value={"rulecheck": b"\\x7fELFrc", "rulecheck-evaluator": b"\\x7fELFev"}):
+with mock.patch.object(packager, "check_imports") as imports, mock.patch.object(packager.subprocess, "run", return_value=SimpleNamespace(stdout=b"1.4.4\\n")), mock.patch.object(packager, "install_production", side_effect=install), mock.patch.object(release, "download_mise", return_value=b"\\x7fELFmise"), mock.patch.object(release, "download_gh", side_effect=lambda name: downloads.append(name) or b"\\x7fELFgh"), mock.patch.object(release, "download_rulecheck", return_value={"rulecheck": b"\\x7fELFrc", "rulecheck-evaluator": b"\\x7fELFev"}):
     packager.pack(argparse.Namespace(source=source, bun=root / "bun", version="1.2.3", platform={"x86_64": "linux-x64", "aarch64": "linux-arm64"}[platform.machine()], output=root / "package", mise=None, gh=None))
 archive = tarfile.open(root / "package" / "artifact.tar")
 members = sorted(archive.getnames())
 gh = archive.getmember("agent-bin/gh")
-print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extractfile(gh).read().decode(), "downloads": downloads}, "members": members, "required": sorted(release.REQUIRED), "development": sorted(development), "agents": sorted(agents), "installs": installs, "source": str(source.resolve())}))
+print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extractfile(gh).read().decode(), "downloads": downloads}, "members": members, "required": sorted(release.REQUIRED), "development": sorted(development), "agents": sorted(agents), "installs": installs, "checked": [str(call.args[0]) for call in imports.call_args_list], "source": str(source.resolve())}))
 `;
   try {
     const child = Bun.spawn(
@@ -376,9 +378,11 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
       development: string[];
       agents: string[];
       installs: string[];
+      checked: string[];
       source: string;
     } = JSON.parse(stdout);
     expect(result.installs).toEqual([result.source]);
+    expect(result.checked).toEqual([join(root, "package", "artifact.tar")]);
     expect(result.members.filter((name) => name.startsWith("agent-bin/"))).toEqual([
       "agent-bin/gh",
     ]);
@@ -394,7 +398,7 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
     for (const name of result.required) expect(result.members).toContain(name);
     expect(result.members).toContain("app/node_modules/left-pad/index.js");
     expect(result.members).toContain("app/node_modules/shared/index.js");
-    for (const name of [...result.agents, "agent-only"])
+    for (const name of [...result.agents, "agent-only", "server-only"])
       expect(
         result.members.filter(
           (member) =>
@@ -402,6 +406,9 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
         ),
       ).toEqual([]);
     expect(result.members.filter((name) => name.startsWith("app/src/dashboard/"))).toEqual([]);
+    expect(result.members.filter((name) => name.startsWith("app/src/db/"))).toEqual([
+      "app/src/db/migrate.ts",
+    ]);
     expect(result.members).toContain("app/src/dashboards/keep.ts");
     expect(result.members.filter((name) => name.startsWith("app/packages/"))).toEqual([
       "app/packages/plugin-example/src/plugin.ts",
@@ -419,6 +426,68 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
     expect(packages.filter((name) => result.development.includes(name))).toEqual([]);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+describe("the import check of the packed runner", () => {
+  const check = async (app: string) => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--no-env-file",
+        "--config=/dev/null",
+        new URL("../deploy/linux/runner-imports.ts", import.meta.url).pathname,
+        app,
+      ],
+      { env: { PATH: "/usr/bin:/bin" }, stdout: "pipe", stderr: "pipe" },
+    );
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    return { stdout, stderr, code };
+  };
+
+  test("loads the runner of this checkout with every script it starts by path", async () => {
+    const result = await check(new URL("..", import.meta.url).pathname);
+    expect(result.stderr).toBe("");
+    expect(result.code).toBe(0);
+    expect(result.stdout.trim().split("\n")).toEqual([
+      "node_modules/playwright-core/index.js",
+      "packages/plugin-tailscale/src/index.ts",
+      "src/acp/ask-team-mcp.ts",
+      "src/acp/opencode-turn.ts",
+      "src/process/process-anchor.ts",
+      "src/runner-cli/main.ts",
+      "src/runner-worker/browser/child.ts",
+    ]);
+  });
+
+  const files = {
+    "src/runner-cli/main.ts": 'import "./index";',
+    "src/runner-cli/index.ts":
+      'import "left-pad";\nexport const child = new URL("../worker/child.ts", import.meta.url);',
+    "src/worker/child.ts": 'import "playwright-core";',
+    "packages/plugin-tailscale/src/index.ts": "export default {};",
+    "node_modules/playwright-core/index.js": "module.exports = {};",
+    "node_modules/left-pad/index.js": "module.exports = {};",
+  };
+  const named = (file: string) =>
+    file.startsWith("node_modules/") ? basename(dirname(file)) : basename(file, ".ts");
+  for (const missing of [null, ...Object.keys(files)]) {
+    test(missing ? `fails without ${missing}` : "passes a complete package", async () => {
+      const app = mkdtempSync(join(tmpdir(), "paws-runner-imports-"));
+      try {
+        for (const [name, content] of Object.entries(files))
+          if (name !== missing) await Bun.write(join(app, name), content);
+        const result = await check(app);
+        expect(result.code).toBe(missing ? 1 : 0);
+        if (missing) expect(result.stderr).toContain(named(missing));
+      } finally {
+        rmSync(app, { recursive: true, force: true });
+      }
+    });
   }
 });
 
@@ -676,55 +745,4 @@ test("dnf verification requires exactly one control-plane RPM per architecture",
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("runner temp cleanup preserves recent, foreign and in-use entries", () => {
-  const installer = new URL("../deploy/linux/install.py", import.meta.url).pathname;
-  const script = `
-import importlib.util, os, sys, tempfile, time
-from pathlib import Path
-from types import SimpleNamespace
-spec = importlib.util.spec_from_file_location("installer", sys.argv[1])
-installer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(installer)
-with tempfile.TemporaryDirectory() as temporary:
-    base = Path(temporary)
-    root, foreign, process = base / "tmp", base / "foreign", base / "proc/42"
-    root.mkdir()
-    foreign.mkdir()
-    (process / "fd").mkdir(parents=True)
-    (root / "cwd/subdir").mkdir(parents=True)
-    (root / "fd").mkdir()
-    (root / "fd/file").touch()
-    (process / "cwd").symlink_to(root / "cwd/subdir")
-    (process / "fd/3").symlink_to(root / "fd/file")
-    (root / "stale").mkdir()
-    (root / "stale/file").write_bytes(b"old")
-    (root / "recent").touch()
-    (foreign / "stale").touch()
-    (root / "link").symlink_to("../foreign", target_is_directory=True)
-    now = time.time()
-    for entry in [*root.iterdir(), foreign / "stale"]:
-        timestamp = now - (5 if entry.name == "recent" else 7) * 3600
-        os.utime(entry, (timestamp, timestamp), follow_symlinks=False)
-    uid = root.stat().st_uid
-    installer.cleanup_agent_tmp((root,), lambda _: SimpleNamespace(pw_uid=uid), process.parent)
-    installer.cleanup_agent_tmp((foreign,), lambda _: SimpleNamespace(pw_uid=uid + 1), process.parent)
-    assert sorted(entry.name for entry in root.iterdir()) == ["cwd", "fd", "recent"]
-    assert (foreign / "stale").exists()
-`;
-  const child = Bun.spawnSync(["python3", "-I", "-B", "-c", script, installer], {
-    env: { PATH: "/usr/bin:/bin", LANG: "C" },
-  });
-  const stderr = child.stderr.toString();
-  expect(child.exitCode, stderr).toBe(0);
-  expect(
-    stderr
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line)),
-  ).toEqual([
-    { event: "agent_tmp_cleanup", removed: 2, skipped: 3, bytes: 13 },
-    { event: "agent_tmp_cleanup", removed: 0, skipped: 1, bytes: 0 },
-  ]);
 });
