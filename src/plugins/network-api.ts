@@ -1,4 +1,4 @@
-import type { JsonValue, PluginDefinition } from "./api";
+import type { JsonValue, PluginActions, PluginDefinition } from "./api";
 
 /* Invariant: What Paws passes to a network package's default export, in the host process. */
 export type NetworkPluginHost = Readonly<{
@@ -23,7 +23,8 @@ export type NetworkPlugin = Readonly<{
   addresses?: NetworkAddresses;
   // Why: Previews run on the runner, which has no host secrets, so this gets its own host there.
   preview?(runner: NetworkRunnerHost): NetworkPreview;
-}>;
+}> &
+  Partial<PluginActions>;
 
 export type NetworkCheck = Readonly<{
   state: "working" | "limited" | "rejected" | "unreachable";

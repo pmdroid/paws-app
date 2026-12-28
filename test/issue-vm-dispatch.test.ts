@@ -53,9 +53,8 @@ import {
 import { startupPluginSettingsSteps } from "../src/plugin-settings";
 import { fakeVmProvider } from "./fake-vm-provider";
 import { createExeDevVmPlugin, exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
-import { TEST_VMS, testOwnVms } from "./vm-providers";
+import { boatVmDefinition, TEST_VMS, testOwnVms } from "./vm-providers";
 import { boatCatalogue } from "../packages/plugin-boat/src/catalogue";
-import { boatVmDefinition } from "../packages/plugin-boat/src/plugin";
 import { type PluginSettingsDeclaration, type VmProviderPlugin } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import {

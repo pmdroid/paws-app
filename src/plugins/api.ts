@@ -29,15 +29,73 @@ export type PluginSecretSlot = Readonly<{
   credentialKind: string;
   label: string;
   help?: string;
+  // Why: A private key has several lines, and some services give it as a file. Without it the secret is one line.
+  input?: "line" | "text" | "file";
+  // Invariant: Names a list of the workspace. Each entry has its own secret, saved under the entry's `id`. While it's saved, the entry can't be removed or get another `url`.
+  per?: string;
+  // Security: Names the setting that says where this secret goes. While the secret is saved, that setting can't name another server.
+  address?: string;
 }>;
+
+export type PluginSettingScope = "installation" | "workspace" | "member" | "repository";
 
 export type PluginSettingsField = Readonly<{
   id: string;
   label?: string;
   help?: string;
-  // Why: One plugin can have a setting for the whole installation beside settings for each workspace.
-  scope?: "installation" | "workspace";
+  // Why: One plugin can have a setting for the whole installation beside settings for each workspace, person or repository.
+  scope?: PluginSettingScope;
+  // Invariant: Only for the scopes "member" and "repository". The workspace saves a value that counts for everyone without one of their own.
+  workspaceDefault?: boolean;
 }>;
+
+/* Why: A button on the plugin's page, or under Connections with the scope "member". */
+export type PluginAction = Readonly<{
+  id: string;
+  label: string;
+  // Invariant: Only "connect" may answer with a page to open.
+  kind: "check" | "connect" | "run";
+  scope?: "workspace" | "member";
+  confirm?: string;
+  // Security: True unless the plugin says otherwise. A "member" button acts only for the person who presses it, so it is never for admins only.
+  adminOnly?: boolean;
+  // Why: Shows only Connect or only Disconnect, going by `connected` in the plugin's `settingsStatus`.
+  when?: "connected" | "disconnected";
+}>;
+
+export type PluginFact = Readonly<{ name: string; text: string }>;
+
+export type PluginActionResult =
+  | Readonly<{
+      kind: "status";
+      state: "working" | "limited" | "rejected" | "unreachable";
+      facts: readonly PluginFact[];
+    }>
+  | Readonly<{ kind: "message"; text: string }>
+  | Readonly<{ kind: "open"; url: string }>;
+
+export type PluginActionContext = Readonly<{
+  workspaceId: string;
+  // Security: Who pressed a "member" button, from their session. Other buttons don't get it.
+  memberId?: string;
+  // Invariant: The form as it is on the page, checked but not saved, or else the saved values. Never keep them.
+  values: Readonly<Record<string, JsonValue>>;
+  // Security: The saved secrets, and in their place those typed into the form. Paws removes them from the answer.
+  secrets: ReadonlyMap<string, string>;
+  // Invariant: Ends after 20 seconds. Paws answers without the plugin then.
+  signal: AbortSignal;
+}>;
+
+export type PluginSettingsStatus = Readonly<{
+  connected?: boolean;
+  facts?: readonly PluginFact[];
+}>;
+
+export interface PluginActions {
+  runAction(id: string, context: PluginActionContext): Promise<PluginActionResult>;
+  // Invariant: What the page shows without a press, for one member when `memberId` is set. Read only what is saved: the page waits for it.
+  settingsStatus?(context: PluginActionContext): Promise<PluginSettingsStatus>;
+}
 
 /* Why: The one way a plugin of any kind says what an admin can set. Paws stores the values, draws the page and checks them against the schema. */
 export type PluginSettingsDeclaration = Readonly<{
@@ -54,6 +112,19 @@ export type PluginSettingsDeclaration = Readonly<{
   secrets?: readonly PluginSecretSlot[];
   // Why: Order, labels, help and scope for the settings page. The schema's own title and description are used without it.
   fields?: readonly PluginSettingsField[];
+  // Invariant: A plugin with buttons has the function `runAction`. Paws answers a tracker's "connect", "check", "disconnect", "link" and "unlink" itself.
+  actions?: readonly PluginAction[];
+  // Invariant: Fills these fields of the workspace's form. Nothing is saved until Save.
+  presets?: readonly Readonly<{
+    id: string;
+    label: string;
+    help?: string;
+    values: Readonly<Record<string, JsonValue>>;
+  }>[];
+  // Security: Only https addresses on one of the plugin's `hosts`.
+  links?: readonly Readonly<{ label: string; url: string }>[];
+  // Why: Addresses that Paws knows and an admin enters at the other service.
+  copy?: readonly Readonly<{ id: "webhook-url" | "callback-url"; label: string }>[];
 }>;
 
 export type PluginDefinition = Readonly<{
@@ -62,14 +133,22 @@ export type PluginDefinition = Readonly<{
   apiVersion: typeof PLUGIN_API_VERSION;
   implementationVersion: string;
   needs: readonly string[];
+  // Security: The only sites that the plugin's links and its "connect" buttons may open, as "example.com" or "example.com:8443". A subdomain needs its own entry.
+  hosts?: readonly string[];
   settings?: PluginSettingsDeclaration;
   tools?: readonly import("./stage-api").StageTool[];
   vm?: import("./vm-api").VmLifecyclePolicy &
     Readonly<{
       label: string;
       member?: boolean;
+      // Why: Paws uses only the servers that an admin set up in the plugin's own form, and books each one's cost.
+      onlyAdminServers?: true;
+      // Why: What an admin can do when the provider deletes a VM that Paws only stopped.
+      deletedOnStop?: string;
+      // Security: Two installations can share an account. A plugin's snapshots are named after this Paws alone, without the provider.
+      bareSnapshotScope?: true;
     }>;
-  // Why: Not settings. An issue source describes its connection here, and a check what the Closeout policy passes to it. Other kinds can't use it.
+  // Why: Not settings. A check describes here what the Closeout policy passes to it. Other kinds can't use it.
   configSchema?: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 
@@ -276,6 +355,8 @@ export type VmRunnerBootstrap =
       kind: "remote-exec";
       prepare?(name: string, timeoutMs: number): Promise<void>;
       install(context: VmRemoteInstall): Promise<void>;
+      // Security: Runs a step only while the VM's firewall is closed. Paws calls it around each step of the runner's install.
+      withBootstrapFirewall?<T>(name: string, action: () => Promise<T>): Promise<T>;
     }>
   | Readonly<{
       kind: "first-boot";
@@ -667,7 +748,7 @@ export type IssueSessionTarget = { kind: "issue" | "comment"; id: string };
 export type StartedIssueSession = { id: string; url: string | null };
 export type IssueProjectScope = { organizationId: string; teamId: string; projectId: string };
 
-export interface IssueSource {
+export interface IssueSource extends Partial<PluginActions> {
   /* Security: A fixed-address delivery must be verified before returning its account. Null rejects it. */
   receive?(request: Request): Promise<{ accountId: string | null; session: boolean } | null>;
   webhookReady?(): Promise<boolean>;

@@ -7,9 +7,9 @@ import {
   type MetricData,
   type MetricProducer,
 } from "@opentelemetry/sdk-metrics";
-import type { MetricMinute, MonitoringConnection } from "../../../src/plugins/api";
+import type { MetricMinute, MonitoringOptions } from "../../../src/plugins/api";
 
-type Settings = MonitoringConnection["metrics"];
+type Settings = MonitoringOptions["metrics"];
 
 const MINUTE_MS = 60_000;
 type Kind = "sum" | "histogram" | "gauge";

@@ -2,6 +2,7 @@ import { settleReactWork } from "./settle-react";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { unmountReactRoots } from "./react-roots";
+import type { CodeHostGuide } from "../../../plugins";
 import { initializeWorkspaceAccess } from "./workspace";
 
 const GLOBALS = ["window", "document", "location", "sessionStorage", "HTMLElement", "Event"];
@@ -35,12 +36,25 @@ function respond(response: Response) {
       : Response.json({ error: "unavailable" }, { status: 503 })) as typeof fetch;
 }
 
+const FORGE: CodeHostGuide = {
+  id: "code-host:forge",
+  label: "Forge",
+  app: "Forge connection",
+  hosts: ["forge.example"],
+  permissionsUrl: null,
+  steps: {
+    connect: { title: "Connect Forge", hint: "Forge lets Paws in." },
+    repositories: { title: "Choose projects", hint: "Paws works on them." },
+  },
+};
+
 const session = (role: string, complete: boolean) =>
   Response.json({
     role,
     workspaceId: "w",
     csrfToken: "t",
     workspaces: [],
+    codeHost: FORGE,
     setup: { repositories: complete ? 1 : 0, complete },
   });
 
@@ -104,3 +118,17 @@ for (const incomplete of [false, true]) {
     );
   });
 }
+
+test("the first setup shows the steps and the name of the running code host", async () => {
+  respondConfigured(session("admin", false));
+  expect(await initializeWorkspaceAccess(() => null)).toBe(false);
+  await settleReactWork();
+  const page = window.document.querySelector('[data-setup-screen="admin"]')!;
+  expect(page.textContent).toContain("Connect Forge and choose repositories");
+  const steps = [...page.querySelectorAll("[data-setup-steps] li")].map((step) => step.textContent);
+  expect(steps).toHaveLength(3);
+  expect(steps[0]).toContain("Sign in with GitHub");
+  expect(steps[1]).toContain("Connect Forge");
+  expect(steps[2]).toContain("Choose projects");
+  expect(page.querySelector("#code-host-repositories")).not.toBeNull();
+});

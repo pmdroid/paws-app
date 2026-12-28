@@ -33,7 +33,7 @@ const WORDS = ["title", "description"];
 const META: Readonly<Record<Place, readonly string[]>> = {
   form: WORDS,
   setting: [...WORDS, "scope", "workspaceDefault", "repoOverride"],
-  secret: [...WORDS, "credentialKind"],
+  secret: [...WORDS, "credentialKind", "input", "per", "address"],
   field: WORDS,
   choice: WORDS,
   part: WORDS,
@@ -179,17 +179,25 @@ export function optionsSchema(options: z.ZodObject): Schema {
 }
 
 function secretSlot([id, type]: [string, z.core.$ZodType]): PluginSecretSlot {
-  const { title, description, credentialKind } = checkType(type, id, "secret");
+  const { title, description, credentialKind, input, per, address } = checkType(type, id, "secret");
   const def = definitionOf(type);
   // Why: Paws passes no rule for a secret on, so a rule would be lost without a word.
   if (def.type !== "string" || def.checks?.length || "format" in def)
     refuse(id, "a secret is a plain z.string(). Check its form in the plugin's own code.");
   if (!text(credentialKind)) refuse(id, "a secret needs a credentialKind in .meta().");
+  if (input !== undefined && !["line", "text", "file"].includes(String(input)))
+    refuse(id, `a secret has no input "${String(input)}".`);
+  if (per !== undefined && !text(per)) refuse(id, "per names the list whose entries have it.");
+  if (address !== undefined && !text(address))
+    refuse(id, "address names the setting that says where it goes.");
   return {
     id,
     credentialKind,
     label: String(title),
     ...(text(description) ? { help: description } : {}),
+    ...(input === undefined ? {} : { input: input as PluginSecretSlot["input"] }),
+    ...(text(per) ? { per } : {}),
+    ...(text(address) ? { address } : {}),
   };
 }
 
@@ -200,12 +208,13 @@ export function pluginSettings(
     scope: PluginSettingsDeclaration["scope"];
     values: z.ZodObject;
     secrets?: z.ZodObject;
-  }>,
+  }> &
+    Pick<PluginSettingsDeclaration, "actions" | "presets" | "links" | "copy">,
 ): PluginSettingsDeclaration &
   Required<
     Pick<PluginSettingsDeclaration, "defaults" | "repoOverrideKeys" | "secrets" | "fields">
   > {
-  const { schemaVersion, scope, values, secrets } = input;
+  const { schemaVersion, scope, values, secrets, ...parts } = input;
   checkType(values, "", "form");
   const { properties, ...schema } = toSchema(values);
   const defaults: Record<string, JsonValue> = {};
@@ -231,6 +240,7 @@ export function pluginSettings(
   if (secrets) checkRules("secrets", secrets);
   if (secrets && !isStrict(secrets.def)) refuse("secrets", "use z.strictObject().");
   return {
+    ...parts,
     schemaVersion,
     scope,
     schema: { ...schema, properties: Object.fromEntries(settings) },

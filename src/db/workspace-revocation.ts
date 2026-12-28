@@ -6,6 +6,7 @@ import { commandInstance } from "./command-delivery";
 import { emitJobReady } from "./jobs";
 import type { Q, Steps, Db } from "./db";
 import { delegatedLinearUserIdSql } from "./linear-sessions";
+import { deleteMemberPluginValuesSteps } from "./plugin-scoped-values";
 import {
   auditWorkspaceAccessSteps,
   workspaceMemberSteps,
@@ -95,6 +96,7 @@ export function* recordWorkspaceRevocationSteps(q: Q, input: RevocationChange): 
       .where(and(eq(m.workspaceId, input.workspaceId), eq(m.userId, input.userId))),
   );
   if (!input.revoked) return;
+  yield* deleteMemberPluginValuesSteps(q, input.workspaceId, input.userId);
   const owned = and(
     eq(runner.workspaceId, input.workspaceId),
     eq(runner.ownerUserId, input.userId),

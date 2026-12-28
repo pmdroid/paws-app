@@ -30,7 +30,7 @@ describe("module boundaries", () => {
     expect(nodeImports).toEqual([]);
   });
 
-  test("only the drivers of its own VMs name a VM provider of Paws", () => {
+  test("settings, dashboard and issue VMs name no VM provider of Paws", () => {
     const named = ["config", "settings", "issue-vm", "dashboard"]
       .flatMap((module) => walk(join(SRC, module)))
       .filter((file) => !relative(SRC, file).startsWith(join("dashboard", "dist")))
@@ -39,7 +39,17 @@ describe("module boundaries", () => {
       )
       .map((file) => relative(SRC, file))
       .sort();
-    expect(named).toEqual([join("issue-vm", "index.ts"), join("issue-vm", "own-vms.ts")]);
+    expect(named).toEqual([]);
+  });
+
+  test("no rule in src depends on the name of a VM provider", () => {
+    const name = /["'](boat|hetzner|exe-dev)["']/.source;
+    const compares = new RegExp(`([!=]==?|case|includes\\()\\s*${name}|${name}\\s*[!=]==?`);
+    const files = walk(SRC)
+      .filter((file) => /(?<!\.test)\.tsx?$/.test(file))
+      .filter((file) => compares.test(readFileSync(file, "utf8")))
+      .map((file) => relative(SRC, file));
+    expect(files).toEqual([]);
   });
 
   test("every src directory has a boundary file and every boundary file names a src directory", () => {

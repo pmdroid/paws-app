@@ -116,6 +116,7 @@ export async function buildPluginPackage(folder: string, output = join(folder, "
           needs: [...definition.needs].sort(),
           ...(definition.tools ? { tools: definition.tools } : {}),
           ...(definition.settings ? { settings: definition.settings } : {}),
+          ...(definition.hosts?.length ? { hosts: definition.hosts } : {}),
           entry: "plugin.js",
           sha256: sha256(code),
         }),

@@ -1,5 +1,5 @@
 import type { VmProviderCatalogue, VmCapacity, VmSize, VmCatalogue } from "../core";
-import { knownVm, type VmProviderPlugin } from "../plugins";
+import { knownVm, shippedPluginLabel, type VmProviderPlugin } from "../plugins";
 import { RUNNER_TEST_RESERVE, type TestCapacity, type IssueVm, type IssueVmSpec } from "../db";
 import { APT_DPKG_OPTIONS } from "../provisioning";
 import { resolveRepositoryVmSettings, type RepositoryVm } from "../repository-config";
@@ -74,6 +74,7 @@ export function buildIssueVmProviders(
           capabilities.sleep &&
           definition.vm?.reuseSleeping !== false,
         namePrefix: definition.vm?.namePrefix,
+        ...(definition.vm?.onlyAdminServers ? { onlyAdminServers: true } : {}),
       });
   }
   return [...providers.values()];
@@ -103,7 +104,9 @@ export function issueVmProviderLabel(
   provider: string | null,
   providers: readonly Pick<VmProviderCatalogue, "id" | "label">[] = [],
 ): { providerLabel?: string } {
-  const { label } = providers.find(({ id }) => id === provider) ?? knownVm(provider) ?? {};
+  const label =
+    providers.find(({ id }) => id === provider)?.label ??
+    (knownVm(provider) ? shippedPluginLabel("vm-provider", provider!) : undefined);
   return label === undefined ? {} : { providerLabel: label };
 }
 

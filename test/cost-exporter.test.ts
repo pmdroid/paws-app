@@ -1,15 +1,15 @@
 import { expect, spyOn, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { registerCostExport } from "../src/cost-export";
-import { saveSecret, useDatabaseSecrets } from "../src/credentials";
+import { costExportButtons, registerCostExport } from "../src/cost-export";
+import { useDatabaseSecrets } from "../src/credentials";
 import { listJobs, pgSchema, type JobContext, type JobHandler } from "../src/db";
 import { setJournalSink } from "../src/journal";
 import { createFakeExporter } from "../src/plugins";
 import { tempStore } from "./pglite";
 import { withoutForeignKeys } from "./pglite-fixtures";
+import { savePluginValues } from "./plugin-values";
 import { waitFor } from "./wait-for";
 
 const day = "2026-12-01";
@@ -46,11 +46,7 @@ async function setup() {
   await db.orm
     .insert(infraCost)
     .values({ day, kind: "runner", sourceId: "r", amountMicros: 43n, seconds: 20n });
-  const hash = createHash("sha256").update("workspace").digest("hex");
-  await saveSecret(
-    join(home, "secrets", `cost-export-${hash}.json`),
-    JSON.stringify({ enabled: true }),
-  );
+  await savePluginValues(db, createFakeExporter().definition, "workspace", { enabled: true });
   const files = new Map<string, string>();
   const storage = {
     bucket: "bucket",
@@ -62,7 +58,6 @@ async function setup() {
   };
   return {
     db,
-    home,
     files,
     storage,
     async cleanup() {
@@ -80,15 +75,7 @@ async function runDaily(
 ) {
   let daily: JobHandler = () => {};
   const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
-  await registerCostExport(
-    context.db,
-    loop,
-    context.home,
-    context.storage,
-    exporter,
-    () => time,
-    timeoutMs,
-  );
+  await registerCostExport(context.db, loop, context.storage, exporter, () => time, timeoutMs);
   const [job] = await listJobs(context.db);
   await daily({ ...job!, payload: { day: time } }, {} as JobContext);
   return context.db.orm.select().from(pgSchema.costExportRun);
@@ -210,6 +197,37 @@ test("an exporter that sends too early, sends nothing or throws leaves a failed 
     expect(context.files.size).toBe(0);
   } finally {
     restore();
+    await context.cleanup();
+  }
+});
+
+test("a long Run now answers in time, runs once and finishes after the export is turned off", async () => {
+  const context = await setup();
+  try {
+    const exporter = createFakeExporter();
+    const gate = Promise.withResolvers<void>();
+    const write = context.storage.client.write;
+    context.storage.client.write = async (key, file) => (await gate.promise, write(key, file));
+    const buttons = costExportButtons(context.db, context.storage, exporter, () => time, 10);
+    const form = {
+      workspaceId: "workspace",
+      values: { enabled: true, days: 1 },
+      secrets: new Map<string, string>(),
+      signal: AbortSignal.timeout(20_000),
+    };
+    expect(await buttons.runAction("run", form)).toMatchObject({
+      text: expect.stringContaining("The export is running."),
+    });
+    expect(await buttons.runAction("run", form)).toMatchObject({
+      text: expect.stringContaining("still running"),
+    });
+    const facts = async () => (await buttons.settingsStatus(form)).facts!;
+    expect(await facts()).toEqual([{ name: "Run now, 2026-11-30", text: "Running" }]);
+    await savePluginValues(context.db, exporter.definition, "workspace", { enabled: false });
+    gate.resolve();
+    await waitFor(async () => (await facts())[0]!.text.startsWith("Succeeded"));
+    expect(context.files.size).toBe(2);
+  } finally {
     await context.cleanup();
   }
 });

@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type IssueConnectionChange,
   type IssueProvider,
   type IssueProviderConnection,
@@ -57,7 +59,40 @@ export const LINEAR_SOURCE_ENV = {
   refreshToken: "LINEAR_REFRESH_TOKEN",
 } as const;
 
-const TEXT = { type: "string", minLength: 1, maxLength: 4096, pattern: "^\\S+$" } as const;
+const values = z.strictObject({
+  clientId: z.string().max(4096).regex(/^\S*$/).optional().meta({
+    title: "OAuth client ID",
+    description: "In Linear, create an OAuth application with the callback URL from this page.",
+  }),
+  webhooks: z
+    .boolean()
+    .default(false)
+    .meta({
+      title: "Take webhooks",
+      description: `Off: Paws polls Linear and checks no webhook. ${LINEAR_SOURCE_ENV.webhooks} wins when it is set.`,
+    }),
+  team: z.string().max(200).optional().meta({
+    title: "Team",
+    description: "A team key or ID to poll. Leave empty for every team Paws is delegated in.",
+  }),
+  appUserId: z.string().max(200).optional().meta({
+    title: "App user ID",
+    description: "Only when Linear's viewer must match a known app user.",
+  }),
+});
+const secrets = z.strictObject({
+  clientSecret: z.string().meta({
+    title: "OAuth client secret",
+    description: "From the same OAuth application in Linear.",
+    credentialKind: "linear-client-secret",
+  }),
+  webhookSecret: z.string().meta({
+    title: "Webhook signing secret",
+    description:
+      "Switch on webhooks in the same application, enter the webhook URL from this page and copy its signing secret.",
+    credentialKind: "linear-webhook-secret",
+  }),
+});
 
 export const linearSourceDefinition = definePlugin({
   kind: "issue-provider",
@@ -65,46 +100,49 @@ export const linearSourceDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  configSchema: {
-    type: "object",
-    properties: {
-      clientId: {
-        ...TEXT,
-        title: "OAuth client ID",
-        description: "From the Paws app in Linear.",
+  hosts: ["linear.app"],
+  settings: pluginSettings({
+    schemaVersion: 1,
+    scope: "workspace",
+    values,
+    secrets,
+    actions: [
+      { id: "connect", label: "Connect", kind: "connect", when: "disconnected" },
+      { id: "check", label: "Check", kind: "check", when: "connected" },
+      {
+        id: "disconnect",
+        label: "Disconnect",
+        kind: "run",
+        when: "connected",
+        confirm:
+          "Paws stops taking work from Linear and forgets which accounts are linked. The settings stay.",
       },
-      clientSecret: {
-        ...TEXT,
-        writeOnly: true,
-        title: "OAuth client secret",
-        description: "From your Linear OAuth app.",
+      {
+        id: "link",
+        label: "Link your account",
+        kind: "connect",
+        scope: "member",
+        when: "disconnected",
       },
-      webhookSecret: {
-        ...TEXT,
-        writeOnly: true,
-        title: "Webhook signing secret",
-        description: "From the webhook settings in Linear.",
+      {
+        id: "unlink",
+        label: "Unlink your account",
+        kind: "run",
+        scope: "member",
+        when: "connected",
       },
-      webhooks: {
-        type: "boolean",
-        title: "Take webhooks",
-        description: `Off: Paws polls Linear and checks no webhook. ${LINEAR_SOURCE_ENV.webhooks} wins when it is set.`,
+    ],
+    links: [
+      {
+        label: "Create an OAuth application in Linear",
+        url: "https://linear.app/settings/api/applications/new",
       },
-      team: {
-        type: "string",
-        maxLength: 200,
-        title: "Team",
-        description: "A team key or ID to poll. Leave empty for every team Paws is delegated in.",
-      },
-      appUserId: {
-        type: "string",
-        maxLength: 200,
-        title: "App user ID",
-        description: "Only when Linear's viewer must match a known app user.",
-      },
-    },
-    additionalProperties: false,
-  },
+    ],
+    copy: [
+      { id: "callback-url", label: "Callback URL" },
+      { id: "webhook-url", label: "Webhook URL" },
+    ],
+  }),
 });
 
 export type LinearSourceSettings = {
@@ -177,14 +215,14 @@ const COMMENT_THREAD_QUERY = `query PawsSourceCommentThread($id: String!) { view
 const USER_QUERY = `query PawsSourceUser($id: String!) { user(id: $id) { id name email active app } }`;
 
 const FIX = {
-  client: "Save the Linear OAuth client ID and secret in Integrations.",
-  linear: "Disconnect Linear on the Integrations page and connect it again.",
+  client: "Save the Linear OAuth client ID and secret under Workspace › Plugins › Linear.",
+  linear: "Disconnect Linear under Workspace › Plugins › Linear and connect it again.",
   scopes:
-    "Disconnect Linear on the Integrations page and connect it again, and accept every permission Linear asks for.",
+    "Disconnect Linear under Workspace › Plugins › Linear and connect it again, and accept every permission Linear asks for.",
   team: "Check the Linear team setting, LINEAR_TEAM or LINEAR_TEAM_ID, or clear them to poll every team.",
-  webhook: "Save the Linear webhook signing secret in Integrations.",
+  webhook: "Save the Linear webhook signing secret under Workspace › Plugins › Linear.",
   delivery:
-    "In Linear, open Settings > API > Applications > Paws, re-enable its webhook at the address the Integrations page shows, and check its recent deliveries.",
+    "In Linear, open Settings > API > Applications > Paws, re-enable its webhook at the address that Workspace › Plugins › Linear shows, and check its recent deliveries.",
 } as const;
 
 type StoredToken = StoredLinearToken & { clientId: string | null };
@@ -900,7 +938,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         };
       }
       if (settings.clientId === null || settings.clientSecret === null)
-        throw new Error("Save the Linear OAuth client ID and secret in Integrations first.");
+        throw new Error("Save the Linear OAuth client ID and secret first.");
       const verifier = randomBytes(32).toString("base64url");
       await context.state.setSecret(PKCE, verifier);
       return {

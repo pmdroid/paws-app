@@ -222,6 +222,15 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
       ),
     );
     await saveHetznerToken(env.PAWS_HOME);
+    const network = globalThis.fetch;
+    // Why: Paws checks the saved key soon after its start, and no test may call Hetzner.
+    globalThis.fetch = Object.assign(
+      async (...[input, init]: Parameters<typeof fetch>) =>
+        String(input).startsWith("https://api.hetzner.cloud/")
+          ? Response.json({ error: { code: "unauthorized" } }, { status: 401 })
+          : network(input, init),
+      { preconnect: network.preconnect },
+    );
     const paws = await startPaws(env);
     try {
       const catalogue = (await vmCatalogue(paws.server)) as { plugins: Array<{ id: string }> };
@@ -238,6 +247,7 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
       expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
     } finally {
       await paws.stop();
+      globalThis.fetch = network;
     }
   });
 }, 30_000);
@@ -290,7 +300,6 @@ test("a VM plugin with a declared key appears without enabling placement", async
             id: plugin.name,
             label: "Fixture Cloud",
             canPlace: false,
-            credential: { key: plugin.name },
           },
         ],
       });

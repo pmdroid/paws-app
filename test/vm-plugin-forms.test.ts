@@ -153,16 +153,13 @@ test("VM provider settings check declared fields, name the wrong one and refuse 
   expect(await refused(await save("boat", { values: { size: "big" } }))).toContain(
     "no such setting",
   );
-  // Why: The key is saved with the other VM keys, never through the settings of a provider that Paws stores.
-  await refused(await save("boat", { values: {}, secrets: { token: "private-marker" } }));
-  await refused(
-    await send("POST", {
-      id: "vm-provider:boat",
-      slot: "token",
-      version: 0,
-      secret: "private-marker",
-    }),
+  const key = { id: "vm-provider:boat", slot: "token", version: 0 };
+  expect(await refused(await send("POST", { ...key, secret: "private marker" }))).toContain(
+    "Enter a key without spaces.",
   );
+  expect((await send("POST", { ...key, secret: "private-marker" }, "u2")).status).toBe(403);
+  expect((await send("POST", { ...key, secret: "private-marker" })).status).toBe(200);
+  expect(JSON.stringify(await entry("boat"))).not.toContain("private-marker");
   expect((await save("removed", { values: {} })).status).toBe(400);
   expect((await entry("boat")).workspace).toEqual({});
 
@@ -192,7 +189,7 @@ test("VM provider settings check declared fields, name the wrong one and refuse 
     workspaceId,
     subject: "Updated settings of vm-provider:boat",
   });
-  expect(JSON.stringify(audited)).not.toContain("bsh_1");
+  expect(JSON.stringify(audited)).not.toMatch(/bsh_1|private-marker/);
   // Why: The role in the session can be older than the one in the workspace.
   await db.transaction(function* (q) {
     const member = q.t.workspaceMember;

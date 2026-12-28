@@ -1,4 +1,10 @@
-import { createNetworkHost } from "./settings";
+import {
+  codeHostAccountLink,
+  createNetworkHost,
+  opensPullRequestsAsMember,
+  pluginButtonsOf,
+  readInstallationPlugin,
+} from "./settings";
 import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
@@ -6,12 +12,17 @@ import {
   createNewVmRunnerRelease,
   createVmPluginHost,
   ownVms,
+  guardVmBootstrap,
 } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
-import { vmProviderKeyName } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { alertDeliverer } from "./alert-destinations";
-import { costExportEnabled, readCostSettings, registerCostExport } from "./cost-export";
+import {
+  costExportButtons,
+  costExportEnabled,
+  costExportOn,
+  registerCostExport,
+} from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
 import { registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
@@ -31,6 +42,7 @@ import {
   startAgain,
   watchForRestart,
 } from "./restart";
+import { trackerButtons } from "./issue-sources";
 import { shutdownPaws, stopPawsComponents } from "./shutdown";
 import { journalCaught } from "./journal";
 import { workScheduleJobHandler } from "./work-start";
@@ -50,6 +62,7 @@ import { hostname, tmpdir } from "node:os";
 import {
   createVmProviderChecks,
   vmPluginKeyChecks,
+  vmPluginPageChecks,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
@@ -157,7 +170,6 @@ import {
   whileJobSlotReleased,
   shortenRecurringJob,
   maintainPglite,
-  jobRunAtByKeySteps,
   getPullRequestDraftSteps,
   issueVmByIdSteps,
   getWorkItemRepositorySteps,
@@ -215,6 +227,7 @@ import {
 } from "./doctor";
 import {
   agentFacts,
+  codeHostGuide,
   runSettingsOf,
   vmKeyOf,
   type AgentProvider,
@@ -389,8 +402,7 @@ import {
   createTelemetry,
   exportItemTraces,
   itemTransitionLogs,
-  readTelemetrySettings,
-  telemetryHeader,
+  telemetryFacts,
 } from "./telemetry";
 import { handleVmHostRunnerRequest } from "./vm-hosts";
 import { sweepTemporaryFiles } from "./storage-cleanup";
@@ -736,13 +748,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
   const codeHostEngine =
     options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
-  const {
-    boat: boatVm,
-    exeDev: exeDevVm,
-    setupVms,
-    ownAgents,
-    ...installedPlugins
-  } = takeInstalledVms(takeOwnAgents(startedPlugins, options?.ownAgents));
+  const { imageVms, preparedVms, setupVms, ownAgents, ...installedPlugins } = takeInstalledVms(
+    takeOwnAgents(startedPlugins, options?.ownAgents),
+  );
   const agentProviders = installedPlugins.agentProviders.length
     ? {
         installed: () => [
@@ -776,7 +784,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const { config: hootConfig } = hoot;
   const exporter = costExporter(installedPlugins);
   const monitoring = monitoringExporter(installedPlugins);
-  const ownVmPlugins = [exeDevVm, boatVm, ...setupVms].filter((plugin) => plugin !== null);
+  const ownVmPlugins = [...imageVms, ...preparedVms, ...setupVms];
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders, ownVmPlugins);
   const installedAgents = () => [
     ...ownAgents,
@@ -932,6 +940,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       store,
       home: runtime.env.home,
       github: codeHostEngine.setup(),
+      host: () => codeHost,
       repositories: (connection, call) =>
         codeHost!.host(hostContext, connection).repositories(call),
       workspace: async () => {
@@ -1113,14 +1122,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const used = [];
       if (
         (exporter?.definition.name ?? "parquet") === "parquet" &&
-        (await costExportEnabled(store, paths.home))
+        (await costExportEnabled(store, exporter))
       )
         used.push("parquet");
-      if (
-        (monitoring?.definition.name ?? "opentelemetry") === "opentelemetry" &&
-        (await readTelemetrySettings(store)).enabled
-      )
-        used.push("opentelemetry");
       return used;
     },
   });
@@ -1155,6 +1159,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const webhooks = runtime.webhooks;
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
+  const pullRequestsAsMember = (workspaceId: string, userId: string) =>
+    opensPullRequestsAsMember(store, codeHost, workspaceId, userId);
   const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
   if (githubSignIn) {
     try {
@@ -1167,6 +1173,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       workspace = startWorkspaceAccess({
         linearMissing: !hasLinear,
         codeHostMissing: codeHost === null,
+        codeHost: codeHostGuide(codeHost),
+        pullRequestsAsMember,
         store,
         publicUrl: runtime.publicUrl!,
         clientId: "",
@@ -1207,6 +1215,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     workspace = startLocalWorkspaceAccess({
       linearMissing: !hasLinear,
       codeHostMissing: codeHost === null,
+      codeHost: codeHostGuide(codeHost),
+      pullRequestsAsMember,
       githubAttributionClient: githubAppClient,
       store,
       secretsDir: paths.secretsDir,
@@ -1308,8 +1318,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     instanceId: instance.id,
     exporter: monitoring,
   });
-  await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
-  refreshTelemetry = () => telemetry.refresh(store, paths.home);
+  if (monitoring)
+    refreshTelemetry = () =>
+      telemetry.refresh(store, () =>
+        readInstallationPlugin(store, paths.secretsDir, monitoring.definition),
+      );
+  await refreshTelemetry?.().catch((error: unknown) =>
+    journalCaught(error, "index.startPaws.telemetry", null),
+  );
   const stopTelemetry = () => {
     refreshTelemetry = undefined;
     return telemetry.shutdown();
@@ -1411,8 +1427,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     checks: {
       ...vmPluginKeyChecks(
         paths.home,
-        [exeDevVm, boatVm].filter((plugin) => plugin !== null),
-        installedPlugins.vmProviders,
+        [...imageVms, ...preparedVms],
+        [...setupVms.filter(({ setup }) => setup.ready), ...installedPlugins.vmProviders],
       ),
       ...(network?.check
         ? {
@@ -1426,7 +1442,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const installedVms = installedPlugins.vmProviders;
   const startupPlugins = await store.run(startupPluginSettingsSteps);
-  for (const plugin of [...(boatVm ? [boatVm] : []), ...installedVms]) {
+  for (const plugin of [...preparedVms, ...installedVms]) {
     const id = plugin.definition.name;
     const job = createVmSnapshots({
       startupSettings: startupPlugins,
@@ -1443,7 +1459,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     if (job && !snapshotJobs.has(id)) snapshotJobs.set(id, job);
   }
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    ...ownVms({ exeDev: exeDevVm, boat: boatVm }),
+    ...ownVms({ imageVms, preparedVms }),
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: (provider) => issueVmBootstrap(provider),
     installed: {
@@ -1482,19 +1498,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return file.preview ? (envSource.PAWS_PREVIEW_VM_TAG ?? "tag:paws-vm") : null;
     },
     providers: [
-      ...(exeDevVm ? [{ id: "exe-dev", execVm: exeDevVm.adapter.exec }] : []),
-      ...(boatVm ? [{ id: "boat", execVm: boatVm.adapter.exec }] : []),
-      ...installedVms.flatMap(({ definition, adapter }) =>
+      ...[...imageVms, ...preparedVms, ...installedVms].flatMap(({ definition, adapter }) =>
         typeof adapter.exec === "function"
           ? [{ id: definition.name, execVm: adapter.exec.bind(adapter) }]
           : [],
       ),
     ],
-    guardBootstrap: async (id, name, action) => {
-      if (id !== "boat") return action();
-      if (!boatVm) throw new Error("The Boat plugin is missing.");
-      return boatVm.adapter.bootstrap.withBootstrapFirewall(name, action);
-    },
+    guardBootstrap: guardVmBootstrap([...ownVmPlugins, ...installedVms]),
     installer: () => {
       try {
         return readFileSync(assetPath("deploy/linux/install.sh"), "utf8");
@@ -1794,6 +1804,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
     pluginSettings(store, async () => id, {
       installations: [...vmPlugins.installations, ...stopped],
+      saving: issueSources.savingSteps,
     });
   const githubIssues =
     (githubSignIn || local) && codeHostEngine && issueTracker
@@ -1896,11 +1907,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         : {}),
       role: runtime.role,
       storageUsage,
-      telemetry,
       deployLag,
       costs: createCostsHandler(store),
-      costExportStorage: s3,
-      costExporter: exporter,
       issueVmProviders,
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
@@ -1967,23 +1975,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             const status = telemetry.status();
             rows.push(
               ...telemetryRows(`exporter:${monitoring.definition.name}`, {
-                enabled: (await readTelemetrySettings(store)).enabled,
+                enabled: telemetry.settings().enabled,
                 error: status.error,
                 signals: [status.metrics, status.logs, status.traces],
               }),
             );
           }
           if (exporter) {
-            let enabled = false;
-            try {
-              enabled = readCostSettings(paths.home, workspaceId).enabled;
-            } catch (error) {
-              journalCaught(error, "index.doctor.costSettings", null);
-            }
             const last = await store.run((q) => lastScheduledCostExportSteps(q, workspaceId));
             rows.push(
               ...costExportRows(`exporter:${exporter.definition.name}`, {
-                enabled,
+                enabled: await costExportOn(store, exporter, workspaceId),
+                storage: s3 !== null,
                 last: last ?? null,
               }),
             );
@@ -2130,8 +2133,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           const definition = builtin ?? vmPlugins.installed.resolveInstalled(kind, id);
           const vm = definition?.vm;
           const plugin = installedVms.find((p) => p.definition.name === id);
-          const key = definition && vmKeyOf(definition);
-          if (!key) continue;
+          if (!definition || !vmKeyOf(definition)) continue;
           const label = vm?.label ?? id;
           const own = setupVms.find((entry) => entry.definition.name === id);
           if (own) {
@@ -2159,19 +2161,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             label,
             canPlace: !!driver && !note,
             note,
-            credential: {
-              key: vmProviderKeyName(id),
-              label: key.label,
-              help: key.help ?? "Connect this VM provider.",
-            },
           });
         }
         return entries;
-      },
-      vmProviderChecks: {
-        canCheck: vmProviderChecks.canCheck,
-        run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),
-        nextCheckAt: () => store.run((q) => jobRunAtByKeySteps(q, VM_PROVIDER_CHECK_JOB)),
       },
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
@@ -2330,8 +2322,54 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ),
               }
             : {}),
-          checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
-          saved: () => doctorCache.forget(),
+          checks: new Map<string, import("./settings").PluginCheckRun>([
+            ...extensions.checks,
+            ...vmPluginPageChecks(vmProviderChecks),
+            ...(options?.pluginChecks ?? []),
+          ]),
+          vmKeyChanged: (provider) => vmProviderChecks.runVmProviderCheck(provider),
+          saved: async (id) => {
+            doctorCache.forget();
+            if (monitoring && id === `exporter:${monitoring.definition.name}`)
+              await refreshTelemetry?.().catch((error: unknown) =>
+                journalCaught(error, "index.savedTelemetry", null),
+              );
+          },
+          changed: issueSources.settingsChanged,
+          actions: pluginButtonsOf([
+            ...(installedPlugins.extensions ?? []),
+            ...(installedPlugins.networks ?? []),
+            ...(installedPlugins.inferenceProviders ?? []),
+            ...ownVmPlugins,
+            ...installedVms,
+            ...installedAgents(),
+            issueTracker,
+            ...trackerButtons(issueSources),
+            codeHost ?? undefined,
+            ...(exporter ? [{ ...exporter, ...costExportButtons(store, s3, exporter) }] : []),
+            ...(monitoring
+              ? [
+                  {
+                    definition: monitoring.definition,
+                    runAction: monitoring.runAction,
+                    settingsStatus: async () => ({ facts: telemetryFacts(telemetry) }),
+                  },
+                ]
+              : []),
+          ]),
+          accountLinks: (request) =>
+            codeHostAccountLink(codeHost, async (workspaceId, userId) =>
+              (await workspace!.access).githubAccount(request, { workspaceId, userId }),
+            ),
+          addresses: async (workspaceId, id, dashboard) => {
+            const [kind, name] = id.split(":");
+            if (kind === "issue-provider")
+              return issueSources.addresses(workspaceId, name!, dashboard);
+            const origin = localWebhooks?.url ?? runtime.publicUrl;
+            return kind === "event-source" && origin && webhookReceivers.webhooks()
+              ? { "webhook-url": new URL(`/webhooks/events/${workspaceId}/${name}`, origin).href }
+              : {};
+          },
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
@@ -2926,7 +2964,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         agents: installedAgents,
         providers: installedPlugins.inferenceProviders,
       });
-      await registerCostExport(store, created.jobs, paths.home, s3, exporter);
+      await registerCostExport(store, created.jobs, s3, exporter);
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
         await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
       });

@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { anyWorkspaceSteps } from "./github-activation-reads";
+import { deleteMemberPluginValuesSteps } from "./plugin-scoped-values";
 import { endRevokedRunnerAuthoritySteps } from "./runner-lease";
 import type { workspaceSession } from "./schema-pg";
 import { claimWorkspaceModeSteps } from "./workspace-mode";
@@ -230,7 +231,10 @@ export function* syncWorkspaceMemberSteps(q: Q, input: WorkspaceMemberSync) {
         },
       }),
   );
-  if (!input.active) yield* endRevokedRunnerAuthoritySteps(q, input.now);
+  if (!input.active) {
+    yield* endRevokedRunnerAuthoritySteps(q, input.now);
+    yield* deleteMemberPluginValuesSteps(q, input.workspaceId, input.userId);
+  }
   const memberTeams = and(
     eq(workspaceUserTeam.workspaceId, input.workspaceId),
     eq(workspaceUserTeam.userId, input.userId),

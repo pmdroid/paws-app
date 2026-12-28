@@ -1,6 +1,11 @@
-import { mapLimited } from "../core";
+import type { RepositoryWithoutAccess } from "../plugins";
 
-export type GitHubStatus = { status: string; installationUrl: string; repositoryCount: number };
+export type GitHubStatus = {
+  status: string;
+  installationUrl: string;
+  repositoryCount: number;
+  withoutAccess: readonly RepositoryWithoutAccess[];
+};
 
 export type GitHubStatusCache = ReturnType<typeof createGitHubStatusCache>;
 
@@ -19,23 +24,4 @@ export function createGitHubStatusCache(ttl = 60000) {
       entries.delete(workspaceId);
     },
   };
-}
-
-export function everyLimited<T>(
-  items: readonly T[],
-  limit: number,
-  test: (item: T) => Promise<boolean>,
-) {
-  let stopped = false;
-  return new Promise<boolean>((resolve, reject) => {
-    const stop = (settle: () => void) => {
-      stopped = true;
-      settle();
-    };
-    const check = async (item: T) => (await test(item)) || stop(() => resolve(false));
-    mapLimited(items, limit, check, () => stopped).then(
-      () => resolve(true),
-      (caught: unknown) => stop(() => reject(caught)),
-    );
-  });
 }

@@ -118,6 +118,7 @@ export function resolvePluginInputs(
           "event-source",
           "secrets-provider",
           "inference-provider",
+          "issue-provider",
         ].includes(kind) &&
         !Object.hasOwn(workspace, pluginId) &&
         !Object.hasOwn(repository?.values ?? {}, pluginId)

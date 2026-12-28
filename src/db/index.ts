@@ -94,6 +94,7 @@ export * from "./hot-files";
 export * from "./integration-events";
 export * from "./settings";
 export * from "./plugin-packages";
+export * from "./plugin-scoped-values";
 export * from "./linear-sessions";
 export * from "./session-activity";
 export * from "./session-messages";

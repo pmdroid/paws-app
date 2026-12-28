@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   createIssueVmBootstrap,
+  guardVmBootstrap,
   createNewVmRunnerRelease,
   type IssueVmBootstrapSource,
 } from "../src/issue-vm";
@@ -254,8 +255,7 @@ test("Boat's install guard is used again after the bootstrap is reconstructed", 
   const { value } = source({
     providers: [boat],
     bootstrap,
-    guardBootstrap: (id, name, action) =>
-      id === "boat" ? plugin.adapter.bootstrap.withBootstrapFirewall(name, action) : action(),
+    guardBootstrap: guardVmBootstrap([plugin]),
   });
   const first = await createIssueVmBootstrap(value)("boat");
   expect(await first.startInstall(VM, "synthetic-token")).toBe("started");

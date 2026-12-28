@@ -19,8 +19,8 @@ export {
   useSettingsStore,
 } from "./settings-store";
 export type { SettingSections } from "./settings-store";
-export { MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
-export type { MemberVmProviderName, VmSizes } from "./member-vm";
+export { memberVmSection } from "./member-vm";
+export type { VmSizes } from "./member-vm";
 export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export {

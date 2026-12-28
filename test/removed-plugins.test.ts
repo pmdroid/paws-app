@@ -18,6 +18,7 @@ import {
 import { ISSUE_VM_SWEEP_JOB, issueVmName } from "../src/issue-vm";
 import { setJournalSink } from "../src/journal";
 import { vmProviderTokenPath } from "../src/config";
+import { sealSecret } from "../src/credentials";
 import { startPaws } from "../src/index";
 import { itemProfilesSteps } from "../src/loop/workspace-agent";
 import { runPluginCli } from "../src/plugin-packages";
@@ -30,6 +31,8 @@ import { migratedHome, saveHomeSecret, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { insertWorkItem, seed, seedCredential } from "./pglite-fixtures";
+import { createJiraIssueSource } from "./plugin-sources";
+import { saveTracker } from "./trackers";
 import { waitFor } from "./wait-for";
 
 const closers: (() => Promise<void> | void)[] = [];
@@ -110,10 +113,17 @@ test("Paws starts without the packages of plugins in use, names each one, and go
       instance: "jira",
       state: "connected",
       accountId: JIRA,
-      config: { site: "acme", email: "paws@example.test", apiToken: "token", startLabel: "paws" },
       createdAt: now,
       updatedAt: now,
     }),
+  );
+  await saveTracker(
+    first.paws.store,
+    { plugins: [createJiraIssueSource()], settingsChanged: async () => {} },
+    (name, value) => sealSecret(join(home, "secrets"), name, value),
+    workspaceId,
+    "jira",
+    { site: "acme", email: "paws@example.test", apiToken: "token", startLabel: "paws" },
   );
   const grant = {
     installation: digest,

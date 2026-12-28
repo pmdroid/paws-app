@@ -6,6 +6,8 @@ import { initializeIssueViewPreference } from "./issue-view-preference";
 import { journalCaught } from "../journal";
 import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
+import type { CodeHostGuide } from "../../../plugins";
+import { setRunningCodeHost } from "./code-host-page";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
@@ -26,6 +28,7 @@ type BrowserSession = {
   csrfToken: string;
   workspaces: { id: string; name: string; role: string }[];
   setup?: { complete: boolean };
+  codeHost?: CodeHostGuide;
   /* Invariant: A local Paws has one owner and no sign-in. The server stores it, so nothing here guesses it from a missing route. */
   mode?: "local" | "connected";
 };
@@ -140,6 +143,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   );
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
+  setRunningCodeHost(session.codeHost, session.mode === "local");
   const linearRuns = session.linearMissing !== true;
   setSettingsAdmin(session.role === "admin", linearRuns);
   const named = signedInWorkspace ?? "Workspace";
@@ -153,6 +157,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
       renderSetupScreen(content, {
         admin: session.role === "admin",
         csrfToken: session.csrfToken,
+        host: session.codeHost,
         signOut: () => signOut(session.csrfToken),
       });
     return false;
@@ -182,7 +187,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     );
   const admin = session.role === "admin";
   if ((local || admin) && !session.codeHostMissing)
-    initializeWorkspaceGitHub(root, session.csrfToken, local);
+    initializeWorkspaceGitHub(root, session.csrfToken, session.codeHost, local);
   if (admin && !local) initializeWorkspaceUpdates(root, session.csrfToken);
   showWorkspaceSettingsPage(page());
   return true;

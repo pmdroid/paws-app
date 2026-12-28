@@ -1,5 +1,4 @@
 import { dashboardUrl } from "../dashboard-links";
-import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import { createHash, randomBytes } from "node:crypto";
 import {
   activeMemberOfWorkspaceByEmailSteps,
@@ -21,15 +20,18 @@ import {
   deleteIssueSourceValueSteps,
   setIssueSourceValueSteps,
   revokeIssueSourceInstallSteps,
-  setIssueSourceConfigSteps,
+  moveIssueSourceInstallSteps,
   lockWorkRelationsSteps,
   sourceSiteUsageSteps,
   type Db,
   type IssueSourceInstallRecord,
+  type Q,
+  type Steps,
 } from "../db";
 import { ISSUE_WEBHOOK_PREFIX, type IssueIntake } from "../issue-intake";
 import { journal, journalCaught } from "../journal";
-import { SHIPPED_PLUGIN_IDS } from "../plugins";
+import { pluginIdOf, type PluginValues } from "../plugin-settings";
+import { PluginConfigError, SHIPPED_PLUGIN_IDS, wrongSetting } from "../plugins";
 import type {
   IssueProvider,
   IssueProviderActor,
@@ -38,10 +40,12 @@ import type {
   IssueSourceConnected,
   IssueSourceContext,
   IssueSourceHost,
-  JsonValue,
+  PluginActionResult,
   ResolvedIssueActor,
 } from "../plugins";
 import type { createSessionMirror } from "../session-mirror";
+import { issueSourceCallbackPath } from "./routes";
+import { configOf, forgetSecretsSteps, sourceSettingsSteps } from "./settings";
 import { installIdentities, installState, type IssueSourceSecrets } from "./state";
 
 export const CONNECT_STATE_TTL_MS = 10 * 60_000;
@@ -69,19 +73,7 @@ export type IssueSourceListing = {
   label: string;
   state: "disconnected" | "connecting" | "connected";
   account: IssueSourceAccount | null;
-  connectedAt: number | null;
   problem: string | null;
-  /* Invariant: The path the source sends webhooks to. Null until the workspace has an install. */
-  webhookPath: string | null;
-  webhookUrl: string | null;
-  settings: {
-    schema: IssueSource["definition"]["configSchema"];
-    /* Invariant: Saved settings, without the ones the schema marks `writeOnly`. */
-    values: Record<string, JsonValue>;
-    secretsSet: string[];
-    /* Why: Null when the saved settings pass the schema; otherwise what is wrong. */
-    problem: string | null;
-  };
 };
 
 export type IssueSourceFailure = {
@@ -140,60 +132,35 @@ function hashState(state: string): string {
   return createHash("sha256").update(state).digest("hex");
 }
 
-function recordOf(value: unknown): Record<string, JsonValue> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, JsonValue>)
-    : {};
-}
-
-/* Invariant: The top-level settings a schema marks `writeOnly`: tokens and other values never shown again. */
-function writeOnlyKeys(schema: IssueSource["definition"]["configSchema"]): string[] {
-  if (typeof schema !== "object" || schema === null) return [];
-  const properties = recordOf((schema as Record<string, JsonValue>).properties);
-  return Object.entries(properties)
-    .filter(([, property]) => recordOf(property).writeOnly === true)
-    .map(([name]) => name);
-}
-
 export function createIssueSources(options: IssueSourcesOptions) {
   const { db } = options;
   const now = options.now ?? Date.now;
   const publicUrl = options.publicUrl?.replace(/\/+$/, "") || null;
   const webhookOrigin = options.local ? options.local.webhookUrl : publicUrl;
   const sources = new Map<string, IssueSource>();
-  const validators = new Map<string, ValidateFunction>();
-  const ajv = new Ajv2020({ addUsedSchema: false, strictTypes: false });
   for (const source of options.sources) {
     const { name, kind } = source.definition;
     if (kind !== "issue-provider") throw new Error(`Plugin "${name}" is not an issue provider.`);
     if (!SOURCE_NAME.test(name)) throw new Error(`Source plugin "${name}" has an invalid name.`);
     if (sources.has(name)) throw new Error(`Duplicate source plugin "${name}".`);
-    let validate;
-    try {
-      validate = ajv.compile(source.definition.configSchema ?? false);
-    } catch (error) {
-      throw new Error(`Source plugin "${name}" has an invalid config schema.`, { cause: error });
-    }
-    if ("$async" in validate)
-      throw new Error(`Source plugin "${name}" has an async config schema, which isn't supported.`);
     sources.set(name, source);
-    validators.set(name, validate);
   }
   const active = new Map<string, Active>();
+  const sourceOf = (pluginId: string) =>
+    [...sources.values()].find(({ definition }) => pluginIdOf(definition) === pluginId);
 
-  function settingsProblem(source: IssueSource, config: unknown): string | null {
-    const validate = validators.get(source.definition.name)!;
-    if (validate(config ?? {})) return null;
-    const first = validate.errors?.[0];
-    const where = first?.instancePath ? first.instancePath.slice(1).replaceAll("/", ".") : "";
-    return `${where ? `${where}: ` : ""}${first?.message ?? "the settings don't match"}`;
-  }
+  const settingsOf = ({ definition }: IssueSource, workspaceId: string) =>
+    db.run((q) => sourceSettingsSteps(q, definition, workspaceId, options.secrets?.open));
 
   const webhookPath = (instance: string) => `${ISSUE_WEBHOOK_PREFIX}${instance}`;
   const webhookUrl = (instance: string) =>
     webhookOrigin === null ? null : webhookOrigin + webhookPath(instance);
 
-  function contextOf(install: IssueSourceInstallRecord): IssueSourceContext {
+  async function contextOf(
+    install: IssueSourceInstallRecord,
+    source: IssueSource,
+  ): Promise<IssueSourceContext> {
+    const settings = await settingsOf(source, install.workspaceId);
     const host = options.host?.(install.source);
     return {
       ...(host ? { host } : {}),
@@ -203,7 +170,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
         instance: install.instance,
         webhookUrl: webhookUrl(install.instance),
       },
-      config: (install.config ?? {}) as JsonValue,
+      config: configOf(settings),
       state: installState(db, install.id, {
         now,
         ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
@@ -238,13 +205,12 @@ export function createIssueSources(options: IssueSourcesOptions) {
     };
   }
 
-  function canIdentify({ identify }: IssueSource, install: IssueSourceInstallRecord): boolean {
-    return identify !== undefined && (identify.ready?.(contextOf(install)) ?? true);
-  }
+  const canIdentify = ({ identify }: IssueSource, context: IssueSourceContext) =>
+    identify !== undefined && (identify.ready?.(context) ?? true);
 
   async function activate(install: IssueSourceInstallRecord, source: IssueSource) {
+    const context = await contextOf(install, source);
     deactivate(install.instance);
-    const context = contextOf(install);
     if (source.site && source.site(context.config) !== install.account?.id)
       throw new Error("The tracker site changed. Disconnect and connect it again.");
     const own = source.provider(context);
@@ -278,7 +244,7 @@ export function createIssueSources(options: IssueSourcesOptions) {
     const dashboard = publicUrl ?? options.local?.dashboardUrl();
     options.intake.register(entry, {
       authorize,
-      ...(canIdentify(source, install) && dashboard
+      ...(canIdentify(source, context) && dashboard
         ? { linkAccountUrl: dashboardUrl(dashboard, "/settings/connections") }
         : {}),
       install: { workspaceId: install.workspaceId, label: source.label },
@@ -300,7 +266,10 @@ export function createIssueSources(options: IssueSourcesOptions) {
     options.mirror.unregister(instance);
   }
 
-  const connectFailures = new Map<string, string>();
+  /* Why: The browser comes back from the tracker by itself, so the page shows afterwards why it didn't work. Kept until the next try. */
+  const failures = new Map<string, string>();
+  const noteOf = (workspaceId: string, name: string, userId = "") =>
+    [workspaceId, name, userId].join("\n");
 
   async function finishConnect(
     install: IssueSourceInstallRecord,
@@ -350,8 +319,9 @@ export function createIssueSources(options: IssueSourcesOptions) {
   async function connectionProblem(
     install: IssueSourceInstallRecord | null,
   ): Promise<string | null> {
-    const served = install?.state === "connected" ? active.get(install.instance) : undefined;
-    if (served === undefined) return null;
+    if (install?.state !== "connected") return null;
+    const served = active.get(install.instance);
+    if (served === undefined) return "Paws can't use these settings. Check them and save again.";
     try {
       const connection = await served.provider.connection();
       return connection.connected ? null : connection.reason;
@@ -361,114 +331,196 @@ export function createIssueSources(options: IssueSourcesOptions) {
     }
   }
 
+  async function healthOf({ install, source, provider }: Active): Promise<IssueSourceHealthRow[]> {
+    const base = { workspaceId: install.workspaceId, source: source.definition.name };
+    try {
+      const late = Symbol("late");
+      let timer: Timer | undefined;
+      const answer = await Promise.race([
+        provider.health?.() ?? Promise.resolve([]),
+        new Promise<typeof late>((resolve) => {
+          timer = setTimeout(() => resolve(late), SOURCE_HEALTH_TIMEOUT_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      // Invariant: A source that answers late is slow, not broken, so its row passes with a warning.
+      if (answer === late)
+        return [
+          {
+            ...base,
+            id: `${install.instance}.health`,
+            label: `${source.label} health`,
+            ok: true,
+            level: "warn",
+            detail: `${source.label} didn't answer within ${SOURCE_HEALTH_TIMEOUT_MS / 1000} seconds.`,
+            fix: null,
+          },
+        ];
+      return answer.map((row) => ({
+        ...base,
+        id: row.id,
+        label: row.label,
+        ok: row.ok,
+        ...(row.ok && row.level ? { level: row.level } : {}),
+        detail: row.detail ?? null,
+        fix: row.ok ? null : (row.fix ?? null),
+      }));
+    } catch (error) {
+      journalCaught(error, "issueSources.health", null);
+      return [
+        {
+          ...base,
+          id: `${install.instance}.health`,
+          label: `${source.label} health`,
+          ok: false,
+          detail: "The source's health check failed to run.",
+          fix: null,
+        },
+      ];
+    }
+  }
+
   async function listingOf(
     source: IssueSource,
+    workspaceId: string,
     install: IssueSourceInstallRecord | null,
   ): Promise<IssueSourceListing> {
-    const schema = source.definition.configSchema;
-    const hidden = new Set(writeOnlyKeys(schema));
-    const saved = recordOf(install?.config);
+    const { name } = source.definition;
+    const connected = install?.state === "connected";
     return {
-      source: source.definition.name,
+      source: name,
       label: source.label,
       state: install?.state ?? "disconnected",
-      account: install?.state === "connected" ? install.account : null,
-      connectedAt: install?.state === "connected" ? install.connectedAt : null,
-      problem:
-        (await connectionProblem(install)) ??
-        (install === null ? null : (connectFailures.get(install.id) ?? null)),
-      // Why: Nothing reaches the webhooks of a local Paws without an address of their own.
-      webhookPath:
-        install === null || (options.local && webhookOrigin === null)
-          ? null
-          : webhookPath(install.instance),
-      webhookUrl: install === null ? null : webhookUrl(install.instance),
-      settings: {
-        schema,
-        values: Object.fromEntries(Object.entries(saved).filter(([name]) => !hidden.has(name))),
-        secretsSet: Object.keys(saved).filter((name) => hidden.has(name)),
-        problem: settingsProblem(source, install?.config ?? {}),
-      },
+      account: connected ? install.account : null,
+      problem: connected
+        ? await connectionProblem(install)
+        : (failures.get(noteOf(workspaceId, name)) ?? null),
     };
+  }
+
+  async function changeIdentity(
+    workspaceId: string,
+    userId: string,
+    name: string,
+    callbackUrl: string,
+    action: "link" | "unlink" | URLSearchParams,
+  ) {
+    const source = sources.get(name);
+    const identify = source?.identify;
+    const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
+    if (!source || !identify || install?.state !== "connected" || install.revokedAt !== null)
+      return false;
+    const key = "member-link:" + hashState(userId);
+    if (action === "unlink") {
+      await db.transaction(function* (q) {
+        yield* deleteIssueSourceValueSteps(q, install.id, "value", key);
+        yield* unlinkMemberSourceSteps(q, install.id, userId);
+      });
+      return true;
+    }
+    try {
+      const context = await contextOf(install, source);
+      if (action === "link") {
+        const state = "link." + randomBytes(32).toString("base64url");
+        const redirect = await identify.start(context, { state, callbackUrl });
+        await db.transaction((q) =>
+          setIssueSourceValueSteps(q, install.id, "value", key, hashState(state), now()),
+        );
+        return redirect.url;
+      }
+      const state = action.get("state");
+      if (!state) return false;
+      const ticket = [install.id, key, hashState(state)] as const;
+      const cutoff = () => now() - CONNECT_STATE_TTL_MS;
+      const claim = await db.run((q) => takeIdentityStateSteps(q, ...ticket, cutoff()));
+      if (!claim || action.has("error")) return false;
+      const externalId = await identify.callback(context, {
+        state,
+        callbackUrl,
+        query: Object.fromEntries(action),
+      });
+      if (!externalId.trim()) return false;
+      return db.transaction(function* (q) {
+        if (!(yield* takeIdentityStateSteps(q, ...ticket, cutoff(), true))) return false;
+        const current = yield* issueSourceInstallSteps(q, workspaceId, name);
+        if (
+          current?.state !== "connected" ||
+          current.revokedAt !== null ||
+          current.connectedAt !== install.connectedAt
+        )
+          return false;
+        return yield* linkIdentitySteps(q, {
+          installId: install.id,
+          workspaceId,
+          externalId,
+          userId,
+          linkedBy: "connect",
+          now: now(),
+        });
+      });
+    } catch {
+      return false;
+    }
   }
 
   return {
     async identities(workspaceId: string, userId: string) {
       const installs = await db.run((q) => issueSourceInstallsSteps(q, workspaceId));
       const links = await db.run((q) => memberSourceLinksSteps(q, workspaceId, userId));
-      return installs.flatMap((install) => {
-        const { source, state, id, revokedAt } = install;
-        const plugin = sources.get(source);
-        return plugin && canIdentify(plugin, install) && state === "connected" && revokedAt === null
-          ? [{ source, label: plugin.label, linked: links.some((link) => link.installId === id) }]
-          : [];
-      });
+      const found = await Promise.all(
+        installs.map(async (install) => {
+          const { source, state, id, revokedAt } = install;
+          const plugin = sources.get(source);
+          if (!plugin || state !== "connected" || revokedAt !== null) return [];
+          if (!canIdentify(plugin, await contextOf(install, plugin))) return [];
+          return [
+            { source, label: plugin.label, linked: links.some((link) => link.installId === id) },
+          ];
+        }),
+      );
+      return found.flat();
     },
 
-    async identity(
-      workspaceId: string,
-      userId: string,
-      name: string,
-      callbackUrl: string,
-      action: "link" | "unlink" | URLSearchParams,
-    ) {
-      const identify = sources.get(name)?.identify;
-      const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
-      if (!identify || install?.state !== "connected" || install.revokedAt !== null) return false;
-      const key = "member-link:" + hashState(userId);
-      if (action === "unlink") {
-        await db.transaction(function* (q) {
-          yield* deleteIssueSourceValueSteps(q, install.id, "value", key);
-          yield* unlinkMemberSourceSteps(q, install.id, userId);
-        });
-        return true;
-      }
-      const context = contextOf(install);
-      try {
-        if (action === "link") {
-          const state = "link." + randomBytes(32).toString("base64url");
-          const redirect = await identify.start(context, { state, callbackUrl });
-          await db.transaction((q) =>
-            setIssueSourceValueSteps(q, install.id, "value", key, hashState(state), now()),
-          );
-          return redirect.url;
-        }
-        const state = action.get("state");
-        if (!state) return false;
-        const ticket = [install.id, key, hashState(state)] as const;
-        const cutoff = () => now() - CONNECT_STATE_TTL_MS;
-        const claim = await db.run((q) => takeIdentityStateSteps(q, ...ticket, cutoff()));
-        if (!claim || action.has("error")) return false;
-        const externalId = await identify.callback(context, {
-          state,
-          callbackUrl,
-          query: Object.fromEntries(action),
-        });
-        if (!externalId.trim()) return false;
-        return db.transaction(function* (q) {
-          if (!(yield* takeIdentityStateSteps(q, ...ticket, cutoff(), true))) return false;
-          const current = yield* issueSourceInstallSteps(q, workspaceId, name);
-          if (
-            current?.state !== "connected" ||
-            current.revokedAt !== null ||
-            current.connectedAt !== install.connectedAt
-          )
-            return false;
-          return yield* linkIdentitySteps(q, {
-            installId: install.id,
-            workspaceId,
-            externalId,
-            userId,
-            linkedBy: "connect",
-            now: now(),
-          });
-        });
-      } catch {
-        return false;
-      }
+    async identity(...request: Parameters<typeof changeIdentity>) {
+      const [workspaceId, userId, name, , action] = request;
+      const result = await changeIdentity(...request);
+      const note = noteOf(workspaceId, name, userId);
+      if (result === false && action instanceof URLSearchParams && sources.has(name))
+        failures.set(note, "Your account could not be linked. Try again.");
+      else failures.delete(note);
+      return result;
     },
 
     names: () => [...sources.keys()],
+    plugins: [...sources.values()] as readonly IssueSource[],
+    settingsOf,
+
+    /* Why: What a tracker's own page shows. Reads only what is saved, so nothing is made yet for a tracker without settings. */
+    async status(workspaceId: string, name: string) {
+      const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
+      const listing = await listingOf(sources.get(name)!, workspaceId, install);
+      const account = listing.account && (listing.account.name ?? listing.account.id);
+      return {
+        connected: listing.state === "connected",
+        facts: [
+          ...(account ? [{ name: "Account", text: account }] : []),
+          ...(listing.problem ? [{ name: "Problem", text: listing.problem }] : []),
+          ...(install === null && webhookOrigin !== null
+            ? [{ name: "Webhook URL", text: "Shows on this page after you save the settings." }]
+            : []),
+        ],
+      };
+    },
+    linkProblem: (workspaceId: string, name: string, userId: string) =>
+      failures.get(noteOf(workspaceId, name, userId)) ?? null,
+
+    async addresses(workspaceId: string, name: string, origin: string) {
+      if (!sources.has(name)) return {};
+      const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
+      return {
+        "callback-url": origin + issueSourceCallbackPath(name),
+        "webhook-url": install && webhookUrl(install.instance),
+      };
+    },
 
     /* Invariant: Serve every connected install. Call once at startup, before intake starts. */
     async start() {
@@ -514,58 +566,64 @@ export function createIssueSources(options: IssueSourcesOptions) {
       const listings = await Promise.all(
         [...sources.values()]
           .filter((source) => !off.includes("issue-provider:" + source.definition.name))
-          .map((source) => listingOf(source, bySource.get(source.definition.name) ?? null)),
+          .map((source) =>
+            listingOf(source, workspaceId, bySource.get(source.definition.name) ?? null),
+          ),
       );
       return listings.sort((a, b) => a.label.localeCompare(b.label));
     },
 
-    async saveSettings(
-      workspaceId: string,
-      name: string,
-      config: unknown,
-    ): Promise<{ ok: true; listing: IssueSourceListing } | IssueSourceFailure> {
-      const source = sources.get(name);
-      if (source === undefined) return failure("unknown_source", `Paws has no source "${name}".`);
-      if (typeof config !== "object" || config === null || Array.isArray(config))
-        return failure("invalid_settings", "Send the settings as an object.");
-      const current = await db.transaction(function* (q) {
-        // Security: Serialize site changes with startWorkFromIssue, including starts already in flight.
-        yield* lockWorkRelationsSteps(q, workspaceId);
-        const install = yield* ensureIssueSourceInstallSteps(q, {
-          workspaceId,
-          source: name,
-          now: now(),
-        });
-        const saved = recordOf(install.config);
-        const next = recordOf({ ...config });
-        const previous = source.site && (install.account?.id ?? source.site(saved));
-        const switching = !!previous && previous !== source.site?.(next);
-        if (switching) {
-          const { work, updates } = yield* sourceSiteUsageSteps(q, install.instance);
-          if (work)
-            return failure(
-              "invalid_settings",
-              `${previous} has ${work} active work item${work === 1 ? "" : "s"}. Finish or stop ${work === 1 ? "it" : "them"} before changing sites.`,
-            );
-          if (updates)
-            return failure(
-              "invalid_settings",
-              `${previous} has ${updates} pending update${updates === 1 ? "" : "s"}. Wait for delivery before changing sites.`,
-            );
-          if (install.state !== "disconnected")
-            return failure("invalid_settings", `Disconnect ${previous} before changing sites.`);
-        } else if (!source.site || source.site(saved) === source.site(next)) {
-          for (const key of writeOnlyKeys(source.definition.configSchema))
-            if (!(key in next) && saved[key] !== undefined) next[key] = saved[key];
-        }
-        const problem = settingsProblem(source, next);
-        if (problem !== null) return failure("invalid_settings", problem);
-        yield* setIssueSourceConfigSteps(q, install.id, next, now(), switching ? name : undefined);
-        return yield* issueSourceInstallSteps(q, workspaceId, name);
+    /* Security: Runs in the transaction that saves a tracker's settings, before them. It throws to refuse the save. */
+    *savingSteps(
+      q: Q,
+      change: { pluginId: string; workspaceId: string; values: PluginValues },
+    ): Steps<void> {
+      const source = sourceOf(change.pluginId);
+      if (!source) return;
+      const { workspaceId } = change;
+      const { definition } = source;
+      // Security: Serialize site changes with startWorkFromIssue, including starts already in flight.
+      yield* lockWorkRelationsSteps(q, workspaceId);
+      const install = yield* ensureIssueSourceInstallSteps(q, {
+        workspaceId,
+        source: definition.name,
+        now: now(),
       });
-      if (current && "ok" in current) return current;
-      if (current !== null && current.state === "connected") await activate(current, source);
-      return { ok: true, listing: await listingOf(source, current) };
+      const saved = yield* sourceSettingsSteps(q, definition, workspaceId, undefined);
+      const previous = source.site && (install.account?.id ?? source.site(saved.values));
+      if (!previous || previous === source.site?.(change.values)) return;
+      const { work, updates } = yield* sourceSiteUsageSteps(q, install.instance);
+      if (work)
+        throw new PluginConfigError(
+          `${previous} has ${work} active work item${work === 1 ? "" : "s"}. Finish or stop ${work === 1 ? "it" : "them"} before changing sites.`,
+        );
+      if (updates)
+        throw new PluginConfigError(
+          `${previous} has ${updates} pending update${updates === 1 ? "" : "s"}. Wait for delivery before changing sites.`,
+        );
+      if (install.state === "connected")
+        throw new PluginConfigError(`Disconnect ${previous} before changing sites.`);
+      yield* moveIssueSourceInstallSteps(q, install, now());
+      // Security: The new site must never get the token of the old one.
+      yield* forgetSecretsSteps(q, definition, workspaceId);
+    },
+
+    /* Why: A connected tracker works with the new settings and secrets at once. */
+    async settingsChanged(workspaceId: string, pluginId: string): Promise<void> {
+      const source = sourceOf(pluginId);
+      if (!source) return;
+      const read = () =>
+        db.run((q) => issueSourceInstallSteps(q, workspaceId, source.definition.name));
+      const install = await read();
+      if (install?.state !== "connected") return;
+      try {
+        await activate(install, source);
+      } catch (error) {
+        // Why: The settings are saved. The page then says that Paws can't use them.
+        journalCaught(error, "issueSources.settingsChanged", null);
+      }
+      // Invariant: A disconnect in between wins.
+      if ((await read())?.state !== "connected") deactivate(install.instance);
     },
 
     async connect(
@@ -577,23 +635,24 @@ export function createIssueSources(options: IssueSourcesOptions) {
       if (source === undefined) return failure("unknown_source", `Paws has no source "${name}".`);
       if (await db.run((q) => workspacePluginOffSteps(q, workspaceId, "issue-provider:" + name)))
         return failure("in_use", source.label + " is off for this workspace.");
+      const settings = await settingsOf(source, workspaceId);
       const install = await db.transaction((q) =>
         ensureIssueSourceInstallSteps(q, { workspaceId, source: name, now: now() }),
       );
       if (install.state === "connected")
         return failure("already_connected", `${source.label} is already connected.`);
-      if (
-        source.site &&
-        install.account &&
-        install.account.id !== source.site(recordOf(install.config))
-      )
+      if (source.site && install.account && install.account.id !== source.site(settings.values))
         return failure(
           "invalid_settings",
           "Save the tracker site and its credentials before reconnecting.",
         );
-      const problem = settingsProblem(source, install.config ?? {});
-      if (problem !== null)
-        return failure("invalid_settings", `Save the ${source.label} settings first: ${problem}`);
+      if (!settings.complete) {
+        const missing = wrongSetting(source.definition.settings!, settings.values);
+        return failure(
+          "invalid_settings",
+          missing ? `Save "${missing}" first.` : `Save the ${source.label} settings first.`,
+        );
+      }
       const state = randomBytes(32).toString("base64url");
       const stateHash = hashState(state);
       const began = await db.transaction(function* (q) {
@@ -608,10 +667,10 @@ export function createIssueSources(options: IssueSourcesOptions) {
       });
       if (began === "off") return failure("in_use", source.label + " is off for this workspace.");
       if (!began) return failure("already_connected", `${source.label} is already connected.`);
-      connectFailures.delete(install.id);
+      failures.delete(noteOf(workspaceId, name));
       const connecting = { ...install, state: "connecting" as const, connectedBy: request.userId };
       try {
-        const started = await source.start(contextOf(connecting), {
+        const started = await source.start(await contextOf(connecting, source), {
           callbackUrl: request.callbackUrl,
           state,
         });
@@ -636,38 +695,53 @@ export function createIssueSources(options: IssueSourcesOptions) {
         query: Readonly<Record<string, string>>;
         callbackUrl: string;
         userId: string | null;
+        // Why: The workspace the browser is signed in to, whose page then says what went wrong.
+        workspaceId?: string;
       },
     ): Promise<IssueSourceCallbackOutcome> {
       const source = sources.get(name);
       if (source === undefined) return failure("unknown_source", `Paws has no source "${name}".`);
       const { state, ...query } = request.query;
-      const expired = failure(
-        "expired",
-        `This ${source.label} sign-in has expired or was already used. Connect again.`,
-      );
-      if (typeof state !== "string" || state.length === 0) return expired;
+      const refuse = (
+        reason: "expired" | "failed",
+        message: string,
+        workspaceId = request.workspaceId,
+      ) => {
+        if (workspaceId !== undefined) failures.set(noteOf(workspaceId, name), message);
+        return failure(reason, message);
+      };
+      const expired = () =>
+        refuse(
+          "expired",
+          `This ${source.label} sign-in has expired or was already used. Connect again.`,
+        );
+      if (typeof state !== "string" || state.length === 0) return expired();
       const stateHash = hashState(state);
       const install = await db.run((q) =>
         issueSourceInstallByConnectStateSteps(q, stateHash, now()),
       );
-      if (install === null || install.source !== name) return expired;
-      if (request.userId !== null && install.connectedBy !== request.userId) return expired;
+      if (install === null || install.source !== name) return expired();
+      if (request.userId !== null && install.connectedBy !== request.userId) return expired();
       try {
-        const connected = await source.callback(contextOf(install), {
+        const connected = await source.callback(await contextOf(install, source), {
           query,
           callbackUrl: request.callbackUrl,
         });
         const done = await finishConnect(install, source, stateHash, connected);
-        if (done === null) return expired;
+        if (done === null) return expired();
+        failures.delete(noteOf(install.workspaceId, name));
         return { ok: true, workspaceId: install.workspaceId, source: name };
       } catch (error) {
         journalCaught(error, "issueSources.callback", null);
-        connectFailures.set(install.id, `${source.label} could not connect: ${messageOf(error)}`);
         const current = await db.run((q) =>
           issueSourceInstallByConnectStateSteps(q, stateHash, now()),
         );
         if (current !== null) await reset(current);
-        return failure("failed", `${source.label} could not connect: ${messageOf(error)}`);
+        return refuse(
+          "failed",
+          `${source.label} could not connect: ${messageOf(error)}`,
+          install.workspaceId,
+        );
       }
     },
 
@@ -681,15 +755,14 @@ export function createIssueSources(options: IssueSourcesOptions) {
       if (install === null || install.state === "disconnected") return { ok: true };
       deactivate(install.instance);
       // Security: A legacy site mismatch must not send a webhook deletion to the replacement site.
+      const settings = await settingsOf(source, workspaceId);
       const originalSite =
-        source.site &&
-        install.account &&
-        source.site(recordOf(install.config)) !== install.account.id
+        source.site && install.account && source.site(settings.values) !== install.account.id
           ? install.account.id
           : null;
       if (install.state === "connected" && !originalSite) {
         try {
-          await source.disconnect(contextOf(install));
+          await source.disconnect(await contextOf(install, source));
         } catch (error) {
           journalCaught(error, "issueSources.disconnect", null);
         }
@@ -697,6 +770,33 @@ export function createIssueSources(options: IssueSourcesOptions) {
       await db.transaction((q) => disconnectIssueSourceSteps(q, install.id, now(), originalSite));
       journal(`issue source disconnected source=${name} instance=${install.instance}`);
       return { ok: true };
+    },
+
+    async check(workspaceId: string, name: string): Promise<PluginActionResult> {
+      const install = await db.run((q) => issueSourceInstallSteps(q, workspaceId, name));
+      const served = install?.state === "connected" ? active.get(install.instance) : undefined;
+      const problem =
+        install?.state === "connected"
+          ? await connectionProblem(install)
+          : "Paws is not connected to it. Connect it first.";
+      const { label } = sources.get(name)!;
+      if (problem !== null || served === undefined)
+        return {
+          kind: "status",
+          state: "rejected",
+          facts: [{ name: label, text: problem ?? "Paws could not check this connection." }],
+        };
+      const rows = await healthOf(served);
+      return {
+        kind: "status",
+        state: rows.some((row) => !row.ok || row.level === "warn") ? "limited" : "working",
+        facts: rows.map((row) => ({
+          name: row.label,
+          text: [row.detail ?? (row.ok ? "Works." : "Doesn't work."), row.fix]
+            .filter(Boolean)
+            .join(" "),
+        })),
+      };
     },
 
     async health(workspaceId?: string | null): Promise<IssueSourceHealthRow[]> {
@@ -717,53 +817,9 @@ export function createIssueSources(options: IssueSourcesOptions) {
           fix: "An admin has to install the plugin again or fix why it didn't start, then restart Paws.",
         });
       }
-      for (const { install, source, provider } of active.values()) {
-        if (workspaceId != null && install.workspaceId !== workspaceId) continue;
-        const base = { workspaceId: install.workspaceId, source: source.definition.name };
-        try {
-          const late = Symbol("late");
-          let timer: Timer | undefined;
-          const answer = await Promise.race([
-            provider.health?.() ?? Promise.resolve([]),
-            new Promise<typeof late>((resolve) => {
-              timer = setTimeout(() => resolve(late), SOURCE_HEALTH_TIMEOUT_MS);
-            }),
-          ]).finally(() => clearTimeout(timer));
-          // Invariant: A source that answers late is slow, not broken, so its row passes with a warning.
-          if (answer === late) {
-            rows.push({
-              ...base,
-              id: `${install.instance}.health`,
-              label: `${source.label} health`,
-              ok: true,
-              level: "warn",
-              detail: `${source.label} didn't answer within ${SOURCE_HEALTH_TIMEOUT_MS / 1000} seconds.`,
-              fix: null,
-            });
-            continue;
-          }
-          for (const row of answer)
-            rows.push({
-              ...base,
-              id: row.id,
-              label: row.label,
-              ok: row.ok,
-              ...(row.ok && row.level ? { level: row.level } : {}),
-              detail: row.detail ?? null,
-              fix: row.ok ? null : (row.fix ?? null),
-            });
-        } catch (error) {
-          journalCaught(error, "issueSources.health", null);
-          rows.push({
-            ...base,
-            id: `${install.instance}.health`,
-            label: `${source.label} health`,
-            ok: false,
-            detail: "The source's health check failed to run.",
-            fix: null,
-          });
-        }
-      }
+      for (const served of active.values())
+        if (workspaceId == null || served.install.workspaceId === workspaceId)
+          rows.push(...(await healthOf(served)));
       return rows;
     },
   };

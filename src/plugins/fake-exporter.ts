@@ -5,7 +5,6 @@ import {
   type Exporter,
   type ItemTrace,
   type MetricMinute,
-  type MonitoringConnection,
   type MonitoringLog,
   type MonitoringResult,
   type MonitoringSignal,
@@ -20,7 +19,6 @@ export type FakeExporter = Exporter & {
     logs: MonitoringLog[];
     alerts: MonitoringLog[];
     traces: ItemTrace[];
-    checks: MonitoringConnection[];
   };
   answer: MonitoringResult;
   hang: boolean;
@@ -38,7 +36,7 @@ export function createFakeExporter(name = "fake-exporter"): FakeExporter {
       implementationVersion: "0.1.0",
       needs: [],
     },
-    received: { costs: [], metrics: [], logs: [], alerts: [], traces: [], checks: [] },
+    received: { costs: [], metrics: [], logs: [], alerts: [], traces: [] },
     answer: { ok: true },
     hang: false,
     sendNothing: false,
@@ -83,11 +81,6 @@ export function createFakeExporter(name = "fake-exporter"): FakeExporter {
             fake.stopped = true;
           },
         };
-      },
-      async check(connection) {
-        if (fake.hang) return new Promise(() => {});
-        fake.received.checks.push(connection);
-        return fake.answer;
       },
     },
   };

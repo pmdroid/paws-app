@@ -74,7 +74,7 @@ test("installed provider settings validate on save and never echo repository val
     expect(await (await request("GET")).text()).not.toContain("private-marker");
     expect((await request("DELETE", { id, slot: "access", version: 2 })).status).toBe(200);
     expect(await (await request("GET")).json()).toMatchObject({
-      entries: [{ bindings: [{ id: "access", version: 0 }] }],
+      entries: [{ bindings: [{ id: "token" }, { id: "access", version: 0 }] }],
     });
     expect(site.driver.vms.size).toBe(0);
   } finally {

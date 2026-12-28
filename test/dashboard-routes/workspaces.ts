@@ -9,7 +9,6 @@ export const WORKSPACES_ROUTES: RouteEntry[] = [
     "GET POST PUT /api/workspaces/invites",
     "GET /api/workspaces/audit",
     "GET POST /api/workspaces/decisions",
-    "GET POST /api/workspaces/github-attribution",
     "GET POST /api/workspaces/github-integration",
   ].map((route) => {
     const pattern = route.slice(route.lastIndexOf(" ") + 1);
@@ -17,7 +16,7 @@ export const WORKSPACES_ROUTES: RouteEntry[] = [
       sample: pattern,
     });
   }),
-  ...["github-connect", "github-app", "github-setup"].map((page) =>
+  ...["github-connect", "github-app", "repository-setup"].map((page) =>
     api("GET POST", `/api/workspaces/${page}`, "delegated", "src/workspace", {
       unprobed: "GitHub setup throws on the fixture's http origin",
     }),

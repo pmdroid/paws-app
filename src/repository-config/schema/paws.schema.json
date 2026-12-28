@@ -362,25 +362,27 @@
     },
     "events": {
       "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "ci_main_failed": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "start": {
-              "enum": ["propose", "start"]
+      "maxProperties": 16,
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "enum": ["propose", "start"]
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
             },
-            "checks": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-              },
-              "uniqueItems": true,
-              "maxItems": 64
-            }
+            "uniqueItems": true,
+            "maxItems": 64
           }
         }
       }

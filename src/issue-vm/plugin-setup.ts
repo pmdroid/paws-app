@@ -88,7 +88,7 @@ export function createVmPluginHost(options: VmPluginHostOptions) {
   return (provider: string): VmPluginHost => ({
     readKey: async () => readVmProviderToken(options.home, provider),
     vmId: (name) => options.vmId(provider, name),
-    // Security: Only a provider that Paws knows to keep its own settings gets to them.
-    ...(knownVm(provider)?.ownSettings ? { setup: setupHost(provider, options) } : {}),
+    // Security: Only a provider whose servers Paws books keeps its own settings, as those servers depend on them.
+    ...(knownVm(provider)?.allocationLedger ? { setup: setupHost(provider, options) } : {}),
   });
 }

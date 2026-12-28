@@ -40,7 +40,7 @@ try {
     await expect(count).toHaveValue("3");
     await expect(page.locator("#plugin-repository")).toHaveCount(0);
     await expect(form.getByText(/A repository can set its own value/)).toHaveCount(1);
-    for (const label of ["Connect", "Replace"]) {
+    for (const label of ["Save", "Replace"]) {
       await form.getByLabel("Access key", { exact: true }).fill("private-marker");
       await button(label).click();
       await expect(form.getByText("Credential saved.")).toBeVisible();
@@ -51,7 +51,7 @@ try {
     await expect(status).not.toContainText("private-marker");
     await expect(form).not.toContainText("private-marker");
     await button("Remove").click();
-    await expect(button("Connect")).toBeVisible();
+    await expect(button("Save")).toBeVisible();
     await page.reload();
     await count.fill("5");
     const url = site.origin + "/api/settings/plugins";

@@ -10,7 +10,6 @@ import { MeterProvider, PeriodicExportingMetricReader } from "@opentelemetry/sdk
 import { BatchSpanProcessor, RandomIdGenerator, TracerProvider } from "@opentelemetry/sdk-trace";
 import type {
   ItemTrace,
-  MonitoringConnection,
   MonitoringHandle,
   MonitoringLog,
   MonitoringOptions,
@@ -25,7 +24,6 @@ import {
 } from "./exporters";
 import { createMinuteProducer, type MinuteTotals } from "./minutes";
 
-const HOUR_MS = 3_600_000;
 const SEVERITY = {
   critical: [SeverityNumber.ERROR, "ERROR"],
   warning: [SeverityNumber.WARN, "WARN"],
@@ -34,7 +32,7 @@ const SEVERITY = {
 
 type Sender = { export(items: unknown, done: (result: ExportResult) => void): void };
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function plainResult({ code, error }: ExportResult): MonitoringResult {
   if (code === ExportResultCode.SUCCESS) return { ok: true };
@@ -47,7 +45,7 @@ function plainResult({ code, error }: ExportResult): MonitoringResult {
   };
 }
 
-function tracked<T extends object>(
+export function tracked<T extends object>(
   inner: T,
   onResult: (result: MonitoringResult) => void,
   closed: () => boolean,
@@ -73,7 +71,7 @@ function tracked<T extends object>(
   });
 }
 
-const resourceOf = ({ version, instanceId, environment }: MonitoringConnection) =>
+const resourceOf = ({ version, instanceId, environment }: MonitoringOptions) =>
   resourceFromAttributes({
     "service.name": "paws",
     "service.version": version,
@@ -81,14 +79,14 @@ const resourceOf = ({ version, instanceId, environment }: MonitoringConnection) 
     ...(environment === "" ? {} : { "deployment.environment": environment }),
   });
 
-const configOf = (connection: MonitoringConnection): ExporterConfig => ({
-  url: connection.endpoint,
-  headers: { ...connection.headers },
-  timeoutMillis: connection.timeoutMs,
-  temporality: connection.metrics.temporality,
+const configOf = (options: MonitoringOptions): ExporterConfig => ({
+  url: options.endpoint,
+  headers: { ...options.headers },
+  timeoutMillis: options.timeoutMs,
+  temporality: options.metrics.temporality,
 });
 
-async function load({ protocol }: MonitoringConnection, loaders: ExporterLoaders) {
+export async function load(protocol: keyof ExporterLoaders, loaders: ExporterLoaders) {
   try {
     return await loaders[protocol]();
   } catch (error) {
@@ -113,7 +111,7 @@ export async function openConnection(
   totals: MinuteTotals,
   loaders: ExporterLoaders = OTLP_EXPORTERS,
 ): Promise<MonitoringHandle> {
-  const set = await load(options, loaders);
+  const set = await load(options.protocol, loaders);
   try {
     return connect(options, totals, set);
   } catch (error) {
@@ -251,29 +249,4 @@ function emitTrace(tracer: Tracer, { root, spans }: ItemTrace) {
   const parent = trace.setSpan(context.active(), item);
   for (const span of spans) tracer.startSpan(span.name, start(span), parent).end(span.end);
   item.end(root.end);
-}
-
-export async function checkConnection(
-  connection: MonitoringConnection,
-  loaders: ExporterLoaders = OTLP_EXPORTERS,
-): Promise<MonitoringResult> {
-  const set = await load(connection, loaders);
-  let result: MonitoringResult | undefined;
-  try {
-    const reader = new PeriodicExportingMetricReader({
-      exporter: tracked(
-        set.metrics(configOf(connection)),
-        (outcome) => (result = outcome),
-        () => false,
-      ),
-      exportIntervalMillis: HOUR_MS,
-      exportTimeoutMillis: connection.timeoutMs,
-    });
-    const provider = new MeterProvider({ resource: resourceOf(connection), readers: [reader] });
-    provider.getMeter("paws", connection.version).createCounter("paws.telemetry.check").add(1);
-    await provider.shutdown();
-  } catch (error) {
-    result ??= plainResult({ code: ExportResultCode.FAILED, error: error as Error });
-  }
-  return result ?? { ok: false, error: "No metric was exported.", status: null };
 }

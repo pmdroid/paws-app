@@ -7,7 +7,9 @@ import {
   vmCapabilityProblem,
   inferenceProviderProblem,
   isPluginSettingsError,
+  settingNames,
   PLUGIN_API_VERSION,
+  TRACKER_BUTTONS,
   type AgentProvider,
   type AgentToolPlugin,
   type EventSource,
@@ -50,7 +52,10 @@ export type LoadedPlugin =
   | StagePlugin<StageNeed>
   | Exporter;
 
-type PluginSummary = Pick<PluginDefinition, "kind" | "name" | "apiVersion" | "needs" | "tools"> & {
+type PluginSummary = Pick<
+  PluginDefinition,
+  "kind" | "name" | "apiVersion" | "needs" | "tools" | "hosts"
+> & {
   implementationVersion: string;
 };
 
@@ -82,6 +87,10 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "event-source": [],
   network: [],
 };
+
+/* Security: Only a whole scheme. A shorter start would make Paws hand ordinary keys to the plugin. */
+const isReferenceStart = (start: unknown) =>
+  typeof start === "string" && /^[a-z][a-z0-9+.-]{0,31}:\/\/$/.test(start);
 
 export async function startPlugin(
   path: string,
@@ -123,6 +132,18 @@ export async function startPlugin(
     ),
     ...(tracker ? [] : FIELDS[definition.kind]).filter((name) => members[name] == null),
   ];
+  // Why: Core answers these itself: a cost export's two, because it has the rows and the storage, and a tracker's sign-in.
+  const byCore =
+    definition.kind === "issue-provider" && !tracker
+      ? TRACKER_BUTTONS
+      : members.costs === undefined
+        ? []
+        : ["check", "run"];
+  const own = (definition.settings?.actions ?? []).filter(({ id }) => !byCore.includes(id));
+  if ((own.length || members.runAction !== undefined) && typeof members.runAction !== "function")
+    missing.push("runAction");
+  if (members.settingsStatus !== undefined && typeof members.settingsStatus !== "function")
+    missing.push("settingsStatus");
   if (definition.kind === "network") {
     for (const key of ["check", "forgetMachine", "preview", "acceptsSecret"])
       if (members[key] !== undefined && typeof members[key] !== "function") missing.push(key);
@@ -141,6 +162,17 @@ export async function startPlugin(
     !["webhook", "poll", "codeHostEvent"].some((k) => typeof members[k] === "function")
   )
     missing.push("webhook, poll or codeHostEvent");
+  const { references, repositoryEvent } = members;
+  if (
+    references !== undefined &&
+    !(Array.isArray(references) && references.length && references.every(isReferenceStart))
+  )
+    missing.push("references");
+  if (
+    repositoryEvent !== undefined &&
+    !(typeof repositoryEvent === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(repositoryEvent))
+  )
+    missing.push("repositoryEvent");
   if (definition.kind === "exporter") {
     const costs = members.costs as Record<string, unknown> | undefined;
     const monitoring = members.monitoring as Record<string, unknown> | undefined;
@@ -149,9 +181,9 @@ export async function startPlugin(
     // Security: The extension becomes part of the storage key.
     if (costs && !/^[a-z0-9]{1,20}$/.test(String(costs.extension ?? "")))
       missing.push("costs.extension");
-    for (const method of ["open", "check"])
-      if (monitoring && typeof monitoring[method] !== "function")
-        missing.push("monitoring." + method);
+    if (costs && !settingNames(definition.settings).includes("enabled"))
+      missing.push('the setting "enabled"');
+    if (monitoring && typeof monitoring.open !== "function") missing.push("monitoring.open");
   }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);
@@ -172,7 +204,7 @@ export async function startPlugin(
   return plugin as LoadedPlugin;
 }
 
-function sameNeeds(left: readonly string[], right: readonly string[]) {
+function sameNames(left: readonly string[], right: readonly string[]) {
   return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 }
 
@@ -186,8 +218,9 @@ export function definitionProblem(
     definition.name !== manifest.id && "ID",
     definition.apiVersion !== manifest.apiVersion && "API version",
     definition.implementationVersion !== manifest.version && "version",
-    !sameNeeds(definition.needs, manifest.needs) && "needs",
+    !sameNames(definition.needs, manifest.needs) && "needs",
     !Bun.deepEquals(definition.tools ?? [], manifest.tools ?? []) && "tools",
+    !sameNames(definition.hosts ?? [], manifest.hosts ?? []) && "hosts",
   ].filter((name) => name !== false);
   return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
 }

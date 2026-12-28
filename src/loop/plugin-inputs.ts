@@ -1,4 +1,4 @@
-import type { Db } from "../db";
+import type { Db, Q, Steps } from "../db";
 import {
   pluginIdOf,
   pluginSettingsRowSteps,
@@ -26,6 +26,11 @@ export type PluginHost = {
   installations: readonly PluginInstallation[];
   /* Why: Agents with a sign-in that one of their settings allows. Every run stores these settings, because such an agent can also review the work or take it over. */
   everyRun?: ReadonlySet<PluginId>;
+  /* Security: Runs before an admin's values are saved, in the same transaction. It throws to refuse them. */
+  saving?: (
+    q: Q,
+    change: { pluginId: PluginId; workspaceId: string; values: PluginValues },
+  ) => Steps<void>;
   granted?: (itemId: string, pluginId: string, slot: string, kind: string) => Promise<boolean>;
 };
 
@@ -154,8 +159,14 @@ export function pluginSettings(
       const only = createPluginRegistry([installation]);
       resolvePluginInputs(only, { [pluginId]: copy }, undefined, "settings");
       const id = await workspaceId();
-      const next = await store.transaction((q) =>
-        savePluginSettingsSteps(q, {
+      const next = await store.transaction(function* (q) {
+        if (host?.saving)
+          yield* host.saving(q, {
+            pluginId: pluginIdOf(definition),
+            workspaceId: id,
+            values: copy,
+          });
+        return yield* savePluginSettingsSteps(q, {
           definition,
           workspaceId: id,
           now: Date.now(),
@@ -164,8 +175,8 @@ export function pluginSettings(
             admin(role);
             return { ...splitValues(definition, current).rest, ...copy };
           },
-        }),
-      );
+        });
+      });
       return { revision: next.revision, values: splitValues(definition, next.values).run };
     },
     async prepare(file?: RepositoryConfig, agent?: string | null) {

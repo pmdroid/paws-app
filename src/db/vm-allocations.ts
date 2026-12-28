@@ -56,7 +56,8 @@ export function* openVmAllocationsSteps(q: Q, provider?: string, workspaceId?: s
   );
   return rows.map((row) => ({
     ...row,
-    name: row.provider === "hetzner" ? "paws-" + row.vmId.toLowerCase() : row.name,
+    // Invariant: Only a plugin's own ledger entry holds the server's name. The others hold its type, and the server is named after the VM.
+    name: row.installation.startsWith("plugin:") ? row.name : "paws-" + row.vmId.toLowerCase(),
   }));
 }
 

@@ -4,6 +4,9 @@ import {
   createPluginRegistry,
   definePlugin,
   PLUGIN_API_VERSION,
+  secretSlots,
+  settingEntries,
+  validSettings,
   type PluginSettingsDeclaration,
 } from ".";
 import { optionsSchema, pluginSettings } from "./settings-schema";
@@ -104,12 +107,33 @@ test("a Zod form becomes the plain declaration that Paws reads", () => {
     expect(accepts(wrong), JSON.stringify(wrong)).toBe(false);
 });
 
-test("a scope that Paws has no page for yet reaches Paws, which refuses it as before", () => {
+test("a member scope with a default of the workspace reaches Paws, which takes it", () => {
   const settings = one(z.string().meta({ ...named, scope: "member", workspaceDefault: true }));
   expect(settings.fields as unknown).toEqual([
     { id: "sample", label: "Named", scope: "member", workspaceDefault: true },
   ]);
-  expect(() => registry(settings)).toThrow("has invalid settings");
+  expect(() => registry(settings)).not.toThrow();
+});
+
+test("a secret says how it is entered, and the other parts of the page stay as given", () => {
+  const parts = {
+    actions: [{ id: "test", label: "Test", kind: "check" }],
+    presets: [{ id: "one", label: "One", values: {} }],
+    links: [{ label: "Open", url: "https://sample.example/" }],
+    copy: [{ id: "webhook-url", label: "Webhook address" }],
+  } as const;
+  const page = (input: string) =>
+    pluginSettings({
+      schemaVersion: 1,
+      scope: "workspace",
+      values: z.strictObject({}),
+      secrets: z.strictObject({
+        key: z.string().meta({ ...named, credentialKind: "pem", input }),
+      }),
+      ...parts,
+    });
+  expect(page("text")).toMatchObject({ ...parts, secrets: [{ id: "key", input: "text" }] });
+  expect(() => page("voice")).toThrow('a secret has no input "voice"');
 });
 
 test("the options of a check keep their defaults in the schema", () => {
@@ -220,4 +244,55 @@ test("a secret takes a title and a kind, and no rule that Paws would lose", () =
   expect(secret(z.string().meta(named))).toThrow('"key": a secret needs a credentialKind');
   expect(secret(z.string().meta({ credentialKind: "acme-key" }))).toThrow('"key": give it a title');
   expect(() => form(z.strictObject({}), z.object({}))).toThrow('"secrets": use z.strictObject()');
+});
+
+test("a secret can belong to each entry of a list, and Paws takes it only for an agent tool", () => {
+  const entry = z.strictObject({ id: z.string().meta(named), url: z.string().meta(named) });
+  const settings = (list: z.ZodType, per: unknown = "servers", more: z.ZodRawShape = {}) =>
+    form(
+      z.strictObject({ servers: list.meta(named), others: z.array(entry).max(2).meta(named) }),
+      z.strictObject({
+        server: z.string().meta({ title: "API key", credentialKind: "acme-key", per }),
+        ...more,
+      }),
+    );
+  const declared = settings(z.array(entry).max(2));
+  expect(declared.secrets).toEqual([
+    { id: "server", credentialKind: "acme-key", label: "API key", per: "servers" },
+  ]);
+  const values = { servers: [{ id: "a", url: "https://a.example" }, { id: "b" }, { url: "c" }] };
+  expect(settingEntries(declared, values)?.map(({ id }) => id)).toEqual(["a", "b"]);
+  expect(settingEntries(declared)).toEqual([]);
+  expect(settingEntries(one(z.string().meta(named)), values)).toBeNull();
+  expect(secretSlots(declared, values)).toEqual([
+    { id: "server-a", credentialKind: "acme-key", label: "a API key", entry: "a" },
+    { id: "server-b", credentialKind: "acme-key", label: "b API key", entry: "b" },
+  ]);
+
+  expect(validSettings(declared)).toBe(true);
+  expect(() => registry(declared)).toThrow("isn't an agent tool");
+  const other = z.string().meta({ ...named, credentialKind: "acme-key", per: "others" });
+  for (const wrong of [
+    settings(z.array(entry).max(2), "missing"),
+    settings(z.string()),
+    settings(z.array(z.string())),
+    settings(z.array(z.strictObject({ url: z.string().meta(named) }))),
+    settings(z.array(z.strictObject({ id: z.string().optional().meta(named) }))),
+    settings(z.array(entry), "servers", { other }),
+  ])
+    expect(validSettings(wrong)).toBe(false);
+  expect(() => settings(z.array(entry), 5)).toThrow('"server": per names the list');
+});
+
+test("a secret can name the setting with the address that it goes to", () => {
+  const settings = (address: unknown) =>
+    form(
+      z.strictObject({ url: z.string().meta(named) }),
+      z.strictObject({ key: z.string().meta({ ...named, credentialKind: "acme-key", address }) }),
+    );
+  const declared = settings("url");
+  expect(declared.secrets).toMatchObject([{ id: "key", address: "url" }]);
+  expect(validSettings(declared)).toBe(true);
+  expect(validSettings(settings("missing"))).toBe(false);
+  expect(() => settings(5)).toThrow('"key": address names the setting');
 });

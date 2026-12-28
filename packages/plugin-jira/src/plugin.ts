@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type IssueProvider,
   type IssueProviderActor,
   type IssueProviderEvent,
@@ -27,12 +29,62 @@ import { jiraSignedInAccount, jiraSignInUrl } from "./identify";
 
 const NAME = "jira";
 const LABEL_PATTERN = "^[^\\s]{1,255}$";
-const PROJECTS_PATTERN = "^\\s*[A-Za-z][A-Za-z0-9_]*(\\s*,\\s*[A-Za-z][A-Za-z0-9_]*)*\\s*$";
-const status = (title: string, description: string) => ({
-  type: "string",
-  title,
-  description,
-  maxLength: 255,
+const status = (title: string) =>
+  z.string().max(255).optional().meta({ title, description: "Leave empty to keep the status." });
+const settingValues = z.strictObject({
+  site: z
+    .string()
+    .min(1)
+    .max(255)
+    .regex(/^(https:\/\/)?[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.atlassian\.net)?\/?$/)
+    .meta({
+      title: "Jira site",
+      description: "Your Jira Cloud site, such as acme or acme.atlassian.net.",
+    }),
+  email: z
+    .string()
+    .min(3)
+    .max(320)
+    .regex(/^[^\s@]+@[^\s@]+$/)
+    .meta({
+      title: "Account email",
+      description: "The email of the Jira account Paws acts as.",
+    }),
+  startLabel: z.string().regex(new RegExp(LABEL_PATTERN)).meta({
+    title: "Start label",
+    description: "Adding this label to an issue asks Paws to start work on it.",
+  }),
+  projects: z
+    .string()
+    .max(1000)
+    .regex(/^$|^\s*[A-Za-z][A-Za-z0-9_]*(\s*,\s*[A-Za-z][A-Za-z0-9_]*)*\s*$/)
+    .optional()
+    .meta({
+      title: "Projects",
+      description:
+        "Project keys to take work from, separated by commas. Empty takes every project.",
+    }),
+  statusStarted: status("Status when work starts"),
+  statusInReview: status("Status when a pull request opens"),
+  statusDone: status("Status when the work is done"),
+  statusCancelled: status("Status when the work is cancelled"),
+  signInClientId: z.string().max(255).optional().meta({
+    title: "Sign-in client ID",
+    description:
+      "Optional. Lets members link their own Jira account. Create an OAuth 2.0 (3LO) app with the callback URL from this page and the read:me scope.",
+  }),
+});
+const secrets = z.strictObject({
+  apiToken: z.string().meta({
+    title: "API token",
+    description: "An API token of the account Paws acts as.",
+    credentialKind: "jira-api-token",
+  }),
+  signInClientSecret: z.string().meta({
+    title: "Sign-in client secret",
+    description: "Optional. The secret of the same OAuth 2.0 app.",
+    credentialKind: "jira-client-secret",
+  }),
 });
 
 export const jiraIssueSourceDefinition = definePlugin({
@@ -41,72 +93,53 @@ export const jiraIssueSourceDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  configSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["site", "email", "apiToken", "startLabel"],
-    properties: {
-      site: {
-        type: "string",
-        title: "Jira site",
-        description: "Your Jira Cloud site, such as acme or acme.atlassian.net.",
-        minLength: 1,
-        maxLength: 255,
-        pattern:
-          "^(https://)?[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.atlassian\\.net)?/?$",
+  hosts: ["auth.atlassian.com", "developer.atlassian.com", "id.atlassian.com"],
+  settings: pluginSettings({
+    schemaVersion: 1,
+    scope: "workspace",
+    values: settingValues,
+    secrets,
+    actions: [
+      { id: "connect", label: "Connect", kind: "connect", when: "disconnected" },
+      { id: "check", label: "Check", kind: "check", when: "connected" },
+      {
+        id: "disconnect",
+        label: "Disconnect",
+        kind: "run",
+        when: "connected",
+        confirm:
+          "Paws stops taking work from Jira and forgets which accounts are linked. The settings stay.",
       },
-      email: {
-        type: "string",
-        title: "Account email",
-        description: "The email of the Jira account Paws acts as.",
-        minLength: 3,
-        maxLength: 320,
-        pattern: "^[^\\s@]+@[^\\s@]+$",
+      {
+        id: "link",
+        label: "Link your account",
+        kind: "connect",
+        scope: "member",
+        when: "disconnected",
       },
-      apiToken: {
-        type: "string",
-        title: "API token",
-        description: "An API token of that account, made at id.atlassian.com.",
-        minLength: 1,
-        maxLength: 4096,
-        writeOnly: true,
+      {
+        id: "unlink",
+        label: "Unlink your account",
+        kind: "run",
+        scope: "member",
+        when: "connected",
       },
-      startLabel: {
-        type: "string",
-        title: "Start label",
-        description: "Adding this label to an issue asks Paws to start work on it.",
-        pattern: LABEL_PATTERN,
+    ],
+    links: [
+      {
+        label: "Create an API token",
+        url: "https://id.atlassian.com/manage-profile/security/api-tokens",
       },
-      projects: {
-        type: "string",
-        title: "Projects",
-        description:
-          "Project keys to take work from, separated by commas. Empty takes every project.",
-        maxLength: 1000,
-        pattern: `^$|${PROJECTS_PATTERN}`,
+      {
+        label: "Create an app for member sign-in",
+        url: "https://developer.atlassian.com/console/myapps/",
       },
-      statusStarted: status("Status when work starts", "Leave empty to keep the status."),
-      statusInReview: status("Status when a pull request opens", "Leave empty to keep the status."),
-      statusDone: status("Status when the work is done", "Leave empty to keep the status."),
-      statusCancelled: status(
-        "Status when the work is cancelled",
-        "Leave empty to keep the status.",
-      ),
-      signInClientId: {
-        type: "string",
-        title: "Sign-in client ID",
-        description: "Optional. Lets members link their own Jira account.",
-        maxLength: 255,
-      },
-      signInClientSecret: {
-        type: "string",
-        title: "Sign-in client secret",
-        description: "The secret of the same Atlassian OAuth 2.0 app.",
-        maxLength: 4096,
-        writeOnly: true,
-      },
-    },
-  },
+    ],
+    copy: [
+      { id: "webhook-url", label: "Webhook URL" },
+      { id: "callback-url", label: "Callback URL for member sign-in" },
+    ],
+  }),
 });
 
 export type JiraSettings = {

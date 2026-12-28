@@ -71,7 +71,6 @@ async function storeTracker(db: Db, version: string, installedAt: number) {
     definition: {
       kind: "issue-provider", name: "acme-tracker", apiVersion: 1,
       implementationVersion: "${version}", needs: [],
-      configSchema: { type: "object", additionalProperties: false },
     },
   });`);
   const manifest = {

@@ -51,7 +51,6 @@ async function packed(build: string, version = "1.0.0", id = own.id) {
       definition: {
         kind: "issue-provider", name: "${id}", apiVersion: 1,
         implementationVersion: "${version}", needs: [],
-        configSchema: { type: "object", additionalProperties: false },
       },
     });`,
   );

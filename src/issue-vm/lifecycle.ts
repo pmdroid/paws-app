@@ -90,6 +90,7 @@ export type IssueVmFound = "awake" | "asleep" | "missing" | "unready";
 
 export type IssueVmDriver = {
   placementProblem?: string;
+  onlyAdminServers?: true;
   /* Invariant: First-boot guests cannot safely hibernate or resume without a cleanup
    * acknowledgement.
    */

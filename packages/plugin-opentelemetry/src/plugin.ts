@@ -1,6 +1,11 @@
-import { PLUGIN_API_VERSION, type Exporter } from "../../../src/plugins/api";
+import {
+  PLUGIN_API_VERSION,
+  type Exporter,
+  type MonitoringSettings,
+} from "../../../src/plugins/api";
 import type { ExporterLoaders } from "./exporters";
 import type { MinuteTotals } from "./minutes";
+import { settings } from "./settings";
 
 export type { ExporterConfig, ExporterLoaders, ExporterSet } from "./exporters";
 
@@ -14,12 +19,18 @@ export function createOpenTelemetryExporter(loaders?: ExporterLoaders): Exporter
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "0.1.0",
       needs: [],
+      settings,
     },
     monitoring: {
       // Why: The runner imports the plugins module too and never exports, so it shouldn't load the libraries.
       open: async (options) =>
         (await import("./connection")).openConnection(options, totals, loaders),
-      check: async (options) => (await import("./connection")).checkConnection(options, loaders),
     },
+    runAction: async (_id, { values, secrets }) =>
+      (await import("./send-test")).sendTest(
+        { ...settings.defaults, ...values } as MonitoringSettings,
+        secrets.get("header"),
+        loaders,
+      ),
   };
 }
