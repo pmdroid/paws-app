@@ -1,16 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gt,
-  inArray,
-  isNotNull,
-  isNull,
-  notExists,
-  notInArray,
-  sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import {
   storedCommitPolicy,
@@ -273,36 +261,6 @@ export async function getItemRunCommitPolicy(
   itemId: string,
 ): Promise<GitCommitPolicy | undefined> {
   return store.run((q) => getItemRunCommitPolicySteps(q, itemId));
-}
-
-export function* listWaitingProfileRunsSteps(q: Q, now: number): Steps<StoredRun[]> {
-  const { run: runTable, runnerWork, workItem } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ run: runTable })
-      .from(runTable)
-      .innerJoin(workItem, eq(workItem.id, runTable.itemId))
-      .where(
-        and(
-          notInArray(workItem.state, ["queued", "completed", "merged", "cancelled"]),
-          eq(workItem.cancelRequested, 0),
-          notExists(
-            q.orm
-              .select({ one: sql`1` })
-              .from(runnerWork)
-              .where(
-                and(
-                  eq(runnerWork.runId, runTable.id),
-                  isNull(runnerWork.endedAt),
-                  gt(runnerWork.leaseUntil, now),
-                ),
-              ),
-          ),
-        ),
-      )
-      .orderBy(asc(runTable.createdAt), asc(runTable.id)),
-  );
-  return rows.map((row) => mapRun(q, row.run));
 }
 
 export function* loseActiveItemRunsSteps(q: Q, itemId: string, now: number) {

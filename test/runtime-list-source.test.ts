@@ -1,3 +1,4 @@
+import { agentsYaml } from "./fixture-agents";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,7 +75,7 @@ async function runtimesFor(
     clock,
     pawsRoot: fixture.pawsRoot,
     repositories: [fixture.repository],
-    readRepositoryConfig: async () => parseRepositoryConfig("version: 1"),
+    readRepositoryConfig: async () => parseRepositoryConfig(agentsYaml()),
     ...(options.remote
       ? { remoteExecution: { agentForItem: () => runAgent, agentForSession: () => runAgent } }
       : {}),

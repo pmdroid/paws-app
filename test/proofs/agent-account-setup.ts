@@ -15,10 +15,9 @@ export default {
     "src/{db/agent-accounts.ts,runner-placement/eligible.ts,loop/orchestrator.ts,scheduler/scheduler.ts,account-management/**}",
   ],
   summary: "Work for Codex starts after its owner saves a credential.",
-  env: {
-    PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
-    PAWS_DEFAULT_REVIEWER_AGENT: "codex",
-    PAWS_DEFAULT_REVIEWER_MODEL: "gpt-5.4",
+  agents: {
+    implementer: { agent: "codex", model: null },
+    reviewer: { agent: "codex", model: "gpt-5.4" },
   },
   publicUrl: origin,
   agent: widgetAgent,

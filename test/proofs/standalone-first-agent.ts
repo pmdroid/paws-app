@@ -5,14 +5,20 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { JOB_KIND } from "../../src/core";
-import { getWorkItemSteps, listWorkItems, standaloneTeamId, type Q } from "../../src/db";
+import {
+  getWorkItemSteps,
+  listOpenQuestions,
+  listWorkItems,
+  standaloneTeamId,
+  type Q,
+} from "../../src/db";
 import { startPaws } from "../../src/index";
 import { ISSUE_VM_SWEEP_JOB } from "../../src/issue-vm";
-import { itemAgentWaitSteps } from "../../src/loop/workspace-agent";
 import { setupLink } from "../../src/onboarding";
 import { WORKSPACE_COOKIE } from "../../src/workspace";
 import { openRunnerAgents } from "../../src/runner-runtime";
 import { installPackage, packaged } from "../agent-package";
+import { agentsYaml, writeInstallationAgents } from "../fixture-agents";
 import { migratedHome, withHomeStore } from "../helpers";
 import { installPackagedPlugin } from "../packaged-plugin";
 import { runPluginCli } from "../../src/plugin-packages";
@@ -136,12 +142,6 @@ async function open(env: Record<string, string>) {
           q.exec(q.orm.update(q.t.job).set({ runAt: Date.now() }).where(pending(q, queue))),
         );
     },
-    async looked() {
-      const jobs = await paws.store.run((q) =>
-        q.all(q.orm.select().from(q.t.job).where(pending(q, JOB_KIND.schedulerTick))),
-      );
-      return jobs.some((job) => job.runAt > Date.now());
-    },
   };
 }
 type Opened = Awaited<ReturnType<typeof open>>;
@@ -179,6 +179,11 @@ function installer(root: string) {
     },
   };
 }
+
+const AGENTS = {
+  implementer: { agent: "sample-agent", model: null },
+  reviewer: { agent: "claude", model: "claude-sonnet-5-6" },
+};
 
 type Closers = (() => Promise<unknown>)[];
 async function addMachine({ send }: Opened, root: string, memberUserId: string, closers: Closers) {
@@ -220,6 +225,8 @@ export default {
   ],
   summary:
     "Paws starts with no plugin. Its first admin signs in with GitHub. With the GitHub plugin installed and Paws restarted, the admin connects a repository and saves work, which waits. The admin installs an agent's package and restarts Paws, and that agent's work on the same item is merged",
+  // Why: The proof's fake model provider signs in only Claude and the sample agent.
+  files: { ".agents/paws.yaml": agentsYaml(AGENTS) },
   agent: () => [],
   async run(proof) {
     const root = join(process.env.PAWS_VERIFY_ROOT!, "standalone");
@@ -243,11 +250,9 @@ export default {
     const closers: Closers = [];
     try {
       const home = await migratedHome(join(root, "paws"));
+      writeInstallationAgents(home, AGENTS);
       const env: Record<string, string> = {
         ...machineEnv(root, home, process.env.PATH!),
-        // Why: The default reviewer is Codex. The proof's fake model provider signs in only Claude.
-        PAWS_DEFAULT_REVIEWER_AGENT: "claude",
-        PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
         PAWS_SIGN_IN: "github",
         PAWS_PUBLIC_DASHBOARD: "1",
         PAWS_PUBLIC_TLS: "proxy",
@@ -295,25 +300,29 @@ export default {
         brief: "Write the shelf count to widgets.txt.",
         ...{ repository: "acme/widgets", mode: "code" },
       });
-      const waits = (paws: Opened) => paws.store.run((q) => itemAgentWaitSteps(q, itemId));
       const itemOf = async (paws: Opened) =>
         (await paws.store.run((q) => getWorkItemSteps(q, itemId)))!;
-      // Why: The second look starts only after the first one has decided what to do with the work.
-      for (const what of ["the scheduler looks", "the scheduler looks again"]) {
-        await first.look();
-        await waitCalmly(proof, what, first.looked);
-      }
+      const askedOf = async (paws: Opened) =>
+        (await listOpenQuestions(paws.store)).find((asks) => asks.itemId === itemId);
+      const lookFirst = spaced(first.look);
+      await waitCalmly(proof, "Paws asks about the missing agent", async () => {
+        await lookFirst();
+        return (await askedOf(first)) !== undefined;
+      });
       const { state: saved, currentRunId } = await itemOf(first);
+      const asked = await askedOf(first);
       const before = {
         setup: await setupOf(first),
-        waits: await waits(first),
+        asks: asked?.body.includes(
+          "names sample-agent as the implementer, and that agent isn't installed",
+        ),
         saved,
         currentRunId,
       };
       proof.expect(
-        "work saved in a Paws without an agent waits for one",
+        "work saved in a Paws without an agent waits and names the missing one",
         Bun.deepEquals(before, {
-          ...{ setup: "missing", waits: "Add a coding agent", saved: "queued", currentRunId: null },
+          ...{ setup: "missing", asks: true, saved: "queued", currentRunId: null },
         }),
         before,
       );
@@ -330,17 +339,8 @@ export default {
       const again = await open(env);
       closers.push(again.stop);
       await again.signIn("/auth/github");
-      // Why: With two agents installed, the admin says which one does the work.
-      const settings = "/api/settings/agents";
-      const { revision } = (await again.send(settings)).workspaceChoice;
-      const workspaceChoice = { agent: "sample-agent", revision };
-      await again.send(settings, { workspaceChoice }, "PUT");
-      const after = { setup: await setupOf(again), waits: await waits(again) };
-      proof.expect(
-        "after the restart the same work has its agent",
-        after.setup === "ready" && after.waits === null,
-        after,
-      );
+      const ready = await setupOf(again);
+      proof.expect("after the restart Paws has its agent", ready === "ready", ready);
       const host = await addMachine(again, root, admin.userId, closers);
       const look = spaced(again.look);
       await waitCalmly(

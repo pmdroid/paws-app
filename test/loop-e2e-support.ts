@@ -25,7 +25,7 @@ import { and, eq, sql } from "drizzle-orm";
 
 import { pgTable, serial, text as textColumn } from "drizzle-orm/pg-core";
 
-import { loadDeploymentDefaults, useMemorySettings, type AgentSettings } from "../src/config";
+import { useMemorySettings, type AgentProfiles } from "../src/config";
 
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
 
@@ -74,7 +74,7 @@ import {
   writeOk,
 } from "./e2e-harness";
 
-import { writeAgentSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { workspaceAdmission } from "./fake-workspace";
 
 import { tempStore } from "./pglite";
@@ -302,7 +302,7 @@ export async function runCiFix(options: {
   rateLimitFirstLaunch?: boolean;
   withoutReview?: boolean;
   estimate?: TaskScopeEstimate;
-  agentSettings?: AgentSettings;
+  agents?: Partial<AgentProfiles>;
   profiles?: Pick<OrchestratorOptions, "readRepositoryConfig" | "repositoryProfile">;
   findings?: (round: number) => Finding[];
   publicUrl?: string;
@@ -332,13 +332,13 @@ export async function runCiFix(options: {
   detail: string;
 }> {
   const layout = await repoLayout("paws-e2e-");
-  if (options.agentSettings) await writeAgentSettings(layout.pawsRoot, options.agentSettings);
   const config = options.rebaseAfterPr ? '[merge]\nmain_moved = "closeout"\n' : options.config;
-  const defaults =
-    options.ciFixAttempts === undefined
-      ? undefined
-      : loadDeploymentDefaults({ PAWS_DEFAULT_CI_FIX_ATTEMPTS: String(options.ciFixAttempts) });
-  if (config || defaults) useMemorySettings(layout.pawsRoot, config, defaults);
+  useFixtureAgents(layout.pawsRoot, options.agents, {
+    text: config ?? "",
+    ...(options.ciFixAttempts === undefined
+      ? {}
+      : { env: { PAWS_DEFAULT_CI_FIX_ATTEMPTS: String(options.ciFixAttempts) } }),
+  });
   if (options.repositoryConfig)
     await withGitIdentity(() =>
       commitOnMain(layout.bare, options.repositoryConfig!, ".agents/paws.yaml"),

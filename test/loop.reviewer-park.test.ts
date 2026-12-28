@@ -1,11 +1,12 @@
 import {
   askedQuestions,
   attachTestWork,
+  postedTexts,
   TEST_STARTER,
   TEST_WORKSPACE,
   type TestIssue,
 } from "./start-work";
-import { useFixtureSettings } from "./fixture-agent-defaults";
+import { agentsYaml, useFixtureAgents } from "./fixture-agents";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
@@ -15,6 +16,8 @@ import { JOB_KIND, systemClock } from "../src/core";
 import {
   createAgentAccount,
   enqueueJob,
+  getRunProfileSteps,
+  saveRunProfileSteps,
   insertIssueVmSteps,
   JobLoop,
   latestItemIssueVmSteps,
@@ -33,11 +36,13 @@ import {
 } from "../src/db";
 import { issueVmPlacementSteps } from "../src/issue-vm";
 import { itemPathId } from "../src/loop";
+import { parseRepositoryConfig } from "../src/repository-config";
 import type { RuntimeList } from "../src/runtimes";
 import * as h from "./e2e-harness";
 import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
 import { tempStore } from "./pglite";
+import { answerQuestionPg, openQuestionPg } from "./questions";
 import { seedCredential, withoutForeignKeys } from "./pglite-fixtures";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -82,7 +87,7 @@ async function verified(
     if (mode === "enforce")
       writeFileSync(
         path.join(seed, ".agents", "paws.yaml"),
-        "version: 1\nrulecheck: { mode: enforce }\n",
+        `${agentsYaml()}rulecheck: { mode: enforce }\n`,
       );
     const policy = path.join(seed, ".agents", "closeout.yaml");
     writeFileSync(
@@ -93,12 +98,9 @@ async function verified(
     await Bun.$`git -C ${seed} commit -m "Seed rule and review-only policy"`.quiet();
     await Bun.$`git -C ${seed} push origin HEAD:main`.quiet();
   }
-  const reviewWith = (model: string) =>
-    useFixtureSettings(
-      layout.pawsRoot,
-      `[agents.defaults.implementer]\nagent = "claude"\nmodel = "test-claude-model"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "${model}"\n`,
-    );
-  let settings = reviewWith("gpt-other");
+  const settings = useFixtureAgents(layout.pawsRoot);
+  let implementerModel = "test-claude-model";
+  let reviewer = { agent: "codex", model: "gpt-other" };
   const { db, close } = await tempStore();
   await withoutForeignKeys(db);
   let elapsed = 0;
@@ -159,6 +161,13 @@ async function verified(
       },
       ...{ pawsRoot: layout.pawsRoot, home: layout.home, placementPollMs: 1, clock },
       repositories: [{ ...repository, remoteUrl: layout.bare }],
+      readRepositoryConfig: async () =>
+        parseRepositoryConfig(
+          agentsYaml({
+            implementer: { agent: "claude", model: implementerModel },
+            reviewer,
+          }) + (mode === "enforce" ? "rulecheck: { mode: enforce }\n" : ""),
+        ),
       remoteExecution: { agentForSession: () => runAgent, agentForItem: () => runner },
       ...(itemRunners
         ? {
@@ -264,12 +273,15 @@ async function verified(
     async drainReverify() {
       while ((await jobs.tick([JOB_KIND.reverify])) !== null);
     },
-    applySettings: () => orchestrator.applyAgentSettingsToWaiting(),
     async reattach(issueVms = false) {
       await orchestrator.shutdown();
       orchestrator = attach(true, issueVms);
     },
-    reviewWith: (model: string) => (settings = reviewWith(model)),
+    reviewWith: (model: string) => (reviewer = { agent: "codex", model }),
+    swapAgents() {
+      reviewer = { agent: "claude", model: implementerModel };
+      implementerModel = "other-claude-model";
+    },
     async [Symbol.asyncDispose]() {
       await orchestrator.shutdown().catch(() => undefined);
       settings.release();
@@ -304,7 +316,7 @@ async function verified(
 }
 
 const cases =
-  "model_not_offered model_not_offered:setting no_free_capacity no_free_capacity:held upgrading";
+  "model_not_offered model_not_offered:changed model_not_offered:unnamed model_not_offered:implementer no_free_capacity no_free_capacity:held upgrading";
 for (const name of [...cases.split(" "), "empty", "not_signed_in"])
   test(`a recheck no runner can review (${name}) parks without a run, then starts`, async () => {
     const [refusal, variant] = name.split(":") as [Refusal, string?];
@@ -312,23 +324,56 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     f.offered.refusal = refusal;
     await f.reattach();
     if (variant === "held") await f.holdRunnerWork();
+    const runId = (await f.state()).currentRunId!;
+    // Why: A run that an earlier version saved has no agents from paws.yaml.
+    if (variant === "unnamed")
+      await f.db.run(function* (q) {
+        const saved = (yield* getRunProfileSteps(q, runId)) as {
+          repositoryConfig?: Record<string, unknown>;
+        };
+        const { agents: _agents, ...repositoryConfig } = saved.repositoryConfig ?? {};
+        yield* saveRunProfileSteps(q, runId, { ...saved, repositoryConfig }, f.now());
+      });
     const before = await f.rechecks();
     const jobId = await f.enqueueReverify();
     await f.drainReverify();
-    await f.applySettings();
     const parked = (await f.reverifyJobs()).find((job) => job.id === jobId)!;
     const why = refusal === "empty" ? "offline" : refusal;
     expect(parked).toMatchObject({ status: "pending", payload: { verificationWaitReason: why } });
     expect(parked.runAt).toBeGreaterThan(Date.now() + 4 * 60_000);
     expect([await f.rechecks(), f.reviewed.length]).toEqual([before, 1]);
     expect(await listOpenQuestions(f.db)).toEqual([]);
-    if (variant === "setting") f.reviewWith("gpt-alt");
+    if (variant === "changed") {
+      const { id: itemId } = await f.state();
+      const reason = "reviewer_model_conflict";
+      const { id } = await openQuestionPg(f.db, {
+        ...{ itemId, sessionId: "session", body: "Which model?", reason },
+        options: ["codex gpt-other"],
+      });
+      await answerQuestionPg(f.db, id, { answer: "codex gpt-other", answeredBy: "owner" });
+      f.advance(1000);
+    }
+    const renamed = variant === "changed" || variant === "unnamed";
+    if (renamed) f.reviewWith("gpt-alt");
     else f.offered.refusal = null;
+    if (variant === "implementer") f.swapAgents();
     await wakeRunnerSlotWaits(f.db, "box", f.now());
     await f.drainReverify();
     expect(await f.rechecks()).toBe(before + 1);
     expect(await listOpenQuestions(f.db)).toEqual([]);
     expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
+    if (variant === "implementer")
+      expect((await postedTexts(f.db, "thought")).map((update) => update.body)).toContain(
+        "`.agents/paws.yaml` now names claude test-claude-model as the reviewer, but that agent wrote this change. codex gpt-other stays its reviewer.",
+      );
+    if (!renamed) return;
+    const { currentRunId } = await f.state();
+    expect(await f.db.run((q) => getRunProfileSteps(q, currentRunId!))).toMatchObject({
+      profiles: { reviewer: { agent: "codex", model: "gpt-alt" } },
+    });
+    expect((await postedTexts(f.db, "thought")).map((update) => update.body)).toContain(
+      "`.agents/paws.yaml` now names codex gpt-alt as the reviewer, so it reviews from here on.",
+    );
   });
 
 test("a reviewer asks when its runner has been upgrading for 30 minutes", async () => {

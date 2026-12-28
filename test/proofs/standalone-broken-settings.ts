@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { getPolicyOutage, getWorkItemSteps } from "../../src/db";
 import { POLICY_BLOCK_CHECK_JOB } from "../../src/loop";
 import { getQuestion } from "../../src/questions";
+import { agentsYaml, CLAUDE_ONLY } from "../fixture-agents";
 import { gitIn, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
@@ -42,14 +43,11 @@ export default {
     const closers: (() => Promise<unknown>)[] = [];
     try {
       const folder = await ownersFolder(join(process.env.PAWS_VERIFY_ROOT!, "owner", "widgets"), {
-        [SETTINGS]: "version: 1\n",
+        [SETTINGS]: agentsYaml(CLAUDE_ONLY),
         ".agents/closeout.yaml": POLICY,
       });
       const paws = await openPaws({
         ...machineEnv(root, await homeWithClaude(root), network.path),
-        // Why: The owner signs in one agent, which then also reviews.
-        PAWS_DEFAULT_REVIEWER_AGENT: "claude",
-        PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
       });
       closers.push(paws.paws.stop);
       const { store } = paws.paws;
@@ -97,7 +95,7 @@ export default {
         { state: item?.state, turns: turns(), found },
       );
 
-      await commit("version: 1\n");
+      await commit(agentsYaml(CLAUDE_ONLY));
       const repaired = await until(
         "the wait ends with the repair",
         async () => (await outage()) === null,

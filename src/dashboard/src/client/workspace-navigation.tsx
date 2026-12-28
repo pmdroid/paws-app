@@ -45,7 +45,7 @@ export const workspaceIcons = {
   members: Users,
   "required-accounts": KeyRound,
   audit: Clock3,
-  agents: Bot,
+  helpers: Bot,
   brief: FileText,
   merging: GitMerge,
   limits: ListOrdered,

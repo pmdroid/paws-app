@@ -1,4 +1,4 @@
-import { writeAgentSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { useMemorySettings } from "../src/config";
@@ -51,11 +51,9 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
     const admission = workspaceAdmission(db);
     const root = mkdtempSync("/tmp/pas-4068-profile-");
     const settings = useMemorySettings(root);
-    await writeAgentSettings(root, {
-      defaults: {
-        implementer: { agent: "claude", model: "unavailable" },
-        reviewer: { agent: "claude", model: null },
-      },
+    useFixtureAgents(root, {
+      implementer: { agent: "claude", model: "unavailable" },
+      reviewer: { agent: "claude", model: null },
     });
     const models = createRunnerModels({
       store: db,

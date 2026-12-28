@@ -1,62 +1,32 @@
-import { ChooseAgent, workspaceAgentChoiceSteps, chooseWorkspaceAgentSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   ENV_SETTINGS,
-  envSettingChangeRefusal,
   environmentSources,
-  loadDeploymentDefaults,
-  readMergeSettings,
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
   loadSettings,
-  parseAgentSettings,
   parseQueueSettings,
-  readAgentSettings,
-  readSettingSections,
-  SETTINGS_SECTIONS,
-  readSettingsDefaults,
+  readMergeSettings,
   readQueueSettings,
-  writeAgentSettings,
-  type ImplementerName,
-  type QueueSettings,
-  type AgentSettings,
-  type DeploymentDefaults,
+  readSettingSections,
+  writeQueueSettings,
   type EnvSource,
+  type QueueSettings,
 } from "../config";
 import { isWorkspaceAdmin } from "../workspace";
-import { reviewerRunnerWarnings, type RunnerReadiness } from "./reviewer-runners";
 
-export type AgentSettingsOptions = {
-  workspaceChoice?: { store: Db; workspaceId: string; userId: string };
+export type QueueSettingsOptions = {
   trustedOrigin?: string;
   home: string;
   csrfToken: string;
   repos?: string[];
   role?: string;
-  applyToWaiting?: () => Promise<number>;
   audit?: (action: string, subject: string) => Promise<void>;
-  runnerReadiness?: (agent: ImplementerName) => RunnerReadiness[] | Promise<RunnerReadiness[]>;
 };
 
 function settingsRevision(home: string): string {
-  const sections = readSettingSections(home);
-  const text = JSON.stringify(SETTINGS_SECTIONS.map((name) => sections[name] ?? null));
+  const text = JSON.stringify(readSettingSections(home).queue ?? null);
   return createHash("sha256").update(text).digest("hex").slice(0, 32);
-}
-
-function agentSettingsView(settings: AgentSettings, env: EnvSource) {
-  const view = (role: "implementer" | "reviewer") => ({
-    ...settings.defaults[role],
-    source: { variable: ENV_SETTINGS[role].agent },
-    sources: environmentSources(env, role),
-  });
-  return {
-    ...settings,
-    defaults: {
-      implementer: view("implementer"),
-      reviewer: view("reviewer"),
-    },
-  };
 }
 
 export function ciFixSettingsView(ciFixAttempts: number, env: EnvSource) {
@@ -66,62 +36,36 @@ export function ciFixSettingsView(ciFixAttempts: number, env: EnvSource) {
 
 export const CI_FIX_ATTEMPTS_NOT_SAVED = `CI fix attempts are not a saved setting. Set ${ENV_SETTINGS.merge.ciFixAttempts} in the service environment, or limits.ci_fix_attempts in a repository's .agents/paws.yaml.`;
 
-type DefaultProfiles = DeploymentDefaults["profiles"];
+const SETTINGS_PATH = "/api/settings/queue";
 
-function sameField(sent: Record<string, unknown>, shown: object | undefined, field: string) {
-  const value = (shown ?? {}) as Record<string, unknown>;
-  return (sent[field] ?? null) === (value[field] ?? null);
+function queueView(home: string) {
+  const config = loadSettings(home);
+  return {
+    merge: ciFixSettingsView(
+      readMergeSettings(config).ciFixAttempts,
+      config.deploymentDefaults.env ?? {},
+    ),
+    queue: readQueueSettings(config),
+    revision: settingsRevision(home),
+  };
 }
 
-function profileRefusal(
-  deployment: DeploymentDefaults,
-  defaults: Record<string, unknown>,
-  shown: Partial<DefaultProfiles> | undefined,
-): string | null {
-  for (const role of ["implementer", "reviewer"] as const) {
-    if (defaults[role] === undefined) continue;
-    const sent: Record<string, unknown> = isRecord(defaults[role]) ? defaults[role] : {};
-    for (const field of ["agent", "model", "effort"] as const) {
-      if (sameField(sent, deployment.profiles[role], field)) continue;
-      if (sameField(sent, shown?.[role], field)) continue;
-      return (
-        envSettingChangeRefusal(deployment.env ?? {}, role, field) ??
-        `Comes from ${ENV_SETTINGS[role][field]}. Set it in the service environment.`
-      );
-    }
-  }
-  return null;
-}
-
-const SETTINGS_PATH = "/api/settings/agents";
-
-export async function handleAgentSettingsRequest(
+export async function handleQueueSettingsRequest(
   request: Request,
-  options: AgentSettingsOptions,
+  options: QueueSettingsOptions,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== SETTINGS_PATH) return null;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Agent settings are only available on the local Paws origin" }, 403);
+    return json({ error: "Queue settings are only available on the local Paws origin" }, 403);
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can view and change agent settings." }, 403);
-  const scope = options.workspaceChoice;
-  if (request.method === "GET" && url.pathname === SETTINGS_PATH) {
+    return json({ error: "Only workspace admins can view and change queue settings." }, 403);
+  if (request.method === "GET") {
     try {
-      const config = loadSettings(options.home);
-      const env = config.deploymentDefaults.env ?? {};
-      return json({
-        ...agentSettingsView(readAgentSettings(config), env),
-        workspaceChoice: scope
-          ? await scope.store.run((q) => workspaceAgentChoiceSteps(q, scope.workspaceId))
-          : undefined,
-        merge: ciFixSettingsView(readMergeSettings(config).ciFixAttempts, env),
-        queue: readQueueSettings(config),
-        revision: settingsRevision(options.home),
-      });
-    } catch (caughtError1) {
-      journalCaught(caughtError1, "handler.handleAgentSettingsRequest.loadSettings", null);
-      return json({ error: "Agent settings could not be read" }, 503);
+      return json(queueView(options.home));
+    } catch (error) {
+      journalCaught(error, "handler.handleQueueSettingsRequest.queueView", null);
+      return json({ error: "Queue settings could not be read" }, 503);
     }
   }
   if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
@@ -130,90 +74,34 @@ export async function handleAgentSettingsRequest(
   let body: unknown;
   try {
     body = await readJson(request);
-  } catch (caughtError2) {
-    journalCaught(caughtError2, "handler.handleAgentSettingsRequest.readJson", null);
+  } catch (error) {
+    journalCaught(error, "handler.handleQueueSettingsRequest.readJson", null);
     return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
   }
-  // Why: Older queue forms echo the whole GET view. Only a separate choice request can change the agent.
-  if (
-    isRecord(body) &&
-    isRecord(body.queue) &&
-    isRecord(body.workspaceChoice) &&
-    Array.isArray(body.workspaceChoice.agents) &&
-    !Object.hasOwn(body.workspaceChoice, "agent")
-  )
-    delete body.workspaceChoice;
-  if (isRecord(body) && Object.hasOwn(body, "workspaceChoice")) {
-    if (!scope) return json({ error: "Workspace required" }, 403);
-    const parsed = ChooseAgent.safeParse(body.workspaceChoice);
-    if (Object.keys(body).length !== 1 || !parsed.success)
-      return json({ error: "Invalid agent choice" }, 400);
-    const status = await scope.store.transaction((q) =>
-      chooseWorkspaceAgentSteps(q, scope, parsed.data, Date.now()),
-    );
-    return json(
-      status === 200
-        ? { ok: true }
-        : { error: status === 409 ? "Agent settings changed" : "Agent unavailable" },
-      status,
-    );
-  }
-  const deployment = readSettingsDefaults(options.home) ?? loadDeploymentDefaults();
-  let settings;
-  let queueBody: unknown;
-  let applyToWaiting = false;
+  let change: Partial<QueueSettings>;
   let expectedRevision: string | undefined;
-  let profileDefaults: Record<string, unknown> = {};
   try {
-    const {
-      merge,
-      queue,
-      applyToWaiting: apply,
-      revision,
-      defaults = {},
-      failoverContext: _failoverContext,
-      allowed: _allowed,
-      ...agents
-    }: Record<string, unknown> = isRecord(body) ? body : {};
-    if (apply !== undefined && typeof apply !== "boolean")
-      throw new Error("applyToWaiting must be a boolean");
+    if (!isRecord(body)) throw new Error("Expected queue settings");
+    const { queue, revision, ...rest } = body;
+    if (rest["merge"] !== undefined) throw new Error(CI_FIX_ATTEMPTS_NOT_SAVED);
+    const [unknown] = Object.keys(rest);
+    if (unknown !== undefined) throw new Error(`Unknown setting: ${unknown}`);
     if (revision !== undefined && typeof revision !== "string")
       throw new Error("revision must be a string");
-    applyToWaiting = apply === true;
     expectedRevision = revision;
-    if (!isRecord(body) || !isRecord(defaults)) throw new Error("Expected agent settings");
-    if (merge !== undefined) throw new Error(CI_FIX_ATTEMPTS_NOT_SAVED);
-    profileDefaults = defaults;
-    settings = parseAgentSettings({ ...agents, defaults: { ...defaults, ...deployment.profiles } });
-    queueBody = queue;
+    change = parseQueueSettings(queue);
   } catch (error) {
-    journalCaught(error, "handler.handleAgentSettingsRequest.isRecord", null);
-    return json({ error: error instanceof Error ? error.message : "Invalid agent settings" }, 400);
+    journalCaught(error, "handler.handleQueueSettingsRequest.parseQueueSettings", null);
+    return json({ error: error instanceof Error ? error.message : "Invalid queue settings" }, 400);
   }
-  let previousQueue: QueueSettings | null = null;
-  let previousSettings: AgentSettings | undefined;
+  let previous: QueueSettings = {
+    startTimeoutHours: DEFAULT_QUEUE_START_TIMEOUT_HOURS,
+    maxRunningPerOwner: null,
+  };
   try {
-    const config = loadSettings(options.home);
-    previousSettings = readAgentSettings(config);
-    previousQueue = readQueueSettings(config);
-  } catch (caughtError3) {
-    journalCaught(caughtError3, "handler.handleAgentSettingsRequest.loadSettings", null);
-  }
-  const refusal = profileRefusal(deployment, profileDefaults, previousSettings?.defaults);
-  if (refusal !== null) return json({ error: refusal }, 409);
-  let queue: QueueSettings | undefined;
-  try {
-    if (queueBody !== undefined)
-      queue = {
-        ...(previousQueue ?? {
-          startTimeoutHours: DEFAULT_QUEUE_START_TIMEOUT_HOURS,
-          maxRunningPerOwner: null,
-        }),
-        ...parseQueueSettings(queueBody),
-      };
+    previous = readQueueSettings(loadSettings(options.home));
   } catch (error) {
-    journalCaught(error, "handler.handleAgentSettingsRequest.parseMergeSettings", null);
-    return json({ error: error instanceof Error ? error.message : "Invalid agent settings" }, 400);
+    journalCaught(error, "handler.handleQueueSettingsRequest.loadSettings", null);
   }
   if (expectedRevision !== undefined && expectedRevision !== settingsRevision(options.home))
     return json(
@@ -223,48 +111,26 @@ export async function handleAgentSettingsRequest(
       },
       409,
     );
-  let savedQueue: QueueSettings;
-  let waitingRuns = 0;
+  const queue = { ...previous, ...change };
+  let view: ReturnType<typeof queueView>;
   try {
-    await writeAgentSettings(options.home, settings, queue);
-    const config = loadSettings(options.home);
-    savedQueue = queue ?? readQueueSettings(config);
-    if (applyToWaiting && !Bun.deepEquals(previousSettings?.presets ?? {}, settings.presets ?? {}))
-      waitingRuns = (await options.applyToWaiting?.()) ?? 0;
-  } catch (caughtError4) {
-    journalCaught(caughtError4, "handler.handleAgentSettingsRequest.writeAgentSettings", null);
-    return json({ error: "Agent settings could not be saved" }, 503);
+    await writeQueueSettings(options.home, queue);
+    view = queueView(options.home);
+  } catch (error) {
+    journalCaught(error, "handler.handleQueueSettingsRequest.writeQueueSettings", null);
+    return json({ error: "Queue settings could not be saved" }, 503);
   }
-  const hoursBefore = previousQueue?.startTimeoutHours ?? DEFAULT_QUEUE_START_TIMEOUT_HOURS;
-  if (queue !== undefined && queue.startTimeoutHours !== hoursBefore)
+  if (queue.startTimeoutHours !== previous.startTimeoutHours)
     await options.audit?.(
       "settings.queue-start-timeout",
-      `Queue start timeout ${hoursBefore} h → ${queue.startTimeoutHours} h`,
+      `Queue start timeout ${previous.startTimeoutHours} h → ${queue.startTimeoutHours} h`,
     );
-  const capBefore = previousQueue?.maxRunningPerOwner ?? null;
-  if (queue !== undefined && queue.maxRunningPerOwner !== capBefore)
+  if (queue.maxRunningPerOwner !== previous.maxRunningPerOwner)
     await options.audit?.(
       "settings.queue-owner-cap",
-      `Running tasks per owner ${capBefore ?? "no cap"} → ${queue.maxRunningPerOwner ?? "no cap"}`,
+      `Running tasks per owner ${previous.maxRunningPerOwner ?? "no cap"} → ${queue.maxRunningPerOwner ?? "no cap"}`,
     );
-  const warnings: string[] = [];
-  try {
-    if (options.runnerReadiness)
-      warnings.push(...(await reviewerRunnerWarnings(settings, options.runnerReadiness)));
-  } catch (caughtError5) {
-    journalCaught(caughtError5, "handler.handleAgentSettingsRequest.runnerReadiness", null);
-  }
-  return json({
-    ...agentSettingsView(settings, deployment.env ?? {}),
-    workspaceChoice: scope
-      ? await scope.store.run((q) => workspaceAgentChoiceSteps(q, scope.workspaceId))
-      : undefined,
-    merge: ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
-    queue: savedQueue,
-    revision: settingsRevision(options.home),
-    ...(applyToWaiting ? { waitingRuns } : {}),
-    ...(warnings.length ? { warnings } : {}),
-  });
+  return json(view);
 }
 
 export function localRequest(request: Request, trustedOrigin?: string): boolean {

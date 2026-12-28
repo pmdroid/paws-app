@@ -1,4 +1,4 @@
-import { writeAgentSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { useMemorySettings } from "../src/config";
@@ -52,11 +52,9 @@ test("scheduler ticks read one model catalog per owner without retaining it acro
     const admission = workspaceAdmission(db);
     const root = mkdtempSync("/tmp/pas-3195-profile-");
     const settings = useMemorySettings(root);
-    await writeAgentSettings(root, {
-      defaults: {
-        implementer: { agent: "claude", model: "unavailable" },
-        reviewer: { agent: "claude", model: null },
-      },
+    useFixtureAgents(root, {
+      implementer: { agent: "claude", model: "unavailable" },
+      reviewer: { agent: "claude", model: null },
     });
     const models = createRunnerModels({
       store: db,

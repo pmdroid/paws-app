@@ -5,7 +5,7 @@ import { runAgent } from "../src/acp";
 import { FakeClock, RunnerSlotsBusyError } from "../src/core";
 import { JobLoop, OutboxDispatcher, getTaskMode, getWorkItem } from "../src/db";
 import { type AgentLaunch } from "../src/loop";
-import { writeAgentSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { attachTestWork, testIssue, type TestWorkOrchestrator } from "./start-work";
@@ -82,11 +82,9 @@ async function setup(
 test("an answer turn keeps the implementer's effort and needs no other agent call", async () => {
   const f = await setup((launch) => ({ launch }));
   try {
-    await writeAgentSettings(f.root, {
-      defaults: {
-        implementer: { agent: "claude", model: null, effort: "high" },
-        reviewer: { agent: "codex", model: null },
-      },
+    useFixtureAgents(f.root, {
+      implementer: { agent: "claude", model: null, effort: "high" },
+      reviewer: { agent: "codex", model: null },
     });
     const { id } = await f.orchestrator.startIssue();
     expect((await getWorkItem(f.db, id))?.state).toBe("queued");

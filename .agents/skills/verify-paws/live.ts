@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { chromium } from "@playwright/test";
 import { z } from "zod";
 import { throwawayEnvironment } from "../../../scripts/throwaway-environment";
+import { agentsYaml } from "../../../test/fixture-agents";
 import { withHomeStore } from "../../../test/helpers";
 import { installPackagedPlugin } from "../../../test/packaged-plugin";
 import { ownersFolder, gitIn } from "../../../test/local-folder";
@@ -32,7 +33,6 @@ import { agents, installAgent, programs, reviewReadFix } from "./programs";
 const fixture = {
   "add.py": "def add(a,b):\n    return a - b\n",
   "check.py": "from add import add\nassert add(2,3)==5\nassert add(5,-1)==4\n",
-  ".agents/paws.yaml": "version: 1\n",
   ".agents/skills/review/SKILL.md":
     "---\nname: review\ndescription: Review addition\n---\nCheck the sum is correct and check.py is unchanged.",
   ".agents/closeout.yaml": `specVersion: "0.1"
@@ -72,15 +72,12 @@ async function drive(
 ) {
   const image = process.env.PAWS_TEST_VM_IMAGE;
   const reviewerModel = relay ? model : "test-model";
-  const { path, head } = await ownersFolder(
-    join(root, "owner", "math"),
-    image || boatKey
-      ? {
-          ...fixture,
-          ".agents/paws.yaml": "version: 1\nvm:\n  resources: {cpus: 2, memory_gb: 4}\n",
-        }
-      : fixture,
-  );
+  const { path, head } = await ownersFolder(join(root, "owner", "math"), {
+    ...fixture,
+    ".agents/paws.yaml":
+      agentsYaml({ reviewer: { agent: "codex", model: reviewerModel } }) +
+      (image || boatKey ? "vm:\n  resources: {cpus: 2, memory_gb: 4}\n" : ""),
+  });
   const state = async () => [
     await gitIn(path, "rev-parse", "HEAD"),
     await gitIn(path, "status", "--porcelain=v2", "--branch"),
@@ -108,12 +105,7 @@ async function drive(
     const drivers: IssueVmDrivers = {};
     if (boatKey) await withHomeStore(home, (db) => installPackagedPlugin(db, "boat"));
     const machine = machineEnv(root, home, network.path);
-    const env = {
-      ...machine,
-      PAWS_DEFAULT_REVIEWER_AGENT: "codex",
-      PAWS_DEFAULT_REVIEWER_MODEL: reviewerModel,
-    };
-    let app = await openPaws(env, boatKey ? { issueVmDrivers: drivers } : undefined);
+    let app = await openPaws(machine, boatKey ? { issueVmDrivers: drivers } : undefined);
     const { send, request, paws } = app;
     close.push(() => app.paws.stop());
     assert.equal(app.session.mode, "local");
@@ -321,7 +313,7 @@ async function drive(
       () => app,
       async () => {
         await app.paws.stop();
-        app = await openPaws(env);
+        app = await openPaws(machine);
       },
       diff.headSha,
       interrupted,

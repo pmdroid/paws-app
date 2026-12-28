@@ -1,5 +1,5 @@
 import { attachTestWork, type TestIssue } from "./start-work";
-import { useFixtureSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
@@ -49,10 +49,10 @@ async function addMainCheck(seed: string): Promise<void> {
 
 test("a check main adds after the branch base passes on the runner's policy, in turn and on reverify", async () => {
   const layout = await h.repoLayout("paws-policy-commit-");
-  const settings = useFixtureSettings(
-    layout.pawsRoot,
-    `[agents.defaults.implementer]\nagent = "claude"\nmodel = "test-claude-model"\n[agents.defaults.reviewer]\nagent = "codex"\nmodel = "test-codex-model"\n`,
-  );
+  const settings = useFixtureAgents(layout.pawsRoot, {
+    implementer: { agent: "claude", model: "test-claude-model" },
+    reviewer: { agent: "codex", model: "test-codex-model" },
+  });
   const { db, close } = await tempStore();
   await withoutForeignKeys(db);
   const clock = { now: () => Date.now(), mono: () => systemClock.mono() };

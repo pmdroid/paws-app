@@ -1,8 +1,9 @@
 import { journalCaught } from "../journal";
-import { loadDetail, loadFailed } from "./agent-settings";
 import {
   focusFirstProblem,
   limitRequest,
+  loadDetail,
+  loadFailed,
   limitRow,
   limitText,
   showLimitProblems,

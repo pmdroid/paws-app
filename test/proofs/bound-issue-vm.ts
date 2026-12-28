@@ -1,3 +1,5 @@
+import { agentsYaml, useFixtureAgents } from "../fixture-agents";
+import { parseRepositoryConfig } from "../../src/repository-config";
 import { ownAgents } from "../plugin-sources";
 import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
@@ -85,6 +87,7 @@ export default {
     const repository = "acme/widgets";
     const { queue, pair, userId, workspace } = await workspaceWithRunners(store, repository);
     const layout = await repoLayout("bound-issue-vm-");
+    useFixtureAgents(layout.pawsRoot);
     const clock = new FakeClock(NOW);
     const now = () => clock.now();
     const work = createRunnerWork({
@@ -163,7 +166,7 @@ export default {
         home: layout.home,
         admission: workspaceAdmission(store),
         journal: (line) => journal.push(line),
-        readRepositoryConfig: async () => ({ vm: { packages: [] } }),
+        readRepositoryConfig: async () => parseRepositoryConfig(agentsYaml()),
         repositories: [{ owner: "acme", repo: "widgets", remoteUrl: layout.bare }],
         remoteExecution: {
           get dispatchOnAssignment() {

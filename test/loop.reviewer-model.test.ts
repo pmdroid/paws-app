@@ -1,5 +1,5 @@
 import { askedQuestions, attachTestWork, type TestIssue } from "./start-work";
-import { useFixtureSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
@@ -11,7 +11,7 @@ import {
 } from "../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { systemClock } from "../src/core";
-import { claimSettingSteps, JobLoop, listWorkItems, OutboxDispatcher, postgresDb } from "../src/db";
+import { JobLoop, listWorkItems, OutboxDispatcher, postgresDb } from "../src/db";
 import { questionEffects } from "../src/loop/question-effects";
 import { answerSteps } from "../src/questions";
 import * as h from "./e2e-harness";
@@ -70,13 +70,10 @@ const cases: [string, Case][] = [
 for (const [name, setup] of cases)
   test(name, async () => {
     const layout = await h.repoLayout("paws-reviewer-model-");
-    const settings = useFixtureSettings(
-      layout.pawsRoot,
-      [
-        `[agents.defaults.implementer]\nagent = "claude"\nmodel = "test-claude-model"`,
-        `[agents.defaults.reviewer]\nagent = "codex"${setup.reviewer ? `\nmodel = "${setup.reviewer}"` : ""}`,
-      ].join("\n") + "\n",
-    );
+    const settings = useFixtureAgents(layout.pawsRoot, {
+      implementer: { agent: "claude", model: "test-claude-model" },
+      reviewer: { agent: "codex", model: setup.reviewer ?? null },
+    });
     const { db: stored, close } = await tempStore();
     let installed = ["claude", "codex"];
     const agent = (id: string) => ({ id, label: id, version: "1.0.0", program: undefined });
@@ -148,13 +145,6 @@ for (const [name, setup] of cases)
         const one = (table: typeof q.t.workspace | typeof q.t.workItem) =>
           q.one(q.orm.select({ id: table.id }).from(table));
         const [workspace, item] = [yield* one(q.t.workspace), yield* one(q.t.workItem)];
-        const profile = { agent: "claude", model: "test-claude-model" };
-        yield* claimSettingSteps(
-          q,
-          `workspace-implementer:${workspace!.id}`,
-          JSON.stringify({ version: 1, profile }),
-          Date.now(),
-        );
         const ids = { workspaceId: workspace!.id, itemId: item!.id, quotaScope: "unknown" };
         const b = { ...ids, ...owner, ...box, ...implemented, resolvedModel: "implemented" };
         const insert = (table: unknown, values: object) =>

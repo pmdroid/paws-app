@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { stringify } from "yaml";
 import { rmSync } from "node:fs";
 import { eq } from "drizzle-orm";
-import { writeAgentSettings } from "./fixture-agent-defaults";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -18,7 +18,7 @@ import {
   type StoredTaskClassification,
   type WorkItemRecord,
 } from "../src/db";
-import { useMemorySettings, type AgentProfile } from "../src/config";
+import type { AgentPresets, AgentProfile } from "../src/config";
 import { setJournalSink } from "../src/journal";
 import { Orchestrator } from "../src/loop";
 import { parseRepositoryConfig } from "../src/repository-config";
@@ -27,9 +27,7 @@ const implementer = { agent: "claude", model: "opus" } as const;
 const reviewer = { agent: "codex", model: "gpt" } as const;
 const small = { agent: "codex", model: "mini" } as const;
 const estimate = { paths: ["infra/a.tf"], files: 1, lines: 12, confident: true };
-const ROUTING = `  routing:
-    - { name: infra, preset: small, paths: ["infra/**"], max_files: 2, max_lines: 40 }
-`;
+const rule = { name: "infra", preset: "small", paths: ["infra/**"], max_files: 2, max_lines: 40 };
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -38,30 +36,39 @@ afterEach(async () => {
 
 async function fixture(
   options: {
-    yaml?: string;
-    presets?: Record<string, { implementer: AgentProfile; reviewer: AgentProfile }>;
+    presets?: AgentPresets;
+    routing?: (typeof rule)[];
+    highRiskPaths?: string[];
     classification?: StoredTaskClassification | null;
     sibling?: boolean;
     refuse?: string;
+    implementer?: AgentProfile;
     reviewer?: AgentProfile;
     catalogs?: { agent: AgentProfile["agent"]; models: { id: string }[]; defaultModel: string }[];
   } = {},
 ) {
   const { db, close } = await tempStore();
   const root = tempHome();
-  const settings = useMemorySettings(root);
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   cleanups.push(async () => {
     restore();
-    settings.release();
     await close();
     rmSync(root, { recursive: true, force: true });
   });
-  await writeAgentSettings(root, {
-    defaults: { implementer, reviewer: options.reviewer ?? reviewer },
-    presets: options.presets ?? { small: { implementer: small, reviewer } },
-  });
+  const file = () => {
+    const merge = options.highRiskPaths && { high_risk_paths: options.highRiskPaths };
+    const agents = {
+      implementer: options.implementer ?? implementer,
+      reviewer: options.reviewer ?? reviewer,
+      presets: options.presets ?? { small: { implementer: small, reviewer } },
+      routing: options.routing ?? [rule],
+    };
+    return stringify(
+      { version: 1, ...(merge ? { merge } : {}), agents },
+      { aliasDuplicateObjects: false },
+    );
+  };
   const clock = new FakeClock(1000);
   const orchestrator = new Orchestrator({
     store: db,
@@ -70,8 +77,7 @@ async function fixture(
     outbox: new OutboxDispatcher(db, clock),
     clock,
     ...(options.catalogs ? { modelCatalogs: () => syncSteps(() => options.catalogs!) } : {}),
-    readRepositoryConfig: async () =>
-      parseRepositoryConfig(`version: 1\n${options.yaml ?? `agents:\n${ROUTING}`}`),
+    readRepositoryConfig: async () => parseRepositoryConfig(file()),
     repositoryProfile: (_q, _id, _role, profile) =>
       syncSteps(() =>
         options.refuse && profile.model === "mini" ? options.refuse : (profile as AgentProfile),
@@ -117,22 +123,8 @@ async function fixture(
       },
     };
   };
-  const applySettings = async () => {
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.workItem)
-        .set({ state: "awaiting_input" })
-        .where(eq(q.t.workItem.id, item.id)),
-    );
-    await writeAgentSettings(root, {
-      defaults: { implementer: { agent: "opencode", model: "new" }, reviewer },
-      presets: { small: { implementer: small, reviewer } },
-    });
-    return orchestrator.applyAgentSettingsToWaiting();
-  };
   return {
     start,
-    applySettings,
     save: (runId: string, snapshot: object) => internal.saveProfileSnapshot(runId, snapshot),
     lines: () => lines.filter((line) => /^(route|repository profile)/.test(line)),
   };
@@ -143,7 +135,7 @@ test("a confident small estimate routes the implementer and leaves the reviewer"
   const { id, snapshot } = await f.start();
   expect(snapshot.profiles.implementer).toMatchObject(small);
   expect(snapshot.profiles.reviewer).toMatchObject(reviewer);
-  expect(snapshot.sources).toEqual({ implementer: "route", reviewer: "workspace" });
+  expect(snapshot.sources).toEqual({ implementer: "route", reviewer: "repository" });
   expect(snapshot.route).toMatchObject({
     name: "infra",
     preset: "small",
@@ -156,22 +148,11 @@ test("a confident small estimate routes the implementer and leaves the reviewer"
   expect(f.lines()).toEqual(["route item=item-1 rule=infra preset=small review=full"]);
 });
 
-test("applying Settings to a waiting run keeps the routed implementer", async () => {
-  const f = await fixture();
-  const { id } = await f.start();
-  await f.applySettings();
-  const { snapshot } = await f.start();
-  expect(snapshot.profiles.implementer).toMatchObject(small);
-  expect(snapshot.sources.implementer).toBe("route");
-  expect(snapshot.route).toMatchObject({ name: "infra", unrouted: implementer });
-  expect((await f.start()).id).toBe(id);
-});
-
-test("a scope restart keeps the unrouted pair through a refresh after main drops its declaration", async () => {
-  const options = { yaml: `agents:\n  implementer: { agent: opencode, model: big }\n${ROUTING}` };
+test("a scope restart keeps the unrouted pair after main drops it", async () => {
+  const declared = { agent: "opencode", model: "big" } as const;
+  const options: Parameters<typeof fixture>[0] = { implementer: declared };
   const f = await fixture(options);
   const { id, snapshot } = await f.start();
-  const declared = { agent: "opencode", model: "big" };
   await f.save(id, {
     ...snapshot,
     routeDisabled: "scope_exceeded",
@@ -181,17 +162,14 @@ test("a scope restart keeps the unrouted pair through a refresh after main drops
       reason: "3 files, over max_files 2.",
       implementer: declared,
       reviewer,
-      sources: { implementer: "repository", reviewer: "workspace" },
+      sources: { implementer: "repository", reviewer: "repository" },
     },
   });
-  options.yaml = `agents:\n${ROUTING}`;
+  options.implementer = implementer;
   const fresh = await f.start(true);
-  expect(fresh.snapshot.profiles.implementer).toMatchObject(declared);
-  await f.applySettings();
-  const { snapshot: refreshed } = await f.start();
-  expect(refreshed.profiles.implementer).toMatchObject(declared);
-  expect(refreshed.profiles.reviewer).toMatchObject(reviewer);
-  expect(refreshed.route).toEqual({ none: "route infra disabled: scope exceeded" });
+  expect(fresh.snapshot.profiles).toMatchObject({ implementer: declared, reviewer });
+  expect(fresh.snapshot.route).toEqual({ none: "route infra disabled: scope exceeded" });
+  expect((await f.start()).snapshot).toEqual(fresh.snapshot);
 });
 
 test("a route whose model resolves to the reviewer's gives no route", async () => {
@@ -201,18 +179,7 @@ test("a route whose model resolves to the reviewer's gives no route", async () =
   });
   const { snapshot } = await f.start();
   expect(snapshot.profiles).toMatchObject({ implementer, reviewer: small });
-  expect(snapshot.sources.implementer).toBe("workspace");
-  expect(snapshot.route).toEqual({ none: "the routed implementer matches the reviewer" });
-});
-
-test("a route matching a paws.yaml reviewer's default model gives no route", async () => {
-  const f = await fixture({
-    yaml: `agents:\n  reviewer: { agent: codex }\n${ROUTING}`,
-    catalogs: [{ agent: "codex", models: [{ id: "mini" }], defaultModel: "mini" }],
-  });
-  const { snapshot } = await f.start();
-  expect(snapshot.profiles.implementer).toMatchObject(implementer);
-  expect(snapshot.sources).toMatchObject({ implementer: "workspace", reviewer: "repository" });
+  expect(snapshot.sources.implementer).toBe("repository");
   expect(snapshot.route).toEqual({ none: "the routed implementer matches the reviewer" });
 });
 
@@ -230,13 +197,13 @@ test.each([
   });
   const { snapshot } = await f.start();
   expect(snapshot.profiles.implementer).toMatchObject(implementer);
-  expect(snapshot.sources.implementer).toBe("workspace");
+  expect(snapshot.sources.implementer).toBe("repository");
   expect(snapshot.route).toEqual({ none: reason });
 });
 
 test("a route beats the paws.yaml implementer", async () => {
   const f = await fixture({
-    yaml: `agents:\n  implementer: { agent: opencode, model: big }\n${ROUTING}`,
+    implementer: { agent: "opencode", model: "big" },
   });
   const { snapshot } = await f.start();
   expect(snapshot.profiles.implementer).toMatchObject(small);
@@ -259,21 +226,16 @@ test.each([
     "the delegation has 1 other item, and the estimate covers all of them",
   ],
   [
-    "an unknown preset",
-    { presets: {} },
-    "`.agents/paws.yaml` routing rule infra names no workspace preset small",
-  ],
-  [
     "a path under .agents/",
     {
       classification: { mode: "code", estimate: { ...estimate, paths: [".agents/x.yaml"] } },
-      yaml: `agents:\n  routing:\n    - { name: infra, preset: small, paths: ["**"], max_files: 2, max_lines: 40 }\n`,
+      routing: [{ ...rule, paths: ["**"] }],
     },
     "infra: .agents/x.yaml is a high-risk path.",
   ],
   [
     "a merge.high_risk_paths path",
-    { yaml: `merge: { high_risk_paths: ["infra/**"] }\nagents:\n${ROUTING}` },
+    { highRiskPaths: ["infra/**"] },
     "infra: infra/a.tf is a high-risk path.",
   ],
   [
@@ -290,7 +252,7 @@ test.each([
   const f = await fixture(options as Parameters<typeof fixture>[0]);
   const { snapshot } = await f.start();
   expect(snapshot.profiles.implementer).toMatchObject(implementer);
-  expect(snapshot.sources.implementer).toBe("workspace");
+  expect(snapshot.sources.implementer).toBe("repository");
   expect(snapshot.route).toEqual({ none: reason });
   expect(f.lines()).toContain(`route item=item-1 none reason=${JSON.stringify(reason)}`);
 });
@@ -307,7 +269,7 @@ test("a refused route posts a thought and a refusal line", async () => {
 });
 
 test("without routing rules the snapshot has no route", async () => {
-  const f = await fixture({ yaml: "" });
+  const f = await fixture({ routing: [] });
   const { snapshot } = await f.start();
   expect(snapshot.route).toBeUndefined();
   expect(f.lines()).toEqual([]);

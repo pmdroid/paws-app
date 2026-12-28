@@ -7,7 +7,7 @@ import {
   TEST_WORKSPACE,
   type TestIssue,
 } from "./start-work";
-import { useFixtureSettings } from "./fixture-agent-defaults";
+import { useFixtureAgents } from "./fixture-agents";
 import { existsSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 
@@ -723,7 +723,10 @@ test.each(["claude", "codex"])(
   "stop from the dashboard ends the live %s run",
   async (implementer) => {
     const layout = await repoLayout("paws-e2e-");
-    useFixtureSettings(layout.pawsRoot, `[agents]\nimplementer = "${implementer}"\n`);
+    useFixtureAgents(layout.pawsRoot, {
+      implementer: { agent: implementer, model: null },
+      reviewer: { agent: implementer === "codex" ? "claude" : "codex", model: null },
+    });
     const issues: TestIssue[] = [
       {
         id: "iss-9",
