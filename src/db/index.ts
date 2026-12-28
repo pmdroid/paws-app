@@ -120,7 +120,6 @@ export * from "./workspace-invites";
 export * from "./workspace-scope";
 export * from "./visible-items";
 export * from "./item-workspace";
-export * from "./dashboard-aliases";
 export * from "./github-attribution";
 export * from "./browser-installation";
 export * from "./queue-wait";

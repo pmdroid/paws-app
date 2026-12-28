@@ -44,7 +44,6 @@ import {
   visibleDiagnosticRepositories,
 } from "../live/provider";
 import { emptyOverview } from "../live/overview";
-import { ALIAS_API_PATH, isAliasKind, type AliasKind, type AliasResponse } from "../aliases";
 import { ARTIFACT_API_PATH, readCloseoutArtifact } from "./artifact";
 import { injectCsrf } from "./csrf";
 import { dashboardResponseSizes, type ResponseSizeJournal } from "./response-size";
@@ -60,7 +59,6 @@ export interface StatusProvider {
   mergeQueue?(): MergeQueueResponse | Promise<MergeQueueResponse>;
   questions?(): QuestionListResponse | Promise<QuestionListResponse>;
   question?(id: string): QuestionDetailResponse | null | Promise<QuestionDetailResponse | null>;
-  alias?(kind: AliasKind, id: string): string | null | Promise<string | null>;
   evidence?(): EvidenceListResponse | Promise<EvidenceListResponse>;
   evidenceMetadata?(
     id: string,
@@ -112,9 +110,6 @@ export function fakeStatusProvider(): StatusProvider {
     question() {
       return null;
     },
-    alias() {
-      return null;
-    },
     evidence() {
       return emptyEvidenceList();
     },
@@ -159,8 +154,6 @@ export async function handleStatusRequest(
     return issuesResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname === QUESTIONS_API_PATH || pathname.startsWith(`${QUESTIONS_API_PATH}/`))
     return questionsResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
-  if (pathname.startsWith(`${ALIAS_API_PATH}/`))
-    return aliasResponse(request, liveProvider(options), pathname);
   if (pathname === MERGE_QUEUE_API_PATH)
     return mergeQueueResponse(request, options, sizes, options.resourceCache ?? UNCACHED);
   if (pathname === EVIDENCE_RESOURCE_PATH || pathname.startsWith(`${EVIDENCE_RESOURCE_PATH}/`))
@@ -196,7 +189,6 @@ function liveProvider(options: StatusServerOptions): StatusProvider {
     mergeQueue: () => emptyMergeQueue(),
     questions: () => emptyQuestionList(),
     question: () => null,
-    alias: () => null,
     evidence: () => emptyEvidenceList(),
     evidenceMetadata: () => null,
   };
@@ -616,28 +608,6 @@ function tail(output: string): string {
   let start = bytes.length - CHECK_LOG_TAIL_BYTES;
   while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start += 1;
   return new TextDecoder().decode(bytes.subarray(start));
-}
-
-async function aliasResponse(
-  request: Request,
-  provider: StatusProvider,
-  pathname: string,
-): Promise<Response> {
-  if (request.method !== "GET" && request.method !== "HEAD")
-    return json({ error: "Method not allowed" }, 405);
-  const [kind, raw, ...rest] = pathname.slice(ALIAS_API_PATH.length + 1).split("/");
-  const id = itemId(raw ?? "");
-  if (!isAliasKind(kind) || id === null || rest.length > 0 || provider.alias === undefined)
-    return json({ error: "Not found" }, 404);
-  try {
-    const issueId = await provider.alias(kind, id);
-    if (issueId === null) return json({ error: "Not found" }, 404);
-    const body: AliasResponse = { issueId };
-    return json(body, 200);
-  } catch (caughtError) {
-    journalCaught(caughtError, "handler.aliasResponse.alias", null);
-    return json({ error: "status unavailable" }, 500);
-  }
 }
 
 function itemId(raw: string): string | null {

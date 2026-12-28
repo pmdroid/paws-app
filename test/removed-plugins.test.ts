@@ -173,7 +173,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
       .map(({ name, detail }) => `${name}: ${detail}`),
   ).toEqual([expect.stringMatching(/github-issues: .*needs the GitHub plugin/)]);
   expect((await installed.failing()).map(({ detail }) => detail).join("\n")).not.toContain(
-    "no longer ships",
+    "isn't installed, but this Paws uses it",
   );
   // Why: Paws looks up the person who set the label before it starts work.
   await waitFor(() => jiraCalls.includes("/rest/api/3/user"));

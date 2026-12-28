@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { ALIAS_KINDS } from "../src/dashboard/src/aliases";
 import { matchRoute, routePath } from "../src/dashboard/src/client/route";
 import { SETTINGS_PAGES, settingsPageRoute } from "../src/dashboard/src/client/settings-pages";
 import { startDashboardFixture, type DashboardFixture } from "./dashboard-fixture";
@@ -59,7 +58,7 @@ describe("dashboard route coverage", () => {
   });
 
   test("SPA heads match matchRoute and each entry opens its view", () => {
-    const heads = [...routeHeads(ROOT), ...ALIAS_KINDS].sort();
+    const heads = routeHeads(ROOT).sort();
     const mapped = [...new Set(pages.map((entry) => head(entry.pattern)))].sort();
     expect(mapped).toEqual(heads);
     for (const entry of pages)
