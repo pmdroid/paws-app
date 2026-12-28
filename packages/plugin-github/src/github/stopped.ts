@@ -1,6 +1,6 @@
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
-import { repoApiPath } from "./client";
+import { deletePublishedBranch } from "./publication";
 import type { GitHubClient } from "./types";
 
 export async function deleteRemoteBranch(input: {
@@ -8,6 +8,7 @@ export async function deleteRemoteBranch(input: {
   owner: string;
   repo: string;
   branch: string;
+  expected: string;
   tokenProvider?: GitHubTokenProvider;
   appId?: string;
   installationId?: string;
@@ -15,16 +16,13 @@ export async function deleteRemoteBranch(input: {
   signal?: AbortSignal;
 }): Promise<void> {
   input.signal?.throwIfAborted();
-  const deleted = await input.client.request({
-    method: "DELETE",
-    path: repoApiPath(
-      input.owner,
-      input.repo,
-      `/git/refs/heads/${input.branch.split("/").map(encodeURIComponent).join("/")}`,
-    ),
+  await deletePublishedBranch({
+    client: input.client,
+    owner: input.owner,
+    repo: input.repo,
+    branch: input.branch,
+    expected: input.expected,
     token: await acquireOperationToken(input, "push"),
     signal: input.signal,
   });
-  if (deleted.status !== 204 && deleted.status !== 404 && deleted.status !== 422)
-    throw new Error(`Deleting branch ${input.branch} failed with HTTP ${deleted.status}`);
 }

@@ -13,7 +13,6 @@ import {
   gte,
   ilike,
   inArray,
-  isNotNull,
   isNull,
   lte,
   max,
@@ -614,13 +613,25 @@ function* setItemSteps(q: Q, id: string, values: Partial<PgWorkItem>) {
 }
 
 export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | null) {
-  const kept =
-    checkpoint && !(checkpoint.adoptedPatchIds && checkpoint.localTestHead)
-      ? (yield* getWorkItemSteps(q, id))?.checkpoint
-      : undefined;
+  const kept = checkpoint ? (yield* getWorkItemSteps(q, id))?.checkpoint : undefined;
   const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
-  const saved = checkpoint && { ...checkpoint, adoptedPatchIds, localTestHead };
+  // Security: A checkpoint from a worker cannot grant permission to overwrite or delete a branch.
+  const saved = checkpoint && {
+    ...checkpoint,
+    adoptedPatchIds,
+    localTestHead,
+    ciPublication: kept?.ciPublication,
+  };
   yield* setItemSteps(q, id, { checkpoint: saved });
+}
+
+export function* recordCiPublicationSteps(
+  q: Q,
+  id: string,
+  ciPublication: NonNullable<Checkpoint["ciPublication"]>,
+) {
+  const checkpoint = (yield* getWorkItemSteps(q, id, true))?.checkpoint;
+  if (checkpoint) yield* setItemSteps(q, id, { checkpoint: { ...checkpoint, ciPublication } });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {
@@ -1752,26 +1763,6 @@ export function* reviewerAlertedSinceSteps(q: Q, reviewer: string, since: number
       .limit(1),
   );
   return row !== undefined;
-}
-
-export function* releaseReviewerFaultHoldsSteps(q: Q, itemId: string, now: number) {
-  const { job } = q.t;
-  const released = sql`${job.payload} - 'closeoutFaults' - 'reviewerFault'`;
-  const rows = yield* q.all(
-    q.orm
-      .update(job)
-      .set({ runAt: now, payload: released })
-      .where(
-        and(
-          eq(job.queue, JOB_KIND.reverify),
-          eq(job.status, "pending"),
-          eq(jsonField(job.payload, "itemId"), itemId),
-          isNotNull(jsonField(job.payload, "reviewerFault")),
-        ),
-      )
-      .returning({ id: job.id }),
-  );
-  return rows.length;
 }
 
 export type RunnerCapacityWaitState = {

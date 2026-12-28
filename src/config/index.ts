@@ -1,5 +1,5 @@
 export { loadDeploymentDefaults, loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
-export type { DeploymentDefaults, EnvSource, PawsEnv } from "./env";
+export type { EnvSource, PawsEnv } from "./env";
 export {
   SETTINGS_CONVERSION,
   emptyConfigFile,
@@ -11,7 +11,7 @@ export {
   writeFindingsGroupingTime,
   writeMemberVmProviderOff,
 } from "./file";
-export type { AgentsConfig, ImplementerName, PawsConfigFile } from "./file";
+export type { ImplementerName, PawsConfigFile } from "./file";
 export {
   readSettingSections,
   readSettingsDefaults,
@@ -52,6 +52,7 @@ export {
   roleOf,
   installedPluginsOff,
   integrationEnvironment,
+  webhookChecksNeeded,
   linearOrGitHubCredential,
   signInModeOf,
   startupSettings,
@@ -73,7 +74,6 @@ export {
 export {
   ENV_SETTINGS,
   envSetting,
-  envSettingChangeRefusal,
   envSettingRefusal,
   environmentSources,
   settingSources,
@@ -81,19 +81,16 @@ export {
 export type { SettingSource } from "./env-settings";
 
 export {
-  BUNDLED_AGENT_EFFORTS,
-  parseAgentSettings,
-  readAgentSettings,
-  ignoredAgentDefaults,
-  resolveAgentProfiles,
-  reviewPath,
+  agentPresetsSchema,
+  agentProfileSchema,
   noteRetiredProfiles,
-  repositoryAgentProfileSchema,
-  withoutFast,
+  presetNamed,
+  profilesProblem,
+  reviewPath,
   versionedModel,
-  writeAgentSettings,
 } from "./agents";
-export type { AgentProfile, AgentProfiles, AgentSettings } from "./agents";
+export type { AgentPresets, AgentProfile, AgentProfiles } from "./agents";
+export { AGENTS_EXAMPLE_LINE, readInstallationAgents } from "./installation-agents";
 
 export {
   DEFAULT_CONFLICT_PRONE_AFTER,
@@ -136,7 +133,12 @@ export {
 } from "./item-limits";
 export type { ItemLimitSettings, StoredItemLimits } from "./item-limits";
 
-export { DEFAULT_QUEUE_START_TIMEOUT_HOURS, parseQueueSettings, readQueueSettings } from "./queue";
+export {
+  DEFAULT_QUEUE_START_TIMEOUT_HOURS,
+  parseQueueSettings,
+  readQueueSettings,
+  writeQueueSettings,
+} from "./queue";
 export type { QueueSettings } from "./queue";
 
 export { loadRunnerControl, loadRunnerRoles } from "./runner-control";

@@ -1,5 +1,5 @@
 import { and, eq, ne, notInArray, sql } from "drizzle-orm";
-import { type Q, type Db } from "./db";
+import { type Q } from "./db";
 
 export function* itemWaitSinceSteps(q: Q, itemId: string, version: number, now: number) {
   const { itemWait } = q.t;
@@ -20,15 +20,6 @@ export function* itemWaitSinceSteps(q: Q, itemId: string, version: number, now: 
       .where(and(eq(itemWait.itemId, itemId), eq(itemWait.kind, "item"))),
   );
   return row!.since;
-}
-
-export async function itemWaitSince(
-  store: Db,
-  itemId: string,
-  version: number,
-  now: number,
-): Promise<number> {
-  return store.run((q) => itemWaitSinceSteps(q, itemId, version, now));
 }
 
 export function* keepItemWaitsSteps(q: Q, itemIds: readonly string[]) {

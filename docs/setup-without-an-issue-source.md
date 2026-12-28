@@ -61,7 +61,7 @@ Admins change roles, revoke access and restore it on Workspace › Members, as d
 
 ## Set up issue VMs
 
-Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then add the agent account the work runs on in Settings › Agent accounts. Overview lists these steps until each is done.
+Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then add the agent account the work runs on in Settings › Agent accounts, and [choose your agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Overview lists these steps until each is done.
 
 ## Start the first work item
 
@@ -95,4 +95,4 @@ An admin first [installs the plugin](plugins.md#install-a-plugin) `@pmdroid/paws
 
 Change the trigger and status labels under **Workspace › Plugins**. Then select [**Restart Paws**](plugins.md#restart-paws) there after enabling a repository or changing labels. Rotate the webhook secret in Integrations. Reconnects that change the installation require turning the switch off and on again. Turning off a repository stops intake and status updates immediately.
 
-An active workspace member with write access can add the `paws:start` label to an open issue. Paws posts one session link, applies `paws:started` and later `paws:in-review`, and closes the issue on merge. Cancellation leaves the issue open. Ask and answer questions in Paws. Linear label presets, blocker labels, project merge lanes, planning sessions and Linear updates do not apply.
+An active workspace member with write access can add the `paws:start` label to an open issue. Paws posts one session link, applies `paws:started` and later `paws:in-review`, and closes the issue on merge. Cancellation leaves the issue open. Ask and answer questions in Paws. Blocker labels, project merge lanes, planning sessions and Linear updates do not apply.

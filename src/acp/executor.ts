@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { repositoryIdOf } from "../core";
-import { branchName, mirrorPath, worktreePath } from "./paths";
+import { branchName, worktreePath } from "./paths";
 import {
   createItemCheckout,
   createWorktree,
@@ -16,20 +16,15 @@ export async function executeItem({
 }: ExecuteItemOptions): Promise<ExecuteItemResult> {
   const stored = storedCandidate === true && options.workspace !== undefined;
   const independent = options.mirrors === false || storedCandidate === true;
-  const mirror =
-    stored || independent
-      ? {
-          path: independent
-            ? worktreePath(options.pawsRoot, options.itemId)
-            : mirrorPath(options.pawsRoot, options.owner, options.repo),
-        }
-      : await ensureBareMirror({
-          remoteUrl: options.remoteUrl,
-          owner: options.owner,
-          repo: options.repo,
-          pawsRoot: options.pawsRoot,
-          ...(options.networkGit ? { networkGit: options.networkGit } : {}),
-        });
+  const mirror = independent
+    ? { path: worktreePath(options.pawsRoot, options.itemId) }
+    : await ensureBareMirror({
+        remoteUrl: options.remoteUrl,
+        owner: options.owner,
+        repo: options.repo,
+        pawsRoot: options.pawsRoot,
+        ...(options.networkGit ? { networkGit: options.networkGit } : {}),
+      });
   const placement = {
     owner: options.owner,
     repo: options.repo,

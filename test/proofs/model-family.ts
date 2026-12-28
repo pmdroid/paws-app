@@ -8,20 +8,14 @@ let turns = 0;
 export default {
   covers: ["src/loop/orchestrator.ts", "src/runner-models/index.ts"],
   summary: "Model families resolve from the catalog at run start and stay pinned across retries.",
-  env: {
-    PAWS_DEFAULT_IMPLEMENTER_AGENT: "codex",
-    PAWS_DEFAULT_IMPLEMENTER_MODEL: "sol",
-    PAWS_DEFAULT_IMPLEMENTER_EFFORT: "medium",
-    PAWS_DEFAULT_REVIEWER_AGENT: "claude",
-    PAWS_DEFAULT_REVIEWER_MODEL: "opus",
-    PAWS_DEFAULT_HELPER_AGENT: "opencode",
-    PAWS_DEFAULT_HELPER_MODEL: "fast",
+  agents: {
+    implementer: { agent: "codex", model: "sol", effort: "medium" },
+    reviewer: { agent: "claude", model: "opus" },
   },
   modelCatalogs: () =>
     syncSteps(() => [
       { agent: "codex", models: [{ id: "gpt-6.2-sol" }, { id: newest }] },
       { agent: "claude", models: [{ id: "opus" }] },
-      { agent: "opencode", models: turns === 0 ? [] : [{ id: "vendor-4-fast" }] },
     ]),
   agent(input) {
     if (input.purpose !== "implement") return [];
@@ -52,7 +46,7 @@ export default {
         requestedModels: unknown;
       } | null;
       proof.expect(
-        `${issue.identifier} stores the requested families and ignores the old helper environment`,
+        `${issue.identifier} stores the requested families`,
         Bun.deepEquals(saved?.profiles, {
           implementer: { agent: "codex", model, effort: "medium" },
           reviewer: { agent: "claude", model: "opus" },

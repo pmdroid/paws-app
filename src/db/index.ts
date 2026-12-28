@@ -261,7 +261,6 @@ export * from "./issue-provider-events";
 export * from "./issue-refresh";
 export * from "./issue-source-updates";
 export * from "./issue-sources";
-export * from "./linear-plugin-state";
 export * from "./linear-plugin-path";
 export * from "./provider-launch";
 export { agentLabel, pluginAgentLabel } from "./agent-id";

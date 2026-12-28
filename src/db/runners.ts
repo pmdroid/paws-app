@@ -14,7 +14,6 @@ import {
   inArray,
   isNull,
   lte,
-  max,
   ne,
   or,
   sql,
@@ -33,7 +32,6 @@ import {
   setIssueVmRunnerSteps,
 } from "./issue-vms";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
-import { boundAgentAccountWhere } from "./agent-accounts";
 import { bindPayerAccountsToRunnerSteps } from "./payer-bindings";
 import {
   conversationsInUseSteps,
@@ -1055,22 +1053,6 @@ export function* runRunnerNameSteps(q: Q, runId: string) {
   return row?.name ?? null;
 }
 
-export function* runnerPausePeriodSteps(q: Q, runnerId: string) {
-  const { workspaceAccessAudit: audit } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ id: max(audit.id) })
-      .from(audit)
-      .where(
-        and(
-          eq(audit.subject, runnerId),
-          inArray(audit.action, ["runner.active", "runner.draining"]),
-        ),
-      ),
-  );
-  return row?.id ?? 0;
-}
-
 export function* runRunnerNamesSteps(q: Q, runIds: readonly string[]) {
   const { runner, runnerWork } = q.t;
   const rows = yield* q.all(
@@ -1226,17 +1208,6 @@ export function* runnerOwnerSteps(q: Q, runnerId: string) {
       .select({ workspaceId: runner.workspaceId, userId: runner.ownerUserId })
       .from(runner)
       .where(eq(runner.id, runnerId)),
-  );
-  return row ?? null;
-}
-
-export function* workspaceRunnerHostSteps(q: Q, runnerId: string, workspaceId: string) {
-  const { runner } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ ownerId: runner.ownerUserId, revokedAt: runner.revokedAt })
-      .from(runner)
-      .where(and(eq(runner.id, runnerId), eq(runner.workspaceId, workspaceId))),
   );
   return row ?? null;
 }
@@ -1563,23 +1534,6 @@ export function* setRunnerAgentCooldownSteps(
   );
 }
 
-export function* activeRunnerOwnersSteps(q: Q, workspaceId: string): Steps<string[]> {
-  const { runner } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ userId: runner.ownerUserId })
-      .from(runner)
-      .where(
-        and(
-          eq(runner.workspaceId, workspaceId),
-          isNull(runner.revokedAt),
-          ne(runner.status, "revoked"),
-        ),
-      ),
-  );
-  return rows.map((row) => row.userId);
-}
-
 type AvailableRunnerIdentity = {
   workspaceId: string;
   userId: string;
@@ -1658,20 +1612,6 @@ export function* runnerNameAndOwnerSteps(q: Q, id: string) {
       .where(eq(r.id, id)),
   );
   return row ?? null;
-}
-
-export function* runnerAgentReadinessSteps(q: Q, agent: string) {
-  const { runner: r } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({
-        name: r.name,
-        ready: sql<boolean>`${boundAgentAccountWhere(q, r.id, agent)}`.mapWith(Boolean),
-      })
-      .from(r)
-      .where(and(eq(r.status, "active"), isNull(r.revokedAt)))
-      .orderBy(r.name),
-  );
 }
 
 export function* enabledRunnerIdsSteps(q: Q) {

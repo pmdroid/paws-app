@@ -1,4 +1,3 @@
-import { journalCaught } from "../../../../src/plugins/bundled-host";
 import type { LinearClient } from "./graphql";
 import { isRecord, readString } from "./read";
 
@@ -19,6 +18,7 @@ export type CreatedLinearSession = {
 
 export function createSessionStarter(options: {
   client: LinearClient;
+  log?: (line: string) => void;
   appUserId: string | null;
   organizationId: string;
   receive: (session: CreatedLinearSession) => Promise<void>;
@@ -99,10 +99,7 @@ export function createSessionStarter(options: {
         },
         signal === undefined ? undefined : { signal },
       )
-      .catch((caughtError1) => {
-        journalCaught(caughtError1, "start-session.createSessionStarter.query", null);
-        return undefined;
-      });
+      .catch(() => options.log?.("Linear could not link the session to Paws."));
     const updatedAtMs = Date.parse(readString(session!, "updatedAt") ?? "");
     if (!Number.isFinite(updatedAtMs))
       throw new Error("Linear returned an invalid session timestamp");

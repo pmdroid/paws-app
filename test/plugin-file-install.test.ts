@@ -15,7 +15,6 @@ import {
 } from "../src/plugin-packages";
 import { codeHostEngineOf } from "../src/code-host";
 import { PgliteInUseError, putWorkspaceUser, type Db } from "../src/db";
-import { linearEngineOf } from "../src/linear";
 import { MOVED_PLUGINS } from "../src/plugins";
 import { workspaceId } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -100,7 +99,6 @@ async function fixture() {
       off: false,
       githubPeople: true,
       runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
-      runsLinear: (plugin) => linearEngineOf(plugin) !== null,
     });
   const stored = async () =>
     (await packages.list()).map(({ manifest, source: from }) => `${manifest.version} ${from}`);

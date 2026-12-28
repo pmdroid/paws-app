@@ -1,5 +1,4 @@
 import { LinearHttpError } from "./graphql";
-import { journalCaught } from "../../../../src/plugins/bundled-host";
 import type { LinearClient } from "./graphql";
 import type { FetchLike, LinearAuth } from "./oauth";
 import { isRecord, readString } from "./read";
@@ -249,8 +248,7 @@ function filenameFromUrl(url: URL): string {
   let filename: string;
   try {
     filename = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "files.filenameFromUrl.decodeURIComponent", null);
+  } catch {
     filename = "download";
   }
   return (
@@ -312,9 +310,7 @@ async function readBytes(
       chunks.push(result.value);
     }
   } finally {
-    void reader.cancel().catch((caughtError2) => {
-      journalCaught(caughtError2, "files.readBytes.cancel", null);
-    });
+    void reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
   const bytes = new Uint8Array(size);
@@ -327,9 +323,7 @@ async function readBytes(
 }
 
 function discardBody(response: Response): void {
-  void response.body?.cancel().catch((caughtError3) => {
-    journalCaught(caughtError3, "files.discardBody.cancel", null);
-  });
+  void response.body?.cancel().catch(() => undefined);
 }
 
 async function transfer<T>(
@@ -359,9 +353,7 @@ async function transfer<T>(
 function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
-      void promise.catch((caughtError4) => {
-        journalCaught(caughtError4, "files.abortable", null);
-      });
+      void promise.catch(() => undefined);
       reject(signal.reason);
       return;
     }

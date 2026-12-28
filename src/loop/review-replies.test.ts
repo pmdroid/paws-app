@@ -1,3 +1,11 @@
+import {
+  createFakeMergeQueue,
+  createFakeReviewThreads,
+  leaveGitHubMergeQueue,
+  readReviewThreads,
+  type FakeReviewThread,
+  type GitHubClient,
+} from "../../test/github-fixture";
 import { afterEach, describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../core";
 import {
@@ -18,14 +26,6 @@ import {
   syncSteps,
 } from "../db";
 import { pullCommentOutcome } from "../../test/pglite-fixtures";
-import {
-  createFakeMergeQueue,
-  createFakeReviewThreads,
-  leaveGitHubMergeQueue,
-  readReviewThreads,
-  type FakeReviewThread,
-  type GitHubClient,
-} from "../../packages/plugin-github/src/github";
 import type { CodeHost, HostThread, Known } from "../plugins";
 import { answerSteps, findOpenQuestion } from "../questions";
 import { acceptGitHubDelivery } from "./merge-jobs";

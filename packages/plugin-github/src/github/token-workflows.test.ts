@@ -1,4 +1,4 @@
-import { GitHubTokenError } from "../../../../src/git";
+import { GitHubTokenError } from "../host-fault";
 import { generateKeyPairSync } from "node:crypto";
 import { expect, test } from "bun:test";
 import { createMetricsRecorder } from "../../../../src/metrics";

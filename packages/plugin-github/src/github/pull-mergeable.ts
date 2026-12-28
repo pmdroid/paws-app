@@ -1,9 +1,5 @@
-import {
-  GitHubHttpError,
-  type GitHubResponse,
-  gitHubReadFault,
-  journalCaught,
-} from "../../../../src/plugins/bundled-host";
+import { GitHubHttpError, type GitHubResponse, gitHubReadFault } from "../host-fault";
+import { journalCaught } from "../runtime";
 import { z } from "zod";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";

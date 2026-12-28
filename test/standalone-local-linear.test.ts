@@ -1,12 +1,10 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Db } from "../src/db";
-import { useLinearEngine } from "../src/linear";
 import { migratedHome } from "./helpers";
-import { linearFromSource } from "./linear-engine";
 import { ownersFolder } from "./local-folder";
 import { installPackage, PUBLIC, startLocalPaws } from "./local-paws-process";
 import { sqlRows } from "./pglite";
@@ -21,7 +19,6 @@ afterEach(async () => {
   for (const step of cleanup.splice(0).reverse()) await step();
   globalThis.fetch = realFetch;
 });
-afterAll(() => useLinearEngine(linearFromSource));
 
 type Source = {
   source: string;

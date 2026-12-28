@@ -1,4 +1,17 @@
-import type { GitHubResponse } from "../git";
+import {
+  type GitHubResponse,
+  createFakeMergeQueue,
+  createFakeReviewThreads,
+  fakeMergeReadiness,
+  fakeRequiredChecks,
+  leaveGitHubMergeQueue,
+  readPullCi,
+  readReviewThreads,
+  type FakeReviewThread,
+  type GitHubBinding,
+  type GitHubClient,
+  gitHubRepository,
+} from "../../test/github-fixture";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -25,22 +38,9 @@ import {
   unreportedReviewReplies,
   type PullFeedbackWait,
 } from "../db";
-import {
-  createFakeMergeQueue,
-  createFakeReviewThreads,
-  fakeMergeReadiness,
-  fakeRequiredChecks,
-  leaveGitHubMergeQueue,
-  readPullCi,
-  readReviewThreads,
-  type FakeReviewThread,
-  type GitHubBinding,
-  type GitHubClient,
-} from "../../packages/plugin-github/src/github";
 import { advanceMerge, type MergeCapabilities, type MergeStep } from "../merge";
 import { askSteps as rawAsk, findOpenQuestion } from "../questions";
 import { acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
-import { gitHubRepository } from "../../packages/plugin-github/src/host";
 import { mergePublication, mergePull } from "./merge-host";
 import { CI_REVIEW_WAIT_SOURCE } from "./pull-ci";
 import { handlePullComments, type PullCommentFilter } from "./pull-comments";

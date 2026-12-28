@@ -1,3 +1,4 @@
+import { followLocalChange } from "./lifecycle";
 import { recoverBoat } from "./boat-recovery";
 import { randomUUID } from "node:crypto";
 import { boatFlow } from "./boat";
@@ -11,6 +12,7 @@ import { tmpdir } from "node:os";
 import { chromium } from "@playwright/test";
 import { z } from "zod";
 import { throwawayEnvironment } from "../../../scripts/throwaway-environment";
+import { agentsYaml } from "../../../test/fixture-agents";
 import { withHomeStore } from "../../../test/helpers";
 import { installPackagedPlugin } from "../../../test/packaged-plugin";
 import { ownersFolder, gitIn } from "../../../test/local-folder";
@@ -20,6 +22,7 @@ import {
   addVmHost,
   machineEnv,
   reachable,
+  say,
 } from "../../../test/proofs/fixtures/standalone-paws";
 import { refuseNetwork } from "../../../test/proofs/fixtures/refused-network";
 import { getWorkItem } from "../../../src/db";
@@ -30,7 +33,6 @@ import { agents, installAgent, programs, reviewReadFix } from "./programs";
 const fixture = {
   "add.py": "def add(a,b):\n    return a - b\n",
   "check.py": "from add import add\nassert add(2,3)==5\nassert add(5,-1)==4\n",
-  ".agents/paws.yaml": "version: 1\n",
   ".agents/skills/review/SKILL.md":
     "---\nname: review\ndescription: Review addition\n---\nCheck the sum is correct and check.py is unchanged.",
   ".agents/closeout.yaml": `specVersion: "0.1"
@@ -66,18 +68,16 @@ async function drive(
   evidence: string,
   relay?: { node: string; url: string; token: string },
   boatKey?: string,
+  lifecycle?: string,
 ) {
   const image = process.env.PAWS_TEST_VM_IMAGE;
   const reviewerModel = relay ? model : "test-model";
-  const { path, head } = await ownersFolder(
-    join(root, "owner", "math"),
-    image || boatKey
-      ? {
-          ...fixture,
-          ".agents/paws.yaml": "version: 1\nvm:\n  resources: {cpus: 2, memory_gb: 4}\n",
-        }
-      : fixture,
-  );
+  const { path, head } = await ownersFolder(join(root, "owner", "math"), {
+    ...fixture,
+    ".agents/paws.yaml":
+      agentsYaml({ reviewer: { agent: "codex", model: reviewerModel } }) +
+      (image || boatKey ? "vm:\n  resources: {cpus: 2, memory_gb: 4}\n" : ""),
+  });
   const state = async () => [
     await gitIn(path, "rev-parse", "HEAD"),
     await gitIn(path, "status", "--porcelain=v2", "--branch"),
@@ -105,16 +105,9 @@ async function drive(
     const drivers: IssueVmDrivers = {};
     if (boatKey) await withHomeStore(home, (db) => installPackagedPlugin(db, "boat"));
     const machine = machineEnv(root, home, network.path);
-    const app = await openPaws(
-      {
-        ...machine,
-        PAWS_DEFAULT_REVIEWER_AGENT: "codex",
-        PAWS_DEFAULT_REVIEWER_MODEL: reviewerModel,
-      },
-      boatKey ? { issueVmDrivers: drivers } : undefined,
-    );
+    let app = await openPaws(machine, boatKey ? { issueVmDrivers: drivers } : undefined);
     const { send, request, paws } = app;
-    close.push(paws.stop);
+    close.push(() => app.paws.stop());
     assert.equal(app.session.mode, "local");
     const accounts = "/api/runners/agent-accounts";
     const a = await send(accounts, { agent: "codex", label: "Codex" });
@@ -156,20 +149,26 @@ async function drive(
       boatKey && relay
         ? await boatFlow({ app, root, evidence, machine, drivers, relay, boatKey, nativeFetch })
         : undefined;
-    const host =
-      boat ??
-      (await addVmHost(app, {
-        root,
-        signIn: "sk-ant-oat01-local",
-        limit: 1,
-        machines: guest?.machines,
-        steps: (command) => (!relay && command.type === "run" ? repair : []),
-        ...(guest
-          ? {}
-          : relay
-            ? { agents, programs: programs(root, relay.node, relay.url, relay.token) }
-            : { programs: () => ({ providerCli: () => review }) }),
-      }));
+    const localHost = boat
+      ? undefined
+      : await addVmHost(app, {
+          root,
+          signIn: "sk-ant-oat01-local",
+          limit: 1,
+          machines: guest?.machines,
+          steps: (command) =>
+            lifecycle && command.type === "task"
+              ? [say("Delivery confirmed.")]
+              : !relay && command.type === "run"
+                ? repair
+                : [],
+          ...(guest
+            ? {}
+            : relay
+              ? { agents, programs: programs(root, relay.node, relay.url, relay.token) }
+              : { programs: () => ({ providerCli: () => review }) }),
+        });
+    const host = boat ?? localHost!;
     if (boat) close.push(host.stop);
     else close.unshift(host.stop);
     const browser = await chromium.launch({
@@ -178,13 +177,15 @@ async function drive(
     });
     close.unshift(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    const origin = "http://127.0.0.1:" + paws.server.port;
+    const origin = () => "http://127.0.0.1:" + app.paws.server.port;
     await page.route("**/*", (route) =>
-      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+      new URL(route.request().url()).origin === origin() ? route.continue() : route.abort(),
     );
     const post = (endpoint: string) =>
-      page.waitForResponse((r) => r.url() === origin + endpoint && r.request().method() === "POST");
-    await page.goto(origin + "/dashboard/issues");
+      page.waitForResponse(
+        (r) => r.url() === origin() + endpoint && r.request().method() === "POST",
+      );
+    await page.goto(origin() + "/dashboard/issues");
     await page.locator("[data-folder-path]").fill(path);
     await page.locator("[data-folder-action=add]").click();
     const id = await page.locator("[data-local-folder]").getAttribute("data-local-folder");
@@ -204,7 +205,9 @@ async function drive(
       .object({ itemId: z.string(), key: z.string() })
       .parse(await (await start).json());
     console.log("Work", itemId);
-    await page.goto(origin + "/dashboard/issues/" + key);
+    const follow =
+      lifecycle && localHost ? await followLocalChange(app, localHost, itemId, key) : undefined;
+    await page.goto(origin() + "/dashboard/issues/" + key);
     await page.getByText("Fix integer addition", { exact: true }).first().waitFor();
     await page.screenshot({ path: join(evidence, "submitted.png") });
     const wait = async (setup: boolean) =>
@@ -251,6 +254,7 @@ async function drive(
       await page.screenshot({ path: join(evidence, "stopped.png"), fullPage: true });
     }
     assert.equal(result.state, "completed");
+    await follow?.removeGuest();
     const response = await request("/api/work/local-change?item=" + itemId);
     assert.equal(response.status, 200);
     const diff = z
@@ -286,12 +290,45 @@ async function drive(
       !!kvm ||
       (relay ? reviewReadFix(root) : await Bun.file(join(root, "read-fix")).exists());
     assert(sawFix, "Codex must read the corrected source");
-    await page.goto(origin + "/dashboard/issues/" + key);
+    await page.goto(origin() + "/dashboard/issues/" + key);
     await page.locator("input[name=newBranch]").fill("addition");
     await page.screenshot({ path: join(evidence, "diff.png") });
-    const accept = post("/api/work/local-change");
-    await page.getByRole("button", { name: "Accept as a new branch" }).click();
-    const accepted = await (await accept).json();
+    const interrupted = lifecycle === "--recover";
+    let accepted;
+    if (interrupted) {
+      assert(follow);
+      await page.goto("about:blank");
+      await follow.interrupt(home, path, head, diff.headSha);
+    } else {
+      const accept = post("/api/work/local-change");
+      await page.getByRole("button", { name: "Accept as a new branch" }).click();
+      accepted = await (await accept).json();
+      if (follow) {
+        assert.equal(accepted.outcome, "accepted");
+        assert.equal(accepted.head, diff.headSha);
+        await page.goto("about:blank");
+      }
+    }
+    const recovery = await follow?.finish(
+      () => app,
+      async () => {
+        await app.paws.stop();
+        app = await openPaws(machine);
+      },
+      diff.headSha,
+      interrupted,
+    );
+    if (follow) {
+      const repeated = await app.send("/api/work/local-change", {
+        itemId,
+        baseSha: head,
+        headSha: diff.headSha,
+        newBranch: "addition",
+      });
+      assert.equal(repeated.head, diff.headSha);
+      accepted = repeated;
+      await page.goto(origin() + "/dashboard/issues/" + key);
+    }
     const notice = page.locator("[data-local-change-accepted]");
     await notice.scrollIntoViewIfNeeded();
     assert((await notice.innerText()).includes("addition"));
@@ -313,6 +350,7 @@ async function drive(
       },
     });
     return {
+      recovery,
       kvm,
       boat: cloud,
       itemId,
@@ -353,7 +391,11 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
   const boat = process.argv[3] === "--boat";
   if (boat) assert(live && process.env.PAWS_BOAT_CONFIRM === "one-personal-issue-vm");
   const kvm = process.argv[3] === "--kvm";
-  assert(process.argv.length === (kvm || boat ? 4 : 3));
+  const lifecycle =
+    !live && ["--lifecycle", "--recover"].includes(process.argv[3] ?? "")
+      ? process.argv[3]
+      : undefined;
+  assert(process.argv.length === (kvm || boat || lifecycle ? 4 : 3));
   if (kvm) assert(process.env.PAWS_TEST_VM_IMAGE);
   const evidence =
     !live && process.env.PAWS_EVIDENCE_DIR
@@ -380,7 +422,7 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
       }
       if (!key?.startsWith("sk-or-v1-")) throw Error("Missing OpenRouter key");
       relay = await openRouter(key, kvm ? join(root, "openrouter.sock") : undefined);
-    } else driverCommand.push("--drive-scripted", evidence);
+    } else driverCommand.push("--drive-scripted", evidence, ...(lifecycle ? [lifecycle] : []));
     const child = Bun.spawn(
       kvm
         ? [
@@ -451,6 +493,7 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
     evidence,
     process.argv[2] === "--drive" ? { node: process.argv[3]!, url, token } : undefined,
     boatKey,
+    process.argv[2] === "--drive-scripted" ? process.argv[4] : undefined,
   );
   writeFileSync(join(evidence, "accepted.json"), JSON.stringify(outcome), { flag: "wx" });
 } else throw Error("Expected --live or --scripted");

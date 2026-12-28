@@ -213,7 +213,3 @@ export function* artifactPublicationReadySteps(q: Q, itemId: string) {
   ))!;
   return uploads.pending === 0;
 }
-
-export async function artifactPublicationReady(store: Db, itemId: string): Promise<boolean> {
-  return store.run((q) => artifactPublicationReadySteps(q, itemId));
-}

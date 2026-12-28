@@ -1,17 +1,15 @@
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubCredentialInput } from "./auth/types";
+import { publishedPullRequestBody, branchForIssue, githubHttpsUrl } from "../helpers";
 import {
-  publishedPullRequestBody,
-  branchForIssue,
-  githubHttpsUrl,
   defaultGitExec,
   git,
   gitFailureReason,
-  redact,
-  BranchMovedError,
-  GitCommandError,
+  isGitCommandError,
+  pushOutageCause,
   type GitExec,
-} from "../../../../src/plugins/bundled-host";
+} from "../git";
+import { BranchMovedError } from "../host-fault";
 import { ciBranchForIssue } from "./branch";
 import { repoApiPath } from "./client";
 import { moveBranchToCandidate } from "./publication";
@@ -74,8 +72,8 @@ export async function pushBranch(
   } catch (error) {
     if (error instanceof BranchMovedError) throw error;
     const denial =
-      error instanceof GitCommandError
-        ? pushDenial(redact(token, error.stderr), {
+      isGitCommandError(error) || pushOutageCause(error)
+        ? pushDenial(gitFailureReason(token, error), {
             owner: input.owner,
             repo: input.repo,
             ...(input.installationId ? { installationId: input.installationId } : {}),

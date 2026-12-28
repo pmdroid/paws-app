@@ -1,5 +1,5 @@
+import { boundGitHubHost, fakePull, type GitHubBinding } from "../../test/github-fixture";
 import { afterEach, expect, test } from "bun:test";
-import { boundGitHubHost } from "../../packages/plugin-github/src/host";
 import { JOB_KIND, publishedPullRequestBody } from "../core";
 import {
   enqueueJob,
@@ -9,7 +9,6 @@ import {
   savePullRequestDraft,
   savePullRequestText,
 } from "../db";
-import { fakePull, type GitHubBinding } from "../../packages/plugin-github/src/github";
 import { applyPullRequestDraft } from "./pull-request-text";
 import { tempStore } from "../../test/pglite";
 import { insertSavedWork } from "../../test/saved-work-item";

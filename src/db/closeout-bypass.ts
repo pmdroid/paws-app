@@ -104,16 +104,3 @@ export function* approveCloseoutBypassChecksSteps(
   }
   return true;
 }
-
-export async function approveCloseoutBypassChecks(
-  store: Db,
-  questionId: string,
-  input: {
-    checks: readonly { checkId: string; reason: string }[];
-    approvedBy: string;
-    approvedByName: string;
-    now: number;
-  },
-): Promise<boolean> {
-  return store.run((q) => approveCloseoutBypassChecksSteps(q, questionId, input));
-}

@@ -40,10 +40,7 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
   "db/runner-health-reads.ts": { count: 1, why: "permission: the runner owner is still a member" },
   "db/runner-setup-hold.ts": { count: 1, why: "credit: whose waiting work to check" },
   "db/runners.ts": { count: 7, why: "permission: the runner owner's membership, teams and name" },
-  "db/setup-facts.ts": {
-    count: 2,
-    why: "credit: a member's own work and runner; the account check compares with the payer from the rule",
-  },
+  "db/setup-facts.ts": { count: 1, why: "credit: a member's own work" },
   "db/storage-snapshots.ts": { count: 1, why: "permission: the runner owner is still a member" },
   "db/workspace-revocation.ts": {
     count: 4,

@@ -96,10 +96,10 @@ import {
   linearOrGitHubCredential,
   loadRuntime,
   startupSettings,
-  resolveAgentProfiles,
   loadEnv,
   loadSettings,
-  ignoredAgentDefaults,
+  readInstallationAgents,
+  isImplementer,
   savedVmProviderKeys,
   readVmProviderToken,
   resolveTimeLimits,
@@ -135,7 +135,6 @@ import {
   workspaceMemberUsable,
   journal,
   UnknownDatabaseError,
-  preserveAgentChoicesSteps,
   readSettingSteps,
   updateSettingSteps,
   convertConfigSettingsSteps,
@@ -268,6 +267,7 @@ import {
 import {
   activeCodeHost,
   codeHostEngineOf,
+  codeHostRuntime,
   NO_CODE_HOST,
   noRepositoryAccess,
   type CodeHostEngine,
@@ -286,7 +286,6 @@ import {
 } from "./git";
 import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
 import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
-import { hasLinearEngine, linearEngineOf, useLinearEngine } from "./linear";
 import {
   activityDetail,
   acceptGitHubDelivery,
@@ -390,7 +389,6 @@ import {
   type WebhookServer,
   type TlsServer,
 } from "./server";
-import { activeRunnerReadiness } from "./settings";
 import { createStorageUsage } from "./storage-usage";
 import {
   TRACES_EXPORT_EVERY_MS,
@@ -544,8 +542,6 @@ export type StartOptions = {
   gitHub?: CodeHostEngine;
   issueSources?: readonly IssueSource[];
   verifyStages?: OrchestratorOptions["verifyStages"];
-  /* Invariant: Run Linear from its installed package, and without Linear when there is none. Paws always starts this way; a test without it keeps the engine that it set. */
-  linearPlugin?: boolean;
   pluginChecks?: import("./settings").PluginAdministration["checks"];
   pluginGrant?: NonNullable<OrchestratorOptions["pluginHost"]>["granted"];
   server?: Bun.Server<undefined>;
@@ -704,17 +700,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     true,
     storageMode === "shared" ? () => verifySharedKey(paths.secretsDir) : undefined,
   );
-  let runtime = await loadSecretRuntime(envSource, paths)
-    .then(async (loaded) => {
-      // Invariant: Capture existing workspaces before local mode can create the first one.
-      const previous = startup.settings.env.defaults.profiles.implementer;
-      await database.store.transaction((q) => preserveAgentChoicesSteps(q, previous, Date.now()));
-      return loaded;
-    })
-    .catch(async (error: unknown) => {
-      await database.close().catch(() => undefined);
-      throw error;
-    });
+  let runtime = await loadSecretRuntime(envSource, paths).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
   const { local, closed: closedReason } = await modeAtStart(database.store, paths, startup).catch(
     async (error: unknown) => {
       await database.close().catch(() => undefined);
@@ -770,14 +759,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     githubPeople: githubSignIn || local,
     codeHost: options?.gitHub !== undefined,
     runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
-    runsLinear: (plugin) => linearEngineOf(plugin) !== null,
   }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
   });
   const { knownVm } = await import("./plugins");
-  if (options?.linearPlugin) useLinearEngine(startedPlugins.linear ?? null);
-  const hasLinear = hasLinearEngine();
+  const hasLinear = [...startedPlugins.issueSources, ...(options?.issueSources ?? [])].some(
+    ({ definition }) => definition.name === "linear",
+  );
   /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
   const codeHostEngine =
     options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
@@ -907,16 +896,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
   );
   bindInstance(store, instance.id);
-  let ignoredDefaults: string | undefined;
   try {
     await store.transaction(function* (q) {
-      yield* convertConfigSettingsSteps(q, {
-        ...SETTINGS_CONVERSION,
-        upgrade: (sections) => {
-          ignoredDefaults = ignoredAgentDefaults(sections["agents"]);
-          return SETTINGS_CONVERSION.upgrade(sections);
-        },
-      });
+      yield* convertConfigSettingsSteps(q, SETTINGS_CONVERSION);
       yield* movePluginSettingsSteps(q);
     });
   } catch (error) {
@@ -969,7 +951,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
     throw error;
   });
-  if (ignoredDefaults) journal(ignoredDefaults);
   runtime = loadRuntime(envSource);
   let refreshTelemetry: (() => Promise<void>) | undefined;
   const settingsTimer = setInterval(() => {
@@ -997,6 +978,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     db: store,
     home: runtime.env.home,
   });
+  const resolveApp = (repository: string) => appActivation.resolve(repository);
+  const gitHub = codeHostEngine?.connect({ resolve: resolveApp, host: codeHostRuntime }) ?? null;
   const setupPages =
     codeHostEngine &&
     createGitHubSetupPages({
@@ -1024,8 +1007,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     );
     repositorySweep.unref();
   }
-  const resolveApp = (repository: string) => appActivation.resolve(repository);
-  const gitHub = codeHostEngine?.connect(resolveApp) ?? null;
   const connected = () => {
     if (!gitHub) throw new Error(NO_CODE_HOST);
     return gitHub;
@@ -1423,7 +1404,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     agents: ownAgents,
     discoverModels: false,
     modelCatalog: runnerModels,
-    defaultProfiles: () => resolveAgentProfiles(loadSettings(paths.home)),
+    defaultProfiles: () => readInstallationAgents(paths.home).profiles,
     checkSignIn: false,
     root,
     repositoryAccess: runnerAccess,
@@ -1664,8 +1645,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           at: Date.now(),
         }),
       ),
-    requiredAgents: () =>
-      Object.values(resolveAgentProfiles(loadSettings(paths.home))).map((profile) => profile.agent),
+    requiredAgents: () => {
+      const { profiles } = readInstallationAgents(paths.home);
+      return profiles
+        ? [profiles.implementer.agent, profiles.reviewer.agent]
+        : installedAgents()
+            .map(({ definition }) => definition.name)
+            .filter(isImplementer);
+    },
   });
   const onlyAt = (expected: string | null): AllowedPositions => ({
     absent: expected === null,
@@ -1849,6 +1836,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearSessionStarterFor,
     sourceRepositorySuggestions,
     linearSource,
+    trackerInstall,
   } = await createSourceWiring({
     store,
     paths,
@@ -1879,8 +1867,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueSources: options?.issueSources,
     installedIssueSources: installedPlugins.issueSources,
     repositoryTracker: issueTracker,
-    linearMissing: !hasLinear,
-    linearPlugin: githubSignIn || local || options?.linearPlugin,
     linearWebhooks: true,
   });
   const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
@@ -1965,7 +1951,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              install: (workspaceId) => linearSource.install(workspaceId),
+              install: trackerInstall,
               store,
             }),
           }
@@ -2199,7 +2185,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 : Response.json({ error: "Runner control is starting." }, { status: 503 })),
           }),
       port: env.port,
-      linearWebhookSecret: async () => (await linearSource?.webhookSecrets())?.[0] ?? null,
+      linearWebhookReady: async () => (await linearSource?.webhookReady?.()) ?? false,
       ...webhookReceivers,
       db: store,
       store,
@@ -2318,8 +2304,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
-        applyToWaiting: async () => (await orchestrator?.applyAgentSettingsToWaiting()) ?? 0,
-        runnerReadiness: (agent) => activeRunnerReadiness(store, agent),
         home: paths.home,
         repos: repositories.map((value) => repositoryIdOf(value)),
         readRepositoryConfig,
@@ -2757,7 +2741,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const workspaceId = await readAlertExportWorkspaceId(store);
         await exportAlerts(store, telemetry, Date.now(), {
           workspaceId,
-          agents: resolveAgentProfiles(loadSettings(paths.home)),
+          agents: readInstallationAgents(paths.home).profiles,
         });
       });
       await enqueueJobOnce(store, {
@@ -3385,7 +3369,6 @@ if (import.meta.main || compiled()) {
   );
   const starting = startPaws(process.env, {
     refreshRepositories: true,
-    linearPlugin: true,
     restart: canStartAgain() ? () => shutdown(0, true) : undefined,
   });
   const { shutdown, stopping } = createShutdown({

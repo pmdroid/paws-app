@@ -13,7 +13,11 @@ import {
   recordItemPullRequest,
   type Db,
 } from "../src/db";
-import { linearIssueClosedEvent, parseAgentEvent, parseLinearIssueClosed } from "../src/linear";
+import {
+  linearIssueClosedEvent,
+  parseAgentEvent,
+  parseLinearIssueClosed,
+} from "../packages/plugin-linear/src/linear";
 import { closeClosedIssueTasks } from "../src/loop";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";

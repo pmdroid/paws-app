@@ -1,4 +1,5 @@
-import { type RepositoryPermission, journalCaught } from "../../../../src/plugins/bundled-host";
+import { type RepositoryPermission } from "../../../../src/plugins/api";
+import { journalCaught } from "../runtime";
 import { acquireOperationToken } from "./auth/provider";
 import type { GitHubTokenProvider } from "./auth/types";
 import type { GitHubClient } from "./types";

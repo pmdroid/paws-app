@@ -1,10 +1,8 @@
 import { journal } from "../journal";
-import { SUPPORTED_AGENTS } from "../core";
+import { RunnerAgentIdSchema } from "../runner-protocol";
 import { z } from "zod";
-import { saveSettingsSections, type ImplementerName, type PawsConfigFile } from "./file";
+import type { ImplementerName } from "./file";
 import type { EnvSource } from "./env";
-import { ENV_SETTINGS, envSetting, settingSources } from "./env-settings";
-import { queueSection, type QueueSettings } from "./queue";
 
 export type AgentProfile = {
   agent: ImplementerName;
@@ -15,12 +13,7 @@ export type AgentProfiles = {
   implementer: AgentProfile;
   reviewer: AgentProfile;
 };
-export type AgentPreset = { implementer: AgentProfile; reviewer: AgentProfile };
-export type AgentSettings = {
-  defaults: AgentProfiles;
-  presets?: Record<string, AgentPreset>;
-  retiredAgent?: boolean;
-};
+export type AgentPresets = Record<string, AgentProfiles>;
 
 const modelSchema = z
   .string()
@@ -32,98 +25,73 @@ const modelSchema = z
       !/\s/.test(value) &&
       [...value].every((char) => char.charCodeAt(0) > 31 && char.charCodeAt(0) !== 127),
   );
-export const profileSchema = z.strictObject({
-  agent: z.enum(SUPPORTED_AGENTS),
-  model: modelSchema.nullable(),
-  effort: z
-    .string()
-    .trim()
-    .min(1)
-    .max(100)
-    .regex(/^[a-zA-Z0-9_-]+$/)
-    .optional(),
-});
-export const BUNDLED_AGENT_EFFORTS = {
-  claude: ["low", "medium", "high", "xhigh", "max"],
-  codex: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
-};
+
+export const agentProfileSchema = z
+  .strictObject({
+    agent: RunnerAgentIdSchema,
+    model: modelSchema.nullable().default(null),
+    effort: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .regex(/^[a-zA-Z0-9_-]+$/)
+      .optional(),
+    fast: z.boolean().optional(),
+  })
+  .transform(({ fast: _fast, ...profile }) => profile as AgentProfile);
+
+const presetNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(40)
+  .regex(/^[a-zA-Z0-9 ._-]+$/);
+
+const presetKey = (name: string) => name.trim().toLowerCase();
+
+export const agentPresetsSchema = z
+  .record(
+    presetNameSchema,
+    z.strictObject({ implementer: agentProfileSchema, reviewer: agentProfileSchema }),
+  )
+  .superRefine((presets, context) => {
+    const names = new Set<string>();
+    for (const [name, preset] of Object.entries(presets)) {
+      const problem = names.has(presetKey(name))
+        ? "repeats another preset's name"
+        : profilesProblem(preset);
+      names.add(presetKey(name));
+      if (problem) context.addIssue({ code: "custom", path: [name], message: problem });
+    }
+  });
+
+export function presetNamed(presets: AgentPresets | undefined, name: string) {
+  return Object.entries(presets ?? {}).find(
+    ([preset]) => presetKey(preset) === presetKey(name),
+  )?.[1];
+}
 
 const RETIRED_PROFILES = {
-  helper: "Ignoring PAWS_DEFAULT_HELPER_* and agents.helper. Helpers use the workspace key.",
-  reviewer_fallback:
-    "Ignoring PAWS_DEFAULT_REVIEWER_FALLBACK_* and agents.reviewer_fallback. Reviews wait for the reviewer.",
+  helper: "Ignoring agents.helper. Helpers use the workspace key.",
+  reviewer_fallback: "Ignoring agents.reviewer_fallback. Reviews wait for the reviewer.",
 };
 const noted = new Set<string>();
+function noteOnce(key: string, message: string) {
+  if (noted.has(key)) return;
+  journal(message);
+  noted.add(key);
+}
 export function noteRetiredProfiles(agents: object) {
-  for (const [key, message] of Object.entries(RETIRED_PROFILES)) {
-    if (!Object.hasOwn(agents, key) || noted.has(key)) continue;
-    journal(message);
-    noted.add(key);
-  }
+  for (const [key, message] of Object.entries(RETIRED_PROFILES))
+    if (Object.hasOwn(agents, key)) noteOnce(key, message);
 }
-export function readDefaultProfiles(env: EnvSource): AgentProfiles {
-  for (const key of Object.keys(RETIRED_PROFILES))
-    if (Object.keys(env).some((name) => name.startsWith(`PAWS_DEFAULT_${key.toUpperCase()}_`)))
-      noteRetiredProfiles({ [key]: true });
-  function read(role: keyof AgentProfiles, fallback: ImplementerName): AgentProfile {
-    const variables = ENV_SETTINGS[role];
-    const agent = envSetting(env, role, "agent");
-    if (agent === "grok") return { agent: fallback, model: null };
-    const model = envSetting(env, role, "model");
-    const effort = envSetting(env, role, "effort");
-    if (agent === undefined) {
-      const sources = settingSources(env, role, {});
-      for (const field of [sources.model, sources.effort])
-        if (field.source === "environment")
-          throw new Error(`${field.variable} requires ${variables.agent}`);
-    }
-    const result = profileSchema.safeParse({
-      agent: agent ?? fallback,
-      model: model ?? null,
-      effort,
-    });
-    if (!result.success) {
-      const issue = result.error.issues[0]!;
-      throw new Error(`${variables[issue.path[0] as keyof typeof variables]}: ${issue.message}`);
-    }
-    const profile = result.data;
-    const efforts =
-      profile.agent === "opencode"
-        ? Object.values(BUNDLED_AGENT_EFFORTS).flat()
-        : BUNDLED_AGENT_EFFORTS[profile.agent];
-    if (profile.effort && !efforts.includes(profile.effort))
-      throw new Error(`${variables.effort} is not a supported effort for ${profile.agent}`);
-    return profile.effort === undefined ? { agent: profile.agent, model: profile.model } : profile;
-  }
-  const profiles = {
-    implementer: read("implementer", "claude"),
-    reviewer: read("reviewer", "codex"),
-  };
-  if (profiles.implementer.agent === profiles.reviewer.agent) {
-    if (envSetting(env, "reviewer", "agent") === "grok")
-      profiles.reviewer = { agent: "claude", model: null };
-    else if (envSetting(env, "implementer", "agent") === "grok")
-      profiles.implementer = { agent: "codex", model: null };
-  }
-  try {
-    validateIndependence(profiles);
-  } catch (error) {
-    throw new Error(
-      `${ENV_SETTINGS.implementer.agent}, ${ENV_SETTINGS.implementer.model}, ${ENV_SETTINGS.reviewer.agent}, ${ENV_SETTINGS.reviewer.model}: ${(error as Error).message}`,
-      { cause: error },
+export function noteIgnoredAgentVariables(env: EnvSource) {
+  if (Object.keys(env).some((name) => /^PAWS_DEFAULT_(IMPLEMENTER|REVIEWER|HELPER)_/.test(name)))
+    noteOnce(
+      "variables",
+      "Ignoring PAWS_DEFAULT_IMPLEMENTER_*, PAWS_DEFAULT_REVIEWER_* and PAWS_DEFAULT_HELPER_*. Paws reads its agents from paws.yaml.",
     );
-  }
-  return profiles;
-}
-
-export const repositoryAgentProfileSchema = profileSchema.extend({
-  model: profileSchema.shape.model.default(null),
-  fast: z.boolean().optional(),
-});
-
-export function withoutFast<T extends object>(profile: T): Omit<T, "fast"> {
-  const { fast: _fast, ...rest } = profile as T & { fast?: unknown };
-  return rest;
 }
 
 export function versionedModel(id: string) {
@@ -131,43 +99,6 @@ export function versionedModel(id: string) {
   if (match) return { family: match[2]!.toLowerCase(), version: match[1]!.split(".").map(BigInt) };
   const named = /^claude-([a-z]+)-(\d+(?:-\d+)*)$/.exec(id);
   if (named) return { family: named[1]!, version: named[2]!.split("-").map(BigInt) };
-}
-
-const settingsSchema = z.strictObject({
-  defaults: z.strictObject({
-    implementer: profileSchema,
-    reviewer: profileSchema,
-  }),
-  presets: z
-    .record(
-      z
-        .string()
-        .refine(
-          (name) =>
-            name.trim().length >= 1 && name.trim().length <= 40 && /^[a-zA-Z0-9 ._-]+$/.test(name),
-        ),
-      z.strictObject({ implementer: profileSchema, reviewer: profileSchema }),
-    )
-    .optional(),
-});
-
-export function parseAgentSettings(value: unknown): AgentSettings {
-  const settings = settingsSchema.parse(value);
-  const names = new Set<string>();
-  for (const name of Object.keys(settings.presets ?? {})) {
-    const key = name.trim().toLowerCase();
-    if (names.has(key)) throw new Error(`Duplicate preset: ${name}`);
-    names.add(key);
-  }
-  for (const [name, preset] of Object.entries(settings.presets ?? {})) {
-    try {
-      validateIndependence(preset);
-    } catch (error) {
-      throw new Error(`Preset ${name}: ${(error as Error).message}`, { cause: error });
-    }
-  }
-  validateIndependence(settings.defaults);
-  return settings;
 }
 
 const REVIEW_PATHS: Partial<Record<ImplementerName, "review command" | "ACP reviewer">> = {
@@ -178,126 +109,17 @@ const REVIEW_PATHS: Partial<Record<ImplementerName, "review command" | "ACP revi
 
 export const reviewPath = (agent: ImplementerName) => REVIEW_PATHS[agent];
 
-function validateIndependence(profiles: AgentProfiles): void {
-  const { reviewer } = profiles;
-  if (REVIEW_PATHS[reviewer.agent] === undefined)
-    throw new Error(`Paws has no review path for ${reviewer.agent}; choose another reviewer`);
+export function profilesProblem({
+  implementer,
+  reviewer,
+}: Partial<AgentProfiles>): string | undefined {
+  if (reviewer && REVIEW_PATHS[reviewer.agent] === undefined)
+    return `Paws has no review path for ${reviewer.agent}; choose another reviewer`;
   if (
-    profiles.implementer.agent === profiles.reviewer.agent &&
-    profiles.implementer.model === profiles.reviewer.model
-  ) {
-    throw new Error("Implementer and reviewer must use different agents or different models");
-  }
-}
-
-export function readAgentSettings(config: PawsConfigFile): AgentSettings {
-  return structuredClone(config.agentSettings ?? { defaults: config.deploymentDefaults.profiles });
-}
-
-export function resolveAgentProfiles(config: PawsConfigFile): AgentProfiles {
-  const { implementer, reviewer } = readAgentSettings(config).defaults;
-  return { implementer, reviewer };
-}
-
-export function parseAgentSettingsSection(
-  section: unknown,
-  profiles: AgentProfiles,
-): AgentSettings | null {
-  const agents = section as
-    | {
-        implementer?: unknown;
-        defaults?: Record<string, Partial<AgentProfile>>;
-        presets?: Record<string, Partial<AgentPreset>>;
-      }
-    | undefined;
-  let retiredAgent =
-    agents?.implementer === "grok" ||
-    Object.values(agents?.defaults ?? {}).some((profile) => profile?.agent === "grok");
-  if (!agents?.presets) return retiredAgent ? { defaults: profiles, retiredAgent } : null;
-  const presets = Object.fromEntries(
-    Object.entries(agents.presets).map(([name, preset]) => {
-      const role = (key: keyof AgentPreset): Partial<AgentProfile> => {
-        const saved = preset[key];
-        if (saved?.agent !== "grok") return { model: null, ...withoutFast(saved ?? {}) };
-        retiredAgent = true;
-        return profiles[key];
-      };
-      const implementer = role("implementer"),
-        reviewer = role("reviewer");
-      if (
-        (preset.implementer?.agent === "grok" || preset.reviewer?.agent === "grok") &&
-        implementer.agent === reviewer.agent
-      )
-        return [name, { implementer: profiles.implementer, reviewer: profiles.reviewer }];
-      return [name, { implementer, reviewer }];
-    }),
-  );
-  const result = parseAgentSettings({ defaults: profiles, presets });
-  return retiredAgent ? { ...result, retiredAgent } : result;
-}
-
-export function ignoredAgentDefaults(section: unknown): string | undefined {
-  const defaults = (section as { defaults?: Record<string, Partial<AgentProfile>> } | undefined)
-    ?.defaults;
-  const dropped: string[] = [];
-  for (const key of ["reviewer_fallback", "helper"]) {
-    if (!defaults || !Object.hasOwn(defaults, key)) continue;
-    const { agent, model } = defaults[key] ?? {};
-    const values = [agent, model].map((value) => (typeof value === "string" ? value : null));
-    dropped.push(`agents.defaults.${key}=${JSON.stringify(values)}`);
-  }
-  if (dropped.length) return `Ignored saved agent defaults ${dropped.join(", ")}`;
-}
-
-export function agentsSection(current: unknown, input: AgentSettings): Record<string, unknown> {
-  const settings = parseAgentSettings(input);
-  const {
-    defaults: previousDefaults,
-    presets: _presets,
-    allowed: _allowed,
-    failover_context: _failoverContext,
-    ...rest
-  } = (typeof current === "object" && current !== null ? current : {}) as Record<string, unknown>;
-  const legacyDefaults = { ...(previousDefaults as Record<string, unknown> | undefined) };
-  if (rest.implementer === "grok") delete rest.implementer;
-  for (const [key, profile] of Object.entries(legacyDefaults))
-    if ((profile as Partial<AgentProfile> | null)?.agent === "grok") delete legacyDefaults[key];
-  delete legacyDefaults.reviewer_fallback;
-  delete legacyDefaults.helper;
-  return {
-    ...rest,
-    ...(Object.keys(legacyDefaults).length ? { defaults: legacyDefaults } : {}),
-    ...(settings.presets && Object.keys(settings.presets).length > 0
-      ? {
-          presets: Object.fromEntries(
-            Object.entries(settings.presets).map(([name, preset]) => [
-              name,
-              {
-                implementer: profileSection(preset.implementer),
-                reviewer: profileSection(preset.reviewer),
-              },
-            ]),
-          ),
-        }
-      : {}),
-  };
-}
-
-export function writeAgentSettings(
-  path: string,
-  input: AgentSettings,
-  queue?: QueueSettings,
-): Promise<void> {
-  return saveSettingsSections(path, (stored) => ({
-    agents: agentsSection(stored["agents"], input),
-    ...(queue === undefined ? {} : { queue: queueSection(queue) }),
-  }));
-}
-
-function profileSection(profile: AgentProfile): Record<string, unknown> {
-  return {
-    agent: profile.agent,
-    ...(profile.model === null ? {} : { model: profile.model }),
-    ...(profile.effort === undefined ? {} : { effort: profile.effort }),
-  };
+    implementer &&
+    reviewer &&
+    implementer.agent === reviewer.agent &&
+    implementer.model === reviewer.model
+  )
+    return "Implementer and reviewer must use different agents or different models";
 }

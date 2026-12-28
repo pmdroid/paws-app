@@ -2,7 +2,7 @@ import { api, type RouteEntry } from "./entry";
 
 export const SETTINGS_ROUTES: RouteEntry[] = [
   api("GET PUT POST DELETE", "/api/settings/helpers", "canonical", "src/helper-models", {
-    view: "agents",
+    view: "helpers",
     sample: "/api/settings/helpers",
     member: 403,
   }),
@@ -28,7 +28,7 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   }),
   api("*", "/api/settings/*", "preserved", "src/settings"),
   ...[
-    "agents",
+    "queue",
     "brief",
     "brief/preview",
     "findings",

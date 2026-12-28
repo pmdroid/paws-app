@@ -1,6 +1,4 @@
-import "../linear-engine";
-import { useFixtureSettings } from "../fixture-agent-defaults";
-import { writeAgentSettings } from "../fixture-agent-defaults";
+import { agentsYaml, writeInstallationAgents } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -8,7 +6,7 @@ import { basename, join, resolve } from "node:path";
 import { systemClock, WORK_ITEM_STATES } from "../../src/core";
 import { createCloseoutGate } from "../../src/closeout";
 import { useGitReader } from "../../src/closeout-spec";
-import { type AgentSettings } from "../../src/config";
+import type { AgentProfiles } from "../../src/config";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -91,23 +89,18 @@ items:
 const reviewInstruction = "LOCAL_REVIEW_SENTINEL: verify the complete issue acceptance criteria.";
 const issueBody = "ACCEPTANCE_SENTINEL: preserve archived rows when the team answers yes.";
 const token = "local-fake-token";
-async function scenario(
-  name: string,
-  reviewerText = "[]",
-  implementer = "claude",
-  settings?: AgentSettings,
-) {
+async function scenario(name: string, reviewerText = "[]", agents: Partial<AgentProfiles> = {}) {
   const dir = join(evidenceRoot, name);
   const pawsRoot = join(dir, "paws");
   const bare = join(dir, "origin.git");
   const seed = join(dir, "seed");
   mkdirSync(pawsRoot, { recursive: true });
-  useFixtureSettings(pawsRoot, `[agents]\nimplementer = "${implementer}"\n`);
-  if (settings) await writeAgentSettings(pawsRoot, settings);
+  writeInstallationAgents(pawsRoot, agents);
   await git("init", "--bare", "-b", "main", bare);
   await git("clone", bare, seed);
   mkdirSync(join(seed, ".agents/skills/local-review"), { recursive: true });
   writeFileSync(join(seed, ".agents/closeout.yaml"), policy);
+  writeFileSync(join(seed, ".agents/paws.yaml"), agentsYaml(agents));
   writeFileSync(join(seed, ".agents/skills/local-review/SKILL.md"), reviewInstruction);
   writeFileSync(
     join(seed, "check.test.ts"),
@@ -371,9 +364,6 @@ async function scenario(
 try {
   const fresh = await startPaws({
     ...localEnv(process.env.PAWS_HOME!),
-    PAWS_DEFAULT_IMPLEMENTER_AGENT: "claude",
-    PAWS_DEFAULT_IMPLEMENTER_MODEL: "opus",
-    PAWS_DEFAULT_IMPLEMENTER_EFFORT: "medium",
     PAWS_DEFAULT_CI_FIX_ATTEMPTS: "4",
   });
   try {
@@ -388,8 +378,8 @@ try {
       typeof health === "object" && health !== null && "ok" in health && health.ok === true;
     const page = await local.request("/dashboard");
     const pageText = await page.text();
-    const agentSettingsResponse = await local.request("/api/settings/agents");
-    const { defaults, merge } = (await agentSettingsResponse.json()) as Record<string, unknown>;
+    const queueSettingsResponse = await local.request("/api/settings/queue");
+    const { merge } = (await queueSettingsResponse.json()) as Record<string, unknown>;
     const webhook = await fetch(`${origin}/webhooks/linear`, {
       method: "POST",
       headers: ownPage(origin),
@@ -413,32 +403,13 @@ try {
     );
     observe("documented root URL opens the dashboard", rootResponse.ok, rootResponse.status);
     observe(
-      "fresh instance exposes the environment defaults through agent settings",
-      agentSettingsResponse.ok &&
-        Bun.deepEquals(defaults, {
-          implementer: {
-            agent: "claude",
-            model: "opus",
-            effort: "medium",
-            source: { variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT" },
-            sources: {
-              agent: { source: "environment", variable: "PAWS_DEFAULT_IMPLEMENTER_AGENT" },
-              model: { source: "environment", variable: "PAWS_DEFAULT_IMPLEMENTER_MODEL" },
-              effort: { source: "environment", variable: "PAWS_DEFAULT_IMPLEMENTER_EFFORT" },
-            },
-          },
-          reviewer: {
-            agent: "codex",
-            model: null,
-            source: { variable: "PAWS_DEFAULT_REVIEWER_AGENT" },
-            sources: {},
-          },
-        }) &&
+      "fresh instance shows the environment's limit for fixing checks",
+      queueSettingsResponse.ok &&
         Bun.deepEquals(merge, {
           ciFixAttempts: 4,
           source: { source: "environment", variable: "PAWS_DEFAULT_CI_FIX_ATTEMPTS" },
         }),
-      { defaults, merge },
+      { merge },
     );
   } finally {
     await fresh.stop();
@@ -512,11 +483,9 @@ try {
       states: malformed.states,
       merges: malformed.merged.length,
     });
-    const codex = await scenario("codex", "[]", "codex", {
-      defaults: {
-        implementer: { agent: "codex", model: "test-codex-implementer" },
-        reviewer: { agent: "codex", model: "test-codex-reviewer" },
-      },
+    const codex = await scenario("codex", "[]", {
+      implementer: { agent: "codex", model: "test-codex-implementer" },
+      reviewer: { agent: "codex", model: "test-codex-reviewer" },
     });
     observe(
       "advertised Codex implementer completes independent review",
@@ -529,7 +498,9 @@ try {
           .map((launch) => launch.profile),
       },
     );
-    const incompatible = await scenario("same-model", "[]", "codex");
+    const incompatible = await scenario("same-model", "[]", {
+      implementer: { agent: "codex", model: null },
+    });
     observe(
       "same-model reviewer is rejected before implementation",
       incompatible.merged.length === 0 &&

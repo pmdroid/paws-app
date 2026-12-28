@@ -5,13 +5,7 @@ import { type Db, type Q, type Steps } from "./db";
 import { INSTANCE_DEAD_MS } from "./instances";
 import { getWorkItemSteps } from "./items";
 import { jsonField } from "./json-text";
-import {
-  claimNextJobSteps,
-  completeJobSteps,
-  emitJobReady,
-  enqueueJobOnceSteps,
-  type Job,
-} from "./jobs";
+import { claimNextJobSteps, completeJobSteps, enqueueJobOnceSteps, type Job } from "./jobs";
 
 export function commandDeliveryQueue(instanceId: string): string {
   return `${JOB_KIND.command}.deliver:${instanceId}`;
@@ -98,19 +92,6 @@ export function* forwardCommandSteps(
     inserted ||= enqueued.inserted;
   }
   return { owners, inserted };
-}
-
-export async function forwardCommandAsync(
-  store: Db,
-  self: string,
-  command: WorkCommand,
-  now = Date.now(),
-): Promise<string[]> {
-  const { owners, inserted } = await store.transaction((q) =>
-    forwardCommandSteps(q, self, command, now),
-  );
-  if (inserted) emitJobReady(store);
-  return owners;
 }
 
 function deliveryOf(job: Job): DeliveredCommand | null {

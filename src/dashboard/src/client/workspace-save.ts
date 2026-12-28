@@ -54,8 +54,6 @@ function createBar(region: HTMLElement, prefix: string) {
   };
   const count = () => {
     const current = fields();
-    for (const field of parent.querySelectorAll<HTMLElement>("[data-saved-value]"))
-      if (current.has(field.id)) original.set(field.id, field.dataset.savedValue!);
     changes.clear();
     for (const [key, value] of current) if (original.get(key) !== value) changes.set(key, value);
     for (const key of original.keys()) if (!current.has(key)) changes.set(key, "");
@@ -63,11 +61,7 @@ function createBar(region: HTMLElement, prefix: string) {
   };
   const edited = (event: Event) => {
     const target = event.target as HTMLInputElement;
-    if (
-      target.form?.id !== form &&
-      !target.closest('[data-settings="add-preset"], [data-settings="remove-preset"]')
-    )
-      return;
+    if (target.form?.id !== form) return;
     if (!state.busy) state = { busy: null };
     else editedWhileSaving = true;
     changes.set(target.id, "");
@@ -75,18 +69,6 @@ function createBar(region: HTMLElement, prefix: string) {
   };
   parent.addEventListener("input", edited, true);
   parent.addEventListener("change", edited, true);
-  parent.addEventListener(
-    "click",
-    (event) => {
-      if (
-        (event.target as Element).closest(
-          '[data-settings="add-preset"], [data-settings="remove-preset"]',
-        )
-      )
-        edited(event);
-    },
-    true,
-  );
   parent.addEventListener(
     "submit",
     (event) => {
@@ -115,7 +97,6 @@ function createBar(region: HTMLElement, prefix: string) {
       return;
     }
     state = { ...next };
-    if (next.error && parent.querySelector("[data-saved-value]")) return count();
     if (!changes.size && !next.busy) original = fields();
     paint();
   };

@@ -124,7 +124,7 @@ export type RunnerServiceOptions = {
   eventKey: Buffer;
   secretsDir?: string;
   discoverModels?: boolean;
-  defaultProfiles?: () => AgentProfiles;
+  defaultProfiles?: () => AgentProfiles | undefined;
   modelCatalog?: ReturnType<typeof createRunnerModelCatalog>;
   checkSignIn?: boolean;
   providerPilot?: Parameters<typeof createRunnerWork>[0]["providerPilot"];

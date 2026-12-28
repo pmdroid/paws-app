@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { createLinearFileTransfer, type FetchLike, type LinearClient } from "../src/linear";
+import {
+  createLinearFileTransfer,
+  type FetchLike,
+  type LinearClient,
+} from "../packages/plugin-linear/src/linear";
 
 const ASSET = "https://uploads.linear.app/workspace/file";
 const SIGNED = "https://storage.example.com/bucket/file?signature=private";

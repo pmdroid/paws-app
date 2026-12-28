@@ -11,7 +11,7 @@ import {
   listJobs,
   type Db,
 } from "../src/db";
-import { createIntakePollSource, createLinearClient } from "../src/linear";
+import { createIntakePollSource, createLinearClient } from "../packages/plugin-linear/src/linear";
 import { attachOrchestrator } from "../src/loop";
 import { MERGE_REVIEW_REASON } from "../src/merge";
 import {

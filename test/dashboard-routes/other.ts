@@ -88,7 +88,7 @@ export const OTHER_ROUTES: RouteEntry[] = [
   ...[
     ["/webhooks", "src/server", 404],
     ["/webhooks/*", "src/server", 404],
-    ["/webhooks/linear", "src/linear", 404],
+    ["/webhooks/linear", "src/source-wiring", 404],
     ["/webhooks/github", "src/server", 404],
     ["/webhooks/events/:workspace/:source", "src/extensions", 404],
     ["/webhooks/issues/*", "src/issue-intake", 404],

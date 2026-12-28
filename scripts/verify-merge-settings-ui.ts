@@ -35,7 +35,7 @@ const server = Bun.serve({
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === "/api/auth/session") return localSessionResponse("ui-fixture");
-    if (path === "/api/settings/agents") return Response.json({ merge: { ciFixAttempts: 3 } });
+    if (path === "/api/settings/queue") return Response.json({ merge: { ciFixAttempts: 3 } });
     if (path === "/api/runners")
       return Response.json({ setupRequired: false, workspaceReady: true, runners: [] });
     if (path === "/api/settings/merging" && request.method === "PUT")

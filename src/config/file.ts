@@ -1,7 +1,6 @@
 import { SUPPORTED_AGENTS } from "../core";
 import { loadDeploymentDefaults, type DeploymentDefaults } from "./env";
 import { parseBriefTemplates } from "./brief";
-import { parseAgentSettingsSection, type AgentSettings } from "./agents";
 
 import {
   MAIN_MOVED,
@@ -34,10 +33,6 @@ export const IMPLEMENTERS = SUPPORTED_AGENTS;
 
 export type ImplementerName = (typeof IMPLEMENTERS)[number] | "grok";
 
-export type AgentsConfig = {
-  implementer: ImplementerName;
-};
-
 export function isImplementer(value: string): value is (typeof IMPLEMENTERS)[number] {
   return (IMPLEMENTERS as readonly string[]).includes(value);
 }
@@ -46,9 +41,7 @@ export function isImplementer(value: string): value is (typeof IMPLEMENTERS)[num
  * secret itself.
  */
 export type PawsConfigFile = {
-  agents: AgentsConfig;
   deploymentDefaults: DeploymentDefaults;
-  agentSettings?: AgentSettings;
   mergeOrder?: MergeOrder;
   mainMoved?: MainMoved;
   ignoredMergeOverrides?: true;
@@ -68,10 +61,7 @@ export type PawsConfigFile = {
 };
 
 export function emptyConfigFile(defaults = loadDeploymentDefaults()): PawsConfigFile {
-  return {
-    agents: { implementer: defaults.profiles.implementer.agent },
-    deploymentDefaults: defaults,
-  };
+  return { deploymentDefaults: defaults };
 }
 
 export function loadSettings(home: string, defaults = readSettingsDefaults(home)): PawsConfigFile {
@@ -91,8 +81,6 @@ export function configFromSections(
     if (isTable(value)) assignTable(config, name.toLowerCase(), value);
   const skills = parseProjectSkills(sections["skills"]);
   if (skills.length > 0) config.projectSkills = skills;
-  const settings = parseAgentSettingsSection(sections["agents"], defaults.profiles);
-  if (settings !== null) config.agentSettings = settings;
   const brief = parseBriefTemplates(sections["brief"]);
   if (brief.template !== null) config.briefTemplate = brief.template;
   Object.assign(config, parseMergeTables(sections["merge"]));

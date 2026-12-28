@@ -63,12 +63,11 @@ import {
   DEFAULT_HOST,
   DEFAULT_PORT,
   loadRuntime,
-  loadSettings,
-  resolveAgentProfiles,
+  readInstallationAgents,
   pawsPaths,
 } from "../config";
 import { createFollowUpRoute, saveFindingGroupSteps } from "../follow-ups";
-import { webhookChecksNeeded } from "../linear";
+import { webhookChecksNeeded } from "../config";
 import {
   AGENTS_API_PATH,
   FINDING_ISSUE_PATH,
@@ -107,7 +106,7 @@ import {
   FINDING_SETTINGS_PATH,
   HOOK_SETTINGS_PATH,
   SKILL_SETTINGS_PATH,
-  handleAgentSettingsRequest,
+  handleQueueSettingsRequest,
   REQUIRED_ACCOUNTS_PATH,
   handleRequiredAccountsRequest,
   handleMergeSettingsRequest,
@@ -147,7 +146,7 @@ import {
   STORAGE_USAGE_PATH,
   STORAGE_USAGE_REFRESH_PATH,
   TIME_LIMIT_SETTINGS_PATH,
-  type AgentSettingsOptions,
+  type QueueSettingsOptions,
   type BriefSettingsOptions,
   type StorageUsageSettingsOptions,
   type SkillSettingsOptions,
@@ -313,7 +312,7 @@ export type ServerOptions = {
   ) => Promise<Response | null>;
   hostname?: string;
   port?: number;
-  linearWebhookSecret?: string | null | (() => Promise<string | null>);
+  linearWebhookReady?: () => Promise<boolean>;
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
   linearMissing?: boolean;
@@ -357,7 +356,7 @@ export type ServerOptions = {
   connectedApp?: (request: Request) => Promise<Response> | undefined;
   hootIntegration?: (request: Request) => Promise<Response>;
   hootInstalled?: boolean;
-  agentSettings?: Omit<AgentSettingsOptions, "csrfToken"> & {
+  agentSettings?: Omit<QueueSettingsOptions, "csrfToken"> & {
     readRunValues?: (
       identifier: string,
       workspaceId?: string,
@@ -420,9 +419,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     );
   const hostname = options.hostname ?? DEFAULT_HOST;
   const port = options.port ?? DEFAULT_PORT;
-  const linearSecret = options.linearWebhookSecret ?? null;
-  const linearWebhookSecret =
-    typeof linearSecret === "function" ? linearSecret : async () => linearSecret;
   const codeHost = options.codeHost;
   const enabled = options.webhooks ?? webhookChecksNeeded();
   const webhooks = typeof enabled === "function" ? enabled : () => enabled;
@@ -433,8 +429,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
     linearWebhook: async () =>
       webhooks() &&
       Boolean(
-        await linearWebhookSecret().catch((error: unknown) => {
-          journalCaught(error, "serve.health.linearWebhookSecret", null);
+        await options.linearWebhookReady?.().catch((error: unknown) => {
+          journalCaught(error, "serve.health.linearWebhookReady", null);
           return null;
         }),
       ),
@@ -694,6 +690,15 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   return withReloadTls(server, reloadTls);
 }
 
+function setupAgentsFile(home: string): NonNullable<SetupResponse["agentsFile"]> {
+  const { path, error, example } = readInstallationAgents(pawsPaths(home).home);
+  return {
+    path,
+    ...(error === undefined ? {} : { problem: error }),
+    ...(example === undefined ? {} : { example }),
+  };
+}
+
 function closedResponse(request: Request, reason: string): Response | null {
   const { pathname } = new URL(request.url);
   if (pathname === "/health" && request.method === "GET") return null;
@@ -865,7 +870,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             (path === ISSUE_VM_MEMBERS_PATH ||
               path === ISSUE_VM_ORDER_PATH ||
               path === ISSUE_VM_SPEND_PATH ||
-              path === "/api/settings/agents" ||
               path === PLUGINS_SETTINGS_PATH ||
               path === EXPERIMENTAL_SETTINGS_PATH ||
               path === ITEM_LIMIT_SETTINGS_PATH) &&
@@ -962,7 +966,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               : yield* viewerAccountNeedsSteps(q, workspaceId, userId)),
             issueVms: yield* canCreateIssueVmSteps(q, { ...viewer, providers }),
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
-            ...(admin ? { helperKey: yield* hasHelperKeySteps(q, workspaceId) } : {}),
+            ...(admin
+              ? {
+                  helperKey: yield* hasHelperKeySteps(q, workspaceId),
+                  agentsFile: setupAgentsFile(
+                    loadRuntime(secrets.statusEnv ?? process.env).env.home,
+                  ),
+                }
+              : {}),
           };
         });
         return Response.json(setup, { headers: setupHeaders });
@@ -1372,7 +1383,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return Response.json({ error: "Workspace admin required." }, { status: 403 });
     const home = secrets.agentSettings?.home;
-    const agents = home === undefined ? undefined : resolveAgentProfiles(loadSettings(home));
+    const agents = home === undefined ? undefined : readInstallationAgents(home).profiles;
     return Response.json([
       ...(await readAlerts(
         secrets.store,
@@ -1474,6 +1485,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return handleRequiredAccountsRequest(request, {
       store: secrets.store,
       home: secrets.agentSettings.home,
+      ...(secrets.installedAgents
+        ? {
+            installed: () => secrets.installedAgents!().map(({ definition }) => definition.name),
+          }
+        : {}),
       csrfToken,
       principal,
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
@@ -1614,16 +1630,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     };
     const settings =
-      (await handleAgentSettingsRequest(request, {
+      (await handleQueueSettingsRequest(request, {
         ...shared,
-        ...(principal &&
-          secrets.store && {
-            workspaceChoice: {
-              store: secrets.store,
-              workspaceId: principal.workspaceId,
-              userId: principal.userId,
-            },
-          }),
         ...(principal === undefined ? {} : { role: principal.role }),
       })) ??
       (await handleBriefSettingsRequest(request, {

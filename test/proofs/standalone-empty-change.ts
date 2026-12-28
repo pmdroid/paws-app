@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { getWorkItemSteps } from "../../src/db";
 import { findOpenQuestion } from "../../src/questions";
+import { agentsYaml, CLAUDE_ONLY } from "../fixture-agents";
 import { folderState, ownersFolder } from "../local-folder";
 import { refuseNetwork } from "./fixtures/refused-network";
 import {
@@ -31,7 +32,7 @@ export default {
     const closers: (() => Promise<unknown>)[] = [];
     try {
       const folder = await ownersFolder(join(process.env.PAWS_VERIFY_ROOT!, "owner", "widgets"), {
-        ".agents/paws.yaml": "version: 1\n",
+        ".agents/paws.yaml": agentsYaml(CLAUDE_ONLY),
         ".agents/closeout.yaml":
           'specVersion: "0.1"\nitems:\n  - id: readme\n    kind: command\n    gate: beforePR\n    exec: ["test", "-f", "README.md"]\n    timeoutSeconds: 60\n',
       });
@@ -39,8 +40,6 @@ export default {
       const home = await homeWithClaude(root);
       const paws = await openPaws({
         ...machineEnv(root, home, network.path),
-        PAWS_DEFAULT_REVIEWER_AGENT: "claude",
-        PAWS_DEFAULT_REVIEWER_MODEL: "claude-sonnet-5-6",
       });
       closers.push(paws.paws.stop);
       const { store } = paws.paws;

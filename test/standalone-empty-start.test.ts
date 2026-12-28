@@ -1,18 +1,13 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentsYaml } from "./fixture-agents";
 import { CODE_NEEDS_REPOSITORY } from "../src/core";
 import { createHash } from "node:crypto";
-import {
-  chooseWorkspaceAgentSteps,
-  createAgentAccount,
-  insertPluginPackageSteps,
-  workspaceAgentChoiceSteps,
-  type Db,
-} from "../src/db";
+import { createAgentAccount, insertPluginPackageSteps, syncSteps, type Db } from "../src/db";
 import { startPaws } from "../src/index";
-import { itemAgentSteps, itemAgentWaitSteps } from "../src/loop/workspace-agent";
+import { itemAgentWaitSteps, itemProfilesSteps } from "../src/loop/workspace-agent";
 import { openRunnerDaemon } from "../src/runner-daemon";
 import { migratedHome, withHomeStore } from "./helpers";
 import { installPackagedPlugin } from "./packaged-plugin";
@@ -193,8 +188,6 @@ test("work saved in a Paws without a coding agent waits, and the first installed
   });
   expect(work.status).toBe(201);
   const itemId = work.body.itemId as string;
-  expect(await first.store.run((q) => itemAgentWaitSteps(q, itemId))).toBe("Add a coding agent");
-
   await installSampleAgent(first.store);
   expect(await setup(first)).toBe("restart");
   await first.stop();
@@ -202,12 +195,9 @@ test("work saved in a Paws without a coding agent waits, and the first installed
   const again = await started(env);
   expect(await setup(again)).toBe("ready");
   expect((await again.read("/api/agents")).body.agents).toMatchObject([
-    { id: "sample-agent", supports: { presets: false, sharedKeys: false } },
+    { id: "sample-agent", supports: { accountRules: false, sharedKeys: false } },
   ]);
   expect(await again.store.run((q) => itemAgentWaitSteps(q, itemId))).toBeNull();
-  expect(await again.store.run((q) => itemAgentSteps(q, itemId))).toMatchObject({
-    profile: { agent: "sample-agent" },
-  });
   await seed(again.store, (q) =>
     q.orm.insert(q.t.run).values({
       id: "run",
@@ -222,46 +212,55 @@ test("work saved in a Paws without a coding agent waits, and the first installed
   expect((await again.read("/api/setup")).body.plugins).toBeUndefined();
 }, 90_000);
 
-test("a workspace on Claude keeps it next to an installed agent until an admin chooses the other", async () => {
+const agentIds = (store: Db, workspaceId: string) =>
+  store.run((q) => syncSteps(() => q.workspaceAgents?.(workspaceId).map(({ id }) => id)));
+
+test("a question uses the agent that the installation's paws.yaml names, not another installed one", async () => {
   const home = await migratedHome();
   await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
   const env = localEnv(home);
+  const path = join(home, "paws.yaml");
   const first = await started(env);
-  const { workspaceId, userId } = first.session;
-  const selected = async ({ store }: typeof first) =>
-    (await store.run((q) => workspaceAgentChoiceSteps(q, workspaceId))).selected?.agent;
-  const choose = ({ store }: typeof first, agent: string) =>
-    store.transaction(function* (q) {
-      const { revision } = yield* workspaceAgentChoiceSteps(q, workspaceId);
-      return yield* chooseWorkspaceAgentSteps(q, { workspaceId, userId }, { agent, revision }, 1);
-    });
-  expect(await choose(first, "claude")).toBe(200);
+  const { workspaceId } = first.session;
+  expect((await first.read("/api/setup")).body.agentsFile).toMatchObject({
+    path,
+    problem: expect.stringContaining("that file does not exist"),
+    example: expect.stringContaining("implementer:"),
+  });
+  const work = await first.send("/api/work", question);
+  const agents = ({ store }: typeof first) =>
+    store.run((q) =>
+      itemProfilesSteps(q, work.body.itemId as string, undefined, {
+        home,
+        readsRepositories: true,
+      }),
+    );
+  expect(await agents(first)).toContain("that file does not exist");
+  writeFileSync(path, agentsYaml({ implementer: { agent: "sample-agent", model: null } }));
+  expect((await first.read("/api/setup")).body.agentsFile).toEqual({ path });
+  expect(await agents(first)).toContain(
+    "names sample-agent as the implementer, and that agent isn't installed",
+  );
   await installSampleAgent(first.store);
   await first.stop();
 
   const again = await started(env);
-  expect(await selected(again)).toBe("claude");
-  expect(await choose(again, "sample-agent")).toBe(200);
-  expect(await selected(again)).toBe("sample-agent");
+  expect(await agentIds(again.store, workspaceId)).toEqual(["claude", "sample-agent"]);
+  expect(await agents(again)).toMatchObject({
+    profiles: { implementer: { agent: "sample-agent" } },
+  });
   await again.stop();
 
   const off = await started({ ...env, PAWS_PLUGINS: "off" });
-  const choice = await off.store.run((q) => workspaceAgentChoiceSteps(q, workspaceId));
-  expect(choice.agents).toEqual([]);
-  expect(choice.reason).toBeString();
+  expect(await agentIds(off.store, workspaceId)).toEqual([]);
 }, 90_000);
 
-test("our package for Claude or Codex leaves one agent per ID, the admin's choice and no agent that was gone", async () => {
+test("our package for Claude or Codex leaves one agent per ID and no agent that was gone", async () => {
   const home = await migratedHome();
   await withHomeStore(home, (db) => installPackagedPlugin(db, "opencode"));
   const env = localEnv(home);
   const first = await started(env);
-  const { workspaceId, userId } = first.session;
-  await first.store.transaction(function* (q) {
-    const { revision } = yield* workspaceAgentChoiceSteps(q, workspaceId);
-    const chosen = { agent: "opencode", revision };
-    return yield* chooseWorkspaceAgentSteps(q, { workspaceId, userId }, chosen, 1);
-  });
+  const { workspaceId } = first.session;
   const claude = SAMPLE_AGENT.replace("Provider()", 'Provider("claude")');
   for (const [id, code] of [
     ["claude", claude],
@@ -271,9 +270,7 @@ test("our package for Claude or Codex leaves one agent per ID, the admin's choic
   await first.stop();
 
   const again = await started(env);
-  const choice = await again.store.run((q) => workspaceAgentChoiceSteps(q, workspaceId));
-  expect(choice.agents.map(({ id }) => id)).toEqual(["claude", "opencode"]);
-  expect(choice.selected?.agent).toBe("opencode");
+  expect(await agentIds(again.store, workspaceId)).toEqual(["claude", "opencode"]);
   const { plugins } = (await again.read("/api/settings/plugin-packages")).body as {
     plugins: { id: string }[];
   };

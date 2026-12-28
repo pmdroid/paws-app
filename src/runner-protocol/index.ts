@@ -281,8 +281,6 @@ export {
   retiredAgentAccess,
   accessCredentialExpiry,
   RunnerAgentCredentialFilesSchema,
-  ClaudeOAuthTokenSchema,
-  claudeTokenHealth,
   RunnerAgentCredentialReceiptSchema,
   RunnerAgentCredentialUploadSchema,
   RunnerCredentialRefreshRequestSchema,

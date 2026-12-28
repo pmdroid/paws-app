@@ -69,11 +69,9 @@ export default {
     const comment = proof.github.comments.get(1)?.at(-1)?.body ?? "";
     proof.expect("the closing comment names the issue", comment.includes(ACME.identifier), comment);
     proof.expect(
-      "the Paws branch is deleted with the App token",
-      proof.github.calls.some(
-        (call) => call.method === "DELETE" && call.path.endsWith(`/git/refs/heads/${branch}`),
-      ),
-      proof.github.calls.filter((call) => call.method === "DELETE"),
+      "the Paws branch is deleted at its published head",
+      proof.github.deletedBranches.includes(`refs/heads/${branch}`),
+      proof.github.deletedBranches,
     );
     proof.expect(
       "The session got a final response and the issue moved to completed",

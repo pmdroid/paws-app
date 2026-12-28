@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { statfsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { HostDiskFullError, isDiskFullText, sharedWithPlugins } from "../core";
+import { HostDiskFullError, isDiskFullText } from "../core";
 import { journal, journalCaught } from "../journal";
 import { gitTempDirectory } from "./temp";
 import { GitCommandError, type GitExec } from "./types";
@@ -88,10 +88,10 @@ type Run = (argv: string[], cwd?: string) => Promise<{ stdout: string }>;
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/;
 const LOCK_POLL_MS = 100;
 
-const publications = sharedWithPlugins("git.publications", () => ({
+const publications = {
   root: null as string | null,
   queues: new Map<string, Promise<unknown>>(),
-}));
+};
 
 export function usePublicationRepositories(root: string | null): void {
   publications.root = root;

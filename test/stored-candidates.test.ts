@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { getItemCandidate, recordItemCandidate } from "../src/db";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../src/core";
-import { BranchMovedError } from "../src/git";
+import { isCodeHostError } from "../src/plugins";
 import {
   pushBranch,
+  deleteRemoteBranch,
   readBranchTip,
   readRef,
   type GitHubClient,
@@ -25,7 +26,8 @@ const MAIN = "a".repeat(40);
 const CANDIDATE = "b".repeat(40);
 const tokenProvider = { mode: "app" as const, tokenFor: async () => "ghs_test" };
 
-function fakeRefs(branches: Record<string, string>) {
+function fakeRefs(branches: Record<string, string>, race?: string) {
+  const updates: { name: string; beforeOid: string; afterOid: string; force: boolean }[] = [];
   const calls: string[] = [];
   const client: GitHubClient = {
     async request({ method, path, body }) {
@@ -38,30 +40,61 @@ function fakeRefs(branches: Record<string, string>) {
           ? { status: 200, body: { object: { sha: sha.toUpperCase(), type: "commit" } } }
           : { status: 404, body: { message: "Not Found" } };
       }
+      if (method === "GET" && route === "") return { status: 200, body: { node_id: "app-id" } };
       if (method === "GET") return { status: 404, body: { message: "Not Found" } };
       const { ref, sha } = body as { ref?: string; sha: string };
       if (method === "POST" && route === "/git/refs" && ref) {
-        branches[ref.replace("refs/heads/", "")] = sha;
+        const branch = ref.replace("refs/heads/", "");
+        if (race) branches[branch] = race;
+        if (branches[branch]) return { status: 422, body: {} };
+        branches[branch] = sha;
         return { status: 201, body: {} };
       }
-      const moved = /^\/git\/refs\/heads\/(.+)$/.exec(route);
-      if (method === "PATCH" && moved) {
-        branches[moved[1]!] = sha;
-        return { status: 200, body: {} };
+      if (method === "POST" && route === "/graphql") {
+        const {
+          query,
+          variables: { input },
+        } = body as {
+          query: string;
+          variables: {
+            input: { repositoryId: string; clientMutationId: string; refUpdates: typeof updates };
+          };
+        };
+        expect(query).toContain("updateRefs(");
+        expect(input.repositoryId).toBe("app-id");
+        expect(input.refUpdates).toHaveLength(1);
+        const update = input.refUpdates[0]!;
+        updates.push(update);
+        const branch = update.name.replace("refs/heads/", "");
+        if (race) branches[branch] = race;
+        if (branches[branch] !== update.beforeOid)
+          return { status: 200, body: { errors: [{ message: "ref changed" }] } };
+        if (update.afterOid === "0".repeat(40)) delete branches[branch];
+        else branches[branch] = update.afterOid;
+        return {
+          status: 200,
+          body: { data: { updateRefs: { clientMutationId: input.clientMutationId } } },
+        };
       }
       return { status: 404, body: { message: "Not Found" } };
     },
   };
-  return { client, calls, branches };
+  return { client, calls, branches, updates };
 }
 
 const noGit = async () => {
   throw new Error("git must not run");
 };
 
-function publish(client: GitHubClient, candidate: string, expected: string | null = null) {
+function publish(
+  client: GitHubClient,
+  candidate: string,
+  expected: string | null = null,
+  branch?: string,
+) {
   return pushBranch({
     expected,
+    ...(branch ? { branch } : {}),
     worktree: "/paws/repos/acme/app.git",
     candidate,
     client,
@@ -98,7 +131,10 @@ test("a stored candidate publishes through the refs API without git", async () =
   const moved = "c".repeat(40);
   await publish(github.client, moved, CANDIDATE);
   expect(github.branches["paws/acme-1"]).toBe(moved);
-  expect(github.calls.at(-1)).toBe("PATCH /repos/acme/app/git/refs/heads/paws/acme-1");
+  expect(github.calls.at(-1)).toBe("POST /graphql");
+  expect(github.updates).toEqual([
+    { name: "refs/heads/paws/acme-1", beforeOid: CANDIDATE, afterOid: moved, force: true },
+  ]);
 
   github.calls.length = 0;
   await publish(github.client, moved, CANDIDATE);
@@ -109,10 +145,93 @@ test("a branch whose tip differs from the expected head is not moved", async () 
   const theirs = "d".repeat(40);
   const github = fakeRefs({ main: MAIN, "paws/acme-1": theirs });
   const error = await publish(github.client, CANDIDATE, MAIN).catch((caught: unknown) => caught);
-  expect(error).toBeInstanceOf(BranchMovedError);
-  expect((error as BranchMovedError).tip).toBe(theirs);
+  expect(isCodeHostError(error)).toBe(true);
+  expect(error).toMatchObject({ code: "branch_moved", tip: theirs });
   expect(github.branches["paws/acme-1"]).toBe(theirs);
   expect(github.calls.some((call) => !call.startsWith("GET "))).toBe(false);
+});
+
+test("a stored candidate never overwrites a push between reading and updating a ref", async () => {
+  const theirs = "d".repeat(40);
+  for (const previous of [MAIN, null]) {
+    const github = fakeRefs(previous ? { "paws/acme-1": previous } : {}, theirs);
+    const error = await publish(github.client, CANDIDATE, previous).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toMatchObject({ code: "branch_moved", tip: theirs });
+    expect(github.branches["paws/acme-1"]).toBe(theirs);
+  }
+});
+
+test("a stored candidate cannot resurrect a deleted ref or update an unknown tip", async () => {
+  const github = fakeRefs({});
+  await expect(publish(github.client, CANDIDATE, MAIN)).rejects.toMatchObject({
+    code: "branch_moved",
+    tip: null,
+  });
+  await expect(publish(github.client, "0".repeat(40))).rejects.toThrow();
+  expect(github.calls.every((call) => call.startsWith("GET "))).toBe(true);
+  const methods: string[] = [];
+  const client: GitHubClient = {
+    async request({ method }) {
+      methods.push(method);
+      return { status: 200, body: { object: { sha: null } } };
+    },
+  };
+  await expect(publish(client, CANDIDATE)).rejects.toThrow();
+  expect(methods).toEqual(["GET"]);
+});
+
+test("stored candidates on linked branches require a fast-forward and an exact tip", async () => {
+  const github = fakeRefs({ "feature/linked": MAIN });
+  await publish(github.client, CANDIDATE, MAIN, "feature/linked");
+  expect(github.updates).toEqual([
+    { name: "refs/heads/feature/linked", beforeOid: MAIN, afterOid: CANDIDATE, force: false },
+  ]);
+});
+
+test("cleanup only removes the exact Paws tip and leaves concurrent work alone", async () => {
+  const theirs = "d".repeat(40);
+  for (const branch of ["paws/acme-1", "paws-ci/acme-1"]) {
+    for (const race of [undefined, theirs]) {
+      const github = fakeRefs({ [branch]: CANDIDATE }, race);
+      await deleteRemoteBranch({
+        client: github.client,
+        owner: "acme",
+        repo: "app",
+        tokenProvider,
+        branch,
+        expected: CANDIDATE,
+      });
+      expect(github.branches[branch]).toBe(race);
+      expect(github.updates).toEqual([
+        {
+          name: "refs/heads/" + branch,
+          beforeOid: CANDIDATE,
+          afterOid: "0".repeat(40),
+          force: false,
+        },
+      ]);
+    }
+  }
+});
+
+test("cleanup skips a missing lease, a stale lease and non-Paws branches", async () => {
+  const github = fakeRefs({ "paws/acme-1": CANDIDATE, main: MAIN });
+  const clean = (branch: string, expected: string) =>
+    deleteRemoteBranch({
+      client: github.client,
+      owner: "acme",
+      repo: "app",
+      tokenProvider,
+      branch,
+      expected,
+    });
+  await clean("paws/acme-1", "");
+  await clean("paws/acme-1", MAIN);
+  await clean("main", MAIN);
+  expect(github.branches).toEqual({ "paws/acme-1": CANDIDATE, main: MAIN });
+  expect(github.calls.every((call) => call.startsWith("GET "))).toBe(true);
 });
 
 test("a refused branch move fails the publication", async () => {
@@ -288,4 +407,20 @@ test("a hidden checkpoint is checked through the API and starts on its parent", 
     },
   };
   await expect(storedCheckpointStart(failing, checkpoint, [MAIN], signal)).rejects.toThrow(/502/);
+});
+
+test("a matching stored CI candidate is not proof that Paws published it", async () => {
+  const branch = "paws-ci/acme-1";
+  for (const github of [
+    fakeRefs({ [branch]: CANDIDATE }),
+    fakeRefs({}, CANDIDATE),
+    fakeRefs({ [branch]: MAIN }, CANDIDATE),
+  ]) {
+    const expected = github.branches[branch] === MAIN ? MAIN : null;
+    await expect(publish(github.client, CANDIDATE, expected, branch)).rejects.toMatchObject({
+      code: "branch_moved",
+      tip: CANDIDATE,
+    });
+    expect(github.branches[branch]).toBe(CANDIDATE);
+  }
 });

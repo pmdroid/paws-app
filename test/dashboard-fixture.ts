@@ -1,5 +1,4 @@
 import { ownAgents } from "./plugin-sources";
-import "./linear-engine";
 import { TEST_VMS } from "./vm-providers";
 import { createCostsHandler } from "../src/costs";
 import { useMemorySettings } from "../src/config";
@@ -17,7 +16,7 @@ import {
   syncWorkspaceMember,
 } from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
-import { createLinearSource } from "../src/linear";
+import { createLinearSource } from "../packages/plugin-linear/src/linear";
 import { wireSourceHost } from "./wire-sources";
 
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";

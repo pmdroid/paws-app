@@ -13,7 +13,7 @@ import {
   type Db,
 } from "../src/db";
 import { saveFollowUpsSteps, type FollowUpKind } from "../src/follow-ups";
-import { createFakeTracker, createLinearIssueProvider } from "../src/linear";
+import { createFakeTracker, createLinearIssueProvider } from "../packages/plugin-linear/src/linear";
 import {
   createFakeIssueProvider,
   fakeIssueProviderDefinition,

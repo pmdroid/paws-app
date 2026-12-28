@@ -82,6 +82,7 @@
         "reviewer": true,
         "reviewer_fallback": true,
         "helper": true,
+        "presets": true,
         "routing": true,
         "google_ai_plan": {
           "type": "boolean"

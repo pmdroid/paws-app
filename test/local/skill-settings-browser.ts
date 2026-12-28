@@ -57,14 +57,8 @@ const server = Bun.serve({
         role: "admin",
         audit: async () => {},
       }))!;
-    if (url.pathname === "/api/settings/agents")
-      return Response.json({
-        defaults: {
-          implementer: { agent: "claude", model: null },
-          reviewer: { agent: "codex", model: null },
-        },
-        merge: { closeoutAfterUpdate: false, ciFixAttempts: 3 },
-      });
+    if (url.pathname === "/api/settings/queue")
+      return Response.json({ merge: { closeoutAfterUpdate: false, ciFixAttempts: 3 } });
     if (url.pathname === "/api/agents")
       return Response.json({ admin: true, agents: bundledAgents });
     if (url.pathname === "/api/runners/models") return Response.json({ catalogs: [] });

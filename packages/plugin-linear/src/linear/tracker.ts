@@ -14,11 +14,7 @@ import { createLinearMergeReads } from "./merge-context";
 import { createLinearRepositoryMethods, type LinearRepositoryAdapter } from "./repositories";
 import { isRecord, readNumber, readString } from "./read";
 import { schedulingMetadata } from "./scheduling";
-import type {
-  DependencyEdge,
-  EpicSnapshot,
-  LinearSubIssue,
-} from "../../../../src/plugins/bundled-host";
+import type { DependencyEdge, EpicSnapshot, SubIssue } from "../../../../src/plugins/api";
 import type { StatusUpdate } from "./types";
 
 const CHILDREN_QUERY = `query IssueSnapshot($id: String!, $after: String) {
@@ -178,7 +174,7 @@ function createUnlabelledTracker(client: LinearClient, starts?: IssueStartReads)
     readIssueClosures: createIssueClosureReads(client),
     readBriefIssue: (identifier, options) => readLinearBriefIssue(client, identifier, options),
     async loadEpic(linearIssueId) {
-      const children = new Map<string, LinearSubIssue & { sort: number | null }>();
+      const children = new Map<string, SubIssue & { sort: number | null }>();
       const cursors = new Set<string>();
       let after: string | null = null;
       let snapshot: EpicSnapshot | null = null;

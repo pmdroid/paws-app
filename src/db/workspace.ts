@@ -149,14 +149,6 @@ export function* workspaceUserIdForLinearUserSteps(q: Q, linearUserId: string) {
   return row?.id ?? null;
 }
 
-export function* workspaceUserContactSteps(q: Q, userId: string) {
-  const { workspaceUser: u } = q.t;
-  const row = yield* q.one(
-    q.orm.select({ name: u.name, email: u.email }).from(u).where(eq(u.id, userId)),
-  );
-  return row ?? null;
-}
-
 export function* workspaceMemberSteps(q: Q, workspaceId: string, userId: string) {
   const { workspaceMember: m, workspaceUser: u, workspaceUserTeam: team } = q.t;
   const row = yield* q.one(
@@ -574,10 +566,6 @@ export function* workspaceOrganizationIdsSteps(q: Q, limit: number) {
     q.orm.select({ id: w.linearOrganizationId }).from(w).orderBy(asc(w.id)).limit(limit),
   );
   return rows.flatMap((row) => (row.id === null ? [] : [row.id]));
-}
-
-export async function workspaceOrganizationIds(store: Db, limit: number): Promise<string[]> {
-  return store.run((q) => workspaceOrganizationIdsSteps(q, limit));
 }
 
 export function* listWorkspaceIdsSteps(q: Q) {

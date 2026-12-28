@@ -1,4 +1,3 @@
-import { journalCaught } from "../../../../src/plugins/bundled-host";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   activityKey,
@@ -31,10 +30,6 @@ type SignatureInput = {
   secret: string | null;
   rawBody: string | Uint8Array;
 };
-
-export const WEBHOOK_CURSOR = "linear:webhook";
-
-export const WEBHOOK_SESSION_CURSOR = "linear:webhook-session";
 
 function checkLinearHmac(input: SignatureInput): SignatureCheck {
   if (input.signature === null || input.signature.length === 0) {
@@ -80,8 +75,7 @@ function readTimestamp(rawBody: string): number | null {
   try {
     const parsed: unknown = JSON.parse(rawBody);
     return isRecord(parsed) ? readNumber(parsed, "webhookTimestamp") : null;
-  } catch (caughtError1) {
-    journalCaught(caughtError1, "webhook.readTimestamp.parse", null);
+  } catch {
     return null;
   }
 }
@@ -94,8 +88,7 @@ export function parseAgentEvent(
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawBody);
-  } catch (caughtError2) {
-    journalCaught(caughtError2, "webhook.parseAgentEvent.parse", null);
+  } catch {
     return null;
   }
   if (!isRecord(parsed)) return null;

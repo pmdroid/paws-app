@@ -1,7 +1,7 @@
 import { assetPath, compiled } from "../assets";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentsConfig } from "../config";
+import type { ImplementerName } from "../config";
 
 export type AgentRole = "implementer" | "reviewer";
 
@@ -22,12 +22,6 @@ const AUTO_APPROVE = new Set(["--always-approve", "--yolo"]);
 const BINS: Record<AgentRole, string> = {
   implementer: CLAUDE_AGENT_ACP_BIN,
   reviewer: CODEX_ACP_BIN,
-};
-
-export type OpencodeCommand = {
-  command: string;
-  args: string[];
-  error: string | null;
 };
 
 export function pawsPackageRoot(start: string = import.meta.dir): string {
@@ -78,19 +72,12 @@ export function resolveAdapter(
   env: NodeJS.ProcessEnv = process.env,
   override?: AdapterCommand,
   root?: string,
-  agents?: AgentsConfig,
-  selected?: AgentsConfig["implementer"],
+  selected?: ImplementerName,
 ): AdapterCommand {
-  if ((selected ?? (role === "implementer" ? agents?.implementer : undefined)) === "grok")
-    throw new Error("Grok is no longer supported by this runner.");
+  if (selected === "grok") throw new Error("Grok is no longer supported by this runner.");
   if (override?.command) return { command: override.command, args: override.args ?? [] };
-  const implementer =
-    selected ?? (role === "reviewer" ? "codex" : (agents?.implementer ?? "claude"));
-  if (implementer === "opencode") {
-    const resolved = resolveOpencodeCommand(root);
-    if (resolved.error) throw new Error(resolved.error);
-    return { command: resolved.command, args: resolved.args };
-  }
+  const implementer = selected ?? (role === "reviewer" ? "codex" : "claude");
+  if (implementer === "opencode") return resolveOpencodeCommand(root);
   if (implementer === "codex") return fromPinnedOrEnv(env, "PAWS_CODEX_ACP", "reviewer", root);
   return fromPinnedOrEnv(env, "PAWS_CLAUDE_ACP", "implementer", root);
 }
@@ -107,12 +94,11 @@ export function rejectAutoApprove(args: readonly string[]): void {
 export function resolveOpencodeCommand(
   packageRoot: string = pawsPackageRoot(),
   runnerBase: string = RUNNER_BASE,
-): OpencodeCommand {
+): AdapterCommand {
   const args = [...OPENCODE_AGENT_ARGS];
   rejectAutoApprove(args);
   const launcher = installedLauncher(packageRoot, OPENCODE_ACP_BIN, runnerBase);
-  if (launcher) return { command: launcher, args, error: null };
-  return { command: OPENCODE_ACP_BIN, args, error: null };
+  return { command: launcher ?? OPENCODE_ACP_BIN, args };
 }
 
 function fromPinnedOrEnv(

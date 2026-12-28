@@ -12,7 +12,7 @@ import {
   listOutbox,
   type Db,
 } from "../db";
-import { PushOutageError } from "../git";
+import { CodeHostError } from "../plugins";
 import { findOpenQuestion, getQuestion } from "../questions";
 import {
   PUSH_OUTAGE_QUESTION_MS,
@@ -20,6 +20,7 @@ import {
   holdPush,
   parkForPushOutage,
   pushRefused,
+  pushOutageCause,
   pushWorked,
 } from "./push-outage";
 import { tempStore } from "../../test/pglite";
@@ -75,12 +76,14 @@ async function attempt(
   if (!job) return null;
   try {
     await holdPush(db, REPOSITORY, job.id);
-    if (pushes(job.id) === "refused") throw new PushOutageError(["push"], DENIED);
+    if (pushes(job.id) === "refused")
+      throw new Error("push failed", { cause: new CodeHostError("push_outage", DENIED) });
     await pushWorked(db, REPOSITORY, now);
     await setJob(db, job.id, { status: "done" });
     return { id: job.id, pushed: true };
-  } catch (error) {
-    if (!(error instanceof PushOutageError)) throw error;
+  } catch (caught) {
+    const error = pushOutageCause(caught);
+    if (!error) throw caught;
     const outage = await pushRefused(db, {
       repository: REPOSITORY,
       error,
