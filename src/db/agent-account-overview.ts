@@ -1,7 +1,7 @@
 import { providerUsageSteps } from "./account-provider-usage";
 import { agentAuthFailureSteps } from "./agent-auth";
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
-import { AgentAccountError, listAgentBindingsSteps } from "./agent-accounts";
+import { AgentAccountError, listAgentBindingsSteps, OLD_KEY_METHOD } from "./agent-accounts";
 import {
   agentCredentialSecretJoin,
   putAgentCredentialSecretSteps,
@@ -20,6 +20,8 @@ export type AgentAccountOverview = {
   enabled: boolean;
   signingIn: boolean;
   signInMethod?: "google-ai-plan";
+  /* Invariant: Set only on an API key: the provider it belongs to, or the method of a key from before providers. */
+  keyMethod?: string;
   googleTermsAccepted?: true;
   credential: { refreshedAt: number; runner: string | null } | null;
   usage: {
@@ -49,6 +51,7 @@ export function* agentAccountOverviewSteps(
         position: a.position,
         extraUsage: a.extraUsage,
         enabled: a.enabled,
+        auth: a.auth,
         signInMethod: a.signInMethod,
         googleTermsAcceptedAt: a.googleTermsAcceptedAt,
         signedOut: s.ciphertext,
@@ -134,6 +137,7 @@ export function* agentAccountOverviewSteps(
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
+    ...(row.auth === "api_key" ? { keyMethod: row.signInMethod ?? OLD_KEY_METHOD } : {}),
     ...(row.googleTermsAcceptedAt === null ? {} : { googleTermsAccepted: true as const }),
     ...(row.signInMethod === "google-ai-plan"
       ? {
@@ -184,6 +188,7 @@ export function* orderAgentAccountsSteps(
         and(
           eq(a.workspaceId, input.workspaceId),
           eq(a.agent, input.agent),
+          sql`${a.auth} IS DISTINCT FROM 'api_key'`,
           isNull(a.removedAt),
           input.ownerUserId === undefined ? undefined : eq(a.ownerUserId, input.ownerUserId),
         ),
@@ -265,7 +270,7 @@ export function* signOutAgentAccountSteps(
   yield* q.exec(
     q.orm
       .update(a)
-      .set({ signInMethod: null, modelPin: null, routeRevision: sql`${a.routeRevision} + 1` })
+      .set({ signInMethod: null, routeRevision: sql`${a.routeRevision} + 1` })
       .where(eq(a.id, row.id)),
   );
 }

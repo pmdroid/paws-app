@@ -267,7 +267,7 @@ export function createAgentProviderRegistry(options: {
 
 /* Why: Only the runner uses it, to renew a Codex sign-in. */
 export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
-export { defineApiKeySignIn } from "./key-check";
+export { defineKeyCheck } from "./key-check";
 
 export {
   runVmProviderContract,

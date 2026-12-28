@@ -13,8 +13,7 @@ function installedAgentView(provider: AgentProvider): InstalledAgent {
   const signIns = among(SUPPORTED_AGENTS)
     ? provider.signIns
     : provider.signIns.filter(
-        (method) =>
-          method.kind !== "browser" && method.id === provider.defaultSignIn[method.billing],
+        (method) => method.kind !== "browser" && method.id === provider.defaultSignIn.subscription,
       );
   const models = declaredModels(provider);
   return {
@@ -23,14 +22,11 @@ function installedAgentView(provider: AgentProvider): InstalledAgent {
     signIns: signIns.map((method) => ({
       id: method.id,
       kind: method.kind,
-      billing: method.billing,
-      ...(method.kind === "api-key" ? { vendor: method.vendor } : {}),
       ...(method.kind === "token" ? { help: method.help } : {}),
     })),
     ...(models ? { models } : {}),
     supports: {
       accountRules: among(SUPPORTED_AGENTS),
-      sharedKeys: among(SUPPORTED_AGENTS),
       extraUsage: among(SUPPORTED_AGENTS),
       skills: among(SKILL_AGENTS),
       hooks: among(HOOK_AGENTS),

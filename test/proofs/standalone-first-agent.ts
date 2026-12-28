@@ -1,20 +1,8 @@
-import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
-import { JOB_KIND } from "../../src/core";
-import {
-  getWorkItemSteps,
-  listOpenQuestions,
-  listWorkItems,
-  standaloneTeamId,
-  type Q,
-} from "../../src/db";
-import { startPaws } from "../../src/index";
-import { ISSUE_VM_SWEEP_JOB } from "../../src/issue-vm";
+import { getWorkItemSteps, listOpenQuestions, listWorkItems } from "../../src/db";
 import { setupLink } from "../../src/onboarding";
-import { WORKSPACE_COOKIE } from "../../src/workspace";
 import { readAgentList } from "../../src/runner-protocol";
 import { openRunnerAgents } from "../../src/runner-runtime";
 import { declaredProgram, installPackage } from "../agent-package";
@@ -23,11 +11,16 @@ import { migratedHome, withHomeStore } from "../helpers";
 import { installPackagedPlugin } from "../packaged-plugin";
 import { runPluginCli } from "../../src/plugin-packages";
 import { ADMIN_TRAILER, gitForGitHub, gitHubOverFetch } from "./fixtures/github-over-fetch";
+import {
+  connectGitHub,
+  openWithGitHub,
+  PUBLIC,
+  type OpenedWithGitHub,
+} from "./fixtures/standalone-github";
 import { machineEnv, reachable, spaced, waitCalmly } from "./fixtures/standalone-paws";
 import { startVmHost, type PawsAddresses } from "./fixtures/standalone-vms";
 import type { Proof } from "./harness";
 
-const PUBLIC = "https://paws.example";
 const PRICES = ["https://models.dev", "https://openrouter.ai"];
 const PACKAGE = { package: "@acme/paws-sample-agent", version: "0.2.0" };
 const GITHUB = "@pmdroid/paws-plugin-github";
@@ -79,85 +72,6 @@ function npm(url: URL): Response | null {
     : new Response(null, { status: 404 });
 }
 
-const pending = ({ t }: Q, queue: string) =>
-  and(eq(t.job.queue, queue), eq(t.job.status, "pending"));
-
-async function open(env: Record<string, string>) {
-  const paws = await startPaws(env);
-  let cookie = "";
-  let csrf = "";
-  const ask = (path: string, init: RequestInit = {}) =>
-    fetch(`http://127.0.0.1:${paws.server.port}${path}`, {
-      redirect: "manual",
-      ...init,
-      headers: {
-        ...{ host: new URL(PUBLIC).host, origin: PUBLIC, "x-paws-csrf": csrf, cookie },
-        ...(init.headers as Record<string, string>),
-      },
-    });
-  const session = async () => {
-    const found = (await (await ask("/api/auth/session")).json()) as Record<string, string>;
-    csrf = found["csrfToken"] ?? "";
-    return { workspaceId: found["workspaceId"]!, userId: found["userId"]! };
-  };
-  return {
-    ...paws,
-    ask,
-    session,
-    async signIn(path: string, fields?: Record<string, string>) {
-      const begun = fields
-        ? await ask("/setup", {
-            method: "POST",
-            headers: { "content-type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({
-              ...fields,
-              token: new URL(path, PUBLIC).searchParams.get("token")!,
-            }).toString(),
-          })
-        : await ask(path);
-      const state = new URL(begun.headers.get("location")!).searchParams.get("state");
-      cookie = begun.headers.get("set-cookie")!.split(";")[0]!;
-      const done = await ask(`/auth/github/callback?state=${state}&code=fixture`);
-      cookie = done.headers
-        .getSetCookie()
-        .find((value) => value.startsWith(`${WORKSPACE_COOKIE}=`))!
-        .split(";")[0]!;
-      return await session();
-    },
-    async send(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
-      const answer = await ask(path, {
-        method,
-        headers: { "content-type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      const text = await answer.text();
-      assert(answer.ok, `${method} ${path}: ${answer.status} ${text}`);
-      return JSON.parse(text);
-    },
-    // Why: The scheduler looks every 30 seconds. The proof has it look now instead of waiting.
-    async look() {
-      for (const queue of [JOB_KIND.schedulerTick, ISSUE_VM_SWEEP_JOB, "runner.models.refresh"])
-        await paws.store.run((q) =>
-          q.exec(q.orm.update(q.t.job).set({ runAt: Date.now() }).where(pending(q, queue))),
-        );
-    },
-  };
-}
-type Opened = Awaited<ReturnType<typeof open>>;
-
-async function connectGitHub({ ask, send }: Opened, workspaceId: string) {
-  const setup = "/api/workspaces/github-setup";
-  const { authorizationUrl } = await send(setup, {});
-  const state = new URL(authorizationUrl).searchParams.get("state");
-  const back = await ask(`/auth/github-app/callback?state=${state}&code=fixture`);
-  assert.equal(back.status, 303, await back.text());
-  const { setupId, installationId, repositories } = await send(setup);
-  const mappings = repositories.map(({ repository }: { repository: string }) => ({
-    ...{ repository, teamId: standaloneTeamId(workspaceId) },
-  }));
-  await send(setup, { setupId, installationId, mappings }, "PUT");
-}
-
 // Why: The computer's own installer runs as root on a real VM. Here it only writes what that one leaves behind.
 function installer(root: string) {
   const agents = openRunnerAgents({
@@ -184,7 +98,12 @@ const AGENTS = {
 };
 
 type Closers = (() => Promise<unknown>)[];
-async function addMachine({ send }: Opened, root: string, memberUserId: string, closers: Closers) {
+async function addMachine(
+  { send }: OpenedWithGitHub,
+  root: string,
+  memberUserId: string,
+  closers: Closers,
+) {
   const accounts = "/api/runners/agent-accounts";
   const account = await send(accounts, { agent: "sample-agent", label: "Sample" });
   await send(`${accounts}/${account.id}/token`, { token: "sample" }, "PUT");
@@ -219,6 +138,7 @@ export default {
     "src/plugins/**",
     "src/loop/workspace-agent.ts",
     "test/proofs/fixtures/github-over-fetch.ts",
+    "test/proofs/fixtures/standalone-github.ts",
     "test/proofs/fixtures/standalone-vms.ts",
   ],
   summary:
@@ -255,9 +175,10 @@ export default {
         PAWS_PUBLIC_TLS: "proxy",
         PAWS_PUBLIC_URL: PUBLIC,
       };
-      const setupOf = async (paws: Opened) => (await paws.send("/api/setup")).plugins?.agent;
+      const setupOf = async (paws: OpenedWithGitHub) =>
+        (await paws.send("/api/setup")).plugins?.agent;
 
-      const empty = await open(env);
+      const empty = await openWithGitHub(env);
       closers.push(empty.stop);
       const link = new URL(setupLink(join(home, "secrets"), PUBLIC));
       const admin = await empty.signIn(link.pathname + link.search, github.fields);
@@ -288,7 +209,7 @@ export default {
       );
       proof.expect("paws plugin install takes the GitHub plugin", added === 0, said);
 
-      const first = await open(env);
+      const first = await openWithGitHub(env);
       closers.push(first.stop);
       await first.signIn("/auth/github");
       await connectGitHub(first, admin.workspaceId);
@@ -297,9 +218,9 @@ export default {
         brief: "Write the shelf count to widgets.txt.",
         ...{ repository: "acme/widgets" },
       });
-      const itemOf = async (paws: Opened) =>
+      const itemOf = async (paws: OpenedWithGitHub) =>
         (await paws.store.run((q) => getWorkItemSteps(q, itemId)))!;
-      const askedOf = async (paws: Opened) =>
+      const askedOf = async (paws: OpenedWithGitHub) =>
         (await listOpenQuestions(paws.store)).find((asks) => asks.itemId === itemId);
       const lookFirst = spaced(first.look);
       await waitCalmly(proof, "Paws asks about the missing agent", async () => {
@@ -333,7 +254,7 @@ export default {
       // Why: The reviewer is another agent, and its plugin is a package too.
       await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
 
-      const again = await open(env);
+      const again = await openWithGitHub(env);
       closers.push(again.stop);
       await again.signIn("/auth/github");
       const ready = await setupOf(again);

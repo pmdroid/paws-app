@@ -1,6 +1,7 @@
 import { ownAgent, ownAgents } from "./plugin-sources";
 import { runnerAgentSignInRefusal, runnerAgentSignIns } from "../src/agent-auth";
-const modes = (agent: string) => runnerAgentSignIns(ownAgent(agent));
+// Why: Every agent also takes a key, but that belongs to an inference provider and not to the agent.
+const modes = (agent: string) => [...runnerAgentSignIns(ownAgent(agent)), "api_key" as const];
 import { SUPPORTED_AGENTS } from "../src/core";
 import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
@@ -165,7 +166,7 @@ test("the matrix names every agent, sign-in and command type that carries an acc
   }
   expect(Object.keys(LAUNCH_PATHS).sort()).toEqual(launchPaths.toSorted());
   expect(runnerAgentSignInRefusal(ownAgent("claude"), "central")).toBe(
-    "Claude accounts can't sign in with a browser sign-in. Use a setup token or an API key.",
+    "Claude accounts can't sign in with a browser sign-in. Use a setup token.",
   );
 });
 
@@ -386,8 +387,7 @@ describePglite((connect) => {
             now: NOW,
             blob: JSON.stringify(apiKey(agent)),
             auth: "api_key",
-            signInMethod: "openrouter",
-            modelPin: "vendor/test:free",
+            signInMethod: "north",
           }),
         ),
       ).toBe("written");

@@ -26,6 +26,7 @@ import {
   insertQueuedItem,
   insertRunnerExecutionUsageSteps,
   postgresDb,
+  providerKeyAccountsSteps,
   putWorkspaceUser,
   recordLinearInstallation,
   recordRunnerAccountCapability,
@@ -65,7 +66,7 @@ import { pluginStopMessage, runRunnerWorker } from "../src/runner-worker";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { OWN_KEY_INFERENCE } from "./inference-catalogue";
+import { OWN_KEY_INFERENCE, testInferenceProviders } from "./inference-catalogue";
 import { waitFor } from "./wait-for";
 import { repositoryBinding } from "./repository-binding";
 import { workspaceSettings } from "./plugin-values";
@@ -203,16 +204,8 @@ for (const [kind, program] of [
           ...base.definition,
           settings: workspaceSettings({ label: { type: "string" } }),
         },
-        signIns: [
-          kind === "pasted token" ? pasted : device,
-          {
-            kind: "api-key" as const,
-            id: "key",
-            billing: "api_key" as const,
-            vendor: "Sample",
-            check: async (key: string) => key === "sample-key-private",
-          },
-        ],
+        inference: OWN_KEY_INFERENCE.agent(AGENT)!,
+        signIns: [kind === "pasted token" ? pasted : device],
       };
       const installed = createAgentProviderRegistry({
         builtins: [],
@@ -274,6 +267,9 @@ for (const [kind, program] of [
           now,
           agentAuth,
           plugins: () => provider,
+          agents: () => [provider],
+          inferenceProviders: testInferenceProviders(["sample-key-private"], OWN_KEY_INFERENCE)
+            .providers,
         });
         const send = async (method: string, path = "", body?: unknown) => {
           const response = (await api(
@@ -288,10 +284,14 @@ for (const [kind, program] of [
           expect(response.status).toBeLessThan(300);
           return JSON.parse(text);
         };
-        const { id: accountId } = await send("POST", "", { agent: AGENT, label: "Mine" });
-        if (kind === "api key")
-          await send("PUT", `/${accountId}/api-key`, { key: "sample-key-private" });
-        else if (kind === "pasted token")
+        let accountId: string;
+        if (kind === "api key") {
+          await send("PUT", "/provider-keys/key", { key: "sample-key-private" });
+          const owner = { workspaceId: "ws", ownerUserId: userId };
+          accountId = (await db.run((q) => providerKeyAccountsSteps(q, owner)))[0]!.id;
+        } else accountId = (await send("POST", "", { agent: AGENT, label: "Mine" })).id;
+        if (kind === "api key") {
+        } else if (kind === "pasted token")
           await send("PUT", `/${accountId}/token`, { token: "pasted-private" });
         else {
           await send("POST", `/${accountId}/device`);

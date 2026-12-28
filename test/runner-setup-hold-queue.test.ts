@@ -25,6 +25,7 @@ import {
   enqueueRunnerSetupChecks,
   listJobs,
   syncSteps,
+  setWorkspacePayerSteps,
   writeAgentAuthSteps,
   postgresDb,
   type Db,
@@ -544,7 +545,11 @@ async function heldForSignIn(implementer: AgentProfile) {
   const jobs = new JobLoop(db, clock);
   const agents = ["claude", "codex"].map((id) => ({ id, label: id, version: "1.0.0" }));
   const store = postgresDb(db.orm, undefined, TEST_VMS, undefined, () => agents, TEST_INFERENCE);
-  const file = { implementer, readable: true };
+  const file = {
+    implementer,
+    reviewer: { agent: "codex", model: null } as AgentProfile,
+    readable: true,
+  };
   const unreadable = new Set<string>();
   const paws = orchestrator(db, clock, jobs, {
     store,
@@ -554,7 +559,7 @@ async function heldForSignIn(implementer: AgentProfile) {
             vm: { packages: [] },
             agents: {
               implementer: file.implementer,
-              reviewer: { agent: "codex" as const, model: null },
+              reviewer: file.reviewer,
             },
           }
         : { vm: { packages: [] }, kind: "unavailable" as const, error: "GitHub is down" },
@@ -666,7 +671,7 @@ test("work held for the reviewer's refused login waits until that login works, a
     await holdForRunnerSetup(db, {
       itemId: "mine",
       ownerUserId: users.me!,
-      reason: "sign-in-expired",
+      reason: "no-agent-account",
       agent: "codex",
       now: clock.now(),
     });
@@ -674,7 +679,9 @@ test("work held for the reviewer's refused login waits until that login works, a
     await work.recheck();
     await work.recheck();
     expect(await work.hold()).toMatchObject({ reason: "sign-in-expired", agent: "codex" });
-    expect(await work.asked()).toEqual(before);
+    expect((await work.asked()).slice(before.length)).toEqual([
+      `Your Codex sign-in "codex" was rejected by the provider. Sign in again in Settings › Agent accounts: ${ORIGIN}/dashboard/settings/agent-accounts. I'll start as soon as it works.`,
+    ]);
     await health({ health: "ok", version: 1, failures: 0 });
     await work.recheck();
     expect(await work.hold()).toBeNull();
@@ -695,6 +702,29 @@ test("held work asks again each time that paws.yaml goes back to a missing login
     expect(asked).toHaveLength(4);
     expect(asked[2]).toBe(asked[0]!);
     expect(asked[3]).toBe(asked[1]!);
+  } finally {
+    await work.close();
+  }
+});
+
+test("held work names the workspace's admin once the workspace pays", async () => {
+  const work = await heldForSignIn(NORTH);
+  try {
+    await seed(work.db, inferenceModels("north", { model: "maker/two" }));
+    work.file.reviewer = { agent: "codex", provider: "north", model: "maker/two" };
+    await work.db.transaction((q) =>
+      setWorkspacePayerSteps(q, {
+        workspaceId: "ws",
+        userId: work.users.other!,
+        payer: "workspace",
+        now: work.clock.now(),
+      }),
+    );
+    await work.recheck();
+    await work.recheck();
+    expect((await thoughts(work.db)).filter((body) => body.includes("workspace admin"))).toEqual([
+      "The workspace pays for this work and has no North API key yet. Ask a workspace admin to add one. I'll start as soon as it's saved.",
+    ]);
   } finally {
     await work.close();
   }

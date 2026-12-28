@@ -1,0 +1,261 @@
+import { z } from "zod";
+import { pluginCall } from "../agent-auth";
+import { API_KEY_FILE, readAgentCredentialSteps, writeAgentCredentialSteps } from "../credentials";
+import {
+  addProviderKeyAccountSteps,
+  agentAuthFailureSteps,
+  memberKeyFailureSteps,
+  agentCredentialCiphertextSteps,
+  bindToOwnerRunnersSteps,
+  emitJobReady,
+  lockWorkspaceKeysSteps,
+  providerKeyAccountsSteps,
+  providerKeyOwnersSteps,
+  removeAgentAccountSteps,
+  removeProviderKeySteps,
+  setAgentAccountEnabledSteps,
+  stillWorkspaceAdminSteps,
+  workspacePluginOffSteps,
+  type Db,
+  type KeyOwner,
+  type Q,
+  type Steps,
+} from "../db";
+import { journal } from "../journal";
+import { INFERENCE_PROTOCOLS } from "../core";
+import type { AgentProvider, InferenceProvider } from "../plugins";
+import { legacyAgent } from "../runner-protocol";
+import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
+
+const PastedKey = z.strictObject({
+  key: z
+    .string()
+    .trim()
+    .regex(/^\S{1,512}$/),
+});
+const SavedKey = z.object({ kind: z.literal("api_key"), key: z.string().min(1) });
+const CHECK_MS = 20_000;
+
+export type KeyHost = {
+  store: Db;
+  secretsDir?: string;
+  now?: () => number;
+  inferenceProviders?: readonly InferenceProvider[];
+  agents: () => readonly AgentProvider[];
+};
+
+export const json = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: { "cache-control": "no-store" } });
+
+/* Why: An agent works with a key when it shares a format with the provider. Runners know the way to another maker only for the agents that Paws ships. */
+function agentsWith(provider: InferenceProvider, agents: readonly AgentProvider[]) {
+  return agents.filter(
+    ({ definition: { name }, inference }) =>
+      INFERENCE_PROTOCOLS.some(
+        (format) => inference?.protocols.includes(format) && provider.endpoints[format],
+      ) &&
+      (legacyAgent(name) || inference?.ownProvider === provider.definition.name),
+  );
+}
+
+/* Security: A provider's own error can repeat the key, so only the provider's name is journaled. */
+export async function checkProviderKey(provider: InferenceProvider, key: string) {
+  try {
+    const accepted = await pluginCall(
+      provider.label,
+      () => provider.checkKey(key, AbortSignal.timeout(CHECK_MS)),
+      z.boolean(),
+    );
+    return accepted ? "accepted" : "refused";
+  } catch {
+    journal(`${provider.label} could not be reached to check a key.`);
+    return "unreachable";
+  }
+}
+
+export function* savedProviderKeySteps(q: Q, secretsDir: string, accountIds: readonly string[]) {
+  for (const id of accountIds) {
+    const saved = yield* readAgentCredentialSteps(q, secretsDir, id, true);
+    const files: { path: string; data: string }[] = saved?.blob ? JSON.parse(saved.blob) : [];
+    const file = files.find(({ path }) => path === API_KEY_FILE);
+    if (file)
+      return SavedKey.parse(JSON.parse(Buffer.from(file.data, "base64").toString("utf8"))).key;
+  }
+  return null;
+}
+
+type KeyWrite = KeyOwner & { provider: InferenceProvider; key: string; now: number };
+
+function* writeKeySteps(
+  q: Q,
+  secretsDir: string,
+  { provider, key, now, ...owner }: KeyWrite,
+  agent: string,
+  existing?: string,
+): Steps<void> {
+  const { name } = provider.definition;
+  const accountId =
+    existing ??
+    (yield* addProviderKeyAccountSteps(q, {
+      ...owner,
+      agent,
+      provider: name,
+      label: provider.label,
+      now,
+    }));
+  const previous = yield* agentCredentialCiphertextSteps(q, accountId);
+  const data = Buffer.from(JSON.stringify({ kind: "api_key", agent, key })).toString("base64");
+  const written = yield* writeAgentCredentialSteps(q, secretsDir, {
+    accountId,
+    runnerId: null,
+    version: (previous?.version ?? 0) + 1,
+    now,
+    blob: JSON.stringify([{ path: API_KEY_FILE, data }]),
+    replaced: true,
+    signInMethod: name,
+    auth: "api_key",
+  });
+  if (written !== "written") throw new Error("Agent credential write conflicted");
+  const { workspaceId } = owner;
+  yield* setAgentAccountEnabledSteps(q, { workspaceId, accountId, enabled: true, now });
+  yield* bindToOwnerRunnersSteps(q, accountId, now);
+}
+
+/* Invariant: Every agent holds the same key of a provider. An agent that can't use it now holds none, so an older key never comes back with it. */
+export function* saveProviderKeySteps(
+  q: Q,
+  secretsDir: string,
+  { agents, ...input }: KeyWrite & { agents: readonly AgentProvider[] },
+): Steps<void> {
+  const { workspaceId, provider, now } = input;
+  yield* lockWorkspaceKeysSteps(q, workspaceId);
+  const saved = yield* providerKeyAccountsSteps(q, input, provider.definition.name);
+  const usable = agentsWith(provider, agents).map(({ definition }) => definition.name);
+  for (const { id, agent } of saved)
+    if (!usable.includes(agent))
+      yield* removeAgentAccountSteps(q, { workspaceId, accountId: id, now });
+  for (const agent of usable)
+    yield* writeKeySteps(q, secretsDir, input, agent, saved.find((row) => row.agent === agent)?.id);
+}
+
+/* Why: An agent installed after a key was saved gets it here, when Paws starts. */
+export async function shareProviderKeys(host: KeyHost & { secretsDir: string }) {
+  const { store, secretsDir } = host;
+  let shared = false;
+  for (const { provider: name, ...owner } of await store.run(providerKeyOwnersSteps)) {
+    const provider = host.inferenceProviders?.find(({ definition }) => definition.name === name);
+    if (!provider) continue;
+    const usable = agentsWith(provider, host.agents()).map(({ definition }) => definition.name);
+    try {
+      const added = await store.transaction(function* (q) {
+        yield* lockWorkspaceKeysSteps(q, owner.workspaceId);
+        const saved = yield* providerKeyAccountsSteps(q, owner, name);
+        const missing = usable.filter((agent) => !saved.some((row) => row.agent === agent));
+        if (!saved.length || !missing.length) return false;
+        const ids = saved.map(({ id }) => id);
+        const key = yield* savedProviderKeySteps(q, secretsDir, ids);
+        if (key === null) return false;
+        const now = host.now?.() ?? Date.now();
+        for (const agent of missing)
+          yield* writeKeySteps(q, secretsDir, { ...owner, provider, key, now }, agent);
+        return true;
+      });
+      shared ||= added;
+    } catch {
+      // Security: The error may hold the key. The other keys must still reach their agents.
+      journal(`Paws could not share a saved ${provider.label} key with a new agent.`);
+    }
+  }
+  if (shared) emitJobReady(store);
+}
+
+export type ProviderKeyState = {
+  name: string;
+  label: string;
+  saved: boolean;
+  state: "ready" | "missing" | "refused" | "used-up" | "off" | "not-installed";
+  agents: string[];
+};
+
+export function* providerKeyStatesSteps(
+  q: Q,
+  owner: KeyOwner,
+  host: Pick<KeyHost, "inferenceProviders" | "agents" | "now">,
+): Steps<ProviderKeyState[]> {
+  const { inferenceProviders = [] } = host;
+  const now = host.now?.() ?? Date.now();
+  const accounts = yield* providerKeyAccountsSteps(q, owner);
+  const states: ProviderKeyState[] = [];
+  for (const provider of inferenceProviders) {
+    const { name } = provider.definition;
+    const { label } = provider;
+    const saved = accounts.filter((row) => row.provider === name);
+    let state: ProviderKeyState["state"] = saved.length ? "ready" : "missing";
+    if (yield* workspacePluginOffSteps(q, owner.workspaceId, "inference-provider:" + name))
+      state = "off";
+    else
+      for (const { id } of saved) {
+        const workspace = yield* agentAuthFailureSteps(q, id);
+        const failed = workspace
+          ? workspace.reason === "used-up"
+            ? "used-up"
+            : "refused"
+          : yield* memberKeyFailureSteps(q, id, now);
+        if (failed && state !== "used-up") state = failed;
+      }
+    const agents = agentsWith(provider, host.agents()).map((agent) => agent.label);
+    states.push({ name, label, saved: saved.length > 0, state, agents });
+  }
+  for (const { provider: name, label } of accounts)
+    if (!states.some((row) => row.name === name))
+      states.push({ name, label, saved: true, state: "not-installed", agents: [] });
+  return states;
+}
+
+/* Invariant: A workspace's own keys and a member's keys take the same path. Only an admin edits the workspace's. */
+export async function providerKeyRequest(
+  request: Request,
+  { workspaceId, userId, role }: WorkspacePrincipal,
+  host: KeyHost,
+  { name, workspace }: { name: string; workspace: boolean },
+) {
+  const { store, secretsDir } = host;
+  const owner = { workspaceId, ownerUserId: workspace ? null : userId };
+  const now = () => host.now?.() ?? Date.now();
+  const allowed = (q: Q) => stillWorkspaceAdminSteps(q, { workspaceId, userId });
+  const refused = () => json({ error: "Only workspace admins can manage workspace keys." }, 403);
+  if (workspace && !isWorkspaceAdmin(role)) return refused();
+  if (request.method === "DELETE") {
+    const removed = await store.transaction(function* (q) {
+      yield* lockWorkspaceKeysSteps(q, workspaceId);
+      if (workspace && !(yield* allowed(q))) return false;
+      yield* removeProviderKeySteps(q, { ...owner, provider: name, now: now() });
+      return true;
+    });
+    return removed ? json({ ok: true }) : refused();
+  }
+  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  if (!secretsDir) return json({ error: "Paws can't store keys here." }, 503);
+  const provider = host.inferenceProviders?.find(({ definition }) => definition.name === name);
+  if (!provider) return json({ error: "This provider isn't installed." }, 404);
+  const { label } = provider;
+  if (await store.run((q) => workspacePluginOffSteps(q, workspaceId, "inference-provider:" + name)))
+    return json({ error: `${label} is off in this workspace. Turn it on under Plugins.` }, 409);
+  const agents = host.agents();
+  if (!agentsWith(provider, agents).length)
+    return json({ error: `No installed agent works with ${label}.` }, 409);
+  const { key } = PastedKey.parse(await request.json());
+  const checked = await checkProviderKey(provider, key);
+  if (checked === "refused") return json({ error: `This key was not accepted by ${label}.` }, 400);
+  if (checked === "unreachable")
+    return json({ error: `${label} could not be reached to check the key. Try again.` }, 503);
+  const saved = await store.transaction(function* (q) {
+    yield* lockWorkspaceKeysSteps(q, workspaceId);
+    if (workspace && !(yield* allowed(q))) return false;
+    yield* saveProviderKeySteps(q, secretsDir, { ...owner, provider, agents, key, now: now() });
+    return true;
+  });
+  if (!saved) return refused();
+  emitJobReady(store);
+  return json({ ok: true });
+}

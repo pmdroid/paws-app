@@ -7,7 +7,9 @@ export function createSignInPolicy(
   return (agent, id, billing) => {
     const provider = find(agent);
     if (!provider || provider.definition.name !== agent) return undefined;
-    const methods = provider.signIns.filter((m) => m.billing === billing);
+    // Why: A key is never renewed, and only its provider knows when it works again.
+    if (billing === "api_key") return undefined;
+    const methods = provider.signIns;
     const method =
       id === null
         ? methods.length === 1

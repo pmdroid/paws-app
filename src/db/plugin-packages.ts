@@ -1,5 +1,6 @@
 import { and, asc, eq, isNotNull, isNull, like, lt, ne, notInArray, sql } from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
+import { OLD_KEY_METHOD } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 import type { pluginPackage } from "./schema-pg";
 
@@ -176,12 +177,14 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string) {
       )) !== undefined
     );
   }
+  // Why: A provider's key belongs to every agent that takes that provider, so it keeps none of them.
+  const providerKey = and(eq(a.auth, "api_key"), ne(a.signInMethod, OLD_KEY_METHOD));
   return (
     (yield* q.one(
       q.orm
         .select({ id: a.id })
         .from(a)
-        .where(and(eq(a.agent, pluginId), isNull(a.removedAt)))
+        .where(and(eq(a.agent, pluginId), isNull(a.removedAt), sql`(${providerKey}) IS NOT TRUE`))
         .limit(1),
     )) !== undefined
   );

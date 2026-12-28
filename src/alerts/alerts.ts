@@ -365,13 +365,16 @@ export function agentQuotaExhausted(facts: QuotaExhaustionFacts, now: number): A
 }
 
 export function workspaceKeyAlerts(keys: readonly FailedWorkspaceKey[]): Alert[] {
-  return keys.map(({ agent, reason, since }) => {
-    const name = runnerAgentName(agent);
+  // Why: Every agent holds its own copy of a provider's key, and an admin replaces them together.
+  return [...Map.groupBy(keys, ({ provider }) => provider)].map(([provider, rows]) => {
+    const name = rows[0]!.label;
+    const reason = rows.some((row) => row.reason === "used-up") ? "used-up" : "refused";
+    const since = Math.min(...rows.map((row) => row.since));
     return {
-      id: `workspace_key_failed:${agent}`,
+      id: `workspace_key_failed:${provider}`,
       severity: "critical",
       title: `The workspace's ${name} key ${reason === "used-up" ? "has no credit left" : "was refused"}`,
-      detail: `${name} work that the workspace pays for waits. ${
+      detail: `Work that the workspace pays for with it waits. ${
         reason === "used-up"
           ? "Add credit with the provider and save the key again, or save another key."
           : "Save a new key. Paws also checks this key again every 10 minutes."

@@ -30,7 +30,7 @@ import { legacyAgent } from "../runner-protocol";
 import { takeOverSignIns } from "./stored-sign-ins";
 export { runnerSignIn, type PluginAgents } from "./devices";
 export { expireSignInSteps } from "./stored-sign-ins";
-export { guardedProvider, PluginSignInError } from "./plugin-calls";
+export { guardedProvider, pluginCall, PluginSignInError } from "./plugin-calls";
 
 export class BrowserSignInError extends Error {}
 type State = {
@@ -369,4 +369,4 @@ export function createAgentAuth(options: {
 }
 export { createAccountUsage } from "./account-usage";
 export { createSignInPolicy } from "./sign-in-policy";
-export { fakeApiKeyProvider, runnerAgentSignInRefusal, runnerAgentSignIns } from "./api-key";
+export { runnerAgentSignInRefusal, runnerAgentSignIns } from "./runner-sign-ins";

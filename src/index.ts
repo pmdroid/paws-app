@@ -40,6 +40,7 @@ import {
   agentAccountChecks,
   createAccountManagement,
   recheckWorkspaceKeys,
+  shareProviderKeys,
 } from "./account-management";
 import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
@@ -101,7 +102,6 @@ import {
   startupSettings,
   loadEnv,
   loadSettings,
-  isImplementer,
   savedVmProviderKeys,
   readVmProviderToken,
   resolveTimeLimits,
@@ -816,6 +816,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...ownAgents,
     ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
   ];
+  const { inferenceProviders = [] } = installedPlugins;
   const providersStore = postgresDb(
     database.store.orm,
     agentProviders ? () => agentLabels : undefined,
@@ -832,9 +833,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         .sort((a, b) => a.id.localeCompare(b.id)),
     {
       agent: (id) => agentProvider(id)?.inference,
-      providers: (installedPlugins.inferenceProviders ?? []).map(
-        ({ definition, label, endpoints }) => ({ name: definition.name, label, endpoints }),
-      ),
+      providers: inferenceProviders.map(({ definition, label, endpoints }) => ({
+        name: definition.name,
+        label,
+        endpoints,
+      })),
     },
   );
   const store = observeDb(providersStore, (ms, site) => {
@@ -887,7 +890,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   await store.run(clearUsagePausesSteps);
   for (const duplicate of await store.run(duplicateAgentAccountsSteps))
     journal(
-      `Member ${duplicate.ownerUserId} has ${duplicate.count} ${duplicate.agent} accounts in workspace ${duplicate.workspaceId}. Remove all but one.`,
+      `Member ${duplicate.ownerUserId} has ${duplicate.count} ${duplicate.agent} ${duplicate.provider ? `keys for ${duplicate.provider}` : "accounts"} in workspace ${duplicate.workspaceId}. Remove all but one.`,
     );
   const sourceEnv = integrationEnvironment(envSource);
   const instance = await store.run((q) =>
@@ -1617,8 +1620,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   periodic.push({
     queue: "agent.workspace-key.recheck",
     everyMs: 60_000,
-    run: () =>
-      recheckWorkspaceKeys({ store, secretsDir: paths.secretsDir, provider: agentProvider }),
+    run: () => recheckWorkspaceKeys({ store, secretsDir: paths.secretsDir, inferenceProviders }),
+  });
+  await shareProviderKeys({
+    store,
+    secretsDir: paths.secretsDir,
+    inferenceProviders,
+    agents: installedAgents,
   });
   const accountManagement = createAccountManagement({
     store,
@@ -1626,6 +1634,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     secretsDir: paths.secretsDir,
     providers: ownAgents,
     plugins: pluginAgent,
+    agents: installedAgents,
+    inferenceProviders,
     canRunWork: ({ workspaceId, userId }) =>
       store.run((q) =>
         canCreateIssueVmSteps(q, {
@@ -1635,10 +1645,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           at: Date.now(),
         }),
       ),
-    requiredAgents: () =>
-      installedAgents()
-        .map(({ definition }) => definition.name)
-        .filter(isImplementer),
   });
   const onlyAt = (expected: string | null): AllowedPositions => ({
     absent: expected === null,

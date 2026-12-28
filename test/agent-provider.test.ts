@@ -37,12 +37,11 @@ test("discovery, stage selection and sign-ins use scoped IDs", async () => {
   ]);
   const provider = registry.resolve("sample-agent");
   expect(provider.models?.()[0]).toMatchObject({ efforts: ["low", "high"], fast: false });
-  expect(agentSignIn(provider, "subscription", null).id).toBe("plan");
-  const method = agentSignIn(provider, "api_key");
-  if (method.kind !== "api-key") throw new Error("wrong billing default");
-  expect(await method.check("sample")).toBe(true);
-  expect(() => agentSignIn(provider, "subscription", "key")).toThrow();
-  expect(() => agentSignIn(provider, "subscription", "removed")).toThrow();
+  const method = agentSignIn(provider, null);
+  if (method.kind !== "token") throw new Error("wrong default");
+  expect(method.id).toBe("plan");
+  expect(await method.check("wrong")).toBeNull();
+  expect(() => agentSignIn(provider, "removed")).toThrow();
   expect(() => registry.resolve("unknown")).toThrow();
   const denied = createAgentProviderRegistry({ ...host, allowed: new Set<string>() });
   expect(denied.list()).toEqual([]);
@@ -58,10 +57,11 @@ test("ambiguous registrations and installation instructions fail before discover
   expect(() => register({ signIns: [...sample.signIns, ...sample.signIns] })).toThrow(
     /duplicate sign-in/,
   );
-  expect(() => register({ defaultSignIn: { subscription: "key", api_key: "key" } })).toThrow(
-    /default/,
-  );
-  expect(() => register({ defaultSignIn: { subscription: "plan" } })).toThrow(/default/);
+  expect(() => register({ defaultSignIn: { subscription: "key" } })).toThrow(/default/);
+  expect(() => register({ defaultSignIn: {} })).toThrow(/default/);
+  expect(() => register({ signIns: [], defaultSignIn: {} })).toThrow(/Incomplete/);
+  const inference = { ownProvider: "sample", protocols: ["openai-chat"] } as const;
+  expect(() => register({ signIns: [], defaultSignIn: {}, inference })).not.toThrow();
   const browser = createOpencodeProvider().signIns[1];
   expect(browser.quotaRecheckMs).toBe(86_400_000);
   for (const quotaRecheckMs of [59_999, 60_000.1, 86_400_001])

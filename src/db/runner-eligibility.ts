@@ -165,7 +165,6 @@ export function* bindingReadinessRowSteps(q: Q, bindingId: string) {
         accountId: b.accountId,
         agent: a.agent,
         signInMethod: a.signInMethod,
-        modelPin: a.modelPin,
         routeRevision: a.routeRevision,
         credential: s.ciphertext,
         bindingRemoved: b.removedAt,

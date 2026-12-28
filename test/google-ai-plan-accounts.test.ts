@@ -55,7 +55,7 @@ test("Google sign-in needs an admin's recorded acceptance and shows the Google e
       if (token === "fail") throw new Error("revoke unavailable");
     },
   };
-  const providers = [createOpencodeProvider(undefined, () => NOW, undefined, google)];
+  const providers = [createOpencodeProvider(undefined, () => NOW, google)];
   const agentAuth = createAgentAuth({
     store: db,
     secretsDir,

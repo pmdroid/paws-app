@@ -2,7 +2,7 @@ import {
   agentCredentialCiphertextSteps,
   agentCredentialSecretJoin,
 } from "./agent-account-credentials";
-import { and, eq, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
+import { and, eq, isNull, like, ne, or, sql } from "drizzle-orm";
 import { legacyAgent } from "../runner-protocol";
 import { agentIdProblem } from "./agent-id";
 import { AgentAccountError } from "./agent-accounts";
@@ -115,12 +115,13 @@ export function* agentAuthProblemSteps(q: Q, id: string) {
     expiresAt?: number;
     retryAt?: number;
     failures: number;
+    reason?: string;
   };
   if (credential.version !== state.version) return null;
-  const { retryAt, failures, expiresAt = Infinity } = state;
+  const { retryAt, failures, reason, expiresAt = Infinity } = state;
   const { updatedAt } = credential;
   if (state.health === "auth-expired")
-    return { kind: "failure" as const, failures, updatedAt, nextTryAt: retryAt ?? null };
+    return { kind: "failure" as const, failures, updatedAt, nextTryAt: retryAt ?? null, reason };
   if (state.state !== "signed-in" || !failures || !retryAt || expiresAt > retryAt) return null;
   return { kind: "outage" as const, failures, updatedAt, nextTryAt: retryAt + RENEWAL_TRY_MS };
 }
@@ -171,7 +172,7 @@ export function* setAgentAccountSignInMethodSteps(q: Q, id: string, signInMethod
   yield* q.exec(
     q.orm
       .update(a)
-      .set({ signInMethod, modelPin: null, routeRevision: sql`${a.routeRevision} + 1` })
+      .set({ signInMethod, routeRevision: sql`${a.routeRevision} + 1` })
       .where(and(eq(a.id, id), sql`${a.signInMethod} IS DISTINCT FROM ${signInMethod}`)),
   );
 }
@@ -182,41 +183,11 @@ export function* agentAccountRouteSteps(q: Q, accountId: string, lock = false) {
       agent: a.agent,
       auth: a.auth,
       method: a.signInMethod,
-      model: a.modelPin,
       revision: a.routeRevision,
     })
     .from(a)
     .where(and(eq(a.id, accountId), isNull(a.removedAt)));
   return (yield* q.one(lock ? query.for("update") : query)) ?? null;
-}
-
-export function* setAgentAccountModelSteps(
-  q: Q,
-  input: { accountId: string; revision: number; model: string; now: number },
-) {
-  const a = q.t.agentAccount;
-  const changed = yield* q.one(
-    q.orm
-      .update(a)
-      .set({
-        modelPin: input.model,
-        routeRevision: sql`${a.routeRevision} + 1`,
-        updatedAt: input.now,
-      })
-      .where(
-        and(
-          eq(a.id, input.accountId),
-          eq(a.routeRevision, input.revision),
-          isNull(a.removedAt),
-          isNotNull(a.ownerUserId),
-          inArray(a.agent, ["claude", "codex"]),
-          eq(a.auth, "api_key"),
-          eq(a.signInMethod, "openrouter"),
-        ),
-      )
-      .returning({ id: a.id }),
-  );
-  return !!changed;
 }
 
 export function* agentAccountSignInMethodSteps(q: Q, accountId: string) {

@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { INFERENCE_PROTOCOLS, SUPPORTED_AGENTS } from "../core";
 import { agentTarget, type RunnerPluginAgentTarget } from "../runner-protocol";
-import type { AgentProvider, AgentSignIn } from "./api";
+import type { AgentProvider } from "./api";
 
 const targets = new WeakMap<object, RunnerPluginAgentTarget>();
 
@@ -43,7 +43,7 @@ export function validateAgentProvider(provider: AgentProvider) {
   if (
     provider.definition.kind !== "agent-provider" ||
     !provider.label.trim() ||
-    !signIns.length ||
+    (!signIns.length && !provider.inference) ||
     typeof provider.restoresSessions !== "boolean"
   )
     throw new Error(`Incomplete agent provider "${name}".`);
@@ -68,31 +68,22 @@ export function validateAgentProvider(provider: AgentProvider) {
       throw new Error(`Invalid quota recheck interval for "${name}".`);
     ids.add(method.id);
   }
-  for (const billing of ["subscription", "api_key"] as const) {
-    const methods = signIns.filter((method) => method.billing === billing);
-    const id = defaultSignIn[billing];
-    if (methods.length ? !methods.some((method) => method.id === id) : id !== undefined)
-      throw new Error(`Invalid default ${billing} sign-in for "${name}".`);
-  }
+  const id = defaultSignIn.subscription;
+  if (signIns.length ? !ids.has(id ?? "") : id !== undefined)
+    throw new Error(`Invalid default sign-in for "${name}".`);
 }
 
-/* Invariant: Only an account without a recorded method uses the billing default. */
-export function agentSignIn(
-  provider: AgentProvider,
-  billing: AgentSignIn["billing"],
-  storedId?: string | null,
-) {
+/* Invariant: Only an account without a recorded method uses the default. */
+export function agentSignIn(provider: AgentProvider, storedId?: string | null) {
   // Security: An older plugin account cannot send stored credentials to a new default.
   if (
     storedId === null &&
     !SUPPORTED_AGENTS.some((agent) => agent === provider.definition.name) &&
-    provider.signIns.filter((method) => method.billing === billing).length !== 1
+    provider.signIns.length !== 1
   )
     throw new Error("Unknown agent sign-in method.");
-  const id = storedId ?? provider.defaultSignIn[billing];
-  const method = provider.signIns.find(
-    (candidate) => candidate.billing === billing && candidate.id === id,
-  );
+  const id = storedId ?? provider.defaultSignIn.subscription;
+  const method = provider.signIns.find((candidate) => candidate.id === id);
   if (!method) throw new Error("Unknown agent sign-in method.");
   return method;
 }

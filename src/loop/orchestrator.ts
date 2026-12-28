@@ -2628,13 +2628,13 @@ export class Orchestrator {
     };
     let ready = await usable(use);
     if (!ready && hold.agent) {
-      const current = await this.heldUse(item);
+      const current = await this.heldUse(item, use);
       if (current?.need && !sameSetupNeed(hold, current.need)) {
         const { need } = current;
         await this.store.transaction((q) => this.queuedRunnerSetupHoldSteps(q, item.id, need, now));
         emitJobReady(this.store);
       }
-      if (!current || current.need || current.stillHeld(use)) return false;
+      if (!current || current.need || current.stillHeld) return false;
       use = current.use;
       ready = await usable(use);
     }
@@ -2650,9 +2650,9 @@ export class Orchestrator {
    * pays. Undefined while the file can't be read or names no agent that can work. */
   private async heldUse(
     item: WorkItemRecord,
+    heldFor: AgentUse,
   ): Promise<
-    | { use: AgentProfile; need: MissingAgentAccount | null; stillHeld: (use: AgentUse) => boolean }
-    | undefined
+    { use: AgentProfile; need: MissingAgentAccount | null; stillHeld: boolean } | undefined
   > {
     if (!this.options.itemRunners) return undefined;
     if (this.admissionExpired(item.id)) {
@@ -2677,12 +2677,11 @@ export class Orchestrator {
       if (!profiles) return undefined;
       return {
         use: profiles.implementer,
-        // Why: A reviewer's refused sign-in is no missing account, and starting without it would only hold the work again.
-        stillHeld: ({ agent, provider }: AgentUse) =>
-          [profiles.implementer, profiles.reviewer].some(
-            (profile) => profile.agent === agent && profile.provider === provider,
-          ),
-        need: yield* missingAgentAccountSteps(q, item.id, profiles),
+        // Why: Work that waits for its reviewer would only be held again if it started because the implementer can work.
+        stillHeld: [profiles.implementer, profiles.reviewer].some(
+          ({ agent, provider }) => agent === heldFor.agent && provider === heldFor.provider,
+        ),
+        need: yield* missingAgentAccountSteps(q, item.id, profiles, heldFor),
       };
     });
   }

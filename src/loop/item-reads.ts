@@ -1,5 +1,6 @@
 import { itemOwnerScopeSteps } from "../runner-placement";
 import {
+  type AgentUse,
   ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   type Q,
@@ -24,6 +25,7 @@ export function* missingAgentAccountSteps(
   q: Q,
   itemId: string,
   profiles: AgentProfiles,
+  heldFor?: AgentUse,
 ): Steps<MissingAgentAccount | null> {
   const owner = yield* itemOwnerScopeSteps(q, itemId);
   if (!owner) return null;
@@ -43,20 +45,25 @@ export function* missingAgentAccountSteps(
       ...(payer.workspace ? { workspace: true } : {}),
     };
   };
+  const refused = ({ agent, provider }: AgentProfile, accountLabel: string) => ({
+    reason: "sign-in-expired" as const,
+    agent,
+    ...(provider ? { provider } : {}),
+    accountLabel,
+    ...(payer.workspace ? { workspaceKey: true as const } : {}),
+  });
   const signIn = yield* ownerAgentSignInSteps(q, payer, implementer);
   if (!signIn.signedIn) return missing(implementer);
-  if (signIn.expiredLabel)
-    return {
-      reason: "sign-in-expired",
-      agent: implementer.agent,
-      ...(implementer.provider ? { provider: implementer.provider } : {}),
-      accountLabel: signIn.expiredLabel,
-      ...(payer.workspace ? { workspaceKey: true as const } : {}),
-    };
+  if (signIn.expiredLabel) return refused(implementer, signIn.expiredLabel);
   if (
     (reviewer.agent !== implementer.agent || reviewer.provider !== implementer.provider) &&
     !(yield* ownerHasSignedInAgentAccountSteps(q, payer, reviewer))
   )
     return { ...missing(reviewer), forReviews: true };
+  // Why: New work may start while its reviewer's sign-in is refused. Work that already waits for that sign-in says so.
+  if (heldFor?.agent === reviewer.agent && heldFor.provider === reviewer.provider) {
+    const { expiredLabel } = yield* ownerAgentSignInSteps(q, payer, reviewer);
+    if (expiredLabel) return refused(reviewer, expiredLabel);
+  }
   return null;
 }

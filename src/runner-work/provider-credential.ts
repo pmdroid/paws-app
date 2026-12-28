@@ -50,7 +50,7 @@ export function* providerCredentialSteps(
       const access = providerAccess({ ...policy, auth: "api-key" }, view, now);
       return { access };
     }
-    const method = agentSignIn(installed, route.auth, route.method);
+    const method = agentSignIn(installed, route.method);
     if (method.kind === "token") {
       const view = method.runnerFiles({ files, expiresAt: now + TOKEN_ACCESS_MS });
       const access = providerAccess({ ...policy, auth: "access-only" }, view, now);

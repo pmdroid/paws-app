@@ -1,29 +1,12 @@
-import type { AgentApiKeySignIn } from "./agent-api";
+type KeyCheck = Readonly<{ vendor: string; check(key: string): Promise<boolean> }>;
 
-export function openRouterSignIn(
-  request?: (url: string, init?: RequestInit) => Promise<Response>,
-): AgentApiKeySignIn {
-  return {
-    ...defineApiKeySignIn(
-      "OpenRouter",
-      "https://openrouter.ai/api/v1/key",
-      (key) => ({ Authorization: `Bearer ${key}` }),
-      request,
-    ),
-    id: "openrouter",
-  };
-}
-
-export function defineApiKeySignIn(
+export function defineKeyCheck(
   vendor: string,
   url: string,
   headers: (key: string) => Record<string, string>,
   request: (url: string, init?: RequestInit) => Promise<Response> = fetch,
-): AgentApiKeySignIn {
+): KeyCheck {
   return {
-    kind: "api-key",
-    id: "api-key",
-    billing: "api_key",
     vendor,
     async check(key) {
       const response = await request(url, {

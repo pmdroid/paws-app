@@ -17,7 +17,7 @@ export function createFakeAgentProvider(
     runnerIntegrationId,
     restoresSessions: true,
     models: () => [{ id: "sample", label: "Sample", efforts: ["low", "high"], fast: false }],
-    defaultSignIn: { subscription: "plan", api_key: "key" },
+    defaultSignIn: { subscription: "plan" },
     signIns: [
       {
         kind: "token",
@@ -37,15 +37,6 @@ export function createFakeAgentProvider(
             ).toString("base64"),
           },
         ],
-      },
-      {
-        kind: "api-key",
-        id: "key",
-        billing: "api_key",
-        vendor: "Sample",
-        async check(key) {
-          return key === "sample";
-        },
       },
     ],
   };

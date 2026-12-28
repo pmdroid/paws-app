@@ -66,7 +66,7 @@ export function* setAgentAccountAuthSteps(
   yield* q.exec(
     q.orm
       .update(a)
-      .set({ auth, modelPin: null, routeRevision: sql`${a.routeRevision} + 1` })
+      .set({ auth, routeRevision: sql`${a.routeRevision} + 1` })
       .where(and(eq(a.id, accountId), sql`${a.auth} IS DISTINCT FROM ${auth}`)),
   );
 }
@@ -131,7 +131,6 @@ export function* writeAgentCredentialCiphertextSteps(
     now: number;
     auth?: "subscription" | "api_key";
     signInMethod?: string | null;
-    modelPin?: string;
   },
 ): Steps<AgentCredentialWrite> {
   const { agentAccount, agentAccountCredential: c } = q.t;
@@ -141,8 +140,6 @@ export function* writeAgentCredentialCiphertextSteps(
         agent: agentAccount.agent,
         workspaceId: agentAccount.workspaceId,
         ownerUserId: agentAccount.ownerUserId,
-        signInMethod: agentAccount.signInMethod,
-        modelPin: agentAccount.modelPin,
       })
       .from(agentAccount)
       .where(and(eq(agentAccount.id, input.accountId), isNull(agentAccount.removedAt)))
@@ -152,17 +149,6 @@ export function* writeAgentCredentialCiphertextSteps(
   if (!legacyAgent(account.agent)) requireAgentId(q, account.agent);
   const stored = yield* agentCredentialCiphertextSteps(q, input.accountId);
   if ((stored?.version ?? 0) + 1 !== input.version) return "stale_version";
-  const routed =
-    input.signInMethod === "openrouter" &&
-    (account.agent === "claude" || account.agent === "codex");
-  const modelPin =
-    input.modelPin ?? (routed && account.signInMethod === "openrouter" ? account.modelPin : null);
-  if (
-    (routed && (!account.ownerUserId || input.auth !== "api_key" || !modelPin)) ||
-    (!routed && input.modelPin !== undefined) ||
-    (account.modelPin && !input.signInMethod)
-  )
-    throw new AgentAccountError("invalid", "Invalid agent account route");
   const written = {
     agent: account.agent,
     ciphertext: "",
@@ -189,7 +175,6 @@ export function* writeAgentCredentialCiphertextSteps(
       .set({
         auth: input.auth,
         signInMethod: input.signInMethod,
-        modelPin,
         routeRevision: sql`${agentAccount.routeRevision} + 1`,
       })
       .where(eq(agentAccount.id, input.accountId)),

@@ -529,6 +529,33 @@ test("a provider restriction cannot be bypassed by rotating to another account",
   });
 });
 
+test("an outage of one provider holds only the work that uses its key", async () => {
+  const { db, accounts, bindings } = await fixture();
+  const useKey = (id: string, provider: string) =>
+    write(db, (q) =>
+      q.orm
+        .update(q.t.agentAccount)
+        .set({ auth: "api_key", signInMethod: provider })
+        .where(eq(q.t.agentAccount.id, id)),
+    );
+  const overloaded = (bindingId: string, sourceId: string) =>
+    recordAccountObservation(db, {
+      ...{ bindingId, sourceId, source: "result", state: "restricted" },
+      ...{ observedAt: NOW, now: NOW },
+    });
+  const ready = async (bindingId: string) =>
+    (await bindingReadiness(db, { bindingId, now: NOW + 1 })).ready;
+  await useKey(accounts.a, "north");
+  await overloaded(bindings.a1, "cmd-north");
+  expect(await ready(bindings.a2)).toBe(false);
+  expect(await ready(bindings.b1)).toBe(true);
+  await useKey(accounts.a, "south");
+  expect(await ready(bindings.a2)).toBe(true);
+  await overloaded(bindings.b1, "cmd-plan");
+  expect(await ready(bindings.b1)).toBe(false);
+  expect(await ready(bindings.a2)).toBe(true);
+});
+
 test("an unknown reset backs off with bounded jitter instead of a fixed retry", async () => {
   const { db, bindings, accounts } = await fixture();
   const delays: number[] = [];

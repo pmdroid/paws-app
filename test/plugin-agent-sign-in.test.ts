@@ -74,14 +74,15 @@ async function setup() {
   };
   const base = createFakeAgentProvider();
   const providers = new Map<string, AgentProvider>([
-    ["sample-agent", { ...base, signIns: [device, base.signIns[1]!] }],
+    ["sample-agent", { ...base, signIns: [device] }],
     ["token-agent", createFakeAgentProvider("token-agent")],
     [
       "key-agent",
       {
         ...createFakeAgentProvider("key-agent"),
-        signIns: [base.signIns[1]!],
-        defaultSignIn: { api_key: "key" },
+        signIns: [],
+        defaultSignIn: {},
+        inference: { ownProvider: "sample", protocols: ["openai-chat"] },
       },
     ],
   ]);
@@ -166,7 +167,6 @@ test("a member signs in to a plugin agent with a device code, and only they can"
       id: "sample-agent",
       label: "Sample agent",
       installed: true,
-      keyVendor: "Sample",
       signIn: "device",
     });
     expect(listed.plugins.find((p: { id: string }) => p.id === "key-agent")).not.toHaveProperty(
@@ -244,9 +244,10 @@ test("a pasted plugin token is checked, and an undeclared sign-in is refused", a
     const id = await s.add("token-agent");
     expect((await s.send("PUT", `/${id}/token`, { token: "wrong" })).status).toBe(400);
     expect(await s.saved(id)).toBeNull();
-    const key = await s.add("key-agent");
-    expect((await s.send("POST", `/${key}/device`)).body.error).toContain("Use an API key");
-    expect((await s.send("PUT", `/${key}/token`, { token: "sample" })).status).toBe(400);
+    expect((await s.send("POST", `/${id}/device`)).status).toBe(400);
+    expect((await s.send("POST", "", { agent: "key-agent", label: "Mine" })).body.error).toContain(
+      "Save a key under Providers",
+    );
   } finally {
     await s.close();
   }

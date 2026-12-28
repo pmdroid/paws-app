@@ -1,4 +1,6 @@
 import type { InferenceCatalogue, Q } from "../src/db";
+import type { InferenceProvider } from "../src/plugins";
+import { fakeInferenceProvider } from "../src/plugins/fake-inference-provider";
 
 const AGENTS: Readonly<Record<string, ReturnType<InferenceCatalogue["agent"]>>> = {
   claude: {
@@ -48,6 +50,26 @@ export const OWN_KEY_INFERENCE: InferenceCatalogue = {
     { name: "key", label: "Sample", endpoints: { "openai-chat": "https://sample.example" } },
   ],
 };
+
+/* Security: Offline. A check that fails repeats the key, as a careless plugin would. */
+export function testInferenceProviders(accepted: Iterable<string>, catalogue = TEST_INFERENCE) {
+  const keys = new Set(accepted);
+  const checks: { provider: string; key: string }[] = [];
+  let offline = false;
+  const base = fakeInferenceProvider();
+  const providers = catalogue.providers.map(({ name, label, endpoints }): InferenceProvider => ({
+    ...base,
+    definition: { ...base.definition, name },
+    label,
+    endpoints: endpoints as InferenceProvider["endpoints"],
+    async checkKey(key) {
+      checks.push({ provider: name, key });
+      if (offline) throw new Error(`fetch failed for ${key}`);
+      return keys.has(key);
+    },
+  }));
+  return { providers, checks, setOffline: (value: boolean) => (offline = value) };
+}
 
 type Model = {
   model: string;

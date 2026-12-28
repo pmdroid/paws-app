@@ -9,7 +9,7 @@ import { emitJobReady } from "./jobs";
 import { jsonField } from "./json-text";
 import type { RunnerCodingAgent } from "../runner-protocol";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
-import { type Q, type Db } from "./db";
+import type { Db, Q, Steps } from "./db";
 
 export type AccountHealthKind = "quota" | "auth" | "provider" | "model" | "runner";
 export type AccountHealthState =
@@ -128,8 +128,12 @@ function* bindingForSteps(q: Q, bindingId: string) {
 }
 
 function scopeOf(binding: Omit<Binding, "live">, kind: AccountHealthKind) {
-  if (kind === "provider")
-    return { scope: "provider" as const, scopeId: `${binding.workspaceId}:${binding.agent}` };
+  if (kind === "provider") {
+    // Why: An agent's plan logins and each provider's keys reach different services.
+    const service = binding.auth === "api_key" ? `:${binding.signInMethod}` : "";
+    const scopeId = `${binding.workspaceId}:${binding.agent}${service}`;
+    return { scope: "provider" as const, scopeId };
+  }
   if (kind === "auth" || kind === "runner")
     return { scope: "binding" as const, scopeId: binding.id };
   return binding.quotaScope === "account"
@@ -462,6 +466,31 @@ export async function resumeAccountHealthNow(
   now: number,
 ): Promise<void> {
   await store.run((q) => resumeAccountHealthNowSteps(q, agent, runnerId, now));
+}
+
+/* Why: A member's failed key waits here, and a workspace's key keeps its failure with the key. */
+export function* memberKeyFailureSteps(
+  q: Q,
+  accountId: string,
+  now: number,
+): Steps<"refused" | "used-up" | null> {
+  const { agentAccountHealth: h, agentAccountBinding: b } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ state: h.state })
+      .from(h)
+      .innerJoin(b, eq(b.id, h.bindingId))
+      .where(
+        and(
+          eq(b.accountId, accountId),
+          isNull(b.removedAt),
+          inArray(h.state, ["auth_required", "exhausted"]),
+          or(isNull(h.nextCheckAt), gt(h.nextCheckAt, now)),
+        ),
+      ),
+  );
+  if (rows.some(({ state }) => state === "auth_required")) return "refused";
+  return rows.length ? "used-up" : null;
 }
 
 export function* unsupportedModelsSteps(q: Q, workspaceId: string) {

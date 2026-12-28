@@ -160,6 +160,7 @@ export * from "./repository-commands";
 export * from "./agent-accounts";
 export * from "./work-payer";
 export * from "./workspace-keys";
+export * from "./provider-keys";
 export * from "./workspace-key-health";
 export * from "./required-accounts";
 export * from "./agent-account-credentials";

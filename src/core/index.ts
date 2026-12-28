@@ -1,9 +1,4 @@
 export const SUPPORTED_AGENTS = ["claude", "codex", "opencode"] as const;
-export function isRoutedAccount(agent: string, method: string | null, modelPin: string | null) {
-  return (
-    modelPin !== null || ((agent === "claude" || agent === "codex") && method === "openrouter")
-  );
-}
 export function evidenceModel(
   identity: { provider: string; model: string } | undefined,
   requested?: string | null,

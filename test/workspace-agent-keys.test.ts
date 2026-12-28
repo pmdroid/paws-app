@@ -1,24 +1,25 @@
-import { ownAgent } from "./plugin-sources";
+import { ownAgents } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { createAccountManagement } from "../src/account-management";
-import { fakeApiKeyProvider } from "../src/agent-auth";
 import { readAgentCredentialSteps } from "../src/credentials";
 import {
   agentCredentialCiphertextSteps,
   changeWorkspaceRevocation,
   getAgentAccountSteps,
   listAgentBindingsSteps,
+  providerKeyAccountsSteps,
   putWorkspaceUser,
+  setAgentAccountEnabled,
   syncWorkspaceMember,
-  workspaceKeyAccountsSteps,
 } from "../src/db";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { tempHome } from "./helpers";
+import { testInferenceProviders } from "./inference-catalogue";
 import { tempStore } from "./pglite";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 
-test("workspace API keys use plugin checks and encrypted storage without runner bindings", async () => {
+test("workspace keys are checked by their provider and stored encrypted without runner bindings", async () => {
   const { db, close } = await tempStore();
   const secretsDir = tempHome();
   try {
@@ -47,11 +48,10 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
     });
     const second = { ...admin, userId: other };
     const member = { ...admin, role: "member" as const };
-    const provider = fakeApiKeyProvider(["sk-first", "sk-next", "sk-latest"]);
+    const checked = testInferenceProviders(["sk-first", "sk-next", "sk-latest"]);
+    const agents = ownAgents();
     let machine = false;
     let whileChecking: (() => Promise<unknown>) | null = null;
-    let newDefault = false;
-    let removeOriginal = false;
     const api = createAccountManagement({
       canRunWork: async () => {
         await whileChecking?.();
@@ -59,63 +59,38 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
       },
       store: db,
       secretsDir,
-      requiredAgents: () => ["claude", "codex", "claude"],
-      providers: ["claude", "codex", "opencode"].map((agent) => {
-        const current = ownAgent(agent, undefined, undefined, provider.request);
-        const key = current.signIns.find((m) => m.kind === "api-key")!;
-        return {
-          ...current,
-          get defaultSignIn() {
-            return newDefault
-              ? { ...current.defaultSignIn, api_key: "next" }
-              : current.defaultSignIn;
-          },
-          get signIns() {
-            if (!newDefault) return current.signIns;
-            const next = { ...key, id: "next", check: async () => false };
-            return [...(removeOriginal ? [] : current.signIns), next];
-          },
-        };
-      }),
+      providers: agents,
+      agents: () => agents,
+      inferenceProviders: checked.providers,
     });
-    const send = async (method: string, agent = "", body?: unknown, who = admin) => {
-      const path =
-        "https://paws.invalid/api/runners/agent-accounts/workspace-keys" +
-        (agent ? "/" + agent : "");
+    const send = async (method: string, provider: string, body?: unknown, who = admin) => {
       const response = (await api(
-        new Request(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) }),
+        new Request(
+          `https://paws.invalid/api/runners/agent-accounts/workspace/provider-keys/${provider}`,
+          { method, ...(body ? { body: JSON.stringify(body) } : {}) },
+        ),
         who,
       ))!;
       const text = await response.text();
       expect(text).not.toContain("sk-");
       return { status: response.status, ...JSON.parse(text) };
     };
-    const put = (agent: string, key: string, who = admin) => send("PUT", agent, { key }, who);
-    const accounts = () => db.run((q) => workspaceKeyAccountsSteps(q, workspaceId));
-    expect((await send("GET")).configured).toEqual([]);
-    expect((await put("claude", "sk-first", member)).status).toBe(403);
-    expect((await send("POST", "", undefined, member)).status).toBe(403);
-    expect((await send("PUT", "claude", { token: "sk-secret" })).status).toBe(400);
-    expect((await send("PUT", "claude", { key: "sk-first", auth: "subscription" })).status).toBe(
+    const put = (provider: string, key: string, who = admin) => send("PUT", provider, { key }, who);
+    const accounts = (provider?: string) =>
+      db.run((q) => providerKeyAccountsSteps(q, { workspaceId, ownerUserId: null }, provider));
+    expect((await put("north", "sk-first", member)).status).toBe(403);
+    expect((await send("PUT", "north", { token: "sk-secret" })).status).toBe(400);
+    expect((await send("PUT", "north", { key: "sk-first", auth: "subscription" })).status).toBe(
       400,
     );
-    expect((await put("gone-agent", "sk-first")).status).toBe(400);
-    expect(provider.calls).toHaveLength(0);
-    expect((await put("claude", "sk-invalid")).error).toContain("Claude");
+    expect((await put("nowhere", "sk-first")).status).toBe(404);
+    expect((await send("POST", "north")).status).toBe(405);
+    expect(checked.checks).toEqual([]);
+    expect(await put("north", "sk-invalid")).toEqual({
+      status: 400,
+      error: "This key was not accepted by North.",
+    });
     expect(await accounts()).toEqual([]);
-    expect((await put("claude", "sk-first")).status).toBe(200);
-    expect(await send("POST")).toMatchObject({ status: 409, missing: ["codex"] });
-    expect(await send("GET", "", undefined, member)).toEqual({ status: 200, configured: true });
-    for (const agent of ["codex", "opencode"])
-      expect((await put(agent, "sk-first")).status).toBe(200);
-    newDefault = true;
-    expect(await send("POST")).toEqual({ status: 200, ready: true });
-    removeOriginal = true;
-    expect((await send("POST")).status).toBe(503);
-    newDefault = false;
-    expect(new Set(provider.calls.map((call) => new URL(call.url).hostname))).toEqual(
-      new Set(["api.anthropic.com", "api.openai.com", "openrouter.ai"]),
-    );
     const payer = async (method: string, body?: unknown, who = admin) => {
       const response = (await api(
         new Request("https://paws.invalid/api/runners/agent-accounts/payer", {
@@ -130,65 +105,115 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
         changed?: boolean;
         machines?: boolean;
         keys?: unknown;
+        oldKeys?: unknown;
       };
       return { status: response.status, ...answer };
     };
     expect(await payer("GET", undefined, member)).toEqual({ status: 200, payer: "member" });
     expect((await payer("PUT", { payer: "workspace" }, member)).status).toBe(403);
     expect((await payer("PUT", { payer: "nobody" })).status).toBe(400);
-    expect(await payer("PUT", { payer: "workspace" })).toMatchObject({
+    const choose = () => payer("PUT", { payer: "workspace", from: "member" });
+    expect(await choose()).toEqual({
+      status: 409,
+      error: "The workspace has no provider key yet. Save one first.",
+    });
+    for (const provider of ["anthropic", "north"])
+      expect((await put(provider, "sk-first")).status).toBe(200);
+    expect((await accounts()).map((row) => `${row.agent} ${row.label}`)).toEqual([
+      "claude Anthropic",
+      "claude North",
+      "codex North",
+      "opencode Anthropic",
+      "opencode North",
+    ]);
+    const off = (await accounts("north"))[0]!.id;
+    await setAgentAccountEnabled(db, { workspaceId, accountId: off, enabled: false, now: 2 });
+    expect((await put("north", "sk-first")).status).toBe(200);
+    expect(await db.run((q) => getAgentAccountSteps(q, workspaceId, off))).toMatchObject({
+      enabled: true,
+    });
+    expect(await choose()).toMatchObject({
       status: 409,
       error: expect.stringContaining("VM host"),
     });
     machine = true;
-    provider.setOffline(true);
-    expect((await payer("PUT", { payer: "workspace" })).status).toBe(503);
-    provider.setOffline(false);
-    expect((await payer("GET")).payer).toBe("member");
+    checked.setOffline(true);
+    expect((await choose()).status).toBe(503);
+    checked.setOffline(false);
+    const agentsOf = { anthropic: ["Claude", "OpenCode"], north: ["Claude", "Codex", "OpenCode"] };
     expect(await payer("GET")).toEqual({
       status: 200,
       payer: "member",
       machines: true,
       keys: [
-        { agent: "claude", required: true, state: "ready" },
-        { agent: "codex", required: true, state: "ready" },
-        { agent: "opencode", required: false, state: "ready" },
+        {
+          name: "anthropic",
+          label: "Anthropic",
+          saved: true,
+          state: "ready",
+          agents: agentsOf.anthropic,
+        },
+        {
+          name: "openai",
+          label: "OpenAI",
+          saved: false,
+          state: "missing",
+          agents: ["Codex", "OpenCode"],
+        },
+        { name: "north", label: "North", saved: true, state: "ready", agents: agentsOf.north },
+        {
+          name: "south",
+          label: "South",
+          saved: false,
+          state: "missing",
+          agents: ["Codex", "OpenCode"],
+        },
       ],
+      oldKeys: [],
     });
     expect(await payer("PUT", { payer: "workspace", from: "workspace" })).toMatchObject({
       status: 409,
       changed: true,
     });
     expect((await payer("GET")).payer).toBe("member");
-    for (const change of [() => put("codex", "sk-next"), () => send("DELETE", "codex")]) {
+    for (const change of [() => put("north", "sk-next"), () => send("DELETE", "north")]) {
       whileChecking = change;
-      expect(await payer("PUT", { payer: "workspace", from: "member" })).toMatchObject({
-        status: 409,
-        changed: true,
-      });
+      expect(await choose()).toMatchObject({ status: 409, changed: true });
       whileChecking = null;
       expect((await payer("GET")).payer).toBe("member");
     }
-    expect((await put("codex", "sk-first")).status).toBe(200);
-    expect(await payer("PUT", { payer: "workspace", from: "member" })).toEqual({
-      status: 200,
-      payer: "workspace",
-    });
+    expect(await accounts("north")).toEqual([]);
+    expect((await put("north", "sk-first")).status).toBe(200);
+    expect(await choose()).toEqual({ status: 200, payer: "workspace" });
     expect((await payer("GET")).payer).toBe("workspace");
     const original = await accounts();
-    expect(original).toHaveLength(3);
-    for (const { agent, id } of original) {
+    const north = await accounts("north");
+    expect(north.map((row) => row.agent)).toEqual(["claude", "codex", "opencode"]);
+    checked.setOffline(true);
+    expect(await put("north", "sk-next")).toEqual({
+      status: 503,
+      error: "North could not be reached to check the key. Try again.",
+    });
+    checked.setOffline(false);
+    expect((await put("north", "sk-invalid")).status).toBe(400);
+    const versions = () =>
+      Promise.all(
+        north.map(
+          async ({ id }) => (await db.run((q) => agentCredentialCiphertextSteps(q, id)))?.version,
+        ),
+      );
+    expect(await versions()).toEqual([1, 1, 1]);
+    const replaced = await Promise.all([
+      put("north", "sk-next"),
+      put("north", "sk-latest", second),
+    ]);
+    expect(replaced.map((r) => r.status)).toEqual([200, 200]);
+    expect(await versions()).toEqual([3, 3, 3]);
+    const keys = new Set<string>();
+    for (const { agent, id } of north) {
       const account = await db.run((q) => getAgentAccountSteps(q, workspaceId, id));
       expect(account.ownerUserId).toBeNull();
-      provider.setOffline(true);
-      expect((await put(agent, "sk-next")).error).toContain("not checked");
-      provider.setOffline(false);
-      expect((await put(agent, "sk-invalid")).status).toBe(400);
-      expect((await db.run((q) => agentCredentialCiphertextSteps(q, id)))?.version).toBe(1);
-      const replaced = await Promise.all([put(agent, "sk-next"), put(agent, "sk-latest", second)]);
-      expect(replaced.map((r) => r.status)).toEqual([200, 200]);
       const stored = await db.run((q) => agentCredentialCiphertextSteps(q, id));
-      expect(stored?.version).toBe(3);
       expect(stored?.runnerId).toBeNull();
       const files = JSON.parse(
         (await db.run((q) => readAgentCredentialSteps(q, secretsDir, id)))!.blob!,
@@ -196,8 +221,10 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
       expect(stored?.ciphertext).not.toContain(files[0].data);
       const key = JSON.parse(Buffer.from(files[0].data, "base64").toString());
       expect(key).toMatchObject({ agent, kind: "api_key" });
-      expect(["sk-next", "sk-latest"]).toContain(key.key);
+      keys.add(key.key);
     }
+    expect(keys.size).toBe(1);
+    expect(["sk-next", "sk-latest"]).toContain([...keys][0]!);
     await pair("runner", 1, null);
     for (const row of original)
       expect(await db.run((q) => listAgentBindingsSteps(q, workspaceId, row.id))).toEqual([]);
@@ -209,14 +236,13 @@ test("workspace API keys use plugin checks and encrypted storage without runner 
       now: Date.now(),
     });
     expect(await accounts()).toEqual(original);
-    expect((await send("DELETE", "codex", undefined, member)).status).toBe(403);
-    expect((await send("DELETE", "codex", undefined, admin)).status).toBe(403);
-    expect((await send("DELETE", "codex", undefined, second)).status).toBe(200);
-    const removed = original.find((row) => row.agent === "codex")!;
-    expect(
-      (await db.run((q) => readAgentCredentialSteps(q, secretsDir, removed.id)))?.blob,
-    ).toBeNull();
-    expect((await send("POST", "", undefined, second)).missing).toEqual(["codex"]);
+    expect((await send("DELETE", "north", undefined, member)).status).toBe(403);
+    expect((await send("DELETE", "north", undefined, admin)).status).toBe(403);
+    expect((await put("north", "sk-first", admin)).status).toBe(403);
+    expect((await send("DELETE", "north", undefined, second)).status).toBe(200);
+    for (const { id } of north)
+      expect((await db.run((q) => readAgentCredentialSteps(q, secretsDir, id)))?.blob).toBeNull();
+    expect((await accounts()).map((row) => row.provider)).toEqual(["anthropic", "anthropic"]);
   } finally {
     await close();
     rmSync(secretsDir, { force: true, recursive: true });

@@ -50,6 +50,9 @@ import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { SUPPORTED_AGENTS, ulid } from "../core";
 
+/* Why: Paws once saved a key per agent under this method. Nothing uses such a key any more. */
+export const OLD_KEY_METHOD = "api-key";
+
 export type AgentAccount = {
   id: string;
   workspaceId: string;
@@ -227,7 +230,6 @@ export function* runnerAgentBindingsSteps(
         ownerUserId: a.ownerUserId,
         auth: a.auth,
         signInMethod: a.signInMethod,
-        modelPin: a.modelPin,
         routeRevision: a.routeRevision,
       })
       .from(b)
@@ -385,6 +387,7 @@ export function* ownerHasAgentAccountSteps(
           eq(a.workspaceId, input.workspaceId),
           eq(a.ownerUserId, input.ownerUserId),
           eq(a.agent, input.agent),
+          sql`${a.auth} IS DISTINCT FROM 'api_key'`,
           isNull(a.removedAt),
         ),
       ),
@@ -394,17 +397,28 @@ export function* ownerHasAgentAccountSteps(
 
 export function* duplicateAgentAccountsSteps(q: Q) {
   const { agentAccount: a } = q.t;
+  const keyProvider = sql<
+    string | null
+  >`CASE WHEN ${a.auth} = 'api_key' THEN ${a.signInMethod} END`;
   return yield* q.all(
     q.orm
       .select({
         workspaceId: a.workspaceId,
         ownerUserId: a.ownerUserId,
         agent: a.agent,
+        // Invariant: One key per provider is saved beside the agent's own sign-in.
+        provider: keyProvider,
         count: count(),
       })
       .from(a)
-      .where(and(isNotNull(a.ownerUserId), isNull(a.removedAt)))
-      .groupBy(a.workspaceId, a.ownerUserId, a.agent)
+      .where(
+        and(
+          isNotNull(a.ownerUserId),
+          isNull(a.removedAt),
+          sql`(${a.auth}, ${a.signInMethod}) IS DISTINCT FROM ('api_key', ${OLD_KEY_METHOD}::text)`,
+        ),
+      )
+      .groupBy(a.workspaceId, a.ownerUserId, a.agent, keyProvider)
       .having(gt(count(), 1)),
   );
 }
@@ -666,7 +680,6 @@ function signedInAccounts(
       agent: a.agent,
       type: a.auth,
       signInMethod: a.signInMethod,
-      modelPin: a.modelPin,
       position: a.position,
       concurrency: a.concurrency,
       label: a.label,
@@ -685,6 +698,8 @@ function signedInAccounts(
         agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
         isNull(a.removedAt),
+        // Invariant: A key from before providers belongs to none, so it never counts as signed in.
+        or(isNull(a.auth), ne(a.auth, "api_key"), ne(a.signInMethod, OLD_KEY_METHOD)),
         or(and(isNotNull(s.ciphertext), ne(s.ciphertext, "")), ne(c.ciphertext, "")),
         unboundRunnerId === undefined
           ? undefined

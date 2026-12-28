@@ -16,6 +16,7 @@ import { handleWorkRequest, WORK_API_PATH } from "../../src/work-start";
 import { cloneRunnerPg } from "../e2e-harness";
 import { githubSignIn, ORIGIN } from "../github-sign-in";
 import { runnerCheckout } from "../helpers";
+import { seedCredential } from "../pglite-fixtures";
 import { enrollingVmDriver } from "./fixtures/enrolling-vm";
 import { connectRepository } from "./fixtures/standalone-workspace";
 import { widgetAgent } from "./fixtures/widget-agent";
@@ -93,32 +94,28 @@ export default {
     const api = createAccountManagement({
       store: db,
       secretsDir: join(root, "secrets"),
-      providers: ownAgents(
-        undefined,
-        async () => true,
-        async () => new Response(),
-      ),
+      providers: ownAgents(undefined, async () => true),
     });
-    for (const [agent, action, body] of [
-      ["codex", "api-key", { key: "fake-codex-key" }],
-      ["claude", "token", { token: "sk-ant-oat01-good" }],
-    ] as const) {
-      const account = await data.createAgentAccount(db, {
-        workspaceId,
-        ownerUserId: userId,
-        agent,
-        label: agent,
-        now: Date.now(),
-      });
-      const saved = await api(
-        new Request(ORIGIN + "/api/runners/agent-accounts/" + account.id + "/" + action, {
-          method: "PUT",
-          body: JSON.stringify(body),
+    const [codex, claude] = await Promise.all(
+      ["codex", "claude"].map((agent) =>
+        data.createAgentAccount(db, {
+          workspaceId,
+          ownerUserId: userId,
+          agent,
+          label: agent,
+          now: Date.now(),
         }),
-        principal,
-      );
-      assert(saved?.ok, (await saved?.text()) ?? "Route missing");
-    }
+      ),
+    );
+    await seedCredential(db, codex!.id, "codex", Date.now());
+    const saved = await api(
+      new Request(`${ORIGIN}/api/runners/agent-accounts/${claude!.id}/token`, {
+        method: "PUT",
+        body: JSON.stringify({ token: "sk-ant-oat01-good" }),
+      }),
+      principal,
+    );
+    assert(saved?.ok, (await saved?.text()) ?? "Route missing");
     const now = Date.now();
     await db.run((q) =>
       data.insertIssueVmGrantSteps(q, {

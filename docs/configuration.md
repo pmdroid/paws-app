@@ -73,7 +73,7 @@ agents:
 ```
 
 - `agent` is the ID of an [installed](plugins.md) coding agent: `claude`, `codex` or `opencode`. `model` and `effort` are optional; without them the agent uses its own default.
-- `provider` is optional. Without it the agent works with its plan login. With it, the agent works only with that [inference provider's](plugins.md) API key.
+- `provider` is optional. Without it the agent works with its plan login. With it, the agent works only with that [inference provider's](plugins.md) API key, which you save once under [Settings › Agent accounts](runner-enrollment.md#sign-in-to-agent-accounts).
 - The implementer and the reviewer must use different models, also when they are different agents. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
 - A change to the file applies to new work once it is on the main branch or, for a folder, on the folder's branch. Paws needs no restart. Work that already started keeps its agents and providers, also while it waits for a plan login or key.
 - Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that isn't installed, work that needs it waits and says what to change.

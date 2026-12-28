@@ -32,12 +32,11 @@ export { createClaudeProvider, createCodexProvider, createOpencodeProvider };
 export function ownAgents(
   now = Date.now,
   check?: (token: string) => Promise<boolean>,
-  request?: (url: string, init?: RequestInit) => Promise<Response>,
 ): AgentProvider[] {
   return [
-    createClaudeProvider(now, check, request),
-    createCodexProvider(undefined, now, request),
-    createOpencodeProvider(undefined, now, request),
+    createClaudeProvider(now, check),
+    createCodexProvider(undefined, now),
+    createOpencodeProvider(undefined, now),
   ];
 }
 

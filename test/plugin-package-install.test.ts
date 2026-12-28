@@ -10,9 +10,11 @@ import {
 import {
   beginImplementRun,
   bindWorkItemRepository,
+  addProviderKeyAccountSteps,
   createAgentAccount,
   insertQueuedItem,
   openVmAllocationsSteps,
+  providerKeyAccountsSteps,
   pluginPackageSteps,
   putWorkspaceUser,
   saveCloseoutPolicySummarySteps,
@@ -564,6 +566,30 @@ test("only our own package installs as Claude, and a running one stays while it 
   expect(await packages.remove(actor, claude)).toBe(true);
   const accounts = await db.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
   expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);
+});
+
+test("a provider's saved key doesn't keep a coding agent installed", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  const claude = "@pmdroid/paws-plugin-claude";
+  publish(
+    packageFiles({ manifest: { kind: "agent-provider", id: "claude", package: claude } }),
+    claude,
+  );
+  await packages.install(actor, { package: claude, version: "1.0.0" });
+  const owner = { workspaceId: actor.workspaceId, ownerUserId: null };
+  await db.transaction((q) =>
+    addProviderKeyAccountSteps(q, {
+      ...owner,
+      agent: "claude",
+      provider: "anthropic",
+      label: "Anthropic",
+      now: NOW,
+    }),
+  );
+  expect(await packages.remove(actor, claude)).toBe(true);
+  expect(await db.run((q) => providerKeyAccountsSteps(q, owner))).toMatchObject([
+    { agent: "claude", provider: "anthropic" },
+  ]);
 });
 
 test("Hetzner's package stays while a server is open or still costs money", async () => {
