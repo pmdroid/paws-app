@@ -1049,6 +1049,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const runnerAccess: RunnerRepositoryAccessOptions = {
     ...(options?.runnerRepositoryAccess ?? {
+      agentRead: gitHub?.access.agentRead,
       agentReadToken: gitHub?.access.agentReadToken,
       revokeToken: gitHub?.revokeToken,
     }),

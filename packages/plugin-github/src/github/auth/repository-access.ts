@@ -7,23 +7,28 @@ import {
 import { appCommitBot, retryAfterMs, githubHttpsUrl } from "../../helpers";
 import {
   type AppBotIdentity,
+  type CodeHost,
   type HostAnswer,
   type RepositoryAccess,
   type RepositoryId,
 } from "../../../../../src/plugins/api";
+import { checkedAgentRead, createAgentRead } from "../agent-read";
 import { splitRepository } from "../token";
 import type { TokenPurpose, TokenSignIn } from "./types";
 
-export type GitHubRepositoryAccess = RepositoryAccess & {
-  agentReadToken(
-    repository: RepositoryId,
-    call?: { signal?: AbortSignal },
-  ): Promise<HostAnswer<Readonly<{ hostname: string; token: string; expiresAt: number }>>>;
-};
+export type GitHubRepositoryAccess = RepositoryAccess &
+  Required<Pick<CodeHost, "agentRead">> & {
+    agentReadToken(
+      repository: RepositoryId,
+      call?: { signal?: AbortSignal },
+    ): Promise<HostAnswer<Readonly<{ hostname: string; token: string; expiresAt: number }>>>;
+  };
 
 export type GitHubAccount = {
   signIn(purpose: TokenPurpose): Promise<TokenSignIn>;
   botIdentity?(): Promise<AppBotIdentity>;
+  /* Invariant: Changes with the GitHub App and its installation, so no kept token outlives either. */
+  connection?(): Promise<string>;
 };
 
 export function createGitHubRepositoryAccess(options: {
@@ -34,6 +39,7 @@ export function createGitHubRepositoryAccess(options: {
   now?: () => number;
 }): GitHubRepositoryAccess {
   const now = options.now ?? Date.now;
+  const agentRead = createAgentRead(now);
   const answer = async <T>(
     repository: string,
     access: "read" | "write",
@@ -71,6 +77,13 @@ export function createGitHubRepositoryAccess(options: {
         if (!account.botIdentity) throw new Error("GitHub App bot authority is unavailable.");
         return appCommitBot(await account.botIdentity());
       }),
+    agentRead: async (repository, request, { signal } = {}) => {
+      const read = checkedAgentRead(request);
+      if (read.state !== "ready") return read;
+      return answer(repository, "read", signal, (account) =>
+        agentRead(repository, account, read.value, signal),
+      );
+    },
     // Security: The token names one repository and GitHub refuses every write with it.
     agentReadToken: (repository, { signal } = {}) =>
       answer(repository, "read", signal, async (account) => {

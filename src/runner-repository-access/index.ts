@@ -5,6 +5,10 @@ import { z } from "zod";
 import type { AgentReadToken, CodeHost } from "../plugins";
 import { RunnerWorkFencedError, type RunnerWork } from "../runner-work";
 import { RUNNER_HELPER_REPOSITORIES, RunnerRepositoryIdSchema } from "../runner-protocol";
+import { runnerGrantToken } from "./grant";
+
+export { createCodeHostReadHttp } from "./agent-read";
+export { runnerGrantToken } from "./grant";
 
 const generationSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const RunnerTurnRequestSchema = z.strictObject({ generation: generationSchema });
@@ -29,13 +33,6 @@ function unavailable() {
     { error: "GitHub is unavailable. Try again." },
     { status: 503, headers: { "cache-control": "no-store" } },
   );
-}
-
-export function runnerGrantToken(request: Request): string | null {
-  const authorization = request.headers.get("authorization");
-  return authorization && /^Bearer [A-Za-z0-9_-]{43}$/.test(authorization)
-    ? authorization.slice(7)
-    : null;
 }
 
 async function credentialRequest(request: Request) {

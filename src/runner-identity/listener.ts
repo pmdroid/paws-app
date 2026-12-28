@@ -1,7 +1,9 @@
 import { journal, journalCaught } from "../journal";
 import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  CODE_HOST_READ_BODY_LIMIT,
   GIT_READ_BODY_LIMIT,
+  isCodeHostReadPath,
   isGitReadPath,
 } from "../runner-protocol";
 import { X509Certificate } from "node:crypto";
@@ -180,9 +182,9 @@ export async function startRunnerListener<Runner>(options: {
       for (const [name, value] of Object.entries(request.headers)) {
         if (typeof value === "string" && !name.startsWith(":")) headers.set(name, value);
       }
-      // Why: A host can stay silent for minutes while it packs a big repository.
+      // Why: A host can stay silent for minutes while it packs a big repository or answers a read.
       const { socket } = request;
-      if (isGitReadPath(url.pathname)) {
+      if (isGitReadPath(url.pathname) || isCodeHostReadPath(url.pathname)) {
         socket.setTimeout(idleMs.gitRead);
         endGitRead = () => socket.setTimeout(idleMs.request);
       }
@@ -300,6 +302,7 @@ function bodyLimit(method: string | undefined, path: string): number {
   if (method === "POST" && /^\/v1\/repository-commands\/[^/]+\/result$/.test(path))
     return 1_200_000;
   if (method === "POST" && isGitReadPath(path)) return GIT_READ_BODY_LIMIT;
+  if (isCodeHostReadPath(path)) return CODE_HOST_READ_BODY_LIMIT;
   return 1_048_576;
 }
 

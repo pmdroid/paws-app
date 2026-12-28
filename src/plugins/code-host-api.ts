@@ -121,6 +121,14 @@ export interface CodeHost extends RepositoryAccess {
     file: HostAttachment,
     call?: HostCall,
   ): Promise<HostAnswer<Readonly<{ url: string }>>>;
+  /* Security: One read that the agent's command line tool asked for. The host decides what counts as a
+   * read and refuses the rest, and its sign-in stays out of the answer.
+   */
+  agentRead?(
+    repository: RepositoryId,
+    request: HostReadRequest,
+    call?: HostCall,
+  ): Promise<HostAnswer<Response>>;
   agentReadToken?(repository: RepositoryId, call?: HostCall): Promise<HostAnswer<AgentReadToken>>;
   health?(call?: HostCall): Promise<readonly IssueProviderHealthRow[]>;
 }
@@ -408,6 +416,13 @@ export type HostThread = Readonly<{
 }>;
 
 export type HostAttachment = Readonly<{ name: string; contentType: string; bytes: Uint8Array }>;
+
+export type HostReadRequest = Readonly<{
+  method: string;
+  path: string;
+  headers: Headers;
+  body: Uint8Array | null;
+}>;
 
 /* Security: For the host's command line tool inside the VM. Read only, and short-lived. */
 export type AgentReadToken = Readonly<{ hostname: string; token: string; expiresAt: number }>;

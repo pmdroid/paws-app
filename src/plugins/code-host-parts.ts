@@ -56,7 +56,9 @@ type SourceRepository = {
 };
 
 export interface CodeHostAccess {
-  access: RepositoryAccess & Required<Pick<CodeHost, "agentReadToken">>;
+  access: RepositoryAccess &
+    Pick<CodeHost, "agentRead"> &
+    Required<Pick<CodeHost, "agentReadToken">>;
   accessWith(resolve: ResolveApp): RepositoryAccess;
   installed(repository: string, mode: Access, signal: AbortSignal): Promise<boolean>;
   token(repository: Repository, mode: Access): Promise<string>;

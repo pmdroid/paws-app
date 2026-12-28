@@ -32,6 +32,7 @@ import { createGitProxyHttp, type FindRepositorySource } from "../git-proxy";
 import {
   createAgentReadAccess,
   createAgentReadTokens,
+  createCodeHostReadHttp,
   createRunnerRepositoryAccess,
 } from "../runner-repository-access";
 import { createRepositoryCommandsHttp } from "../runner-repository-commands";
@@ -53,6 +54,7 @@ import {
 
 export type RunnerRepositoryAccessOptions = {
   /* Invariant: Absent when the code host has no command line tool for the agent. */
+  agentRead?: CodeHost["agentRead"];
   agentReadToken?: CodeHost["agentReadToken"];
   revokeToken?: (token: string) => Promise<void>;
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>;
@@ -340,6 +342,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       listed: options.repositoryAccess?.listed,
       now: options.now,
     });
+  const codeHostRead = createCodeHostReadHttp({ work, read: options.repositoryAccess?.agentRead });
   const { agentReadToken, revokeToken } = options.repositoryAccess ?? {};
   const agentRead =
     agentReadToken && revokeToken
@@ -382,6 +385,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       if (renewal) return withSigningKeys(renewal, signingKeys);
       return (
         (await gitProxy?.(request, runnerId)) ??
+        (await codeHostRead(request, runnerId)) ??
         (await workHttp(request, runnerId, name)) ??
         (await results.fetch(request, runnerId)) ??
         (await helpers.fetch(request, runnerId)) ??
