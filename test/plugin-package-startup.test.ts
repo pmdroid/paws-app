@@ -408,23 +408,21 @@ test("Paws starts with an installed sample tracker, and without it when plugins 
     }),
   );
   const env = localEnv(home);
-  const check = async (
-    extra: Record<string, string>,
-    name = "plugin:issue-provider:sample-tracker",
-  ) => {
+  const checksOf = async (extra: Record<string, string>) => {
     const paws = await startPaws({ ...env, ...extra });
     try {
       const { request } = await openLocalPaws(paws.server);
       const response = await request("/api/settings/doctor");
       const { checks } = (await response.json()) as { checks: { name: string; detail: string }[] };
-      return checks.find((row) => row.name === name)?.detail;
+      return new Map(checks.map(({ name, detail }) => [name, detail]));
     } finally {
       await paws.stop();
     }
   };
-  expect(await check({})).toBe("Version 1.2.0 is running.");
-  expect(await check({}, "Installed plugins")).toBeUndefined();
-  expect(await check({ PAWS_PLUGINS: "off" }, "Installed plugins")).toContain(
+  const running = await checksOf({});
+  expect(running.get("plugin:issue-provider:sample-tracker")).toBe("Version 1.2.0 is running.");
+  expect(running.has("Installed plugins")).toBe(false);
+  expect((await checksOf({ PAWS_PLUGINS: "off" })).get("Installed plugins")).toContain(
     "PAWS_PLUGINS=off keeps these plugins from running: ",
   );
   await expect(startPaws({ ...env, PAWS_PLUGINS: "no" })).rejects.toThrow("PAWS_PLUGINS");
