@@ -46,7 +46,6 @@ import {
 import { emptyOverview } from "../live/overview";
 import { ALIAS_API_PATH, isAliasKind, type AliasKind, type AliasResponse } from "../aliases";
 import { ARTIFACT_API_PATH, readCloseoutArtifact } from "./artifact";
-import { handleLinearArtifactRequest, type ReadLinearArtifact } from "./linear-artifact";
 import { injectCsrf } from "./csrf";
 import { dashboardResponseSizes, type ResponseSizeJournal } from "./response-size";
 import { handleSessionStartRequest, type StartLinearSession } from "./session-start";
@@ -81,7 +80,6 @@ export interface StatusServerOptions {
   closeoutHome?: string;
   readAgentTranscript?: (runId: string) => Promise<Buffer | undefined>;
   evidenceRoot?: string;
-  readLinearArtifact?: ReadLinearArtifact;
   startLinearSession?: StartLinearSession;
   riskApproval?: LiveStatusOptions["riskApproval"];
   closeoutOutput?: LiveStatusOptions["closeoutOutput"];
@@ -152,12 +150,6 @@ export async function handleStatusRequest(
   }
   const transcript = await handleAgentTranscriptRequest(request, options);
   if (transcript !== null) return transcript;
-  const artifact = await handleLinearArtifactRequest(
-    request,
-    options.readLinearArtifact,
-    options.trustedOrigin,
-  );
-  if (artifact !== null) return artifact;
   const session = await handleSessionStartRequest(request, options);
   if (session !== null) return session;
   const sizes = options.responseSizes ?? dashboardResponseSizes;

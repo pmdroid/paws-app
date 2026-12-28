@@ -496,7 +496,7 @@ export function createIssueIntake(options: IssueIntakeOptions) {
     });
     if (ownerOfWork === null) {
       const url = hooks.get(entry.instance)?.linkAccountUrl;
-      const title = "Paws could not start work. Link your tracker in Settings › Your account.";
+      const title = "Paws could not start work. Link your tracker in Settings › Connections.";
       if (url)
         await provider
           .postSessionLink(record.externalId, { url, title })

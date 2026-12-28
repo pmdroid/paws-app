@@ -107,7 +107,7 @@ test("an unlinked author's change request is stored once with one notice", async
   expect(comments[0]!).toContain("**outsider** reviewed acme/one#7");
   expect(comments[0]!).toContain("> Please rename this.\n> And add a test.");
   expect(comments[0]!).toContain("isn't a Paws member with a linked GitHub account");
-  expect(comments[0]!).toContain("Settings › Account");
+  expect(comments[0]!).toContain("Settings › Connections");
   expect(comments[0]!).toContain(
     "[Full comment on GitHub](https://github.com/acme/one/pull/7#pullrequestreview-91)",
   );

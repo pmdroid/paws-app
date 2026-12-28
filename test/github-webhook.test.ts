@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { checkGitHubSignature } from "../packages/plugin-github/src/github";
 import { startPaws } from "../src/index";
 import { setJournalSink } from "../src/journal";
-import { migratedHome } from "./helpers";
+import { migratedHome, withHomeStore } from "./helpers";
 import { saveGitHubAppFields } from "../src/config";
+import { useDatabaseSecrets } from "../src/credentials";
 import { ownPage } from "./local-paws";
 import { githubDeliveryRows } from "./pglite-fixtures";
 import { gitHub } from "./plugin-sources";
@@ -101,7 +102,11 @@ test("GitHub webhook does not acknowledge a verified event until its inbox accep
 
 test("the running GitHub endpoint persists verified deliveries and deduplicates them across restart", async () => {
   const home = await migratedHome();
-  await saveGitHubAppFields(home, { webhookSecret: secret });
+  await withHomeStore(home, async (db) => {
+    const secrets = await useDatabaseSecrets(db, join(home, "secrets"));
+    await saveGitHubAppFields(home, { webhookSecret: secret });
+    await secrets.close();
+  });
   const env = {
     PAWS_HOME: home,
     PAWS_PUBLIC_DASHBOARD: "1",

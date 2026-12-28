@@ -1,6 +1,13 @@
 import { fullStatusFixture, issueList, pageData } from "../../test/fixtures";
 import { beforeEach, expect, test } from "bun:test";
-import { SETTINGS_PAGES, setSettingsAdmin, settingsPageRoute } from "./settings-pages";
+import {
+  renderSettingsPage,
+  SETTINGS_PAGES,
+  setSettingsAdmin,
+  settingsPageRoute,
+  WORKSPACE_PAGES,
+} from "./settings-pages";
+import { workspaceGroups } from "./workspace-groups";
 import { NAVIGATION, PAGES } from "./navigation";
 import {
   issueListRedirect,
@@ -39,11 +46,37 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
     expect(parseRoute(routeHref(route))).toEqual(route);
     const result = render({ ...model, route });
     expect(result.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe(
-      route.view === "settings" ? "Settings" : page.id === "overview" ? "Workspace" : page.name,
+      route.view === "settings" && page.id !== "agent-accounts"
+        ? "Settings"
+        : page.id === "overview"
+          ? "Workspace"
+          : page.name,
     );
     expect(result.content).not.toContain("settings-navigation");
     expect(result.title).toContain(page.name);
   }
+});
+
+test("the workspace menu groups its pages by person, work and machines", () => {
+  const names = (id: string) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
+  expect(workspaceGroups.map(([group, ids]) => [group, ids.map(names)])).toEqual([
+    ["People", ["Members", "Agent accounts", "Audit history"]],
+    ["Plugins", ["Plugins", "Integrations"]],
+    [
+      "Work",
+      ["Agent instructions", "Merging", "Queue and limits", "Item limits", "Background helpers"],
+    ],
+    ["Machines", ["Virtual machines", "Runner VMs"]],
+    ["System", ["Health", "Storage", "Alerts", "Webhooks", "Telemetry", "Experimental"]],
+  ]);
+  expect(workspaceGroups.flatMap(([, ids]) => ids).length).toBe(WORKSPACE_PAGES.length - 1);
+});
+
+test("Health shows the prerequisites above the measurements", () => {
+  const html = renderSettingsPage("health");
+  expect(html).toContain("<h1>Health</h1>");
+  expect(html.indexOf("doctor-checks")).toBeLessThan(html.indexOf("performance-settings"));
+  expect(renderSettingsPage("integrations")).not.toContain("doctor-checks");
 });
 
 test("empty pages retain their own heading and empty state", () => {

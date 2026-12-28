@@ -12,7 +12,7 @@ import { dashboardPath } from "../dashboard-links";
 export type VerifiedGitHubAttribution = { id: number; login: string; name: string; email: string };
 export type AttributionBinding = { workspaceId: string; userId: string; sessionHash: string };
 
-export const ATTRIBUTION_SETTINGS_PATH = dashboardPath("/settings/account");
+export const ATTRIBUTION_SETTINGS_PATH = dashboardPath("/settings/connections");
 
 export function* requireAttributionSessionSteps(q: Q, binding: AttributionBinding, now: number) {
   const { workspaceSession } = q.t;
@@ -121,7 +121,7 @@ export function* consumeGitHubAttributionRequestSteps(
           gt(r.expiresAt, input.now),
         ),
       )
-      .returning({ revision: r.revision, returnPath: r.returnPath }),
+      .returning({ revision: r.revision }),
   );
   if (!pending) throw new Error("GitHub identity request is invalid or expired.");
   return { revision: pending.revision };

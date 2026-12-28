@@ -54,8 +54,7 @@ try {
     await expect(page.locator("#content")).toContainText("ENG-103");
     await page.screenshot({ path: join(evidence, `issue-${width}.png`), fullPage: true });
 
-    await page.goto(`${origin}/dashboard/settings/integrations`);
-    await expect(page).toHaveURL(`${origin}/dashboard/workspace/integrations`);
+    await page.goto(`${origin}/dashboard/workspace/integrations`);
     await expect(page.getByRole("region", { name: "Workspace settings" })).toContainText(
       "This Paws runs on this computer for one owner",
     );

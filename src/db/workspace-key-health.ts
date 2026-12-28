@@ -7,6 +7,7 @@ import {
   writeAgentAuthSteps,
 } from "./agent-auth";
 import type { Q, Steps } from "./db";
+import { providerKeyAccountsSteps } from "./provider-keys";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { workspacePluginOffSteps } from "./workspace-plugin-switches";
 
@@ -157,4 +158,29 @@ export function* workspaceKeyPassedSteps(
   const passed: KeyState = { health: "ok", version, failures: 0, passedAt };
   if (yield* claimAgentAuthSteps(q, accountId, claimed, JSON.stringify(passed)))
     yield* enqueueRunnerSetupChecksSteps(q, passedAt);
+}
+
+export type WorkspaceProviderKey = {
+  state: "ready" | "no-key" | "refused" | "used-up" | "provider-off" | "not-installed";
+  // Invariant: Every agent's copy of the workspace's one key, never a member's.
+  accountIds: string[];
+};
+
+export function* workspaceProviderKeySteps(
+  q: Q,
+  workspaceId: string,
+  provider: string,
+): Steps<WorkspaceProviderKey> {
+  const owner = { workspaceId, ownerUserId: null };
+  const accountIds = (yield* providerKeyAccountsSteps(q, owner, provider)).map(({ id }) => id);
+  if (!q.inference?.providers.some(({ name }) => name === provider))
+    return { state: "not-installed", accountIds };
+  if (yield* workspacePluginOffSteps(q, workspaceId, "inference-provider:" + provider))
+    return { state: "provider-off", accountIds };
+  let state: WorkspaceProviderKey["state"] = accountIds.length ? "ready" : "no-key";
+  for (const id of accountIds) {
+    const failed = yield* agentAuthFailureSteps(q, id);
+    if (failed && state !== "used-up") state = failed.reason === "used-up" ? "used-up" : "refused";
+  }
+  return { state, accountIds };
 }

@@ -72,7 +72,6 @@ type LaneRun = Pick<SerialMergeInput, "isCancelled" | "sleep">;
 type WriteGuard = Readonly<{
   current(): Promise<void>;
   check(purpose?: TokenPurpose, merging?: boolean, fresh?: boolean): Promise<void>;
-  assertPublishable(pullNumber: number | null): Promise<void>;
   within(signal?: AbortSignal): AbortSignal;
   gitExec: GitExec;
 }>;
@@ -208,8 +207,6 @@ export function guardedGitHub(
       await guard.check(merging ? "merge" : "pr", merging, mutation && !readsGraphQL(request));
     }
     await guard.current();
-    const pullText = writesPullText(request);
-    if (pullText) await guard.assertPublishable(pullText.number);
     return github.client.request({ ...request, signal: guard.within(request.signal) });
   };
   const client = readinessClient(github.client, (request) => guardedRequest(request, true));
@@ -254,20 +251,4 @@ function mergesPullRequest(request: Parameters<GitHubClient["request"]>[0]): boo
     typeof query === "string" &&
     query.trimStart().startsWith("mutation EnqueuePullRequest")
   );
-}
-
-function writesPullText(request: {
-  method: string;
-  path: string;
-}): { number: number | null } | null {
-  const path = request.path.split("?")[0] ?? "";
-  if (request.method === "POST" && /\/pulls$/.test(path)) return { number: null };
-  const edit = /\/pulls\/(\d+)$/.exec(path);
-  if (request.method === "PATCH" && edit) return { number: Number(edit[1]) };
-  const comment = /\/issues\/(\d+)\/comments$/.exec(path);
-  if (request.method === "POST" && comment) return { number: Number(comment[1]) };
-  const artifact = /\/pulls\/(\d+)\/artifacts\/[^/]+$/.exec(path);
-  if (request.method === "PUT" && artifact) return { number: Number(artifact[1]) };
-  if (request.method === "PATCH" && /\/issues\/comments\/\d+$/.test(path)) return { number: null };
-  return null;
 }

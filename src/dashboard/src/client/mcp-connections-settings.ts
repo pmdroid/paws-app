@@ -219,5 +219,5 @@ export function initializeMcpConnections(root: HTMLElement, csrfToken: string): 
   }
 
   paint("", "Loading MCP connections…");
-  loadWhenShown("account", () => void load());
+  loadWhenShown("connections", () => void load());
 }

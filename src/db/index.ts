@@ -104,7 +104,6 @@ export * from "./linear-session-detail";
 export * from "./task-requests";
 export * from "./task-blocks";
 export * from "./scheduling";
-export * from "./artifacts";
 export * from "./evidence";
 export * from "./visual-reviews";
 export * from "./question-rows";
@@ -250,7 +249,6 @@ export * from "./cost-export";
 export * from "./alert-destinations";
 export * from "./cost-budget";
 export * from "./run-bundles";
-export * from "./connection-reads";
 
 export * from "./workspace-webhooks";
 export * from "./mcp-connections";

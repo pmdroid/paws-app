@@ -1,29 +1,11 @@
 import { journalCaught } from "./journal";
-import { appCommitBot, commitIdentityEnv, type AppBotIdentity } from "./commit-identity";
+import { commitIdentityEnv } from "./commit-identity";
 import type { CommitBot } from "./repository-access";
 
-export type VerifiedGitHubCoauthor = CommitBot & { id: number };
 export type GitCommitPolicy = {
   bot: CommitBot;
   credit: CommitBot | null;
 };
-export type StoredGitCommitPolicy = {
-  bot: CommitBot | AppBotIdentity;
-  credit: CommitBot | VerifiedGitHubCoauthor | null;
-};
-
-// Why: Runs and commands stored before runners read through Paws name the bot by its GitHub IDs.
-export function storedCommitPolicy({ bot, credit }: StoredGitCommitPolicy): GitCommitPolicy {
-  return {
-    bot: storedCommitBot(bot),
-    credit: credit && { login: credit.login, name: credit.name, email: credit.email },
-  };
-}
-
-export function storedCommitBot(bot: CommitBot | AppBotIdentity): CommitBot {
-  return "appId" in bot ? appCommitBot(bot) : bot;
-}
-
 const COMMIT_EMAIL = /^[^\s<>@]+@[^\s<>@]+$/;
 
 export function policyCoauthors(policy: GitCommitPolicy): CommitBot[] {

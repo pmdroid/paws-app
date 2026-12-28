@@ -1,11 +1,11 @@
-import { initializeAccountSettings, initializeTrackers } from "./account-settings";
+import { initializeAccountSettings } from "./account-settings";
+import { initializeConnections, initializeWorkspaceUpdates } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
 import { setWorkspaceReader } from "./workspace-identity";
 import { initializeIssueViewPreference } from "./issue-view-preference";
 import { journalCaught } from "../journal";
 import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
-import { initializeWorkspaceAttribution } from "./workspace-attribution";
 import { initializeWorkspaceGitHub } from "./workspace-github";
 import { DASHBOARD_PATH } from "../../../dashboard-links";
 import { clearSettingsLoads, settingsPageShown } from "./settings-loads";
@@ -165,32 +165,25 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   root.dataset.loaded = "true";
   root.dataset.workspace = "true";
   root.className = "flex min-w-0 flex-col gap-8";
-  if (local) {
-    renderMarkup(
-      root,
-      `<div id="account-settings" data-settings-page="account"></div>${session.codeHostMissing ? GITHUB_MISSING : ""}`,
-    );
-    const account = root.querySelector<HTMLElement>("#account-settings")!;
-    initializeTrackers(account, session.csrfToken);
-    if (!session.codeHostMissing) {
-      initializeWorkspaceAttribution(account, session.csrfToken, "owner");
-      initializeWorkspaceGitHub(root, session.csrfToken, true);
-    }
-    initializeIssueViewPreference(account);
-    showWorkspaceSettingsPage(page());
-    return true;
-  }
   renderMarkup(
     root,
-    `<div id="account-settings" data-settings-page="account"></div>${session.codeHostMissing ? GITHUB_MISSING : ""}`,
+    `<div id="account-settings" data-settings-page="account"></div><div id="connections-settings" data-settings-page="connections"></div>${session.codeHostMissing ? GITHUB_MISSING : ""}`,
   );
-  initializeAccountSettings(
-    root.querySelector<HTMLElement>("#account-settings")!,
-    { ...session, workspace: named },
-    () => signOut(session.csrfToken),
-  );
-  if (session.role === "admin" && !session.codeHostMissing)
-    initializeWorkspaceGitHub(root, session.csrfToken);
+  const account = root.querySelector<HTMLElement>("#account-settings")!;
+  initializeConnections(root.querySelector<HTMLElement>("#connections-settings")!, {
+    csrfToken: session.csrfToken,
+    local,
+    codeHostMissing: session.codeHostMissing === true,
+  });
+  if (local) initializeIssueViewPreference(account);
+  else
+    initializeAccountSettings(account, { ...session, workspace: named }, () =>
+      signOut(session.csrfToken),
+    );
+  const admin = session.role === "admin";
+  if ((local || admin) && !session.codeHostMissing)
+    initializeWorkspaceGitHub(root, session.csrfToken, local);
+  if (admin && !local) initializeWorkspaceUpdates(root, session.csrfToken);
   showWorkspaceSettingsPage(page());
   return true;
 }

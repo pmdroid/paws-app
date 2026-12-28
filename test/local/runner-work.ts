@@ -33,9 +33,7 @@ import {
   recoverRunnerWorkStall,
   createRunnerWorkHttp,
   createRunnerWork,
-  RunnerWorkFencedError,
 } from "../../src/runner-work";
-import { CODE_CHANGES_ONLY } from "../../src/core";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerResults } from "../../src/runner-results";
@@ -582,46 +580,6 @@ export async function probeRunnerWork(
       generation: 2,
     };
     const currentGrant = await work.issueGrant(current);
-    const storedEnvelope = await db.run((q) =>
-      q.one(
-        q.orm
-          .select({ envelope: q.t.runnerCommand.envelope })
-          .from(q.t.runnerCommand)
-          .where(eq(q.t.runnerCommand.id, secondCommand.id)),
-      ),
-    );
-    const saveEnvelope = (envelope: unknown) =>
-      seed(db, (q) =>
-        q.orm
-          .update(q.t.runnerCommand)
-          .set({ envelope })
-          .where(eq(q.t.runnerCommand.id, secondCommand.id)),
-      );
-    const payload = { ...secondCommand, type: "task", purpose: "answer" };
-    await saveEnvelope({
-      ...(storedEnvelope!.envelope as { payload: string }),
-      payload: Buffer.from(JSON.stringify(payload)).toString("base64url"),
-    });
-    assert.deepEqual(await work.commands(secondRunner), []);
-    const removedKind = (error: unknown) =>
-      error instanceof RunnerWorkFencedError && error.message === CODE_CHANGES_ONLY;
-    await assert.rejects(work.issueGrant(current), removedKind);
-    await assert.rejects(
-      work.event({
-        ...current,
-        token: currentGrant.token,
-        sequence: 1,
-        event: { type: "completed" },
-      }),
-      removedKind,
-    );
-    await saveEnvelope(storedEnvelope!.envelope);
-    assert.equal((await work.commands(secondRunner)).length, 1);
-    observe("a stored job of the removed `task` kind is never delivered or served", true, {
-      delivered: 0,
-      grantDenied: true,
-      eventDenied: true,
-    });
     const previousCancellationId = workspaceId();
     await work.enqueue({
       id: previousCancellationId,

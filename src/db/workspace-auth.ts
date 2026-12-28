@@ -328,7 +328,7 @@ export function* holdGitHubAdminSteps(q: Q, workspaceId: string, userId: string,
   if (!admin) throw new Error("The same active GitHub administrator is required.");
 }
 
-/* Security: The owner of a local Paws never signs in with GitHub, so the account that they linked under Your account names them. In a Paws with sign-in a link starts no work. */
+/* Security: The owner of a local Paws never signs in with GitHub, so the account that they linked under Connections names them. In a Paws with sign-in a link starts no work. */
 function* linkedLocalOwnerSteps(q: Q, workspaceId: string, githubId: number) {
   const { workspaceUser: user, verifiedGithubAttribution: link } = q.t;
   return yield* q.one(

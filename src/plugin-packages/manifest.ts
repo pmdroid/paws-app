@@ -8,8 +8,10 @@ import {
   PLUGIN_KINDS,
   MOVED_PLUGINS,
   missingStageNeeds,
+  validSettings,
   SHIPPED_PLUGIN_IDS,
   type PluginDefinition,
+  type PluginSettingsDeclaration,
 } from "../plugins";
 
 export const PLUGIN_MANIFEST = "paws-plugin.json";
@@ -94,6 +96,8 @@ const Manifest = z.strictObject({
   apiVersion: z.literal(PLUGIN_API_VERSION),
   needs: z.array(z.string().trim().min(1).max(64)).max(32),
   tools: StageTools.optional(),
+  /* Why: A plugin that is off or can't start still has a settings page, and its code doesn't run to say what is on it. */
+  settings: z.custom<PluginSettingsDeclaration>(validSettings).optional(),
   /* Security: A plain file name, so it can't point outside the package. */
   entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.js$/),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),

@@ -48,7 +48,7 @@ export function createAlertSettings() {
         root,
         contextSection(
           "Health checks",
-          summary + contextLink("Performance", { view: "workspace", page: "performance" }),
+          summary + contextLink("Health", { view: "workspace", page: "health" }),
         ),
       );
     }

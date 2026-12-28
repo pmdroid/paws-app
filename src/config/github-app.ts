@@ -18,7 +18,7 @@ export { GITHUB_APP_RECORD };
 function readSavedGitHubApp(home: string): Record<string, unknown> {
   const path = join(pawsPaths(home).secretsDir, GITHUB_APP_RECORD);
   try {
-    const contents = readSecretFile(path, false);
+    const contents = readSecretFile(path);
     if (contents === null) return {};
     const parsed: unknown = JSON.parse(contents);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error();

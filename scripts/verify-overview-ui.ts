@@ -377,7 +377,7 @@ try {
               title.clientHeight <= Math.ceil(2 * parseFloat(getComputedStyle(title).lineHeight)),
           ),
       ).toBe(true);
-      await page.goto(`${origin()}/workspace/performance`);
+      await page.goto(`${origin()}/workspace/health`);
       const services = page.getByRole("region", { name: "GitHub", exact: true });
       await expect(services).toContainText("GitHub rate limit");
       await expect(page.locator('[data-perf-budget="linear"]')).toHaveCount(0);
