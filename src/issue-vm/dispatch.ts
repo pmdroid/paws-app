@@ -175,8 +175,8 @@ function* configuredProvidersSteps(
     : [];
   const catalogues: readonly VmProviderCatalogue[] = q.vmProviders ?? [];
   const cloudProviders = catalogues.filter(
-    ({ id, verifiesInbound, catalogue, allocationLedger }) =>
-      verifiesInbound !== false &&
+    ({ id, verifiesNetwork, catalogue, allocationLedger }) =>
+      verifiesNetwork !== false &&
       (catalogue.billedWhile === "awake" || allocationLedger) &&
       providers.includes(id),
   );

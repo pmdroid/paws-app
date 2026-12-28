@@ -206,7 +206,7 @@ export async function verifyBoat(
       throw new Error("Sandbox create identity not confirmed.");
     phase("ready");
     await until(async () => (await plugin.adapter.status(name)) === "running");
-    await plugin.adapter.verifyInbound(name);
+    await plugin.adapter.verifyNetwork(name);
     const command = await plugin.adapter.exec(name, `printf %s ${PROBE}`, { timeoutMs: 10_000 });
     if (command.exitCode !== 0 || command.stdout !== PROBE) throw new Error("Guest probe failed.");
     phase("stop");
@@ -215,7 +215,7 @@ export async function verifyBoat(
     phase("resume");
     await plugin.adapter.wake(name);
     await until(async () => (await plugin.adapter.status(name)) === "running");
-    await plugin.adapter.verifyInbound(name);
+    await plugin.adapter.verifyNetwork(name);
   } catch {
     failed = stage;
   } finally {

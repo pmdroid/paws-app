@@ -189,7 +189,7 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
   const db = await world();
   await member(db);
   const { plugin } = fakeVmProvider();
-  const adapter = { ...plugin.adapter, async verifyInbound() {} };
+  const adapter = { ...plugin.adapter };
   const vm = { label: "Test", namePrefix: "demo-" };
   const provider = {
     ...plugin,
@@ -204,10 +204,11 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
       ...setup,
       installed: { providers: [p], bootstrap: async () => bootstrap },
     });
-  const unverified = createExeDevVmPlugin(setup.exeDev, () => false);
-  expect(issueVmDriverProblem(unverified)).toContain("inbound");
-  const unsafe = { ...provider, adapter: plugin.adapter };
-  expect(issueVmDriverProblem(unsafe)).toContain("inbound");
+  const unsafe = {
+    ...provider,
+    adapter: { ...plugin.adapter, verifyNetwork: undefined },
+  } as unknown as VmProviderPlugin;
+  expect(issueVmDriverProblem(unsafe)).toContain("firewall");
   expect(drivers(unsafe).fake).toBeUndefined();
   const driver = drivers(provider).fake!;
   const id = await db.transaction((q) =>
@@ -235,7 +236,7 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
   expect(await driver.reconcile(id, call)).toBe("awake");
   adapter.exec = async () => ({ exitCode: 1, stdout: "", stderr: "" });
   await expect(driver.recheckWake!(id)).rejects.toBeInstanceOf(WakeCheckError);
-  adapter.verifyInbound = async () => {
+  adapter.verifyNetwork = async () => {
     throw new Error("no readback");
   };
   await expect(driver.wake(id, call)).rejects.toBeInstanceOf(WakeCheckError);
@@ -1310,7 +1311,6 @@ async function installFake(db: Db, folder: string, small = false) {
             return chosen?.cpu === 2 ? chosen : null;
           },
         },
-        adapter: { ...plugin.adapter, async verifyInbound() {} },
       };
     };`;
   const manifest = {
@@ -1438,13 +1438,15 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
   expect(await providers[0]!.adapter.status(name)).toBe("missing");
 });
 
-test("only bundled exe.dev stays eligible without an inbound check", async () => {
+test("an installed plugin without a network check takes no work", async () => {
   const home = tempHome();
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
   const providers = await installFake(original, home);
   const plugin = providers[0]!;
-  const unsafe = [{ ...plugin, adapter: { ...plugin.adapter, verifyInbound: undefined } }];
+  const unsafe = [
+    { ...plugin, adapter: { ...plugin.adapter, verifyNetwork: undefined } },
+  ] as unknown as VmProviderPlugin[];
   const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(unsafe));
   const options = cloud();
   const drivers = createIssueVmDrivers(db, undefined, {
@@ -1500,7 +1502,7 @@ test("a packaged provider quota refusal holds only that provider", async () => {
 test("a provider billed until deletion keeps its cleanup driver but cannot take work", async () => {
   const original = await world();
   const { plugin } = fakeVmProvider();
-  const adapter = { ...plugin.adapter, async verifyInbound() {} };
+  const adapter = { ...plugin.adapter };
   const providers = [
     { ...plugin, adapter, catalogue: { ...boatCatalogue, billedWhile: "exists" as const } },
   ];
@@ -1660,7 +1662,6 @@ async function snapshotProvider() {
     capabilities: { ...plugin.capabilities, snapshot: true },
     adapter: {
       ...plugin.adapter,
-      async verifyInbound() {},
       async create(name, spec, key) {
         creates.push({ name, snapshot: spec.snapshot, ttlSeconds: spec.ttlSeconds });
         return plugin.adapter.create(name, spec, key);
