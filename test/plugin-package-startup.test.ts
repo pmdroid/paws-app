@@ -326,10 +326,6 @@ test("each broken plugin is left out with its reason, and the others start", asy
     });`,
     { kind: "agent-provider" },
   );
-  await add(
-    "older",
-    tracker("1.0.0", "", "older").replace("needs: [],", "needs: [], configuration: {},"),
-  );
   const installed = await start({ timeoutMs: 1_000 });
   expect(installed.issueSources.map(({ definition }) => definition.name)).toEqual(["good"]);
   expect(installed.agentProviders).toEqual([]);
@@ -339,9 +335,6 @@ test("each broken plugin is left out with its reason, and the others start", asy
   expect(problem("other-id")).toContain("differ in: ID");
   expect(problem("slow")).toContain("took too long");
   expect(problem("agent")).toBe('Unknown runner integration for "agent".');
-  expect(problem("older")).toBe(
-    'Plugin "older" declares its settings in "configuration", which this Paws doesn\'t read. Declare them in "settings" and build the plugin again.',
-  );
   expect(globalThis).not.toHaveProperty("ranChanged");
 });
 
@@ -768,7 +761,7 @@ test("an upgrade lacking a promised VM operation leaves the working version in p
       definition:{kind:"vm-provider",name:"acme-cloud",apiVersion:1,implementationVersion:"${version}",needs:[],
         settings:{schemaVersion:1,scope:"workspace",schema:{type:"object"},secrets:[{id:"token",credentialKind:"api-token",label:"Acme"}]}},
       capabilities:{sleep:true,exec:false,snapshot:false},
-      adapter:{create(){},status(){},delete(){},sleep(){},${offset === 0 ? "wake(){}" : ""}},
+      adapter:{create(){},status(){},delete(){},verifyNetwork(){},sleep(){},${offset === 0 ? "wake(){}" : ""}},
       runnerBootstrap:null,catalogue:{pricesCheckedOn:null,billedWhile:"awake",sizes:()=>[],smallest:()=>null,price:()=>null}
     });`;
     await store(db, code, { kind: "vm-provider", id: "acme-cloud", version }, NOW + offset);
@@ -797,19 +790,38 @@ test("a connected app starts under its installed identity and requires a handler
   expect(stateOf(checked, "other", "1.0.0").problem).toContain("handle");
 });
 
-test("installed VM cards explain unsupported billing and missing inbound checks", async () => {
+test("a VM plugin without a network check doesn't load", async () => {
+  const { db, start } = await fixture();
+  const code = `
+    import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
+    import { boatCatalogue } from "${import.meta.resolve("../packages/plugin-boat/src/catalogue")}";
+    export default () => {
+      const { plugin } = fakeVmProvider();
+      return { ...plugin, catalogue: boatCatalogue, adapter: { ...plugin.adapter, verifyNetwork: undefined } };
+    };`;
+  await store(db, code, { kind: "vm-provider", id: "fake" });
+  const installed = await start();
+  expect(stateOf(installed, NAME, "1.0.0")).toMatchObject({
+    state: "failed",
+    problem: expect.stringContaining("lacks verifyNetwork()"),
+  });
+  expect(installed.vmProviders).toEqual([]);
+});
+
+test("installed VM cards explain unsupported billing", async () => {
   const home = await migratedHome();
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   await withHomeStore(home, async (db) => {
-    for (const id of ["safe", "unverified", "metered"]) {
+    for (const id of ["safe", "metered"]) {
       const code = `
         import { fakeVmProvider } from "${import.meta.resolve("./fake-vm-provider")}";
         import { boatCatalogue } from "${import.meta.resolve("../packages/plugin-boat/src/catalogue")}";
         export default () => {
           const { plugin } = fakeVmProvider();
           return { ...plugin, catalogue: { ...boatCatalogue, billedWhile: "${id === "metered" ? "exists" : "awake"}" },
-            definition: { ...plugin.definition, name: "${id}" },
-            adapter: { ...plugin.adapter, ${id !== "unverified" ? "async verifyInbound() {}" : ""} },
+            definition: { ...plugin.definition, name: "${id}",
+              settings: { ...plugin.definition.settings,
+                secrets: [{ id: "token", credentialKind: "api-token", label: "${id} key", help: "From its site." }] } },
           };
         };`;
       await store(db, code, { package: "@acme/paws-" + id, kind: "vm-provider", id });
@@ -829,11 +841,6 @@ test("installed VM cards explain unsupported billing and missing inbound checks"
           id: "metered",
           canPlace: false,
           note: expect.stringContaining("billing"),
-        }),
-        expect.objectContaining({
-          id: "unverified",
-          canPlace: false,
-          note: expect.stringContaining("inbound"),
         }),
       ]),
     });

@@ -795,7 +795,7 @@ test("a usage reader that hangs, sends bad data or is missing marks only the rea
 });
 const pendingGrant = async (s: Awaited<ReturnType<typeof setup>>) => ({
   setting: await s.db.run((q) => readAgentAuthSteps(q, "device:" + s.id)),
-  secret: readSecretFile(join(s.dir, "agent-auth-device-" + s.id), false),
+  secret: readSecretFile(join(s.dir, "agent-auth-device-" + s.id)),
 });
 test("a pending device grant keeps its device code in the secret store until sign-in completes", async () => {
   const s = await setup();

@@ -3,6 +3,7 @@ Description=Install requested system packages for the Paws runner
 Wants=network-online.target
 After=network-online.target
 ConditionPathExists=!/etc/paws-runner/issue-vm
+ConditionPathExists=!/etc/paws-runner/vm-host
 
 [Service]
 Type=oneshot

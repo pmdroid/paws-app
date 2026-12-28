@@ -341,10 +341,7 @@ export function settingsSearchPath(route: Route, query: string): string {
 
 /* Security: A member lands on their own account page instead of a workspace page only admins may open. */
 export function settingsRedirect(path: string): string | null {
-  const [head, page] = path
-    .replace(/^#/, "")
-    .split("/")
-    .filter((part) => part.length > 0);
+  const [head, page] = path.split("/").filter((part) => part.length > 0);
   return head === "workspace" && !settingsAdmin && !memberPage(page) ? "/settings/account" : null;
 }
 

@@ -67,7 +67,6 @@ export type Runner = {
   codingAgents?: RunnerCodingAgent[];
   agents?: AgentSignIn[];
   repositories?: { admin: string[] | null; host: string[] | null };
-  /* Invariant: Queued items held for this runner's slots; older Paws releases do not send it. */
 };
 export type RunnerCodingAgent = {
   agent: string;

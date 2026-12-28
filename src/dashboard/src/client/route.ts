@@ -7,13 +7,12 @@ import {
   type WorkspacePage,
 } from "./settings-pages";
 import { DASHBOARD_PATH, isDashboardPath } from "../../../dashboard-links";
-import { isAliasKind, type AliasKind } from "../aliases";
 
 export type Route =
   | { view: "overview" }
   | { view: "runners"; id: string | null }
   | { view: "issues"; id: string | null }
-  | { view: "alias"; kind: AliasKind | "questions"; id: string }
+  | { view: "question"; id: string }
   | { view: "mergeQueue" }
   | { view: "costs" }
   | { view: "findings" }
@@ -32,30 +31,20 @@ export function parseRoute(path: string): Route {
 
 export function matchRoute(path: string): Route | null {
   const parts = path
-    .replace(/^#/, "")
     .split("/")
     .filter((part) => part.length > 0)
     .map(decodePart);
   const head = parts[0];
   const id = parts[1] ?? null;
-  if (isAliasKind(head)) {
-    if (id === null) return { view: "issues", id: null };
-    return parts.length === 2 ? { view: "alias", kind: head, id } : null;
-  }
   switch (head) {
     case undefined:
-    case "overview":
-    case "queue":
       return { view: "overview" };
     case "runners":
       return { view: "runners", id };
     case "issues":
       return { view: "issues", id };
     case "questions":
-      if (id === null) return { view: "issues", id: null };
-      return parts.length === 2 ? { view: "alias", kind: head, id } : null;
-    case "epics":
-      return { view: "issues", id: null };
+      return id !== null && parts.length === 2 ? { view: "question", id } : null;
     case "merge-queue":
       return { view: "mergeQueue" };
     case "costs":
@@ -90,7 +79,7 @@ export function routePath(route: Route): string {
   if (route.view === "costs") return "/costs";
   if (route.view === "findings") return "/findings";
   if (route.view === "notebooks") return "/notebooks";
-  if (route.view === "alias") return `/${route.kind}/${encodeURIComponent(route.id)}`;
+  if (route.view === "question") return `/questions/${encodeURIComponent(route.id)}`;
   return route.id ? `/${route.view}/${encodeURIComponent(route.id)}` : `/${route.view}`;
 }
 
@@ -114,16 +103,6 @@ export function routeResource(route: Route): RouteResource {
   if (route.view === "mergeQueue") return "mergeQueue";
   if (route.view === "evidence") return route.id === null ? "evidenceGallery" : "evidence";
   return null;
-}
-
-export function issueListRedirect(path: string): string | null {
-  const parts = path
-    .replace(/^#/, "")
-    .split("/")
-    .filter((part) => part.length > 0);
-  return parts.length === 1 && (isAliasKind(parts[0]) || parts[0] === "questions")
-    ? "/issues"
-    : null;
 }
 
 function decodePart(part: string): string {

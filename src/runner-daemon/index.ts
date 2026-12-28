@@ -35,7 +35,6 @@ export { createCodeHostRelay, type CodeHostRelay } from "./code-host-relay";
 export { createGitRelay, type GitRelay } from "./git-relay";
 export { createRunnerHostSampler, type RunnerHostSamplerOptions } from "./host";
 export { sampleRunnerFilesystems } from "./host";
-export { createRunnerHostMetricsReporter } from "./node-exporter";
 export type { RunnerGrantRequest, RunnerGrant, RunnerEventDelivery } from "./work";
 
 export type { RunnerDownloadedInputs } from "./inputs";

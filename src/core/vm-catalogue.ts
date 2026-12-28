@@ -18,7 +18,7 @@ export type VmProviderCatalogue = Readonly<{
   recheckWake?: boolean;
   reuseSleeping?: boolean;
   firstBoot?: boolean;
-  verifiesInbound?: boolean;
+  verifiesNetwork?: boolean;
   allocationLedger?: true;
   onlyAdminServers?: true;
   catalogue: VmCatalogue;

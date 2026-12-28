@@ -185,6 +185,15 @@ POLKIT_RULE = pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules")
 RUNNER_CONFIG = pathlib.Path("/etc/paws-runner/config.json")
 RUNNER_SETTINGS = ("controlPlaneUrl", "allowedRepositories", "serverCa", "concurrency", "conversationConcurrency")
 ISSUE_VM = pathlib.Path("/etc/paws-runner/issue-vm")
+VM_HOST = pathlib.Path("/etc/paws-runner/vm-host")
+
+
+def machine_role():
+    """`vm-host` where /etc/paws-runner/vm-host exists, else `issue-vm`."""
+    # Why: An issue VM image is built before its marker exists, so no marker means an issue VM.
+    if VM_HOST.exists() and ISSUE_VM.exists():
+        raise ValueError(f"Both {VM_HOST} and {ISSUE_VM} exist. A machine is a VM host or an issue VM: remove the marker that is wrong, then install again.")
+    return release.VM_HOST if VM_HOST.exists() else release.ISSUE_VM
 
 
 def validate_state_directories(runner, lstat=os.lstat):
@@ -870,8 +879,21 @@ def drop_unread_settings(path=RUNNER_CONFIG):
 RETIRED_UNITS = ("paws-docker.service", "paws-agent-sweep@.service")
 
 
-def switch_release(unpacked, destination, pointers, offline=False):
-    """With the runner stopped: put the units, accounts and runtime pointers in place, then point `current` at destination."""
+def remove_installed(paths):
+    """Disable and delete files a release or role put in place that this machine must not have."""
+    present = [path for path in paths if path.exists() or path.is_symlink()]
+    if not present:
+        return
+    running = [path.name for path in present if path.suffix in (".service", ".socket", ".path") and "@" not in path.name]
+    if running:
+        release.command(["/usr/bin/systemctl", "disable", "--now", "--", *running])
+    for path in present:
+        path.unlink()
+    release.command(["/usr/bin/systemctl", "daemon-reload"])
+
+
+def switch_release(unpacked, destination, pointers, role, offline=False):
+    """With the runner stopped: put the role's units, the accounts and runtime pointers in place, then point `current` at destination."""
     root_directory(BASE / "bin")
     for name, target in pointers.items():
         pointer = BASE / "bin" / name
@@ -881,7 +903,9 @@ def switch_release(unpacked, destination, pointers, offline=False):
     assets = unpacked / "deploy/linux"
     deployed_assets = destination / "deploy/linux"
     root_directory(deployed_assets)
-    for name in sorted(release.ASSETS):
+    kept = release.role_assets(role)
+    print(json.dumps({"event": "runner_role", "role": role, "assets": sorted(kept)}), file=sys.stderr)
+    for name in sorted(kept):
         target = asset_target(name)
         if target is not None:
             write_atomic(target, (assets / name).read_bytes(), 0o644)
@@ -904,14 +928,8 @@ def switch_release(unpacked, destination, pointers, offline=False):
     if offline:
         return
     release.command(["/usr/bin/systemctl", "daemon-reload"])
-    present = [name for name in RETIRED_UNITS if pathlib.Path("/etc/systemd/system", name).exists()]
-    if present:
-        running = [name for name in present if "@" not in name]
-        if running:
-            release.command(["/usr/bin/systemctl", "disable", "--now", "--", *running])
-        for name in present:
-            pathlib.Path("/etc/systemd/system", name).unlink()
-        release.command(["/usr/bin/systemctl", "daemon-reload"])
+    other = [asset_target(name) for name in [*RETIRED_UNITS, *sorted(release.ASSETS - kept)]]
+    remove_installed([path for path in other if path is not None])
 
 
 def lock_install():
@@ -937,6 +955,7 @@ def install(manifest, artifact, fingerprint, reinstall=False, journal=None, defe
     """
     journal = journal or Journal()
     prerequisites()
+    role = machine_role()
     lock = lock_install()
     try:
         accepted = admitted_release(manifest, fingerprint, reinstall)
@@ -992,14 +1011,14 @@ def install(manifest, artifact, fingerprint, reinstall=False, journal=None, defe
                 if not offline:
                     stop_for_install()
                 write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "pending"}).encode(), 0o600)
-                switch_release(unpacked, destination, pointers, offline=offline)
+                switch_release(unpacked, destination, pointers, role, offline=offline)
                 remove_bundled_agents()
                 write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "installed"}).encode(), 0o600)
             except BaseException:
                 if not offline:
                     restart_runner()
                 raise
-        return {"installed": True, "version": manifest["version"], "releaseKeyFingerprint": fingerprint}
+        return {"installed": True, "version": manifest["version"], "releaseKeyFingerprint": fingerprint, "role": role}
     finally:
         os.close(lock)
 
@@ -1506,9 +1525,10 @@ def main():
         manifest, artifact, fingerprint = release.verify_release(arguments, pathlib.Path(temporary))
         prerequisites()
         installed = install(manifest, artifact, fingerprint)
-        # Why: The installer leaves the runner service stopped, so it starts without a removed docker group.
-        installed["docker"] = configure_docker_access(docker)
-        installed["linger"] = configure_runner_linger()
+        if installed["role"] == release.ISSUE_VM:
+            # Why: The installer leaves the runner service stopped, so it starts without a removed docker group.
+            installed["docker"] = configure_docker_access(docker)
+            installed["linger"] = configure_runner_linger()
         print(json.dumps(installed))
 
 

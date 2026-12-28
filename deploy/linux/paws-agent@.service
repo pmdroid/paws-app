@@ -1,5 +1,6 @@
 [Unit]
 Description=Paws agent execution %i
+ConditionPathExists=!/etc/paws-runner/vm-host
 
 [Service]
 OOMPolicy=continue

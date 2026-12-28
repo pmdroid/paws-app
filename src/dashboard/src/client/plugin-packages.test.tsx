@@ -259,7 +259,7 @@ const orbit = {
 test("an admin installs the package of a plugin in use with one button", async () => {
   listing.moved = [orbit];
   await open();
-  expect(text()).toContain("This plugin no longer ships with Paws, so its work waits.");
+  expect(text()).toContain("This plugin isn’t installed, so its work waits.");
   answers.push(() => {
     listing.moved = [];
     return Response.json({ installed: { package: orbit.package, version: orbit.version } });
@@ -366,7 +366,7 @@ test("a member sees that work waits and that an admin has to act", async () => {
   listing.moved = [orbit];
   await open();
   expect(text()).toContain(
-    "This plugin no longer ships with Paws, so its work waits. An admin has to install its package.",
+    "This plugin isn’t installed, so its work waits. An admin has to install its package.",
   );
   expect(button("Install Orbit")).toBeUndefined();
 });

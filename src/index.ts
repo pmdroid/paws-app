@@ -67,13 +67,7 @@ import {
 } from "./vm-provider-checks";
 import { latestRunnerRelease } from "./provisioning";
 
-import {
-  envelopeSubkey,
-  loadSecretKey,
-  storeSecretKeys,
-  useDatabaseSecrets,
-  completeSecretStart,
-} from "./credentials";
+import { envelopeSubkey, loadSecretKey, storeSecretKeys, useDatabaseSecrets } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
 import {
@@ -310,7 +304,6 @@ import {
   pluginSettings,
   refreshCloseoutPolicySummary,
   reportIssueVmPhaseSteps,
-  createLinearArtifactReader,
   repositoryAtPath,
   closeClosedIssueTasks,
   type Orchestrator,
@@ -325,8 +318,6 @@ import {
   listedRepository,
   repositoryGrant,
   createRepositoryGit,
-  importLinearUploadManifests,
-  backfillRunProfiles,
   repositoryCommentFilter,
   BUILTIN_VERIFY_STAGES,
   verifyRegistrations,
@@ -421,7 +412,6 @@ import {
   COST_BUDGET_JOB,
   createCostsHandler,
 } from "./costs";
-import { createRunnerHostMetrics } from "./runner-host-metrics";
 import { itemReviews } from "./dashboard";
 import {
   createSkillResolver,
@@ -511,13 +501,7 @@ import {
   SharedStorageError,
   storageModeOf,
   verifySharedKey,
-  type SharedObjects,
 } from "./shared-storage";
-import {
-  backfillSharedStorage,
-  formatStorageBackfillReport,
-  storageBackfillComplete,
-} from "./storage-backfill";
 import {
   createRemoteAgentRunner,
   fetchRunnerCandidate,
@@ -538,7 +522,6 @@ export type PawsProcess = {
   reloadTls: (pairs: TlsRenewal) => Promise<boolean>;
   ready: Promise<void>;
   stop: () => Promise<void>;
-  sharedObjects: SharedObjects | null;
 };
 
 export type StartOptions = {
@@ -700,7 +683,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     await openPawsStore({ url: databaseUrl, pgliteDir: paths.pgliteDir }),
     databaseUrl,
     paths.secretsDir,
-    true,
     storageMode === "shared" ? () => verifySharedKey(paths.secretsDir) : undefined,
   );
   let runtime = await loadSecretRuntime(envSource, paths).catch(async (error: unknown) => {
@@ -853,11 +835,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     await database.close().catch(() => undefined);
     throw error;
   });
-  const sharedObjects = await Promise.try(async () => {
-    if (storageMode === "local") return null;
-    const objects = requireSharedObjects(paths.home, paths.secretsDir);
-    await objects.check();
-    return objects;
+  await Promise.try(async () => {
+    if (storageMode === "shared") await requireSharedObjects(paths.home, paths.secretsDir).check();
   }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
@@ -868,8 +847,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? loadRunnerTranscriptStores(paths.home, s3)
       : undefined;
   const transcriptObjects = transcriptStorage?.objects;
-  await importLinearUploadManifests(store, paths.secretsDir);
-  const linearArtifactObjects = () => sharedObjects;
   await store.run(clearUsagePausesSteps);
   const instance = await store.run((q) =>
     registerInstanceSteps(q, {
@@ -1047,10 +1024,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   );
   useGitReader(repositoryReader);
   if (components.worker) {
-    /* Invariant: Before this instance's runs can move to another one, store the profiles only its
-     * home has.
-     */
-    await backfillRunProfiles(store, paths.home);
     await recoverOnStartup(store, Date.now(), undefined, instance.id, { role: runtime.role });
   }
   const abort = new AbortController();
@@ -1354,7 +1327,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     return telemetry.shutdown();
   };
   const stopTransitionLogs = onCommittedTransition(itemTransitionLogs(telemetry));
-  const runnerHostMetrics = createRunnerHostMetrics({ store });
   let latestRunner = { at: 0, version: Promise.resolve<string | null>(null) };
   const latestRunnerVersion = () => {
     if (Date.now() - latestRunner.at > 15 * 60_000)
@@ -1418,8 +1390,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         listener: { ...runnerConfig.enrollment, tls: enrollmentTls! },
       },
       serverCa: runnerCa,
-      storageReports: async (request, runnerId) =>
-        (await storageUsage.fetch(request, runnerId)) ?? runnerHostMetrics.fetch(request, runnerId),
+      storageReports: (request, runnerId) => storageUsage.fetch(request, runnerId),
       issueVms: (request, runnerId) => handleVmHostRunnerRequest(request, runnerId, store),
       observeRequest: (labels, ms) => recordDuration("http.request", labels, ms),
     });
@@ -1765,20 +1736,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const ready = Promise.all([workspace?.access, runnerReady, remote]).then(() => {
     if (runnerStopping) throw new Error("Paws is stopping.");
   });
-  void ready
-    .then(() => completeSecretStart(paths.secretsDir))
-    .catch((caughtError6) => {
-      journalCaught(
-        caughtError6,
-        "index.startPaws.ready",
-        null,
-        runnerStopping &&
-          caughtError6 instanceof Error &&
-          caughtError6.message === "Paws is stopping."
-          ? "shutdown interrupted startup"
-          : undefined,
-      );
-    });
+  void ready.catch((caughtError6) => {
+    journalCaught(
+      caughtError6,
+      "index.startPaws.ready",
+      null,
+      runnerStopping &&
+        caughtError6 instanceof Error &&
+        caughtError6.message === "Paws is stopping."
+        ? "shutdown interrupted startup"
+        : undefined,
+    );
+  });
   let jobLoop: JobLoop | null = null;
   const releases = gitHub?.releases(repositoryBinding) ?? (async () => null);
   const deployed = (mergeSha: string) => runningDeployIncludes(deployLag, mergeSha);
@@ -2308,11 +2277,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       findingIssues: createFindingIssueRoute({
         db: store,
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
-      }),
-      readLinearArtifact: createLinearArtifactReader({
-        store,
-        secretsDir: paths.secretsDir,
-        objects: linearArtifactObjects,
       }),
       linearSessionStarterFor,
       skillSettings: {
@@ -3095,7 +3059,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     server,
     webhookServer,
     ready,
-    sharedObjects,
     async reloadTls(pairs) {
       const failures: unknown[] = [];
       const publicPair =
@@ -3258,7 +3221,6 @@ Commands:
   paws setup-link               print the browser setup link
   paws admin-link [email]       print a link that signs in an admin once
   paws runner <command>         enroll and run a remote runner
-  paws storage backfill         copy this host's Linear files to shared storage
   paws plugin build <folder>    build a plugin package from its source folder
   paws plugin check <folder>    load a built plugin package and run its contract
   paws plugin pack <folder>     build a plugin and pack it into one file
@@ -3345,60 +3307,15 @@ function sealedEvidenceObjects(paths: { home: string; secretsDir: string }): Evi
   };
 }
 
-export async function storageBackfillMain(
-  argv: string[],
-  source: EnvSource,
-  print: (text: string) => void = console.log,
-): Promise<number> {
-  if (argv.length !== 0) {
-    console.error("usage: paws storage backfill");
-    return 1;
-  }
-  try {
-    if (source.PAWS_SECRET_KEY) process.env.PAWS_SECRET_KEY ??= source.PAWS_SECRET_KEY;
-    requireSharedSettings(source, databaseUrlOf(source));
-    const paths = pawsPaths(loadEnv(source).home);
-    const database = await openCommandStore(source, "Storage");
-    if (database === null) {
-      console.error("Set PAWS_DATABASE_URL to the shared deployment's database.");
-      return 1;
-    }
-    try {
-      await verifySharedKey(paths.secretsDir);
-      const objects = requireSharedObjects(paths.home, paths.secretsDir);
-      await objects.check();
-      print(`Copying files from ${paths.home} to ${objects.where}.`);
-      const report = await backfillSharedStorage({
-        store: database.store,
-        secretsDir: paths.secretsDir,
-        objects,
-      });
-      print(formatStorageBackfillReport(report));
-      return storageBackfillComplete(report) ? 0 : 1;
-    } finally {
-      await database.close();
-    }
-  } catch (error) {
-    if (error instanceof SharedStorageError) {
-      console.error(error.message);
-      return 1;
-    }
-    journalCaught(error, "paws storage backfill failed. Run it again to continue.", null);
-    return 1;
-  }
-}
-
 async function withDatabaseSecrets(
   opened: PawsStore,
   url: string | null,
   secretsDir: string,
-  service = false,
   verify?: () => Promise<void>,
 ): Promise<PawsStore> {
   try {
     const secrets = await useDatabaseSecrets(opened.store, secretsDir, {
       files: url === null ? [SETUP_TOKEN_FILE] : [],
-      ...(service ? { deleteRetired: { now: Date.now() } } : {}),
     });
     await verify?.().catch(async (error: unknown) => {
       await secrets.close();
@@ -3474,8 +3391,6 @@ if (import.meta.main || compiled()) {
         withSecretStore(merged, work, null),
       ),
     );
-  if (command === "storage" && argv[1] === "backfill")
-    process.exit(await storageBackfillMain(argv.slice(2), process.env));
   if (command === "plugin")
     process.exit(
       await runPluginCli(argv.slice(1), console.log, console.error, async () => {

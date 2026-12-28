@@ -18,7 +18,7 @@ export async function readDestination<K extends AlertDestinationKind>(
 ) {
   // Why: Another Paws process may have saved the destination a moment ago.
   await refreshStoredSecrets();
-  const text = readSecretFile(pathOf(dir, workspaceId, kind), false);
+  const text = readSecretFile(pathOf(dir, workspaceId, kind));
   return text === null ? null : (schemas[kind].parse(JSON.parse(text)) as Stored[K]);
 }
 

@@ -332,7 +332,7 @@ export function Breadcrumb({
     </span>
   );
   const title = PAGES[route.view].title;
-  if (authenticated && route.view !== "alias")
+  if (authenticated && route.view !== "question")
     return (
       <nav
         aria-label="Breadcrumb"
@@ -441,7 +441,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const settingsOverview = settingsPage === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [compact, setCompact] = useState(() => route.view !== "notebooks");
-    const workView = route.view !== "alias";
+    const workView = route.view !== "question";
     const nested =
       isWorkspacePage(settingsPage) && settingsPage !== "overview" ? settingsPage : null;
     const [folded, fold] = useState(false);

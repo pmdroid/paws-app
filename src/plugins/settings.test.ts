@@ -51,24 +51,13 @@ test("a run gets the defaults, the saved values and what the repository may chan
   expect(inputs(plugin)[0]?.values).toEqual({ model: "large", effort: "high" });
 });
 
-test("a plugin that declares settings in an old field is refused", () => {
-  const vm = { label: "Sample" };
-  const old: [string, Record<string, unknown>][] = [
-    ["configuration", { configuration: { schemaVersion: 1 } }],
-    ["configSchema", { configSchema: schema }],
-    ["vm.settings", { kind: "vm-provider", vm: { ...vm, settings: { fields: [] } } }],
-    ["vm.secret", { kind: "vm-provider", vm: { ...vm, secret: { name: "sample", label: "Key" } } }],
-  ];
-  for (const [field, change] of old)
-    for (const definition of [
-      { ...base, ...change },
-      { ...plugin, ...change },
-    ])
-      expect(() =>
-        createPluginRegistry([{ definition: definition as unknown as PluginDefinition }]),
-      ).toThrow(
-        `Plugin "sample" declares its settings in "${field}", which this Paws doesn't read. Declare them in "settings" and build the plugin again.`,
-      );
+test("only a check may use configSchema", () => {
+  for (const definition of [base, plugin])
+    expect(() =>
+      createPluginRegistry([{ definition: { ...definition, configSchema: schema } }]),
+    ).toThrow(
+      `Plugin "sample" declares its settings in "configSchema". Declare them in "settings".`,
+    );
   // Why: A check uses `configSchema` for something else than its settings.
   expect(() =>
     createPluginRegistry([{ definition: { ...base, kind: "stage", configSchema: schema } }]),

@@ -13,11 +13,31 @@ install -m 755 bun /usr/local/bin/bun
 install -D -m 755 cloud-hypervisor /usr/local/lib/paws-issue-vm/cloud-hypervisor
 install -m 644 firmware.fd /usr/local/lib/paws-issue-vm
 install -m 644 *.service /etc/systemd/system
-install -D -m 644 issue-vm-network.py /opt/paws-runner/current/deploy/linux/issue-vm-network.py
 install -m 644 host.js /opt/host.js
 install -m 640 -g paws-runner config.json /etc/paws-runner/config.json
 install -m 600 -o paws-runner enrollment /var/lib/paws-runner/enrollment
-echo '10.0.2.100 paws.test' >>/etc/hosts
+# Why: Paws ships no host network rules; these are the ones the microVM setup guide documents.
+sysctl -qw net.ipv4.ip_forward=1
+nft -f - <<'RULES'
+table inet paws_vms {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iifname "pawsvm*" ct state established,related accept
+    iifname "pawsvm*" drop
+  }
+  chain forward {
+    type filter hook forward priority 0; policy accept;
+    iifname "pawsvm*" meta nfproto ipv6 drop
+    iifname "pawsvm*" oifname "pawsvm*" drop
+    oifname "pawsvm*" ct state established,related accept
+    oifname "pawsvm*" drop
+  }
+  chain postrouting {
+    type nat hook postrouting priority 100; policy accept;
+    ip saddr 10.199.0.0/16 oifname != "pawsvm*" masquerade
+  }
+}
+RULES
 systemd-sysusers /root/provider/paws-issue-vm.sysusers
 install -d -m 711 /var/lib/paws-issue-vm-state
 for rule in *.polkit; do install -D -m 644 "$rule" "/etc/polkit-1/rules.d/49-${rule%.polkit}.rules"; done

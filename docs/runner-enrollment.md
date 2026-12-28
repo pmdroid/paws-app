@@ -25,13 +25,13 @@ An agent isn't root. It can start and stop turns on its own VM, and no other sys
 
 Set up [HTTPS workspace access](workspace-access.md) on the Paws machine and sign in as a workspace admin. The first admin creates the workspace by signing in with GitHub through the setup link ([Set up Paws with no issue source](setup-without-an-issue-source.md)).
 
-Runners join and work through the address of the dashboard, `PAWS_PUBLIC_URL`. They need no port or certificate of their own. The machine must reach that address over HTTPS. On Tailscale, use the Tailscale DNS hostname of the Paws machine.
+Runners join and work through the address of the dashboard, `PAWS_PUBLIC_URL`. They need no port or certificate of their own. The machine must reach that address over HTTPS. Its issue VMs use the same address, but look its name up in public DNS, so a Tailscale DNS hostname works for the host and not for its VMs ([Network for microVMs](../deploy/issue-vm/README.md#network-for-microvms)).
 
 When a runner joins, Paws gives it one token. The runner sends it with every request and keeps it in `/var/lib/paws-runner/token`, which only `paws-runner` can read. On an issue VM the agent runs as that user, so it can read the token too. Paws stores only a hash of it. The token works until you revoke the runner, or, on an issue VM, until Paws deletes the VM.
 
 ### A private enrollment address
 
-By default every issue VM can reach the dashboard, because runners use its address. To keep the dashboard on loopback, give runners an HTTPS address of their own:
+By default runners use the dashboard's address, so every issue VM that can reach Paws reaches the dashboard. To keep the dashboard on loopback, give runners an HTTPS address of their own:
 
 ```sh
 PAWS_HOST=127.0.0.1
@@ -45,7 +45,7 @@ PAWS_RUNNER_CA_PATH=/etc/paws/runner-ca.crt
 
 - `PAWS_RUNNER_ENROLLMENT_HOST` and `PAWS_RUNNER_ENROLLMENT_PORT` (default `8789`) are the bind address and port. This address serves only runners: they join and work through it, and every page and API of the dashboard is a 404 there.
 - `PAWS_RUNNER_ENROLLMENT_URL` is the HTTPS origin runners use. It becomes `controlPlaneUrl` in the settings Paws gives a runner, so no runner's settings name the dashboard. Set it together with `PAWS_RUNNER_ENROLLMENT_HOST`.
-- Neither may be a loopback address, because an issue VM can't reach one, and the URL can't be the dashboard's own `PAWS_PUBLIC_URL`. On the VM host the name must resolve to an address other than loopback too. Debian and Ubuntu map a machine's own hostname to `127.0.1.1` in `/etc/hosts`.
+- Neither may be a loopback address, because an issue VM can't reach one, and the URL can't be the dashboard's own `PAWS_PUBLIC_URL`. An issue VM looks the URL's name up in public DNS, not in the host's `/etc/hosts`, so give the name a public DNS record or put an IP address in the URL ([Network for microVMs](../deploy/issue-vm/README.md#network-for-microvms)).
 - The address serves the certificate from `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. It must cover the host of `PAWS_RUNNER_ENROLLMENT_URL`, and with a public dashboard the host of `PAWS_PUBLIC_URL` too, or Paws refuses to start and names the host and the variable.
 - `PAWS_RUNNER_CA_PATH` is the CA certificate to trust when a private CA signed that certificate. Paws puts it in a runner's settings as `serverCa`, where it replaces the system's CAs. Leave it unset with a certificate from a public CA.
 
@@ -61,7 +61,7 @@ Set Closeout log retention in Settings. The default is 14 days for finished item
 
 ### Docker access for runner work
 
-Runner work never uses the root Docker daemon at `/var/run/docker.sock`. When you opt in, the package gives agent jobs a rootless Docker daemon that runs as `paws-runner`, the user agents run as, so a container can bind-mount the worker's checkout (`docker run -v "$PWD":/workspace`, Compose volumes). Its unit is `paws-agent-docker.service`, its socket `/run/paws-agent-docker/docker.sock`, and its images and containers are in `/var/lib/paws-runner-docker`.
+This section is about issue VMs: a VM host gets no Docker for agents, no linger and no user namespace setting ([the VM host marker](../deploy/issue-vm/README.md#the-vm-host-marker)). Runner work never uses the root Docker daemon at `/var/run/docker.sock`. When you opt in, the package gives agent jobs a rootless Docker daemon that runs as `paws-runner`, the user agents run as, so a container can bind-mount the worker's checkout (`docker run -v "$PWD":/workspace`, Compose volumes). Its unit is `paws-agent-docker.service`, its socket `/run/paws-agent-docker/docker.sock`, and its images and containers are in `/var/lib/paws-runner-docker`.
 
 `paws-agent-docker.service` is a user unit in `/etc/systemd/user` (with `ConditionUser=paws-runner`) that `paws-runner`'s own systemd user manager, `user@<uid>.service`, runs. Rootless Docker gets cgroups only through the systemd cgroup driver, which talks to that manager, so the daemon runs with `native.cgroupdriver=systemd` and its containers get memory, CPU and pids limits; kind needs them.
 
@@ -112,21 +112,7 @@ sudo journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service   # when it does no
 
 ### Network rules for issue VMs
 
-On a VM host, each issue VM gets a slot from 1 to 254, the TAP `pawsvm<slot>` and the subnet `10.199.<slot>.0/24`: the host is `.1`, the guest `.2`. Guests use public DNS (1.1.1.1, 9.9.9.9); the host offers none. `paws-issue-vm-network@<slot>.service` starts and stops with the VM and runs `issue-vm-network.py` as root. It keeps one nftables table, `inet paws_issue_vms`, while any VM runs, and deletes it after the last one stops. The table:
-
-- drops every new connection from a VM to the host, and all IPv6 to or from a VM;
-- drops traffic from a VM to private, loopback, link-local (169.254.169.254), shared address space (RFC 6598), multicast and reserved IPv4 ranges, and to the host's own addresses and their subnets;
-- forwards a VM's traffic only out of the devices of the IPv4 default routes, masqueraded, and lets only replies back in;
-- drops traffic a VM sends from an address other than its own;
-- relays the address runners use, and nothing else, over the host's connection. The host name in the host's `controlPlaneUrl` (in `/etc/paws-runner/config.json`) gets the relay address `10.199.0.1`. TCP from a VM to that address, on the port of that URL (443 for `https` without a port), goes to the address the name resolves to; connections to that address and port are also let through when it is one of the host's own addresses. With a [private enrollment address](#a-private-enrollment-address) the dashboard has no relay, so a VM can't reach it. A name that resolves only to loopback gets no relay, and the helper's log names it. Issue VMs get no Tailscale and no Tailscale key.
-
-When a `DOCKER-USER` chain exists, as on a host with rootful Docker, which sets the `FORWARD` policy to `DROP`, the helper adds two accept rules there for `pawsvm+` traffic to and from the uplink, and two for the relayed port. It also turns on IPv4 forwarding. While any VM runs, `paws-issue-vm-network.service` rewrites the rules when a host address or default route changes. To check them:
-
-```sh
-sudo nft list table inet paws_issue_vms
-sudo iptables -S DOCKER-USER
-sudo journalctl -u paws-issue-vm-network.service
-```
+On a VM host, each issue VM gets a slot from 1 to 254, the TAP `pawsvm<slot>` and the subnet `10.199.<slot>.0/24`: the host is `.1`, the guest `.2`. Guests use public DNS (1.1.1.1, 9.9.9.9); the host offers none. Paws and the runner add no network rules: until you add your own, a VM reaches only its TAP address on the host and can't enroll. [Network for microVMs](../deploy/issue-vm/README.md#network-for-microvms) lists what to set up, with example rules: forwarding and NAT, no traffic to the host or other VMs, Paws's own address, Docker and IPv6. Issue VMs get no Tailscale and no Tailscale key.
 
 ### Agent sign-ins on issue VMs
 
