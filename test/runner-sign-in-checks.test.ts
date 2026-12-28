@@ -16,6 +16,7 @@ import {
   syncWorkspaceMember,
   type Q,
 } from "../src/db";
+import { bindingReadinessSteps } from "../src/runner-placement";
 import { createRunnerWork } from "../src/runner-work";
 import { createRunnerHealth } from "../src/runner-health";
 import { legacyHelper } from "./legacy-runner-helper";
@@ -237,6 +238,57 @@ async function fixture(database?: Awaited<ReturnType<typeof tempStore>>) {
     },
   };
 }
+
+const libraryError =
+  "node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory";
+
+test.each([
+  [libraryError, false, "runtime-unavailable"],
+  [
+    "Claude Code could not start: bubblewrap is required for subprocess env scrubbing and isolation.",
+    false,
+    "runtime-unavailable",
+  ],
+  [libraryError, true, "auth-required"],
+  ["Invalid API key · Please run /login", false, "auth-required"],
+] as const)(
+  "sign-in checks distinguish runtime errors from rejected credentials (%s, authRequired=%s)",
+  async (message, authRequired, reason) => {
+    const f = await fixture();
+    const runnerId = await f.runner("active", f.now(), ["codex"]);
+    await f.health.refresh();
+    const [check] = await f.checks(runnerId);
+    const bindingId = check!.account!.bindingId;
+    const ready = () =>
+      f.db.run((q) => bindingReadinessSteps(q, { bindingId, now: f.now(), runnerCapacity: false }));
+    expect((await ready()).ready).toBe(true);
+    await f.health.submit(runnerId, {
+      executionId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      commandId: check!.id,
+      account: check!.account!,
+      role: "implementer",
+      stopReason: "error",
+      timedOut: false,
+      cancelled: false,
+      authRequired,
+      agentExited: true,
+      errorMessage: message,
+      login: { agent: "codex", authenticated: false, method: "none" },
+    });
+    expect(await ready()).toMatchObject({ ready: false, reason });
+    if (reason === "runtime-unavailable") {
+      const health = await bindingAccountHealth(f.db, bindingId);
+      expect(health.some((h) => h.state === "auth_required")).toBe(false);
+      expect(health.some((h) => h.state === "runner_fault")).toBe(true);
+    }
+    f.advance(100);
+    await f.health.request(f.owner, runnerId, { type: "login_check", agent: "codex" });
+    const second = (await f.checks(runnerId)).at(-1)!;
+    expect(second.account).toEqual(check!.account!);
+    await f.answer(second);
+    expect((await ready()).ready).toBe(true);
+  },
+);
 
 test("background sign-in checks run once per agent per interval and never while one is in flight", async () => {
   const f = await fixture();
