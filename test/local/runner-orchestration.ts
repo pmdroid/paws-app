@@ -3,7 +3,6 @@ import { and, eq, isNull } from "drizzle-orm";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runAgent, type RunAgentOptions } from "../../src/acp";
-import { useMemorySettings } from "../../src/config";
 import { JOB_KIND, systemClock, FakeClock } from "../../src/core";
 import {
   JobLoop,
@@ -32,6 +31,7 @@ import {
 } from "../../packages/plugin-github/src/github";
 import { itemPathId } from "../../src/loop";
 import { cloneRunnerPg, tickWithRestartsPg } from "../e2e-harness";
+import { useFixtureAgents } from "../fixture-agents";
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
 import { forGitHub } from "../github-repository";
@@ -66,12 +66,7 @@ export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "rebase-missing-check",
 ] as const;
 
-export async function probeRunnerOrchestration(
-  root: string,
-  observe: (name: string, passed: boolean, value: unknown) => void,
-  mergeDependencyYield = false,
-  scenarios: readonly string[] = RUNNER_ORCHESTRATION_SCENARIOS,
-) {
+async function createRunnerRepository(root: string) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -132,11 +127,22 @@ export async function probeRunnerOrchestration(
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture policy"]);
   await git(["clone", "--bare", source, origin]);
+  return { source, origin, git };
+}
+
+export async function probeRunnerOrchestration(
+  root: string,
+  observe: (name: string, passed: boolean, value: unknown) => void,
+  mergeDependencyYield = false,
+  scenarios: readonly string[] = RUNNER_ORCHESTRATION_SCENARIOS,
+) {
   for (const scenario of mergeDependencyYield ? ["merge"] : scenarios) {
     const unavailable = scenario === "unavailable";
     const rebase = scenario.startsWith("rebase");
     const merging = scenario === "merge" || rebase;
-    const home = join(root, scenario);
+    const directory = join(root, scenario);
+    const { source, origin, git } = await createRunnerRepository(directory);
+    const home = join(directory, "paws");
     mkdirSync(home, { mode: 0o700 });
     const { db, close } = await tempStore();
     const repository = { owner: "acme", repo: "fixture", remoteUrl: origin };
@@ -371,7 +377,7 @@ export async function probeRunnerOrchestration(
     };
     const crashed = scenario.startsWith("crashed-");
     const mergeSettings = '[merge]\nmain_moved = "closeout"\n';
-    useMemorySettings(home, mergeSettings);
+    const settings = useFixtureAgents(home, {}, { text: mergeSettings });
     const orchestrator = attachTestWork({
       store: db,
       clock,
@@ -1107,6 +1113,7 @@ export async function probeRunnerOrchestration(
       releaseReplacement?.();
       await replacementTick;
       await orchestrator.shutdown();
+      settings.release();
       await close();
     }
   }
