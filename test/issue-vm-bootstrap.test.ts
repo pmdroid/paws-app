@@ -183,7 +183,7 @@ test("with an auth key the bootstrap joins the VM to the tailnet with the pinned
     network: keys("tskey-auth-kAbCdEf1CNTRL-0123456789"),
   });
   const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
-  await bootstrap.joinTailnet(VM).catch(() => undefined);
+  await bootstrap.joinNetwork(VM).catch(() => undefined);
   const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
   expect(commands.some((command) => command.includes(PINNED_TAILSCALE.amd64.sha256))).toBe(true);
   expect(commands.some((command) => command.includes("tskey-"))).toBe(false);
@@ -202,7 +202,7 @@ test("a tailnet PAWS_RUNNER_URL needs an auth key and becomes the runner API URL
   });
   const bootstrap = await createIssueVmBootstrap(value)("exe-dev");
   await bootstrap.startInstall(VM, "t".repeat(43)).catch(() => undefined);
-  await bootstrap.joinTailnet(VM).catch(() => undefined);
+  await bootstrap.joinNetwork(VM).catch(() => undefined);
   const commands = exeDev.calls.map((call) => (call.operation === "execVm" ? call.command : ""));
   const staged = commands.find((command) => command.includes("controlPlaneUrl"));
   expect(staged).toContain('"controlPlaneUrl":"https://paws.example.invalid"');
@@ -259,7 +259,7 @@ test("Boat's install guard is used again after the bootstrap is reconstructed", 
   expect(visits).toEqual([VM, VM]);
   for (const operation of [
     () => afterRestart.stageToken(VM, "test"),
-    () => afterRestart.joinTailnet(VM),
+    () => afterRestart.joinNetwork(VM),
     () => afterRestart.enroll(VM),
     () => afterRestart.startRunner(VM),
   ]) {

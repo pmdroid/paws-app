@@ -22,12 +22,12 @@ export type BootstrapStep =
 
 export class BootstrapError extends Error {
   readonly step: BootstrapStep;
-  join?: TailnetJoinFailure;
+  join?: NetworkJoinFailure;
 
   constructor(
     step: BootstrapStep,
     message: string,
-    options?: { cause?: unknown; join?: TailnetJoinFailure | undefined },
+    options?: { cause?: unknown; join?: NetworkJoinFailure | undefined },
   ) {
     super(message, options);
     this.name = "BootstrapError";
@@ -85,11 +85,11 @@ export type StartInstallResult = "started" | "running" | "succeeded";
 
 export type EnrolledRunner = { runnerId: string; workspaceId: string };
 
-export type JoinTailnetResult = "skipped" | "joined" | "member";
+export type JoinNetworkResult = "skipped" | "joined" | "member";
 
-export type TailnetJoinFailure = "rejected" | "unapproved" | "failed";
+export type NetworkJoinFailure = "rejected" | "unapproved" | "failed";
 
-export type TailnetJoinOutcome = "joined" | TailnetJoinFailure;
+export type NetworkJoinOutcome = "joined" | NetworkJoinFailure;
 
 export type RunnerBootstrap = {
   readonly runnerVersion?: string;
@@ -101,7 +101,7 @@ export type RunnerBootstrap = {
   installStatus(vm: string, mode?: "status-only"): Promise<InstallStatus>;
   installFailure(vm: string, token: string): Promise<string | null>;
   stageToken(vm: string, token: string): Promise<void>;
-  joinTailnet(vm: string): Promise<JoinTailnetResult>;
+  joinNetwork(vm: string): Promise<JoinNetworkResult>;
   enroll(vm: string): Promise<EnrolledRunner>;
   startRunner(vm: string, mode?: "issue-vm"): Promise<void>;
   resetIdentity(vm: string): Promise<void>;
@@ -117,7 +117,7 @@ export const BOOTSTRAP_TOKEN_KEY = `${BOOTSTRAP_STAGE_DIR}/token-key.pem`;
 export const RUNNER_CONFIG_PATH = "/etc/paws-runner/config.json";
 const ISSUE_VM_MARKER = "/etc/paws-runner/issue-vm";
 export const BOOTSTRAP_MISE_PATH = "/usr/local/bin/mise";
-export const BOOTSTRAP_TAILNET_KEY = `${BOOTSTRAP_STAGE_DIR}/tailnet-key.pem`;
+export const BOOTSTRAP_NETWORK_KEY = `${BOOTSTRAP_STAGE_DIR}/tailnet-key.pem`;
 export const BOOTSTRAP_AUTHKEY_FILE = `${BOOTSTRAP_STAGE_DIR}/network-credential`;
 export const BOOTSTRAP_LOG_DIR = "/var/log/paws-bootstrap";
 const RUNNER_BINARY = "/opt/paws-runner/bin/paws-runner";
@@ -140,7 +140,7 @@ const ENROLL_TIMEOUT_MS = 120_000;
 const START_TIMEOUT_MS = 60_000;
 const RESET_TIMEOUT_MS = 60_000;
 const IMAGE_TIMEOUT_MS = 120_000;
-const TAILNET_REACH_TIMEOUT_MS = 240_000;
+const NETWORK_REACH_TIMEOUT_MS = 240_000;
 export const APT_DPKG_OPTIONS =
   "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
 
@@ -263,7 +263,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
     if (secret) {
       if (command.includes(secret) || name.includes(secret))
         throw new BootstrapError(stage, "Refusing a network command containing the credential.");
-      const key = await exec(stage, vm, TAILNET_KEY_COMMAND);
+      const key = await exec(stage, vm, NETWORK_KEY_COMMAND);
       if (key.exitCode !== 0) throw failure(stage, vm, "could not create a network key", key);
       command = joinCommand(command, encryptSecret("network", vm, key.stdout, secret));
     }
@@ -285,7 +285,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
     }
     return result.stdout;
   }
-  async function joinNetwork(vm: string): Promise<JoinTailnetResult> {
+  async function joinNetwork(vm: string): Promise<JoinNetworkResult> {
     const join = options.network;
     if (!join) return "skipped";
     const previewTag = await options.previewTag?.(vm);
@@ -382,7 +382,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
       await stageToken(vm, token);
     },
 
-    async joinTailnet(vm) {
+    async joinNetwork(vm) {
       checkVm("network", vm);
       const result = await joinNetwork(vm);
       const reached = await detached(
@@ -390,7 +390,7 @@ export function createRunnerBootstrap(options: RunnerBootstrapOptions): RunnerBo
         "network-reach",
         vm,
         reachCommand(pinned.controlPlaneUrl, pinned.serverCa),
-        TAILNET_REACH_TIMEOUT_MS,
+        NETWORK_REACH_TIMEOUT_MS,
       );
       if (reached.exitCode !== 0)
         throw failure(
@@ -635,7 +635,7 @@ function checkVm(step: BootstrapStep, vm: unknown): asserts vm is string {
 }
 
 /* Security: Only use the structured refusal. A credential provider error message can contain secrets. */
-function keyRefusal(error: unknown): TailnetJoinFailure | null {
+function keyRefusal(error: unknown): NetworkJoinFailure | null {
   const join = (error as { name?: unknown; join?: unknown } | null)?.join;
   return error instanceof Error && (join === "rejected" || join === "failed") ? join : null;
 }
@@ -759,7 +759,7 @@ const INSTALL_AGENTS_COMMAND = [
   "EOF",
 ].join("\n");
 
-// Security: VMs made from the image must not share a tailnet node key or see a staged secret.
+// Security: VMs made from the image must not share a network identity or see a staged secret.
 function sealImageCommand(commands: readonly string[]) {
   return `sudo sh -c ${shellQuote(
     [
@@ -882,7 +882,7 @@ function keyCommand(key: string, ...stale: string[]): string {
 
 const TOKEN_KEY_COMMAND = keyCommand(BOOTSTRAP_TOKEN_KEY);
 
-const TAILNET_KEY_COMMAND = keyCommand(BOOTSTRAP_TAILNET_KEY, BOOTSTRAP_AUTHKEY_FILE);
+const NETWORK_KEY_COMMAND = keyCommand(BOOTSTRAP_NETWORK_KEY, BOOTSTRAP_AUTHKEY_FILE);
 
 const OAEP =
   "-pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256";
@@ -904,13 +904,13 @@ function tokenCommand(ciphertext: string): string {
 function joinCommand(command: string, ciphertext: string): string {
   return [
     [
-      decryptInto(BOOTSTRAP_TAILNET_KEY, BOOTSTRAP_AUTHKEY_FILE, ciphertext),
-      `sudo rm -f ${BOOTSTRAP_TAILNET_KEY}`,
+      decryptInto(BOOTSTRAP_NETWORK_KEY, BOOTSTRAP_AUTHKEY_FILE, ciphertext),
+      `sudo rm -f ${BOOTSTRAP_NETWORK_KEY}`,
       `sudo test -s ${BOOTSTRAP_AUTHKEY_FILE}`,
       command,
     ].join(" && "),
     "code=$?",
-    `sudo rm -f ${BOOTSTRAP_AUTHKEY_FILE} ${BOOTSTRAP_TAILNET_KEY}`,
+    `sudo rm -f ${BOOTSTRAP_AUTHKEY_FILE} ${BOOTSTRAP_NETWORK_KEY}`,
     'exit "$code"',
   ].join("; ");
 }

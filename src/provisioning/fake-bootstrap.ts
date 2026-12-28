@@ -4,9 +4,9 @@ import {
   type EnrolledRunner,
   type RunnerBootstrap,
   type InstallStatus,
-  type JoinTailnetResult,
+  type JoinNetworkResult,
   type StartInstallResult,
-  type TailnetJoinFailure,
+  type NetworkJoinFailure,
 } from "./bootstrap";
 
 export type FakeBootstrapCall =
@@ -14,7 +14,7 @@ export type FakeBootstrapCall =
   | { step: "installStatus"; vm: string }
   | { step: "installFailure"; vm: string }
   | { step: "stageToken"; vm: string }
-  | { step: "joinTailnet"; vm: string }
+  | { step: "joinNetwork"; vm: string }
   | { step: "enroll"; vm: string }
   | { step: "startRunner"; vm: string }
   | { step: "resetIdentity"; vm: string }
@@ -28,7 +28,7 @@ export type FakeBootstrapOptions = {
   enroll?: (vm: string, token: string) => Promise<EnrolledRunner> | EnrolledRunner;
   installPolls?: number;
   installLogTail?: string;
-  tailnet?: JoinTailnetResult;
+  tailnet?: JoinNetworkResult;
 };
 
 export type FakeBootstrap = RunnerBootstrap & {
@@ -41,7 +41,7 @@ export type FakeBootstrap = RunnerBootstrap & {
     step: FakeBootstrapCall["step"],
     message: string,
     times?: number,
-    join?: TailnetJoinFailure,
+    join?: NetworkJoinFailure,
   ): void;
   scriptInstallStatus(status: InstallStatus, times?: number): void;
 };
@@ -51,7 +51,7 @@ const STEP: Record<FakeBootstrapCall["step"], BootstrapStep> = {
   installStatus: "status",
   installFailure: "status",
   stageToken: "token",
-  joinTailnet: "network",
+  joinNetwork: "network",
   enroll: "enroll",
   startRunner: "start",
   resetIdentity: "reset",
@@ -68,7 +68,7 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
   const agentRequests: string[] = [];
   const running = new Map<string, number>();
   type Failure = { step: FakeBootstrapCall["step"]; message: string; times: number };
-  const failures: (Failure & { join?: TailnetJoinFailure | undefined })[] = [];
+  const failures: (Failure & { join?: NetworkJoinFailure | undefined })[] = [];
   const statuses: { status: InstallStatus; times: number }[] = [];
   const enrolled = new Map<string, EnrolledRunner>();
 
@@ -148,8 +148,8 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
       staged.set(vm, token);
     },
 
-    async joinTailnet(vm) {
-      record("joinTailnet", vm);
+    async joinNetwork(vm) {
+      record("joinNetwork", vm);
       return options.tailnet ?? "skipped";
     },
 

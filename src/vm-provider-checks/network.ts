@@ -1,17 +1,20 @@
 import { vmProviderCheckSteps, type Db, type VmProviderCheckRow } from "../db";
-import type { TailnetJoinOutcome } from "../provisioning";
+import type { NetworkJoinOutcome } from "../provisioning";
 import { networkFor } from "../network";
 import { saveVmProviderCheck, type VmProviderCheckResult } from "./checks";
 
-export type TailnetJoin = { vm: string; outcome: TailnetJoinOutcome; at: number };
+export type NetworkJoinRecord = { vm: string; outcome: NetworkJoinOutcome; at: number };
 
 /* Why: A join adds what it proved to the setup check's facts instead of replacing them, so a fix
  * the check asked for stays in view after a VM joins.
  */
-export async function recordTailnetJoin(db: Db, join: TailnetJoin): Promise<VmProviderCheckRow> {
+export async function recordNetworkJoin(
+  db: Db,
+  join: NetworkJoinRecord,
+): Promise<VmProviderCheckRow> {
   const id = "network:" + (networkFor(db)?.settings.network ?? "direct");
   const previous = await db.run((q) => vmProviderCheckSteps(q, id));
-  const result = tailnetJoinResult(join);
+  const result = networkJoinResult(join);
   const kept = previous?.facts.filter((fact) => fact.name !== "join") ?? [];
   const merged: VmProviderCheckResult = {
     ...result,
@@ -23,7 +26,7 @@ export async function recordTailnetJoin(db: Db, join: TailnetJoin): Promise<VmPr
   return saveVmProviderCheck(db, id, merged, join.at, previous);
 }
 
-function tailnetJoinResult({ vm, outcome, at }: TailnetJoin): VmProviderCheckResult {
+function networkJoinResult({ vm, outcome, at }: NetworkJoinRecord): VmProviderCheckResult {
   const when = `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
   switch (outcome) {
     case "joined":

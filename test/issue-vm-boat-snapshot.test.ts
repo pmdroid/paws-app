@@ -233,7 +233,7 @@ test("the build never enrolls a runner and its VMs stop themselves", async () =>
   await w.run();
   expect(seen).toEqual([3_600, 3_600]);
   const steps = w.bootstrap.calls.map((call) => call.step);
-  for (const step of ["stageToken", "joinTailnet", "enroll", "startRunner"] as const)
+  for (const step of ["stageToken", "joinNetwork", "enroll", "startRunner"] as const)
     expect(steps).not.toContain(step);
 });
 

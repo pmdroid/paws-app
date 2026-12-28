@@ -13,7 +13,7 @@ import {
   firstWorkspaceIdSteps,
   reachedCostBudgetLevelsSteps,
   activeIssueVmProviderHoldsSteps,
-  ISSUE_VM_TAILNET_HOLD_STATUS,
+  ISSUE_VM_NETWORK_HOLD_STATUS,
   listIssueVmOversizeSteps,
   mergeStallFactsSteps,
   mergedPathsSinceSteps,
@@ -949,7 +949,7 @@ export async function readAlerts(
       id: `issue_vm_provider_refused:${provider}`,
       severity: "critical",
       title:
-        status === ISSUE_VM_TAILNET_HOLD_STATUS
+        status === ISSUE_VM_NETWORK_HOLD_STATUS
           ? `The network refused the credential for ${provider} issue VMs`
           : `${provider} refused to create issue VMs with HTTP ${status}`,
       detail: `${provider} said: ${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,

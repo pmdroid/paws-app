@@ -8,7 +8,7 @@ export {
   BOOTSTRAP_LOG_DIR,
   BOOTSTRAP_MISE_PATH,
   BOOTSTRAP_STAGE_DIR,
-  BOOTSTRAP_TAILNET_KEY,
+  BOOTSTRAP_NETWORK_KEY,
   BOOTSTRAP_TOKEN_FILE,
   BOOTSTRAP_TOKEN_KEY,
   BOOTSTRAP_UNIT,
@@ -25,12 +25,12 @@ export type {
   RunnerBootstrap,
   RunnerBootstrapOptions,
   InstallStatus,
-  JoinTailnetResult,
+  JoinNetworkResult,
   MisePlatform,
   MiseRelease,
   StartInstallResult,
-  TailnetJoinFailure,
-  TailnetJoinOutcome,
+  NetworkJoinFailure,
+  NetworkJoinOutcome,
 } from "./bootstrap";
 export { createFakeBootstrap } from "./fake-bootstrap";
 export { createFakeBoat } from "./fake-boat";
