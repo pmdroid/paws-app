@@ -400,6 +400,8 @@ export function createRunnerModels(
   return { ...modelCatalog, refresh };
 }
 
+export { MODELS_DEV_URL } from "./defaults";
+
 export function createRunnerModelCatalog(options: CatalogOptions) {
   const { store, secretsDir } = options;
   const now = options.now ?? Date.now;

@@ -12,6 +12,7 @@ import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { alertDeliverer } from "./alert-destinations";
 import { costExportEnabled, registerCostExport } from "./cost-export";
 import { registerInfraCosts } from "./infra-costs";
+import { registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { createAccountUsage, createAgentAuth, createSignInPolicy } from "./agent-auth";
@@ -3160,6 +3161,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
+      await registerModelPrices(store, created.jobs, { agents: installedAgents });
       await registerCostExport(store, created.jobs, paths.home, s3, exporter);
       if (memberSync) {
         const sync = memberSync;

@@ -239,13 +239,6 @@ const api = {
       },
     ],
   },
-  "/api/settings/runner-prices": {
-    runners: [
-      { runnerId: HOSTS[0], monthlyUsd: 164 },
-      { runnerId: HOSTS[1], monthlyUsd: 89 },
-      { runnerId: OTHER, monthlyUsd: null },
-    ],
-  },
   "/api/runners/usage": {
     usage: [
       usage(
@@ -282,7 +275,6 @@ const noRunners = {
   "/api/runners": { ...listing, runners: [] },
   "/api/vm-hosts": { hosts: [], grant: null },
   "/api/runners/issue-vms": { vms: [] },
-  "/api/settings/runner-prices": { runners: [] },
   "/api/settings/vm-providers": {
     plugins: [{ id: "exe-dev", canPlace: true, status: { set: true } }],
   },

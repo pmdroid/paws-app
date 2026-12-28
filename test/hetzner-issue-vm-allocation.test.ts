@@ -214,8 +214,6 @@ const settings = {
   token: "old-project",
   location: "fsn1",
   serverType: "cx23",
-  serverHourlyUsd: "0.014",
-  ipv4HourlyUsd: "0.001",
   firewallId: "",
   placement: true,
 };
@@ -224,6 +222,7 @@ async function configured(db: Db) {
   let token: string | null = null;
   let whileChecking = async () => {};
   let failToken = false;
+  let serverHourlyUsdMicros = 14_000;
   const deps: HetznerSetupDeps = {
     readToken: () => token,
     saveToken: async (value) => {
@@ -234,6 +233,7 @@ async function configured(db: Db) {
       await whileChecking();
       return { size: { vcpus: 2, memoryGb: 4, diskGb: 40 }, architecture: "amd64" };
     },
+    prices: async () => ({ serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros: 1_000 }),
     runnerVersion: async () => MINIMUM_RUNNER_VERSION.join("."),
     runnerSha256: async () => "b".repeat(64),
   };
@@ -251,6 +251,7 @@ async function configured(db: Db) {
     token: () => token,
     during: (work: () => Promise<void>) => (whileChecking = work),
     failToken: (value: boolean) => (failToken = value),
+    hetznerPrice: (micros: number) => (serverHourlyUsdMicros = micros),
   };
 }
 
@@ -281,10 +282,12 @@ test("a new token starts a new installation, and the running Paws creates nothin
 test("a price change keeps the installation, and a token that can't be stored leaves placement off", async () => {
   const { db, create: vm } = await fixture();
   await vm("vm");
-  const { deps, running, create, token, failToken } = await configured(db);
-  await running.save({ serverHourlyUsd: "0.013" }, deps);
+  const { deps, running, create, token, failToken, hetznerPrice } = await configured(db);
+  hetznerPrice(13_000);
+  await running.save({}, deps);
   const priced = await openHetznerUiSetup(db, {}, dashboard);
   expect(priced.config!.installationId).toBe(running.config!.installationId);
+  expect(priced.config!.quote).toMatchObject({ serverHourlyUsdMicros: 13_000 });
   failToken(true);
   await expect(running.save({ token: "new-project" }, deps)).rejects.toThrow("disk full");
   expect(token()).toBe("old-project");
@@ -300,10 +303,10 @@ test("two admins saving at once don't overwrite each other", async () => {
   const { deps, running, during } = await configured(db);
   during(async () => {
     during(async () => {});
-    await running.save({ serverHourlyUsd: "0.013" }, deps);
+    await running.save({ placement: false }, deps);
   });
   await expect(running.save({ location: "nbg1" }, deps)).rejects.toThrow("Someone else changed");
-  expect(await running.values()).toMatchObject({ location: "fsn1", serverHourlyUsd: "0.013" });
+  expect(await running.values()).toMatchObject({ location: "fsn1", placement: false });
 });
 
 test("an interrupted token change cannot re-enable placement with the previous project", async () => {

@@ -8,7 +8,6 @@ const SETUP = "setup";
 // Why: Written by the profile picker that this setup replaced; read once so its VMs stay owned.
 const PROFILE = "profile";
 const IMAGE = "ubuntu-24.04";
-const MICRO = 1_000_000;
 
 const cloudKey = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -21,6 +20,7 @@ const setupSchema = z.object({
   firewallId: positive.optional(),
   size: z.object({ vcpus: positive, memoryGb: positive, diskGb: positive }),
   architecture: z.enum(["amd64", "arm64"]),
+  // Why: Read from Hetzner's price list at each save. Older versions saved what an admin typed.
   serverHourlyUsdMicros: positive,
   primaryIpv4HourlyUsdMicros: positive,
   runnerVersion: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/),
@@ -48,20 +48,14 @@ export type HetznerSetupDeps = Readonly<{
     serverType: string,
     location: string,
   ): Promise<Readonly<{ size: HetznerUiSetup["size"]; architecture: "amd64" | "arm64" }>>;
+  prices(
+    token: string,
+    serverType: string,
+    location: string,
+  ): Promise<Readonly<{ serverHourlyUsdMicros: number; primaryIpv4HourlyUsdMicros: number }>>;
   runnerVersion(): Promise<string | null>;
   runnerSha256(version: string, architecture: "amd64" | "arm64"): Promise<string | null>;
 }>;
-
-function priceMicros(value: unknown, label: string): number {
-  const match = typeof value === "string" ? /^(\d{1,4})(?:\.(\d{1,6}))?$/.exec(value) : null;
-  const micros = match ? Number(match[1]) * MICRO + Number((match[2] ?? "").padEnd(6, "0")) : 0;
-  if (!(micros > 0)) throw new HetznerSetupRefused(`Enter the ${label} in USD, such as 0.03.`);
-  return micros;
-}
-
-function priceText(micros: number) {
-  return (micros / MICRO).toFixed(6).replace(/\.?0+$/, "");
-}
 
 function fromProfile(raw: string): HetznerUiSetup | null {
   try {
@@ -110,8 +104,6 @@ function formValues(saved: HetznerUiSetup | null): FormValues {
   return {
     location: saved?.location ?? null,
     serverType: saved?.serverType ?? null,
-    serverHourlyUsd: saved ? priceText(saved.serverHourlyUsdMicros) : null,
-    ipv4HourlyUsd: saved ? priceText(saved.primaryIpv4HourlyUsdMicros) : null,
     firewallId: saved?.firewallId === undefined ? "" : String(saved.firewallId),
     placement: saved?.placement ?? false,
     // Why: The form has no such field. A new token changes it, so a page opened before that can't replace the token.
@@ -272,14 +264,6 @@ export async function openHetznerSetup(
       const serverType = text("serverType") ?? current?.serverType;
       if (!location || !serverType)
         throw new HetznerSetupRefused("Enter the Hetzner location and server type.");
-      const serverHourlyUsdMicros =
-        text("serverHourlyUsd") === undefined && current
-          ? current.serverHourlyUsdMicros
-          : priceMicros(text("serverHourlyUsd"), "server price per hour");
-      const primaryIpv4HourlyUsdMicros =
-        text("ipv4HourlyUsd") === undefined && current
-          ? current.primaryIpv4HourlyUsdMicros
-          : priceMicros(text("ipv4HourlyUsd"), "public IPv4 price per hour");
       const firewallText = text("firewallId");
       const firewallId =
         firewallText === undefined
@@ -315,23 +299,35 @@ export async function openHetznerSetup(
       const openVm = raw !== null && current === null ? UNREADABLE_OPEN : OPEN_VM;
       if (moved && (await host.hasOpenVms())) throw new HetznerSetupRefused(openVm);
       if (placement && typeof endpoints === "string") throw new HetznerSetupRefused(endpoints);
+      const refused = (error: unknown) => {
+        const code = (error as { code?: unknown }).code;
+        return new HetznerSetupRefused(
+          code === "unauthorized" || code === "no_token"
+            ? "Hetzner did not accept the API token."
+            : code === "missing" && error instanceof Error
+              ? error.message
+              : "Paws could not reach Hetzner to check these settings. Try again.",
+          { cause: error },
+        );
+      };
       let shape =
         current && !moved ? { size: current.size, architecture: current.architecture } : null;
       if (shape === null) {
         try {
           shape = await deps.inspect(token, serverType, location);
         } catch (error) {
-          const code = (error as { code?: unknown }).code;
-          throw new HetznerSetupRefused(
-            code === "unauthorized" || code === "no_token"
-              ? "Hetzner did not accept the API token."
-              : code === "missing" && error instanceof Error
-                ? error.message
-                : "Paws could not reach Hetzner to check these settings. Try again.",
-            { cause: error },
-          );
+          throw refused(error);
         }
       }
+      let prices: Awaited<ReturnType<HetznerSetupDeps["prices"]>>;
+      try {
+        prices = await deps.prices(token, serverType, location);
+      } catch (error) {
+        // Why: Turning new VMs off must work while Hetzner can't be reached. No VM is made at the old price.
+        if (!current || moved || placement) throw refused(error);
+        prices = current;
+      }
+      const { serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros } = prices;
       let runner =
         current && !moved && current.architecture === shape.architecture
           ? { version: current.runnerVersion, sha256: current.runnerSha256 }

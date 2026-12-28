@@ -231,7 +231,7 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
       });
       expect(await pluginEntry(paws.server, "hetzner")).toMatchObject({
         restartRequired: true,
-        workspace: { location: "fsn1", serverType: "cpx31", serverHourlyUsd: "0.04" },
+        workspace: { location: "fsn1", serverType: "cpx31" },
       });
       expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
     } finally {

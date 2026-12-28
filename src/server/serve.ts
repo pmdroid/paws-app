@@ -24,12 +24,6 @@ import {
   handleCostExportRequest,
   type CostExportStorage,
 } from "../cost-export";
-import {
-  handleModelPricesRequest,
-  handleRunnerPricesRequest,
-  MODEL_PRICES_PATH,
-  RUNNER_PRICES_PATH,
-} from "../infra-costs";
 import { startHealthServer } from "./health-server";
 import { createHealthReport, type HealthOptions } from "./health";
 import type { JobLoopLiveness } from "../db";
@@ -1323,14 +1317,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       secrets.costExportStorage ?? null,
       secrets.costExporter ?? null,
     );
-  if (path === MODEL_PRICES_PATH && secrets.store)
-    return handleModelPricesRequest(
-      request,
-      secrets.store,
-      principal,
-      csrfToken,
-      workspace?.origin,
-    );
   if (path === COST_BUDGET_PATH && secrets.store)
     return handleCostBudgetRequest(request, secrets.store, principal, csrfToken, workspace?.origin);
   if (path === ALERT_DESTINATIONS_PATH && secrets.store) {
@@ -1344,14 +1330,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     });
   }
-  if (path === RUNNER_PRICES_PATH && secrets.store)
-    return handleRunnerPricesRequest(
-      request,
-      secrets.store,
-      principal,
-      csrfToken,
-      workspace?.origin,
-    );
   if (path === "/api/settings/probes/collect" && secrets.probeCollection && secrets.store) {
     const workspaceId = principal?.workspaceId ?? (await secrets.store.run(firstWorkspaceIdSteps));
     if (!workspaceId) return Response.json({ error: "Set up a workspace first." }, { status: 404 });

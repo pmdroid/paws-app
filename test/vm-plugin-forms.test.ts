@@ -258,8 +258,6 @@ test("a plugin that keeps its own settings gets its key and settings together an
   let stored: Record<string, string | boolean | null> = {
     location: "fsn1",
     serverType: "cpx31",
-    serverHourlyUsd: "0.04",
-    ipv4HourlyUsd: "0.002",
     firewallId: "",
     placement: false,
     installationId: "paws-1",
@@ -288,10 +286,13 @@ test("a plugin that keeps its own settings gets its key and settings together an
   });
   const form = { ...before.workspace };
   expect(JSON.stringify(before)).not.toContain("paws-1");
-  const wrong = await save("hetzner", { values: { ...form, serverHourlyUsd: "four cents" } });
+  const wrong = await save("hetzner", { values: { ...form, firewallId: "four" } });
   expect(await wrong.json()).toEqual({
-    error: 'Check "Server price per hour in USD" and try again.',
+    error: 'Check "Existing firewall ID (optional)" and try again.',
   });
+  // Why: Hetzner's price list sets the price, so the form refuses one an admin types.
+  const typed = await save("hetzner", { values: { ...form, serverHourlyUsd: "0.04" } });
+  expect(typed.status).toBe(400);
   const { serverType: _, ...missing } = form;
   expect(await (await save("hetzner", { values: missing })).json()).toEqual({
     error: 'Enter "Server type" and try again.',

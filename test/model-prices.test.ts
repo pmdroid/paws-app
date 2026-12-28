@@ -1,18 +1,64 @@
 import { expect, test } from "bun:test";
-import { MODEL_PRICES_PATH } from "../src/infra-costs";
-import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
+import { modelsDevPricesSteps } from "../src/db";
+import { createModelPrices, modelsDevPrices } from "../src/model-prices";
 import { startDashboardFixture } from "./dashboard-fixture";
+import { createCodexProvider, createOpencodeProvider } from "./plugin-sources";
 import { seed } from "./pglite-fixtures";
 
-test("workspace admins price seen models and cost reads reprice historical turns", async () => {
+const document = {
+  openai: {
+    models: {
+      "shared-model": { id: "shared-model", cost: { input: 2, output: 4, cache_read: 1 } },
+      "no-cost": { id: "no-cost" },
+    },
+  },
+  anthropic: {
+    models: {
+      "claude-sonnet-9": {
+        id: "claude-sonnet-9",
+        cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+      },
+    },
+  },
+};
+
+const agents = () => [createCodexProvider(), createOpencodeProvider()];
+
+test("models.dev prices only the exact model each agent plugin names", () => {
+  const seen = [
+    { agent: "codex", model: "shared-model" },
+    { agent: "codex", model: "no-cost" },
+    { agent: "codex", model: "unlisted" },
+    { agent: "opencode", model: "anthropic/claude-sonnet-9" },
+    { agent: "opencode", model: "claude-sonnet-9" },
+    { agent: "opencode", model: "constructor/toString" },
+    { agent: "grok", model: "shared-model" },
+  ];
+  expect(modelsDevPrices(document, agents(), seen)).toEqual([
+    {
+      agent: "codex",
+      model: "shared-model",
+      inputMicros: 2_000_000,
+      cachedReadMicros: 1_000_000,
+      cachedWriteMicros: null,
+      outputMicros: 4_000_000,
+    },
+    {
+      agent: "opencode",
+      model: "anthropic/claude-sonnet-9",
+      inputMicros: 3_000_000,
+      cachedReadMicros: 300_000,
+      cachedWriteMicros: 3_750_000,
+      outputMicros: 15_000_000,
+    },
+  ]);
+  expect(() => modelsDevPrices({ openai: "changed" }, agents(), seen)).toThrow();
+});
+
+test("cost reads estimate unreported turns from models.dev and stay unknown when it is unreachable", async () => {
   const fixture = await startDashboardFixture();
   try {
     const { db, origin } = fixture;
-    const admin = await issueWorkspaceSession(db, {
-      userId: "admin",
-      workspaceId: "workspace",
-      now: Date.now(),
-    });
     const day = new Date().toISOString().slice(0, 10);
     const turn = {
       workspaceId: "workspace",
@@ -24,96 +70,43 @@ test("workspace admins price seen models and cost reads reprice historical turns
       reported: true,
       observedAt: Date.parse(day),
     };
-    const rate = {
-      agent: turn.agent,
-      model: turn.model,
-      inputMicros: 2_000_000,
-      cachedReadMicros: 1_000_000,
-      cachedWriteMicros: null,
-      outputMicros: 4_000_000,
-    };
-    await seed(
-      db,
-      (q) =>
-        q.orm.insert(q.t.workspace).values({
-          id: "foreign",
-          linearOrganizationId: "foreign-org",
-          name: "Foreign",
-          createdAt: 0,
-        }),
-      (q) =>
-        q.orm.insert(q.t.modelPrice).values({
-          ...rate,
-          workspaceId: "foreign",
-          model: "unpriced",
-        }),
-      (q) =>
-        q.orm.insert(q.t.agentUsage).values([
-          {
-            ...turn,
-            id: "estimate",
-            commandId: "estimate",
-            inputTokens: 10,
-            cachedReadTokens: 20,
-            cachedWriteTokens: 3,
-            outputTokens: 5,
-            thoughtTokens: 2,
-            totalTokens: 38,
-          },
-          { ...turn, id: "empty", commandId: "empty" },
-          {
-            ...turn,
-            id: "reported",
-            commandId: "reported",
-            agent: "claude",
-            inputTokens: 500,
-            costMicros: 7n,
-            currency: "USD",
-          },
-          { ...turn, id: "eur", commandId: "eur", costMicros: 9n, currency: "EUR" },
-          { ...turn, id: "agent", commandId: "agent", agent: "grok", inputTokens: 100 },
-          { ...turn, id: "model", commandId: "model", model: "unpriced", inputTokens: 100 },
-          { ...turn, id: "unknown", commandId: "unknown", model: null },
-          {
-            ...turn,
-            id: "foreign",
-            commandId: "foreign",
-            workspaceId: "foreign",
-            model: "foreign-model",
-          },
-        ]),
-    );
-    const request = (price?: unknown, member = false, csrf = true) =>
-      fetch(origin + MODEL_PRICES_PATH, {
-        method: price === undefined ? "GET" : "PUT",
-        headers: {
-          cookie: member ? fixture.cookie : `${WORKSPACE_COOKIE}=${admin.token}`,
-          "x-paws-csrf": member ? fixture.csrfToken : csrf ? admin.session.csrfToken : "",
-          origin,
+    await seed(db, (q) =>
+      q.orm.insert(q.t.agentUsage).values([
+        {
+          ...turn,
+          id: "estimate",
+          commandId: "estimate",
+          inputTokens: 10,
+          cachedReadTokens: 20,
+          cachedWriteTokens: 3,
+          outputTokens: 5,
+          thoughtTokens: 2,
+          totalTokens: 38,
         },
-        body: price === undefined ? null : JSON.stringify(price),
-      });
-    const costs = async (group: string) => {
-      const response = await fetch(`${origin}/api/costs?from=${day}&to=${day}&group=${group}`, {
+        { ...turn, id: "empty", commandId: "empty" },
+        {
+          ...turn,
+          id: "reported",
+          commandId: "reported",
+          agent: "claude",
+          inputTokens: 500,
+          costMicros: 7n,
+          currency: "USD",
+        },
+        { ...turn, id: "eur", commandId: "eur", costMicros: 9n, currency: "EUR" },
+        { ...turn, id: "agent", commandId: "agent", agent: "grok", inputTokens: 100 },
+        { ...turn, id: "model", commandId: "model", model: "unlisted", inputTokens: 100 },
+        { ...turn, id: "unknown", commandId: "unknown", model: null },
+      ]),
+    );
+    const costs = async () => {
+      const response = await fetch(`${origin}/api/costs?from=${day}&to=${day}&group=model`, {
         headers: { cookie: fixture.adminCookie },
       });
       expect(response.status).toBe(200);
       return response.json();
     };
-
-    expect((await request(rate, true)).status).toBe(403);
-    expect((await request(undefined, true)).status).toBe(403);
-    expect((await request(rate, false, false)).status).toBe(403);
-    for (const inputMicros of [-1, 0.5])
-      expect((await request({ ...rate, inputMicros })).status).toBe(400);
-    const seenModels = [
-      { agent: "claude", model: turn.model },
-      { agent: "codex", model: turn.model },
-      { agent: "codex", model: "unpriced" },
-      { agent: "grok", model: turn.model },
-    ];
-    expect(await (await request()).json()).toEqual({ prices: [], seenModels });
-    expect(await costs("model")).toMatchObject({
+    const unpriced = {
       total: {
         agent: {
           unreported: 5,
@@ -123,46 +116,76 @@ test("workspace admins price seen models and cost reads reprice historical turns
           ],
         },
       },
+    };
+
+    const urls: string[] = [];
+    let answer: () => Response = () => {
+      throw new Error("models.dev is unreachable");
+    };
+    const prices = createModelPrices(db, {
+      agents,
+      fetch: async (url) => {
+        urls.push(url);
+        return answer();
+      },
+      now: () => 1_000,
     });
+    expect(await prices.refresh()).toBe(0);
+    expect(await db.run(modelsDevPricesSteps)).toEqual([]);
+    expect(await costs()).toMatchObject(unpriced);
 
-    const claudeRate = { ...rate, agent: "claude" };
-    for (const price of [rate, claudeRate]) {
-      const response = await request(price);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(price);
-    }
-    expect(await (await request()).json()).toEqual({ prices: [claudeRate, rate], seenModels });
+    answer = () => new Response("busy", { status: 503 });
+    expect(await prices.refresh()).toBe(0);
+    expect(await costs()).toMatchObject(unpriced);
 
-    const split = { paidMicros: 0, includedMicros: 0 };
-    const amounts = [
-      { currency: "EUR", micros: 9, estimatedMicros: 0, ...split, unknownMicros: 9 },
-      { currency: "USD", micros: 73, estimatedMicros: 66, ...split, unknownMicros: 73 },
-    ];
-    for (const [group, key] of [
-      ["member", "member"],
-      ["project", "project"],
-      ["model", turn.model],
-      ["item", "PAS-1"],
-    ] as const) {
-      expect(await costs(group)).toMatchObject({
-        total: { agent: { unreported: 4, costs: amounts } },
-        entries: expect.arrayContaining([
-          expect.objectContaining({ key, agent: expect.objectContaining({ costs: amounts }) }),
-        ]),
-      });
-    }
-
-    expect((await request({ ...rate, cachedWriteMicros: 6_000_000 })).status).toBe(200);
-    expect(await costs("model")).toMatchObject({
+    answer = () => Response.json(document);
+    expect(await prices.refresh()).toBe(1);
+    expect(urls).toEqual(Array(3).fill("https://models.dev/api.json"));
+    expect(await db.run(modelsDevPricesSteps)).toEqual([
+      {
+        agent: "codex",
+        model: "shared-model",
+        inputMicros: 2_000_000,
+        cachedReadMicros: 1_000_000,
+        cachedWriteMicros: null,
+        outputMicros: 4_000_000,
+        fetchedAt: 1_000,
+      },
+    ]);
+    // Why: 10 input at $2, 20 cached at $1, 3 cache writes at the input rate and 5 output at $4.
+    const priced = {
       total: {
         agent: {
+          unreported: 4,
           costs: [
             { currency: "EUR", micros: 9, estimatedMicros: 0 },
-            { currency: "USD", micros: 85, estimatedMicros: 78 },
+            { currency: "USD", micros: 73, estimatedMicros: 66 },
           ],
         },
       },
-    });
+    };
+    expect(await costs()).toMatchObject(priced);
+
+    // Invariant: A later outage keeps the prices models.dev gave, never a made-up one.
+    answer = () => {
+      throw new Error("models.dev is unreachable");
+    };
+    expect(await prices.refresh()).toBe(0);
+    expect(await costs()).toMatchObject(priced);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("the price settings are gone", async () => {
+  const fixture = await startDashboardFixture();
+  try {
+    for (const path of ["/api/settings/model-prices", "/api/settings/runner-prices"]) {
+      const response = await fetch(fixture.origin + path, {
+        headers: { cookie: fixture.adminCookie },
+      });
+      expect(response.status).toBe(404);
+    }
   } finally {
     await fixture.close();
   }

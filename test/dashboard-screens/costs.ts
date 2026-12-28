@@ -195,14 +195,10 @@ const openSettings: Screen["act"] = async (page) => {
     .getByRole("tab", { name: "Settings" })
     .or(page.getByRole("button", { name: "Cost settings" }))
     .click();
-  await page.getByRole("spinbutton", { name: "build-runner-01" }).waitFor();
+  await page.getByRole("region", { name: "Prices" }).waitFor();
 };
 const settings = (available: boolean) => ({
   ...api,
-  "/api/settings/runner-prices": {
-    runners: [{ runnerId: "runner", name: "build-runner-01", monthlyUsd: 120 }],
-  },
-  "/api/settings/model-prices": { seenModels: [], prices: [] },
   "/api/settings/storage": { kind: "s3" },
   "/api/settings/cost-export": { enabled: true, available },
   "/api/settings/cost-export/runs": { runs: [] },

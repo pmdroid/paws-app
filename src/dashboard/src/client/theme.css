@@ -2680,16 +2680,8 @@ a.visual-review-frame:focus-visible {
 .runner-version [data-runner-version-behind] {
   color: var(--wait-text);
 }
-.runner-price {
-  color: var(--g9);
-  font-weight: 500;
-  white-space: nowrap;
-}
-:is(.runner-seen, .runner-price) {
+.runner-seen {
   text-align: right;
-}
-.ds-column-head > .runner-price {
-  color: inherit;
 }
 .runner-blank {
   color: var(--g6);
@@ -3107,7 +3099,7 @@ a.visual-review-frame:focus-visible {
   }
 }
 @media (max-width: 767px) {
-  .runner-list :is(.ds-column-head, .runner-current, .runner-seen, .runner-price) {
+  .runner-list :is(.ds-column-head, .runner-current, .runner-seen) {
     display: none;
   }
   .runner-list .runner-row,

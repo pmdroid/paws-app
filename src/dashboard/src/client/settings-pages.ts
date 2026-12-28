@@ -161,8 +161,8 @@ export const WORKSPACE_PAGES = [
     id: "runner-vms",
     name: "Runner VMs",
     description:
-      "Choose VM providers and a network. Connect directly or install a plugin to join a tailnet. Set monthly runner prices for the cost ledger.",
-    sections: ["VM providers", "Network", "Runner prices"],
+      "Choose VM providers and a network. Connect directly or install a plugin to join a tailnet.",
+    sections: ["VM providers", "Network"],
   },
   {
     id: "brief",
