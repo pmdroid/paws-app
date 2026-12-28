@@ -19,7 +19,7 @@ export type ExeDevVm = Omit<VmProviderPlugin, "checkKey" | "adapter"> &
     adapter: RemoteVmAdapter & Pick<VmProviderPlugin["adapter"], "create">;
   };
 
-/* Why: More steps than a plugin has to offer. Paws needs them to prepare a Boat VM, and to close its firewall around each one. */
+/* Why: More steps than a plugin has to offer. Paws needs them to prepare a Boat VM. */
 export type PreparedVmAdapter = Required<
   Omit<VmProviderPlugin["adapter"], "createFirstBoot" | "exec">
 > & {
@@ -54,7 +54,7 @@ export function isExeDevVm(plugin: VmProviderPlugin): plugin is VmProviderPlugin
     definition?.name === "exe-dev" &&
     works(checkKey, bootstrap?.install, bootstrap?.start) &&
     works(adapter?.create, adapter?.status, adapter?.delete, adapter?.sleep, adapter?.wake) &&
-    works(adapter?.exec, adapter?.inspect, adapter?.createIssueVm, adapter?.verifyInbound)
+    works(adapter?.exec, adapter?.inspect, adapter?.createIssueVm, adapter?.verifyNetwork)
   );
 }
 
@@ -66,8 +66,7 @@ export function isBoatVm(plugin: VmProviderPlugin): plugin is VmProviderPlugin &
     works(checkKey, snapshots?.saveSnapshot, bootstrap?.prepare, bootstrap?.install) &&
     works(bootstrap?.launch, bootstrap?.withBootstrapFirewall) &&
     works(adapter?.create, adapter?.status, adapter?.delete, adapter?.sleep, adapter?.wake) &&
-    works(adapter?.exec, adapter?.inspect, adapter?.createRunnerVm) &&
-    works(adapter?.closeInbound, adapter?.verifyInbound)
+    works(adapter?.exec, adapter?.inspect, adapter?.createRunnerVm, adapter?.verifyNetwork)
   );
 }
 

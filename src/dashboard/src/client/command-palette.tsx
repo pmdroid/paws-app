@@ -41,6 +41,7 @@ import {
   userSettingsPages,
   workspacePages,
   hasLinearPlugin,
+  pageSections,
   settingsAreEditable,
   settingsPageRoute,
 } from "./settings-pages";
@@ -103,7 +104,7 @@ function settingsItems(needle: string): PaletteItem[] {
     const title = `${PAGES[route.view].title} · ${page.name}`;
     const section = has(title)
       ? undefined
-      : (page.sections as readonly string[]).find(
+      : pageSections(page).find(
           (name) => has(name) && (hasLinearPlugin() || !name.startsWith("Linear")),
         );
     if (!has(title) && !has(page.description) && section === undefined) return [];

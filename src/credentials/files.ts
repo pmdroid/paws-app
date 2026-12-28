@@ -1,4 +1,3 @@
-import { GITHUB_APP_RECORD } from "./names";
 import { journalCaught } from "../journal";
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import {
@@ -16,8 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-export const SECRET_PREFIX = "paws-envelope-v1\n";
-const PREFIX = SECRET_PREFIX;
+const PREFIX = "paws-envelope-v1\n";
 const KEY_FILE = ".envelope-key";
 
 export type SecretTable = {
@@ -42,14 +40,9 @@ export function storedSecrets(): { name: string; ciphertext: string }[] | null {
   return table && [...table.rows].map(([name, ciphertext]) => ({ name, ciphertext }));
 }
 
-const FILE_STORES = [
-  "linear-inputs/",
-  "linear-artifacts/",
-  "runner-identity/inputs/",
-  "runner-identity/artifacts/",
-];
+const FILE_STORES = ["runner-identity/inputs/", "runner-identity/artifacts/"];
 
-export function isStoredSecretName(name: string): boolean {
+function isStoredSecretName(name: string): boolean {
   const path = name.split("\\").join("/");
   return !FILE_STORES.some((prefix) => path.startsWith(prefix));
 }
@@ -64,10 +57,6 @@ function tableName(path: string): string | null {
     table.files.has(name)
     ? null
     : name;
-}
-
-export function isTableSecretFile(path: string): boolean {
-  return tableName(path) !== null;
 }
 
 export function uncopiedSecretFile(path: string): boolean {
@@ -86,7 +75,7 @@ export async function saveSecret(path: string, value: string, exclusive = false)
   const store = table!;
   if (store.rows.has(name)) {
     if (exclusive) throw new Error("Paws credential file already exists.");
-    if (readSecretFile(path, false) === value) return false;
+    if (readSecretFile(path) === value) return false;
   }
   const ciphertext = sealSecret(dirname(path), basename(path), value);
   await store.write(name, ciphertext, exclusive);
@@ -121,20 +110,14 @@ function secretKey(dir: string): Buffer {
   return key;
 }
 
-export function readSecretFile(path: string, migrate = true): string | null {
+export function readSecretFile(path: string): string | null {
   const name = tableName(path);
   if (name !== null) {
     const stored = table!.rows.get(name);
     return stored === undefined ? null : openSecretAt(path, stored);
   }
   if (!existsSync(path)) return null;
-  const text = readFileSync(path, "utf8");
-  if (!text.startsWith(PREFIX)) {
-    if (basename(path) === GITHUB_APP_RECORD) return null;
-    if (migrate) writeSecretFile(path, text);
-    return text;
-  }
-  return openSecretAt(path, text);
+  return openSecretAt(path, readFileSync(path, "utf8"));
 }
 
 export function decodeSecretEnvelope(name: string, text: string, key: Buffer): string {
@@ -157,7 +140,7 @@ export function writeSecretFile(path: string, value: string, exclusive = false):
   if (existsSync(path)) {
     if (exclusive) throw new Error("Paws credential file already exists.");
     const current = readFileSync(path, "utf8");
-    if (current.startsWith(PREFIX) && readSecretFile(path, false) === value) {
+    if (current.startsWith(PREFIX) && readSecretFile(path) === value) {
       chmodSync(path, 0o600);
       return false;
     }

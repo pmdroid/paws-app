@@ -11,7 +11,7 @@ You need to be an admin, and this Paws must have exactly one workspace.
 1. Open **Workspace › Plugins**.
 2. Under **Install a plugin**, enter the package name and an exact version, then select **Check package**.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
-4. Select **Restart Paws** at the top of the page. Until then the plugin shows **Waiting for restart**. You can install more plugins first and [restart once](#restart-paws).
+4. Select **Restart Paws** at the top of the page. Until then the plugin shows **Starts after a restart**. You can install more plugins first and [restart once](#restart-paws).
 
 A tracker then appears under **Workspace › Integrations**, where you connect it. After an admin connects Linear, each member [links their own account](workspace-access.md#link-your-linear-account) before delegating work. GitHub Issues keeps the repositories that you switched on and needs [GitHub](github-app.md). Work uses a coding agent once a [`paws.yaml` names it](configuration.md#choose-the-agents-in-pawsyaml). If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Its settings stay on the **Costs** or **Telemetry** page.
 
@@ -22,6 +22,12 @@ A check verifies finished work. It runs once a repository names it in its [Close
 Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's sign-in, models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
 An inference provider is a service that runs models, such as Anthropic, OpenAI or OpenRouter. An admin can switch each one on or off for the workspace under **Workspace › Plugins**. An agent works with a provider's API key when [`provider` in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml) names it. You save each provider's key once, under [Settings › Agent accounts](runner-enrollment.md#sign-in-to-agent-accounts), for all agents.
+
+## Find a plugin and its settings
+
+**Workspace › Plugins** lists every installed plugin with its version, state and health, grouped by the job it does: trackers and code, agents and models, checks, machines, tools and secrets, and reports. Select a name to open the plugin's page. The settings search also finds a plugin by the name of a setting or by its help text.
+
+A plugin's page shows its state and health, its secrets, its settings and, for admins, its log and a way to remove it. A plugin that is off or can't start keeps its page. The page says why it doesn't run, and an admin can still change its settings. Hetzner is an exception: it stores its settings itself, so they only show while it runs. Members see the same list and pages without anything to change.
 
 ## Install our plugins
 
@@ -53,7 +59,7 @@ These plugins have their own packages:
 The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, then [restart Paws](#restart-paws) once. The page says where a plugin comes from:
 
 - **A version alone:** the package comes from npm, and its checksum has to match the one that this Paws knows.
-- **Built from this Paws' source:** the plugin isn't on npm yet, and Paws runs from a clone of this repository. Paws builds the plugin from the folder in that clone, with the same code that Paws itself runs from. Building takes a few seconds. After you pull new commits or change the plugin's folder, select **Update** to build it again.
+- **Built from this Paws' source:** the plugin isn't on npm yet, and Paws runs from a clone of this repository. Paws builds the plugin from the folder in that clone, with the same code that Paws itself runs from. Building takes a few seconds. After you pull new commits or change the plugin's folder, [update it](#update-a-plugin) to build it again.
 - **Install it from a file:** the plugin isn't on npm yet, and Paws runs from a package without its source. [Build the file](#build-our-plugins-as-files) on a computer with a clone.
 
 ### Build our plugins as files
@@ -90,7 +96,7 @@ What happens in the tracker meanwhile depends on the tracker:
 
 ## Update a plugin
 
-Paws never updates a plugin by itself. Select **Update** next to the plugin, enter the new version and [restart Paws](#restart-paws). For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. If the new version can't use the saved settings, the work stops and says so.
+Paws never updates a plugin by itself. Open **Update or remove** under **Workspace › Plugins**, select **Update** next to the plugin, enter the new version and [restart Paws](#restart-paws). For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. If the new version can't use the saved settings, the work stops and says so.
 
 An update of an agent changes the program on VMs that Paws makes from then on. A VM that exists keeps the program it was made with, also for the next turns of its issue.
 
@@ -111,7 +117,7 @@ Raise the version of a check for each new build, because Closeout keeps a check'
 
 ## Remove a plugin
 
-Select **Remove**, then [restart Paws](#restart-paws). Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
+Select **Remove** on the plugin's page, or under **Update or remove** on the Plugins page. Then [restart Paws](#restart-paws). Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
 
 ## Restart Paws
 
@@ -187,6 +193,8 @@ export type Settings = z.output<typeof values>;
 - A secret is a plain `z.string()`. Paws saves it under its name and `credentialKind`, so keep both when you update the plugin.
 - A check uses `configSchema: optionsSchema(z.strictObject({ … }))` instead, for the options that it gets from the Closeout policy.
 
+`paws plugin build` writes the settings into the package's manifest, so the page also shows them while the plugin doesn't run. Build the plugin again after you change them.
+
 Paws can't use the parts of Zod that run code or change a value, such as `.refine()`, `.transform()`, `.trim()`, `.catch()` and `z.coerce`, nor formats like `z.url()`. `paws plugin build` and `paws plugin check` stop at one and name the setting. Use `.regex()`, or check the value in your plugin.
 
 ### Name the program of a coding agent
@@ -221,6 +229,10 @@ The lockfile may be 64 KB and may only list packages from npm, each with a sha51
 ### Reuse a sleeping VM
 
 In a VM plugin, `vm.reuseSleeping` says what happens to an issue's VM while the issue waits. With `true` the VM sleeps and wakes for the next turn of the same issue. With `false` Paws deletes it, and the next turn gets a new one. A VM never works for another issue.
+
+### Firewall the VM at the provider
+
+A VM plugin keeps its VMs firewalled at the provider; Paws sets up no firewall of its own. Its `adapter.verifyNetwork(name)` applies or checks the provider's firewall for that VM and returns `{ inbound: "closed", outbound: "open" }`. Return `outbound: "internet"` only when the provider also keeps the VM away from its own network and metadata service. Throw when the provider can't confirm that inbound traffic is closed. Paws calls it before the runner gets its token and each time the VM wakes, and gives no work to a VM whose check fails. Paws doesn't load a VM plugin without it.
 
 ## Give a run test credentials
 

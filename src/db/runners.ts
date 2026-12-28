@@ -1001,10 +1001,6 @@ export function* runRunnerAvailabilitySteps(q: Q, runId: string): Steps<RunnerAv
   return { ...availability, revoked: revokedAt !== null };
 }
 
-export async function storedRunnerName(store: Db, id: string): Promise<string | null> {
-  return store.run((q) => storedRunnerNameSteps(q, id));
-}
-
 export function* storedRunnerNameSteps(q: Q, id: string) {
   const { runner } = q.t;
   const row = yield* q.one(

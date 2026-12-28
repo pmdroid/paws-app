@@ -10,7 +10,7 @@ import { isOwnAgent, type AgentProvider } from "../plugins";
 import { expireSignInSteps, runnerSignIn } from "../agent-auth";
 import { setTimeout as delay } from "node:timers/promises";
 import type { z } from "zod";
-import { CODE_CHANGES_ONLY, RunnerBlockedError, RunnerCapacityWait, repositoryIdOf } from "../core";
+import { RunnerBlockedError, RunnerCapacityWait, repositoryIdOf } from "../core";
 import { RunnerWorkFencedError } from "./failure";
 import { blockingIssuesSteps } from "../intake";
 import {
@@ -111,7 +111,6 @@ import {
   RUNNER_OFFLINE_BUDGET_MS,
   PROVIDER_ACCESS_FILE,
   RunnerCommandSchema,
-  StoredRunnerCommandSchema,
   RunnerEventSchema,
   type RunnerEvent,
   canonicalJson,
@@ -374,10 +373,7 @@ export function createRunnerWork(options: {
   function* workCommandSteps(q: Q, work: Assignment): Steps<WorkCommand> {
     const stored = yield* runnerCommandEnvelopeSteps(q, work.commandId);
     if (stored === null) throw new Error("Run command is unavailable.");
-    const payload = savedRunnerCommand(stored) as { type?: unknown };
-    // Why: A question, plan or file job queued before Paws only made code changes stops here.
-    if (payload.type === "task") throw new RunnerWorkFencedError(CODE_CHANGES_ONLY);
-    const command = StoredRunnerCommandSchema.parse(payload);
+    const command = RunnerCommandSchema.parse(savedRunnerCommand(stored));
     if (
       (command.type !== "run" && command.type !== "checks" && command.type !== "review") ||
       command.runId !== work.runId ||
@@ -664,7 +660,7 @@ export function createRunnerWork(options: {
         const saved = savedRunnerCommand(envelope);
         if (expected !== undefined && canonicalJson(expected) !== canonicalJson(saved))
           throw new RunnerWorkFencedError();
-        const command = StoredRunnerCommandSchema.parse(saved);
+        const command = RunnerCommandSchema.parse(saved);
         if (
           command.id !== commandId ||
           command.runnerId !== runnerId ||
@@ -730,9 +726,7 @@ export function createRunnerWork(options: {
   }
   function* storedCommandSteps(q: Q, commandId: string) {
     const envelope = yield* runnerCommandEnvelopeSteps(q, commandId);
-    return envelope
-      ? StoredRunnerCommandSchema.safeParse(savedRunnerCommand(envelope)).data
-      : undefined;
+    return envelope ? RunnerCommandSchema.safeParse(savedRunnerCommand(envelope)).data : undefined;
   }
   async function ownCredential(
     runnerId: string,
@@ -837,8 +831,6 @@ export function createRunnerWork(options: {
           for (const row of rows) {
             ordinal = row.ordinal;
             const payload = savedRunnerCommand(row.envelope) as RunnerCommand;
-            // Why: A question, plan or file job queued before Paws only made code changes stays.
-            if ((payload.type as string) === "task") continue;
             if (
               (payload.type === "probe" || payload.type === "login_check") &&
               row.ordinal !== routine

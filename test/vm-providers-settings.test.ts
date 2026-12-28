@@ -1,14 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import {
-  readTailscaleAuthKey,
   readVmProviderToken,
   loadSettings,
   saveVmProviderToken,
-  tailscaleAuthKeyPath,
   useSettingsStore,
 } from "../src/config";
-import { writeSecretFile } from "../src/credentials";
 import { savedSettingsText, sectionSettings, seedSettings } from "./saved-settings";
 import { createFakeExeDev } from "./fake-exe-dev";
 import {
@@ -108,18 +105,15 @@ const send = (method: string, path: string, body: unknown, withCsrf = true) =>
     body: JSON.stringify(body),
   });
 
-test("the old network credential cannot be saved or removed as a VM provider key", async () => {
-  const { configPath, keys } = await instance();
+test("a network credential cannot be saved or removed as a VM provider key", async () => {
+  const { keys } = await instance();
   expect(
     (await keys(send("PUT", "/runner-vm-keys", { tailscale: "tskey-auth-example" }))).status,
   ).toBe(400);
-  writeSecretFile(tailscaleAuthKeyPath(configPath), "tskey-auth-legacy\n");
   expect((await keys(send("DELETE", "/runner-vm-keys?key=tailscale", {}))).status).toBe(400);
-  expect(readTailscaleAuthKey(configPath)).toBe("tskey-auth-legacy");
 });
 test("GET lists each provider, PUT turns boat off and on, and tailscale can't be turned off", async () => {
-  const legacy = "[vm_sizes.boat]\ncpu = 8\nmemory_gb = 16\n";
-  const { db, configPath, audits, providers } = await instance(legacy);
+  const { db, configPath, audits, providers } = await instance();
   const empty = { set: false, off: false, check: null };
   expect(await (await providers(new Request(`${base}/vm-providers`))).json()).toEqual({
     "exe-dev": empty,
@@ -144,7 +138,7 @@ test("GET lists each provider, PUT turns boat off and on, and tailscale can't be
   expect(tailscale.status).toBe(400);
   await providers(send("PUT", "/vm-providers", { provider: "boat", off: false }));
   expect(loadSettings(configPath).vmSizes?.offProviders).toBeUndefined();
-  expect(await savedSettingsText(db)).toBe(legacy);
+  expect(await savedSettingsText(db)).toBe("");
   expect(audits).toEqual(["Turned boat off", "Turned boat on"]);
 });
 

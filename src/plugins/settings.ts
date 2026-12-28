@@ -8,21 +8,9 @@ import type {
 /* Invariant: The slot that holds a VM provider's own key. Paws keeps that key with its other VM keys and passes it to the plugin. */
 export const VM_KEY_SLOT = "token";
 
-type OldFields = Readonly<{
-  configuration?: unknown;
-  vm?: Readonly<{ settings?: unknown; secret?: unknown }>;
-}>;
-
-/* Why: A plugin built for an older Paws would otherwise start without the settings it declares. An issue source describes its connection in `configSchema`, and a check what the Closeout policy passes to it. */
-export function oldSettingsField(definition: PluginDefinition): string | null {
-  const { configuration, vm } = definition as OldFields;
-  if (configuration !== undefined) return "configuration";
-  if (vm?.settings !== undefined) return "vm.settings";
-  if (vm?.secret !== undefined) return "vm.secret";
-  const { kind, configSchema } = definition;
-  return configSchema !== undefined && kind !== "issue-provider" && kind !== "stage"
-    ? "configSchema"
-    : null;
+/* Why: An issue source describes its connection in `configSchema`, and a check what the Closeout policy passes to it. Any other plugin would start without the settings it declares there. */
+export function misplacedConfigSchema({ kind, configSchema }: PluginDefinition): boolean {
+  return configSchema !== undefined && kind !== "issue-provider" && kind !== "stage";
 }
 
 export function vmKeyOf({ settings }: PluginDefinition): PluginSecretSlot | null {

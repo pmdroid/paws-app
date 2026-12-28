@@ -432,7 +432,7 @@ describe("status views", () => {
       version: 1,
       agents: { implementer: { agent: "claude" }, reviewer: { agent: "codex" } },
     });
-    expect(html).toContain('href="/workspace/issue-vms"');
+    expect(html).toContain('href="/workspace/virtual-machines"');
     expect(html).not.toContain('href="/settings/integrations"');
     const standalone = render({ ...first, setup: { ...first.setup, linear: false } }).content;
     expect(standalone).toContain("Use New work to start a task or save it for later.");
@@ -1014,28 +1014,16 @@ describe("status views", () => {
     expect(view.content).not.toContain("Audit log export");
   });
 
-  test("retired hashes fall back to issues, an alias the server resolves, or overview", () => {
+  test("an address without a page of its own opens the overview", () => {
     expect(parseRoute("")).toEqual({ view: "overview" });
     expect(parseRoute("/issues/ENG-104")).toEqual({ view: "issues", id: "ENG-104" });
-    expect(parseRoute("/runs/r-102")).toEqual({ view: "alias", kind: "runs", id: "r-102" });
-    expect(parseRoute("/questions/Q-41")).toEqual({ view: "alias", kind: "questions", id: "Q-41" });
-    expect(parseRoute("/epics/x")).toEqual({ view: "issues", id: null });
-    expect(parseRoute("/queue")).toEqual({ view: "overview" });
-    expect(parseRoute("/verdicts/ENG-101")).toEqual({
-      view: "alias",
-      kind: "verdicts",
-      id: "ENG-101",
-    });
-    expect(parseRoute("/runs")).toEqual({ view: "issues", id: null });
+    expect(parseRoute("/questions/Q-41")).toEqual({ view: "question", id: "Q-41" });
+    expect(parseRoute("/runs/r-102")).toEqual({ view: "overview" });
   });
 
-  test("an alias shows loading until resolved, then the same not-found for absent and hidden ids", () => {
-    const route = { view: "alias", kind: "sessions", id: "s-1" } as const;
+  test("a question's link shows loading until its issue opens", () => {
+    const route = { view: "question", id: "Q-41" } as const;
     expect(render(model({ route, phase: "loading" })).content).toContain("Loading status");
-    const missing = render(model({ route, phase: "ready" })).content;
-    expect(missing).toContain("Link not found");
-    expect(missing).toContain('href="/issues"');
-    expect(missing).not.toContain("No issues yet");
   });
 });
 

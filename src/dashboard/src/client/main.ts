@@ -11,6 +11,7 @@ import {
   WORK_ARCHIVE_PATH,
   issueCheckLogPath,
   parseIssueCheckLogResponse,
+  questionPath,
   type IssueCheckLogResponse,
   type StatusItem,
 } from "../contract";
@@ -51,15 +52,7 @@ import { viewOverview } from "./overview-view";
 import { focusFilterOnSlash, selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
-import {
-  issueListRedirect,
-  routePath,
-  matchRoute,
-  parseRoute,
-  routerBase,
-  routeResource,
-  type Route,
-} from "./route";
+import { routePath, matchRoute, parseRoute, routerBase, routeResource, type Route } from "./route";
 import { livePoll, PAGE_POLL_MS } from "./poll";
 import { createPageLoader, errorText } from "./page-loader";
 import {
@@ -111,7 +104,7 @@ import {
   workspaceName,
   workspaceReader,
 } from "./workspace";
-import { issueAliasPath, issueAliasTarget } from "./issue-alias";
+import { questionTarget } from "./question-link";
 
 const RUNNER_PRESENCE_POLL_MS = 60_000;
 
@@ -180,7 +173,10 @@ const evidencePage = lazyPage(async () =>
   (await import("./evidence-media")).createEvidenceMedia(paint),
 );
 const settingsPage = lazyPage(async () =>
-  (await import("./settings-mounts")).createSettingsMounts(paint),
+  (await import("./settings-mounts")).createSettingsMounts(
+    paint,
+    (path) => void router.navigate(path, { replace: true }),
+  ),
 );
 
 const loader = createPageLoader({ reader: workspaceReader, signedIn });
@@ -298,8 +294,8 @@ async function boot(): Promise<void> {
   try {
     const destination = sessionStorage.getItem("paws.settingsReturn");
     sessionStorage.removeItem("paws.settingsReturn");
-    if (["/workspace/integrations", "/settings/account"].includes(destination ?? ""))
-      await router.navigate(destination!, { replace: true });
+    if (destination === "/workspace/integrations")
+      await router.navigate(destination, { replace: true });
     else {
       const back = signInReturn();
       if (back !== null) await router.navigate(back, { replace: true });
@@ -314,18 +310,18 @@ async function boot(): Promise<void> {
     if (listed) paint();
   });
   if (settingsAreEditable()) void checkTelemetryPage(currentEngine());
-  if (followIssueRedirect()) return;
+  if (followSettingsRedirect()) return;
   paint();
   await reload();
 }
 
 function routeChanged(): void {
   loader.navigate();
-  if (workspaceReady && followIssueRedirect()) return;
+  if (workspaceReady && followSettingsRedirect()) return;
   const route = currentRoute();
   const resource = routeResource(route);
   const shown =
-    route.view === "alias"
+    route.view === "question"
       ? false
       : resource === "issue"
         ? openDetail({ route, issue: page.issue })
@@ -354,9 +350,9 @@ async function reload(): Promise<void> {
 
 async function refresh(): Promise<boolean> {
   const route = currentRoute();
-  if (route.view === "alias") {
+  if (route.view === "question") {
     schedule();
-    await followAlias(route);
+    await followQuestion(route.id);
     return false;
   }
   if (routeResource(route) === null) {
@@ -422,37 +418,32 @@ function pageData(): (RunEvidenceSource & { items: StatusItem[] }) | null {
   return null;
 }
 
-async function followAlias(route: Extract<Route, { view: "alias" }>): Promise<void> {
+async function followQuestion(id: string): Promise<void> {
   const shown = router.state.location.pathname;
   const reader = workspaceReader();
   const stale = () => router.state.location.pathname !== shown || workspaceReader() !== reader;
   try {
-    const response = await fetch(issueAliasPath(route), {
+    const response = await fetch(questionPath(id), {
       headers: { Accept: "application/json" },
       cache: "no-store",
     });
     if (!(await signedIn(response))) return;
     if (stale()) return;
     if (response.status === 404) {
-      if (route.kind === "questions") {
-        void router.navigate("/issues", { replace: true });
-        return;
-      }
-      phase = "ready";
-      error = null;
-    } else {
-      if (!response.ok) throw new Error(await errorText(response));
-      const target = issueAliasTarget(route, await response.json());
-      if (stale()) return;
-      const { search } = router.state.location;
-      void router.navigate(
-        `${routePath({ view: "issues", id: target.issueId })}${search}${target.hash ?? location.hash}`,
-        { replace: true },
-      );
+      void router.navigate("/issues", { replace: true });
       return;
     }
+    if (!response.ok) throw new Error(await errorText(response));
+    const target = questionTarget(id, await response.json());
+    if (stale()) return;
+    const { search } = router.state.location;
+    void router.navigate(
+      `${routePath({ view: "issues", id: target.issueId })}${search}${target.hash}`,
+      { replace: true },
+    );
+    return;
   } catch (caught) {
-    journalCaught(caught, "main.followAlias.fetch", null);
+    journalCaught(caught, "main.followQuestion.fetch", null);
     if (stale()) return;
     error = caught instanceof Error ? caught.message : "Could not open the link";
     phase = "error";
@@ -460,21 +451,13 @@ async function followAlias(route: Extract<Route, { view: "alias" }>): Promise<vo
   paint();
 }
 
-function followIssueRedirect(): boolean {
+function followSettingsRedirect(): boolean {
   const pathname = router.state.location.pathname;
   const path = pathname.slice(routerBase(pathname).length);
-  const settingsPath = settingsRedirect(path);
-  if (settingsPath !== null) {
-    void router.navigate(settingsPath.replace(/(?=#|$)/, router.state.location.search), {
-      replace: true,
-    });
-    return true;
-  }
-  const target = issueListRedirect(path);
+  const { search } = router.state.location;
+  const target = settingsRedirect(path);
   if (target === null) return false;
-  void router.navigate(`${target}${router.state.location.search}${location.hash}`, {
-    replace: true,
-  });
+  void router.navigate(`${target}${search}`, { replace: true });
   return true;
 }
 

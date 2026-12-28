@@ -1,6 +1,6 @@
 import { settingsPage, spa, type RouteEntry } from "./entry";
 
-const USER_SETTINGS_PAGE_IDS = ["account", "agent-accounts"];
+const USER_SETTINGS_PAGE_IDS = ["account", "agent-accounts", "connections"];
 
 const WORKSPACE_PAGE_IDS = [
   "helpers",
@@ -10,14 +10,13 @@ const WORKSPACE_PAGE_IDS = [
   "item-limits",
   "alerts",
   "telemetry",
-  "issue-vms",
-  "debug",
+  "virtual-machines",
   "runner-vms",
   "brief",
   "integrations",
   "webhooks",
-  "performance",
-  "required-accounts",
+  "health",
+  "agent-accounts",
   "members",
   "audit",
   "plugins",
@@ -26,31 +25,10 @@ const WORKSPACE_PAGE_IDS = [
 
 export const PAGE_ROUTES: RouteEntry[] = [
   spa("/", "overview", "canonical", "PAS-903"),
-  spa("/overview", "overview", "alias", "PAS-895"),
-  spa("/queue", "overview", "alias", "PAS-895"),
   spa("/issues", "issues", "canonical", "PAS-901"),
   spa("/issues/:id", "issues", "canonical", "PAS-901"),
-  spa("/epics", "issues", "alias", "PAS-895"),
-  spa("/epics/:id", "issues", "alias", "PAS-895"),
-  spa("/runs", "issues", "alias", "PAS-902"),
-  spa("/runs/:id", "alias", "alias", "PAS-902"),
-  spa("/sessions", "issues", "alias", "PAS-902"),
-  spa("/sessions/:id", "alias", "alias", "PAS-902"),
-  spa("/verdicts", "issues", "alias", "PAS-902"),
-  spa("/verdicts/:id", "alias", "alias", "PAS-902"),
-  spa("/questions", "issues", "alias", "PAS-904"),
-  spa("/questions/:id", "alias", "alias", "PAS-904"),
+  spa("/questions/:id", "question", "canonical", "PAS-904"),
   spa("/notebooks", "notebooks", "canonical", "PAS-2293"),
-  spa("/workspace/notebook", "workspace", "alias", "PAS-2293"),
-  spa("/settings/notebook", "settings", "alias", "PAS-2293"),
-  spa("/workspace/workspace", "workspace", "alias", "PAS-2399"),
-  spa("/settings/workspace", "settings", "alias", "PAS-2399"),
-  spa("/workspace/member-vm", "workspace", "alias", "PAS-2473"),
-  spa("/settings/member-vm", "settings", "alias", "PAS-2473"),
-  spa("/workspace/repositories", "workspace", "alias", "src/dashboard"),
-  spa("/settings/repositories", "settings", "alias", "src/dashboard"),
-  spa("/workspace/closeout", "workspace", "alias", "src/dashboard"),
-  spa("/settings/closeout", "settings", "alias", "src/dashboard"),
   spa("/costs", "costs", "canonical", "PAS-3098"),
   spa("/merge-queue", "mergeQueue", "canonical", "PAS-905"),
   spa("/evidence", "evidence", "canonical", "PAS-906"),
@@ -64,8 +42,6 @@ export const PAGE_ROUTES: RouteEntry[] = [
   settingsPage("workspace", "overview", "canonical", "PAS-3706"),
   ...WORKSPACE_PAGE_IDS.map((id) => settingsPage("workspace", id, "canonical", "PAS-2086")),
   spa("/workspace/plugins/:kind/:name", "workspace", "canonical", "PAS-4700"),
-  settingsPage("settings", "overview", "alias", "PAS-3706"),
-  ...WORKSPACE_PAGE_IDS.map((id) => settingsPage("settings", id, "alias", "PAS-2086")),
   {
     surface: "html",
     method: "GET",
@@ -78,13 +54,6 @@ export const PAGE_ROUTES: RouteEntry[] = [
     method: "GET",
     pattern: "transcript.html",
     disposition: "canonical",
-    owner: "PAS-895",
-  },
-  {
-    surface: "legacy",
-    method: "GET",
-    pattern: "#/:path",
-    disposition: "alias",
     owner: "PAS-895",
   },
 ];

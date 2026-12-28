@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readSecretFile, writeSecretFile } from "../src/credentials";
-import { experimentalSettings, loadSettings } from "../src/config";
+import { readSecretFile } from "../src/credentials";
+import { experimentalSettings, loadSettings, vmProviderTokenPath } from "../src/config";
 import { updateSettingSteps, localOwnerSteps, syncSteps } from "../src/db";
 import { startPaws } from "../src/index";
 import { createFakeAgentProvider, definePlugin, PLUGIN_API_VERSION } from "../src/plugins";
-import { migratedHome, withHomeStore } from "./helpers";
+import { migratedHome, saveHomeSecret, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws, type LocalServer } from "./local-paws";
 import { seedSettings } from "./saved-settings";
 import { installPackagedPlugin } from "./packaged-plugin";
@@ -38,6 +38,9 @@ async function withPluginHome(
     rmSync(home, { force: true, recursive: true });
   }
 }
+
+const saveHetznerToken = (home: string) =>
+  saveHomeSecret(vmProviderTokenPath(home, "hetzner"), "fixture-only-key", home);
 
 async function doctor(server: LocalServer, name: string) {
   const response = await (await openLocalPaws(server)).request("/api/settings/doctor");
@@ -218,7 +221,7 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
         ),
       ),
     );
-    writeSecretFile(join(env.PAWS_HOME, "secrets", "hetzner-token"), "fixture-only-key");
+    await saveHetznerToken(env.PAWS_HOME);
     const paws = await startPaws(env);
     try {
       const catalogue = (await vmCatalogue(paws.server)) as { plugins: Array<{ id: string }> };
@@ -239,16 +242,12 @@ test("Hetzner settings saved in the dashboard load without operator configuratio
   });
 }, 30_000);
 
-test("provider configuration, retired off switches and existing secret survive repeated startup", async () => {
+test("provider off switches and an existing secret survive repeated startup", async () => {
   await withPluginHome(async (env) => {
     await withHomeStore(env.PAWS_HOME, (db) =>
-      seedSettings(
-        db,
-        '[experimental]\nplugin_system = false\n[vm_sizes]\nprovider = "boat"\noff_providers = ["exe-dev", "instabox"]\n[issue_vm]\nexe_dev_image = true\n',
-      ),
+      seedSettings(db, '[vm_sizes]\noff_providers = ["exe-dev"]\n'),
     );
-    const token = join(env.PAWS_HOME, "secrets", "hetzner-token");
-    writeSecretFile(token, "fixture-only-key");
+    const token = await saveHetznerToken(env.PAWS_HOME);
     for (let restart = 0; restart < 2; restart++) {
       const paws = await startPaws(env);
       try {
@@ -261,7 +260,7 @@ test("provider configuration, retired off switches and existing secret survive r
             { id: "exe-dev", canPlace: false, installed: false, status: { off: true } },
           ],
         });
-        expect(readSecretFile(token, false)).toBe("fixture-only-key");
+        expect(readSecretFile(token)).toBe("fixture-only-key");
         expect(JSON.stringify(catalogue)).not.toContain("fixture-only-key");
       } finally {
         await paws.stop();

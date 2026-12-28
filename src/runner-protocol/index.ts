@@ -18,7 +18,6 @@ export {
   type RunnerHandoverFailure,
   RunnerCommandSchema,
   RunnerSecretsSchema,
-  StoredRunnerCommandSchema,
   RUNNER_CONVERSATION_MS,
   RUNNER_LONG_HELPER_PROMPT_BYTES,
   runnerHelperLifetime,
@@ -123,7 +122,6 @@ export {
   withSignedOutAuth,
   RUNNER_RESULT_BODY_LIMIT,
   RunnerResultSchema,
-  StoredRunnerResultSchema,
   RunnerHelperResultSchema,
   type RunnerResult,
   type RunnerHelperResult,
@@ -282,12 +280,6 @@ export {
 } from "./agent-credentials";
 
 export { RunnerTerminationSchema, type RunnerTermination } from "./teardown";
-
-export {
-  RUNNER_HOST_METRICS_INTERVAL_MS,
-  RunnerHostMetricsSchema,
-  type RunnerHostMetrics,
-} from "./host-metrics";
 
 export {
   formatToolchainQuestion,

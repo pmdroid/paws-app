@@ -27,6 +27,7 @@ import type { PreparedVmAdapter } from "./own-vms";
 import type { StartQueue } from "./start-queue";
 
 import { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
+import { verifyVmNetwork } from "./network";
 
 export type PreparedSnapshots = {
   find(options?: Readonly<Record<string, JsonValue>>): Promise<string | null>;
@@ -172,13 +173,12 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
     await input.reporter?.report({ stage: "securing_network" });
     budget.check("closing inbound access before bootstrap");
     await input.owned?.();
-    await adapter.closeInbound?.(input.name);
+    await verifyVmNetwork(adapter, input.name);
     await input.reporter?.report({ stage: "booting" });
     await resume(input.name, options.readyMs ?? 120_000, budget);
     budget.check("preparing the VM");
     await input.owned?.();
     budget.check("preparing the VM");
-    await adapter.verifyInbound!(input.name);
     await options.strategy.prepare?.(input.name, budget.within(60_000));
     return id;
   }
@@ -267,7 +267,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
         createVm(name, budget, size, { key, from: null, ttlSeconds }),
       );
       await proveSleep(name, budget);
-      await adapter.verifyInbound!(name);
+      await verifyVmNetwork(adapter, name);
       await install({ name, mintToken: async () => token }, budget);
       if (agents !== null) {
         const check = () => budget.check("installing the agents");
@@ -278,7 +278,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
       }
       budget.check("clearing the VM for an image");
       await bootstrap.sealImage(name);
-      await adapter.verifyInbound!(name);
+      await verifyVmNetwork(adapter, name);
     },
 
     async checkImage({ snapshot, ...input }) {
@@ -407,7 +407,7 @@ export function createPreparedIssueVms(options: PreparedIssueVmOptions): Prepare
       await reporter?.report({ stage: "securing_network" });
       let check = "failed its network check";
       try {
-        await adapter.verifyInbound(name);
+        await verifyVmNetwork(adapter, name);
         check = "woke without its account homes on a tmpfs";
         const result = await adapter.exec(name, ACCOUNT_HOMES_TMPFS_COMMAND, { timeoutMs: 60_000 });
         if (result.exitCode !== 0) throw new Error(result.stderr || "mount failed");

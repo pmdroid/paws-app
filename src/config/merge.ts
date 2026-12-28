@@ -34,14 +34,6 @@ export type StoredMerge = Partial<MergeChoice> & {
 };
 
 export const DEFAULT_MERGE_CHOICE: MergeChoice = { order: "queue", mainMoved: "ci" };
-export const MERGE_OVERRIDES_IGNORED =
-  "Saved settings merge choices under [merge.projects] and [[merge.rules]] are ignored; every item uses the [merge] default";
-
-const tomlSchema = z.object({
-  merge: z
-    .object({ projects: z.unknown().optional(), rules: z.array(z.unknown()).optional() })
-    .optional(),
-});
 
 const policySchema = z.strictObject({
   default: z.strictObject({ order: z.enum(MERGE_ORDERS), mainMoved: z.enum(MAIN_MOVED) }),
@@ -88,23 +80,6 @@ export function mergeLaneKey(item: {
   owner: string | null;
 }): string {
   return item.project === null ? item.id : `${item.project}:${item.owner ?? ""}`;
-}
-
-export function parseMergeTables(section: unknown): Pick<PawsConfigFile, "ignoredMergeOverrides"> {
-  if (section === undefined) return {};
-  const parsed = tomlSchema.safeParse({ merge: section });
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    throw new Error(
-      `Saved settings ${issue?.path.join(".") ?? "merge"} ${issue?.message ?? "is invalid"}`,
-    );
-  }
-  const merge = parsed.data.merge;
-  const projects = merge?.projects;
-  return merge?.rules?.length ||
-    (typeof projects === "object" && projects !== null && Object.keys(projects).length > 0)
-    ? { ignoredMergeOverrides: true }
-    : {};
 }
 
 export function parseMergePolicy(value: unknown): MergePolicy {

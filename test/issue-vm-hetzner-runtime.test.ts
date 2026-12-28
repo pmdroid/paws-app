@@ -373,7 +373,7 @@ async function createAttempt(options: {
       },
       adapter: {
         ...base.adapter,
-        verifyInbound: async () => {},
+        verifyNetwork: async () => ({ inbound: "closed", outbound: "open" }),
         status: async () => (paidRequests > 0 && !gone ? "stopped" : "missing"),
         async createFirstBoot(name, _spec, _operation, claim) {
           options.preflight?.(stop, () => (placement = false));
@@ -491,7 +491,10 @@ test("the default-off Hetzner runtime bills only after preflight and holds until
         adapter: {
           ...base.adapter,
           createFirstBoot,
-          verifyInbound: async () => void calls.push("verify firewall"),
+          async verifyNetwork() {
+            calls.push("verify firewall");
+            return { inbound: "closed", outbound: "open" };
+          },
           async delete() {
             throw new Error("raw cloud deletion bypass");
           },

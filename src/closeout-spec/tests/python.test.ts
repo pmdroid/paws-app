@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPolicyParser } from "../policy/document";
+import { loadMemoryPolicy, PUBLIC_POLICY_PATH } from "../policy/resolve";
 import policySchema from "../schema/policy.schema.json" with { type: "json" };
 import type { TestSelect } from "../types";
 import { snapshotAt, testChanges } from "./git";
@@ -241,12 +242,19 @@ test("package_roots needs the pytest runner and stays inside the root", () => {
     },
   );
   const inDir = (entries: string) =>
-    parse(
-      `${policy('["pytest"]', `{ runner: pytest, package_roots: ${entries} }`)}    dir: appA\n`,
+    loadMemoryPolicy(
+      new Map([
+        [
+          PUBLIC_POLICY_PATH,
+          new TextEncoder().encode(
+            `${policy('["pytest"]', `{ runner: pytest, package_roots: ${entries} }`)}    dir: appA\n`,
+          ),
+        ],
+      ]),
     );
   expect(inDir('["appA", "appA/src/"]')).toMatchObject({ ok: true });
   expect(inDir('["appA/src", "appAB"]')).toEqual({
     ok: false,
-    message: "item test: select.package_roots entry appAB is outside dir appA",
+    message: `${PUBLIC_POLICY_PATH}: item test: select.package_roots entry appAB is outside dir appA`,
   });
 });

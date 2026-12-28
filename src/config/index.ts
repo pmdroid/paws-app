@@ -1,7 +1,6 @@
 export { loadDeploymentDefaults, loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
 export type { EnvSource, PawsEnv } from "./env";
 export {
-  SETTINGS_CONVERSION,
   emptyConfigFile,
   loadSettings,
   parseConfigToml,
@@ -23,7 +22,6 @@ export type { SettingSections } from "./settings-store";
 export { MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
 export type { MemberVmProviderName, VmSizes } from "./member-vm";
 export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";
-export { migrateVmOptions } from "./vm-options-migration";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export {
   experimentalSettings,
@@ -43,15 +41,12 @@ export type { LinearSessionDetail } from "./linear-session";
 export { ensureLayout, pawsPaths } from "./paths";
 export type { PawsPaths } from "./paths";
 export {
-  CONFIG_FILE_RETIRED,
   databaseUrlOf,
   loadRuntime,
   maxAwakeMsFrom,
   roleOf,
   installedPluginsOff,
-  integrationEnvironment,
   webhookChecksNeeded,
-  linearOrGitHubCredential,
   signInModeOf,
   startupSettings,
 } from "./runtime";
@@ -96,7 +91,6 @@ export {
   MAIN_MOVED,
   MAX_MERGE_PARALLEL,
   MERGE_ORDERS,
-  MERGE_OVERRIDES_IGNORED,
   parseMergePolicy,
   mergeLaneKey,
   readMergeSettings,
@@ -150,7 +144,6 @@ export {
   saveVmProviderToken,
   vmProviderTokenStatus,
 } from "./vm-provider-tokens";
-export { readTailscaleAuthKey, tailscaleAuthKeyPath } from "./tailscale";
 
 export {
   parseProjectSkillRoots,

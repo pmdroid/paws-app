@@ -1,6 +1,7 @@
 [Unit]
 Description=Watch for Paws runner package requests
 ConditionPathExists=!/etc/paws-runner/issue-vm
+ConditionPathExists=!/etc/paws-runner/vm-host
 
 [Path]
 PathChanged=/var/lib/paws-runner/package-requests.json

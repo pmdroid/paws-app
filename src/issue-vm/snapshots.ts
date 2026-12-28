@@ -72,7 +72,7 @@ export function createVmSnapshots(options: SnapshotOptions) {
     runnerBootstrap,
     definition: { name: provider },
   } = plugin;
-  if (!snapshots || runnerBootstrap?.kind !== "remote-exec" || !adapter.verifyInbound) return null;
+  if (!snapshots || runnerBootstrap?.kind !== "remote-exec") return null;
   const api = snapshots;
   const readyCursor = (snapshot: string) => `${provider}-snapshot-ready:${snapshot}`;
   const holdCursor = (snapshot: string) => `${provider}-snapshot-hold:${snapshot}`;

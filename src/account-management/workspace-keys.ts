@@ -10,14 +10,9 @@ import {
   workspaceKeyVersionsSteps,
   workspacePayerSteps,
 } from "../db";
+import { savedProviderKeySteps } from "../credentials";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import {
-  checkProviderKey,
-  json,
-  providerKeyStatesSteps,
-  savedProviderKeySteps,
-  type KeyHost,
-} from "./provider-keys";
+import { checkProviderKey, json, providerKeyStatesSteps, type KeyHost } from "./provider-keys";
 
 type Host = KeyHost & { canRunWork?: (principal: WorkspacePrincipal) => Promise<boolean> };
 

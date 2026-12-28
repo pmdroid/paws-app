@@ -40,12 +40,10 @@ import {
   RunPublicationSchema,
   RunnerHealthResultSchema,
   RunnerHelperResultSchema,
-  RunnerHostMetricsSchema,
   RunnerStorageCleanupResultSchema,
   RunnerStorageReportSchema,
   RunnerRepositoryCommandResultSchema,
   RunnerCommandEnvelopeSchema,
-  StoredRunnerCommandSchema,
   checkRunnerCommand,
   RunnerAccessTokenSchema,
   isLeasedRunnerCommand,
@@ -54,7 +52,6 @@ import {
   type RunnerCommandRejection,
   type RunnerHealthResult,
   type RunnerHelperResult,
-  type RunnerHostMetrics,
   type RunnerStorageCleanupResult,
   type RunnerStorageReport,
   type RunnerHostStatus,
@@ -197,10 +194,21 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   createCommandStore(db);
   const store = sqliteDb(db);
   const q = drizzle(db);
-  // Why: Question, plan and file jobs from before Paws only made code changes have no use here.
-  q.delete(pendingCommand)
-    .where(eq(sql`json_extract(${pendingCommand.payload},'$.type')`, "task"))
-    .run();
+  // Why: A command this runner cannot read can never start.
+  const unreadable = q
+    .select({ id: pendingCommand.id, payload: pendingCommand.payload })
+    .from(pendingCommand)
+    .all()
+    .filter(({ payload }) => !RunnerCommandSchema.safeParse(JSON.parse(payload)).success);
+  if (unreadable.length)
+    q.delete(pendingCommand)
+      .where(
+        inArray(
+          pendingCommand.id,
+          unreadable.map(({ id }) => id),
+        ),
+      )
+      .run();
   const changes = (query: { run(): unknown }) => (query.run() as Changes).changes;
   const storedCommand = (id: string) =>
     q
@@ -329,14 +337,14 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       .where(eq(pendingCommand.acknowledged, 0))
       .orderBy(sql`rowid`)
       .all()
-      .map((row) => StoredRunnerCommandSchema.parse(JSON.parse(row.payload)));
+      .map((row) => RunnerCommandSchema.parse(JSON.parse(row.payload)));
   }
   async function acknowledgeCommand(id: string): Promise<void> {
     const identity = paired();
     identifier.parse(id);
     const row = storedCommand(id);
     if (!row) throw new Error("Runner command is unknown.");
-    const command = StoredRunnerCommandSchema.parse(JSON.parse(row.payload));
+    const command = RunnerCommandSchema.parse(JSON.parse(row.payload));
     const queue = command.type === "helper" ? "helper-commands" : "commands";
     q.update(pendingCommand)
       .set({ acknowledged: 1 })
@@ -361,7 +369,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     paired();
     identifier.parse(id);
     const row = storedCommand(id);
-    const command = row ? StoredRunnerCommandSchema.parse(JSON.parse(row.payload)) : null;
+    const command = row ? RunnerCommandSchema.parse(JSON.parse(row.payload)) : null;
     if (command?.type !== "helper" || (!renewing && command.expiresAt <= now()))
       throw new Error("Runner helper command is unavailable or expired.");
     return command;
@@ -370,7 +378,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
     paired();
     identifier.parse(id);
     const row = storedCommand(id);
-    const command = row ? StoredRunnerCommandSchema.parse(JSON.parse(row.payload)) : null;
+    const command = row ? RunnerCommandSchema.parse(JSON.parse(row.payload)) : null;
     if (command?.type !== "rebase" || command.expiresAt <= now())
       throw new Error("Runner repository command is unavailable or expired.");
     return command;
@@ -393,7 +401,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       .limit(1)
       .get();
     if (!stored) throw new Error("Runner work command is unknown.");
-    const command = StoredRunnerCommandSchema.parse(JSON.parse(stored.payload));
+    const command = RunnerCommandSchema.parse(JSON.parse(stored.payload));
     if (!isLeasedRunnerCommand(command)) throw new Error("Runner work command is invalid.");
     return command;
   }
@@ -445,7 +453,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
   async function prepareCredentials(commandId: string) {
     const stored = storedCommand(commandId);
     if (!stored) throw new Error("Runner command is unknown.");
-    const command = StoredRunnerCommandSchema.parse(JSON.parse(stored.payload));
+    const command = RunnerCommandSchema.parse(JSON.parse(stored.payload));
     if (externalProvider(command) || runnerCommandAccount(command))
       await credentials.prepare(command);
   }
@@ -455,7 +463,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const row = q.select().from(pendingCommand).where(eq(pendingCommand.id, id)).get();
       if (!row) return false;
       if (row.acknowledged !== 2) return true;
-      const command = StoredRunnerCommandSchema.parse(JSON.parse(row.payload));
+      const command = RunnerCommandSchema.parse(JSON.parse(row.payload));
       return (
         command.expiresAt > now() ||
         ("generation" in command && running.has(`${command.runId}:${command.generation}`))
@@ -751,12 +759,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         .strictObject({ duplicate: z.boolean() })
         .parse(await authenticated("/v1/storage-report", "POST", body));
     },
-    async postHostMetrics(report: RunnerHostMetrics) {
-      const body = RunnerHostMetricsSchema.parse(report);
-      return z
-        .object({ intervalMs: z.number().int().min(5_000).max(3_600_000) })
-        .parse(await authenticated("/v1/host-metrics", "POST", body, undefined, 10_000));
-    },
     async issueVmHost(
       running: string[],
       refused: IssueVmSleepRefusal[] = [],
@@ -963,7 +965,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const stored = storedCommand(input.id);
       if (
         !stored ||
-        JSON.stringify(StoredRunnerCommandSchema.parse(JSON.parse(stored.payload))) !==
+        JSON.stringify(RunnerCommandSchema.parse(JSON.parse(stored.payload))) !==
           JSON.stringify(input)
       )
         throw new Error("Runner input command is unknown");

@@ -24,7 +24,6 @@ export default defineRule({
     "CHANGELOG.md",
     "CLAUDE.md",
     "README.md",
-    "deploy/grafana/README.md",
     "deploy/issue-vm/README.md",
     "docs/closeout-policy.md",
     "docs/closeout.md",

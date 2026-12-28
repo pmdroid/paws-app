@@ -291,7 +291,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
   test("Hetzner creates an unbooted server and verifies the firewall before first boot", async () => {
     const w = fixture();
     const { adapter, capabilities } = w.open();
-    expect(capabilities).toMatchObject({ exec: false, sleep: true, closeInbound: true });
+    expect(capabilities).toMatchObject({ exec: false, sleep: true });
     expect(Object.keys(adapter)).not.toContain("exec");
     expect(await adapter.status(vm)).toBe("missing");
     expect(await adapter.create(vm, { startupData: cloudInit, cpu: 2 }, "slot-1")).toEqual({
@@ -323,7 +323,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
       "GET /firewalls/900",
       "POST /servers/75/actions/poweron",
     ]);
-    await adapter.closeInbound(vm);
+    expect(await adapter.verifyNetwork(vm)).toEqual({ inbound: "closed", outbound: "open" });
     expect(await adapter.status(vm)).toBe("running");
     await adapter.sleep(vm);
     await adapter.sleep(vm);
@@ -354,7 +354,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     });
     expect(server?.body).not.toHaveProperty("networks");
     const restarted = w.open(config).adapter;
-    await restarted.closeInbound(vm);
+    await restarted.verifyNetwork(vm);
     await restarted.delete(vm);
     await restarted.create(vm, { startupData: cloudInit }, "slot-2");
     expect(w.count("POST", "/firewalls")).toBe(1);

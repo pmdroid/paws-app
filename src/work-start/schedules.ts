@@ -1,4 +1,4 @@
-import { CODE_CHANGES_ONLY, JOB_KIND, ulid } from "../core";
+import { JOB_KIND, ulid } from "../core";
 import * as db from "../db";
 import { actorRefusalSteps, saveWorkSteps, type StartActor, type StartRefusal } from "./start";
 
@@ -122,8 +122,6 @@ function occurrenceOnDay(input: Recurrence, now: number): Occurrence | null {
 }
 
 const QUEUE = JOB_KIND.workSchedule;
-const SCHEDULE_WITHOUT_CODE =
-  "This schedule asked for a question, a plan or a file. Paws only makes code changes now, so the schedule ended.";
 const refuse = (reason: StartRefusal["reason"], message: string) =>
   ({ ok: false, refusal: { reason, message } }) as const;
 const recurrenceOf = (s: db.WorkScheduleRecord): Recurrence => ({
@@ -180,7 +178,6 @@ export async function createWorkSchedule(
       return refuse("not_proposed", "Only work that has not started can be scheduled.");
     if (start.version !== input.version)
       return refuse("changed", "The work changed after you looked at it. Check it again first.");
-    if (start.withoutCode) return refuse("invalid", CODE_CHANGES_ONLY);
     if (
       item.issue != null ||
       (yield* db.filedIssueOriginsSteps(q, db.ITEM_DEPENDENCY, item.id)).length
@@ -291,10 +288,6 @@ export async function runWorkScheduleOccurrence(
       schedule.nextOccurrence > now
     )
       return { status: "skipped" as const, scheduleId: schedule.id };
-    if (schedule.withoutCode) {
-      yield* advance(q, schedule, null, now, SCHEDULE_WITHOUT_CODE);
-      return { status: "ended" as const, scheduleId: schedule.id };
-    }
     const recurrence = recurrenceOf(schedule);
     const expectedDay = localDay(schedule.nextOccurrence, schedule.timeZone);
     if (

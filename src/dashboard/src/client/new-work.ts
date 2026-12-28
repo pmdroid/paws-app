@@ -310,7 +310,7 @@ function renderSchedules(
 
 const RUN_NEEDS: Record<string, string> = {
   agent: `<a href="${routeHref({ view: "settings", page: "agent-accounts" })}">an agent account</a>`,
-  machine: `<a href="${routeHref({ view: "workspace", page: "issue-vms" })}">a machine to run on</a>`,
+  machine: `<a href="${routeHref({ view: "workspace", page: "virtual-machines" })}">a machine to run on</a>`,
 };
 
 function renderMissing(local: LocalWork | undefined): string {

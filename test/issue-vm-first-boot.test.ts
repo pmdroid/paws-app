@@ -65,6 +65,7 @@ async function checkBoot(mode: "fixed" | "custom" | "missing") {
               price: ({ diskGb }) => (mode === "missing" || diskGb !== 95 ? null : chosen),
             },
       canCreate: () => true,
+      verifyNetwork: async () => ({ inbound: "closed", outbound: "open" }),
       runnerVersion,
       now: () => clock,
       bootstrap: {
@@ -169,6 +170,7 @@ test("disabled admission after restart does not strand a failed powered-off serv
       store: db,
       size: { vcpus: 4, memoryGb: 8, diskGb: 80 },
       canCreate: () => false,
+      verifyNetwork: async () => ({ inbound: "closed", outbound: "open" }),
       runnerVersion: CURRENT_RUNNER_RELEASE,
       now: () => NOW,
       bootstrap: {

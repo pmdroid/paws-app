@@ -98,7 +98,8 @@ test("same actual Boat ensures wallet scope, isolation, TTL, lifecycle and exact
     },
   ]);
   expect(fake.resumes).toEqual([{ type: "small", ttlSeconds: 600 }]);
-  expect(fake.calls.filter((call) => call.includes("/network"))).toHaveLength(4);
+  // Why: Each network check sets the policy and reads it back; waking reads it before and after.
+  expect(fake.calls.filter((call) => call.includes("/network"))).toHaveLength(6);
 });
 test("lost response finds and deletes the exact owned sandbox without repeating create", async () => {
   const fake = provider("lost");

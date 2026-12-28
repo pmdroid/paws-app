@@ -4,7 +4,7 @@ Paws runs as a single Bun process by default. Web and worker processes can share
 
 The product is Paws. Do not rename it, and do not describe it as a factory.
 
-The loop lives in `src/loop` and is wired from `src/index.ts`. Workspace › Integrations in the dashboard shows the prerequisite checks. Do not invent the feature while touching a neighboring module. The dashboard in `src/dashboard` is owned separately.
+The loop lives in `src/loop` and is wired from `src/index.ts`. Workspace › Health in the dashboard shows the prerequisite checks. Do not invent the feature while touching a neighboring module. The dashboard in `src/dashboard` is owned separately.
 
 ## Run
 
@@ -68,7 +68,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/follow-ups`                 | Follow-up work kept in Paws: plan steps and findings, start, dismiss  |
 | `src/git`                        | Git commands, credentials, temporary repositories and push transport  |
 | `src/git-proxy`                  | Clones and fetches of runners, streamed from the repository host      |
-| `src/helper-models`              | Workspace helper key, model calls and monthly token budget            |
+| `src/helper-models`              | Background helpers: provider choice, model calls, monthly token limit |
 | `src/host`                       | Sleep, wake and process supervision                                   |
 | `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
 | `src/infra-costs`                | The daily issue VM cost ledger, priced by each VM plugin              |
@@ -90,7 +90,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/onboarding`                 | GitHub setup links                                                    |
 | `src/probe-collector`            | Helper rule suggestions and code task creation                        |
 | `src/plugin-packages`            | Plugin package format: build, check and load a package from outside   |
-| `src/plugin-settings`            | Saved plugin settings: rows, revisions and the move from old places   |
+| `src/plugin-settings`            | Saved plugin settings: rows and revisions                             |
 | `src/process`                    | Owned child processes and process anchors                             |
 | `src/project-context`            | Secret-free text for prompts and notes                                |
 | `src/provisioning`               | Remote VM bootstrap, releases, mise and network setup                 |
@@ -137,7 +137,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/skills`                     | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/source-wiring`              | Issue source wiring: session mirror, intake, installs, Linear paths   |
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
-| `src/storage-backfill`           | Copying a host's Linear files into shared storage                     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
 | `src/network`                    | Direct networking, private addresses and preview URLs                 |
 | `src/telemetry`                  | OTLP export: settings, header secret and export status                |
@@ -165,7 +164,7 @@ Like Jira, Linear lives in `packages/plugin-linear` and uses only its own files 
 
 Run the exe.dev plugin adapter by itself with `bun test test/vm-provider-exe-dev.test.ts`. It builds the package and answers exe.dev's commands with `test/fake-exe-dev-api.ts`; no Paws server, database, enrolled runner, account credentials, or cloud VM is needed. Run `bun test test/issue-vm-dispatch.test.ts test/plugin-startup.test.ts` separately for host wiring and restart parity with a disposable database.
 
-VM plugins own provider lifecycle calls and the runner setup strategy. A remote-exec bootstrap starts and polls the host-bound shared installer; a first-boot bootstrap renders the provider payload from trusted inputs. Paws owns the create claim, deadlines, enrollment, and worker eligibility. A return from installation isn't proof of a registered runner. A create-only payload is immutable for that provider resource during recovery: track the original non-secret issuance reference and expiry, not the bearer or payload, and never boot a recovered VM as if a new token had been installed.
+VM plugins own provider lifecycle calls, the provider's firewall (`verifyNetwork`, required) and the runner setup strategy; Paws holds no firewall rules and only refuses a VM whose check fails. A remote-exec bootstrap starts and polls the host-bound shared installer; a first-boot bootstrap renders the provider payload from trusted inputs. Paws owns the create claim, deadlines, enrollment, and worker eligibility. A return from installation isn't proof of a registered runner. A create-only payload is immutable for that provider resource during recovery: track the original non-secret issuance reference and expiry, not the bearer or payload, and never boot a recovered VM as if a new token had been installed.
 
 Run `bun run verify:vm-contract --list` for the offline cases, `bun run verify:vm-contract boat` for one provider, or omit the name to include all providers and the host checks. Run every VM adapter and its host wiring with `bun run test:area vm`. The Boat and Hetzner tests default to offline, synthetic provider responses. Boat sets `boat-only` with an empty allowlist at create, and verifies enforcement before runner setup. This blocks public inbound while retaining Boat's authenticated management transport. Hetzner first verifies and attaches the dedicated empty-rule Cloud Firewall, waits for it to apply before boot, and disallows private network attachments. The Hetzner adapter is not a placement option until Paws supplies a host-generated, bounded outbound enrollment flow. Do not send live credentials in startup data or provision a real host as part of the tests.
 

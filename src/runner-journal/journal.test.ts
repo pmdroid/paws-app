@@ -28,7 +28,6 @@ test("policy chunk requests retain their metadata through the journal", async ()
       type: "closeout_policy" as const,
       offset: 24000,
       hash: "a".repeat(64),
-      includeRulecheckMode: true as const,
     };
     await journal.ingest(execution.id, Buffer.from(JSON.stringify({ ...event, requestId }) + "\n"));
     expect(journal.pending(execution.id)).toEqual([{ sequence: 1, event }]);

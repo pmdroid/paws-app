@@ -26,10 +26,14 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
+        "dependentRequired": { "except": ["paths"] },
         "required": ["path", "as"],
         "properties": {
           "path": { "type": "string", "minLength": 1, "maxLength": 256 },
-          "as": { "$ref": "#/$defs/slug" }
+          "as": { "$ref": "#/$defs/slug" },
+          "paths": { "$ref": "#/$defs/paths" },
+          "except": { "$ref": "#/$defs/paths" },
+          "dir": { "type": "string", "minLength": 1, "maxLength": 256 }
         }
       }
     },

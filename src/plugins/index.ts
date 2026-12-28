@@ -10,12 +10,13 @@ import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
-import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
+import { misplacedConfigSchema, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
 export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
 export { vmSettingsOf, vmSettingValues } from "./vm-settings";
 export { isPluginSettingsError } from "./settings-schema";
+export { validSettings } from "./settings-check";
 
 export {
   PLUGIN_API_VERSION,
@@ -34,6 +35,7 @@ export {
   type VmPluginSetupHost,
   type VmErrorCode,
   type VmExecResult,
+  type VmNetwork,
   type VmOperation,
   CodeHostError,
   isCodeHostError,
@@ -106,10 +108,9 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       const fields = parsed.error.issues.map(({ path }) => path.join(".") || "registration");
       throw new Error(`Plugin "${name}" has invalid metadata: ${fields.join(", ")}.`);
     }
-    const old = oldSettingsField(definition);
-    if (old)
+    if (misplacedConfigSchema(definition))
       throw new Error(
-        `Plugin "${name}" declares its settings in "${old}", which this Paws doesn't read. Declare them in "settings" and build the plugin again.`,
+        `Plugin "${name}" declares its settings in "configSchema". Declare them in "settings".`,
       );
     if (definition.settings !== undefined && !validSettings(definition.settings))
       throw new Error(`Plugin "${name}" has invalid settings.`);
@@ -305,7 +306,6 @@ export function createAgentProviderRegistry(options: {
 
 /* Why: Only the runner uses it, to renew the sign-in of the one agent whose access it can renew. */
 export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
-export { defineKeyCheck } from "./key-check";
 
 export {
   runVmProviderContract,

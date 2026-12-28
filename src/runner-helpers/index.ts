@@ -28,7 +28,6 @@ import { incrementCounter } from "../metrics";
 import { z } from "zod";
 import {
   RunnerCommandSchema,
-  StoredRunnerCommandSchema,
   RunnerHealthResultSchema,
   catalogModelId,
   RunnerHelperResultSchema,
@@ -109,7 +108,7 @@ export function createRunnerHelpers(options: {
     if (!row || (runnerId !== undefined && row.runnerId !== runnerId) || row.endedAt !== null)
       throw new HelperFencedError("Runner helper assignment is unavailable");
     const saved = savedRunnerCommand(row.envelope);
-    const command = StoredRunnerCommandSchema.parse(saved);
+    const command = RunnerCommandSchema.parse(saved);
     if (
       command.type !== "helper" ||
       !ownAgent(store, command.profile.agent) ||

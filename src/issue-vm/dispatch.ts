@@ -175,8 +175,8 @@ function* configuredProvidersSteps(
     : [];
   const catalogues: readonly VmProviderCatalogue[] = q.vmProviders ?? [];
   const cloudProviders = catalogues.filter(
-    ({ id, verifiesInbound, catalogue, allocationLedger }) =>
-      verifiesInbound !== false &&
+    ({ id, verifiesNetwork, catalogue, allocationLedger }) =>
+      verifiesNetwork !== false &&
       (catalogue.billedWhile === "awake" || allocationLedger) &&
       providers.includes(id),
   );
@@ -188,7 +188,7 @@ function* noIssueVmSteps(q: Q, given: IssueVmDispatchInput): Steps<{ wait: strin
   const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, given);
   if (configuredHosts.length === 0 && cloudProviders.length === 0)
     return {
-      wait: "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Issue VMs",
+      wait: "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Virtual machines",
     };
   const held = (yield* heldIssueVmProvidersSteps(q, given.workspaceId, given.now)).filter(
     (provider) => given.providers.includes(provider),
@@ -372,7 +372,7 @@ export function* issueVmPlacementSteps(q: Q, given: IssueVmDispatchInput): Steps
   const write = input.create !== false;
   if (!hasLiveIssueVm(latest) && (yield* issueVmAllowanceSteps(q, { ...input, at: now })) === 0)
     return {
-      wait: "Waiting for an issue VM: its owner may not use any. An admin can raise the limit under Workspace › Issue VMs",
+      wait: "Waiting for an issue VM: its owner may not use any. An admin can raise the limit under Workspace › Virtual machines",
     };
   let spec = issueVmBuild(latest?.spec ?? DEFAULT_ISSUE_VM);
   let chosen = yield* chosenProviderSteps(q, input, spec, latest);

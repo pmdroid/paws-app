@@ -140,8 +140,5 @@ export function* alreadyFiledFindingSteps(
       .where(inArray(claim.findingKey, keys))
       .limit(1),
   );
-  if (linked) return true;
-  // Why: Stored issues can predate the table of claims.
-  const exact = findings.map(reviewFindingKey).filter((key) => key !== null);
-  return (yield* reviewFindingIssuesSteps(q, exact)).size > 0;
+  return linked !== undefined;
 }

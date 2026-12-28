@@ -12,6 +12,7 @@ import {
 } from "../src/dashboard/test/fixtures";
 import { createProvider as createAnthropicProvider } from "../packages/plugin-anthropic/src/plugin";
 import { startDashboardFixture } from "../test/dashboard-fixture";
+import { pluginEntry } from "../test/dashboard-screens/screen";
 import { seed } from "../test/pglite-fixtures";
 import {
   applyWorkItemEvent,
@@ -1186,7 +1187,7 @@ async function captureDesignScreens() {
       ["overview", "/", "Overview"],
       ["issues", "/dashboard/issues", "Issues"],
       ["issue", "/dashboard/issues/PAS-1", "Issues"],
-      ["settings-agent-accounts", "/dashboard/settings/agent-accounts", "Settings"],
+      ["settings-agent-accounts", "/dashboard/settings/agent-accounts", "Agent accounts"],
       ["settings-merging", "/dashboard/workspace/merging", "Merging"],
     ] as const) {
       if (name === "settings-agent-accounts") await page.clock.setFixedTime(now);
@@ -1494,7 +1495,13 @@ async function verifyDashboard() {
       }
       await route.fulfill({ json: vmHost });
     });
-    await visit(admin, width, "issue-vms", "/dashboard/workspace/issue-vms", "Issue VMs");
+    await visit(
+      admin,
+      width,
+      "issue-vms",
+      "/dashboard/workspace/virtual-machines",
+      "Virtual machines",
+    );
     await expect(admin.locator("#issue-vm-settings details[open]")).toHaveCount(0);
     await expect(admin.locator("#issue-vm-deleteAfterHours")).toHaveValue("1");
     await admin.screenshot({ path: join(out, `issue-vms-summary-${width}.png`), fullPage: true });
@@ -1528,9 +1535,7 @@ async function verifyDashboard() {
     await admin.getByRole("button", { name: "Move boat up" }).click();
     await expect(admin.locator("#vm-sizes ol li").first()).toContainText("1. boat");
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
-    await visit(admin, width, "member-vm", "/dashboard/workspace/member-vm", "Issue VMs");
-    await expect(admin).toHaveURL(/\/dashboard\/workspace\/issue-vms#vm-sizes$/);
-    await expect(admin.locator("#vm-sizes")).toBeInViewport();
+    await admin.locator("#vm-sizes").scrollIntoViewIfNeeded();
     await admin.screenshot({ path: join(out, `vm-sizes-${width}.png`) });
     await admin.locator("[data-revoke]").click();
     await expect(admin.locator("#content")).toContainText("Grant revoked.");
@@ -1659,6 +1664,21 @@ async function verifyDashboard() {
     await expect(admin.locator("[data-provider-state]")).toHaveCount(3);
     await admin.screenshot({ path: join(out, `runner-vms-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
+    const noSettings = { schemaVersion: 1, scope: "workspace", schema: {}, defaults: {} } as const;
+    await admin.route("**/api/settings/plugins*", (route) => {
+      const entries = ["exe-dev", "boat"].map((id) =>
+        pluginEntry({
+          id,
+          label: id === "boat" ? "Boat" : "exe.dev",
+          settings: { ...noSettings, repoOverrideKeys: [] },
+        }),
+      );
+      return route.fulfill({
+        json: route.request().url().includes("?")
+          ? { health: {}, log: [] }
+          : { admin: true, entries },
+      });
+    });
     const providerPage = async (id: string) => {
       await admin.goto(`${f.origin}/dashboard/workspace/plugins/vm-provider/${id}`);
       await expect(admin.locator(`[data-vm-provider="${id}"]`)).toBeVisible();
@@ -1687,6 +1707,7 @@ async function verifyDashboard() {
     const scroll = await admin.evaluate(() => document.documentElement.scrollWidth);
     if (scroll > admin.viewportSize()!.width)
       throw new Error(`The Boat plugin page scrolls sideways (${scroll}px)`);
+    await admin.unroute("**/api/settings/plugins*");
     await admin.setViewportSize({ width, height: 900 });
 
     let merging = { ...mergingFixture };
@@ -1952,7 +1973,7 @@ async function verifyDashboard() {
       width,
       "telemetry-member",
       "/dashboard/workspace/telemetry",
-      "Your account",
+      "Settings",
     );
     await expect(telemetryMember.locator("#telemetry-settings")).toHaveCount(0);
     await telemetryMember.close();
@@ -2078,13 +2099,7 @@ async function verifyDashboard() {
         },
       });
     });
-    await visit(
-      admin,
-      width,
-      "settings-performance",
-      "/dashboard/workspace/performance",
-      "Performance",
-    );
+    await visit(admin, width, "settings-performance", "/dashboard/workspace/health", "Health");
     for (const name of ["services", "work", "responsiveness", "calls"])
       await expect(admin.locator(`[data-perf-section="${name}"]`)).toBeVisible();
     await expect(admin.locator("[data-perf-reading]")).toHaveCount(2);
@@ -2124,13 +2139,13 @@ async function verifyDashboard() {
       admin,
       width,
       "settings-performance-partial",
-      "/dashboard/workspace/performance",
-      "Performance",
+      "/dashboard/workspace/health",
+      "Health",
     );
     await expect(admin.locator("[data-perf-section]")).toHaveCount(2);
     await expect(admin.locator("[data-perf-chart]")).toHaveCount(0);
     await expect(admin.locator("[data-perf-unavailable]")).toHaveCount(1);
-    await expect(admin.locator('[data-perf-section="work"] a').first()).toBeInViewport();
+    await admin.locator('[data-perf-section="work"] a').first().scrollIntoViewIfNeeded();
     await admin.screenshot({ path: join(out, `settings-performance-partial-view-${width}.png`) });
     await admin.unroute("**/api/metrics?**");
     await admin.unroute("**/api/metrics/stages?**");
@@ -2259,9 +2274,8 @@ async function verifyDashboard() {
         });
       return route.fulfill({ json: notebook });
     });
-    await follow(member, "/dashboard/workspace/notebook", "/dashboard/notebooks", "Your notebook");
-    if (width > 390) await expect(member.getByRole("link", { name: "Notebooks" })).toBeVisible();
     await visit(member, width, "notebook-list", "/dashboard/notebooks", "Notebooks");
+    if (width > 390) await expect(member.getByRole("link", { name: "Notebooks" })).toBeVisible();
     await expect(member.locator("[data-notebook-tab]")).toHaveText([
       "Yours",
       "Projects 1",
@@ -2339,7 +2353,7 @@ async function verifyDashboard() {
     await page.unroute("**/api/runners/agent-accounts");
     for (const [name, path, heading] of [
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
-      ["settings-workspace", "/dashboard/workspace/workspace", "Integrations"],
+      ["settings-workspace", "/dashboard/workspace/integrations", "Integrations"],
     ] as const)
       await visit(admin, width, name, path, heading);
     await admin.route("**/api/settings/skills", (route) =>
@@ -2356,7 +2370,7 @@ async function verifyDashboard() {
       admin,
       width,
       "repository-skill-roots",
-      "/dashboard/settings/brief",
+      "/dashboard/workspace/brief",
       "Agent instructions",
     );
     await admin.locator("#skill-roots").evaluate((details: HTMLDetailsElement) => {
@@ -2407,14 +2421,6 @@ async function verifyDashboard() {
       fullPage: true,
     });
     await admin.unroute("**/api/settings/skills");
-    await visit(
-      admin,
-      width,
-      "settings-merging-old-link",
-      "/dashboard/settings/merging",
-      "Merging",
-    );
-    await expect(admin).toHaveURL(`${f.origin}/dashboard/workspace/merging`);
     const sidebar = (viewer: Page) =>
       viewer.getByRole("navigation", { name: "Main navigation" }).getByRole("link");
     if (width > 1050)
@@ -2422,14 +2428,14 @@ async function verifyDashboard() {
         "Workspace",
         "Settings",
       ]);
-    await visit(page, width, "settings-member", "/dashboard/settings/merging", "Settings");
+    await visit(page, width, "settings-member", "/dashboard/workspace/merging", "Settings");
     await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
     await expect(page.getByRole("list", { name: "Workspace pages" })).toHaveCount(0);
     for (const viewer of [admin, page]) {
       if (viewer === admin) await viewer.goto(`${f.origin}/dashboard/settings`);
       const tabs = viewer.getByRole("navigation", { name: "Personal settings" }).getByRole("link");
-      await expect(tabs).toHaveText(["Your account", "Agent accounts"]);
-      await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Your account");
+      await expect(tabs).toHaveText(["Account", "Agent accounts", "Connections"]);
+      await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Account");
       await viewer.screenshot({
         path: join(out, `settings-submenu-${viewer === admin ? "admin" : "member"}-${width}.png`),
         animations: "disabled",
@@ -2437,7 +2443,7 @@ async function verifyDashboard() {
       await tabs.filter({ hasText: "Agent accounts" }).click();
       await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Agent accounts");
       await viewer.goBack();
-      await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Your account");
+      await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Account");
     }
     if (width > 1050)
       await expect(sidebar(page).filter({ hasText: /^(Workspace|Settings)$/ })).toHaveText([
@@ -2447,7 +2453,13 @@ async function verifyDashboard() {
       path: join(out, `settings-merging-member-${width}.png`),
       fullPage: true,
     });
-    await visit(page, width, "issue-vms-member", "/dashboard/workspace/issue-vms", "Issue VMs");
+    await visit(
+      page,
+      width,
+      "issue-vms-member",
+      "/dashboard/workspace/virtual-machines",
+      "Virtual machines",
+    );
     await expect(page.locator("#settings-head-actions")).toHaveText("View only");
     await expect(page.locator("#issue-vm-settings :is(input, select, button)")).toHaveCount(0);
     await verifyIntegrations(admin, width);
@@ -2460,7 +2472,7 @@ async function verifyDashboard() {
           json: { canManage, accounts: AGENT_ACCOUNTS, providers: canManage ? PROVIDER_KEYS : [] },
         }),
       );
-      await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Settings");
+      await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Agent accounts");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
       await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
@@ -2564,14 +2576,6 @@ async function verifyDashboard() {
       "/dashboard/issues/PAS-1?from=linear#question",
       "PAS-1",
     );
-    await follow(page, "/dashboard/runs/{run}", "/dashboard/issues/PAS-1", "PAS-1");
-    await follow(
-      page,
-      "/dashboard/sessions/session-mine#question",
-      "/dashboard/issues/PAS-1#question",
-      "PAS-1",
-    );
-    await follow(page, "/dashboard/verdicts/PAS-1", "/dashboard/issues/PAS-1", "PAS-1");
     await follow(
       page,
       "/dashboard/questions/q-PAS-1",
@@ -2579,14 +2583,6 @@ async function verifyDashboard() {
       "Which way?",
     );
     await follow(page, "/evidence/{evidence}", "/dashboard/evidence/{evidence}", "PAS-1");
-    await follow(page, "/dashboard/epics", "/dashboard/epics");
-    await follow(page, "/dashboard/runs", "/dashboard/issues");
-    await follow(
-      page,
-      `/dashboard/runs/${f.runs["PAS-2"]}`,
-      `/dashboard/runs/${f.runs["PAS-2"]}`,
-      "Link not found",
-    );
     await follow(page, "/dashboard/issues/PAS-2", "/dashboard/issues/PAS-2", "Issue not found");
 
     current = `issue-search@${width}`;
@@ -2610,7 +2606,7 @@ async function verifyDashboard() {
 
     current = `history@${width}`;
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
-    await page.goto(`${f.origin}/dashboard/questions`);
+    await page.goto(`${f.origin}/dashboard/issues`);
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues`);
     await page.goBack();
     await expect(page).toHaveURL(`${f.origin}/dashboard/issues/PAS-1`);
@@ -2633,7 +2629,7 @@ async function verifyDashboard() {
       dispatchEvent(new PopStateEvent("popstate"));
     });
     await page.evaluate(() => {
-      history.pushState(null, "", "/dashboard/questions");
+      history.pushState(null, "", "/dashboard/issues");
       dispatchEvent(new PopStateEvent("popstate"));
     });
     await expect(page.locator("#content h1").first()).toHaveText("Issues");

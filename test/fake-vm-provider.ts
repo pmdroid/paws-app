@@ -47,6 +47,9 @@ export function fakeVmProvider(state: VmProviderCheckResult["state"] = "working"
     async exec() {
       return { exitCode: 0, stdout: "", stderr: "" };
     },
+    async verifyNetwork() {
+      return { inbound: "closed", outbound: "open" };
+    },
   };
   const runnerBootstrap: VmRunnerBootstrap = {
     kind: "remote-exec",

@@ -1,6 +1,6 @@
 import { sealGitHubAppFields } from "../src/config";
 import { afterEach, expect, test } from "bun:test";
-import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
@@ -15,17 +15,12 @@ import {
   registerInstance,
   RUN_TAKEOVER_JOB,
   runOwner,
-  saveArtifact,
   stopInstance,
-  storeArtifactObjectSteps,
   writeSecretSteps,
   type Db,
 } from "../src/db";
 import { worktreeBranch } from "../src/loop";
-import { requireSharedObjects, type SharedObjects } from "../src/shared-storage";
-import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { startFakeS3 } from "./fake-s3";
-import { githubSignIn } from "./github-sign-in";
 import { tempHome } from "./helpers";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { pgliteServer } from "./pglite";
@@ -38,7 +33,6 @@ const GITHUB_SECRET = "acme-github-webhook-secret";
 const HEAD = "a".repeat(40);
 const checkpoint: Checkpoint = { phase: "running", wipCommit: "wip", turn: 1, baseSha: "base" };
 const INHERITED = ["PATH", "TMPDIR", "LANG", "TZ"];
-const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 type Spawned = Bun.Subprocess<"ignore", "pipe", "pipe">;
 type Paws = { proc: Spawned; home: string; url: string; instance: string };
@@ -133,46 +127,6 @@ async function post(web: Paws, request: Request) {
     body: await request.text(),
   });
   return { status: response.status, body: await response.json() };
-}
-
-async function withSharedObjects<T>(
-  s3: Record<string, string>,
-  use: (objects: SharedObjects) => Promise<T>,
-): Promise<T> {
-  const saved = { ...process.env };
-  const home = tempHome();
-  Object.assign(process.env, s3, { PAWS_SECRET_KEY: KEY });
-  try {
-    return await use(requireSharedObjects(home, join(home, "secrets")));
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-    for (const name of [...Object.keys(s3), "PAWS_SECRET_KEY"])
-      if (saved[name] === undefined) delete process.env[name];
-      else process.env[name] = saved[name];
-  }
-}
-
-async function linearArtifact(db: Db, objects: SharedObjects, artifactId: string) {
-  const snapshot = new TextEncoder().encode("acme screenshot");
-  await saveArtifact(
-    db,
-    {
-      id: artifactId,
-      itemId: "acme-2",
-      runId: "run-1",
-      path: "screenshot.png",
-      displayName: "screenshot.png",
-      mimeType: "image/png",
-      sizeBytes: snapshot.byteLength,
-      sha256: sha256(snapshot),
-      state: "uploaded",
-      assetUrl: null,
-    },
-    Date.now(),
-  );
-  await objects.write(`linear-artifacts/${artifactId}/0`, snapshot);
-  await db.run((q) => storeArtifactObjectSteps(q, artifactId, `linear-artifacts/${artifactId}`));
-  return sha256(snapshot);
 }
 
 function startFakeExternal(branch: () => string) {
@@ -279,13 +233,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
       .set({ issueInstance: "linear" })
       .where(eq(q.t.workItem.id, "acme-1")),
   );
-  await insertQueuedItem(db, { id: "acme-2", sessionKey: "acme-finished", now });
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.workItem)
-      .set({ state: "completed", sessionKey: null, linearIssueId: null, linearIdentifier: null })
-      .where(eq(q.t.workItem.id, "acme-2")),
-  );
   await bindWorkItemRepository(db, "acme-1", {
     owner: "acme",
     repo: "app",
@@ -300,11 +247,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     now,
   });
   await claimRun(db, run.id, placeholder.id);
-  const artifactId = randomUUID();
-  const writtenArtifact = await withSharedObjects(s3.env, (objects) =>
-    linearArtifact(db, objects, artifactId),
-  );
-
   const firstWeb = await spawnPaws("web", shared);
   const ci = await post(firstWeb, ciUpdate("acme-github-1"));
   await lose(firstWeb);
@@ -318,7 +260,7 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   const [owner, survivor] = workers;
   await claimRun(db, run.id, owner.instance);
   await stopInstance(db, placeholder.id, Date.now());
-  const web = await spawnPaws("web", shared);
+  await spawnPaws("web", shared);
   await waitFor(async () => (await jobsOf(db, JOB_KIND.ciHistory))[0]?.status === "done", {
     what: "a worker to finish the CI history job web queued",
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.ciHistory)),
@@ -352,24 +294,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   // Invariant: Recovery cannot start a replacement agent without the original workspace.
   expect((await getWorkItem(db, "acme-1"))?.state).toBe("awaiting_input");
   // Why: Sign-in comes last, because GitHub work in a workspace needs an App that the workspace connected.
-  const { principal } = await githubSignIn(db, keys);
-  await seed(db, (q) =>
-    q.orm.insert(q.t.workStart).values({
-      itemId: "acme-2",
-      workspaceId: principal.workspaceId,
-      idempotencyKey: "acme-start",
-      mode: "code",
-      proposedBy: principal.userId,
-      proposedAt: now,
-      startedBy: principal.userId,
-      startedAt: now,
-    }),
-  );
-  const { token } = await issueWorkspaceSession(db, { ...principal, now: Date.now() });
-  const read = await fetch(`${web.url}/api/linear/artifacts/${artifactId}`, {
-    headers: { host: "paws.test", cookie: `${WORKSPACE_COOKIE}=${token}` },
-  });
-  const served = sha256(new Uint8Array(await read.arrayBuffer()));
   const deliveries = await db.run((q) =>
     q.all(q.orm.select({ id: q.t.githubDelivery.deliveryId }).from(q.t.githubDelivery)),
   );
@@ -406,9 +330,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
       runs: ciRuns,
     },
     externalCalls,
-    files: {
-      linearArtifact: { status: read.status, sha256: served },
-    },
     homesLeft: [firstWeb.home, owner.home].filter((home) => existsSync(home)).length,
   };
   if (process.env.PAWS_EVIDENCE_DIR)
@@ -431,9 +352,6 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     externalCalls: {
       "GET /api.github.com/repos/acme/app/actions/runs": 1,
       "GET /api.github.com/repos/acme/app/actions/runs/901/attempts/1/jobs": 1,
-    },
-    files: {
-      linearArtifact: { status: 200, sha256: writtenArtifact },
     },
     homesLeft: 0,
   });

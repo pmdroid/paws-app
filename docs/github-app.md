@@ -41,7 +41,7 @@ Paws keeps App credentials and temporary authorization tokens on the server. Int
 
 ## Check the setup
 
-Workspace › Integrations shows the prerequisite checks under Prerequisites. These are the GitHub checks, in the GitHub plugin's section. Without the GitHub plugin they don't show, and a chosen repository fails `code-host` instead:
+Workspace › Health shows the prerequisite checks under Prerequisites. These are the GitHub checks, in the GitHub plugin's section. Without the GitHub plugin they don't show, and a chosen repository fails `code-host` instead:
 
 | Check                     | Passes when                                                                 |
 | ------------------------- | --------------------------------------------------------------------------- |
@@ -57,7 +57,7 @@ Each failing check prints one fix.
 
 ## Credit link
 
-The App bot authors and commits the agent's changes. Paws credits the person who started the work, including work started through a linked Linear account. By default, Paws uses the GitHub account you signed in with. To choose a GitHub account for credit, open **Settings > Your account > GitHub credit**.
+The App bot authors and commits the agent's changes. Paws credits the person who started the work, including work started through a linked Linear account. By default, Paws uses the GitHub account you signed in with. To choose a GitHub account for credit, open **Settings > Connections > GitHub credit**.
 
 1. Check the consent box for public commit and pull request credit.
 2. Select **Link GitHub identity** and approve the App on GitHub.

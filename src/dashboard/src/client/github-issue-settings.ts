@@ -7,7 +7,7 @@ import { journalCaught } from "../journal";
 const WHO = {
   members: "Choose repositories where collaborators with write access can request work.",
   owner:
-    "Choose repositories where your own GitHub account can request work. Link it in Settings › Your account first.",
+    "Choose repositories where your own GitHub account can request work. Link it in Settings › Connections first.",
 } as const;
 
 export async function mountGitHubIssues(root: HTMLElement, csrfToken: string, localOwner = false) {

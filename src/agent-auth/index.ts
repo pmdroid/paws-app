@@ -190,7 +190,7 @@ export function createAgentAuth(options: {
     async browserFinish(workspaceId: string, id: string, pasted: string) {
       const method = await browser(workspaceId, id);
       if (!method) return false;
-      const raw = readSecretFile(browserPath(id), false);
+      const raw = readSecretFile(browserPath(id));
       if (!raw) throw new BrowserSignInError("The sign-in expired. Start again.");
       let keep = false;
       let tokens: AgentCredential;
@@ -291,7 +291,7 @@ export function createAgentAuth(options: {
       const locked = await claim("device:" + id, raw, state);
       if (!locked) return { state: "pending" };
       const stored = state.device!;
-      const deviceId = readSecretFile(secretPath(id), false);
+      const deviceId = readSecretFile(secretPath(id));
       if (!deviceId) {
         const { device: _, ...rest } = state;
         const saved = await save(id, locked, { ...rest, state: "expired" }, undefined, true);

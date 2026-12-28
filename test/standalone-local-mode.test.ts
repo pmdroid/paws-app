@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { saveGitHubAppFields } from "../src/config";
-import { writeSecretFile } from "../src/credentials";
 import { claimStandaloneWorkspace, type Db } from "../src/db";
 import { startPaws } from "../src/index";
 import {
@@ -40,7 +39,6 @@ const decide = (
     store: db,
     local: true,
     publicDashboard: false,
-    credential: async () => null,
     ...input,
   });
 
@@ -162,16 +160,6 @@ describe("the mode at start", () => {
     expect(await decide(db)).toMatchObject({ refused: "already_connected" });
     expect(await modes(db)).toEqual([{ mode: "connected" }]);
     expect(await count(db, "workspace_user")).toBe(0);
-  });
-
-  test("a saved sign-in is named and prevents local startup before anything is stored", async () => {
-    const db = await store();
-    expect(await decide(db, { credential: async () => "linear-oauth.json" })).toEqual({
-      refused: "already_connected",
-      message: expect.stringContaining("linear-oauth.json"),
-    } as never);
-    expect(await modes(db)).toEqual([]);
-    expect(await owners(db)).toEqual([]);
   });
 
   test("the setting together with a public dashboard is refused", async () => {
@@ -395,15 +383,6 @@ describe("a start that is refused", () => {
     expect(await startError(localEnv(home))).toContain(
       "already connected to Linear or GitHub, so it can't open as local",
     );
-  }, 60_000);
-
-  test("a stored sign-in file refuses the local setting", async () => {
-    const home = await migratedHome();
-    const secrets = join(home, "secrets");
-    mkdirSync(secrets, { recursive: true, mode: 0o700 });
-    writeSecretFile(join(secrets, "linear-oauth.json"), "{}");
-    expect(await startError(localEnv(home))).toContain("linear-oauth.json is saved from one");
-    await withHomeStore(home, async (db) => expect(await modes(db)).toEqual([]));
   }, 60_000);
 
   test("a webhook port without the local setting is refused", async () => {

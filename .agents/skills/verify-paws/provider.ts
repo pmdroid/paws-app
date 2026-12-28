@@ -65,14 +65,11 @@ async function drive(root: string) {
     writeFileSync(join(seed, file), data, { mode: 0o600 });
   record("prepare");
   exec("tar", "--sparse", "-cf", "guest.tar", "-C", dirname(image), "--", basename(image));
-  for (const dir of ["deploy/issue-vm", "deploy/linux"]) {
-    for (const file of new Bun.Glob("paws-issue-vm*").scanSync(dir))
-      copyFileSync(join(dir, file), join(seed, file));
-  }
+  for (const file of new Bun.Glob("paws-issue-vm*").scanSync("deploy/issue-vm"))
+    copyFileSync(join("deploy/issue-vm", file), join(seed, file));
   for (const path of [
     "deploy/issue-vm/disk.sh",
     "deploy/issue-vm/vm.sh",
-    "deploy/linux/issue-vm-network.py",
     join(entry, "provider-host.sh"),
     lib + "/cloud-hypervisor",
     lib + "/firmware.fd",
@@ -94,7 +91,7 @@ async function drive(root: string) {
   );
   exec("qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", image, "host.qcow2", "96G");
   const env = machineEnv(root, await homeWithClaude(root), process.env.PATH!);
-  const ca = createRunnerCaFixture(join(root, "provider-ca"), "DNS:paws.test");
+  const ca = createRunnerCaFixture(join(root, "provider-ca"), "IP:10.0.2.100");
   const server = ca.issue("server");
   const ports = [env.PAWS_RUNNER_ENROLLMENT_PORT];
   const app = await openPaws({
@@ -103,7 +100,7 @@ async function drive(root: string) {
     PAWS_TLS_KEY_PATH: server.keyPath,
     PAWS_TLS_CERT_PATH: server.certPath,
     PAWS_RUNNER_CA_PATH: ca.caPath,
-    PAWS_RUNNER_ENROLLMENT_URL: "https://paws.test:" + ports[0],
+    PAWS_RUNNER_ENROLLMENT_URL: "https://10.0.2.100:" + ports[0],
   });
   const store = app.paws.store;
   const drivers = { host: createHostIssueVmDriver({ store }) };

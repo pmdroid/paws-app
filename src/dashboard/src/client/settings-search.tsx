@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router";
+import { usePluginMatches } from "./plugin-search";
 import { routePath, type Route } from "./route";
 import {
   searchSettings,
@@ -33,6 +34,8 @@ export function SettingsSubmenu({
   const query = settingsQuery(search);
   const matches = query.trim() === "" ? null : searchSettings(query);
   const shown = matches ? pages.filter((page) => matches.some((m) => m.id === page.id)) : pages;
+  // Why: Only the menu that lists the Plugins page also finds a plugin's own page.
+  const plugins = usePluginMatches(pages.some(({ id }) => id === "plugins") ? query : "");
   const suffix = query === "" ? "" : `?q=${encodeURIComponent(query)}`;
 
   useEffect(() => {
@@ -71,7 +74,7 @@ export function SettingsSubmenu({
           void navigate(next, { replace: true });
         }}
       />
-      {matches?.length === 0 ? (
+      {matches?.length === 0 && !plugins.length ? (
         <p role="status" className="px-2 py-1.5 text-muted-foreground">
           No settings match this search.
         </p>
@@ -85,6 +88,17 @@ export function SettingsSubmenu({
                 onClick={onNavigate}
               >
                 {page.name}
+              </SidebarMenuLink>
+            </li>
+          ))}
+          {plugins.map(({ id, label: name, section }) => (
+            <li key={id}>
+              <SidebarMenuLink
+                to={`${routePath({ view: "workspace", page: "plugins", plugin: id })}${suffix}`}
+                active={route.view === "workspace" && route.plugin === id}
+                onClick={onNavigate}
+              >
+                {section ? `${name} · ${section}` : name}
               </SidebarMenuLink>
             </li>
           ))}

@@ -279,7 +279,6 @@ true`,
     PAWS_ISSUE_VM_DEV: dev,
     PAWS_ISSUE_VM_ENROLL: enroll,
     PAWS_ISSUE_VM_CONFIG: config,
-    PAWS_ISSUE_VM_NETWORK: join(import.meta.dir, "../deploy/linux/issue-vm-network.py"),
   });
   const script = join(import.meta.dir, "../deploy/issue-vm/vm.sh");
   const run = (operation: string, instance: string, extra: Record<string, string> = {}) =>
@@ -296,17 +295,18 @@ true`,
   return { run, runAsync, calls, lib, dev, state, copied, enroll, config, proc, checks };
 }
 
-test("vm.sh seeds the VM, starts its network rules and runs Cloud Hypervisor with its disk, TAP and size", () => {
+test("vm.sh seeds the VM and runs Cloud Hypervisor with its disk, TAP and size, and sets up no host network rules", () => {
   const { run, calls, lib, dev, state, copied } = vmScript();
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
-  expect(readFileSync(join(copied, "network-config"), "utf8")).toContain(
-    'addresses: [ "10.199.7.2/24" ]',
-  );
+  const network = readFileSync(join(copied, "network-config"), "utf8");
+  expect(network).toContain('addresses: [ "10.199.7.2/24" ]');
+  expect(network).toContain('routes: [ { to: default, via: "10.199.7.1" } ]');
+  expect(network).toContain('nameservers: { addresses: [ "1.1.1.1", "9.9.9.9" ] }');
   expect(readFileSync(join(copied, "meta-data"), "utf8")).toContain(`instance-id: ${A}-7`);
   expect(readFileSync(join(copied, "user-data"), "utf8")).toBe("#cloud-config\n{}\n");
   expect(existsSync(join(state, `seed-${A}`))).toBe(false);
   expect(calls()).toContain(`chown paws-issue-vm ${dev}/${A}`);
-  expect(calls()).toContain("systemctl start paws-issue-vm-network@7.service");
+  expect(calls()).not.toContain("systemctl start");
   expect(run("run", `${A}-7-2-4`).exitCode).toBe(0);
   expect(calls()).toContain(
     [
@@ -320,7 +320,7 @@ test("vm.sh seeds the VM, starts its network rules and runs Cloud Hypervisor wit
   );
   expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
   expect(calls()).toContain(`chown root ${dev}/${A}`);
-  expect(calls()).toContain("systemctl stop paws-issue-vm-network@7.service");
+  expect(calls()).not.toContain("systemctl stop");
   for (const bad of [`${A}-0-2-4`, `${A}-255-2-4`, `${A}-7-33-4`, `${A}-7-2-129`, `${A}-7-2`, "x"])
     expect(run("prepare", bad).exitCode).toBe(2);
   expect(run("prepare", `${B}-8-2-4`).exitCode).toBe(2);
@@ -346,7 +346,12 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
     /apt-get install -y -- binutils libc6-dev.*PAWS_APT_FAILURE.*exit 1.*runner enroll/,
   );
   expect(userData).toContain("for try in $(seq 40)");
-  expect(userData).toContain("    content: |\n      10.199.0.1 paws.test\n");
+  const { write_files } = Bun.YAML.parse(userData) as { write_files: { path: string }[] };
+  expect(write_files.map(({ path }) => path)).toEqual([
+    "/etc/paws-runner/config.json",
+    "/var/lib/paws-bootstrap/enrollment-token",
+  ]);
+  expect(userData).not.toContain("/etc/hosts");
   expect(existsSync(join(enroll, A))).toBe(false);
   const seed = join(state, `seed-${A}.img`);
   expect(existsSync(seed)).toBe(true);
@@ -399,7 +404,6 @@ test("vm.sh refuses a second unit for the same VM or the same slot", () => {
   const other = vmScript([`paws-issue-vm@${B}-7-2-4.service`]);
   expect(other.run("prepare", `${A}-7-2-4`).exitCode).toBe(2);
   expect(other.run("clean", `${A}-7-2-4`).exitCode).toBe(0);
-  expect(other.calls()).not.toContain("systemctl stop paws-issue-vm-network@7.service");
   expect(calls()).not.toContain("systemctl start");
 });
 
@@ -408,7 +412,6 @@ test("vm.sh cleaning a rejected second unit for a running VM keeps its socket an
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(2);
   expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
   expect(calls()).not.toContain(`chown root ${dev}/${A}`);
-  expect(calls()).toContain("systemctl stop paws-issue-vm-network@7.service");
 });
 
 async function host(db: Db) {

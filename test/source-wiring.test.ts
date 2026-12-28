@@ -14,7 +14,6 @@ import {
 } from "../src/core";
 import {
   applyWorkItemEvent,
-  resolveDashboardAliasSteps,
   getWorkItem,
   workStartForItemSteps,
   enqueueOutboxOnce,
@@ -199,7 +198,6 @@ test.each(["web-412", "42.Tools_v2"])(
     const start = await store.db.run((q) => workStartForItemSteps(q, "workspace", key));
     expect(start).not.toBeNull();
     const item = (await getWorkItem(store.db, start!.itemId))!;
-    expect(await store.db.run((q) => resolveDashboardAliasSteps(q, "verdicts", key))).toBe(key);
     expect(item.issue?.externalId).toBe(externalId);
     expect(item.branchName).toBe("paws/" + key);
     expect(worktreeBranch(item)).toBe(item.branchName);

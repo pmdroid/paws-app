@@ -1,7 +1,7 @@
 import { journalCaught } from "../journal";
 import { accessSync, constants } from "node:fs";
 import type { GitReader } from "../closeout-spec";
-import { checkSecrets, isOwnedSecretName, secretFilesOnDisk } from "../credentials";
+import { checkSecrets, isOwnedSecretName } from "../credentials";
 import { loadEnv, pawsPaths, type EnvSource, type VmProviderTokenStatus } from "../config";
 import type { Db } from "../db";
 import {
@@ -70,7 +70,7 @@ const FIX = {
 
 const LOCAL_WITHOUT_WEBHOOK =
   "no signed GitHub webhook has arrived; without webhooks no work starts from GitHub issues, and comments on pull requests don't reach the agent (docs/standalone.md)";
-const SOURCE_NOT_CONNECTED = "not connected; connect it in Settings › Integrations if you use it";
+const SOURCE_NOT_CONNECTED = "not connected; connect it in Workspace › Integrations if you use it";
 
 export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): DoctorCheck[] {
   const env = loadEnv(probe.env);
@@ -116,7 +116,7 @@ export function doctorChecks(probe: DoctorProbe, context: DoctorContext = {}): D
       ...note("deploy-lag", `deploy lag can't be checked: ${context.deployLagUnavailable}`),
       owner: "code-host",
     });
-  if (facts.secrets) checks.push(secretsCheck(facts.secrets), ...secretFileChecks(facts.secrets));
+  if (facts.secrets) checks.push(secretsCheck(facts.secrets));
   for (const { id, label, status } of facts.vmKeys ?? []) {
     const fix = `Save a valid ${label} API key on its page under Workspace › Plugins (docs/create-vm.md).`;
     checks.push({ ...providerKeyCheck(id, label, status, fix), label });
@@ -187,7 +187,7 @@ export async function realProbe(
   codeHost?: CodeHostHealth,
 ): Promise<DoctorProbe> {
   const secretsDir = pawsPaths(loadEnv(env).home).secretsDir;
-  const secrets = { ...checkSecrets(secretsDir), files: secretFilesOnDisk(secretsDir) };
+  const secrets = checkSecrets(secretsDir);
   let facts: ProbeFacts;
   try {
     facts = { ...(await realProbeFacts(env, store, git, codeHost)), secrets };
@@ -312,39 +312,17 @@ function secretsCheck(secrets: NonNullable<ProbeFacts["secrets"]>): DoctorCheck 
       name: "secrets",
       ok: false,
       note: true,
-      detail: `${secrets.failed.join(", ")} in ${secrets.where} aren't Paws secrets and can't be decrypted with the current key`,
+      detail: `${secrets.failed.join(", ")} in the database secret table aren't Paws secrets and can't be decrypted with the current key`,
       fix: "Remove them: they aren't used.",
     };
   return check(
     "secrets",
     secrets.failed.length === 0,
     secrets.failed.length === 0
-      ? `${secrets.count} read from ${secrets.where} with ${key}`
-      : `${key} does not decrypt ${secrets.failed.join(", ")} in ${secrets.where}`,
+      ? `${secrets.count} read from the database secret table with ${key}`
+      : `${key} does not decrypt ${secrets.failed.join(", ")} in the database secret table`,
     "Set PAWS_SECRET_KEY to the base64 of the .envelope-key these secrets were written with.",
   );
-}
-
-function secretFileChecks({ files }: NonNullable<ProbeFacts["secrets"]>): DoctorCheck[] {
-  if (files === undefined) return [];
-  const checks: DoctorCheck[] = [];
-  if (files.kept > 0)
-    checks.push(
-      check(
-        "secret-files",
-        false,
-        `${files.kept} secret ${files.kept === 1 ? "file" : "files"} still on disk besides the table`,
-        "Paws journals at startup why it kept each file. Save the right value through Paws, then restart it.",
-      ),
-    );
-  if (files.retired.length > 0)
-    checks.push(
-      note(
-        "secret-files-retired",
-        `retired copies in ${files.retired.join(", ")} are still usable secrets on this host; Paws deletes a folder at startup once it is 24 hours old, its files decrypt from the table and the previous start completed`,
-      ),
-    );
-  return checks;
 }
 
 function check(name: string, ok: boolean, detail: string, fix?: string): DoctorCheck {

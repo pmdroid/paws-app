@@ -29,7 +29,7 @@ const server = Bun.serve({
     const asset = url.pathname.replace(/^\/(status\/)?assets\//, "");
     if (asset !== url.pathname && !asset.includes("/"))
       return new Response(Bun.file(`${root}/src/dashboard/dist/assets/${asset}`));
-    if (url.pathname === "/settings/brief")
+    if (url.pathname === "/workspace/brief")
       return new Response(
         (await Bun.file(`${root}/src/dashboard/dist/index.html`).text()).replace(
           "</head>",
@@ -69,7 +69,7 @@ const server = Bun.serve({
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-  await page.goto(`http://127.0.0.1:${server.port}/settings/brief`);
+  await page.goto(`http://127.0.0.1:${server.port}/workspace/brief`);
   await page.getByRole("heading", { name: "Skills" }).waitFor();
   await page.getByText("review-paws").first().waitFor();
   await page.locator("#skill-add > summary").click();

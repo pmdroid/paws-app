@@ -999,14 +999,12 @@ async function lastSessionOnAgentbox(lastAgent: string, agentboxFull: boolean) {
   const binding = (await listAgentBindings(db, workspace.id)).find(
     (row) => row.runnerId === agentbox,
   )!;
-  const payload = Buffer.from(
-    JSON.stringify({
-      runnerId: agentbox,
-      runId: earlier.id,
-      profile: { agent: lastAgent },
-      account: { accountId: binding.accountId, bindingId: binding.id },
-    }),
-  ).toString("base64url");
+  const payload = {
+    runnerId: agentbox,
+    runId: earlier.id,
+    profile: { agent: lastAgent },
+    account: { accountId: binding.accountId, bindingId: binding.id },
+  };
   await seed(
     db,
     (q) =>

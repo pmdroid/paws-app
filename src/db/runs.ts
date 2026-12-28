@@ -1,13 +1,6 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import {
-  storedCommitPolicy,
-  type Checkpoint,
-  type GitCommitPolicy,
-  type RunKind,
-  type RunStatus,
-  type StoredGitCommitPolicy,
-} from "../core";
+import { type Checkpoint, type GitCommitPolicy, type RunKind, type RunStatus } from "../core";
 import type { Q, Steps, Db } from "./db";
 import { jsonText } from "./json-text";
 import { closeRunnerTurnWaitsForRunSteps } from "./runner-turn-waits";
@@ -199,12 +192,6 @@ export async function saveRunResult(
   await store.run((q) => saveRunResultSteps(q, id, resultBody, now));
 }
 
-function storedCheckpoint(stored: unknown): Checkpoint | null {
-  const checkpoint = stored as (Checkpoint & { commitPolicy?: StoredGitCommitPolicy }) | null;
-  if (!checkpoint?.commitPolicy) return checkpoint;
-  return { ...checkpoint, commitPolicy: storedCommitPolicy(checkpoint.commitPolicy) };
-}
-
 function mapRun(q: Q, row: typeof q.t.run.$inferSelect): StoredRun {
   return {
     id: row.id,
@@ -212,7 +199,7 @@ function mapRun(q: Q, row: typeof q.t.run.$inferSelect): StoredRun {
     kind: row.kind as RunKind,
     agent: row.agent,
     status: row.status as RunStatus,
-    checkpoint: storedCheckpoint(row.checkpoint),
+    checkpoint: row.checkpoint as Checkpoint | null,
     freshSession: row.freshSession === 1,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

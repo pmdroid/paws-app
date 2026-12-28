@@ -67,6 +67,13 @@
   text-wrap: pretty;
   font-size: var(--t-body);
 }
+/* Two pages share the name "Agent accounts", so the line above the title says whose they are. */
+.settings-page .page-owner {
+  margin: 0;
+  color: var(--g7);
+  font-size: var(--t-meta);
+  line-height: 18px;
+}
 .extra-buttons {
   flex-wrap: wrap;
 }
@@ -785,11 +792,12 @@ a.adm-row:hover {
 .proof-page .proof-foot [data-slot="button"] {
   min-height: 33px;
 }
-.personal-settings #account-settings > section > div {
+.personal-settings #account-settings > section > div,
+.personal-settings #connections-settings section > div {
   gap: 0;
 }
 .personal-settings .profile-only .adm-profile {
-  top: 154px;
+  top: 172px;
 }
 .personal-settings #account-settings.profile-only {
   height: 0;

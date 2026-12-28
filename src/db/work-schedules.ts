@@ -4,20 +4,11 @@ import { CODE } from "./tasks";
 import type { workSchedule as workScheduleTable } from "./schema-pg";
 
 type Row = typeof workScheduleTable.$inferSelect;
-export type WorkScheduleRecord = Omit<Row, "mode"> & {
-  /* Why: Saved before Paws made only code changes, for a question, a plan or a file. */
-  withoutCode: boolean;
-};
+export type WorkScheduleRecord = Omit<Row, "mode">;
 
-export type InsertWorkSchedule = Omit<
-  WorkScheduleRecord,
-  "state" | "failureReason" | "withoutCode"
->;
+export type InsertWorkSchedule = Omit<WorkScheduleRecord, "state" | "failureReason">;
 
-const scheduleOf = ({ mode, ...row }: Row): WorkScheduleRecord => ({
-  ...row,
-  withoutCode: mode !== CODE,
-});
+const scheduleOf = ({ mode: _mode, ...row }: Row): WorkScheduleRecord => row;
 
 export function* insertWorkScheduleSteps(
   q: Q,
