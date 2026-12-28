@@ -113,6 +113,8 @@ import {
   handlePluginSettings,
   PLUGIN_PACKAGES_PATH,
   PLUGINS_SETTINGS_PATH,
+  PLUGIN_ACTIONS_PATH,
+  PLUGIN_VALUES_PATH,
   type PluginAdministration,
   EXPERIMENTAL_SETTINGS_PATH,
   handleRunnerVmKeysSettingsRequest,
@@ -873,6 +875,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
               path.slice(ISSUE_SOURCES_PATH.length),
             )
           ) &&
+          path !== PLUGIN_ACTIONS_PATH &&
+          path !== PLUGIN_VALUES_PATH &&
           path !== LINEAR_SESSION_SETTINGS_PATH) ||
         (path === "/api/linear/sessions" && request.method !== "GET");
       const unsafe = !["GET", "HEAD", "OPTIONS"].includes(request.method);
@@ -1477,7 +1481,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     });
   }
 
-  if (path === PLUGINS_SETTINGS_PATH && principal && secrets.agentSettings && secrets.store) {
+  if (
+    [PLUGINS_SETTINGS_PATH, PLUGIN_ACTIONS_PATH, PLUGIN_VALUES_PATH].includes(path) &&
+    principal &&
+    secrets.agentSettings &&
+    secrets.store
+  ) {
     const { home, plugins } = secrets.agentSettings;
     return handlePluginSettings(request, {
       store: secrets.store,

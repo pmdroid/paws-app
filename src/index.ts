@@ -1,4 +1,4 @@
-import { createNetworkHost } from "./settings";
+import { createNetworkHost, pluginButtonsOf } from "./settings";
 import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
@@ -2416,6 +2416,22 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             : {}),
           checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
           saved: () => doctorCache.forget(),
+          actions: pluginButtonsOf([
+            ...(installedPlugins.extensions ?? []),
+            ...(installedPlugins.networks ?? []),
+            ...(installedPlugins.inferenceProviders ?? []),
+            ...ownVmPlugins,
+            ...installedVms,
+            ...installedAgents(),
+            issueTracker,
+          ]),
+          addresses: async (workspaceId, id) => {
+            const [kind, name] = id.split(":");
+            const origin = localWebhooks?.url ?? runtime.publicUrl;
+            return kind === "event-source" && origin && webhookReceivers.webhooks()
+              ? { "webhook-url": new URL(`/webhooks/events/${workspaceId}/${name}`, origin).href }
+              : {};
+          },
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,

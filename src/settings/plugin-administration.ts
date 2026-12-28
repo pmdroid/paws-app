@@ -24,17 +24,30 @@ import {
   resolvePluginInputs,
   runSettingsOf,
   settingNames,
+  settingsPart,
   VM_KEY_SLOT,
+  vmSettingValues,
   type NetworkPlugin,
   type InferenceProvider,
   type PluginDefinition,
   type PluginInstallation,
+  type PluginSecretSlot,
 } from "../plugins";
-import { pluginIdOf } from "../plugin-settings";
+import { pluginIdOf, type PluginValues } from "../plugin-settings";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { json, localRequest, readJson, sameToken } from "./handler";
 import { pluginHealth, pluginList, type InstalledPackages, type PluginCheck } from "./plugin-list";
+import {
+  PLUGIN_ACTIONS_PATH,
+  PLUGIN_VALUES_PATH,
+  pressPluginButton,
+  readPluginParts,
+  savePluginValues,
+  secretText,
+  type PluginButtons,
+  type PluginParts,
+} from "./plugin-parts";
 import { vmPluginForm, type VmFormPlugin } from "./vm-plugin-settings";
 
 export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
@@ -45,7 +58,7 @@ type Health = {
   facts: readonly { name: string; text: string; level?: "ok" | "warn" | "error" }[];
 };
 type Values = Record<string, unknown>;
-export type PluginAdministration = {
+export type PluginAdministration = PluginButtons & {
   inspectRepository?: (workspaceId: string, repository: string) => Promise<unknown>;
   availableSources?: () => readonly { id: string; label: string }[];
   githubIssues?: {
@@ -110,7 +123,7 @@ const bind = z.strictObject({
   id: z.string(),
   slot: z.string(),
   version: revisionSchema,
-  secret: z.string().trim().min(1).max(8192).optional(),
+  secret: z.string().optional(),
 });
 const check = z.strictObject({ id: z.string() });
 
@@ -138,9 +151,12 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
   const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
   if (!workspaceMemberUsable(member)) return denied();
   const admin = isWorkspaceAdmin(principal.role) && isWorkspaceAdmin(member.role);
+  const { pathname } = new URL(request.url);
+  // Security: A member reaches these two, and each checks what they may do there.
+  const forMembers = pathname === PLUGIN_ACTIONS_PATH || pathname === PLUGIN_VALUES_PATH;
   if (
     request.method !== "GET" &&
-    (!admin || !sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
+    (!(admin || forMembers) || !sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
   )
     return denied();
   const packages = (await plugins.packages?.()) ?? { plugins: [], removed: [] };
@@ -158,14 +174,17 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     ),
   ]);
   const settings = plugins.forWorkspace(workspaceId, list.stopped);
-  const settingsOf = (id: string) => definitions.get(id)?.settings ?? null;
+  const settingsOf = (id: string) => {
+    const spec = definitions.get(id)?.settings;
+    return spec ? settingsPart(spec, "workspace") : null;
+  };
   // Why: A VM provider's key is saved with the other VM keys or by the provider itself.
   const mcpServers = definitions.has("agent-tool:mcp")
     ? ((await settings.current())["agent-tool:mcp"]?.values.servers as
         | { id: string; url: string }[]
         | undefined)
     : undefined;
-  const slotsOf = (id: string) =>
+  const slotsOf = (id: string): PluginSecretSlot[] =>
     id === "agent-tool:mcp"
       ? (mcpServers ?? []).map(({ id: serverId }) => ({
           id: "server-" + serverId,
@@ -184,6 +203,22 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       subject,
       now: Date.now(),
     });
+  const dir = pawsPaths(home).secretsDir;
+  async function savedSecrets(id: string) {
+    const found = new Map<string, string>();
+    for (const slot of slotsOf(id)) {
+      const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
+      const row = await store.run((q) => readSecretSteps(q, name));
+      if (row?.value) found.set(slot.id, openSecret(dir, name, row.value));
+    }
+    return found;
+  }
+  function checkValues(id: string, values: Values) {
+    const form = forms.get(id);
+    if (form) return vmSettingValues(form.definition, form.check(values)).values;
+    const registry = createPluginRegistry([{ definition: definitions.get(id)! }]);
+    return resolvePluginInputs(registry, { [id]: values }, undefined, "settings")[0]!.values;
+  }
   const invalid = () => json({ error: "Check the plugin settings and try again." }, 400);
   const stale = () => json({ error: "Settings changed. Reload before saving again." }, 409);
   try {
@@ -214,6 +249,30 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         })),
       };
     });
+    const parts: PluginParts = {
+      store,
+      plugins,
+      workspaceId,
+      userId,
+      admin,
+      off: switches.entries.flatMap(({ id, enabled }) => (enabled ? [] : [id])),
+      definition: (id) => definitions.get(id),
+      slots: slotsOf,
+      savedSecrets,
+      async savedValues(id) {
+        const saved = (await forms.get(id)?.read(workspaceId)) ?? (await settings.current())[id];
+        return vmSettingValues(definitions.get(id)!, (saved?.values ?? {}) as PluginValues).values;
+      },
+      checkValues,
+      audit,
+    };
+    if (forMembers) {
+      const values = pathname === PLUGIN_VALUES_PATH;
+      if (request.method !== (values ? "PUT" : "POST"))
+        return json({ error: "Method not allowed" }, 405);
+      const given = await readJson(request).catch(() => null);
+      return await (values ? savePluginValues(parts, given) : pressPluginButton(parts, given));
+    }
     if (request.method === "GET") {
       const query = new URL(request.url).searchParams;
       if (query.has("health")) {
@@ -283,8 +342,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               slotsOf(id).map(async (slot) => {
                 const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
                 const row = await store.run((q) => readSecretSteps(q, name));
-                const { label, help } = slot;
-                return { id: slot.id, label, help, version: row?.value ? row.version : 0 };
+                const { label, help, input } = slot;
+                return { id: slot.id, label, help, input, version: row?.value ? row.version : 0 };
               }),
             );
             return {
@@ -311,6 +370,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               defaults: spec?.defaults ?? {},
               bindings,
               canCheck: plugins.checks?.has(id) === true,
+              ...(await readPluginParts(parts, id)),
             };
           }),
       );
@@ -398,20 +458,12 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     }
     if (request.method !== "POST" && request.method !== "DELETE")
       return json({ error: "Method not allowed" }, 405);
-    const dir = pawsPaths(home).secretsDir;
     const health = check.safeParse(body);
     if (request.method === "POST" && health.success) {
       const id = health.data.id;
       const run = plugins.checks?.get(id);
       if (!run || !definitions.has(id)) return invalid();
-      const bindings = new Map<string, string>();
-      for (const slot of slotsOf(id)) {
-        const name = bindingName(workspaceId, id, slot.id, slot.credentialKind);
-        const row = await store.run((q) => readSecretSteps(q, name));
-        if (!row?.value) continue;
-        const secret = openSecret(dir, name, row.value);
-        bindings.set(slot.id, secret);
-      }
+      const bindings = await savedSecrets(id);
       const result = await run(workspaceId, AbortSignal.timeout(10000), new Map(bindings));
       const facts = result.facts
         .slice(0, 32)
@@ -431,9 +483,11 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     }
     const parsed = bind.safeParse(body);
     if (!parsed.success) return invalid();
-    const { id, slot, version, secret } = parsed.data;
+    const { id, slot, version, secret: given } = parsed.data;
     const binding = slotsOf(id).find((s) => s.id === slot);
-    if (!binding || (request.method === "DELETE") !== (secret === undefined)) return invalid();
+    if (!binding || (request.method === "DELETE") !== (given === undefined)) return invalid();
+    const secret = given === undefined ? undefined : secretText(binding, given);
+    if (secret === null) return invalid();
     const network = plugins.networks?.find((p) => pluginIdOf(p.definition) === id);
     if (secret && network?.acceptsSecret?.(slot, secret) === false)
       return json({ error: "Enter a valid " + binding.label + "." }, 400);

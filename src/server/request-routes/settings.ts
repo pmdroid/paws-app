@@ -33,6 +33,8 @@ export const routes: readonly string[] = `
 /api/settings/merging
 /api/settings/plugin-packages
 /api/settings/plugins
+/api/settings/plugins/actions
+/api/settings/plugins/values
 /api/settings/probes/collect
 /api/settings/queue
 /api/settings/required-accounts

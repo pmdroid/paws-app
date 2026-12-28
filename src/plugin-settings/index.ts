@@ -10,3 +10,8 @@ export {
   type StoredPluginSettings,
 } from "./rows";
 export { movePluginSettingsSteps } from "./move";
+export {
+  checkScopedPluginSettingsSteps,
+  readScopedPluginSettingsSteps,
+  saveScopedPluginSettingsSteps,
+} from "./scoped";
