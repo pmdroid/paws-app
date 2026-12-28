@@ -1,3 +1,4 @@
+import "../test/host-addresses";
 import { chromium, expect, type Page, type Route } from "@playwright/test";
 import { eq } from "drizzle-orm";
 import { mkdirSync } from "node:fs";
