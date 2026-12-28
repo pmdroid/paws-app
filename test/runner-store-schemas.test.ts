@@ -143,14 +143,24 @@ test("health.db: the Drizzle schema matches the bootstrap, new and upgraded", ()
   upgraded.close();
 });
 
-test("a runner that opens commands.db drops its stored question, plan and file jobs", () => {
+const command = (id: string) =>
+  JSON.stringify({
+    id,
+    runnerId: "runner",
+    workspaceId: "workspace",
+    issuedAt: 1,
+    expiresAt: DAY,
+    type: "storage.report",
+  });
+
+test("a runner that opens commands.db drops commands it cannot read", () => {
   const fixture = openFixture("commands.db", OLD_COMMANDS_BOOTSTRAP);
-  for (const type of ["task", "run", "review"]) {
-    fixture.run("INSERT INTO command_receipt VALUES (?,?)", [type, DAY]);
-    fixture.run("INSERT INTO pending_command (id,payload) VALUES (?,?)", [
-      type,
-      JSON.stringify({ type, id: type }),
-    ]);
+  for (const [id, payload] of [
+    ["unknown", JSON.stringify({ type: "task", id: "unknown" })],
+    ["report", command("report")],
+  ] as const) {
+    fixture.run("INSERT INTO command_receipt VALUES (?,?)", [id, DAY]);
+    fixture.run("INSERT INTO pending_command (id,payload) VALUES (?,?)", [id, payload]);
   }
   fixture.close();
 
@@ -165,7 +175,7 @@ test("a runner that opens commands.db drops its stored question, plan and file j
       .select({ id: commandSchema.pendingCommand.id })
       .from(commandSchema.pendingCommand)
       .all();
-    expect(stored.map((row) => row.id).toSorted()).toEqual(["review", "run"]);
+    expect(stored).toEqual([{ id: "report" }]);
   } finally {
     db.close();
   }
@@ -184,9 +194,12 @@ test("a commands.db made by the old bootstrap opens, keeps its rows and prunes",
     ["live", now + DAY],
   ] as const)
     fixture.run("INSERT INTO command_receipt VALUES (?,?)", [id, expiresAt]);
-  fixture.run("INSERT INTO pending_command (id,payload,acknowledged) VALUES ('retired','{}',2)");
-  fixture.run("INSERT INTO pending_command (id,payload) VALUES ('waiting','{}')");
-  fixture.run("INSERT INTO pending_command (id,payload) VALUES ('live','{\"kept\":true}')");
+  for (const [id, acknowledged] of [
+    ["retired", 2],
+    ["waiting", 0],
+    ["live", 0],
+  ] as const)
+    fixture.run("INSERT INTO pending_command VALUES (?,?,?)", [id, command(id), acknowledged]);
   fixture.run(
     "INSERT INTO pending_retro_command (id,payload,delivered) VALUES ('delivered','{}',1),('undelivered','{}',0)",
   );
@@ -209,8 +222,8 @@ test("a commands.db made by the old bootstrap opens, keeps its rows and prunes",
       { id: "live", expiresAt: now + DAY },
     ]);
     expect(q.select().from(commandSchema.pendingCommand).all()).toEqual([
-      { id: "waiting", payload: "{}", acknowledged: 0 },
-      { id: "live", payload: '{"kept":true}', acknowledged: 0 },
+      { id: "waiting", payload: command("waiting"), acknowledged: 0 },
+      { id: "live", payload: command("live"), acknowledged: 0 },
     ]);
     expect(q.select().from(commandSchema.pendingRetroCommand).all()).toEqual([]);
     expect(db.query("SELECT * FROM retro_attempt").all()).toEqual([
