@@ -35,8 +35,8 @@ function retryAt(response: GitHubResponse | undefined, now: number): number | un
   return Math.max(now + retryAfterMs, rateLimitResetAt ?? 0);
 }
 
-// Only compute the relative delay for consumers that need one. Re-adding it to a later
-// clock reading would incorrectly move GitHub's absolute reset time.
+// Why: Treating the absolute reset as a delay would move the deadline forward
+// each time a caller checks the error.
 function retryDelay(response?: GitHubResponse) {
   if (response?.rateLimitResetAt === undefined) return response?.retryAfterMs;
   return Math.max(response.retryAfterMs ?? 0, response.rateLimitResetAt - Date.now());

@@ -38,7 +38,7 @@ export async function pushWithLease(
         args.push(`--force-with-lease=refs/heads/${input.branch}:${input.expected ?? ""}`);
         args.push(input.url, `${input.ref ?? "HEAD"}:refs/heads/${input.branch}`);
         const result = await helper.exec(args, { cwd: input.worktree, env: helper.env });
-        // Git can report success without a write if a concurrent push used the same SHA.
+        // Security: Git can report success without a write if a concurrent push used the same SHA.
         if (needsProof && /^=\t/m.test(result.stdout))
           throw new BranchMovedError(input.branch, input.head ?? null);
       },

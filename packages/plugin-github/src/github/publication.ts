@@ -63,7 +63,7 @@ async function changeBranch(
     return tip.toLowerCase();
   };
   const tip = await readTip();
-  // Matching a candidate alone cannot authorize future CI replacement or cleanup.
+  // Security: Matching a candidate alone cannot authorize future CI replacement or cleanup.
   const canReuse =
     input.sha === null || !input.branch.startsWith("paws-ci/") || input.expected === input.sha;
   if (tip === input.sha && canReuse) return;
